@@ -532,6 +532,8 @@ pub(crate) enum SldprtLossCode {
     DesignSurfaceWordsAssumed,
     /// The side of a surface offset rests on the reversal flag of its object.
     DesignOffsetSideAssumed,
+    /// A shell with zero closing bytes is taken to have its walls inside the body.
+    DesignShellSideAssumed,
     DesignFilletRadiusFromRemaining,
     /// Hole starts that no stored result confirms as the start face: the datum
     /// plane that the placement sketch names, and a face reference of that
@@ -1075,6 +1077,7 @@ impl SldprtLossCode {
             Self::DesignBodyMoveAnglesDiffer => "design.body-move-angles-differ",
             Self::DesignSurfaceWordsAssumed => "design.surface-words-assumed",
             Self::DesignOffsetSideAssumed => "design.offset-side-assumed",
+            Self::DesignShellSideAssumed => "design.shell-side-assumed",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
@@ -1497,6 +1500,7 @@ impl SldprtLossCode {
             | Self::DesignBodyMoveAnglesDiffer
             | Self::DesignSurfaceWordsAssumed
             | Self::DesignOffsetSideAssumed
+            | Self::DesignShellSideAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -1776,6 +1780,7 @@ impl SldprtLossCode {
             | Self::DesignBodyMoveAnglesDiffer
             | Self::DesignSurfaceWordsAssumed
             | Self::DesignOffsetSideAssumed
+            | Self::DesignShellSideAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -2500,6 +2505,7 @@ mod tests {
                 "design.body-move-angles-differ",
                 "design.surface-words-assumed",
                 "design.offset-side-assumed",
+                "design.shell-side-assumed",
                 "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",
