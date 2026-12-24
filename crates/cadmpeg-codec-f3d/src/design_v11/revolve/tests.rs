@@ -5,6 +5,7 @@ use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, NativeOption};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::PositiveAngle;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -119,6 +120,14 @@ fn a_second_angle_is_the_start_and_a_symmetric_one_is_each_side() {
     assert_eq!(
         revolve(&sides).span,
         Some(between(amount(0.4), amount(1.2)))
+    );
+    // A start against a negative angle lies on the side of side one.
+    two["second_side"]["angle"] = cadmpeg_core::json!(-0.4);
+    let within = stated(&two);
+    assert!(within.complete());
+    assert_eq!(
+        revolve(&within).span,
+        Some(between(amount(-0.4), amount(1.2)))
     );
     two["second_side"]["symmetric"] = cadmpeg_core::json!(true);
     two["second_side"]["angle"] = cadmpeg_core::json!(1.2);
@@ -326,18 +335,42 @@ fn an_assumed_axis_direction_names_the_side_that_the_records_state() {
     let targets = assumed(&to_targets(true));
     assert!(targets.noted(code));
     assert!(!noted_with(&targets, code, "starts"));
-    assert!(revolve(&targets).native_options.is_empty());
+    assert!(!revolve(&targets).native_options.contains_key(&option));
 }
 
-/// The records state no side for either of two targets.
+/// The span between two targets starts away from the profile (DR-206), so its
+/// limits are unread and each target is a native option.
 #[test]
-fn two_targets_are_unread_limits() {
+fn two_targets_are_unread_limits_and_native_options() {
+    let plane = work_plane(40);
+    let stated = Document::new([revolution(&to_targets(true)), plane.clone()])
+        .groups(groups())
+        .groups([
+            group(2, 130, &[131], DesignOperandRole::ROLE_0X5),
+            group(3, 120, &[121], DesignOperandRole::ROLE_0X5),
+        ])
+        .entities([entity(121, 39, None)])
+        .stated();
+    assert!(!stated.marked && stated.lost(BETWEEN_TARGETS));
+    assert!(!stated.lost(TARGET));
+    assert!(stated.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
+    let revolve = revolve(&stated);
+    assert_eq!(revolve.span, Some(between(Limit::Unread, Limit::Unread)));
+    let target = |key: cadmpeg_ir::design::names::CodecName| match &revolve.native_options[&key] {
+        NativeOption::Selection(selection) => selection,
+        other => panic!("expected a selection: {other:?}"),
+    };
+    let one = target(cadmpeg_ir::codec_name!("f3d:side_one_target"));
+    assert_eq!(picks(one)[0].target, datum(&plane));
+    let two = target(cadmpeg_ir::codec_name!("f3d:side_two_target"));
+    assert_eq!(names(two), [131]);
+}
+
+/// A target group that the scope does not have is an unread selection.
+#[test]
+fn two_targets_without_groups_are_unread_selections() {
     let stated = stated(&to_targets(true));
-    assert!(!stated.marked && stated.lost(TARGET));
-    assert_eq!(
-        revolve(&stated).span,
-        Some(between(Limit::Unread, Limit::Unread))
-    );
+    assert!(!stated.marked && stated.lost(BETWEEN_TARGETS) && stated.lost(TARGET));
 }
 
 /// The side of the profile directs the axis of a revolution that does not make

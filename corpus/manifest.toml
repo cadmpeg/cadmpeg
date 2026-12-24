@@ -1563,6 +1563,18 @@ sha256 = "a6055fb7afc89197a294f63bfec8c2c8bad80fe0f3340b107edf313b04591680"
 notes = "CC0 Fusion API save. Join Combine of one target box and three tool boxes, each its own Extrude; each tool partly overlaps the target."
 
 [[file]]
+filename = "f3d/revolve_two_sides_negative.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "a2d26f6fc26c3e63a791f4febed79354433ecc4ea60fe500093bde72b7e0ee67"
+notes = "CC0 Fusion API save. Revolve of a closed rectangle on the XZ plane about the Z origin axis, Two Sides, 90 deg and -30 deg."
+
+[[file]]
 filename = "f3d/component_and_cut_paste_rolled_back.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

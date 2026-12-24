@@ -2994,7 +2994,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
-**Note.** The decoder keeps both target groups in the native construction and projects a two-sided extent whose two terminations are unresolved.
+**Note.** The decoder states both targets as native options and projects a two-sided extent whose two terminations are unread.
 
 ### DR-172. Paired-locus dimension owner binding
 
@@ -3430,6 +3430,16 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 **Known.** `f3d.md` §3.1 gives the marker-one form a 345-, 355-, or 367-byte token-independent frame, and the referenced-angle form, which shares the marker-one prologue through offset 32, a 351-, 361-, 373-, or 384-byte (9-reference boolean) frame; `350`, `361`, `372`, `379`, and `383` are handled as referenced-angle or unmarked-revolve constructions. The decoder reads a frame of another length with the marker-one field offsets and records `feature.revolve-layout-assumed`.
 
 **Need.** A Design stream with a marker-one `Revolve` scope of another token-independent length and the feature's parameters as the application shows them.
+
+**Note.** None.
+
+### DR-4613. Two Sides Revolve angles without a positive sum
+
+**Question.** Which span does a Two Sides `Revolve` scope store when the travel of side one is negative, or when the sum of the two travels is zero or negative?
+
+**Known.** `f3d.md` §3.1 "A Symmetric or Two Sides fixed-angle `Revolve` scope" gives the two angle owners and a negative opposite travel. The decoder reads a scope whose side-one travel and sum are positive, and records `feature.revolve-frame-unmatched` for the other scopes.
+
+**Need.** A Two Sides `Revolve` with a negative side-one angle, and one whose negative side-two angle is larger in magnitude than the side-one angle, each with the resulting body geometry.
 
 **Note.** None.
 
