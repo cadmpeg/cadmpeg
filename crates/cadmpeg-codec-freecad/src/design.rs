@@ -57,6 +57,7 @@ mod combine;
 mod curve;
 mod datum;
 mod dressup;
+mod edge_sizes;
 mod extrude;
 mod feature;
 mod first_feature;
@@ -571,12 +572,15 @@ fn read_operation(
             dressup::read_thickness(ctx, kind, owned, links)?.map(Read::Thickness)
         }
         "PartDesign::Draft" => dressup::read_draft(ctx, owned, links, references)?.map(Read::Draft),
-        kind if is_fillet(kind) => {
-            dressup::read_fillet(ctx, kind, owned, entries, links)?.map(Read::Fillet)
-        }
+        kind if is_fillet(kind) => match dressup::read_fillet(ctx, kind, owned, entries, links)? {
+            Some(read) => Some(Read::Fillet(read)),
+            None => edge_sizes::read(ctx, kind, owned, entries, links)?.map(Read::SizedFillet),
+        },
         kind if is_chamfer(kind) => {
-            dressup::read_chamfer(ctx, kind, owned, entries, program_version, links)?
-                .map(Read::Chamfer)
+            match dressup::read_chamfer(ctx, kind, owned, entries, program_version, links)? {
+                Some(read) => Some(Read::Chamfer(read)),
+                None => edge_sizes::read(ctx, kind, owned, entries, links)?.map(Read::SizedChamfer),
+            }
         }
         "Part::Scale" => shape_copy::read_scale(ctx, owned, links)?.map(Read::Scale),
         "Part::Offset" | "Part::Offset2D" => {

@@ -252,7 +252,7 @@ fn design_edges(
 
 /// The edges of a Part treatment, which `Edges` numbers, and the sizes it
 /// gives them.
-fn part_edges(
+pub(super) fn part_edges(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     entries: &std::collections::HashMap<&str, &[u8]>,
@@ -389,9 +389,9 @@ pub(super) fn read_draft(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct PartFilletEdge {
-    index: i32,
-    values: [f64; 2],
+pub(super) struct PartFilletEdge {
+    pub(super) index: i32,
+    pub(super) values: [f64; 2],
 }
 
 fn part_fillet_edge_values(

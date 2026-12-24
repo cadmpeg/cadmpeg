@@ -171,3 +171,15 @@ that identify the side of the travel.
 **Need.** Saved base walls and folds that differ in one of these settings.
 
 **Conflict.** None.
+
+## DU-01. Order of the two values of a Part fillet or chamfer edge
+
+**Question.** At which end of the edge is `radius1` of a `Part::Fillet` row, and on which of the two faces of the edge is `radius1` of a `Part::Chamfer` row?
+
+**Known.** `core_operations.FCStd` holds one `Part::Fillet` row, with two equal radii, and one `Part::Chamfer` row, with the values 1.5 and 2.5. In the stored chamfer, 1.5 is on the face whose loop goes along the edge in the edge's own direction. That face is also the first face of the edge in the order of the shape.
+
+**Need.** A saved `Part::Fillet` with two different radii, on edges that are stored forward and reversed, and a saved two-value `Part::Chamfer` on an edge whose first face goes along it in the opposite direction.
+
+**Conflict.** None.
+
+**Note.** The decoder takes the ends of a fillet from the stored result, and keeps the two radii native where the result does not show them. It puts `radius1` of a chamfer on the face whose loop goes along the edge.

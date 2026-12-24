@@ -14,6 +14,7 @@ use super::combine::ReadCombine;
 use super::curve::{ReadCurve, ReadHelix, ReadProjection, ReadSection};
 use super::datum::ReadDatum;
 use super::dressup::{ReadChamfer, ReadDraft, ReadFillet, ReadThickness};
+use super::edge_sizes::ReadEdgeSizes;
 use super::extrude::ReadExtrude;
 use super::helical_sweep::ReadHelicalSweep;
 use super::hole::ReadHole;
@@ -53,6 +54,10 @@ pub(crate) enum ReadOperation {
     Hole(ReadHole),
     Fillet(ReadFillet),
     Chamfer(ReadChamfer),
+    /// A fillet whose edges differ in radius.
+    SizedFillet(ReadEdgeSizes),
+    /// A chamfer whose edges differ in size.
+    SizedChamfer(ReadEdgeSizes),
     Thickness(ReadThickness),
     Draft(ReadDraft),
     Combine(ReadCombine),
@@ -91,6 +96,11 @@ impl ReadOperation {
         match self {
             Self::Fillet(read) => vec![Resolvable::Edges(&mut read.edges)],
             Self::Chamfer(read) => vec![Resolvable::Edges(&mut read.edges)],
+            Self::SizedFillet(read) | Self::SizedChamfer(read) => read
+                .sets
+                .iter_mut()
+                .map(|set| Resolvable::Edges(&mut set.edges))
+                .collect(),
             Self::Thickness(read) => vec![Resolvable::Faces(&mut read.faces)],
             Self::Draft(read) => vec![Resolvable::Faces(&mut read.faces)],
             Self::Pipe(read) => {

@@ -1,0 +1,1 @@
+A FreeCAD Part fillet or chamfer whose edges have different sizes now decodes as one feature with a set of edges for each size. Before, it kept only its stored shape. A fillet edge with two radii has a radius at each end where the stored result shows which end has which radius; otherwise the two radii stay native with a loss that names them.

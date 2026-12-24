@@ -282,7 +282,7 @@ fn faces(read: &ReadFaces, stating: &Stating<'_>, dropped: &mut Vec<&'static str
     stating.selection(picks, selection)
 }
 
-fn edges<O: MemberOrder>(
+pub(super) fn edges<O: MemberOrder>(
     read: &ReadEdges,
     stating: &Stating<'_>,
     dropped: &mut Vec<&'static str>,
