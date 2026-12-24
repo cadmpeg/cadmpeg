@@ -335,6 +335,29 @@ fn a_circle_plane_beyond_the_pole_departs_from_the_sphere() {
 }
 
 #[test]
+fn the_angle_is_principal_at_the_stated_parameter() {
+    let level = |radius: f64, height: f64| {
+        circle([0.0, 0.0, height], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0], radius)
+    };
+    let upright = circle([5.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], 2.0);
+    for (surface, curve) in [
+        (cylinder(2.0), level(2.0, 1.0)),
+        (sphere(5.0), level(4.0, 3.0)),
+        (torus(5.0, 2.0, false), level(7.0, 0.0)),
+        (torus(5.0, 2.0, false), upright),
+    ] {
+        for at in [-20.0, -PI, 0.0, 2.0, 5.0, 40.0] {
+            let CurveImage { pcurve, .. } = image(&surface, &curve, at);
+            let uv = pcurve_uv(Standard, &pcurve, at).expect("image").get();
+            for angle in [uv.u, uv.v] {
+                assert!(angle.abs() <= PI + 1.0e-12, "{curve:?} at {at}: {uv:?}");
+            }
+            assert!(distance(&surface, &curve, &pcurve) < 1.0e-12);
+        }
+    }
+}
+
+#[test]
 fn a_departure_bounds_the_distance_from_the_surface() {
     let tilt = 1.0e-3_f64;
     let tilted = circle(

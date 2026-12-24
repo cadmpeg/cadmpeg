@@ -5155,8 +5155,9 @@ pub(in super::super) fn transfer_native_brep(
                             )
                             .map(|geometry| (geometry, "projected_planar_pcurve"))
                             .or_else(|| {
-                                let at = range.map_or(0.0, |[from, to]| f64::midpoint(from, to));
-                                revolved_curve_pcurve(surface, curve, at)
+                                let middle =
+                                    range.map_or(0.0, |[from, to]| f64::midpoint(from, to));
+                                revolved_curve_pcurve(surface, curve, middle)
                             })?;
                             Some((
                                 geometry,

@@ -96,6 +96,13 @@ impl Conic {
     }
 }
 
+/// The angle at the parameter zero of a line that turns by `turn` for each
+/// radian, moved by whole turns so that the angle at `at` is in `(-π, π]`.
+fn principal_start(start: f64, turn: f64, at: f64) -> f64 {
+    let turns = ((turn.mul_add(at, start) - PI) / TAU).ceil();
+    start - turns * TAU
+}
+
 impl PlaneSurface {
     /// The image of `curve`: its orthogonal projection, with the shape and the
     /// radii of the curve. `None` for a kind of curve without a closed form.
@@ -140,7 +147,13 @@ impl PlaneSurface {
             }
             SolvedCurveGeometry::Parabola(parabola) => {
                 let ([vertex, x, y], departure) = conic(parabola.vertex().get(), parabola.frame());
-                let pcurve = ParabolaPcurve::try_new(vertex, x, y, parabola.focal_distance().get());
+                let focal = parabola.focal_distance().get();
+                // A curve has at `t` the coordinates `focal·t²` and `2·focal·t`.
+                // A pcurve has `t²/(4·focal)` and `t`, so the axes hold the rest.
+                let speed = 2.0 * focal;
+                let x = Point2::new(speed * speed * x.u, speed * speed * x.v);
+                let y = Point2::new(speed * y.u, speed * y.v);
+                let pcurve = ParabolaPcurve::try_new(vertex, x, y, focal);
                 (pcurve.map(PcurveGeometry::Parabola), departure)
             }
             SolvedCurveGeometry::Hyperbola(hyperbola) => {
@@ -219,7 +232,7 @@ impl RevolvedForm {
             SolvedCurveGeometry::Circle(circle) => {
                 let conic = Conic::of_circle(circle);
                 if conic.axis.dot(self.z).abs() > conic.axis.cross(self.z).norm() {
-                    self.parallel(&conic)
+                    self.parallel(&conic, at)
                 } else {
                     self.meridian(&conic, at)
                 }
@@ -235,7 +248,7 @@ impl RevolvedForm {
                         self.section(&conic, radius)
                     }
                     RevolvedProfile::Ruled { .. } | RevolvedProfile::Circular { .. } => {
-                        self.parallel(&conic)
+                        self.parallel(&conic, at)
                     }
                 }
             }
@@ -299,7 +312,7 @@ impl RevolvedForm {
     }
 
     /// The image of a conic about the axis.
-    fn parallel(&self, conic: &Conic) -> Option<CurveImage> {
+    fn parallel(&self, conic: &Conic, at: f64) -> Option<CurveImage> {
         let relative = conic.center.vector_from(self.origin);
         let height = relative.dot(self.z);
         let radial = relative - self.z.scale(height);
@@ -338,7 +351,8 @@ impl RevolvedForm {
         let radius = mismatch
             .max(gap(conic.semiaxes[0], [x, y], [cos, sin]))
             .max(gap(conic.semiaxes[1], [-y, x], [-sin, cos]));
-        let pcurve = LinePcurve::try_new(Point2::new(u, v), Point2::new(turn, 0.0)).ok()?;
+        let start = Point2::new(principal_start(u, turn, at), v);
+        let pcurve = LinePcurve::try_new(start, Point2::new(turn, 0.0)).ok()?;
         Some(CurveImage {
             pcurve: PcurveGeometry::Line(pcurve),
             departure: Departure {
@@ -380,10 +394,8 @@ impl RevolvedForm {
         let start =
             (side * circle.x.dot(self.z) + 0.0).portable_atan2(side * circle.x.dot(outward));
         let turn = 1.0_f64.copysign(outward.cross(self.z).dot(circle.axis));
-        let turns = ((turn.mul_add(at, start) - PI) / TAU).ceil();
-        let pcurve =
-            LinePcurve::try_new(Point2::new(u, start - turns * TAU), Point2::new(0.0, turn))
-                .ok()?;
+        let start = Point2::new(u, principal_start(start, turn, at));
+        let pcurve = LinePcurve::try_new(start, Point2::new(0.0, turn)).ok()?;
         Some(CurveImage {
             pcurve: PcurveGeometry::Line(pcurve),
             departure: Departure {

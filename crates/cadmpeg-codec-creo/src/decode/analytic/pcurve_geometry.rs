@@ -17,18 +17,27 @@ const EPS_NEAR_ZERO: f64 = 1.0e-12;
 
 /// The line in the chart of a surface of revolution that a conic about the
 /// axis, a meridian circle or a generator follows, with the annotation tag of
-/// the construction. The angle is principal at the parameter `at` of the curve.
+/// the construction. The angles are principal at the parameter zero of the
+/// curve. A meridian of a sphere takes the half and the latitude that it has at
+/// `middle`, because its line holds only as far as the next pole.
 pub(in crate::decode) fn revolved_curve_pcurve(
     surface: &SurfaceGeometry,
     geometry: &CurveGeometry,
-    at: f64,
+    middle: f64,
 ) -> Option<(PcurveGeometry, &'static str)> {
     let (SurfaceGeometry::Solved(surface), CurveGeometry::Solved(curve)) = (surface, geometry)
     else {
         return None;
     };
     let form = RevolvedForm::of(surface)?;
-    let CurveImage { pcurve, departure } = form.image(curve, at)?;
+    let mut image = form.image(curve, 0.0)?;
+    if let (SolvedSurfaceGeometry::Sphere(_), PcurveGeometry::Line(line)) = (surface, &image.pcurve)
+    {
+        if line.direction().as_raw().u == 0.0 {
+            image = form.image(curve, middle)?;
+        }
+    }
+    let CurveImage { pcurve, departure } = image;
     let PcurveGeometry::Line(line) = &pcurve else {
         return None;
     };
@@ -48,7 +57,7 @@ pub(in crate::decode) fn revolved_curve_pcurve(
     };
     let (fits, tag) = match curve {
         SolvedCurveGeometry::Line(_) => {
-            let radius = form.radius_at(rate.v.mul_add(at, start.v)).abs();
+            let radius = form.radius_at(start.v).abs();
             (
                 2.0 * departure.offset <= EPS_AGREE * radius && departure.tilt <= EPS_ORTHO,
                 "projected_ruled_generator_pcurve",
