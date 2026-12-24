@@ -47,6 +47,14 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `as_built_rigid_joint.f3d` | Rigid as-built joint between `B:1` and `A:1` |
 | `rigid_group_pair.f3d` | Rigid group of `A:1` and `B:1` |
 
+### Joint to the origin of its component
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. The root places component `Sub` once, turned by 90° about Z, with its origin at `(50, 20, 10) mm`. `Sub` holds the parts `A` and `B`, and the root also places the part `C`. The API read back the owner of the joint, its occurrences, and its two origins.
+
+| File | Description |
+| --- | --- |
+| `joint_to_component_origin.f3d` | Rigid joint of `Sub` between `Sub:1+A:1` and the origin of `Sub`, which Fusion reads at `(50, 20, 10) mm` |
+
 ### Component mirror after the removal of a nested component
 
 Built through the Fusion API in Fusion `2706.1.17` (`mirror_component_with_removed_child.f3d`). Component `Outer` (`20 × 10 × 5 mm` box) holds `Inner` (`6 mm` cube) and `Inner2` (`4 mm` cube). `Inner` is added to the root as `Inner:2`, and `Inner:1` is removed from `Outer`. A component mirror of `Outer:1` across `x = 50 mm` follows.
@@ -374,6 +382,15 @@ Built through the Fusion API in Fusion `2706.1.17`. A `Sketch` on the `XZ` origi
 | --- | --- | ---: | ---: | --- |
 | `symmetric_surface_revolve.f3d` | Closed rectangle at `x = 5..10 mm`, `z = 0..10 mm` | 1 surface body | `706.85835` | 4 (cylinders at radii `5` and `10 mm`, plus two planar annular faces) |
 | `open_profile_surface_revolve.f3d` | Open line from `(10, 0, 0)` to `(10, 0, 10) mm` via `createOpenProfile` | 1 surface body | `314.15927` | 1 cylindrical face |
+
+### T-spline forms
+
+Authored in Fusion `2706.1.17`. Each file holds one Form on the root `XY` plane with a T-spline plane of `40 × 30 mm`, `2 × 2` faces, centred at the origin. `form_plane.f3d` was built through the Fusion API, and `form_plane_thickened.f3d` was placed in the Fusion UI.
+
+| File | Form | Bodies | Volume (mm³) | Area (mm²) | Faces | Edges |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `form_plane.f3d` | Plane only | 1 surface body | `0` | `1200` | 1 | 4 |
+| `form_plane_thickened.f3d` | Plane, then Thicken `3 mm`, type Sharp, direction Normal | 1 | `3600` | `2820` | 6 | 12 |
 
 ### Surface loft
 

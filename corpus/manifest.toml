@@ -1238,6 +1238,30 @@ sha256 = "f5b4e003ab022946c1bb83894d3413cbc2cee38dc7e77161b15043304140e1db"
 notes = "CC0 Fusion API save. Surface Revolve of one open sketch line on the XZ plane about the Z origin axis, Symmetric, 90 deg."
 
 [[file]]
+filename = "f3d/form_plane.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "2c035d8e87da5922f568aa457891a321f64872db5676bd06b2c66e42b1c3fe87"
+notes = "CC0 Fusion API save. A Form with one T-spline plane of 40 x 30 mm, 2 x 2 faces. The sheet body is a flat rectangle of 1200 mm2 with four sharp corners; the cage lists the four corner vertices."
+
+[[file]]
+filename = "f3d/form_plane_thickened.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "e8c4e43afe3014d768257b1f0bbb83d413704f697ca9da7c1059161d99112e4e"
+notes = "CC0 Fusion save, placed in the UI. A Form with a T-spline plane of 40 x 30 mm, 2 x 2 faces, then Thicken 3 mm, type Sharp, direction Normal. The body is a block of 3600 mm3 with 6 faces and 12 straight edges."
+
+[[file]]
 filename = "f3d/contour_flange_negative.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -3908,6 +3932,18 @@ acquisition_date = "2026-12-21"
 license = "CC0-1.0"
 sha256 = "563fd0e9f0abd0dd8db03005e2984d1a61fa6397a850ba5b32e86bc7d6064c6d"
 notes = "CC0 Fusion API save. Component A (box 40 x 30 x 10 mm, A:1 at identity) and component B (10 mm cube, B:1 at x = 50 mm), joined by a rigid as-built joint."
+
+[[file]]
+filename = "f3d/joint_to_component_origin.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "ee331c2960c148e8de9c062a566c8d34631fec70efb5f18118dcff7043239d71"
+notes = "CC0 Fusion API save. Component Sub, turned by 90 degrees and placed at (50, 20, 10) mm, holds the parts A and B and a rigid joint between A:1 and the origin of Sub."
 
 [[file]]
 filename = "f3d/rigid_group_pair.f3d"

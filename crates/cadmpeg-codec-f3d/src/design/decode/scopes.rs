@@ -16,6 +16,7 @@ pub(crate) mod chamfer_set;
 mod coil;
 mod combine;
 pub(crate) mod component_constructions;
+pub(crate) mod component_context;
 mod contour;
 mod copy_paste_bodies;
 mod derived_instance;
