@@ -882,10 +882,17 @@ fn an_unplaced_external_document_becomes_no_part() {
     let (document, after) = written(&ir);
     assert_eq!(document, expected);
     assert_eq!(after.losses.len(), before.losses.len() + 1);
-    assert!(after
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains(id) && loss.message.contains("no occurrence places")));
+    let states = |report: &cadmpeg_ir::report::export::ExportReport, name: &str| {
+        let text = format!("omits {name}: external document that no occurrence places");
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains(&text))
+    };
+    assert!(states(&after, id));
+    let row = ir.model.product_definitions.last_mut().unwrap();
+    row.label = Some("Source v17".to_owned());
+    assert!(states(&written(&ir).1, "Source v17"));
 }
 
 /// A `Geometry` document with bodies and an included-file asset retains that

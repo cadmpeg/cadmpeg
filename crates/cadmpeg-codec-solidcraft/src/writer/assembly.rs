@@ -408,10 +408,10 @@ impl AssemblyPlan {
             );
         }
         for product in self.external_documents(ir) {
-            let id = &product.id;
+            let name = product.label.as_deref().unwrap_or(product.id.as_str());
             losses.push(
                 SolidcraftLossCode::WriterExternalDocumentOmitted.note(format!(
-                    "The writer leaves out external document {id}. No occurrence places it."
+                    "The writer leaves out external document {name}. No occurrence places it."
                 )),
             );
         }
@@ -643,6 +643,10 @@ mod tests {
             SolidcraftLossCode::WriterExternalDocumentOmitted.kind()
         );
         assert!(loss.message.contains(id.as_str()));
+        let mut named = ir.clone();
+        named.model.product_definitions[0].label = Some("Source v17".to_owned());
+        let losses = plan.omission_losses(&named, &[]);
+        assert!(losses[0].message.contains("external document Source v17."));
 
         // An occurrence of the document makes it a component.
         let placed = Occurrence::new(

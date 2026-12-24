@@ -214,7 +214,10 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
         if matches!(definition.storage, Storage::External(_)) && !placed.contains(&definition.id) {
             dropped(
                 &mut losses,
-                definition.id.as_str(),
+                definition
+                    .label
+                    .as_deref()
+                    .unwrap_or(definition.id.as_str()),
                 "external document that no occurrence places",
             );
             continue;
