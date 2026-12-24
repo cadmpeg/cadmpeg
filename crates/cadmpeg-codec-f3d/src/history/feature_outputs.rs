@@ -11,6 +11,7 @@ use crate::history_records::states::{
     HistoryPlacement, PlacedState, PredecessorSource, PreviousState, ScopeStates, StateConflict,
 };
 use crate::history_records::AsmHistory;
+use cadmpeg_ir::topology::BodyKind;
 use std::collections::{BTreeSet, HashMap};
 
 /// Whether a Combine transition deletes a solid body. None means its
@@ -47,6 +48,36 @@ pub(crate) fn combine_deletes_solid(
         .iter()
         .all(|body| bodies.has_complete_solid_topology(*body))
         .then_some(false)
+}
+
+/// The one kind of all bodies that the history transition of `scope` inserts.
+/// `None` where it inserts none, where their kinds differ, or where its
+/// history, transition, or inserted body topology cannot be read.
+pub(crate) fn inserted_body_kind(
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+) -> Option<BodyKind> {
+    let state = super::face_selections::extrude_selection_state(scope, scope_histories, histories)?;
+    let history = &histories[state.history];
+    let before = history.topology(&history.states()[state.previous])?;
+    let after = history.topology(&history.states()[state.state])?;
+    let bodies = HistoricalBodyIndex::new(&after);
+    let mut kinds = after
+        .bodies
+        .iter()
+        .filter(|body| !before.bodies.contains(body))
+        .map(|body| {
+            bodies.has_complete_solid_topology(*body).then(|| {
+                if bodies.is_solid(*body) {
+                    BodyKind::Solid
+                } else {
+                    BodyKind::Sheet
+                }
+            })
+        });
+    let kind = kinds.next()??;
+    kinds.all(|other| other == Some(kind)).then_some(kind)
 }
 
 /// The output bindings that the source histories state for timeline scopes.

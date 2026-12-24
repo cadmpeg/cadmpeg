@@ -95,6 +95,9 @@ pub(super) struct Index<'a> {
     pub(super) body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
     assets: &'a [Asset],
     combine_deletions: HashMap<String, bool>,
+    /// The kind of the bodies that each Loft or Sweep without a current
+    /// output body inserts, by scope.
+    inserted_kinds: HashMap<String, BodyKind>,
     pub(super) face_operands: &'a [DesignFaceOperand],
     scopes: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
     groups: HashMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
@@ -320,6 +323,25 @@ impl<'a> Index<'a> {
     ) -> Self {
         let empty = HashMap::new();
         let scope_histories = scope_histories.unwrap_or(&empty);
+        let inserted_kinds = records
+            .design_parameter_scopes
+            .iter()
+            .filter(|scope| {
+                scope.output_bodies.is_empty()
+                    && matches!(
+                        scope.kind(),
+                        DesignFeatureKind::Loft | DesignFeatureKind::Sweep
+                    )
+            })
+            .filter_map(|scope| {
+                let kind = crate::history::feature_outputs::inserted_body_kind(
+                    scope,
+                    &records.histories,
+                    scope_histories,
+                )?;
+                Some((scope.id.clone(), kind))
+            })
+            .collect();
         let combine_deletions = records
             .design_parameter_scopes
             .iter()
@@ -515,6 +537,7 @@ impl<'a> Index<'a> {
             body_tails: Vec::new(),
             assets,
             combine_deletions,
+            inserted_kinds,
             threads,
             face_operands: &records.design_face_operands,
             design_types: &records.design_types,
@@ -930,13 +953,18 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The form of every body that the feature of `scope` produces.
+    /// The form of every body that the feature of `scope` produces. Where a
+    /// Loft or Sweep has no current output body, the bodies that its history
+    /// transition inserts give the form.
     pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
         let mut kinds = scope
             .output_bodies
             .iter()
             .map(|output| self.index.bodies.get(output).map(|body| body.kind));
-        let kind = kinds.next()??;
+        let kind = match kinds.next() {
+            Some(kind) => kind?,
+            None => *self.index.inserted_kinds.get(&scope.id)?,
+        };
         kinds.all(|other| other == Some(kind)).then_some(())?;
         match kind {
             BodyKind::Solid => Some(BodyForm::Solid),

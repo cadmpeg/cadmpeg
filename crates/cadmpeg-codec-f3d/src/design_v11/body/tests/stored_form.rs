@@ -24,6 +24,10 @@ enum Made {
 /// A six-lane Sweep with `operation`, the solid flag `flag`, and an output
 /// bodies of the kinds `made`.
 fn swept(operation: DesignExtrudeOperation, flag: Option<u8>, made: Made) -> Stated {
+    swept_document(operation, flag, made).stated()
+}
+
+fn swept_document(operation: DesignExtrudeOperation, flag: Option<u8>, made: Made) -> Document {
     let mut scope = scope(DesignFeatureKind::Sweep);
     let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
         panic!("sweep scope")
@@ -66,7 +70,7 @@ fn swept(operation: DesignExtrudeOperation, flag: Option<u8>, made: Made) -> Sta
             .push(body.id.clone());
         document.ir.geometry.bodies.push(body);
     }
-    document.stated()
+    document
 }
 
 fn body(stated: &Stated) -> Option<BodyForm> {
@@ -83,6 +87,45 @@ fn inferred(stated: &Stated) -> Option<&str> {
         .iter()
         .find(|loss| loss.code == F3dLossCode::FeatureSweepResultModeInferred.kind())
         .map(|loss| loss.message.as_str())
+}
+
+/// A new-body Sweep without an output body, whose history transition inserts
+/// one body: closed when `closed`, and with its loops read when `read`.
+fn inserted_form(closed: bool, read: bool) -> Option<BodyForm> {
+    use crate::test_support::history::edit;
+
+    let mut document = swept_document(DesignExtrudeOperation::NewBody, None, Made::Nothing);
+    let mut history = super::combine_transition(
+        &mut document.records.design_parameter_scopes[0],
+        true,
+        !read,
+    );
+    let before = history
+        .topology(&history.states()[1])
+        .expect("the topology before the transition");
+    edit(&mut history, 0, |topology, _| {
+        *topology = (*before).clone();
+        if !closed {
+            topology.edges.push(15);
+            let mut coedges = topology.coedge_topology.iter().cloned().collect::<Vec<_>>();
+            coedges[1].edge = 15;
+            topology.coedge_topology = coedges.into();
+        }
+    });
+    edit(&mut history, 1, |topology, _| {
+        *topology = crate::history_records::AsmHistoricalTopology::default();
+    });
+    document.records.histories.push(history);
+    let stated = document.stated();
+    assert_eq!(inferred(&stated).is_some(), read);
+    body(&stated)
+}
+
+#[test]
+fn a_sweep_without_a_current_body_takes_the_form_of_the_bodies_it_inserts() {
+    assert_eq!(inserted_form(true, true), Some(BodyForm::Solid));
+    assert_eq!(inserted_form(false, true), Some(BodyForm::Sheet));
+    assert_eq!(inserted_form(true, false), None);
 }
 
 #[test]
