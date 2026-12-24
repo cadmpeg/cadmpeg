@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The walk over dress-up features and holes (§6.4).
 
-use cadmpeg_core::CodecError;
-
 use crate::design::ops::dressup::{
     Along, BlendControls, BlendLimit, Bore, Chamfer, ChamferSet, ChamferSize, Cone, ConicShape,
     Corner, Decal, DecalPlacement, Dome, Draft, DraftAngle, DraftSet, EdgeSetback, Emboss,
@@ -13,10 +11,9 @@ use crate::design::ops::dressup::{
     TransitionKind, ValueStation,
 };
 
-use super::super::dimensions::Bound;
-use super::{Collect, Walk};
+use crate::design::dimension::Bound;
 
-collect_fields! {
+walk_fields! {
     enum Along { Edge(f0), Chain {} }
     struct BlendControls {
         keep_features,
@@ -193,32 +190,16 @@ collect_fields! {
         hand: _,
     }
     struct Transition { between: _, at, kind, native_options }
-}
-
-impl Walk for TransitionKind {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::StopAt(f0) => f0.walk(into),
-            Self::RollingBall { radius, against } => {
-                radius.walk(into)?;
-                against.walk(into)
-            }
-            Self::SweptAround { radius, against } => {
-                radius.walk(into)?;
-                against.walk(into)
-            }
-            Self::CornerSphere { radius, lengths } => {
-                radius.walk(into)?;
-                lengths.iter().try_for_each(|entry| {
-                    into.operand(entry.as_ref(), "TransitionKind::CornerSphere.lengths")
-                })?;
-                Ok(())
-            }
-            Self::Continue | Self::Intersect | Self::Stop | Self::Blend | Self::Native(_) => Ok(()),
-        }
+    enum TransitionKind {
+        StopAt(f0),
+        RollingBall { radius, against },
+        SweptAround { radius, against },
+        CornerSphere { radius, lengths => ["TransitionKind::CornerSphere.lengths"] },
+        Continue,
+        Intersect,
+        Stop,
+        Blend,
+        Native(_),
     }
-}
-
-collect_fields! {
     struct ValueStation<Q> where Q: Bound { value => "ValueStation.value", at }
 }
