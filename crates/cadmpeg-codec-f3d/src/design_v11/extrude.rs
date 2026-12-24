@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusions in the v11 design layer (§6.3).
 
+pub(super) mod absent_limit;
 mod at_target;
 mod chain;
 mod target_side;
@@ -29,6 +30,8 @@ use cadmpeg_ir::units::FinitePoint3;
 use super::body::{input, names_bodies, output, Source, TARGET_BODIES};
 use super::pattern::has_role;
 use super::read::{ProfileFrame, Read};
+use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
+use crate::design::decode::meta::bulk_stream_types;
 use crate::design::decode::scopes::extrude::walls::stores_wall_block;
 use crate::design::extrude_travel::{
     Held, LimitGroups, Numbers, Sides, Stored, StoredEnd, StoredExtent, StoredSides,
@@ -158,7 +161,7 @@ pub(super) fn extrude(
         }
     }
     unused(prologue, &measures, &faces, source);
-    at_target::charge(stored, span.as_ref(), source, losses);
+    at_target::charge(stored, span.as_ref(), faces.end(), source, losses);
     if let Some(Span::Between { start, end }) = &span {
         if [start, end]
             .iter()
@@ -274,7 +277,9 @@ fn walls_behind_opaque_word(
     losses: &mut Vec<LossNote>,
 ) {
     let typed = source.scope.has_typed_references();
-    if prologue.opaque_distance_word().is_none() || !stores_wall_block(&prologue, typed) {
+    if prologue.opaque_distance_word().is_none()
+        || !stores_wall_block(&prologue, typed, type_version(source))
+    {
         return;
     }
     let feature = &source.feature;
@@ -289,6 +294,22 @@ fn walls_behind_opaque_word(
             "Extrude {feature} stores an opaque distance word, and its thin-wall block does not read (DR-819)."
         ))),
     }
+}
+
+/// The version of the Extrude type that the type table registers the scope
+/// under.
+fn type_version(source: &Source<'_>) -> Option<u32> {
+    let scope = source.scope;
+    let stream = crate::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
+    let entry = crate::ids::decode_identity_key_component(stream)?;
+    let record = u64::from(scope.record_index);
+    let row = bulk_stream_types(source.read.index.design_types, &entry).find(|row| {
+        row.type_guid
+            .as_str()
+            .eq_ignore_ascii_case(EXTRUDE_TYPE_GUID)
+            && row.entities.values().any(|entity| *entity == record)
+    })?;
+    Some(row.version)
 }
 
 /// The form of an extrusion's result.
@@ -854,15 +875,6 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
 }
 
-/// Whether an extrusion with a selected-face start holds no start group, and
-/// so starts at the offset profile plane (DR-322).
-fn absent_start_group(prologue: DesignExtrudePrologue, faces: &LimitGroups<'_>) -> bool {
-    faces.start.is_empty()
-        && !faces.start_unclosed
-        && matches!(faces.ends[..], [end] if end.extrude_face_role().is_some())
-        && prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
-}
-
 /// The start of an extrusion whose direction is `reversed`, where it is known.
 fn origin(
     prologue: DesignExtrudePrologue,
@@ -878,7 +890,7 @@ fn origin(
     let offset = match prologue.start() {
         DesignExtrudeStart::ProfilePlane => return Some(ExtrudeOrigin::ProfilePlane),
         DesignExtrudeStart::OffsetProfilePlane => true,
-        DesignExtrudeStart::FromFace => absent_start_group(prologue, faces),
+        DesignExtrudeStart::FromFace => faces.start_absent,
     };
     if offset {
         let offset = stored.and_then(|offset| offset.length(sign));
@@ -1177,6 +1189,11 @@ fn unused(
             | Form::TwoSidedDistanceToFaceControlOne
             | Form::TwoSidedToFaces
     ) && groups.iter().any(|group| LimitGroups::shape(group));
+    // Without a start group, the seventh slot names the bodies of the side.
+    let (ended, body) = (
+        ended && !faces.start_absent,
+        body || ended && faces.start_absent,
+    );
     let unknown = source.own_parameters().any(|parameter| {
         !ROLES
             .iter()

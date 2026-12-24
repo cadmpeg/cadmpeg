@@ -61,7 +61,6 @@ pub(super) fn placement_link(ctx: &Ctx<'_, '_>, scope: &DesignParameterScope) ->
 }
 
 pub(super) fn profile_region_link(
-    scope: &DesignParameterScope,
     profile: &DesignSketchProfileOperand,
     selection: &DesignSketchProfileRegionSelection,
 ) -> bool {
@@ -97,13 +96,12 @@ pub(super) fn profile_region_link(
     else {
         return false;
     };
-    let selection_index_matches = profile.record_index.checked_add(3)
-        == Some(selection.record_index)
-        || (profile.record_index.checked_add(2) == Some(selection.record_index)
-            && scope.legacy_class_330_profile_member_ordinal()
-                == Some(profile.scope_reference_ordinal)
-            && profile.class_tag.as_str() == "272"
-            && profile.paired_class_tag().as_str() == "262");
+    // The selection follows the tail marker, or takes its index when the marker
+    // is a separate record.
+    let selection_index_matches = selection
+        .record_index
+        .checked_sub(profile.record_index)
+        .is_some_and(|delta| matches!(delta, 2 | 3));
     if !selection_index_matches
         || selection.byte_offset <= profile.paired_byte_offset()
         || selection.region_count_offset != expected_region_count_offset

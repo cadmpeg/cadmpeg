@@ -88,7 +88,7 @@ impl Patcher<'_> {
                 }
                 self.settle(
                     Edit::ConfigurationName(before.id.clone()),
-                    format!("design.configurations[{}].name", before.id),
+                    ("configurations", before.id.as_str(), ".name"),
                     written,
                 )?;
             }
@@ -119,7 +119,11 @@ impl Patcher<'_> {
             };
             self.settle(
                 Edit::ActiveConfiguration(before.definition.clone()),
-                format!("design.scopes[{}].active_configuration", before.definition),
+                (
+                    "scopes",
+                    before.definition.as_str(),
+                    ".active_configuration",
+                ),
                 written,
             )?;
         }
@@ -183,9 +187,10 @@ impl Patcher<'_> {
             }
             self.settle(
                 Edit::ConfigurationValue(before.id.clone(), stored.id.clone()),
-                format!(
-                    "design.configurations[{}].overrides.parameters.{}",
-                    before.id, stored.id
+                (
+                    "configurations",
+                    before.id.as_str(),
+                    &format!(".overrides.parameters.{}", stored.id),
                 ),
                 written,
             )?;

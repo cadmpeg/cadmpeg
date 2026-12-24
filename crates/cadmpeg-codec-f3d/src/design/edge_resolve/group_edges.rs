@@ -23,8 +23,6 @@ use crate::records::topology::construction::{
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::fillet::DesignFilletRadiusGroup;
 use crate::records::topology::historical_context::AsmFaceBoundary;
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::EdgeId;
@@ -284,11 +282,10 @@ impl<'a> treatment_sets::Records<'a> for ScopeRecords<'_, 'a> {
 /// Read the edges of the groups of each fillet, chamfer, flange, hem and
 /// patch from their records.
 pub(crate) fn resolve<'a>(
-    ctx: &DecodeContext<'_>,
     sources: Sources<'a>,
     (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
     losses: &mut Vec<LossNote>,
-) -> Result<Resolved<'a>, CodecError> {
+) -> Resolved<'a> {
     let mut resolved = Resolved {
         treatments: Vec::new(),
         groups: Vec::new(),
@@ -307,7 +304,7 @@ pub(crate) fn resolve<'a>(
         };
         match scope.payload() {
             DesignScopePayload::Fillet(_) | DesignScopePayload::Chamfer(_) => {
-                let treatment = treatment(ctx, &records, histories, losses)?;
+                let treatment = treatment(&records, histories, losses);
                 resolved.treatments.extend(treatment);
             }
             DesignScopePayload::EdgeFlange(_) => {
@@ -318,9 +315,8 @@ pub(crate) fn resolve<'a>(
                         sources.operands,
                         sources.identities,
                         previous,
-                        ctx,
                         losses,
-                    )?;
+                    );
                     let edges =
                         super::mark_side_neighbor_selection(group, sources.operands, edges, losses);
                     resolved.groups.push((group, edges));
@@ -337,8 +333,7 @@ pub(crate) fn resolve<'a>(
                             scope,
                             histories_of_scope(&scope.id, scope_histories, histories),
                         ),
-                        ctx,
-                    )?;
+                    );
                     let edges =
                         super::mark_side_neighbor_selection(group, sources.operands, edges, losses);
                     resolved.groups.push((group, edges));
@@ -353,8 +348,7 @@ pub(crate) fn resolve<'a>(
                         sources.identities,
                         sources.boundaries,
                         previous,
-                        ctx,
-                    )?;
+                    );
                     let edges =
                         super::mark_side_neighbor_selection(group, sources.operands, edges, losses);
                     resolved.groups.push((group, edges));
@@ -363,15 +357,14 @@ pub(crate) fn resolve<'a>(
             _ => {}
         }
     }
-    Ok(resolved)
+    resolved
 }
 
 fn treatment<'a>(
-    ctx: &DecodeContext<'_>,
     records: &ScopeRecords<'_, 'a>,
     histories: &[AsmHistory],
     losses: &mut Vec<LossNote>,
-) -> Result<Option<Treatment<'a>>, CodecError> {
+) -> Option<Treatment<'a>> {
     let ScopeRecords { index, scope } = *records;
     let sources = index.sources;
     let feature = crate::record_ids::neutral_feature_id(scope);
@@ -396,7 +389,7 @@ fn treatment<'a>(
                 histories,
                 previous_state_id: scope.previous_history_state_id(),
             };
-            let selections = fillet_scope_groups(&rounds, inputs, ctx)?;
+            let selections = fillet_scope_groups(&rounds, inputs);
             let sets = rounds
                 .into_iter()
                 .zip(selections)
@@ -429,9 +422,8 @@ fn treatment<'a>(
                             treatment_radius: None,
                         },
                         None,
-                        ctx,
                         &mut notes,
-                    )?,
+                    ),
                     None => GroupEdges::Unread,
                 };
                 let setbacks = match set.bevel {
@@ -452,7 +444,7 @@ fn treatment<'a>(
             }
             (false, sets)
         }
-        _ => return Ok(None),
+        _ => return None,
     };
     for set in &mut sets {
         if let Some(group) = set.group {
@@ -469,12 +461,12 @@ fn treatment<'a>(
             losses.push(note);
         }
     }
-    Ok(Some(Treatment {
+    Some(Treatment {
         scope,
         feature,
         fillet,
         sets,
-    }))
+    })
 }
 
 impl Resolved<'_> {

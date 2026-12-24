@@ -109,7 +109,7 @@ pub(crate) enum DesignBaseFeatureConstruction {
         repeats_body_suffixes: bool,
     },
     /// Direct-modeling body-reference envelope used by the class-365/class-262 and
-    /// class-377/class-259 forms.
+    /// class-377/class-259 forms and by the inline-typed form.
     BodyBasedOnFaces {
         /// The single body suffix and the location shared by its reference views.
         body: Located<u32>,

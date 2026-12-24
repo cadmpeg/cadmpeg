@@ -2,14 +2,15 @@
 //! Parameter Data assembly and count-driven token spans.
 
 use crate::card::{
-    hollerith_marker, right_justified_number, CardScan, FramingDefect, FramingRecoveries,
-    PhysicalLine, Section,
+    counted_string, right_justified_number, CardScan, CountedString, CountedStringFault,
+    FramingDefect, FramingRecoveries, PhysicalLine, Section,
 };
 
 use crate::directory::{DirectoryEntry, QuarantinedDirectoryRecord, SeqIndex};
 use crate::global::{GlobalTable, NumericLimits, RealPrecision, ResolvedGlobal};
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::bounded_len;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -2196,126 +2197,6 @@ enum TokenizeFailure {
     Error(CodecError),
 }
 
-fn layout_hollerith(bytes: &[u8], start: usize) -> Result<Option<(usize, usize)>, CodecError> {
-    let Some(cursor) = hollerith_marker(bytes, start) else {
-        return Ok(None);
-    };
-    let count = std::str::from_utf8(&bytes[start..cursor])
-        .map_err(|_| CodecError::Malformed("IGES Hollerith count is not ASCII".into()))?
-        .parse::<usize>()
-        .map_err(|_| CodecError::Malformed("IGES Hollerith count is out of range".into()))?;
-    if count == 0 {
-        return Err(CodecError::Malformed(
-            "IGES Hollerith count must be positive".into(),
-        ));
-    }
-    let payload_start = cursor
-        .checked_add(1)
-        .ok_or_else(|| CodecError::Malformed("IGES Hollerith payload offset overflows".into()))?;
-    let payload_end = payload_start
-        .checked_add(count)
-        .ok_or_else(|| CodecError::Malformed("IGES Hollerith payload length overflows".into()))?;
-    bytes
-        .get(payload_start..payload_end)
-        .ok_or_else(|| CodecError::Malformed("IGES Hollerith payload is truncated".into()))?;
-    Ok(Some((cursor + 1, payload_end)))
-}
-
-fn push_card_slice(
-    card: &mut [u8; 64],
-    card_len: &mut usize,
-    mut rest: &[u8],
-    emit: &mut impl FnMut(&[u8]) -> Result<(), CodecError>,
-) -> Result<(), CodecError> {
-    while !rest.is_empty() {
-        if *card_len == 64 {
-            emit(card)?;
-            *card_len = 0;
-        }
-        let take = (64 - *card_len).min(rest.len());
-        card[*card_len..*card_len + take].copy_from_slice(&rest[..take]);
-        *card_len += take;
-        rest = &rest[take..];
-    }
-    Ok(())
-}
-
-/// Lay out an entity's logical Parameter Data into 64-column payloads.
-///
-/// A Hollerith header is kept together while its counted payload may cross a
-/// card. Numeric fields are moved to the next card when their delimiter would
-/// otherwise cross the card boundary. Bytes after the record delimiter are
-/// comment payload and may use the remaining card space without token rules.
-pub(crate) fn for_each_parameter_card(
-    bytes: &[u8],
-    mut emit: impl FnMut(&[u8]) -> Result<(), CodecError>,
-) -> Result<(), CodecError> {
-    let mut fields = Vec::new();
-    let mut cursor = 0_usize;
-    loop {
-        let start = cursor;
-        let mut end = cursor;
-        if let Some((_, payload_end)) = layout_hollerith(bytes, cursor)? {
-            end = payload_end;
-        }
-        while end < bytes.len() && !matches!(bytes[end], b',' | b';') {
-            end += 1;
-        }
-        let delimiter = bytes.get(end).ok_or_else(|| {
-            CodecError::Malformed("IGES Parameter Data delimiter is missing".into())
-        })?;
-        end += 1;
-        fields.push(start..end);
-        cursor = end;
-        if *delimiter == b';' {
-            break;
-        }
-    }
-
-    let mut card = [b' '; 64];
-    let mut card_len = 0_usize;
-
-    for field in fields.iter().map(|range| &bytes[range.clone()]) {
-        let leading = field
-            .iter()
-            .position(|byte| !byte.is_ascii_whitespace())
-            .unwrap_or(field.len());
-        let header_end = if leading < field.len() {
-            layout_hollerith(field, leading)?.map(|(header_end, _)| header_end)
-        } else {
-            None
-        };
-        let minimum = header_end.unwrap_or(field.len());
-        if minimum > 64 {
-            return Err(CodecError::Malformed(
-                "IGES generated Parameter Data field exceeds one card".into(),
-            ));
-        }
-        if card_len + minimum > 64 {
-            card[card_len..].fill(b' ');
-            emit(&card)?;
-            card_len = 0;
-        }
-        push_card_slice(&mut card, &mut card_len, field, &mut emit)?;
-    }
-
-    push_card_slice(&mut card, &mut card_len, &bytes[cursor..], &mut emit)?;
-    if card_len > 0 {
-        emit(&card[..card_len])?;
-    }
-    Ok(())
-}
-
-/// Lay out an entity's logical Parameter Data into 64-column payloads.
-pub(crate) fn layout_parameter_cards(bytes: &[u8]) -> Result<Vec<Vec<u8>>, CodecError> {
-    let mut cards = Vec::with_capacity(bytes.len() / 64 + 1);
-    for_each_parameter_card(bytes, |card| {
-        cards.push(card.to_vec());
-        Ok(())
-    })?;
-    Ok(cards)
-}
-
 /// Both parse results of the Parameter Data section.
 pub(crate) struct ParameterAssembly {
     pub(crate) records: Vec<ParameterRecord>,
@@ -2341,44 +2222,39 @@ fn card_boundary_within(card_boundaries: &[usize], start: usize, end: usize) -> 
         .is_some_and(|boundary| *boundary <= end)
 }
 
+/// The payload of a Parameter Data string, which has at least one byte.
+fn string_payload(string: CountedString) -> Result<Range<usize>, ParameterDefect> {
+    match string.payload {
+        Err(CountedStringFault::Count) => Err(ParameterDefect::HollerithCountUnreadable),
+        Err(CountedStringFault::Truncated) => Err(ParameterDefect::HollerithPayloadTruncated),
+        Ok(payload) if payload.is_empty() => Err(ParameterDefect::HollerithCountZero),
+        Ok(payload) => Ok(payload),
+    }
+}
+
 fn hollerith(
     bytes: &[u8],
     card_boundaries: &[usize],
     start: usize,
     global_table: GlobalTable,
 ) -> Result<Option<(Token, usize)>, TokenizeFailure> {
-    let Some(cursor) = hollerith_marker(bytes, start) else {
+    let Some(string) = counted_string(bytes, start) else {
         return Ok(None);
     };
-    if card_boundary_within(card_boundaries, start, cursor) {
+    if card_boundary_within(card_boundaries, start, string.header_end - 1) {
         return Err(TokenizeFailure::Defect(
             ParameterDefect::HollerithHeaderCrossesCard,
             start,
         ));
     }
-    let unreadable_count =
-        || TokenizeFailure::Defect(ParameterDefect::HollerithCountUnreadable, start);
-    let count = std::str::from_utf8(&bytes[start..cursor])
-        .map_err(|_| unreadable_count())?
-        .parse::<usize>()
-        .map_err(|_| unreadable_count())?;
-    if count == 0 {
-        return Err(TokenizeFailure::Defect(
-            ParameterDefect::HollerithCountZero,
-            start,
-        ));
-    }
-    let end = cursor
-        .checked_add(1)
-        .and_then(|payload_start| payload_start.checked_add(count))
-        .ok_or_else(unreadable_count)?;
-    let payload = bytes.get(cursor + 1..end).ok_or(TokenizeFailure::Defect(
-        ParameterDefect::HollerithPayloadTruncated,
-        start,
-    ))?;
-    if payload.iter().copied().any(|byte| {
-        !byte.is_ascii() || (byte.is_ascii_control() && !matches!(global_table, GlobalTable::V4_0))
-    }) {
+    let payload =
+        string_payload(string).map_err(|defect| TokenizeFailure::Defect(defect, start))?;
+    let end = payload.end;
+    let payload = &bytes[payload];
+    if payload
+        .iter()
+        .any(|byte| global_table.string_byte_is_forbidden(*byte))
+    {
         return Err(TokenizeFailure::Defect(
             ParameterDefect::HollerithForbiddenByte,
             start,
@@ -2432,26 +2308,10 @@ fn macro_hollerith_end(
     bytes: &[u8],
     start: usize,
 ) -> Result<Option<usize>, (ParameterDefect, usize)> {
-    let Some(cursor) = hollerith_marker(bytes, start) else {
-        return Ok(None);
-    };
-    let count = std::str::from_utf8(&bytes[start..cursor])
-        .ok()
-        .and_then(|text| text.parse::<usize>().ok())
-        .ok_or((ParameterDefect::HollerithCountUnreadable, start))?;
-    if count == 0 {
-        return Err((ParameterDefect::HollerithCountZero, start));
-    }
-    let payload_start = cursor
-        .checked_add(1)
-        .ok_or((ParameterDefect::HollerithPayloadTruncated, start))?;
-    let payload_end = payload_start
-        .checked_add(count)
-        .ok_or((ParameterDefect::HollerithPayloadTruncated, start))?;
-    if bytes.get(payload_start..payload_end).is_none() {
-        return Err((ParameterDefect::HollerithPayloadTruncated, start));
-    }
-    Ok(Some(payload_end))
+    counted_string(bytes, start)
+        .map(|string| string_payload(string).map(|payload| payload.end))
+        .transpose()
+        .map_err(|defect| (defect, start))
 }
 
 fn macro_next_field(
@@ -3066,25 +2926,10 @@ impl<'s, 'a> ParameterCards<'s, 'a> {
             debug_assert_eq!(usize::try_from(sequence).ok(), Some(lines.len() + 1));
             lines.push(line);
         }
-        let back_pointers = if lines.len() < BACK_POINTER_CHUNK {
-            lines.iter().map(|line| back_pointer(line)).collect()
-        } else {
-            let chunks: Vec<_> = lines.chunks(BACK_POINTER_CHUNK).collect();
-            let chunk_fn = |at: usize| -> Vec<Option<u32>> {
-                chunks[at].iter().map(|line| back_pointer(line)).collect()
-            };
-            let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-                chunks.len(),
-                &chunk_fn,
-                || Some(()),
-                |(): &(), at| chunk_fn(at),
-            );
-            let mut back_pointers = Vec::with_capacity(lines.len());
-            for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
-                back_pointers.extend(chunk);
-            }
-            back_pointers
-        };
+        let mut back_pointers = Vec::with_capacity(lines.len());
+        back_pointers.extend(
+            Schedule::default().map_chunks(&lines, BACK_POINTER_CHUNK, |line| back_pointer(line)),
+        );
         Self {
             lines,
             back_pointers,
@@ -3468,27 +3313,15 @@ pub(crate) fn assemble(
     // Each entity reads only its own cards, so chunks of entities tokenize
     // on worker threads; the results join in entity order, and the first
     // error in that order is the one a serial pass returns.
-    let chunks = ownership.chunks(TOKENIZE_CHUNK).collect::<Vec<_>>();
-    let chunk = |at: usize| -> Result<Vec<Assembled>, CodecError> {
-        chunks[at]
-            .iter()
-            .map(|owned| assemble_owned(owned, &lines, global))
-            .collect()
-    };
-    let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-        chunks.len(),
-        &chunk,
-        || Some(()),
-        |(): &(), at| chunk(at),
-    );
+    let assembled = Schedule::default().map_chunks(&ownership, TOKENIZE_CHUNK, |owned| {
+        assemble_owned(owned, &lines, global)
+    });
     let mut records = Vec::new();
     let mut quarantined = Vec::new();
-    for assembled in ordered.serial.into_iter().chain(ordered.parallel) {
-        for assembled in assembled? {
-            match assembled {
-                Assembled::Record(record) => records.push(record),
-                Assembled::Quarantined(record) => quarantined.push(record),
-            }
+    for assembled in assembled {
+        match assembled? {
+            Assembled::Record(record) => records.push(record),
+            Assembled::Quarantined(record) => quarantined.push(record),
         }
     }
     let trailing_pointer_analysis = {
@@ -3499,52 +3332,19 @@ pub(crate) fn assemble(
                 .map(|record| (record.directory_sequence, record)),
         );
         let global_table = global.global_table();
-        let analyzed: Vec<(u32, TrailingPointerAnalysis)> =
-            if records.len() < TRAILING_ANALYSIS_CHUNK {
-                records
-                    .iter()
-                    .map(|record| {
-                        (
-                            record.directory_sequence,
-                            analyze_trailing_pointer_groups_with_records_for_global_table(
-                                record,
-                                &entries,
-                                &record_by_directory,
-                                global_table,
-                            ),
-                        )
-                    })
-                    .collect()
-            } else {
-                let record_chunks: Vec<_> = records.chunks(TRAILING_ANALYSIS_CHUNK).collect();
-                let chunk_fn = |at: usize| -> Vec<(u32, TrailingPointerAnalysis)> {
-                    record_chunks[at]
-                        .iter()
-                        .map(|record| {
-                            (
-                                record.directory_sequence,
-                                analyze_trailing_pointer_groups_with_records_for_global_table(
-                                    record,
-                                    &entries,
-                                    &record_by_directory,
-                                    global_table,
-                                ),
-                            )
-                        })
-                        .collect()
-                };
-                let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-                    record_chunks.len(),
-                    &chunk_fn,
-                    || Some(()),
-                    |(): &(), at| chunk_fn(at),
-                );
-                let mut out = Vec::with_capacity(records.len());
-                for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
-                    out.extend(chunk);
-                }
-                out
-            };
+        let analyzed = Schedule::default()
+            .map_chunks(&records, TRAILING_ANALYSIS_CHUNK, |record| {
+                (
+                    record.directory_sequence,
+                    analyze_trailing_pointer_groups_with_records_for_global_table(
+                        record,
+                        &entries,
+                        &record_by_directory,
+                        global_table,
+                    ),
+                )
+            })
+            .collect::<Vec<_>>();
         let unique_sorted = records
             .windows(2)
             .all(|pair| pair[0].directory_sequence < pair[1].directory_sequence);

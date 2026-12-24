@@ -13,6 +13,7 @@
 
 use std::sync::Arc;
 
+use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -316,24 +317,6 @@ fn bits<const N: usize>(values: [f64; N]) -> [u64; N] {
     values.map(f64::to_bits)
 }
 
-/// The solution of the 3×3 system with rows `rows`, whose first two rows
-/// have the cross product `a_cross_b`, and right side `rhs`.
-fn solve3(rows: [Vector3; 3], a_cross_b: Vector3, rhs: [f64; 3]) -> Option<Vector3> {
-    let [a, b, c] = rows;
-    let b_cross_c = b.cross(c);
-    let det = a.dot(b_cross_c);
-    if !det.is_finite() || det == 0.0 {
-        return None;
-    }
-    let solution = combine(&[
-        (rhs[0], b_cross_c),
-        (rhs[1], c.cross(a)),
-        (rhs[2], a_cross_b),
-    ])
-    .scale(1.0 / det);
-    solution.is_finite().then_some(solution)
-}
-
 /// The components of `vector`.
 fn components(vector: Vector3) -> [f64; 3] {
     [vector.x, vector.y, vector.z]
@@ -370,17 +353,18 @@ fn apply(rows: &[Vector3; 3], vector: Vector3) -> Vector3 {
 type Rows = [Vector3; 3];
 
 /// The gradient in the ball centre `C` of `(C − A)·T`, for the section axis
-/// `T = N·scale` with `N = g0 × g1` and `|T| = 1`, at `offset = C − A`. The
-/// term in `dT/dC` reads the distance Hessians `hessians`; it is of the
-/// order of the offset across `T` over `|N|`, which does not vanish where
-/// the contact directions turn parallel.
+/// `T = N·scale` with the cross product `N = g0 × g1` of `contacts` and
+/// `|T| = 1`, at `offset = C − A`. The term in `dT/dC` reads the distance
+/// Hessians `hessians`; it is of the order of the offset across `T` over `|N|`,
+/// which does not vanish where the contact directions turn parallel.
 fn plane_row(
     offset: Vector3,
     axis: Vector3,
     scale: f64,
-    [g0, g1]: [Vector3; 2],
+    contacts: &NormalPair,
     hessians: &[Rows; 2],
 ) -> Vector3 {
+    let [g0, g1] = contacts.normals();
     let lever = combine(&[(1.0, offset), (-offset.dot(axis), axis)]).scale(scale);
     combine(&[
         (1.0, axis),
@@ -794,29 +778,16 @@ impl<'ir> CanalChart<'ir> {
                 seeded[index] && seeds[index].map(bits) != Some(bits(feet[index].seed))
             });
             seeds = feet.map(|foot| Some(foot.seed));
-            let away = feet.map(|foot| centre.vector_from(foot.point));
-            let distances = away.map(|vector| vector.norm());
-            if distances.iter().any(|d| !d.is_finite() || *d == 0.0) {
-                return Err(no_value("the ball centre lies on a blend support"));
-            }
-            let gradients = [
-                away[0].scale(1.0 / distances[0]),
-                away[1].scale(1.0 / distances[1]),
-            ];
-            let contact_cross = gradients[0].cross(gradients[1]);
-            let tangent = contact_cross.unit().map_or(normal, |tangent| {
-                if tangent.dot(normal) < 0.0 {
-                    tangent.scale(-1.0)
-                } else {
-                    tangent
-                }
-            });
+            let (contacts, distances) =
+                NormalPair::from_contacts(centre, feet.map(|foot| foot.point))
+                    .ok_or_else(|| no_value("the ball centre lies on a blend support"))?;
+            let tangent = contacts.tangent().unwrap_or(normal);
             let residual = [
                 distances[0] - r,
                 distances[1] - r,
                 centre.vector_from(anchor).dot(tangent),
             ];
-            let length = contact_cross.norm();
+            let length = contacts.cross().norm();
             let reach = centre.vector_from(anchor);
             let across = combine(&[(1.0, reach), (-reach.dot(tangent), tangent)]).norm();
             let turns = length > 0.0
@@ -828,29 +799,27 @@ impl<'ir> CanalChart<'ir> {
             };
             let row = match hessians {
                 Some((_, hessians)) => {
-                    let sign = if contact_cross.dot(tangent) < 0.0 {
-                        -1.0
-                    } else {
-                        1.0
-                    };
-                    plane_row(reach, tangent, sign / length, gradients, &hessians)
+                    plane_row(reach, tangent, 1.0 / length, &contacts, &hessians)
                 }
                 None => tangent,
             };
             // The moves in the section plane that change one distance by one;
             // the distances fix the centre along them to `resolution` only.
-            let det = tangent.dot(contact_cross);
+            let det = tangent.dot(contacts.cross());
+            let [first, second] = contacts.normals();
             let duals = [
-                gradients[1].cross(tangent).scale(1.0 / det),
-                tangent.cross(gradients[0]).scale(1.0 / det),
+                second.cross(tangent).scale(1.0 / det),
+                tangent.cross(first).scale(1.0 / det),
             ];
             let band = resolution * (1.0 + row.dot(duals[0]).abs() + row.dot(duals[1]).abs());
             let solved = residual[0].abs() <= resolution
                 && residual[1].abs() <= resolution
                 && residual[2].abs() <= band;
             converged = solved.then_some((feet, centre));
-            let rows = [gradients[0], gradients[1], row];
-            let step = solve3(rows, contact_cross, residual.map(|value| -value))
+            let step = contacts
+                .step(row, residual.map(|value| -value), f64::MIN_POSITIVE)
+                .map(|terms| combine(&terms))
+                .filter(Vector3::is_finite)
                 .ok_or_else(|| no_value("the ball centre is not determined"))?;
             let length = step.norm();
             if solved && length >= previous {
@@ -1099,7 +1068,8 @@ impl<'ir> CanalChart<'ir> {
             return Ok(None);
         };
         let [g0, g1] = normals;
-        let cross = g0.cross(g1);
+        let contacts = NormalPair::new(normals);
+        let cross = contacts.cross();
         let length = cross.norm();
         if !length.is_finite() || length <= 0.0 {
             return Ok(None);
@@ -1110,14 +1080,18 @@ impl<'ir> CanalChart<'ir> {
             frame.centre.vector_from(cache.anchor),
             axis,
             sign / length,
-            normals,
+            &contacts,
             &hessians,
         );
-        let Some(centre_rate) = solve3(
-            [g0, g1, row],
-            cross,
-            [0.0, 0.0, cache.anchor_rate.dot(axis)],
-        ) else {
+        let Some(centre_rate) = contacts
+            .step(
+                row,
+                [0.0, 0.0, cache.anchor_rate.dot(axis)],
+                f64::MIN_POSITIVE,
+            )
+            .map(|terms| combine(&terms))
+            .filter(Vector3::is_finite)
+        else {
             return Ok(None);
         };
         let turns = [

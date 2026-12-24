@@ -29,6 +29,7 @@ use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSn
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::layout::directory_entry as dir_entry;
 use crate::layout::directory_file_payload as file_payload;
@@ -41,6 +42,7 @@ use crate::layout::segment_stream_wrapper_c0_45 as wrapper_c0_45;
 use crate::layout::segment_stream_wrapper_c0_57 as wrapper_c0_57;
 use crate::layout::splmsstr_header as splmsstr;
 use crate::layout::ug_part_segment_index_row as index_row;
+use crate::loss::NxLossCode;
 
 /// The eight-byte signature used to identify an SPLMSSTR container.
 pub(crate) const MAGIC: &[u8; 8] = &splmsstr::MAGIC_VALUE;
@@ -278,6 +280,17 @@ impl Region {
 }
 
 impl<'a> Container<'a> {
+    /// One loss for each deviation of the compound file of a legacy part.
+    pub(crate) fn deviation_losses(&self) -> impl Iterator<Item = LossNote> + '_ {
+        let deviations: &[String] = match &self.layout {
+            ContainerLayout::LegacyCfb { deviations, .. } => deviations,
+            ContainerLayout::Modern { .. } => &[],
+        };
+        deviations
+            .iter()
+            .map(|deviation| NxLossCode::ContainerNoncanonical.note(deviation.clone()))
+    }
+
     /// An empty container that carries only externally supplied streams.
     #[cfg(test)]
     pub(crate) fn empty() -> Self {
@@ -1071,7 +1084,7 @@ pub(crate) fn parse_extref_reference_pairs(
 }
 
 /// Layout-specific facts of a parsed NX container.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ContainerLayout {
     /// Modern SPLMSSTR framing and its footer metadata.
     Modern {
@@ -1087,6 +1100,8 @@ pub(crate) enum ContainerLayout {
     LegacyCfb {
         /// Version byte in the UGII payload.
         version: u8,
+        /// One message for each deviation of the compound file.
+        deviations: Vec<String>,
     },
 }
 
@@ -1101,8 +1116,8 @@ pub(crate) struct Footer {
 
 impl ContainerLayout {
     /// Version byte selected by this container's grammar.
-    pub(crate) fn version(self) -> u8 {
-        match self {
+    pub(crate) fn version(&self) -> u8 {
+        match *self {
             Self::Modern { version, .. } | Self::LegacyCfb { version, .. } => version,
         }
     }
@@ -1447,7 +1462,6 @@ pub(crate) fn scan_legacy<'a>(
     root: View<'a>,
 ) -> Result<(Container<'a>, View<'a>), CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
-    snapshot.require_canonical()?;
     let part = snapshot
         .stream("UG_PART/UG_PART")
         .ok_or_else(|| CodecError::WrongFormat("missing legacy UG_PART/UG_PART stream".into()))?;
@@ -1471,6 +1485,10 @@ pub(crate) fn scan_legacy<'a>(
         let CompoundEntry::Stream(stream) = entry else {
             continue;
         };
+        if stream.id() != part_id && stream.chain_error().is_some() {
+            stream_spans.insert(stream.id(), (logical_offset, 0));
+            continue;
+        }
         let view = if stream.id() == part_id {
             part_view
         } else {
@@ -1505,7 +1523,10 @@ pub(crate) fn scan_legacy<'a>(
     let version = payload_prefix[legacy_ugii_payload_prefix::VERSION];
     let mut container = Container {
         data: SourceImage::Borrowed(logical_data),
-        layout: ContainerLayout::LegacyCfb { version },
+        layout: ContainerLayout::LegacyCfb {
+            version,
+            deviations: snapshot.deviation_notes(|_| false).collect(),
+        },
         entries,
         fastload_table: None,
         indexed_section_layouts: OnceLock::new(),

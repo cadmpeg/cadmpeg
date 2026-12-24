@@ -81,6 +81,50 @@ fn a_sheet_of_whole_bounded_surfaces_round_trips_as_a_geometric_set() {
     assert!(face.loops.stated().next().is_none());
 }
 
+/// A spline whose declared normal opposes the cross product of its partials
+/// makes a set member with the opposite normal. A face against that normal is
+/// such a member, and a face along it is a bounded face. Each keeps its side.
+#[test]
+fn a_whole_patch_keeps_its_side() {
+    use crate::test_support::curve_bounded::unit_square_patch_declaring;
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    use cadmpeg_ir::topology::Sense;
+    let upward = |ir: &CadIr| {
+        let [face] = ir.geometry.faces.as_slice() else {
+            panic!("one face: {:#?}", ir.geometry.faces);
+        };
+        let surface = ir
+            .geometry
+            .surfaces
+            .iter()
+            .find(|surface| surface.id == face.surface);
+        let Some(SolvedSurfaceGeometry::Nurbs(patch)) = surface.and_then(|s| s.geometry.solved())
+        else {
+            panic!("a patch: {surface:#?}");
+        };
+        let rows = patch.control_grid();
+        let corner = rows[0][0].get();
+        let along_u = rows[1][0].get().vector_from(corner);
+        let along_v = rows[0][1].get().vector_from(corner);
+        (along_u.cross(along_v).z > 0.0)
+            == (patch.normal_reversed() == (face.sense == Sense::Reversed))
+    };
+    for declared_against in [false, true] {
+        for sense in [Sense::Forward, Sense::Reversed] {
+            let mut ir = whole_patch_sheet();
+            ir.geometry.faces[0].sense = sense;
+            ir.geometry.surfaces[0].geometry =
+                SurfaceGeometry::Solved(unit_square_patch_declaring(declared_against));
+            let text = written_step(&ir, StepSchema::Ap214).0;
+            assert_eq!(
+                text.matches("= GEOMETRIC_SET(").count(),
+                usize::from(declared_against == (sense == Sense::Reversed))
+            );
+            assert_eq!(upward(decode_source(text).ir()), upward(&ir));
+        }
+    }
+}
+
 /// The `#n = TYPE(...)` records of a written file, by instance number:
 /// simple records only, which is every record the walk below follows.
 fn records(text: &str) -> std::collections::HashMap<u64, (&str, &str)> {

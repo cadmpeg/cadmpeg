@@ -5444,7 +5444,9 @@
     "codec_digests": {},
     "content_digest": "8d75c1e4f18bc5bf5f56e70dc81d7a8bf12f85a380dc38d53ffeb2b4e3749d9e",
     "decode_digest": "34601f42a19306748725d7278e18dc454480617f3852fd4fbf61bee6afe08bd4",
-    "file_digests": {},
+    "file_digests": {
+      "alibre:xref:product-definition#m0": "c29e5781a594201b8ed4eec4768f6a99489d66891d4c02eb6428476c020f6f73"
+    },
     "retained_records": {},
     "unrepresented": []
   }

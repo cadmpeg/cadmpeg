@@ -13,6 +13,7 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, Identity, LoopId, PcurveId, PointId, RegionId,
     ShellId, SurfaceId, VertexId,
 };
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop as IrLoop, PcurveUse, Point, Region, Sense, Shell,
@@ -30,7 +31,7 @@ use super::super::sweep::profiles::line_pcurve;
 use super::super::sweep::surfaces::{sampled_sweep_circle_range, SampledCircleRange};
 use super::super::uniqueness::{exactly_one, ExactIdPositions, NumberedIdentityPositions};
 use crate::decode::analytic::carriers::{
-    geometry_section_record, native_face_orientations, ordered_face_loops,
+    enclosing_loop, geometry_section_record, native_face_orientations, ordered_face_loops,
     ordered_parameter_face_loops, periodic_twin_partners, placed_carriers,
     polygon_strictly_contains_polygon, valid_parameter_polygon,
 };
@@ -56,6 +57,7 @@ use super::{fc05_cap_pair_model_frame, fc05_model_frame, NativeSurfaceNamespaces
 mod cone_generator;
 mod cylinder_intersection;
 mod fillet_intersection;
+mod fitted_curve;
 mod regions;
 mod sampled_curve;
 
@@ -2038,8 +2040,7 @@ fn push_unwrapped_chart_point(
 ) {
     if surface_has_periodic_u(surface) {
         if let Some(previous) = polygon.last() {
-            point[0] +=
-                ((previous[0] - point[0]) / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+            point[0] = nearest_turn(point[0], previous[0], std::f64::consts::TAU);
         }
     }
     polygon.push(point);
@@ -2807,12 +2808,9 @@ fn ordered_parameter_loops_with_bounds<'a>(
     {
         return None;
     }
-    let outer = exactly_one((0..loops.len()).filter(|candidate| {
-        (0..loops.len()).all(|inner| {
-            inner == *candidate
-                || polygon_strictly_contains_polygon(&polygons[*candidate], outer_bounds[inner])
-        })
-    }))?;
+    let outer = enclosing_loop(loops.len(), |outer, inner| {
+        polygon_strictly_contains_polygon(&polygons[outer], outer_bounds[inner])
+    })?;
     let mut ordered = Vec::with_capacity(loops.len());
     ordered.push(loops[outer]);
     ordered.extend(

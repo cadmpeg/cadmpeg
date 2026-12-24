@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use serde_json::Value;
@@ -237,28 +238,10 @@ fn endpoints(entity: &SolvedEntity) -> Mapping<[[f64; 2]; 2]> {
     } = &entity.geometry
     {
         let curve = sketch::spline(degree, knots, points)?;
-        let points = curve.control_points();
-        let [from, to] = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-            curve.degree(),
-            curve.knots(),
-            points.len(),
-        )
-        .ok_or("the sweep path spline has no parameter domain")?
-        .endpoints();
-        let degree = cadmpeg_core::decode::index_from_u32(curve.degree());
-        if curve.knots().iter().take(degree + 1).any(|k| *k != from)
-            || curve
-                .knots()
-                .iter()
-                .skip(points.len())
-                .take(degree + 1)
-                .any(|k| *k != to)
-        {
-            return Err("the sweep path spline needs resolved clamped endpoints".into());
-        }
-        let first = points.first().ok_or("the sweep path spline has no poles")?;
-        let last = points.last().ok_or("the sweep path spline has no poles")?;
-        return Ok([[first.u, first.v], [last.u, last.v]]);
+        return PlanarCurve::Nurbs(curve)
+            .ends()
+            .map(|ends| ends.map(|end| [end.u, end.v]))
+            .ok_or_else(|| "the sweep path spline needs resolved clamped endpoints".into());
     }
     regions::curve_endpoints(entity)
 }

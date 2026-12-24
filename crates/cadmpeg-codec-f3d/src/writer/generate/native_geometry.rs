@@ -4,6 +4,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
+use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{
     PcurveGeometry, PcurveInlineForm, PcurveNurbs, PcurveNurbsPoles,
@@ -677,14 +678,16 @@ fn native_procedural_surface_definition(
                     .ok_or_else(|| {
                         CodecError::Malformed("taper reference curve is missing".into())
                     })?;
-                let reference = native_spline_field_curve(
-                    reference.geometry.solved().ok_or_else(|| {
-                        cadmpeg_core::CodecError::NotImplemented(
-                            "carrier has no solved geometry".into(),
-                        )
-                    })?,
-                    native_pcurve_knot_domain(pcurve.as_ref())?,
-                )?;
+                let solved_reference = || -> Result<NurbsCurve, CodecError> {
+                    native_spline_field_curve(
+                        reference.geometry.solved().ok_or_else(|| {
+                            cadmpeg_core::CodecError::NotImplemented(
+                                "carrier has no solved geometry".into(),
+                            )
+                        })?,
+                        native_pcurve_knot_domain(pcurve.as_ref())?,
+                    )
+                };
                 let subtype = match taper {
                     cadmpeg_ir::geometry::procedural_surfaces::TaperSurfaceKind::Standard {} => {
                         "taper_spl_sur"
@@ -724,7 +727,14 @@ fn native_procedural_surface_definition(
                         &support.geometry,
                         &form.support_bounds,
                     )?;
-                    native_nurbs_curve(bytes, &reference)?;
+                    if matches!(
+                        reference.geometry,
+                        CurveGeometry::Procedural { cache: None, .. }
+                    ) {
+                        native_embedded_cacheless_helix(bytes, owners, &reference.id)?;
+                    } else {
+                        native_nurbs_curve(bytes, &solved_reference()?)?;
+                    }
                     for value in form.reference_endpoints {
                         native_optional_f64(bytes, value);
                     }
@@ -743,7 +753,7 @@ fn native_procedural_surface_definition(
                 bytes.push(0x0f);
                 native_ident(bytes, subtype)?;
                 native_embedded_surface(bytes, &support.geometry)?;
-                native_nurbs_curve(bytes, &reference)?;
+                native_nurbs_curve(bytes, &solved_reference()?)?;
                 native_optional_support_pcurve(bytes, &support.geometry, pcurve.as_ref())?;
                 native_f64(bytes, parameter.get());
                 native_nurbs_surface(bytes, solved_cache)?;
@@ -5835,11 +5845,43 @@ pub(super) fn native_cacheless_procedural_curve(
     let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(helix_payload) =
         procedural.definition()
     else {
-        return Err(CodecError::NotImplemented(format!(
-            "source-less F3D cannot serialize cacheless procedural curve {}",
-            procedural.id
-        )));
+        return Ok(false);
     };
+    native_intcurve_base(bytes, false)?;
+    native_helix_scope(bytes, helix_payload)?;
+    Ok(true)
+}
+
+/// Write a cacheless helix into an embedded curve field: `intcurve`, the
+/// forward sense, and the inline `helix_int_cur` scope.
+fn native_embedded_cacheless_helix(
+    bytes: &mut Vec<u8>,
+    owners: &ProceduralOwners<'_>,
+    curve_id: &CurveId,
+) -> Result<(), CodecError> {
+    let helix_payload = match owners.curve(curve_id) {
+        [procedural] => match procedural.definition() {
+            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(helix) => {
+                Some(helix)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+    .ok_or_else(|| {
+        CodecError::NotImplemented(format!(
+            "source-less F3D cannot serialize embedded cacheless curve {curve_id}"
+        ))
+    })?;
+    native_ident(bytes, "intcurve")?;
+    bytes.push(native_bool(false));
+    native_helix_scope(bytes, helix_payload)
+}
+
+fn native_helix_scope(
+    bytes: &mut Vec<u8>,
+    helix_payload: &cadmpeg_ir::geometry::helix::HelixCurveConstruction,
+) -> Result<(), CodecError> {
     let angle_range = helix_payload.angle_range();
     let center = helix_payload.center().as_raw();
     let major = helix_payload.major();
@@ -5848,7 +5890,6 @@ pub(super) fn native_cacheless_procedural_curve(
     let apex_factor = helix_payload.apex_factor();
     let axis = helix_payload.axis();
 
-    native_intcurve_base(bytes, false)?;
     bytes.push(0x0f);
     native_ident(bytes, "helix_int_cur")?;
     for value in *angle_range {
@@ -5876,7 +5917,7 @@ pub(super) fn native_cacheless_procedural_curve(
     native_f64(bytes, apex_factor.get());
     native_vector(bytes, [axis.x, axis.y, axis.z]);
     bytes.push(0x10);
-    Ok(true)
+    Ok(())
 }
 
 fn native_embedded_surface(
@@ -6886,6 +6927,8 @@ fn native_embedded_cone(
 pub(super) enum NativePcurveForm<'a> {
     Inline(Cow<'a, PcurveInlineForm>),
     Reference {
+        /// Whether the pcurve runs against its companion.
+        reversed: bool,
         uv_offset: [f64; 2],
         companion_ref: i64,
     },
@@ -6899,6 +6942,7 @@ pub(super) fn native_pcurve(
 ) -> Result<(), CodecError> {
     let inline = match form {
         NativePcurveForm::Reference {
+            reversed,
             uv_offset,
             companion_ref,
         } => {
@@ -6906,7 +6950,7 @@ pub(super) fn native_pcurve(
             native_ref(bytes, -1);
             native_i64(bytes, -1);
             native_ref(bytes, -1);
-            native_i64(bytes, 2);
+            native_i64(bytes, if *reversed { -2 } else { 2 });
             native_ref(bytes, *companion_ref);
             native_f64(bytes, uv_offset[0]);
             native_f64(bytes, uv_offset[1]);
@@ -6953,6 +6997,9 @@ pub(super) fn native_ref_pcurve_companion(
 
 /// NURBS form the source-less writer states for `geometry` over `range`.
 ///
+/// The form keeps the parameter of the edge, which the rational arc of a conic
+/// does not.
+///
 /// The recursion over a trimmed basis is bounded by the carrier: each pcurve
 /// nesting constructor refuses a chain past
 /// [`MAX_GEOMETRY_NESTING`](cadmpeg_ir::geometry::MAX_GEOMETRY_NESTING).
@@ -6961,70 +7008,32 @@ fn native_pcurve_geometry(
     range: [f64; 2],
 ) -> Result<Cow<'_, PcurveNurbs>, CodecError> {
     match geometry {
-        PcurveGeometry::Line(line_pcurve) => {
-            let origin = line_pcurve.origin().as_raw();
-            let direction = line_pcurve.direction().as_raw();
-            if !range.iter().all(|value| value.is_finite()) || range[0] >= range[1] {
-                return Err(CodecError::NotImplemented(
-                    "source-less F3D line pcurve requires an ordered finite range".into(),
-                ));
-            }
-            PcurveNurbs::from_lanes(
-                1,
-                vec![range[0], range[0], range[1], range[1]],
-                vec![
-                    cadmpeg_ir::math::Point2::new(
-                        origin.u + range[0] * direction.u,
-                        origin.v + range[0] * direction.v,
-                    ),
-                    cadmpeg_ir::math::Point2::new(
-                        origin.u + range[1] * direction.u,
-                        origin.v + range[1] * direction.v,
-                    ),
-                ],
-                None,
-                false,
-            )
-            .map(Cow::Owned)
-            .map_err(|error| CodecError::NotImplemented(error.to_string()))
-        }
-        PcurveGeometry::Circle(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::Ellipse(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::Harmonic(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::Hyperbolic(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::PolarHarmonic(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::PolarNurbs { .. } => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::SphericalGreatCircle(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
+        PcurveGeometry::Line(_) => match geometry.to_nurbs(range, 0) {
+            Ok(nurbs) => Ok(Cow::Owned(nurbs)),
+            Err(SplineFormError::EmptyRange { .. }) => Err(CodecError::NotImplemented(
+                "source-less F3D line pcurve requires an ordered finite range".into(),
+            )),
+            Err(error) => Err(CodecError::NotImplemented(error.to_string())),
+        },
         PcurveGeometry::Nurbs { nurbs } => Ok(Cow::Borrowed(nurbs)),
         PcurveGeometry::Trimmed(trimmed_pcurve) => {
             let parameter_range = trimmed_pcurve.parameter_range();
             let basis = trimmed_pcurve.basis();
             native_pcurve_geometry(basis, parameter_range.endpoints())
         }
-        PcurveGeometry::Parabola(_) => Err(CodecError::NotImplemented(
-            "F3D writing of this exact pcurve family is not implemented".into(),
+        PcurveGeometry::Circle(_)
+        | PcurveGeometry::Ellipse(_)
+        | PcurveGeometry::Harmonic(_)
+        | PcurveGeometry::Hyperbolic(_)
+        | PcurveGeometry::PolarHarmonic(_)
+        | PcurveGeometry::PolarNurbs { .. }
+        | PcurveGeometry::SphericalGreatCircle(_) => Err(CodecError::NotImplemented(
+            "F3D analytic pcurve writing is not supported".into(),
         )),
-        PcurveGeometry::Hyperbola(_) => Err(CodecError::NotImplemented(
-            "F3D writing of this exact pcurve family is not implemented".into(),
-        )),
-        PcurveGeometry::Offset(_) => Err(CodecError::NotImplemented(
-            "F3D writing of this exact pcurve family is not implemented".into(),
-        )),
-        PcurveGeometry::Transformed(_) => Err(CodecError::NotImplemented(
+        PcurveGeometry::Parabola(_)
+        | PcurveGeometry::Hyperbola(_)
+        | PcurveGeometry::Offset(_)
+        | PcurveGeometry::Transformed(_) => Err(CodecError::NotImplemented(
             "F3D writing of this exact pcurve family is not implemented".into(),
         )),
     }

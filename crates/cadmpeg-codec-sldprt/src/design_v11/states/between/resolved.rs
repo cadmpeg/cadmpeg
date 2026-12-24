@@ -22,14 +22,10 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
     MemberOrder, Members, PickTarget, Picked, Picks, Selection, Witness,
 };
-use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::{curve_point_solved, curve_tangent};
-use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::geometry::{Curve, InlineCurve, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::{Curve, InlineCurve};
 use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, PointId, VertexId};
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Vertex};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::brep::attrib::NativeIdentity;
 use crate::design_v11::break_corner::{Carrier, Corner};
@@ -266,85 +262,15 @@ impl<'a> Records<'a> {
                 self.vertex_point(&ends.end)?,
             ])
         });
-        let (curve_id, bounded_interval) = match &edge.carrier {
-            EdgeCarrier::Bounded(curve_id, interval) => {
-                (Some(curve_id), Some(interval.endpoints()))
-            }
-            EdgeCarrier::Curve(curve_id) => (Some(curve_id), None),
-            EdgeCarrier::Free | EdgeCarrier::Endpoints(_) => (None, None),
-        };
-        let curve = curve_id.and_then(|id| self.curves.get(id).copied());
-        let solved = curve.and_then(|record| record.geometry.solved());
-        let closed_vertex = edge
-            .ends
-            .as_ref()
-            .is_some_and(|ends| ends.start == ends.end);
-        let interval = bounded_interval.or_else(|| {
-            (edge.ends.is_none() || closed_vertex)
-                .then(|| {
-                    solved?
-                        .closed_traversal_range()
-                        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-                })
-                .flatten()
-        });
-        let mut point = None;
-        let mut direction = None;
-        if let (Some(curve_rec), Some(solved_geom), Some([start, end])) = (curve, solved, interval)
-        {
-            if start < end {
-                let mid = start.midpoint(end);
-                point = finite_or_refusal(curve_point_solved(
-                    EvaluationAdmission::Standard,
-                    solved_geom,
-                    mid,
-                ))?;
-                direction = finite_or_refusal(curve_tangent(
-                    EvaluationAdmission::Standard,
-                    &curve_rec.geometry,
-                    mid,
-                ))?
-                .and_then(UnitVector3::normalized_nonzero);
-            }
-        }
-        if point.is_none() {
-            if let Some([p0, p1]) = endpoints {
-                if p0 != p1 && solved.is_some_and(is_line_geometry) {
-                    let a = p0.get();
-                    let b = p1.get();
-                    point = FinitePoint3::new(Point3::new(
-                        a.x.midpoint(b.x),
-                        a.y.midpoint(b.y),
-                        a.z.midpoint(b.z),
-                    ));
-                    if direction.is_none() {
-                        direction =
-                            UnitVector3::normalized(Vector3::new(b.x - a.x, b.y - a.y, b.z - a.z));
-                    }
-                }
-            }
-        }
-        let curves = solved
+        let curve = edge.curve().and_then(|id| self.curves.get(id).copied());
+        let mut witness = Witness::of_edge(edge, curve, endpoints)?;
+        witness.curves = curve
+            .and_then(|curve| curve.geometry.solved())
             .and_then(InlineCurve::from_solved)
             .into_iter()
-            .collect::<Vec<_>>();
-        let witness = Witness {
-            point,
-            direction,
-            endpoints,
-            curves,
-            ..Witness::default()
-        };
-        Ok((witness.point.is_some()
-            || witness.direction.is_some()
-            || witness.endpoints.is_some()
-            || !witness.curves.is_empty())
-        .then_some(witness))
+            .collect();
+        Ok((witness != Witness::default()).then_some(witness))
     }
-}
-
-fn is_line_geometry(geometry: &SolvedCurveGeometry) -> bool {
-    matches!(geometry.unplaced(), SolvedCurveGeometry::Line(_))
 }
 
 fn one<T>(mut items: impl Iterator<Item = T>) -> Option<T> {

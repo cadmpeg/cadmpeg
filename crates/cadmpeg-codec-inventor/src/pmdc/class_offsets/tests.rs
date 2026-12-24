@@ -460,7 +460,7 @@ fn a_record_issue_of_a_class_offset_version_is_removed_and_counted() {
         };
         table.records[0].type_id = type_id("3b2477a4d1118f96000826bd0663dc09");
         table.records[0].payload = View::over_retained(&payload);
-        let mut inventory = crate::feature::inventory(&ctx, &container.rse).expect("inventory");
+        let mut inventory = crate::test_support::features(&ctx, &container.rse).expect("inventory");
         assert_eq!(inventory.issues.len(), 1, "version {version}");
         assert_eq!(
             super::take_derived_issues(&container.rse, &mut inventory.issues),

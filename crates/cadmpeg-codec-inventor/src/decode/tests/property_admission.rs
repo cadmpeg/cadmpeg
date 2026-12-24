@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_container::property_set::value::{StoredText, Value};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
 use crate::container::InventorContainer;
-use crate::decode::decode_container;
 use crate::decode::Decoded;
+use crate::decode::{decode_container, known_property_set_fmtid};
 use crate::property_set::{
     Property, PropertySection, PropertySetDescriptor, PropertySetState, PropertySetStream,
     PropertyValue,
@@ -58,10 +59,14 @@ fn parsed_property_records_are_projected() {
             properties: vec![Property {
                 id: 2,
                 name: Some("Name".into()),
-                value: PropertyValue::String {
+                value: PropertyValue::Typed {
                     type_code: 31,
-                    value: "Value".into(),
+                    value: Value::Text(StoredText {
+                        view: View::over_retained(b"V\0a\0l\0u\0e\0\0\0"),
+                        code_page: 1200,
+                    }),
                 },
+                scalar: Some("Value".into()),
                 raw: View::over_retained(b"raw"),
             }],
         },
@@ -109,10 +114,14 @@ fn assumed_property_code_page_emits_a_loss() {
             properties: vec![Property {
                 id: 7,
                 name: None,
-                value: PropertyValue::String {
+                value: PropertyValue::Typed {
                     type_code: 30,
-                    value: "synthetic".into(),
+                    value: Value::Text(StoredText {
+                        view: View::over_retained(b"synthetic\0"),
+                        code_page: 1252,
+                    }),
                 },
+                scalar: Some("synthetic".into()),
                 raw: View::over_retained(b"synthetic"),
             }],
         },
@@ -122,4 +131,43 @@ fn assumed_property_code_page_emits_a_loss() {
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::InventorLossCode::PropertySetCodePageAssumed.kind()));
+}
+
+#[test]
+fn a_title_with_a_control_character_is_an_attribute_without_it_and_a_loss() {
+    let decoded = decode_with_property_section(
+        "\u{5}summary",
+        0,
+        [0; 16],
+        PropertySection {
+            fmtid: known_property_set_fmtid("Inventor Summary Information").expect("summary fmtid"),
+            code_page: Some(1200),
+            offsets_ordered: true,
+            code_page_assumed: false,
+            dictionary_entries: 0,
+            properties: vec![Property {
+                id: 2,
+                name: None,
+                value: PropertyValue::Typed {
+                    type_code: 31,
+                    value: Value::Text(StoredText {
+                        view: View::over_retained(b"A\0\x01\0B\0\0\0"),
+                        code_page: 1200,
+                    }),
+                },
+                scalar: Some("A\u{1}B".into()),
+                raw: View::over_retained(b"raw"),
+            }],
+        },
+    );
+    let source = decoded.ir.source.as_ref().expect("source metadata");
+    assert_eq!(
+        source.attributes.get("title").map(String::as_str),
+        Some("AB")
+    );
+    assert!(decoded
+        .body
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::InventorLossCode::HeaderControlsOmitted.kind()));
 }

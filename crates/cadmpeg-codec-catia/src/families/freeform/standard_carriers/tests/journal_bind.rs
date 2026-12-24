@@ -694,6 +694,52 @@ fn offset_limits_on_a_rolling_ball_are_arc_lengths() {
 }
 
 #[test]
+fn an_offset_cone_has_the_parameters_of_its_support() {
+    use std::f64::consts::{FRAC_PI_3, FRAC_PI_6, TAU};
+
+    // The support has its apex at the origin and opens along Z by 30 degrees.
+    // The record states the angle of its rulings from the radial plane.
+    let bind = |slant: [f64; 2], distance: f64| {
+        let doubles = |values: &[f64]| -> Vec<u8> {
+            values
+                .iter()
+                .flat_map(|value| value.to_le_bytes())
+                .collect()
+        };
+        let cone = doubles(&[
+            0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, FRAC_PI_3, 0.0, 0.0, TAU,
+            slant[0], slant[1], 1.0, 1.0, 0.0, 0.0, TAU,
+        ]);
+        let mut offset = vec![0x05];
+        offset.extend(doubles(&[distance, 0.0, slant[0], TAU, slant[1]]));
+        let stream = face_stream(
+            &[b2_frame(0x29, 0x05, &cone), b2_frame(0x31, 0x05, &offset)],
+            &[0x05],
+        );
+        let bound = bind_face(&stream, 3);
+        assert_eq!(bound.count, 1);
+        bound.geometry
+    };
+    let (sine, cosine) = FRAC_PI_6.sin_cos();
+    // The support has the radius 1 where its parameters start.
+    let SurfaceGeometry::Procedural {
+        cache: Some(SolvedSurfaceGeometry::Cone(offset)),
+        ..
+    } = bind([2.0, 10.0], 1.0)
+    else {
+        panic!("expected a cached conical offset");
+    };
+    assert!((offset.radius().get() - (1.0 + cosine)).abs() < 1.0e-12);
+    assert!((offset.origin().get().z - (2.0 * cosine - sine)).abs() < 1.0e-12);
+
+    // An inward offset of the whole nappe passes through the apex.
+    assert!(matches!(
+        bind([0.0, 10.0], -1.0),
+        SurfaceGeometry::Procedural { cache: None, .. }
+    ));
+}
+
+#[test]
 fn a_class_31_offset_of_a_guide_jet_follows_its_chart() {
     // The guides are y = 0 and y = 2 over U = x, at V = 0 and V = 4.
     let mut guide = u32_guide_payload([0.0, 4.0]);

@@ -22,7 +22,7 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::DesignParameter;
 use crate::records::parameters::DesignParameterOwner;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::fillet::{DesignFilletRadiusGroup, DesignFilletRadiusLaw};
+use crate::records::topology::fillet::DesignFilletRadiusGroup;
 use cadmpeg_core::decode::View;
 
 const INDEXED_HEADER_LEN: usize = 11;
@@ -548,15 +548,7 @@ fn owned_source_kind<'a>(
     parameter_owners: &[DesignParameterOwner],
 ) -> Option<&'a str> {
     let stream = native_stream(&scope.id)?;
-    let mut owners = parameter_owners.iter().filter(|owner| {
-        native_stream(owner.id()) == Some(stream)
-            && owner.scope_record_index() == scope.record_index
-            && owner.record_index() == owner_record_index
-    });
-    let owner = owners.next()?;
-    if owners.next().is_some() {
-        return None;
-    }
+    let owner = scope.sole_owner_at(owner_record_index, parameter_owners)?;
     let mut owned = parameters.iter().filter(|parameter| {
         native_stream(&parameter.id) == Some(stream)
             && parameter.record_index == owner.parameter_record_index()
@@ -568,78 +560,17 @@ fn owned_source_kind<'a>(
 
 /// Whether radius group `group` uses the parameters that the owners of `set`
 /// reference; `owned_parameter` maps an owner record to its parameter record.
+/// A set that names no weight states nothing of the weight of its group.
 pub(crate) fn fillet_set_matches_radius_group(
     set: &DesignFilletSet,
     group: &DesignFilletRadiusGroup,
     owned_parameter: impl Fn(u32) -> Option<u32>,
 ) -> bool {
-    let law = match (&set.law, &group.law) {
-        (
-            DesignFilletSetLaw::Constant {
-                radius_owner_record_index,
-            },
-            DesignFilletRadiusLaw::Constant {
-                radius_parameter_record_index,
-            },
-        ) => owned_parameter(*radius_owner_record_index) == Some(*radius_parameter_record_index),
-        (
-            DesignFilletSetLaw::Chordal {
-                chord_length_owner_record_index,
-            },
-            DesignFilletRadiusLaw::Chordal {
-                chord_length_parameter_record_index,
-            },
-        ) => {
-            owned_parameter(*chord_length_owner_record_index)
-                == Some(*chord_length_parameter_record_index)
-        }
-        (
-            DesignFilletSetLaw::Asymmetric {
-                offset_one_owner_record_index,
-                offset_two_owner_record_index,
-                reversed: _,
-            },
-            DesignFilletRadiusLaw::Asymmetric {
-                offset_one_parameter_record_index,
-                offset_two_parameter_record_index,
-            },
-        ) => {
-            owned_parameter(*offset_one_owner_record_index)
-                == Some(*offset_one_parameter_record_index)
-                && owned_parameter(*offset_two_owner_record_index)
-                    == Some(*offset_two_parameter_record_index)
-        }
-        (
-            DesignFilletSetLaw::Variable {
-                start_radius_owner_record_index,
-                end_radius_owner_record_index,
-                middle,
-            },
-            DesignFilletRadiusLaw::Variable {
-                start_radius_parameter_record_index,
-                end_radius_parameter_record_index,
-                middle: assigned_middle,
-            },
-        ) => {
-            owned_parameter(*start_radius_owner_record_index)
-                == Some(*start_radius_parameter_record_index)
-                && owned_parameter(*end_radius_owner_record_index)
-                    == Some(*end_radius_parameter_record_index)
-                && middle.len() == assigned_middle.len()
-                && middle.iter().zip(assigned_middle).all(|(owners, row)| {
-                    owned_parameter(owners.radius_owner_record_index)
-                        == Some(row.radius_parameter_record_index)
-                        && owned_parameter(owners.position_owner_record_index)
-                            == Some(row.parameter_record_index)
-                })
-        }
-        _ => false,
-    };
-    law && match set.tangency_weight_owner_record_index {
-        Some(owner) => owned_parameter(owner)
-            .is_some_and(|record| group.tangency_weight_parameter_record_index == Some(record)),
-        None => group.tangency_weight_parameter_record_index.is_none(),
-    }
+    set.law.radius_law(&owned_parameter).as_ref() == Some(&group.law)
+        && set.tangency_weight_owner_record_index.is_none_or(|owner| {
+            owned_parameter(owner)
+                .is_some_and(|record| group.tangency_weight_parameter_record_index == Some(record))
+        })
 }
 
 /// Construction-operand groups decoded for each scope, keyed by stream, scope
@@ -660,14 +591,18 @@ pub(crate) fn decoded_group_keys(groups: &[DesignConstructionOperandGroup]) -> D
         .collect()
 }
 
-/// Clear each fillet set list that names an edge group outside the decoded
-/// construction-operand groups of its scope, or whose owners disagree with the
-/// radius group that the indexed-owner path assigns to the same edge group.
-/// Returns the scopes cleared for disagreement with a radius group.
-pub(crate) fn retain_consistent_fillet_sets(
+/// Settle the fillet sets of each scope against the radius groups that the
+/// order of the owners gives. The radius-law and `TangencyWeight` parameters
+/// of a set apply to its groups, so a group that differs takes them. A set
+/// names its edge group alone; its face group is the group that had the
+/// parameters of the edge group. A set list that names an edge group outside
+/// the decoded construction-operand groups of its scope is cleared, unless its
+/// laws project without the group. Returns the scopes with a group that
+/// differed.
+pub(crate) fn settle_fillet_sets(
     scopes: &mut [DesignParameterScope],
     decoded_groups: &DecodedGroupKeys,
-    radius_groups: &[DesignFilletRadiusGroup],
+    radius_groups: &mut [DesignFilletRadiusGroup],
     parameter_owners: &[DesignParameterOwner],
 ) -> Vec<String> {
     let mut conflicts = Vec::new();
@@ -676,18 +611,6 @@ pub(crate) fn retain_consistent_fillet_sets(
             continue;
         };
         let stream = native_stream(&scope.id);
-        let owned_parameter = |owner_record_index: u32| {
-            let mut owners = parameter_owners.iter().filter(|owner| {
-                native_stream(owner.id()) == stream
-                    && owner.scope_record_index() == scope.record_index
-                    && owner.record_index() == owner_record_index
-            });
-            let owner = owners.next()?;
-            owners
-                .next()
-                .is_none()
-                .then(|| owner.parameter_record_index())
-        };
         let grouped = sets.sets.iter().all(|set| {
             stream.is_some_and(|stream| {
                 decoded_groups.contains(&(
@@ -697,39 +620,73 @@ pub(crate) fn retain_consistent_fillet_sets(
                 ))
             })
         });
-        let agreeing = sets.sets.iter().all(|set| {
-            radius_groups
-                .iter()
-                .filter(|group| {
-                    native_stream(&group.id) == stream
-                        && group.scope_record_index == scope.record_index
-                        && group.group_record_index == set.group_record_index
-                })
-                .all(|group| fillet_set_matches_radius_group(set, group, owned_parameter))
-        });
-        if agreeing && (grouped || sets.supports_set_law_projection()) {
+        if !grouped && !sets.supports_set_law_projection() {
+            if let crate::records::feature::scope::DesignScopePayloadMut::Fillet(slot) =
+                scope.payload_mut()
+            {
+                slot.sets = None;
+            }
             continue;
         }
-        if grouped {
-            conflicts.push(scope.id.clone());
+        let owned_parameter = |owner_record_index: u32| {
+            scope
+                .sole_owner_at(owner_record_index, parameter_owners)
+                .map(DesignParameterOwner::parameter_record_index)
+        };
+        let set_of = |group: &DesignFilletRadiusGroup| {
+            sets.sets
+                .iter()
+                .find(|set| set.group_record_index == group.group_record_index)
+        };
+        let (mut edge_groups, mut face_groups) = radius_groups
+            .iter_mut()
+            .filter(|group| {
+                native_stream(&group.id) == stream && group.scope_record_index == scope.record_index
+            })
+            .partition::<Vec<_>, _>(|group| set_of(group).is_some());
+        let mut differs = false;
+        for group in &mut edge_groups {
+            let Some(set) = set_of(group) else {
+                continue;
+            };
+            if fillet_set_matches_radius_group(set, group, owned_parameter) {
+                continue;
+            }
+            differs = true;
+            let before = group.clone();
+            if let Some(law) = set.law.radius_law(owned_parameter) {
+                group.law = law;
+            }
+            if let Some(owner) = set.tangency_weight_owner_record_index {
+                group.tangency_weight_parameter_record_index = owned_parameter(owner);
+            }
+            face_groups.retain_mut(|face_group| {
+                let paired = face_group.law == before.law
+                    && face_group.tangency_weight_parameter_record_index
+                        == before.tangency_weight_parameter_record_index;
+                if paired {
+                    face_group.law = group.law.clone();
+                    face_group.tangency_weight_parameter_record_index =
+                        group.tangency_weight_parameter_record_index;
+                }
+                !paired
+            });
         }
-        if let crate::records::feature::scope::DesignScopePayloadMut::Fillet(slot) =
-            scope.payload_mut()
-        {
-            slot.sets = None;
+        if differs {
+            conflicts.push(scope.id.clone());
         }
     }
     conflicts
 }
 
-/// The loss that names the Fillet scopes whose set lists were dropped for
-/// disagreeing with their radius groups.
+/// The loss that names the Fillet scopes whose sets differ from the radius
+/// groups that the order of the owners gives.
 pub(crate) fn fillet_set_conflict_loss(
     conflicts: &[String],
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (!conflicts.is_empty()).then(|| {
         crate::loss::F3dLossCode::FeatureFilletSetConflict.note(format!(
-            "{} Fillet scope(s) store set records whose owners differ from the radius groups paired by owner order; the radius groups are kept and the set lists are dropped: {}.",
+            "{} Fillet scope(s) store set records whose owners differ from the radius groups paired by owner order; the sets are kept, and each radius group takes the parameters of its set: {}.",
             conflicts.len(),
             conflicts.join(", ")
         ))

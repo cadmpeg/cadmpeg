@@ -1,8 +1,8 @@
 use super::super::canonicalize_physical_loci;
-use crate::design_read::relations::SketchLocus;
 use crate::design_read::sketches::SketchEntity;
 use crate::test_support::design::line_entity;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 
 const EPS_PHYSICAL_LOCUS_QUANTIZATION: f64 = 1.0e-8;

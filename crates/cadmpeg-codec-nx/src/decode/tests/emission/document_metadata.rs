@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::decode::jpeg::jpeg_dimensions;
 use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 use crate::test_support::test_bytes::zlib_compress;
@@ -10,6 +9,7 @@ use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_streams::partition_stream;
 use crate::NxCodec;
 use cadmpeg_core::decode::InspectOptions;
+use cadmpeg_core::image::JpegFrame;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::report::loss::LossKind;
@@ -116,7 +116,7 @@ fn decode_exposes_strict_nx_jpeg_preview_metadata() {
 
     let mut malformed = preview;
     malformed[10..12].copy_from_slice(&16u16.to_be_bytes());
-    assert!(jpeg_dimensions(&malformed).is_none());
+    assert!(JpegFrame::read(&malformed).is_none());
     let malformed_file = prt_with_named_payloads(&[
         ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
         ("/Root/images/preview", malformed.to_vec()),

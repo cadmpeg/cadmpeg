@@ -809,6 +809,29 @@ fn decode_reports_conflicting_body_name_properties() {
     );
 }
 
+/// IGES 4.0 admits every ASCII character in a string.
+#[test]
+fn a_v4_body_name_keeps_its_control_character() {
+    let square = "106,1,5,0,0,0,1,0,1,1,0,1,0,0;";
+    let entities = [
+        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
+        OwnedTestEntity::new(106, 63, "MODEL", "00010000", square),
+        OwnedTestEntity::new(106, 63, "PCURVE", "00010500", square),
+        OwnedTestEntity::new(142, 0, "ON_SURF", "00010000", "142,0,1,5,3,3;"),
+        OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,1,1,0,7,0,1,11;"),
+        OwnedTestEntity::new(406, 15, "NAME", "00010000", "406,1,3HA\tB;"),
+    ];
+    let decoded = decode(owned_test_file_with_global(&entities, GLOBAL_V4));
+    let names: Vec<_> = decoded
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .filter_map(|body| body.name.as_deref())
+        .collect();
+    assert_eq!(names, ["A\tB"]);
+}
+
 #[test]
 fn decode_keeps_unattached_name_property_in_native_records() {
     let entities = [

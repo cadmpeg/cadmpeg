@@ -145,12 +145,7 @@ pub(in super::super) fn feature_face_selection(
         return Ok(Faces::Unread);
     };
     let native = edge_selection_native("creo:allfeatur:geoms_affected", feature_id, ids);
-    let unique = ids.iter().collect::<BTreeSet<_>>().len() == ids.len();
-    let preceding = ids.iter().all(|id| {
-        crate::surface::unique_surface_row(&scan.surfaces.rows, *id)
-            .is_some_and(|row| row.feature_id != feature_id)
-    });
-    if unique && preceding && !ids.is_empty() {
+    if !ids.is_empty() && ids.iter().all(|id| is_input_surface(scan, feature_id, *id)) {
         if let Some(faces) = generated_entity_refs(
             ids,
             &scan.surfaces.rows,
@@ -163,7 +158,34 @@ pub(in super::super) fn feature_face_selection(
             return Ok(Faces::generated(faces, native));
         }
     }
-    Ok(Faces::Native(native))
+    Ok(faces_by_id(scan, feature_id, ids, native))
+}
+
+/// Whether a feature other than `feature_id` generates the one surface `id`.
+fn is_input_surface(scan: &ContainerScan, feature_id: u32, id: u32) -> bool {
+    crate::surface::unique_surface_row(&scan.surfaces.rows, id)
+        .is_some_and(|row| row.feature_id != feature_id)
+}
+
+/// The faces `ids` that feature `feature_id` takes, by geometry id where the
+/// file holds one of their surfaces, and otherwise the record alone.
+pub(super) fn faces_by_id(
+    scan: &ContainerScan,
+    feature_id: u32,
+    ids: &[u32],
+    native: String,
+) -> crate::decode::operation::Faces {
+    use crate::decode::operation::Faces;
+    let distinct = ids.iter().collect::<BTreeSet<_>>().len() == ids.len();
+    if distinct && ids.iter().any(|id| is_input_surface(scan, feature_id, *id)) {
+        if let Some(native) = NonBlankString::new(native.clone()) {
+            return Faces::Partial {
+                ids: ids.to_vec(),
+                native,
+            };
+        }
+    }
+    Faces::Native(native)
 }
 
 /// A topology row that names one generated entity and its producing feature.

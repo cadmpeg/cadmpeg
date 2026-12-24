@@ -7,8 +7,10 @@
 //! topology projection.
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, VertexId};
-use std::collections::{BTreeMap, BTreeSet};
+use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_parasolid::xt::identity::XtIdScope;
 
@@ -228,72 +230,24 @@ pub(super) fn select_terminal_feature_bodies(
 /// carriers this leaves unreferenced through
 /// [`cadmpeg_ir::geometry::carrier_use::drop_unused_carriers`].
 fn prune_inactive_topology(ir: &mut CadIr, selected: &BTreeSet<BodyId>) {
-    ir.geometry
-        .bodies
-        .retain(|body| selected.contains(&body.id));
-    ir.geometry
-        .regions
-        .retain(|region| selected.contains(&region.body));
-    let mut regions: BTreeSet<RegionId> = BTreeSet::new();
-    for region in &ir.geometry.regions {
-        regions.insert(region.id.clone());
-    }
-    ir.geometry
-        .shells
-        .retain(|shell| regions.contains(&shell.region));
-    let mut shells: BTreeSet<ShellId> = BTreeSet::new();
-    for shell in &ir.geometry.shells {
-        shells.insert(shell.id.clone());
-    }
-    ir.geometry
-        .faces
-        .retain(|face| shells.contains(&face.shell));
-    let mut faces: BTreeSet<FaceId> = BTreeSet::new();
-    for face in &ir.geometry.faces {
-        faces.insert(face.id.clone());
-    }
-    ir.geometry
-        .loops
-        .retain(|loop_| faces.contains(&loop_.face));
-    let mut loops: BTreeSet<LoopId> = BTreeSet::new();
-    for loop_ in &ir.geometry.loops {
-        loops.insert(loop_.id.clone());
-    }
-    ir.geometry
-        .coedges
-        .retain(|coedge| loops.contains(&coedge.owner_loop));
-    let mut edges: BTreeSet<EdgeId> = BTreeSet::new();
-    for coedge in &ir.geometry.coedges {
-        edges.insert(coedge.edge.clone());
-    }
-    for shell in &ir.geometry.shells {
-        for edge in shell.wire_edges() {
-            edges.insert(edge.clone());
+    let used: HashSet<String, FastBuildHasher> = {
+        let index = BodyIndex::new(&ir.geometry);
+        let mut reached = ReachedIds::default();
+        for body in &ir.geometry.bodies {
+            if selected.contains(&body.id) {
+                index.walk(UsedRecord::Body(&body.id), |record| {
+                    reached.insert(record.as_str())
+                });
+            }
         }
+        reached.into_iter().map(str::to_owned).collect()
+    };
+    macro_rules! retain {
+        ($($arena:ident),*) => {
+            $(ir.geometry.$arena.retain(|record| used.contains(record.id.as_str()));)*
+        };
     }
-    ir.geometry.edges.retain(|edge| edges.contains(&edge.id));
-    let mut vertices: BTreeSet<VertexId> = BTreeSet::new();
-    for edge in &ir.geometry.edges {
-        vertices.extend(edge.vertices().cloned());
-    }
-    for shell in &ir.geometry.shells {
-        for vertex in shell.free_vertices() {
-            vertices.insert(vertex.clone());
-        }
-    }
-    for loop_ in &ir.geometry.loops {
-        vertices.extend(loop_.vertices().cloned());
-    }
-    ir.geometry
-        .vertices
-        .retain(|vertex| vertices.contains(&vertex.id));
-    let mut points: BTreeSet<PointId> = BTreeSet::new();
-    for vertex in &ir.geometry.vertices {
-        points.insert(vertex.point.clone());
-    }
-    ir.geometry
-        .points
-        .retain(|point| points.contains(&point.id));
+    retain!(bodies, regions, shells, faces, loops, coedges, edges, vertices, points);
 }
 
 #[cfg(test)]

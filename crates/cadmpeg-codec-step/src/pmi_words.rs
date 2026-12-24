@@ -247,6 +247,20 @@ pub(crate) fn datum_enumerator(modifier: &DatumModifier) -> Option<&'static str>
     enumerator(DATUM_MODIFIERS, modifier)
 }
 
+/// The enumerators of a datum reference or tolerance modifier that state the
+/// `limit_condition` `word`. Regardless of feature size is no modifier.
+pub(crate) fn limit_condition(word: &str) -> Option<&'static [&'static str]> {
+    let conditions: [(&str, &[&str]); 3] = [
+        (
+            "MAXIMUM_MATERIAL_CONDITION",
+            &["MAXIMUM_MATERIAL_REQUIREMENT"],
+        ),
+        ("LEAST_MATERIAL_CONDITION", &["LEAST_MATERIAL_REQUIREMENT"]),
+        ("REGARDLESS_OF_FEATURE_SIZE", &[]),
+    ];
+    arm(&conditions, word)
+}
+
 /// The modifier that an enumerator of `datum_reference_modifier_type` names.
 /// `None` is a value that the modifier cannot have. A modifier that AP242 does
 /// not name is `Native`, which has no value.

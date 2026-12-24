@@ -297,46 +297,19 @@ pub(super) fn point_position(curve: &PlanarCurve, kind: PointKind) -> Option<(f6
     match kind {
         PointKind::Start => curve_ends(curve).ok().flatten().map(|[start, _]| start),
         PointKind::End => curve_ends(curve).ok().flatten().map(|[_, end]| end),
-        PointKind::Center => match curve {
-            PlanarCurve::Circle { center, .. }
-            | PlanarCurve::Arc { center, .. }
-            | PlanarCurve::Ellipse { center, .. } => {
-                let c = center.get();
-                Some((c.u, c.v))
-            }
-            _ => None,
-        },
+        PointKind::Center => curve.center().map(|center| (center.u, center.v)),
         PointKind::Midpoint => match curve {
             PlanarCurve::Line { start, end } => {
                 let (a, b) = (start.get(), end.get());
                 Some(((a.u + b.u) * 0.5, (a.v + b.v) * 0.5))
             }
-            PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            } => {
-                let c = center.get();
-                let mid = 0.5 * (start.get() + end.get());
-                Some((
-                    c.u + radius.get() * mid.cos(),
-                    c.v + radius.get() * mid.sin(),
-                ))
-            }
-            PlanarCurve::Ellipse {
-                center,
-                major,
-                radii: [first, second],
+            PlanarCurve::Arc { start, end, .. }
+            | PlanarCurve::Ellipse {
                 range: Some([start, end]),
-            } => {
-                let c = center.get();
-                let [x, y] = major.get();
-                let mid = 0.5 * (start.get() + end.get());
-                let along = first.get() * mid.cos();
-                let across = second.get() * mid.sin();
-                Some((c.u + along * x - across * y, c.v + along * y + across * x))
-            }
+                ..
+            } => curve
+                .conic_point(0.5 * (start.get() + end.get()))
+                .map(|point| (point.u, point.v)),
             _ => None,
         },
     }

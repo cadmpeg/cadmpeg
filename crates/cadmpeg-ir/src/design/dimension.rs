@@ -156,6 +156,18 @@ pub struct ParameterRef {
     pub through: Option<OccurrencePath>,
 }
 
+impl ParameterRef {
+    /// The parameter of this document that the reference names, read through
+    /// no occurrence.
+    #[must_use]
+    pub const fn local(&self) -> Option<&ParameterId> {
+        match (&self.target, &self.through) {
+            (RefTarget::Parameter(id), None) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 /// The parameter that a [`ParameterRef`] names.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
