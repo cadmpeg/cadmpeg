@@ -570,7 +570,362 @@
           "name": "document preview"
         }
       ],
-      "attributes": [],
+      "attributes": [
+        {
+          "id": "ironcad:xt:attribute#s0-14",
+          "name": "SDL/TYSA_NAME",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "ironcad:brep:body#2"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-24-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#11"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-26-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#12"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-3-0",
+          "name": "SDL/TYSA_DENSITY.density",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "ironcad:brep:body#2"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 7800.0
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-30",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#12"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-31-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#20"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-32-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#28"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-36",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "vertex",
+              "value": "ironcad:brep:vertex#28"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-40",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "loop",
+              "value": "ironcad:brep:loop#38"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-43",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "loop",
+              "value": "ironcad:brep:loop#42"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-45",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#20"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-46",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "loop",
+              "value": "ironcad:brep:loop#34"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-47-0",
+          "name": "SDL/TYSA_COLOUR.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#17"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.9019607843137255
+            },
+            {
+              "kind": "float",
+              "value": 0.8274509803921568
+            },
+            {
+              "kind": "float",
+              "value": 0.7764705882352941
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-50",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "loop",
+              "value": "ironcad:brep:loop#51"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-53-0",
+          "name": "SDL/TYSA_COLOUR.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#52"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.9019607843137255
+            },
+            {
+              "kind": "float",
+              "value": 0.8274509803921568
+            },
+            {
+              "kind": "float",
+              "value": 0.7764705882352941
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-55-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#52"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 3
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-56-0",
+          "name": "SDL/TYSA_COLOUR.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#41"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.9019607843137255
+            },
+            {
+              "kind": "float",
+              "value": 0.8274509803921568
+            },
+            {
+              "kind": "float",
+              "value": 0.7764705882352941
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-59-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#41"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-62",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#41"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-63-0",
+          "name": "3D/EYEentityAttribute.field0",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#17"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-66",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#17"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-70",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "ironcad:brep:body#2"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-71",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "ironcad:brep:face#52"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-72",
+          "name": "SDL/TYSA_UNAME",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "ironcad:brep:body#2"
+            }
+          },
+          "values": []
+        },
+        {
+          "id": "ironcad:xt:attribute#s0-73",
+          "name": "3D/EYEEntityCallbackAttribute",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "ironcad:brep:edge#11"
+            }
+          },
+          "values": []
+        }
+      ],
       "colliders": [],
       "declared_measures": [],
       "drawings": [],
@@ -951,7 +1306,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "dd533c34e7e73022ec601bb57c0f7cc89e075f0385d7f230dbd39f6b1d89674c",
+    "content_digest": "001bc54aea5c6b11e3fb66371822cfa26aad8f2658d7de3581a0ff7d63d6cf4f",
     "decode_digest": "9ef6166cbf7c9e3f3841a4f931f7d0c78e06e155e26911b6ca500d66f120eb6c",
     "file_digests": {},
     "retained_records": {
