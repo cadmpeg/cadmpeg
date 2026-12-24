@@ -354,19 +354,48 @@ fn a_browser_node_of_the_body_or_of_no_body_agrees_with_the_body_map() {
     }
 }
 
-/// Records of other types store the members of a browser node too, with a
-/// reference to a record that is no body.
+/// A scope stores the GUID, a zero byte, a form byte, the reference count `1`,
+/// and a marked reference to the body-presentation record. It is no browser
+/// node, so the body map joins the record.
 #[test]
-fn a_record_of_another_type_is_no_browser_node() {
+fn a_scope_with_the_guid_of_a_record_is_no_browser_node() {
     for library in LIBRARIES {
         let stated = UnnamedBody {
             library,
-            nodes: &[(1, 1)],
+            nodes: &[(1, (985 << 32) | 0x0100_0000)],
             node_type: FEATURE_APPEARANCE,
             ..UNNAMED
         };
         let bound = vec![BODY_VISUAL.to_owned()];
         assert_eq!(unnamed_body(stated), (bound, 0, 0, 1), "{library}");
+    }
+}
+
+/// No registered browser node has the GUID, and the members of one follow it in
+/// another record.
+#[test]
+fn a_guid_with_the_members_of_a_browser_node_names_a_body_by_assumption() {
+    for library in LIBRARIES {
+        for version in [18, 19, 20] {
+            let unsettled = usize::from(version == 20);
+            for (entity, expected) in [
+                (985, (vec![BODY_VISUAL.to_owned()], 0, unsettled, 1)),
+                (1, (Vec::new(), 1, 0, 0)),
+            ] {
+                let stated = UnnamedBody {
+                    library,
+                    version,
+                    nodes: &[(1, entity)],
+                    node_type: FEATURE_APPEARANCE,
+                    ..UNNAMED
+                };
+                assert_eq!(
+                    unnamed_body(stated),
+                    expected,
+                    "{library} {version} {entity}"
+                );
+            }
+        }
     }
 }
 

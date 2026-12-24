@@ -1365,7 +1365,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
     }
     if mapped != 0 {
         losses.push(F3dLossCode::BodyAppearanceOwnerAssumed.note(format!(
-            "{mapped} body or bodies take their appearance from a body-presentation record that the body map alone joins to them; that the record describes them is assumed (DR-4237)."
+            "{mapped} body or bodies take their appearance from a body-presentation record that the body map alone, or a browser node of an unsettled form, joins to them; that the record describes them is assumed (DR-4237)."
         )));
     }
     if assumed_face_entries != 0 {
@@ -2101,7 +2101,8 @@ struct BodyAppearances {
     version_assumed: Vec<(u64, DesignVisualToken)>,
     /// The members of `set` that only the record of another body gives.
     owner_assumed: Vec<(u64, DesignVisualToken)>,
-    /// The appearances of a record that the body map alone joins to its body.
+    /// The appearances of a record that the body map alone, or a browser node
+    /// of a form that is not settled, joins to a body.
     map_assumed: Vec<(u64, DesignVisualToken)>,
 }
 
@@ -2137,9 +2138,10 @@ fn collect_body_appearances(
     if bodies.is_empty() {
         return Ok(out);
     }
-    let stream_nodes = crate::design::decode::presentation::browser_node_guids(bytes, metadata)?;
-    let nodes = &stream_nodes.named;
     let scanned = crate::design::decode::body::scanned_browser_node_entities(bytes);
+    let stream_nodes =
+        crate::design::decode::presentation::browser_node_guids(bytes, metadata, &scanned)?;
+    let nodes = &stream_nodes.named;
     let is_node = |guid: &str| scanned.contains_key(guid) || stream_nodes.every.contains_key(guid);
     let mut unnamed_set = Vec::new();
     let containers = metadata
@@ -2170,6 +2172,12 @@ fn collect_body_appearances(
                         && own.is_some_and(|(visual, _)| record[visual].1 == token))
             };
             let set = body_record_appearances(&record, nodes);
+            let names_assumed_node = record
+                .iter()
+                .any(|(_, value)| stream_nodes.assumed.contains(&value.to_ascii_lowercase()));
+            if names_assumed_node {
+                out.map_assumed.extend(set.iter().cloned());
+            }
             out.version_assumed.extend(
                 set.iter()
                     .filter(|(entity, token)| !settled(*entity, token))
@@ -2210,7 +2218,7 @@ fn collect_body_appearances(
                 if !settled(frame.entity_id, &token) {
                     out.version_assumed.push((frame.entity_id, token.clone()));
                 }
-                if !names_node {
+                if !names_node || names_assumed_node {
                     out.map_assumed.push((frame.entity_id, token.clone()));
                 }
                 owned.insert((frame.entity_id, token.clone()));

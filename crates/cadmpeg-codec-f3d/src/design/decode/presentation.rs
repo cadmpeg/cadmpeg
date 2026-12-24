@@ -342,13 +342,18 @@ pub(crate) struct BrowserNodeGuids {
     /// The entity suffix of each GUID, from the nodes of both forms, and none
     /// for a GUID that several entities have or whose reference is not read.
     pub(crate) every: HashMap<String, Option<u64>>,
+    /// The members of `named` that no node of the settled type version and
+    /// GUID position gives.
+    pub(crate) assumed: HashSet<String>,
 }
 
 /// Read the first GUID and the marked entity reference after it of each record
-/// that the type table registers as a browser node.
+/// that the type table registers as a browser node. A GUID of `scanned` that
+/// none of them has names its entity by assumption.
 pub(crate) fn browser_node_guids(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
+    scanned: &HashMap<String, u64>,
 ) -> Result<BrowserNodeGuids, CodecError> {
     fn insert(nodes: &mut HashMap<String, Option<u64>>, guid: String, suffix: u64) {
         nodes
@@ -368,14 +373,18 @@ pub(crate) fn browser_node_guids(
                 .as_str()
                 .eq_ignore_ascii_case(BROWSER_NODE_TYPE_GUID)
         })
-        .flat_map(|row| row.entities.values())
-        .collect::<HashSet<_>>();
+        .flat_map(|row| {
+            let version = row.version;
+            row.entities.values().map(move |entity| (*entity, version))
+        })
+        .collect::<HashMap<_, _>>();
     let mut named = HashMap::new();
     let mut every = HashMap::new();
+    let mut settled = HashSet::new();
     for frame in crate::metastream::primary_record_frames(meta, bytes.len())? {
-        if !entities.contains(&frame.entity_id) {
+        let Some(version) = entities.get(&frame.entity_id) else {
             continue;
-        }
+        };
         let record = &bytes[frame.start..frame.end];
         let Some((guid, after)) = (0..record.len()).find_map(|at| {
             lp_utf16_bounded(record, at, GUID_LEN..=GUID_LEN)
@@ -395,14 +404,33 @@ pub(crate) fn browser_node_guids(
         };
         if flag == 1 {
             insert(&mut named, guid.clone(), suffix);
+            if *version == BROWSER_NODE_TYPE_VERSION
+                && browser_node_guid(record).is_some_and(|(_, end)| end == after)
+            {
+                settled.insert(guid.clone());
+            }
         }
         insert(&mut every, guid, suffix);
     }
+    for (guid, suffix) in scanned {
+        // The reference count and the reference after the GUID of a scope read
+        // as a suffix above u32.
+        if *suffix != 0 && u32::try_from(*suffix).is_ok() && !every.contains_key(guid) {
+            named.insert(guid.clone(), Some(*suffix));
+            every.insert(guid.clone(), Some(*suffix));
+        }
+    }
+    let named = named
+        .into_iter()
+        .filter_map(|(guid, entity)| Some((guid, entity?)))
+        .collect::<HashMap<_, _>>();
     Ok(BrowserNodeGuids {
-        named: named
-            .into_iter()
-            .filter_map(|(guid, entity)| Some((guid, entity?)))
+        assumed: named
+            .keys()
+            .filter(|guid| !settled.contains(*guid))
+            .cloned()
             .collect(),
+        named,
         every,
     })
 }
@@ -1351,7 +1379,8 @@ mod tests {
                 records: vec![primary_record(43, 0), second, next],
                 secondary_records: Vec::new(),
             };
-            let nodes = super::browser_node_guids(&bytes, &meta).unwrap();
+            let scanned = crate::design::decode::body::scanned_browser_node_entities(&bytes);
+            let nodes = super::browser_node_guids(&bytes, &meta, &scanned).unwrap();
             let guid = GUID.to_ascii_lowercase();
             (nodes.named.get(&guid).copied(), nodes.every[&guid])
         };
@@ -1411,6 +1440,55 @@ mod tests {
         }
     }
 
+    /// A node of the settled type version and GUID position names its entity.
+    /// Another node, or the members of a node outside each registered node,
+    /// name one by assumption.
+    #[test]
+    fn a_browser_node_guid_of_another_form_is_assumed() {
+        const GUID: &str = "AAAAAAAA-BBBB-8CCC-9DDD-EEEEEEEEEEEE";
+        let settled = BROWSER_NODE_TYPE_VERSION;
+        let read = |type_guid: &'static str, version, lead: usize, suffix: u64| {
+            let mut bytes = Vec::new();
+            lp_ascii(&mut bytes, "256");
+            bytes.extend_from_slice(&43u32.to_le_bytes());
+            bytes.resize(bytes.len() + lead, 0);
+            lp_utf16(&mut bytes, GUID);
+            bytes.extend_from_slice(&[0, 1, 1]);
+            bytes.extend_from_slice(&suffix.to_le_bytes());
+            let base = Some(BROWSER_NODE_BASE_TYPE_GUID);
+            let row = design_type(type_guid, base, version, DESIGN_MODULE_FUSION, vec![43]);
+            let meta = crate::metastream::MetaStream {
+                types: vec![row],
+                records: vec![primary_record(43, 0)],
+                secondary_records: Vec::new(),
+            };
+            let scanned = crate::design::decode::body::scanned_browser_node_entities(&bytes);
+            assert_eq!(scanned.len(), 1);
+            let nodes = super::browser_node_guids(&bytes, &meta, &scanned).unwrap();
+            let guid = GUID.to_ascii_lowercase();
+            assert_eq!(
+                nodes.every.get(&guid).copied().flatten(),
+                nodes.named.get(&guid).copied()
+            );
+            (
+                nodes.named.get(&guid).copied(),
+                nodes.assumed.contains(&guid),
+            )
+        };
+        let node = BROWSER_NODE_TYPE_GUID;
+        let other = "B1E5B971-C007-48C9-8FF5-F4CCD91F87A4";
+        assert_eq!(read(node, settled, 10, 42), (Some(42), false));
+        assert_eq!(read(node, settled + 1, 10, 42), (Some(42), true));
+        assert_eq!(read(node, settled, 14, 42), (Some(42), true));
+        assert_eq!(read(other, settled, 10, 42), (Some(42), true));
+        assert_eq!(read(other, settled, 10, 0), (None, false));
+        // The count `1` and a marked reference to record 42.
+        assert_eq!(
+            read(other, settled, 10, (42 << 32) | 0x0100_0000),
+            (None, false)
+        );
+    }
+
     #[test]
     fn a_browser_node_without_a_guid_names_nothing() {
         let mut bytes = Vec::new();
@@ -1435,7 +1513,7 @@ mod tests {
             records: vec![primary_record(43, 0)],
             secondary_records: Vec::new(),
         };
-        let nodes = super::browser_node_guids(&bytes, &meta).unwrap();
+        let nodes = super::browser_node_guids(&bytes, &meta, &HashMap::new()).unwrap();
         assert!(nodes.named.is_empty() && nodes.every.is_empty());
     }
 
