@@ -284,6 +284,18 @@ pub(in crate::design_v11) fn state(
         })
         .map(crate::record_ids::neutral_feature_id)
         .collect::<BTreeSet<_>>();
+    // An insert whose relation is not read names the occurrence at its own
+    // placement, and the container can place another one for it.
+    let uncarried = scopes
+        .iter()
+        .filter(|scope| {
+            scope.component_insert_construction().is_none()
+                && scope
+                    .component_insert_placement()
+                    .is_some_and(|placement| placement.carrier_record_index.is_none())
+        })
+        .map(crate::record_ids::neutral_feature_id)
+        .collect::<BTreeSet<_>>();
     let is_unplaced = |placement: &Placement<'_>| {
         placement
             .by
@@ -315,7 +327,7 @@ pub(in crate::design_v11) fn state(
                 continue;
             }
             resumes |= base;
-            if open(&feature.definition.operation) {
+            if open(&feature.definition.operation) || uncarried.contains(&feature.id) {
                 unnamed.push(format!("{} in {}", feature.id, configuration.id));
             }
         }

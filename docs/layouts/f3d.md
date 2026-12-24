@@ -7813,6 +7813,8 @@ Parsed by:
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | class-`345`/class-`258` relation |
 | 21 | 1 | `first_marker` | `u8` | little | spec | the carrier reference at offset 22 · value `1` |
 | 22 | 4 | `first_carrier_record_index` | `u32` | little | spec | the carrier reference at offset 22 |
+| 32 | 1 | `no_result_flag` | `u8` | little | spec | the two state flags at offsets 32 and 33 |
+| 33 | 1 | `rolled_back_flag` | `u8` | little | spec | the two state flags at offsets 32 and 33 |
 | 34 | 1 | `second_marker` | `u8` | little | spec | the child reference at offset 35 · value `1` |
 | 35 | 4 | `second_child_record_index` | `u32` | little | spec | the child reference at offset 35 |
 | 46 | 1 | `scope_marker` | `u8` | little | spec | the scope back-reference at offset 47 · value `1` |
@@ -7821,7 +7823,7 @@ Parsed by:
 Unstated regions:
 
 - `11..21` (10 B): Ten zero bytes occupy offsets 11 through 20.
-- `26..34` (8 B): Eight zero bytes occupy offsets 26 through 33.
+- `26..32` (6 B): Six zero bytes occupy offsets 26 through 31.
 - `39..46` (7 B): Seven zero bytes occupy offsets 39 through 45.
 - `51..57` (6 B): Six zero bytes occupy offsets 51 through 56.
 
@@ -7839,6 +7841,8 @@ Parsed by:
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | a 57-byte class-`348`/class-`266` relation |
 | 21 | 1 | `first_marker` | `u8` | little | spec | the same three marked references and zero tails · value `1` |
 | 22 | 4 | `first_carrier_record_index` | `u32` | little | spec | Its first reference names a class-`341` grouped identity carrier |
+| 32 | 1 | `no_result_flag` | `u8` | little | spec | the same three marked references and zero tails |
+| 33 | 1 | `rolled_back_flag` | `u8` | little | spec | the same three marked references and zero tails |
 | 34 | 1 | `second_marker` | `u8` | little | spec | the same three marked references and zero tails · value `1` |
 | 35 | 4 | `second_record_index` | `u32` | little | spec | the same three marked references and zero tails |
 | 46 | 1 | `scope_marker` | `u8` | little | spec | the same three marked references and zero tails · value `1` |
@@ -7847,7 +7851,7 @@ Parsed by:
 Unstated regions:
 
 - `11..21` (10 B): Ten zero bytes occupy offsets 11 through 20.
-- `26..34` (8 B): Eight zero bytes follow the first relation member.
+- `26..32` (6 B): Six zero bytes occupy offsets 26 through 31.
 - `39..46` (7 B): Seven zero bytes follow the middle relation member.
 - `51..57` (6 B): Six zero bytes occupy offsets 51 through 56.
 
@@ -8111,6 +8115,8 @@ Parsed by:
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Ten zero bytes follow its indexed header |
 | 21 | 1 | `carrier_marker` | `u8` | little | spec | its marked fields start at offsets 21, 34, and 46 · value `1` |
 | 22 | 4 | `carrier_record_index` | `u32` | little | spec | The first relation member names the earlier class-`380` component-occurrence carrier |
+| 32 | 1 | `no_result_flag` | `u8` | little | spec | with the separators and state flags of the plain derived-instance relation |
+| 33 | 1 | `rolled_back_flag` | `u8` | little | spec | with the separators and state flags of the plain derived-instance relation |
 | 34 | 1 | `middle_marker` | `u8` | little | spec | its marked fields start at offsets 21, 34, and 46 · value `1` |
 | 35 | 4 | `middle_record_index` | `u32` | little | spec | its marked fields start at offsets 21, 34, and 46 |
 | 46 | 1 | `scope_marker` | `u8` | little | spec | its marked fields start at offsets 21, 34, and 46 · value `1` |
@@ -8119,7 +8125,7 @@ Parsed by:
 Unstated regions:
 
 - `11..21` (10 B): Ten zero bytes occupy offsets 11 through 20.
-- `26..34` (8 B): Eight zero bytes follow the first relation member.
+- `26..32` (6 B): Six zero bytes occupy offsets 26 through 31.
 - `39..46` (7 B): Seven zero bytes follow the middle relation member.
 - `51..57` (6 B): Six zero bytes follow the scope back-reference.
 
@@ -10186,7 +10192,8 @@ Parsed by:
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The typed relation is 177 bytes |
 | 11 | 10 | `zero_prefix` | `bytes[10]` | little | spec | It stores ten zero bytes after its indexed header and typed references at offsets 21, 74, and 126 |
 | 21 | 51 | `carrier_reference` | `bytes[51]` | little | spec | typed references at offsets 21, 74, and 126 |
-| 72 | 2 | `zero_after_carrier` | `bytes[2]` | little | spec | Two zero bytes follow the first reference |
+| 72 | 1 | `no_result_flag` | `u8` | little | spec | The two state flags of the item follow the first reference |
+| 73 | 1 | `rolled_back_flag` | `u8` | little | spec | The two state flags of the item follow the first reference |
 | 74 | 51 | `companion_reference` | `bytes[51]` | little | spec | typed references at offsets 21, 74, and 126 |
 | 125 | 1 | `zero_after_companion` | `u8` | little | spec | one zero byte follows the second · value `0` |
 | 126 | 51 | `scope_reference` | `bytes[51]` | little | spec | typed references at offsets 21, 74, and 126 |

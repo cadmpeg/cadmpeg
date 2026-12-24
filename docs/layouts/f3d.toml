@@ -26107,8 +26107,22 @@ anchor = "the carrier reference at offset 22"
 
 [[record.gap]]
 offset = 26
-size = 8
-note = "Eight zero bytes occupy offsets 26 through 33."
+size = 6
+note = "Six zero bytes occupy offsets 26 through 31."
+
+[[record.field]]
+name = "no_result_flag"
+offset = 32
+type = "u8"
+source = "spec"
+anchor = "the two state flags at offsets 32 and 33"
+
+[[record.field]]
+name = "rolled_back_flag"
+offset = 33
+type = "u8"
+source = "spec"
+anchor = "the two state flags at offsets 32 and 33"
 
 [[record.field]]
 name = "second_marker"
@@ -26188,8 +26202,22 @@ anchor = "Its first reference names a class-`341` grouped identity carrier"
 
 [[record.gap]]
 offset = 26
-size = 8
-note = "Eight zero bytes follow the first relation member."
+size = 6
+note = "Six zero bytes occupy offsets 26 through 31."
+
+[[record.field]]
+name = "no_result_flag"
+offset = 32
+type = "u8"
+source = "spec"
+anchor = "the same three marked references and zero tails"
+
+[[record.field]]
+name = "rolled_back_flag"
+offset = 33
+type = "u8"
+source = "spec"
+anchor = "the same three marked references and zero tails"
 
 [[record.field]]
 name = "second_marker"
@@ -27089,8 +27117,22 @@ anchor = "The first relation member names the earlier class-`380` component-occu
 
 [[record.gap]]
 offset = 26
-size = 8
-note = "Eight zero bytes follow the first relation member."
+size = 6
+note = "Six zero bytes occupy offsets 26 through 31."
+
+[[record.field]]
+name = "no_result_flag"
+offset = 32
+type = "u8"
+source = "spec"
+anchor = "with the separators and state flags of the plain derived-instance relation"
+
+[[record.field]]
+name = "rolled_back_flag"
+offset = 33
+type = "u8"
+source = "spec"
+anchor = "with the separators and state flags of the plain derived-instance relation"
 
 [[record.field]]
 name = "middle_marker"
@@ -33630,11 +33672,18 @@ source = "spec"
 anchor = "typed references at offsets 21, 74, and 126"
 
 [[record.field]]
-name = "zero_after_carrier"
+name = "no_result_flag"
 offset = 72
-type = "bytes[2]"
+type = "u8"
 source = "spec"
-anchor = "Two zero bytes follow the first reference"
+anchor = "The two state flags of the item follow the first reference"
+
+[[record.field]]
+name = "rolled_back_flag"
+offset = 73
+type = "u8"
+source = "spec"
+anchor = "The two state flags of the item follow the first reference"
 
 [[record.field]]
 name = "companion_reference"

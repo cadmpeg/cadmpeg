@@ -73,6 +73,33 @@ fn push_insert_relation(
     assert_eq!(bytes.len(), relation_at + 57);
 }
 
+/// Each pair of state flags at `flags_at` leaves the construction of `scope`
+/// as it is, and another byte there refuses it.
+#[track_caller]
+fn assert_state_flags_keep_the_construction(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    flags_at: usize,
+) {
+    let read = |flags: [u8; 2]| {
+        let mut stored = bytes.to_vec();
+        stored[flags_at..flags_at + 2].copy_from_slice(&flags);
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&stored);
+        (
+            tested_component_insert_construction(&stored, &records, scope),
+            super::unresolved_component_insert_carrier(&stored, &records, scope),
+        )
+    };
+    let active = read([0, 0]);
+    assert!(active.0.is_some() && active.1.is_some());
+    for flags in [[1, 0], [0, 1], [1, 1]] {
+        assert_eq!(read(flags), active, "{flags:?}");
+    }
+    for flags in [[2, 0], [0, 2]] {
+        assert_eq!(read(flags), (None, None), "{flags:?}");
+    }
+}
+
 /// Append a 261-byte identity-form `Component Insert` scope record that names
 /// `relation_record_index`, close it with its paired header, and return its
 /// decoded scope and its offset.
@@ -589,6 +616,7 @@ fn class_426_component_insert_joins_legacy_relation_and_class_369_carrier() {
     )
     .expect("class-426 component insert construction");
     assert_identity_insert(&construction, 20, 10, role);
+    assert_state_flags_keep_the_construction(&bytes, &scope, 695 + 32);
 
     let external_role = "cccccccc-dddd-eeee-ffff-000000000000_urn:adsk.test:asset";
     let mut external_bytes = bytes[..155].to_vec();
@@ -951,6 +979,7 @@ fn identity_insert_scopes_join_relation_and_external_carrier() {
         assert_eq!(construction.occurrence_identity, Some(19));
         assert_eq!(construction.carrier_record_index, 10);
         assert!(construction.placement.is_none());
+        assert_state_flags_keep_the_construction(&bytes, &scope, relation_at + 33);
         bytes[relation_at + 48..relation_at + 52].copy_from_slice(&31_u32.to_le_bytes());
         assert!(tested_component_insert_construction(&bytes, &records, &scope).is_none());
     }

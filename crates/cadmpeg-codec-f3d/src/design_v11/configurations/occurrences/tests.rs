@@ -190,6 +190,41 @@ fn a_state_that_follows_a_component_insert_is_an_assumed_one() {
     );
 }
 
+/// The container can place another occurrence for an insert whose relation is
+/// not read.
+#[test]
+fn a_cell_of_an_insert_whose_relation_is_not_read_is_charged() {
+    use crate::records::feature::assembly_features::DesignComponentInsertPlacement;
+    use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+    for (carrier_record_index, losses) in [(None, 2), (Some(52), 1)] {
+        let mut scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#30",
+            DesignFeatureKind::ComponentInsert,
+            30,
+        );
+        if let DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
+            slot.unresolved_placement = Some(DesignComponentInsertPlacement {
+                occurrence_identity: 17,
+                matrix: None,
+                carrier_record_index,
+            });
+        }
+        let part = occurrence("part", None);
+        let mut insert = feature("insert", false, places("Component Insert", &part));
+        insert.id = crate::record_ids::neutral_feature_id(&scope);
+        let occurrences = [part];
+        assert_eq!(
+            stated_beside(
+                &[scope],
+                vec![insert.clone()],
+                &occurrences,
+                &[(&insert, true)]
+            ),
+            (vec![(occurrences[0].id.clone(), Some(true))], losses)
+        );
+    }
+}
+
 #[test]
 fn a_state_that_the_features_leave_open_is_charged() {
     let copy = occurrence("copy", Some(true));

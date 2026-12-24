@@ -220,7 +220,7 @@ impl<'a> Joins<'a> {
                     }),
                 )
             }
-            (Creator::Insert, Some(scope)) => self.inserted(scope),
+            (Creator::Insert, Some(scope)) => self.inserted(stream, scope),
             (Creator::Pattern, Some(scope)) => {
                 match scope
                     .rectangular_pattern_construction()
@@ -242,23 +242,38 @@ impl<'a> Joins<'a> {
         }
     }
 
-    fn inserted(&self, scope: &DesignParameterScope) -> Joined {
-        let key = match crate::xref::component_insert_scope_reference(self.references, scope) {
-            Some(reference) => reference.id.clone(),
-            None if scope.component_insert_construction().is_some()
-                || scope.component_insert_placement().is_some() =>
-            {
-                Identity::from(crate::record_ids::neutral_component_insert_occurrence_id(
-                    scope,
-                ))
-                .as_str()
-                .to_owned()
-            }
-            None => return Joined::default(),
+    /// The occurrence of the reference that the insert `scope` selects. An
+    /// insert that selects none creates the occurrence at its own placement,
+    /// and those of the carrier that its relation names.
+    fn inserted(&self, stream: &str, scope: &DesignParameterScope) -> Joined {
+        if let Some(reference) =
+            crate::xref::component_insert_scope_reference(self.references, scope)
+        {
+            return Joined {
+                keys: vec![reference.id.clone()],
+                complete: true,
+            };
+        }
+        let carrier = match (
+            scope.component_insert_construction(),
+            scope.component_insert_placement(),
+        ) {
+            (Some(construction), _) => Some(construction.carrier_record_index),
+            (None, Some(placement)) => placement.carrier_record_index,
+            (None, None) => return Joined::default(),
         };
+        let own = Identity::from(crate::record_ids::neutral_component_insert_occurrence_id(
+            scope,
+        ));
+        let mut keys = vec![own.as_str().to_owned()];
+        if let Some(ids) =
+            carrier.and_then(|carrier| self.by_record.get(&(stream, u64::from(carrier))))
+        {
+            keys.extend(ids.iter().map(|id| (*id).to_owned()));
+        }
         Joined {
-            keys: vec![key],
-            complete: true,
+            keys,
+            complete: carrier.is_some(),
         }
     }
 }

@@ -71,9 +71,19 @@ fn typed_insert_relation_names_the_carrier_and_the_scope() {
     );
     assert!(super::super::typed_component_insert_relation(&bytes, 0, scope_at, 31).is_none());
     assert!(super::super::typed_component_insert_relation(&bytes, scope_at, 0, 30).is_none());
-    for offset in [11, 72, 73, 125] {
+    // The state flags of a suppressed or rolled-back insert.
+    for flags in [[1, 0], [0, 1], [1, 1]] {
         let mut changed = bytes.clone();
-        changed[offset] = 1;
+        changed[72..74].copy_from_slice(&flags);
+        assert_eq!(
+            super::super::typed_component_insert_relation(&changed, 0, scope_at, 30),
+            Some(10),
+            "{flags:?}"
+        );
+    }
+    for (offset, value) in [(11, 1), (72, 2), (73, 2), (125, 1)] {
+        let mut changed = bytes.clone();
+        changed[offset] = value;
         assert!(
             super::super::typed_component_insert_relation(&changed, 0, scope_at, 30).is_none(),
             "byte {offset}"

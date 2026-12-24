@@ -11,6 +11,7 @@ use super::{
     STREAM,
 };
 use crate::design::components::suppressed::{state, Sources};
+use crate::design::components::ComponentInserts;
 use crate::design::decode::new_component::GROUP_TYPE;
 use crate::design::test_support::synthetic_feature_timelines;
 use crate::loss::F3dLossCode;
@@ -18,7 +19,9 @@ use crate::records::entity_header::{
     BaseTypeGuid, DesignFeatureTimeline, DesignTimelineFrame, DesignTimelineItemTail, SegmentType,
     SegmentTypeData,
 };
-use crate::records::feature::assembly_features::DesignCopyPasteComponentOperation;
+use crate::records::feature::assembly_features::{
+    DesignComponentInsertPlacement, DesignCopyPasteComponentOperation,
+};
 use crate::records::feature::new_component::DesignNewComponent;
 use crate::records::feature::occurrence_transfer::{
     DesignOccurrenceTransferIntent, DesignOccurrenceTransferMode,
@@ -360,6 +363,99 @@ fn an_insert_without_a_reference_takes_its_own_occurrence_out() {
         losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>(),
         assumed()
     );
+}
+
+/// An insert whose own placement is read. Its relation names the carrier
+/// `carrier`, or is not read.
+fn unbound_insert(carrier: Option<u32>, tail: DesignScopeTailFlags) -> DesignParameterScope {
+    let mut scope = suppressed_scope(DesignFeatureKind::ComponentInsert, 50);
+    scope.tail_flags = Some(tail);
+    if let DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
+        slot.unresolved_placement = Some(DesignComponentInsertPlacement {
+            occurrence_identity: 17,
+            matrix: None,
+            carrier_record_index: carrier,
+        });
+    }
+    scope
+}
+
+/// The suppression of the occurrence of each of `references` and of the
+/// occurrences that the insert `scope` projects at its own placement, and the
+/// losses charged.
+fn inserted(
+    scope: DesignParameterScope,
+    references: &[XrefReference],
+) -> (Vec<Option<bool>>, Vec<LossKind>) {
+    let scopes = [scope];
+    let timelines = synthetic_feature_timelines(&scopes);
+    let mut occurrences = references
+        .iter()
+        .map(|reference| occurrence(&reference.id))
+        .collect::<Vec<_>>();
+    occurrences.extend(
+        ComponentInserts::decide(&scopes, &timelines, references)
+            .unresolved_occurrences()
+            .unwrap()
+            .1,
+    );
+    let losses = state(
+        &mut occurrences,
+        &Sources {
+            scopes: &scopes,
+            timelines: &timelines,
+            types: &[],
+            groups: &[],
+            carriers: &[],
+            references,
+        },
+    );
+    (
+        occurrences
+            .iter()
+            .map(|occurrence| occurrence.suppressed)
+            .collect(),
+        losses.into_iter().map(|loss| loss.code).collect(),
+    )
+}
+
+#[test]
+fn an_insert_whose_relation_is_not_read_charges_the_occurrence_of_the_container() {
+    let references = [resolved_role_reference()];
+    let assumed = F3dLossCode::FeatureOccurrenceSuppressionAssumed.kind();
+    for (tail, own, charges) in [
+        (flags(true, false), Some(true), 2),
+        (flags(false, true), None, 1),
+        (flags(false, false), None, 0),
+    ] {
+        assert_eq!(
+            inserted(unbound_insert(None, tail), &references),
+            (vec![None, own], vec![assumed.clone(); charges])
+        );
+    }
+}
+
+#[test]
+fn an_insert_whose_relation_is_read_takes_the_occurrences_of_its_carrier_out() {
+    let reference = resolved_role_reference();
+    let mut second = reference.clone();
+    second.id = "f3d:xref:reference#1-occurrence-0".into();
+    second.ordinal = 1;
+    let one = [reference.clone()];
+    let two = [reference, second];
+    // One reference is the occurrence of the insert. Two references of the
+    // carrier select none, and the insert also has one at its own placement.
+    for (references, stated) in [(&one[..], 1), (&two[..], 3)] {
+        for (tail, suppressed, losses) in [
+            (flags(true, false), Some(true), assumed()),
+            (flags(false, true), None, Vec::new()),
+        ] {
+            assert_eq!(
+                inserted(unbound_insert(Some(52), tail), references),
+                (vec![suppressed; stated], losses)
+            );
+        }
+    }
 }
 
 /// A pattern scope with one generated instance, which the run `instances`
