@@ -4095,7 +4095,11 @@ fn named_scalar_sequence(
             Some((if body[cursor] == 0x0d { 0.25 } else { 0.5 }, cursor + 1))
         } else if name == "half_angle" {
             scalar::decode_positive_dict(body, cursor)
-                .filter(|(value, _)| ApexConeHalfAngle::new(*value).is_some())
+                .or_else(|| {
+                    let head = *body.get(cursor)?;
+                    scalar::dict_head(head).and_then(|dict| scalar::ieee7_dict(body, cursor, dict))
+                })
+                .filter(|(value, _)| ApexConeHalfAngle::new(value.abs()).is_some())
         } else if radius_field {
             scalar::decode_named_surface_radius(body, cursor, cache)
         } else if parameter_bound_field {
@@ -6895,13 +6899,120 @@ fn unresolved_compact_cone_origin(
     Some(cursor)
 }
 
+fn decode_cone_half_angle_scalar(data: &[u8], offset: usize) -> Option<(f64, usize)> {
+    let (value, end) = scalar::decode_positive_dict(data, offset).or_else(|| {
+        let head = *data.get(offset)?;
+        scalar::dict_head(head).and_then(|dict| scalar::ieee7_dict(data, offset, dict))
+    })?;
+    (value.is_finite() && ApexConeHalfAngle::new(value.abs()).is_some()).then_some((value, end))
+}
+
+fn cone_frame_from_local_slots(
+    slots: [f64; 12],
+    signed_half_angle: f64,
+) -> Option<PositionalConeFrame> {
+    let half_angle = ApexConeHalfAngle::new(signed_half_angle.abs())?;
+    let reverse_axes = signed_half_angle < 0.0;
+    let reference = crate::vecmath::normalize([slots[0], slots[3], slots[6]])?.map(|value| {
+        if reverse_axes {
+            -value
+        } else {
+            value
+        }
+    });
+    let transverse = crate::vecmath::normalize([slots[1], slots[4], slots[7]])?.map(|value| {
+        if reverse_axes {
+            -value
+        } else {
+            value
+        }
+    });
+    let axis = crate::vecmath::normalize([slots[2], slots[5], slots[8]])?;
+    let dot = crate::vecmath::dot;
+    (dot(reference, transverse).abs() <= EPS_SURFACE_AGREEMENT
+        && dot(reference, axis).abs() <= EPS_SURFACE_AGREEMENT
+        && dot(transverse, axis).abs() <= EPS_SURFACE_AGREEMENT
+        && dot(crate::vecmath::cross(reference, transverse), axis) >= 1.0 - EPS_SURFACE_AGREEMENT)
+        .then_some(())?;
+    PositionalConeFrame::new(
+        [slots[9], slots[10], slots[11]],
+        axis,
+        reference,
+        half_angle,
+    )
+}
+
+fn compact_cone_local_slots(body: &[u8], cache: &scalar::ScalarCache) -> Option<[f64; 12]> {
+    if let Some(slots) = scalar::axis_unit_matrix_slots(body, cache) {
+        return Some(slots.get());
+    }
+    let mut refusal = ScalarBodyRefusal::default();
+    let slots = sequential_named_local_system_slots(body, 12, cache, &mut refusal)?;
+    slots
+        .into_iter()
+        .collect::<Option<Vec<_>>>()?
+        .try_into()
+        .ok()
+}
+
+fn decode_compact_matrix_cone_frame(
+    body: &[u8],
+    cache: &scalar::ScalarCache,
+) -> Option<PositionalConeFrame> {
+    let mut frames = Vec::new();
+    for start in 0..body.len() {
+        let Some((signed_half_angle, angle_end)) = decode_cone_half_angle_scalar(body, start)
+        else {
+            continue;
+        };
+        if angle_end != body.len() || signed_half_angle >= 0.0 {
+            continue;
+        }
+        for slot_start in 0..start {
+            let Some(slots) = compact_cone_local_slots(&body[slot_start..start], cache) else {
+                continue;
+            };
+            if let Some(frame) = cone_frame_from_local_slots(slots, signed_half_angle) {
+                if !frames.contains(&frame) {
+                    frames.push(frame);
+                }
+            }
+        }
+    }
+    let mut frames = frames.into_iter();
+    let frame = frames.next()?;
+    frames.next().is_none().then_some(frame)
+}
+
+fn compact_cone_body_end(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
+    for start in 0..body.len() {
+        let Some((signed_half_angle, angle_end)) = decode_cone_half_angle_scalar(body, start)
+        else {
+            continue;
+        };
+        if signed_half_angle >= 0.0 || body.get(angle_end) != Some(&psb::token::COMPOUND_CLOSE) {
+            continue;
+        }
+        for slot_start in 0..start {
+            let Some(slots) = compact_cone_local_slots(&body[slot_start..start], cache) else {
+                continue;
+            };
+            if cone_frame_from_local_slots(slots, signed_half_angle).is_some() {
+                return Some(angle_end);
+            }
+        }
+    }
+    None
+}
+
 fn decode_positional_cone_frame(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Option<PositionalConeFrame> {
     let mut support_operands = bounded_support_apex_cone_operands(body, cache).into_iter();
     let Some(first_support) = support_operands.next() else {
-        return decode_planar_envelope_cone_frame(body, cache);
+        return decode_planar_envelope_cone_frame(body, cache)
+            .or_else(|| decode_compact_matrix_cone_frame(body, cache));
     };
     let planar = (0..=body.len())
         .filter(|end| *end == body.len() || body.get(*end) == Some(&psb::token::COMPOUND_CLOSE))
@@ -7114,13 +7225,23 @@ pub(crate) fn prototype_cone_frame(record: &SurfacePrototypeRecord) -> Option<Po
     let [half_angle] = angles.as_slice() else {
         return None;
     };
-    let half_angle = ApexConeHalfAngle::new(*half_angle)?;
+    let signed_half_angle = *half_angle;
+    let half_angle = ApexConeHalfAngle::new(signed_half_angle.abs())?;
+    let reverse_reference = signed_half_angle < 0.0;
     if let Some(frame) = decode_support_apex_cone_frame(
         &local_system.body[3..],
         half_angle,
         &scalar::ScalarCache::default(),
     ) {
-        return Some(frame);
+        if !reverse_reference {
+            return Some(frame);
+        }
+        return PositionalConeFrame::new(
+            frame.frame().origin(),
+            frame.frame().axis(),
+            frame.frame().ref_direction().map(|value| -value),
+            frame.half_angle(),
+        );
     }
     let SurfaceNamedValue::ScalarArray(array) = &local_system.value else {
         return None;
@@ -7131,8 +7252,20 @@ pub(crate) fn prototype_cone_frame(record: &SurfacePrototypeRecord) -> Option<Po
     for (slot, value) in slots.iter_mut().zip(values) {
         *slot = (*value)?;
     }
-    let reference = crate::vecmath::normalize([slots[0], slots[3], slots[6]])?;
-    let transverse = crate::vecmath::normalize([slots[1], slots[4], slots[7]])?;
+    let reference = crate::vecmath::normalize([slots[0], slots[3], slots[6]])?.map(|value| {
+        if reverse_reference {
+            -value
+        } else {
+            value
+        }
+    });
+    let transverse = crate::vecmath::normalize([slots[1], slots[4], slots[7]])?.map(|value| {
+        if reverse_reference {
+            -value
+        } else {
+            value
+        }
+    });
     let axis = crate::vecmath::normalize([slots[2], slots[5], slots[8]])?;
     let dot = crate::vecmath::dot;
     (dot(reference, transverse).abs() <= EPS_SURFACE_AGREEMENT
@@ -7389,6 +7522,9 @@ fn scalar_surface_body_compound_close(
     cache: &scalar::ScalarCache,
 ) -> Option<usize> {
     if kind == SurfaceKind::Cone {
+        if let Some(end) = compact_cone_body_end(body, cache) {
+            return Some(end);
+        }
         if let Some(layout) = cone_half_angle_before_close(body) {
             return Some(layout.end);
         }

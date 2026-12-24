@@ -10,6 +10,10 @@ use crate::history_records::states::{
     HistoryPlacement, PlacedState, PredecessorSource, PreviousState, ScopeStates, StateConflict,
 };
 use crate::history_records::AsmHistory;
+use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::records::feature::path_features::DesignStoredFlag;
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload, DesignSweepScope};
+use cadmpeg_ir::topology::BodyKind;
 use output_steps::output_bodies;
 use std::collections::{BTreeSet, HashMap};
 
@@ -18,7 +22,7 @@ mod output_steps;
 /// Whether a Combine transition deletes a solid body. None means its
 /// history, transition, or deleted body topology cannot be read.
 pub(crate) fn combine_deletes_solid(
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &DesignParameterScope,
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
 ) -> Option<bool> {
@@ -49,6 +53,65 @@ pub(crate) fn combine_deletes_solid(
         .iter()
         .all(|body| bodies.has_complete_solid_topology(*body))
         .then_some(false)
+}
+
+/// State the kind of the inserted bodies on each new-body `Loft` or `Sweep` of
+/// `scopes` whose solid flag states no form. The histories must still hold the
+/// region and shell rows that [`super::discard_projection_caches`] releases.
+pub(crate) fn state_inserted_body_kinds(
+    scopes: &mut [DesignParameterScope],
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+) {
+    for scope in scopes {
+        scope.inserted_body_kind = makes_bodies_of_unstated_form(scope)
+            .then(|| inserted_body_kind(scope, histories, scope_histories))
+            .flatten();
+    }
+}
+
+/// Whether `scope` is a new-body `Loft` or `Sweep` whose solid flag states no
+/// form.
+fn makes_bodies_of_unstated_form(scope: &DesignParameterScope) -> bool {
+    let (operation, solid) = match scope.payload() {
+        DesignScopePayload::Loft(Some(loft)) => (loft.operation, loft.solid_flag),
+        DesignScopePayload::Sweep(Some(DesignSweepScope {
+            construction: Some(sweep),
+            ..
+        })) => (sweep.operation, sweep.solid_flag),
+        _ => return false,
+    };
+    operation == DesignExtrudeOperation::NewBody && solid.and_then(DesignStoredFlag::set).is_none()
+}
+
+/// The one kind of all bodies with faces that the history transition of
+/// `scope` inserts. `None` where it inserts none, where their kinds differ, or
+/// where its history, transition, or inserted body topology cannot be read.
+fn inserted_body_kind(
+    scope: &DesignParameterScope,
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+) -> Option<BodyKind> {
+    let state = super::face_selections::extrude_selection_state(scope, scope_histories, histories)?;
+    let history = &histories[state.history];
+    let before = history.topology(&history.states()[state.previous])?;
+    let after = history.topology(&history.states()[state.state])?;
+    let bodies = HistoricalBodyIndex::new(&after);
+    let mut kinds = after
+        .bodies
+        .iter()
+        .filter(|body| !before.bodies.contains(body) && !bodies.is_faceless(**body))
+        .map(|body| {
+            bodies.has_complete_solid_topology(*body).then(|| {
+                if bodies.is_solid(*body) {
+                    BodyKind::Solid
+                } else {
+                    BodyKind::Sheet
+                }
+            })
+        });
+    let kind = kinds.next()??;
+    kinds.all(|other| other == Some(kind)).then_some(kind)
 }
 
 /// The output bindings that the source histories state for timeline scopes.

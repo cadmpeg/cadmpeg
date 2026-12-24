@@ -126,9 +126,16 @@ fn a_new_component_result_is_a_created_body_and_a_companion_consumes_the_tool() 
 
 #[test]
 fn a_companion_consumes_the_tool_from_another_component() {
-    let (operation, _) = combine_operation(include_bytes!(
+    let (operation, codes) = combine_operation(include_bytes!(
         "../../../../corpus/f3d/combine_cross_component.f3d"
     ));
+    // The blob of the consumed tool decodes and gives no current body.
+    assert!(codes
+        .iter()
+        .any(|code| code == "design.history-only-body-omitted"));
+    assert!(!codes
+        .iter()
+        .any(|code| code == "geometry.brep-blob-undecoded"));
     assert_eq!(operation["operation"], "join");
     assert_eq!(operation["keep_tools"], false);
     assert!(records(&operation["created_body_nodes"]).is_empty());
