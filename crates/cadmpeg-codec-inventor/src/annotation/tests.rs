@@ -507,6 +507,32 @@ fn display_one_is_basic_only_where_the_record_stores_no_tolerance() {
 }
 
 #[test]
+fn equal_deviations_state_no_tolerance_and_stay_native() {
+    for (form, stored) in [(6, 0.0), (7, 0.01), (3, 0.01)] {
+        let (annotations, outcome) = run(&Fixture::dimension(form, 1, stored, stored), OWNER_AT);
+        let dimension = dimension_of(&annotations[0]);
+        assert_eq!(dimension.tolerance, None);
+        assert!(dimension.modifiers.is_empty());
+        for name in ["inventor:lower_deviation", "inventor:upper_deviation"] {
+            assert!(matches!(
+                annotations[0].native_options.get(name),
+                Some(NativeOption::Length(Dimension::Literal(value)))
+                    if close(value.get(), stored * 10.0)
+            ));
+        }
+        assert_eq!(
+            annotations[0].native_options.get("inventor:display"),
+            Some(&NativeOption::Integer(Dimension::Literal(1)))
+        );
+        assert_eq!(
+            annotations[0].source_settings.get("inventor:tol_type"),
+            Some(&NativeOption::Integer(Dimension::Literal(i64::from(form))))
+        );
+        assert!(losses(&outcome).is_empty());
+    }
+}
+
+#[test]
 fn display_two_marks_a_reference_dimension() {
     let fixture = Fixture::dimension(0, 2, 0.0, 0.0);
     let (annotations, _) = run(&fixture, OWNER_AT);
@@ -777,22 +803,33 @@ fn tolerance_forms_scale_internal_centimetres() {
         _ => None,
     };
     let deviation = tolerance(&value(7, 0.01, -0.005, ""), 10.0);
-    assert!(bounds(deviation.tolerance.as_ref())
+    assert!(bounds(deviation.stated.as_ref())
         .is_some_and(|(lower, upper)| close(lower, -0.05) && close(upper, 0.1)));
     let limits = tolerance(&value(3, 0.02, -0.02, ""), 10.0);
-    assert!(bounds(limits.tolerance.as_ref())
+    assert!(bounds(limits.stated.as_ref())
         .is_some_and(|(lower, upper)| close(lower, -0.2) && close(upper, 0.2)));
     let fitted = tolerance(&value(2, 0.0012, 0.0004, "G6"), 10.0);
     assert!(matches!(
-        &fitted.tolerance,
+        &fitted.stated,
         Some(DimensionTolerance::Fit { fit, mate: None, .. }) if fit.zone == FitZone::Hole
     ));
-    assert!(bounds(fitted.tolerance.as_ref())
+    assert!(bounds(fitted.stated.as_ref())
         .is_some_and(|(lower, upper)| close(lower, 0.004) && close(upper, 0.012)));
+    let reversed_fit = tolerance(&value(2, 0.0004, 0.0012, "G6"), 10.0);
+    assert!(matches!(
+        &reversed_fit.stated,
+        Some(DimensionTolerance::Fit {
+            deviations: None,
+            ..
+        })
+    ));
+    assert!(reversed_fit
+        .kept
+        .is_some_and(|(lower, upper)| close(lower.get(), 0.012) && close(upper.get(), 0.004)));
     let maximum = tolerance(&value(4, 0.0, 0.0, ""), 10.0);
     assert!(maximum.resolved);
     assert_eq!(
-        maximum.tolerance,
+        maximum.stated,
         Some(DimensionTolerance::SingleLimit(LimitSide::Maximum))
     );
     let unknown = tolerance(&value(5, 0.0, 0.0, ""), 10.0);
@@ -1047,14 +1084,17 @@ fn version_28_frame_reference_withholds_the_datum_system() {
         &mut outcome,
     )
     .expect("projection");
-    let datum_system = annotations
+    let (datum_system, unstated) = annotations
         .iter()
         .find_map(|annotation| match &annotation.definition {
-            PmiDefinition::GeometricTolerance { datum_system, .. } => Some(datum_system.clone()),
+            PmiDefinition::GeometricTolerance { datum_system, .. } => {
+                Some((datum_system.clone(), annotation.unstated))
+            }
             _ => None,
         })
         .expect("geometric tolerance");
     assert_eq!(datum_system, None);
+    assert_eq!(unstated, Some(cadmpeg_ir::topology::Unstated::Members));
     assert!(has_note(
         &outcome,
         InventorLossCode::PmiDatumSystemUnresolved

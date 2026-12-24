@@ -33,7 +33,7 @@ const LISTED_OPEN_EDGES: usize = 16;
 
 /// What a body row reads.
 pub(crate) struct BodyInput<'a, 'ir> {
-    pub(crate) owners: &'a Owners<'ir>,
+    pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) faces: &'a FastMap<&'ir str, FaceResult<'ir>>,
     pub(crate) edges: &'a FastMap<&'ir str, EdgeGeometry<'ir>>,
     /// The reference point of each body's fluxes.
@@ -426,7 +426,7 @@ impl Closure<'_> {
 /// edges, is used by exactly two of them with opposite senses, and no face's
 /// region reaches a natural domain edge.
 pub(crate) fn closure<'ir>(
-    owners: &Owners<'ir>,
+    owners: &Owners<'_, 'ir>,
     faces: &FastMap<&'ir str, FaceResult<'_>>,
     edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
     shell: &Shell,

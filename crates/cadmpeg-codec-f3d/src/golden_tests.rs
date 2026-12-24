@@ -19,7 +19,7 @@ use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
 use cadmpeg_ir::examples;
 use cadmpeg_ir::{report::export::WritePath, CadIr};
 use cadmpeg_measure::test_support::round_trip::{measures_agree_with, measures_decide};
-use cadmpeg_test_support::golden::{snapshot_text, snapshots_agree};
+use cadmpeg_test_support::golden::{first_line_diff, snapshot_text, snapshots_agree};
 use cadmpeg_test_support::roundtrip::{
     mutation_roundtrip, reports_carried_source, semantic_roundtrip, verbatim_replay_holds,
     ExpectedWritePath, MutationOutcome, SemanticOutcome,
@@ -551,26 +551,6 @@ fn patch_outcome(decoded: Option<&DecodeResult>) -> Option<Result<Vec<u8>, Strin
             Err(error) => Err(error.to_string()),
         },
     )
-}
-
-fn first_line_diff(expected: &str, actual: &str) -> (usize, String, String) {
-    let mut exp = expected.lines();
-    let mut act = actual.lines();
-    let mut line = 0usize;
-    loop {
-        line += 1;
-        match (exp.next(), act.next()) {
-            (Some(expected_line), Some(actual_line)) if expected_line == actual_line => {}
-            (expected_line, actual_line) => {
-                let trunc = |value: Option<&str>| match value {
-                    Some(text) if text.len() > 200 => format!("{}…", &text[..200]),
-                    Some(text) => text.to_string(),
-                    None => "<end of file>".to_string(),
-                };
-                return (line, trunc(expected_line), trunc(actual_line));
-            }
-        }
-    }
 }
 
 fn first_byte_diff(expected: &[u8], actual: &[u8]) -> String {

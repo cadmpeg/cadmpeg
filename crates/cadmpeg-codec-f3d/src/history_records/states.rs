@@ -21,57 +21,130 @@ pub(crate) fn unique_history_state(
     matches.next().is_none().then_some(state)
 }
 
+/// The states that a history holds once, by their id, each with the state that
+/// it follows.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HistoryLinks(FastMap<i64, StateLink>);
+
+#[derive(Clone, Copy, Debug)]
+struct StateLink {
+    index: usize,
+    previous: Option<i64>,
+}
+
+impl HistoryLinks {
+    pub(crate) fn new(history: &AsmHistory) -> Self {
+        let states = history.states();
+        let mut nodes = FastMap::with_capacity_and_hasher(
+            states.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        let mut ids = nodes.clone();
+        for (index, state) in states.iter().enumerate() {
+            nodes
+                .entry(state.node_index)
+                .and_modify(|held| *held = None)
+                .or_insert(Some(index));
+            ids.entry(state.state_id)
+                .and_modify(|held| *held = None)
+                .or_insert(Some(index));
+        }
+        let links = ids.into_iter().filter_map(|(id, index)| {
+            let state = &states[index?];
+            let linked = state
+                .next_ref
+                .and_then(|node| nodes.get(&node).copied().flatten());
+            let header = linked.map(|index| states[index].state_id);
+            let previous = StateFollows::of(state, header).state();
+            Some((
+                id,
+                StateLink {
+                    index: index?,
+                    previous,
+                },
+            ))
+        });
+        Self(links.collect())
+    }
+
+    /// The index of the state `id` in the history.
+    pub(crate) fn state(&self, id: i64) -> Option<usize> {
+        self.0.get(&id).map(|link| link.index)
+    }
+
+    /// The state that the state `id` follows.
+    pub(crate) fn previous(&self, id: i64) -> Option<i64> {
+        self.0.get(&id)?.previous
+    }
+
+    /// The indexes of the state `id` and of the state `previous`, from which
+    /// a chain of states leads to `id`.
+    pub(crate) fn pair(&self, id: i64, previous: i64) -> Option<(usize, usize)> {
+        let pair = (self.state(id)?, self.state(previous)?);
+        let mut current = id;
+        for _ in 0..self.0.len() {
+            if current == previous {
+                return Some(pair);
+            }
+            current = self.previous(current)?;
+        }
+        None
+    }
+
+    fn follows(&self, id: i64, previous: i64) -> bool {
+        self.previous(id) == Some(previous) && self.0.contains_key(&previous)
+    }
+}
+
+/// The histories in which the state `id` follows the state `previous`, else
+/// those in which a chain of states leads from `previous` to `id`.
+pub(crate) fn pair_holders<'l>(
+    histories: impl Iterator<Item = (usize, &'l HistoryLinks)> + Clone,
+    id: i64,
+    previous: i64,
+) -> Vec<usize> {
+    let direct = histories
+        .clone()
+        .filter(|(_, links)| links.follows(id, previous))
+        .map(|(history, _)| history)
+        .collect::<Vec<_>>();
+    if !direct.is_empty() {
+        return direct;
+    }
+    histories
+        .filter(|(_, links)| links.pair(id, previous).is_some())
+        .map(|(history, _)| history)
+        .collect()
+}
+
 /// State ids are local to a history. Only unique states participate in pairs,
 /// and a direct link in any history takes priority over longer chains.
 pub(crate) struct StateLookup<'a> {
     names: FastMap<&'a str, Option<usize>>,
     holders: FastMap<i64, Vec<usize>>,
-    states: Vec<FastMap<i64, StateLink>>,
-}
-
-struct StateLink {
-    index: usize,
-    previous: Option<i64>,
+    histories: Vec<HistoryLinks>,
 }
 
 impl<'a> StateLookup<'a> {
     pub(crate) fn new(histories: &'a [AsmHistory]) -> Self {
         let mut names = FastMap::default();
         let mut holders = FastMap::<_, Vec<_>>::default();
-        let mut states = Vec::new();
+        let mut links = Vec::new();
         for (h, history) in histories.iter().enumerate() {
             names
                 .entry(history.id.as_str())
                 .and_modify(|v| *v = None)
                 .or_insert(Some(h));
-            let mut nodes = FastMap::default();
-            let mut ids = FastMap::default();
-            for (index, state) in history.states().iter().enumerate() {
-                nodes
-                    .entry(state.node_index)
-                    .and_modify(|v| *v = None)
-                    .or_insert(Some(state.state_id));
-                ids.entry(state.state_id)
-                    .and_modify(|v| *v = None)
-                    .or_insert(Some(index));
-            }
-            let mut links = FastMap::default();
-            for (id, index) in ids {
-                let Some(index) = index else { continue };
-                let state = &history.states()[index];
-                let linked = state
-                    .next_ref
-                    .and_then(|node| nodes.get(&node).copied().flatten());
-                let previous = reconcile_previous(state, linked);
-                links.insert(id, StateLink { index, previous });
+            let held = HistoryLinks::new(history);
+            for &id in held.0.keys() {
                 holders.entry(id).or_default().push(h);
             }
-            states.push(links);
+            links.push(held);
         }
         Self {
             names,
             holders,
-            states,
+            histories: links,
         }
     }
 
@@ -89,24 +162,7 @@ impl<'a> StateLookup<'a> {
                 h
             }
         };
-        self.states[h].get(&id)?.previous
-    }
-
-    fn reaches(&self, h: usize, mut id: i64, previous: i64) -> bool {
-        let states = &self.states[h];
-        if !states.contains_key(&previous) {
-            return false;
-        }
-        for _ in 0..states.len() {
-            if id == previous {
-                return true;
-            }
-            let Some(next) = states.get(&id).and_then(|link| link.previous) else {
-                return false;
-            };
-            id = next;
-        }
-        false
+        self.histories[h].previous(id)
     }
 
     pub(crate) fn candidates(&self, id: i64, previous: Option<i64>) -> Vec<usize> {
@@ -116,23 +172,8 @@ impl<'a> StateLookup<'a> {
         let Some(previous) = previous else {
             return holders.clone();
         };
-        let direct = holders
-            .iter()
-            .copied()
-            .filter(|&h| {
-                self.states[h][&id].previous == Some(previous)
-                    && self.states[h].contains_key(&previous)
-            })
-            .collect::<Vec<_>>();
-        if direct.is_empty() {
-            holders
-                .iter()
-                .copied()
-                .filter(|&h| self.reaches(h, id, previous))
-                .collect()
-        } else {
-            direct
-        }
+        let histories = holders.iter().map(|&h| (h, &self.histories[h]));
+        pair_holders(histories, id, previous)
     }
 
     pub(crate) fn pair(
@@ -142,12 +183,7 @@ impl<'a> StateLookup<'a> {
         previous: i64,
     ) -> Option<(usize, usize, usize)> {
         let h = match history {
-            Some(h) => {
-                if !self.reaches(h, id, previous) {
-                    return None;
-                }
-                h
-            }
+            Some(h) => h,
             None => {
                 let candidates = self.candidates(id, Some(previous));
                 let &[h] = candidates.as_slice() else {
@@ -156,13 +192,42 @@ impl<'a> StateLookup<'a> {
                 h
             }
         };
-        let states = &self.states[h];
-        Some((h, states[&id].index, states[&previous].index))
+        let (state, previous) = self.histories[h].pair(id, previous)?;
+        Some((h, state, previous))
     }
+}
+
+/// The histories that can hold the states of the scope `scope_id`: the one
+/// that it is bound to, or each one where it is bound to none. None where its
+/// binding does not name one history.
+pub(crate) fn histories_of_scope<'a>(
+    scope_id: &str,
+    scope_histories: &HashMap<String, String>,
+    histories: &'a [AsmHistory],
+) -> &'a [AsmHistory] {
+    let Some(bound) = scope_histories.get(scope_id) else {
+        return histories;
+    };
+    bound_history_index(histories, bound)
+        .map_or(&[], |index| std::slice::from_ref(&histories[index]))
+}
+
+/// The state of a scope and the state that it follows, in the one history of
+/// `histories` that links them. `histories` are those of [`histories_of_scope`].
+pub(crate) fn scope_state_pair<'a>(
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    histories: &'a [AsmHistory],
+) -> Option<(&'a AsmHistory, &'a AsmDeltaState, &'a AsmDeltaState)> {
+    unique_history_state_pair(
+        histories,
+        scope.history_state_id()?,
+        effective_scope_previous_history_state_id(scope, histories)?,
+    )
 }
 
 /// Read the scope's predecessor, else the bound transition predecessor, else
 /// the raw `next` link. Reject disagreement between the transition and link.
+/// `histories` are those of [`histories_of_scope`].
 pub(crate) fn effective_scope_previous_history_state_id(
     scope: &crate::records::feature::scope::DesignParameterScope,
     histories: &[AsmHistory],
@@ -235,37 +300,50 @@ pub(crate) enum StateConflict {
     HeldTwice,
 }
 
-/// What one history that holds a state links it to.
-enum HistoryLink {
+/// The state that the transition and the header of a state say it follows.
+enum StateFollows {
     Names(i64),
     Abstains,
     Contradicts(StateConflict),
 }
 
-fn history_link(history: &AsmHistory, state_id: i64) -> Option<HistoryLink> {
+impl StateFollows {
+    /// `header` is the state that the header of `state` links it to.
+    fn of(state: &AsmDeltaState, header: Option<i64>) -> Self {
+        let transition = state
+            .transition
+            .as_ref()
+            .and_then(|transition| transition.previous_state_id);
+        match (transition, header) {
+            (Some(transition), Some(header)) if transition != header => {
+                Self::Contradicts(StateConflict::TransitionAndHeader(transition, header))
+            }
+            (Some(previous), _) | (None, Some(previous)) => Self::Names(previous),
+            (None, None) => Self::Abstains,
+        }
+    }
+
+    fn state(self) -> Option<i64> {
+        match self {
+            Self::Names(previous) => Some(previous),
+            Self::Abstains | Self::Contradicts(_) => None,
+        }
+    }
+}
+
+fn state_follows(history: &AsmHistory, state_id: i64) -> Option<StateFollows> {
     let mut states = history
         .states()
         .iter()
         .filter(|state| state.state_id == state_id);
     let state = states.next()?;
     if states.next().is_some() {
-        return Some(HistoryLink::Contradicts(StateConflict::HeldTwice));
+        return Some(StateFollows::Contradicts(StateConflict::HeldTwice));
     }
-    let transition = state
-        .transition
-        .as_ref()
-        .and_then(|transition| transition.previous_state_id);
-    Some(
-        match (transition, header_previous_state_id(history, state)) {
-            (Some(transition), Some(header)) if transition != header => {
-                HistoryLink::Contradicts(StateConflict::TransitionAndHeader(transition, header))
-            }
-            (Some(previous_state_id), _) | (None, Some(previous_state_id)) => {
-                HistoryLink::Names(previous_state_id)
-            }
-            (None, None) => HistoryLink::Abstains,
-        },
-    )
+    Some(StateFollows::of(
+        state,
+        header_previous_state_id(history, state),
+    ))
 }
 
 /// The state to which `histories` link `state_id`. A history that links it
@@ -293,22 +371,22 @@ fn linked_previous_state<'h>(
             }
             continue;
         }
-        let Some(link) = history_link(history, state_id) else {
+        let Some(link) = state_follows(history, state_id) else {
             continue;
         };
         multiple |= holder.replace(index).is_some();
         previous = match (previous, link) {
-            (_, HistoryLink::Contradicts(conflict)) => PreviousState::Conflicting(conflict),
+            (_, StateFollows::Contradicts(conflict)) => PreviousState::Conflicting(conflict),
             (PreviousState::Conflicting(_), _) => previous,
-            (PreviousState::Linked(first, _), HistoryLink::Names(second)) if first != second => {
+            (PreviousState::Linked(first, _), StateFollows::Names(second)) if first != second => {
                 PreviousState::Conflicting(StateConflict::Histories(first, second))
             }
             (
                 PreviousState::Linked(state, PredecessorSource::OtherHolders(_)),
-                HistoryLink::Names(_),
+                StateFollows::Names(_),
             ) => PreviousState::Linked(state, PredecessorSource::OtherHolders(None)),
             (PreviousState::Linked(..), _) => previous,
-            (PreviousState::Unheld | PreviousState::Unnamed, HistoryLink::Names(state)) => {
+            (PreviousState::Unheld | PreviousState::Unnamed, StateFollows::Names(state)) => {
                 let source = if bound {
                     PredecessorSource::BoundHistory
                 } else {
@@ -316,7 +394,7 @@ fn linked_previous_state<'h>(
                 };
                 PreviousState::Linked(state, source)
             }
-            (PreviousState::Unheld | PreviousState::Unnamed, HistoryLink::Abstains) => {
+            (PreviousState::Unheld | PreviousState::Unnamed, StateFollows::Abstains) => {
                 PreviousState::Unnamed
             }
         };
@@ -505,33 +583,6 @@ pub(crate) fn state_pair_by(
     Some((history, state, previous))
 }
 
-/// Return the one ASM history bound to a Design scope.
-pub(crate) fn bound_scope_history<'a>(
-    scope_id: &str,
-    scope_histories: &HashMap<String, String>,
-    histories: &'a [AsmHistory],
-) -> Option<&'a AsmHistory> {
-    let history_id = scope_histories.get(scope_id)?;
-    let mut matches = histories.iter().filter(|history| &history.id == history_id);
-    let history = matches.next()?;
-    matches.next().is_none().then_some(history)
-}
-
-pub(crate) fn bound_history_state_pair<'a>(
-    scope_id: &str,
-    state_id: i64,
-    previous_state_id: i64,
-    scope_histories: &HashMap<String, String>,
-    histories: &'a [AsmHistory],
-) -> Option<(&'a AsmHistory, &'a AsmDeltaState, &'a AsmDeltaState)> {
-    history_state_pair(
-        bound_scope_history(scope_id, scope_histories, histories)?,
-        state_id,
-        previous_state_id,
-        false,
-    )
-}
-
 pub(crate) fn insert_scope_history_binding(
     resolved: &mut HashMap<String, String>,
     scope_id: &str,
@@ -553,7 +604,9 @@ pub(crate) fn history_state_reaches(
     let Some(next) = transition_or_header_previous_state_id(history, state) else {
         return false;
     };
-    StateLookup::new(std::slice::from_ref(history)).reaches(0, next, previous_state_id)
+    HistoryLinks::new(history)
+        .pair(next, previous_state_id)
+        .is_some()
 }
 
 pub(crate) fn state_reaches_by(
@@ -600,21 +653,7 @@ pub(crate) fn transition_or_header_previous_state_id(
     history: &AsmHistory,
     state: &AsmDeltaState,
 ) -> Option<i64> {
-    let linked = header_previous_state_id(history, state);
-    reconcile_previous(state, linked)
-}
-
-fn reconcile_previous(state: &AsmDeltaState, linked: Option<i64>) -> Option<i64> {
-    let derived = state
-        .transition
-        .as_ref()
-        .and_then(|transition| transition.previous_state_id);
-    match (derived, linked) {
-        (Some(derived), Some(linked)) if derived != linked => None,
-        (Some(derived), _) => Some(derived),
-        (None, Some(linked)) => Some(linked),
-        (None, None) => None,
-    }
+    StateFollows::of(state, header_previous_state_id(history, state)).state()
 }
 
 pub(crate) fn history_state_index(history: &AsmHistory) -> HashMap<i64, Option<&AsmDeltaState>> {

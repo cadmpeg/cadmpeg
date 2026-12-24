@@ -237,7 +237,7 @@ fn plane_side(
     plane: &PlaneFrame,
 ) -> PlaneSide {
     let travel = *travel.as_raw();
-    if plane.normal.get().dot(travel).abs() < 1.0 - EPS_PLANE_PARALLEL {
+    if plane.normal.as_raw().dot(travel).abs() < 1.0 - EPS_PLANE_PARALLEL {
         return PlaneSide::Slanted;
     }
     let offset = plane
@@ -385,11 +385,9 @@ pub(super) fn indexed_operands(
 ) -> Option<Operands> {
     let operation = enum16(source, 0, PmDcFeatureEnumFamily::PartOperation, index)?;
     let op = match (output, operation) {
-        (Output::Solid, 1) | (Output::Surface, SURFACE_OPERATION) => BodyBoolean::NewBody,
-        (Output::Solid, 2) => BodyBoolean::Cut,
-        (Output::Solid, 3) => BodyBoolean::Join,
-        (Output::Solid, 4) => BodyBoolean::Intersect,
-        _ => return None,
+        (Output::Solid, code) => BodyBoolean::from_code(code)?,
+        (Output::Surface, SURFACE_OPERATION) => BodyBoolean::NewBody,
+        (Output::Surface, _) => return None,
     };
     let direction_record = resolve_direction(source, 2, index)?;
     let mut direction = cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(
@@ -652,7 +650,7 @@ fn surface_extent(
             }),
         ) => {
             let travel = *travel.as_raw();
-            let (from_normal, to_normal) = (from.normal.get(), to.normal.get());
+            let (from_normal, to_normal) = (*from.normal.as_raw(), *to.normal.as_raw());
             let (from_origin, to_origin) = (from.origin.get(), to.origin.get());
             let (from_toward, to_toward) = (from_normal.dot(travel), to_normal.dot(travel));
             if from_toward.abs() <= EPS_TRAVEL_CROSSING || to_toward.abs() <= EPS_TRAVEL_CROSSING {

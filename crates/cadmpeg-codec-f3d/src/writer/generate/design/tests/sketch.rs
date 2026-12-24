@@ -1315,6 +1315,100 @@ fn decoded_point(decoded: &CadIr, id: &SketchEntityId) -> Option<[f64; 3]> {
     ])
 }
 
+/// The positions of the decoded points that hold `role` in the arc.
+fn arc_role_points(decoded: &CadIr, role: &DefiningRole) -> Vec<[f64; 3]> {
+    let arc = decoded
+        .design
+        .sketch_entities
+        .iter()
+        .find(|entity| {
+            matches!(
+                entity.definition,
+                EntityDefinition::Free(PlanarCurve::Arc { .. })
+            )
+        })
+        .expect("the written arc");
+    decoded
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|entity| {
+            entity
+                .roles
+                .iter()
+                .any(|held| held.of == arc.id && held.role == *role)
+        })
+        .filter_map(|entity| decoded_point(decoded, &entity.id))
+        .collect()
+}
+
+#[test]
+fn a_point_off_the_end_it_names_does_not_bound_the_written_arc() {
+    let mut ir = scoped_cube();
+    let mut sketch = Source::new(
+        "off",
+        picked(principal(PrincipalEntity::XyPlane)),
+        frame([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+    );
+    sketch
+        .entity(
+            "start",
+            PlanarCurve::Point(point2(6.0, 0.0)),
+            &[("arc", DefiningRole::Start)],
+        )
+        .entity(
+            "end",
+            PlanarCurve::Point(point2(0.0, 5.0)),
+            &[("arc", DefiningRole::End)],
+        )
+        .entity(
+            "arc",
+            PlanarCurve::Arc {
+                center: point2(0.0, 0.0),
+                radius: PositiveLength::new(5.0).expect("a radius"),
+                start: Angle::ZERO,
+                end: Angle::QUARTER_TURN,
+            },
+            &[],
+        );
+    let id = sketch.add_to(&mut ir);
+    let Some(Container::Ordered { members, .. }) = ir.design.containers.first_mut() else {
+        panic!("the cube's timeline");
+    };
+    members.insert(0, Member::Feature(id));
+
+    let (report, decoded) = write(&ir);
+    let at = |role: &DefiningRole, expected: [f64; 3]| {
+        let points = arc_role_points(&decoded, role);
+        let [point] = points.as_slice() else {
+            panic!("one {role:?} point: {points:?}");
+        };
+        for (value, expected) in point.iter().zip(expected) {
+            assert!((value - expected).abs() < TOLERANCE, "{role:?}: {point:?}");
+        }
+    };
+    at(&DefiningRole::Start, [5.0, 0.0, 0.0]);
+    at(&DefiningRole::End, [0.0, 5.0, 0.0]);
+    let stray = decoded
+        .design
+        .sketch_entities
+        .iter()
+        .filter_map(|entity| decoded_point(&decoded, &entity.id))
+        .any(|[x, y, _]| (x - 6.0).abs() < TOLERANCE && y.abs() < TOLERANCE);
+    assert!(stray, "the source point keeps its position");
+
+    let omitted = loss(
+        &report,
+        &F3dLossCode::WriterSketchContentOmitted.kind().to_string(),
+    );
+    let names = |entity: &str| {
+        let role = format!("{}'s role", entity_id("off", entity));
+        omitted.iter().any(|message| message.contains(&role))
+    };
+    assert!(names("start"), "{omitted:#?}");
+    assert!(!names("end"), "{omitted:#?}");
+}
+
 /// A line along +x to `(10, 0)` and an arc from there turning up to
 /// `(15, 5)`, each with its own end points: a tangent at the shared ends
 /// (`joint`), and a tangent of the arc to a rising line at a point that ends

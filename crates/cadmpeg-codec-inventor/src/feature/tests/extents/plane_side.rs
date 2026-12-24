@@ -86,3 +86,25 @@ fn extent_to_plane_slanted_keeps_the_stored_direction_with_a_loss() {
     );
     assert!(feature.is_some());
 }
+
+#[test]
+fn extent_to_plane_reads_the_side_from_the_direction_of_the_normal() {
+    // The stored axes are not square to each other, and their cross product is
+    // along the travel: the plane is perpendicular to it, 5 mm behind the
+    // profile plane.
+    let skewed = extent_extrusion(7, false, &[(11, 45)], Vec::new()).expect("skewed axes");
+    assert_normal_sense(&skewed, Some(true));
+    // The normal is 45 degrees from the travel. The stored axes give it a
+    // component of 1 along the travel.
+    let feature = build_extent_extrusion(
+        ASSUMED_SIDE,
+        &[(11, 46)],
+        Vec::new(),
+        IDENTITY_MATRIX,
+        |_| {},
+        |_, _, _, projected| {
+            assert_normal_sense(projected.expect("slanted terminating plane"), Some(false));
+        },
+    );
+    assert!(feature.is_some());
+}

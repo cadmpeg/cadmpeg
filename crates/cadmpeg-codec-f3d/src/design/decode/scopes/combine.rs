@@ -8,6 +8,7 @@ use crate::bytes::lp_utf16_bounded;
 use crate::bytes::take_reference;
 use crate::bytes::Reference;
 use crate::design::decode::body_consumers::REMOVE_BODY_TYPE_GUID;
+use crate::design::decode::property_block::PropertyBlock;
 use crate::design::decode::text::fixed_guid_end;
 use crate::metastream::IndexedRecordOffsets;
 
@@ -1314,36 +1315,25 @@ fn combine_operation_identity_role(
     frame: &[u8],
     selection_record_index: u32,
 ) -> Option<CombineOperandRole> {
-    if frame.get(11..21)? == [0; 10]
-        && View::u32_le_at(frame, 21)? == 1
-        && operation_identity_selection(frame, 25, selection_record_index)
-    {
-        return Some(CombineOperandRole::Target);
-    }
-    if frame.get(11..20)? != [0; 9] || frame.get(20) != Some(&1) || View::u32_le_at(frame, 21)? != 1
-    {
+    if frame.get(11..20)? != [0; 9] {
         return None;
     }
-    let after_property = lp_ascii_literal(frame, 25, b"DcFeatureOperationIdFlag")?;
-    let after_property_type = lp_ascii_literal(frame, after_property, b"IntrinsicMetaTypeuint64")?;
-    let count_at = after_property_type.checked_add(8)?;
+    let properties = PropertyBlock::read(frame, 20)?;
+    let count_at = properties.end();
     if View::u32_le_at(frame, count_at)? != 1
         || !operation_identity_selection(frame, count_at.checked_add(4)?, selection_record_index)
     {
         return None;
     }
-    Some(CombineOperandRole::Tool)
+    match properties.find("DcFeatureOperationIdFlag") {
+        Some(flag) => flag.value.unsigned().map(|_| CombineOperandRole::Tool),
+        None => Some(CombineOperandRole::Target),
+    }
 }
 
 fn operation_identity_selection(frame: &[u8], mut cursor: usize, selection: u32) -> bool {
     matches!(take_reference(frame, &mut cursor), Some(Reference::Local { target, .. }) if target == u64::from(selection))
 }
 
-fn lp_ascii_literal(bytes: &[u8], at: usize, literal: &[u8]) -> Option<usize> {
-    if View::u32_le_at(bytes, at)? != u32::try_from(literal.len()).ok()? {
-        return None;
-    }
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(literal.len())?;
-    (bytes.get(start..end)? == literal).then_some(end)
-}
+#[cfg(test)]
+mod tests;

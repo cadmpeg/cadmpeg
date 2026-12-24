@@ -2931,6 +2931,7 @@ pub mod loop_order;
 pub mod radial_rings;
 pub mod reversal;
 pub mod shell_components;
+pub mod shell_volume;
 pub mod wire_body;
 
 mod serialization;

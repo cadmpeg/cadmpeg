@@ -9,7 +9,7 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::{FiniteVector, HypotDirection2, UnitVector2};
 
 use crate::parse::{Exchange, RawRecord, Value};
@@ -21,6 +21,10 @@ use super::{area, placement2, Placement2};
 /// A trim point that lies on its circle or ellipse within this fraction of the
 /// radius.
 const ON_CONIC_RELATIVE_TOLERANCE: f64 = 1.0e-6;
+
+/// Two trims of a circle or an ellipse within this fraction of a turn are at one
+/// point of it.
+const FULL_TURN_RELATIVE_TOLERANCE: f64 = 1.0e-9;
 
 pub(super) fn atan2(y: f64, x: f64) -> f64 {
     y.portable_atan2(x)
@@ -108,7 +112,7 @@ fn curve_geometry(
 ) -> Option<DrawingCurveGeometry> {
     let record = exchange.records().get(id)?;
     let geometry = if let Some(conic) = Conic::read(exchange, record, unit) {
-        conic.whole()?
+        conic.piece(None)?
     } else if let Some(polyline) = record.partial("POLYLINE") {
         let points = polyline
             .parameters
@@ -142,13 +146,12 @@ fn curve_geometry(
         } else if let Some(conic) = Conic::read(exchange, basis, unit) {
             let start = trims.on_conic(&conic, first, angle)?;
             let end = trims.on_conic(&conic, second, angle)?;
-            let turn = std::f64::consts::TAU;
             let sweep = if forward {
-                (end - start).rem_euclid(turn)
+                directed_sweep(end - start)
             } else {
-                -(start - end).rem_euclid(turn)
+                -directed_sweep(start - end)
             };
-            conic.arc(start, sweep)?
+            conic.piece(Some([start, start + sweep]))?
         } else {
             // A piece of a NURBS curve would need poles of its own.
             let nurbs = nurbs(exchange, basis_id, basis, unit, losses)?;
@@ -192,12 +195,24 @@ fn nurbs(
     .ok()
 }
 
+/// The sweep, in radians, from one trim of a closed curve to the next that is
+/// `ahead` of it: a complete turn where the two are at one point of the curve.
+fn directed_sweep(ahead: f64) -> f64 {
+    let turn = std::f64::consts::TAU;
+    let tolerance = turn * FULL_TURN_RELATIVE_TOLERANCE;
+    let sweep = ahead.rem_euclid(turn);
+    if sweep <= tolerance || turn - sweep <= tolerance {
+        turn
+    } else {
+        sweep
+    }
+}
+
 /// A circle or an ellipse. `radii` are along the placement's x axis and
 /// across it.
 struct Conic {
     placement: Placement2,
     radii: [f64; 2],
-    round: bool,
 }
 
 impl Conic {
@@ -210,16 +225,7 @@ impl Conic {
         Some(Self {
             placement: placement2(exchange, partial.parameters.get(1)?.reference()?, unit)?,
             radii: [radius(2)?, radius(if round { 2 } else { 3 })?],
-            round,
         })
-    }
-
-    fn at(&self, angle: f64) -> [f64; 2] {
-        let (sin, cos) = angle.portable_sin_cos();
-        let [x, y] = self.placement.x_axis;
-        let [cx, cy] = self.placement.origin;
-        let [along, across] = [self.radii[0] * cos, self.radii[1] * sin];
-        [cx + along * x - across * y, cy + along * y + across * x]
     }
 
     /// The parameter of a point on the curve.
@@ -233,53 +239,25 @@ impl Conic {
             .then(|| atan2(across, along))
     }
 
-    fn whole(&self) -> Option<DrawingCurveGeometry> {
-        if self.round {
-            Some(DrawingCurveGeometry::Circle {
-                center: FiniteVector::new(self.placement.origin)?,
-                radius: PositiveLength::new(self.radii[0])?,
-            })
-        } else {
-            self.ellipse(None)
-        }
-    }
-
-    fn arc(&self, start: f64, sweep: f64) -> Option<DrawingCurveGeometry> {
-        if self.round {
-            Some(DrawingCurveGeometry::Arc {
-                center: FiniteVector::new(self.placement.origin)?,
-                radius: PositiveLength::new(self.radii[0])?,
-                start: FiniteVector::new(self.at(start))?,
-                middle: FiniteVector::new(self.at(start + sweep / 2.0))?,
-                end: FiniteVector::new(self.at(start + sweep))?,
-            })
-        } else {
-            self.ellipse(Some([start, start + sweep]))
-        }
-    }
-
-    /// An ellipse whose longer radius is across the x axis has its major axis
+    /// The whole curve, or the piece between the parameters of `range`. An
+    /// ellipse whose longer radius is across the x axis has its major axis
     /// there, a quarter turn on.
-    fn ellipse(&self, range: Option<[f64; 2]>) -> Option<DrawingCurveGeometry> {
+    fn piece(&self, range: Option<[f64; 2]>) -> Option<DrawingCurveGeometry> {
         let ([x, y], [along, across]) = (self.placement.x_axis, self.radii);
         let (major, radii, quarter) = if along >= across {
             ([x, y], [along, across], 0.0)
         } else {
             ([-y, x], [across, along], std::f64::consts::FRAC_PI_2)
         };
-        let range = match range {
-            Some([start, end]) => Some([Angle::new(start - quarter)?, Angle::new(end - quarter)?]),
-            None => None,
-        };
-        Some(DrawingCurveGeometry::Ellipse {
-            center: FiniteVector::new(self.placement.origin)?,
-            major: UnitVector2::new(major)?,
-            radii: [
+        DrawingCurveGeometry::conic_piece(
+            FiniteVector::new(self.placement.origin)?,
+            UnitVector2::new(major)?,
+            [
                 PositiveLength::new(radii[0])?,
                 PositiveLength::new(radii[1])?,
             ],
-            range,
-        })
+            range.map(|range| range.map(|parameter| parameter - quarter)),
+        )
     }
 }
 
