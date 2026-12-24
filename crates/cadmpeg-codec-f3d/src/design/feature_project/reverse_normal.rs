@@ -15,32 +15,46 @@ pub(crate) fn unverified_bodies(
     group: &DesignConstructionOperandGroup,
     design_types: &[SegmentType],
 ) -> Vec<u32> {
-    member_types(scope, group, design_types)
+    record_types(scope, group_members(group), design_types)
         .into_iter()
         .filter(|(_, whole_body)| *whole_body != Some(true))
         .map(|(member, _)| member)
         .collect()
 }
 
-/// The members of `group` that the type table registers under a type other
-/// than the whole-body record.
+/// The members of `group` that the type table registers under a type or a
+/// version other than those of the whole-body record.
 pub(crate) fn foreign_bodies(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
     design_types: &[SegmentType],
 ) -> Vec<u32> {
-    member_types(scope, group, design_types)
+    foreign_records(scope, group_members(group), design_types)
+}
+
+/// The records of `members` that the type table registers under a type or a
+/// version other than those of the whole-body record.
+pub(crate) fn foreign_records(
+    scope: &DesignParameterScope,
+    members: impl IntoIterator<Item = u32>,
+    design_types: &[SegmentType],
+) -> Vec<u32> {
+    record_types(scope, members, design_types)
         .into_iter()
         .filter(|(_, whole_body)| *whole_body == Some(false))
         .map(|(member, _)| member)
         .collect()
 }
 
-/// Each member of `group` with whether the type table registers it as a
+fn group_members(group: &DesignConstructionOperandGroup) -> impl Iterator<Item = u32> + '_ {
+    group.members().iter().map(|member| member.value)
+}
+
+/// Each record of `members` with whether the type table registers it as a
 /// whole-body record, or `None` where the table does not register it.
-fn member_types(
+fn record_types(
     scope: &DesignParameterScope,
-    group: &DesignConstructionOperandGroup,
+    members: impl IntoIterator<Item = u32>,
     design_types: &[SegmentType],
 ) -> Vec<(u32, Option<bool>)> {
     let types = native_stream(&scope.id)
@@ -48,14 +62,13 @@ fn member_types(
         .and_then(crate::ids::decode_identity_key_component)
         .map(|entry| crate::design::decode::meta::stream_types_by_entity(design_types, &entry))
         .unwrap_or_default();
-    group
-        .members()
-        .iter()
+    members
+        .into_iter()
         .map(|member| {
-            let whole_body = types.get(&u64::from(member.value)).map(|(guid, version)| {
+            let whole_body = types.get(&u64::from(member)).map(|(guid, version)| {
                 guid.eq_ignore_ascii_case(BODY_GUID) && *version == WHOLE_BODY_VERSION
             });
-            (member.value, whole_body)
+            (member, whole_body)
         })
         .collect()
 }
