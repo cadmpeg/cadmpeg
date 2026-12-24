@@ -411,6 +411,29 @@ fn an_extrude_consumes_the_hidden_bodies_of_its_consumed_run() {
 }
 
 #[test]
+fn a_cylinder_consumes_the_hidden_bodies_of_its_consumed_run() {
+    for typed in [false, true] {
+        for (consumed, expected) in [
+            (&[30][..], HashMap::from([(50, BTreeSet::from([40]))])),
+            (&[31][..], HashMap::new()),
+            (&[][..], HashMap::new()),
+        ] {
+            let runs = Runs {
+                prologue: PROLOGUE,
+                created: &[],
+                consumed,
+                typed,
+            };
+            let (bytes, mut meta) = extrude_source(7, &runs, false);
+            meta.types[1] = design_type(CYLINDER_TYPE_GUID, None, 0, "Fusion", vec![40]);
+            let bodies =
+                consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap();
+            assert_eq!(bodies, expected, "typed {typed} consumed {consumed:?}");
+        }
+    }
+}
+
+#[test]
 fn an_extrude_consumes_no_created_and_no_visible_body() {
     for typed in [false, true] {
         for (created, consumed) in [(&[30][..], &[][..]), (&[][..], &[31][..])] {

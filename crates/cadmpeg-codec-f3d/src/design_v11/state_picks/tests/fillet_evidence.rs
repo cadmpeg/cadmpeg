@@ -484,8 +484,10 @@ fn operand_slots_uses_resolved_edge_operand_unless_conflicting_identity() {
         .is_none());
 }
 
-#[test]
-fn operand_slots_marks_side_neighbor_inferred_and_charges_once() {
+/// The operand with the record index 501, whose edge 10 only the
+/// side-neighbour reading selects.
+pub(super) fn side_neighbor_operand() -> crate::records::topology::edge_identity::DesignEdgeOperand
+{
     use crate::records::topology::edge_identity::DesignEdgeOperand;
     use crate::records::topology::edge_recipe::{
         DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
@@ -601,9 +603,13 @@ fn operand_slots_marks_side_neighbor_inferred_and_charges_once() {
         }]}
     ]))
     .unwrap();
+    operand
+}
 
+#[test]
+fn operand_slots_marks_side_neighbor_inferred_and_charges_once() {
     let mut records = Records::default();
-    records.design_edge_operands.push(operand);
+    records.design_edge_operands.push(side_neighbor_operand());
     let mut losses = Vec::new();
     for _ in 0..2 {
         let slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut losses);
