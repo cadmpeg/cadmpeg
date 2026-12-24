@@ -496,6 +496,7 @@ fn an_own_pose_whose_path_lists_the_owners_first_places_the_external_occurrence(
                 frame_bytes: bytes.into(),
                 owner_record_indices: pose.owner_record_indices,
                 transform: pose.transform.map(|rows| rows.try_into().unwrap()),
+                superseded: false,
             }],
         );
         assert!(crate::xref::owned_poses_match(&reference));
