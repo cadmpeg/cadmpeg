@@ -763,8 +763,8 @@ pub(crate) enum F3dLossCode {
     /// owner in the wide form, or a Position scope without ordered references.
     ParameterCompanionPayloadAssumed,
     /// Annotated dimension frames after a parameter, or before a parameter
-    /// owner without a scope, follow a Position scope without ordered
-    /// references in that interval.
+    /// owner without a scope, lie across a Position scope without ordered
+    /// references from that record.
     DimensionFrameIntervalAssumed,
     /// Edge operands of terminal group members have a Position scope without
     /// ordered references between their records.

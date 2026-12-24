@@ -1529,8 +1529,7 @@ pub(crate) fn decode_dimension_annotation_frames(
         .filter_map(|header| Some((native_stream(&header.id)?, header.record_index)))
         .collect();
     let mut out = Vec::new();
-    let mut past_a_position = BTreeMap::new();
-    let mut decoded_offsets = HashSet::new();
+    let mut decoded = BTreeMap::new();
     let mut streams = Vec::new();
     let mut by_stream = HashMap::new();
     let mut offsets = HashMap::new();
@@ -1585,7 +1584,7 @@ pub(crate) fn decode_dimension_annotation_frames(
                 continue;
             };
 
-            intervals.push((start, end, Some(companion.record_index()), false));
+            intervals.push((start, end, Some(companion.record_index()), None));
         }
         for interval in scopes.iter().filter_map(|scope| {
             if native_stream(&scope.id) != Some(stream) {
@@ -1593,7 +1592,7 @@ pub(crate) fn decode_dimension_annotation_frames(
             }
             let end = usize::try_from(*ends.get(&(stream, scope.record_index))?).ok()?;
             let start = usize::try_from(scope.byte_offset()).ok()?;
-            (start < end).then_some((start, end, None, false))
+            (start < end).then_some((start, end, None, None))
         }) {
             intervals.push(interval);
         }
@@ -1602,16 +1601,16 @@ pub(crate) fn decode_dimension_annotation_frames(
                 && annotation_can_follow_parameter(parameter, owners, &stored_records)
         }) {
             if let Some(interval) = bounds.after_record(stream, parameter.byte_offset()) {
-                intervals.push((interval.0, interval.1, None, true));
+                intervals.push((interval.0, interval.1, None, Some(Anchor::Start)));
             }
         }
         intervals.extend(
             bounds
                 .before_unscoped_owners(owners)
                 .filter(|(owner_stream, _)| *owner_stream == stream)
-                .map(|(_, (start, end))| (start, end, None, true)),
+                .map(|(_, (start, end))| (start, end, None, Some(Anchor::End))),
         );
-        for (start, end, containing_companion_record_index, may_pass_a_position) in intervals {
+        for (start, end, containing_companion_record_index, anchor) in intervals {
             let scan_end = end
                 .checked_add(11)
                 .map_or(bytes.len(), |limit| limit.min(bytes.len()));
@@ -1649,16 +1648,19 @@ pub(crate) fn decode_dimension_annotation_frames(
                         ));
                     };
                     position = paired_at + 1;
-                    let key = (stream, frame.byte_offset());
-                    if !decoded_offsets.contains(&key) {
-                        decoded_offsets.insert(key);
-                        let before = u64_from_index(start)..frame.byte_offset();
-                        if may_pass_a_position && bounds.passes_a_position(stream, before) {
-                            *past_a_position.entry(stream.to_owned()).or_default() += 1;
-                        }
-
-                        out.push(frame);
-                    }
+                    let to_anchor = match anchor {
+                        Some(Anchor::Start) => u64_from_index(start)..frame.byte_offset(),
+                        Some(Anchor::End) => frame.byte_offset()..u64_from_index(end),
+                        None => 0..0,
+                    };
+                    let past_a_position = bounds.passes_a_position(stream, to_anchor);
+                    decoded
+                        .entry((stream, frame.byte_offset()))
+                        .and_modify(|held| *held &= past_a_position)
+                        .or_insert_with(|| {
+                            out.push(frame);
+                            past_a_position
+                        });
                 } else {
                     position = at + 1;
                 }
@@ -1666,7 +1668,18 @@ pub(crate) fn decode_dimension_annotation_frames(
         }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut past_a_position = BTreeMap::new();
+    for ((stream, _), _) in decoded.into_iter().filter(|(_, assumed)| *assumed) {
+        *past_a_position.entry(stream.to_owned()).or_default() += 1;
+    }
     Ok((out, past_a_position))
+}
+
+/// The end of a frame interval at the record that the interval belongs to.
+#[derive(Debug, Clone, Copy)]
+enum Anchor {
+    Start,
+    End,
 }
 
 /// The property block of a dimension frame after its operands at `at`: the
