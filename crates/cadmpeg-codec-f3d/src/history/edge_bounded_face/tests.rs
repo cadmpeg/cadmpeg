@@ -231,6 +231,7 @@ fn bound_start(
                 selector: reference.selector,
                 token: reference.token.clone(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![reference.design_reference],
                 ordinal: 0,
             });
