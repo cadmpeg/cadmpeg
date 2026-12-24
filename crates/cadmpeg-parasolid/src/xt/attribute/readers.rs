@@ -566,8 +566,8 @@ fn reference_lane_end(
     for ordinal in 0..count {
         prefix(&mut at, u8::from(ordinal == 0))?;
         if read_xmt(bytes, &mut at).is_none() {
-            let left = bytes.len().saturating_sub(at);
-            return Err(if left < pointer::MAX_LEN {
+            let left = bytes.get(at..).map_or(0, <[u8]>::len);
+            return Err(if left < pointer::TWO_WORD_LEN {
                 LaneFault::Cut
             } else {
                 LaneFault::Invalid

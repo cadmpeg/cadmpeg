@@ -41,7 +41,7 @@ use cadmpeg_ir::codec::write::{
     EncodeInput, ExportBody, NativeDispositions, WritePath,
 };
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
-use cadmpeg_ir::display::DisplayIndex;
+use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -2298,19 +2298,19 @@ pub(super) fn ordered_records<'ir, T>(
 }
 
 impl<'ir> Writer<'ir, '_> {
-    /// The colour stated on `face`, where it is another than the colour of its
-    /// body. The caller writes it.
+    /// The look stated on `face`, where its colour is another than that of its
+    /// body. The caller writes the colour.
     fn own_face_color(
         &mut self,
         face: &cadmpeg_ir::ids::FaceId,
         of_body: Option<Color>,
-    ) -> Option<Option<Color>> {
-        let color = self.display.stated(face)?.color;
-        if color == of_body {
+    ) -> Option<Look<'ir>> {
+        let look = self.display.stated(face)?;
+        if look.color == of_body {
             return None;
         }
         self.colored_faces.insert(face.to_string());
-        Some(color)
+        Some(look)
     }
 
     /// The triangles of each face that shows another colour than its body:
@@ -2324,21 +2324,21 @@ impl<'ir> Writer<'ir, '_> {
     ) -> Vec<(Option<Color>, Vec<usize>)> {
         let mut shown = Vec::new();
         for (face, triangles) in faces {
-            if let Some(color) = self.own_face_color(face, of_body) {
-                shown.push((color, triangles.clone().collect()));
+            if let Some(look) = self.own_face_color(face, of_body) {
+                shown.push((look.color, triangles.clone().collect()));
             }
         }
         for group in groups {
             let Some(face) = &group.face else {
                 continue;
             };
-            if let Some(color) = self.own_face_color(face, of_body) {
+            if let Some(look) = self.own_face_color(face, of_body) {
                 let triangles = group
                     .triangles
                     .iter()
                     .filter_map(|triangle| usize::try_from(*triangle).ok())
                     .collect();
-                shown.push((color, triangles));
+                shown.push((look.color, triangles));
             }
         }
         shown
@@ -2386,7 +2386,7 @@ impl<'ir> Writer<'ir, '_> {
             })
             .collect();
         self.indexed_primvar("color3f[] primvars:displayColor", &values, &indices);
-        let opacity = |color: &Option<Color>| color.map_or(1.0, |color| color.a());
+        let opacity = |color: &Option<Color>| color.map_or(1.0, Color::a);
         if colors.iter().any(|color| opacity(color) < 1.0) {
             let values: Vec<_> = colors.iter().map(|color| float(opacity(color))).collect();
             self.indexed_primvar("float[] primvars:displayOpacity", &values, &indices);
@@ -2777,7 +2777,9 @@ impl<'ir> Writer<'ir, '_> {
             }
         }
         let of_body = self.display.color(&body.id);
-        let color = self.own_face_color(&face.id, of_body).unwrap_or(of_body);
+        let color = self
+            .own_face_color(&face.id, of_body)
+            .map_or(of_body, |look| look.color);
         self.color_primvars(color);
         self.out.close();
         self.drain_stream();
@@ -3197,7 +3199,7 @@ impl<'ir> Writer<'ir, '_> {
                 inertias.len(),
                 inertias
                     .iter()
-                    .map(|id| id.as_str())
+                    .map(cadmpeg_ir::ids::MassPropertiesId::as_str)
                     .collect::<Vec<_>>()
                     .join(", ")
             )));

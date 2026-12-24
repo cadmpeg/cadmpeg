@@ -5,6 +5,7 @@ use super::{
     DecodeContext, ObjectRecord, RhinoCodec, POINT_CLASS,
 };
 use crate::test_support::test_dump::set_identity;
+use cadmpeg_ir::codec::Codec;
 
 /// A hidden layer is a gate of its own, so it leaves the flag of its object.
 #[test]

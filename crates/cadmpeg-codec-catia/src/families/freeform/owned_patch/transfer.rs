@@ -8,6 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
+use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{
@@ -22,7 +23,7 @@ use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::roster::BodyRoots;
@@ -52,7 +53,7 @@ struct ComponentOutcome {
     closed_solid: bool,
 }
 
-fn closed_shell_signed_volume(patches: &[&Patch]) -> Option<f64> {
+fn closed_shell_signed_volume(patches: &[&Patch]) -> Result<Option<f64>, CodecError> {
     let mut volume = ShellVolume::default();
     for patch in patches {
         let mut rings = Vec::new();
@@ -69,41 +70,41 @@ fn closed_shell_signed_volume(patches: &[&Patch]) -> Option<f64> {
                     } else {
                         1.0 - fraction
                     };
-                    ring.push(curve_point(
-                        &side.curve,
-                        interval_parameter(range, fraction),
-                    )?);
+                    let at = interval_parameter(range, fraction);
+                    let Some(point) = curve_point(&side.curve, at) else {
+                        return Ok(None);
+                    };
+                    ring.push(point);
                 }
             }
             start = end;
             rings.push(ring);
         }
-        volume.add_face(&rings, inside_point(patch))?;
+        if volume.add_face(&rings, inside_point(patch)?).is_none() {
+            return Ok(None);
+        }
     }
-    volume.signed()
+    Ok(volume.signed())
 }
 
 /// The point of the surface of `patch` at the mean of the middles of its
 /// sides.
-fn inside_point(patch: &Patch) -> Option<Point3> {
-    let middles = patch
-        .sides
-        .iter()
-        .map(|side| {
-            let range = side.curve.full_knot_endpoints().endpoints();
-            pcurve_uv(
-                EvaluationAdmission::Standard,
-                &side.pcurve,
-                interval_parameter(range, 0.5),
-            )
-            .ok()
-            .map(FinitePoint2::get)
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let uv = mean_chart_point(&middles)?;
-    surface_point_solved(EvaluationAdmission::Standard, &patch.surface, uv.u, uv.v)
-        .ok()
-        .map(FinitePoint3::get)
+fn inside_point(patch: &Patch) -> Result<Option<Point3>, CodecError> {
+    let mut middles = Vec::new();
+    for side in &patch.sides {
+        let range = side.curve.full_knot_endpoints().endpoints();
+        let middle = interval_parameter(range, 0.5);
+        let uv = pcurve_uv(EvaluationAdmission::Standard, &side.pcurve, middle);
+        let Some(uv) = finite_or_refusal(uv)? else {
+            return Ok(None);
+        };
+        middles.push(uv.get());
+    }
+    let Some(uv) = mean_chart_point(&middles) else {
+        return Ok(None);
+    };
+    let point = surface_point_solved(EvaluationAdmission::Standard, &patch.surface, uv.u, uv.v);
+    Ok(finite_or_refusal(point)?.map(FinitePoint3::get))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -980,7 +981,7 @@ fn append_component(
             }
         });
     let signed_volume = if manifold_closed {
-        closed_shell_signed_volume(patches)
+        closed_shell_signed_volume(patches)?
     } else {
         None
     };
