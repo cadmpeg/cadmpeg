@@ -15,10 +15,11 @@ use cadmpeg_core::CodecError;
 use super::record_invalid;
 use crate::document::{CadIr, Topology};
 use crate::eval::admission::EvaluationAdmission;
-use crate::eval::edge_range::forward_range;
+use crate::eval::edge_range::{
+    forward_range, is_full_turn, model_curve_period, seed_domain, whole_range,
+};
 use crate::eval::EvaluationFailure;
 use crate::geometry::legacy_cache::FitTolerance;
-use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::SolvedCurveGeometry;
 use crate::ids::{EdgeId, VertexId};
 use crate::index::StandardIndex;
@@ -41,22 +42,22 @@ pub struct EdgeRangePlan {
     /// Each vertex whose tolerance is raised to its distance from the end of
     /// an edge's curve, with the raised tolerance.
     pub widened: BTreeMap<VertexId, PositiveLength>,
-    /// Each line or conic edge ranged from the feet of its vertices on the
+    /// Each edge on a line or a conic ranged from the feet of its vertices on the
     /// curve, with each vertex that lies beyond the edge's allowance from the
     /// curve and that distance. The output's validation finds the vertex off
     /// its curve.
     pub off_curve: Vec<(EdgeId, Vec<(VertexId, f64)>)>,
-    /// Each edge whose curve passes a vertex of the edge on two arcs, with
-    /// the range of the shortest arc the writer can state that passes neither
-    /// vertex between its ends.
+    /// Each edge whose vertices bound two arcs of its curve, with the range of
+    /// the shortest arc the writer can state that passes neither vertex between
+    /// its ends.
     pub assumed_arcs: Vec<(EdgeId, [f64; 2])>,
 }
 
 impl EdgeRangePlan {
     /// States each planned range in `ir`, the document the plan was made
-    /// from: the edge takes its range, an edge that runs against its line or
-    /// aperiodic NURBS curve has its ends exchanged and its coedges' senses
-    /// reversed, and each widened vertex takes its raised tolerance.
+    /// from: the edge takes its range, an edge that runs against its curve has
+    /// its ends exchanged and its coedges' senses reversed, and each widened
+    /// vertex takes its raised tolerance.
     pub fn apply(&self, ir: &mut CadIr) {
         let geometry = &mut ir.geometry;
         for (edge_index, carrier) in &self.stated {
@@ -104,7 +105,7 @@ impl EdgeRangePlan {
             (
                 edge,
                 format!(
-                    "its curve passes a vertex of the edge on two arcs; the edge runs from \
+                    "its curve joins its vertices on two arcs; the edge runs from \
                      {first:.6} to {last:.6} on it, the shortest arc the writer can state that \
                      passes neither vertex between its ends"
                 ),
@@ -190,12 +191,11 @@ pub fn vertex_positions(geometry: &Topology) -> HashMap<&str, (Point3, Option<f6
 /// The ranges of the edges of `ir` that state none, or `None` where the
 /// vertices of no such edge fix one.
 ///
-/// A closed edge states its range where it is a full turn of a circle or an
-/// ellipse from a vertex that is not at the angle 0, or from the foot of a
-/// vertex that lies beyond the edge's allowance from the curve. Any other
-/// closed edge runs over the
-/// [closed traversal](SolvedCurveGeometry::closed_traversal_range) with no
-/// range. The rest of this text is about the open edges.
+/// A closed edge is the [whole](whole_range) of a curve whose two ends lie
+/// within the edge's allowance of the vertex. On a circle or an ellipse that
+/// is not trimmed it is one full turn from its vertex, or from the foot of a
+/// vertex beyond the allowance. Any other closed edge, and one on a point,
+/// keeps no range. The rest of this text is about the open edges.
 ///
 /// The vertices invert within the edge's coincidence allowance, the bound
 /// validation checks the edge's ends against: the edge's, the vertex's own,
@@ -208,12 +208,14 @@ pub fn vertex_positions(geometry: &Topology) -> HashMap<&str, (Point3, Option<f6
 /// vertices. The two ends of a closed curve's domain are one place. An arc of
 /// a circle or an ellipse runs forward from the start vertex and starts within
 /// the first turn, and an edge on a periodic NURBS curve can run across the
-/// seam. A placed curve is a curve of the kind it places. An edge
-/// that runs against its line, or against an aperiodic NURBS curve, is
-/// written with its ends exchanged, where `names_edge_uses` states that no
-/// use curve or native record fixes the edge's direction. A line or conic
-/// carrier that a vertex lies beyond the edge's allowance from is ranged
-/// between the vertices' feet on it. Any other edge keeps no range.
+/// seam. A trimmed curve does not repeat: an edge on it stays within the trim.
+/// A placed curve is a curve of the kind it places. An edge that runs against
+/// a curve that does not repeat is written with its ends exchanged, where
+/// `names_edge_uses` states that no use curve or native record fixes the
+/// edge's direction; on a closed curve the arc across the closure joins the
+/// vertices as well. An edge on a line or a conic with a vertex beyond the
+/// edge's allowance runs between the vertices' feet on it. Any other edge keeps
+/// no range.
 ///
 /// # Errors
 ///
@@ -273,12 +275,6 @@ pub fn unstated_edge_ranges(
             let fit = construction
                 .and_then(|construction| construction.cache_fit_tolerance())
                 .map(FitTolerance::get);
-            let trimmed = construction.is_some_and(|construction| {
-                matches!(
-                    construction.definition(),
-                    ProceduralCurveDefinition::Subset(_)
-                )
-            });
             let edge_tolerance = edge.tolerance.map(PositiveLength::get);
             let allowance = binding_allowance(
                 linear,
@@ -288,7 +284,7 @@ pub fn unstated_edge_ranges(
             // and the end from its end, the ends validation checks an
             // unranged edge at: on a curve shorter than the allowance, or
             // closed, the end would otherwise invert to the start's parameter.
-            let domain = crate::eval::edge_range::bounded_domain(carrier);
+            let domain = seed_domain(&index, carrier);
             let mut invert =
                 |point: Point3, seed: f64, tolerance: f64| -> Result<Option<f64>, CodecError> {
                     let key = (
@@ -342,66 +338,80 @@ pub fn unstated_edge_ranges(
                 Ok(point_at(parameter)?.map(|foot| foot.distance(point)))
             };
             let mut solved = carrier.geometry.solved();
-            let period = solved.and_then(SolvedCurveGeometry::period);
+            let period = model_curve_period(&index, curve);
+            // A curve with neither a solved form nor a domain can repeat unseen.
+            let one_way = period.is_none() && (solved.is_some() || domain.is_some());
             while let Some(SolvedCurveGeometry::Transformed(placed)) = solved {
                 solved = Some(placed.basis());
             }
-            let line = matches!(solved, Some(SolvedCurveGeometry::Line(_)));
-            let aperiodic_nurbs =
-                matches!(solved, Some(SolvedCurveGeometry::Nurbs(nurbs)) if !nurbs.periodic());
             let conic = matches!(
                 solved,
                 Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_))
             );
-            let freeform = !matches!(
-                solved,
-                Some(
-                    SolvedCurveGeometry::Line(_)
-                        | SolvedCurveGeometry::Circle(_)
-                        | SolvedCurveGeometry::Ellipse(_)
-                        | SolvedCurveGeometry::Parabola(_)
-                        | SolvedCurveGeometry::Hyperbola(_)
-                        | SolvedCurveGeometry::Degenerate(_)
-                )
-            );
+            let single_point = matches!(solved, Some(SolvedCurveGeometry::Degenerate(_)));
+            let analytic = conic
+                || matches!(
+                    solved,
+                    Some(
+                        SolvedCurveGeometry::Line(_)
+                            | SolvedCurveGeometry::Parabola(_)
+                            | SolvedCurveGeometry::Hyperbola(_)
+                    )
+                );
+            let near = |point: Point3, parameter| -> Result<bool, CodecError> {
+                Ok(gap(point, parameter)?.is_some_and(|distance| distance <= allowance))
+            };
             if ends.start == ends.end {
-                if !conic || trimmed || domain.is_some() {
-                    continue;
-                }
-                let within = invert(start, 0.0, allowance)?;
-                let angle = match within {
-                    Some(_) => within,
-                    None => invert(start, 0.0, f64::MAX)?,
+                let turns = conic
+                    && period.is_some()
+                    && domain.is_none_or(|[low, high]| is_full_turn(high - low));
+                let whole = if single_point || (turns && domain.is_none()) {
+                    None
+                } else {
+                    whole_range(&index, carrier)
                 };
-                let Some(turn) = angle.and_then(|angle| {
-                    let seam = EPS_EDGE_RANGES_SEAM_ANGLE;
-                    forward_range([angle; 2], IncreasingParameterInterval::TURN, seam)
-                }) else {
+                let range = match whole {
+                    Some([low, high]) if near(start, low)? && near(start, high)? => whole,
+                    _ if turns => {
+                        let angle = match invert(start, 0.0, allowance)? {
+                            Some(angle) => Some(angle),
+                            None => invert(start, 0.0, f64::MAX)?,
+                        };
+                        let seam = EPS_EDGE_RANGES_SEAM_ANGLE;
+                        angle.and_then(|angle| {
+                            forward_range([angle; 2], IncreasingParameterInterval::TURN, seam)
+                        })
+                    }
+                    _ => None,
+                };
+                let Some(range) = range else {
                     continue;
                 };
-                if within.is_some() && turn[0] == 0.0 {
-                    continue;
-                }
-                if let Ok(carrier) = EdgeCarrier::new(Some(curve.clone()), Some(turn)) {
+                if let Ok(carrier) = EdgeCarrier::new(Some(curve.clone()), Some(range)) {
                     stated.push((edge_index, carrier));
-                    if within.is_none() {
-                        if let Some(distance) = gap(start, turn[0])? {
-                            off_curve.push((edge.id.clone(), vec![(ends.start.clone(), distance)]));
-                        }
+                    if let Some(distance) = gap(start, range[0])?.filter(|gap| *gap > allowance) {
+                        off_curve.push((edge.id.clone(), vec![(ends.start.clone(), distance)]));
                     }
                 }
                 continue;
             }
             let (within, [mut first, mut last]) = match parameters(allowance)? {
                 Some(range) => (true, range),
-                None if line || conic => match parameters(f64::MAX)? {
+                None if analytic => match parameters(f64::MAX)? {
                     Some(range) => (false, range),
                     None => continue,
                 },
                 None => continue,
             };
+            // Whether the curve ends where it starts over an interval.
+            let closes = |[low, high]: [f64; 2]| -> Result<bool, CodecError> {
+                match point_at(low)? {
+                    Some(closure) => near(closure, high),
+                    None => Ok(false),
+                }
+            };
             let mut assumed = None;
-            if freeform {
+            if !analytic && !single_point {
                 // A freeform curve can pass a point on two arcs, and the
                 // seed picks the witness: each end inverts from the other
                 // end's seed as well. On a closed curve, periodic or not,
@@ -410,37 +420,29 @@ pub fn unstated_edge_ranges(
                 let bounds = period
                     .map(IncreasingParameterInterval::endpoints)
                     .or(domain);
-                let mut other_place = |point: Point3,
-                                       seed: f64,
-                                       witness: f64|
-                 -> Result<Option<f64>, CodecError> {
-                    let near = |parameter| -> Result<bool, CodecError> {
-                        Ok(gap(point, parameter)?.is_some_and(|distance| distance <= allowance))
+                let mut other_place =
+                    |point: Point3, seed: f64, witness: f64| -> Result<Option<f64>, CodecError> {
+                        let Some(other) = invert(point, seed, allowance)? else {
+                            return Ok(None);
+                        };
+                        let middle = 0.5 * witness + 0.5 * other;
+                        if near(point, middle)? {
+                            return Ok(None);
+                        }
+                        let Some([low, high]) = bounds else {
+                            return Ok(Some(other));
+                        };
+                        if !closes([low, high])? {
+                            return Ok(Some(other));
+                        }
+                        let half = 0.5 * (high - low);
+                        let opposite = if middle + half <= high {
+                            middle + half
+                        } else {
+                            middle - half
+                        };
+                        Ok((!near(point, opposite)?).then_some(other))
                     };
-                    let Some(other) = invert(point, seed, allowance)? else {
-                        return Ok(None);
-                    };
-                    let middle = 0.5 * witness + 0.5 * other;
-                    if near(middle)? {
-                        return Ok(None);
-                    }
-                    let Some([low, high]) = bounds else {
-                        return Ok(Some(other));
-                    };
-                    let Some(closure) = point_at(low)? else {
-                        return Ok(Some(other));
-                    };
-                    if !gap(closure, high)?.is_some_and(|distance| distance <= allowance) {
-                        return Ok(Some(other));
-                    }
-                    let half = 0.5 * (high - low);
-                    let opposite = if middle + half <= high {
-                        middle + half
-                    } else {
-                        middle - half
-                    };
-                    Ok((!near(opposite)?).then_some(other))
-                };
                 let starts = [
                     Some(first),
                     other_place(start, domain.map_or(last, |[_, high]| high), first)?,
@@ -450,7 +452,7 @@ pub fn unstated_edge_ranges(
                     other_place(end, domain.map_or(0.0, |[low, _]| low), last)?,
                 ];
                 if starts[1].is_some() || finishes[1].is_some() {
-                    let reversible = aperiodic_nurbs && !names_edge_uses(edge);
+                    let reversible = one_way && !names_edge_uses(edge);
                     let witnesses = starts.iter().chain(&finishes).flatten();
                     let Some(arc) = starts
                         .iter()
@@ -477,18 +479,24 @@ pub fn unstated_edge_ranges(
                 (&ends.end, end, end_tolerance, last),
             ];
             let mut range = [first, last];
-            if let Some(period) = period.filter(|_| conic || (last < first && !trimmed)) {
+            if let Some(period) = period.filter(|_| conic || last < first) {
                 let Some(arc) = forward_range(range, period, 0.0) else {
                     continue;
                 };
                 range = arc;
             }
-            let exchange = (line || aperiodic_nurbs) && last < first;
+            let exchange = one_way && last < first;
             if exchange {
                 if names_edge_uses(edge) {
                     continue;
                 }
                 range = [last, first];
+                // Across the closure the curve runs from the start to the end.
+                if let (None, Some(whole)) = (&assumed, whole_range(&index, carrier)) {
+                    if closes(whole)? {
+                        assumed = Some((edge.id.clone(), [first, last]));
+                    }
+                }
             }
             if range[1] <= range[0] {
                 continue;

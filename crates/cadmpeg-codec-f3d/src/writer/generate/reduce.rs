@@ -365,8 +365,8 @@ pub(super) struct Reduction<'a> {
     /// The faces omitted from each opened body, charged at [`Self::finish`]
     /// for the bodies still written.
     opened: BTreeMap<String, Vec<String>>,
-    /// The open edges written over one arc of a curve that passes a vertex
-    /// twice, charged at [`Self::finish`] for the edges still written.
+    /// The open edges written over one of two arcs of their curve that join
+    /// their vertices, charged at [`Self::finish`] for the edges still written.
     assumed_arcs: Vec<(EdgeId, LossNote)>,
     /// The reduction before the first held state, which the writer takes
     /// again where it no longer writes the held items.

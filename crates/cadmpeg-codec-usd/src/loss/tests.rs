@@ -52,6 +52,7 @@ fn code_strings_are_pinned() {
             "export.vertex-precision",
             "export.face-not-written",
             "export.curve-not-written",
+            "export.curve-range-not-written",
             "export.channel-not-written",
             "export.display-mesh-not-written",
             "export.mesh-role-unresolved",

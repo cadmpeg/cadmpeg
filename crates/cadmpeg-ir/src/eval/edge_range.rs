@@ -222,6 +222,58 @@ pub(crate) fn bounded_domain(curve: &Curve) -> Option<[f64; 2]> {
         .map(IncreasingParameterInterval::endpoints)
 }
 
+/// The parameters `[0, span]` of the curve `curve` of the model where it is
+/// trimmed from another curve.
+fn trim_interval(index: &ModelIndex<'_>, curve: &CurveId) -> Option<IncreasingParameterInterval> {
+    let construction = index
+        .procedural_curves_for_curve(curve.as_str(), StandardIndex)?
+        .first()?;
+    let ProceduralCurveDefinition::Subset(subset) = construction.definition() else {
+        return None;
+    };
+    let [start, end] = subset.parameter_range().endpoints();
+    IncreasingParameterInterval::new([0.0, end - start])
+}
+
+/// The [period](SolvedCurveGeometry::period) with which the curve `curve` of
+/// the model repeats. `None` for a trimmed curve: an edge on it stays within
+/// the trim.
+#[must_use]
+pub fn model_curve_period(
+    index: &ModelIndex<'_>,
+    curve: &CurveId,
+) -> Option<IncreasingParameterInterval> {
+    if trim_interval(index, curve).is_some() {
+        return None;
+    }
+    index
+        .curves(curve.as_str(), StandardIndex)?
+        .geometry
+        .solved()?
+        .period()
+}
+
+/// The range of an edge that covers the whole of `curve`: the parameters of a
+/// trimmed curve, the interval that the curve states, or the
+/// [closed traversal](SolvedCurveGeometry::closed_traversal_range) of its
+/// solved form.
+#[must_use]
+pub fn whole_range(index: &ModelIndex<'_>, curve: &Curve) -> Option<[f64; 2]> {
+    trim_interval(index, &curve.id)
+        .or(curve.parameter_range)
+        .or_else(|| curve.geometry.solved()?.closed_traversal_range())
+        .map(IncreasingParameterInterval::endpoints)
+}
+
+/// The domain whose start and end seed the inversion of the two ends of an
+/// edge on `curve`: the parameters of a trimmed curve, or the
+/// [`bounded_domain`].
+pub(crate) fn seed_domain(index: &ModelIndex<'_>, curve: &Curve) -> Option<[f64; 2]> {
+    trim_interval(index, &curve.id)
+        .map(IncreasingParameterInterval::endpoints)
+        .or_else(|| bounded_domain(curve))
+}
+
 /// The interval over which the curve `curve` of the model runs, and whether
 /// the curve repeats with it: `[0, span]` for a trimmed curve, and for a curve
 /// with no construction the
@@ -232,15 +284,11 @@ pub fn model_curve_interval(
     index: &ModelIndex<'_>,
     curve: &CurveId,
 ) -> Option<(IncreasingParameterInterval, bool)> {
-    if let Some(construction) = index
+    if index
         .procedural_curves_for_curve(curve.as_str(), StandardIndex)
-        .and_then(|constructions| constructions.first().copied())
+        .is_some_and(|constructions| !constructions.is_empty())
     {
-        let ProceduralCurveDefinition::Subset(subset) = construction.definition() else {
-            return None;
-        };
-        let [start, end] = subset.parameter_range().endpoints();
-        return Some((IncreasingParameterInterval::new([0.0, end - start])?, false));
+        return Some((trim_interval(index, curve)?, false));
     }
     let solved = index
         .curves(curve.as_str(), StandardIndex)?
@@ -253,9 +301,9 @@ pub fn model_curve_interval(
 /// parameter of a curve point within the stated distance of the position of
 /// its vertex. `None` where an end has no such parameter.
 ///
-/// Where the curve states an interval or is a clamped NURBS curve, the start
-/// inverts from the start of that domain and the end from its end, so that
-/// the one vertex of a closed curve gives both ends. On another curve the
+/// Where the curve is trimmed, states an interval or is a clamped NURBS curve,
+/// the start inverts from the start of that domain and the end from its end, so
+/// that the one vertex of a closed curve gives both ends. On another curve the
 /// start inverts from 0 and the end from the parameter of the start.
 ///
 /// # Errors
@@ -271,7 +319,7 @@ pub fn vertex_parameters(
     let Some(carrier) = index.curves(curve.as_str(), StandardIndex) else {
         return Ok(None);
     };
-    let domain = bounded_domain(carrier);
+    let domain = seed_domain(index, carrier);
     let invert = |point, seed, allowance| {
         model_curve_parameter_near_point_in_index_with_tolerance(
             ctx, index, curve, point, seed, allowance,

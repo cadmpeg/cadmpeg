@@ -131,6 +131,9 @@ pub(crate) enum UsdLossCode {
     ExportFaceNotWritten,
     /// A curve with no NURBS form was not written.
     ExportCurveNotWritten,
+    /// A wire edge or a free curve was written over the whole of its NURBS
+    /// curve, past the range it runs over.
+    ExportCurveRangeNotWritten,
     /// Tessellation channels and texture assignments were not written.
     ExportChannelNotWritten,
     /// A display mesh was omitted.
@@ -373,6 +376,11 @@ impl UsdLossCode {
             ),
             Self::ExportCurveNotWritten => (
                 "export.curve-not-written",
+                Warning,
+                T::GeometryNotTransferred,
+            ),
+            Self::ExportCurveRangeNotWritten => (
+                "export.curve-range-not-written",
                 Warning,
                 T::GeometryNotTransferred,
             ),

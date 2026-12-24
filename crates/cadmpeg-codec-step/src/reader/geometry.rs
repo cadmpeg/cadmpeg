@@ -12,7 +12,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::edge_range::{forward_range, vertex_parameters};
+use cadmpeg_ir::eval::edge_range::{forward_range, model_curve_period, vertex_parameters};
 use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_curve_parameter_near_point};
 use cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError;
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis};
@@ -33,7 +33,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::topology::Point;
+use cadmpeg_ir::topology::{IncreasingParameterInterval, Point};
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{HypotDirection2, OrthonormalFrame3, UnitVector3};
@@ -270,7 +270,8 @@ pub(super) fn infer_edge_parameter_ranges(
             continue;
         };
         let closed = ends.start == ends.end;
-        let Some(range) = edge_parameter_range(solved, parameters, closed) else {
+        let period = model_curve_period(&model_index, curve);
+        let Some(range) = edge_parameter_range(period, parameters, closed) else {
             continue;
         };
         // Report only what the document's own accuracy does not already cover:
@@ -374,15 +375,15 @@ fn conic_irreducible_offset(
     offset.is_finite().then_some(offset)
 }
 
-/// The range of an edge between the `parameters` of its start and its end. A
-/// `closed` edge spans one period, and an open edge whose ends have one
-/// parameter has no range.
+/// The range of an edge between the `parameters` of its start and its end on a
+/// curve that repeats with `period`. A `closed` edge spans one period, and an
+/// open edge whose ends have one parameter has no range.
 fn edge_parameter_range(
-    geometry: &SolvedCurveGeometry,
+    period: Option<IncreasingParameterInterval>,
     parameters: [f64; 2],
     closed: bool,
 ) -> Option<[f64; 2]> {
-    let Some(period) = geometry.period() else {
+    let Some(period) = period else {
         return (parameters[1] > parameters[0]).then_some(parameters);
     };
     let [lower, upper] = period.endpoints();

@@ -7,7 +7,7 @@ use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, ParabolaCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, PlacedCurve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds};
+use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds, IncreasingParameterInterval};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
@@ -50,7 +50,7 @@ fn wire_edge(geometry: SolvedCurveGeometry, vertices: &[Point3]) -> CadIr {
 
 /// The points at nine even steps of the one edge of `ir`, written and read
 /// back.
-fn read_back(ir: &CadIr) -> Vec<Point3> {
+pub(super) fn read_back(ir: &CadIr) -> Vec<Point3> {
     let back = round_trip(ir, "usda-1.0");
     let [curve] = back.geometry.curves.as_slice() else {
         panic!("one curve: {:?}", back.geometry.curves);
@@ -75,7 +75,7 @@ fn read_back(ir: &CadIr) -> Vec<Point3> {
         .collect()
 }
 
-fn near(point: Point3, [x, y, z]: [f64; 3]) -> bool {
+pub(super) fn near(point: Point3, [x, y, z]: [f64; 3]) -> bool {
     point.distance(Point3::new(x, y, z)) < READ_BACK
 }
 
@@ -115,6 +115,16 @@ fn a_circle_edge_on_one_vertex_is_a_full_turn_from_that_vertex() {
     let points = read_back(&wire_edge(unit_circle(), &[Point3::new(0.0, 1.0, 0.0)]));
     assert!(near(points[0], [0.0, 1.0, 0.0]), "{points:?}");
     assert!(near(points[4], [0.0, -1.0, 0.0]), "{points:?}");
+    assert!(near(points[8], [0.0, 1.0, 0.0]), "{points:?}");
+}
+
+#[test]
+fn a_circle_edge_on_one_vertex_starts_there_on_a_circle_with_an_interval() {
+    let mut ir = wire_edge(unit_circle(), &[Point3::new(0.0, 1.0, 0.0)]);
+    ir.geometry.curves[0].parameter_range =
+        IncreasingParameterInterval::new([0.0, std::f64::consts::TAU]);
+    let points = read_back(&ir);
+    assert!(near(points[0], [0.0, 1.0, 0.0]), "{points:?}");
     assert!(near(points[8], [0.0, 1.0, 0.0]), "{points:?}");
 }
 
@@ -187,6 +197,7 @@ fn a_periodic_spline_edge_across_the_seam_is_written_whole() {
         for (at, [x, y]) in corners.into_iter().enumerate() {
             assert!(near(points[2 * at], [x, y, z]), "{points:?}");
         }
+        assert!(has(&losses(&ir), "export.curve-range-not-written"));
     }
 }
 
@@ -205,18 +216,32 @@ fn a_placed_line_runs_between_its_vertices() {
     assert!(near(points[8], [3.0, 0.0, 5.0]), "{points:?}");
 }
 
+/// The parabola of the points `(t² / 2, t)`.
+fn parabola() -> SolvedCurveGeometry {
+    SolvedCurveGeometry::Parabola(
+        ParabolaCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            0.5,
+        )
+        .expect("parabola"),
+    )
+}
+
 #[test]
 fn a_parabola_edge_on_one_vertex_is_not_written() {
-    let parabola = ParabolaCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        0.5,
-    )
-    .expect("parabola");
-    let ir = wire_edge(
-        SolvedCurveGeometry::Parabola(parabola),
-        &[Point3::new(0.0, 0.0, 0.0)],
-    );
+    let ir = wire_edge(parabola(), &[Point3::new(0.0, 0.0, 0.0)]);
     assert!(has(&losses(&ir), "export.curve-not-written"));
+}
+
+#[test]
+fn an_edge_against_its_parabola_runs_between_its_vertices() {
+    let ir = wire_edge(
+        parabola(),
+        &[Point3::new(2.0, 2.0, 0.0), Point3::new(0.0, 0.0, 0.0)],
+    );
+    let points = read_back(&ir);
+    assert!(near(points[0], [0.0, 0.0, 0.0]), "{points:?}");
+    assert!(near(points[8], [2.0, 2.0, 0.0]), "{points:?}");
 }

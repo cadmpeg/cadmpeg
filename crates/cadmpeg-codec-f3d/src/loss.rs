@@ -1658,8 +1658,8 @@ pub(crate) enum F3dLossCode {
     WriterFaceOmitted,
     /// Geometry was not written as the source states it.
     WriterGeometryOmitted,
-    /// An open edge whose source states no range was written over one arc of
-    /// a curve that passes one of its vertices twice.
+    /// An open edge whose source states no range was written over one of two
+    /// arcs of its curve that join its vertices.
     WriterEdgeRangeAssumed,
     /// A timeline whose rollback the document does not state was written
     /// built through its end, with the current geometry as the state after

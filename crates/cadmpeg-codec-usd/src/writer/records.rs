@@ -10,7 +10,7 @@ use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::eval::edge_range::is_full_turn;
+use cadmpeg_ir::eval::edge_range::{is_full_turn, whole_range};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -894,8 +894,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             .curve()
             .filter(|_| edge.start() == edge.end())
             .and_then(|curve| self.index.curves(curve.as_str(), StandardIndex))
-            .and_then(|curve| curve.geometry.solved()?.closed_traversal_range())
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+            .and_then(|curve| whole_range(self.index, curve));
         let ends = curve.and_then(|(reference, map)| {
             let ends = match range.or(whole) {
                 Some(range) => range.map(|value| map.apply(value)),

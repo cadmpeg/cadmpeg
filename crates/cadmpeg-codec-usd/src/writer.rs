@@ -359,6 +359,9 @@ struct Unwritten {
     /// Bodies whose `BrepArray` prim leaves out poles that have no trim curve.
     pole_breps: Vec<String>,
     curves: usize,
+    /// Wire edges and free curves written over the whole of their NURBS curve,
+    /// past the range they run over.
+    whole_curves: usize,
     channels: usize,
     reduced_appearances: BTreeSet<String>,
     /// Texture paths that the output names but does not hold.
@@ -472,6 +475,8 @@ struct WireCurve {
     weights: Vec<f64>,
     degree: u32,
     range: [f64; 2],
+    /// Whether the curve runs past the range of its edge or carrier.
+    whole: bool,
 }
 
 /// `point` in scene units, and rounded to binary32. Records the point
@@ -2751,7 +2756,10 @@ impl<'ir> Writer<'ir, '_> {
         let mut curves = Vec::new();
         for edge in edges {
             match self.edge_nurbs(edge) {
-                Some(curve) => curves.push(curve),
+                Some(curve) => {
+                    self.unwritten.whole_curves += usize::from(curve.whole);
+                    curves.push(curve);
+                }
                 None => self.unwritten.curves += 1,
             }
         }
@@ -2802,7 +2810,9 @@ impl<'ir> Writer<'ir, '_> {
         self.drain_stream();
     }
 
-    /// The NURBS form of a wire edge.
+    /// The NURBS form of a wire edge. An open edge with no range, whose
+    /// vertices fix none on its curve, is written on a NURBS curve alone, over
+    /// the whole curve.
     fn edge_nurbs(&self, edge: &cadmpeg_ir::topology::Edge) -> Option<WireCurve> {
         let curve = self
             .index
@@ -2819,11 +2829,19 @@ impl<'ir> Writer<'ir, '_> {
             .start()
             .and_then(&position)
             .zip(edge.end().and_then(&position));
-        curve_nurbs(
-            curve,
-            edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
-            ends,
-        )
+        let range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
+        let open = edge.start() != edge.end();
+        let mut unplaced = curve.geometry.solved();
+        while let Some(SolvedCurveGeometry::Transformed(placed)) = unplaced {
+            unplaced = Some(placed.basis());
+        }
+        let nurbs = matches!(unplaced, Some(SolvedCurveGeometry::Nurbs(_)));
+        let whole = || {
+            cadmpeg_ir::eval::edge_range::whole_range(&self.index, curve).filter(|_| !open || nurbs)
+        };
+        let mut written = curve_nurbs(curve, range.or_else(whole), ends)?;
+        written.whole |= open && nurbs && range.is_none();
+        Some(written)
     }
 
     /// The curves and points no topology uses and no owner supports.
@@ -2872,14 +2890,12 @@ impl<'ir> Writer<'ir, '_> {
         let (curves, points) = self.free_carriers();
         let mut written = Vec::new();
         for curve in curves {
-            match curve_nurbs(
-                curve,
-                curve
-                    .parameter_range
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
-                None,
-            ) {
-                Some(nurbs) => written.push(nurbs),
+            let range = cadmpeg_ir::eval::edge_range::whole_range(&self.index, curve);
+            match curve_nurbs(curve, range, None) {
+                Some(nurbs) => {
+                    self.unwritten.whole_curves += usize::from(nurbs.whole);
+                    written.push(nurbs);
+                }
                 None => self.unwritten.free_carriers += 1,
             }
         }
@@ -3227,6 +3243,13 @@ impl<'ir> Writer<'ir, '_> {
                 unwritten.curves
             )));
         }
+        if unwritten.whole_curves > 0 {
+            losses.push(UsdLossCode::ExportCurveRangeNotWritten.note(format!(
+                "{} wire edges and free curves were written over the whole of their NURBS curve: \
+                 their vertices fix no range on it, or their range crosses its seam",
+                unwritten.whole_curves
+            )));
+        }
         let face_surfaces: BTreeSet<_> = geometry.faces.iter().map(|face| &face.surface).collect();
         let free_surfaces = geometry
             .surfaces
@@ -3337,10 +3360,10 @@ impl<'ir> Writer<'ir, '_> {
     }
 }
 
-/// The NURBS form of a curve carrier over `range`, or over its closed
-/// traversal with no range. A line needs its range or its end points. A range
-/// across the seam of a periodic NURBS curve leaves its knot domain, which the
-/// prim does not hold; the curve is then written whole.
+/// The NURBS form of a curve carrier over `range`. A line can run between its
+/// end points `ends` in place of a range. A range across the seam of a periodic
+/// NURBS curve leaves its knot domain, which the prim does not hold; the curve
+/// is then written whole.
 fn curve_nurbs(
     curve: &cadmpeg_ir::geometry::Curve,
     range: Option<[f64; 2]>,
@@ -3350,21 +3373,19 @@ fn curve_nurbs(
         CurveGeometry::Solved(geometry) => geometry,
         CurveGeometry::Procedural { cache, .. } => cache.as_ref()?,
     };
-    let whole = geometry
-        .closed_traversal_range()
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
     let mut basis = geometry;
     while let SolvedCurveGeometry::Transformed(placed) = basis {
         basis = placed.basis();
     }
-    let range = match (basis, range, whole) {
-        (SolvedCurveGeometry::Nurbs(nurbs), Some([start, end]), Some([low, high]))
-            if nurbs.periodic() && (start < low || high < end) =>
-        {
-            whole
-        }
-        _ => range.or(whole),
+    let across_seam = match (basis, range) {
+        (SolvedCurveGeometry::Nurbs(_), Some([start, end])) => geometry
+            .period()
+            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .filter(|[low, high]| start < *low || *high < end),
+        _ => None,
     };
+    let whole = across_seam.is_some();
+    let range = across_seam.or(range);
     match geometry {
         SolvedCurveGeometry::Nurbs(nurbs) => {
             let points: Vec<_> = nurbs
@@ -3382,6 +3403,7 @@ fn curve_nurbs(
                 weights,
                 degree: nurbs.degree(),
                 range: range?,
+                whole,
             })
         }
         SolvedCurveGeometry::Line(line) => {
@@ -3407,6 +3429,7 @@ fn curve_nurbs(
                 weights: vec![1.0, 1.0],
                 degree: 1,
                 range: [0.0, 1.0],
+                whole: false,
             })
         }
         other => {
@@ -3421,6 +3444,7 @@ fn curve_nurbs(
                 weights: nurbs.weights,
                 degree: u32::try_from(nurbs.order.checked_sub(1)?).ok()?,
                 range,
+                whole,
             })
         }
     }

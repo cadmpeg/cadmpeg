@@ -624,7 +624,7 @@ fn brep_scope(
 /// plan that states the ranges ([`unstated_edge_ranges`]): a 3DM edge stores the
 /// domain of its curve that it runs over (§15.2). A trim or a use curve of the
 /// edge fixes its direction.
-fn range_open_edges<'ir>(
+fn range_edges<'ir>(
     ctx: &DecodeContext<'_>,
     source: &'ir CadIr,
     held: &BTreeSet<String>,
@@ -740,8 +740,8 @@ fn widen_to_edge_ends(
     Ok(())
 }
 
-/// The Breps `scope` is written as, from `ranged`, its IR with its open edges
-/// ranged ([`range_open_edges`]), with the converted scope's findings
+/// The Breps `scope` is written as, from `ranged`, its IR with its edges
+/// ranged ([`range_edges`]), with the converted scope's findings
 /// ([`convert::convert_scope`]). The carriers take their 3DM form; the faces
 /// left are written as one Brep for each edge-connected set of them. The
 /// faces of `refused` are left out with their reasons. A solid that loses a
@@ -841,8 +841,8 @@ fn faces_on_ranged_edges(source: &CadIr, ranged: &CadIr) -> BTreeSet<String> {
         .collect()
 }
 
-/// The losses of the open-edge ranges `ranges` states in `scope`
-/// ([`range_open_edges`]), for the vertices and edges that `pieces` write; an
+/// The losses of the edge ranges `ranges` states in `scope`
+/// ([`range_edges`]), for the vertices and edges that `pieces` write; an
 /// edge is written where its copy for one of its uses, or a piece of it or of
 /// such a copy, is.
 fn range_losses(
@@ -941,7 +941,7 @@ fn scope_write(
     style: materials::ObjectStyle,
     face_styles: &HashMap<String, materials::FaceStyle>,
 ) -> Result<ScopeWrite, CodecError> {
-    let (first, first_ranges) = range_open_edges(ctx, &scope.ir, &BTreeSet::new())?;
+    let (first, first_ranges) = range_edges(ctx, &scope.ir, &BTreeSet::new())?;
     let ranging = faces_on_ranged_edges(&scope.ir, &first);
     let first_ranged = ranged_edges(&first);
     let mut refused = BTreeMap::<String, String>::new();
@@ -951,7 +951,7 @@ fn scope_write(
             (&*first, first_ranges.clone())
         } else {
             let held = edges_only_of(&scope.ir, &refused.keys().cloned().collect());
-            let (ranged, ranges) = range_open_edges(ctx, &scope.ir, &held)?;
+            let (ranged, ranges) = range_edges(ctx, &scope.ir, &held)?;
             let kept = ranged_edges(&ranged);
             if first_ranged
                 .iter()

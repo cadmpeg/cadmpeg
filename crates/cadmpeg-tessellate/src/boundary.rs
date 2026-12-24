@@ -10,7 +10,7 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::pcurve_uv;
-use cadmpeg_ir::eval::edge_range::{conic_angle, forward_range};
+use cadmpeg_ir::eval::edge_range::{conic_angle, forward_range, model_curve_period, whole_range};
 use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CurveId, EdgeId};
@@ -252,17 +252,15 @@ impl Sampler<'_, '_> {
         if let Some(range) = edge.param_range() {
             return Ok(range.get());
         }
-        let geometry = self
-            .index
-            .curves(curve.as_str(), StandardIndex)
-            .and_then(|curve| curve.geometry.solved());
-        let interval = || {
-            geometry
-                .and_then(SolvedCurveGeometry::closed_traversal_range)
+        let carrier = self.index.curves(curve.as_str(), StandardIndex);
+        let geometry = carrier.and_then(|carrier| carrier.geometry.solved());
+        let whole = || {
+            carrier
+                .and_then(|carrier| whole_range(self.index, carrier))
                 .ok_or_else(|| Refusal::new(format!("the edge {} has no parameter range", edge.id)))
         };
         let Some(ends) = &edge.ends else {
-            return Ok(interval()?.endpoints());
+            return whole();
         };
         let start = self.vertex_point(&ends.start)?;
         let end = self.vertex_point(&ends.end)?;
@@ -272,8 +270,8 @@ impl Sampler<'_, '_> {
             let along = |point: Point3| dot(sub(point, origin), direction);
             return Ok([along(start), along(end)]);
         }
-        let domain = interval()?.endpoints();
-        let period = geometry.and_then(SolvedCurveGeometry::period);
+        let domain = whole()?;
+        let period = model_curve_period(self.index, curve);
         let closed = ends.start == ends.end;
         if closed && period.is_none() {
             return Ok(domain);

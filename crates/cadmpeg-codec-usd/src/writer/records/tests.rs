@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod apex_loops;
+mod arc_edges;
 mod extrusions;
 mod placed_pcurves;
 mod point_edges;
