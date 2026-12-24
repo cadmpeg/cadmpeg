@@ -13,22 +13,18 @@ pub(super) struct LoopIndex<'a> {
     pub(super) positions: FastMap<i64, Option<cadmpeg_ir::math::Point3>>,
 }
 
-fn unique_values<K: Eq + std::hash::Hash, V>(
+fn unique_rows<K: Eq + std::hash::Hash, V>(
     rows: impl IntoIterator<Item = (K, V)>,
 ) -> FastMap<K, Option<V>> {
-    let mut values = FastMap::default();
-    for (key, value) in rows {
-        values
-            .entry(key)
-            .and_modify(|value| *value = None)
-            .or_insert(Some(value));
-    }
-    values
+    let mut table = FastMap::default();
+    cadmpeg_core::decode::extend_unique(&mut table, rows);
+    table
 }
+
 impl<'a> LoopIndex<'a> {
     pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
         let relations = |rows: &'a [AsmHistoricalRelation]| {
-            unique_values(
+            unique_rows(
                 rows.iter()
                     .map(|row| (row.owner_ref, row.member_refs.as_slice())),
             )
@@ -36,19 +32,19 @@ impl<'a> LoopIndex<'a> {
         Self {
             face_loops: relations(&topology.face_loops),
             loop_coedges: relations(&topology.loop_coedges),
-            coedge_edges: unique_values(
+            coedge_edges: unique_rows(
                 topology
                     .coedge_topology
                     .iter()
                     .map(|row| (row.coedge, row.edge)),
             ),
-            vertex_points: unique_values(
+            vertex_points: unique_rows(
                 topology
                     .vertex_points
                     .iter()
                     .map(|row| (row.entity, row.carrier)),
             ),
-            positions: unique_values(
+            positions: unique_rows(
                 topology
                     .point_positions
                     .iter()

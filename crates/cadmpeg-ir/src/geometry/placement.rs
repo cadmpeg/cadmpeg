@@ -191,6 +191,40 @@ pub fn placed_surface(
     })
 }
 
+/// The basis of the placed curve `geometry` in model coordinates, at the same
+/// parameters. `None` where `geometry` is not placed or [`placed_curve`]
+/// cannot place its basis.
+#[must_use]
+pub fn curve_in_model(geometry: &SolvedCurveGeometry) -> Option<SolvedCurveGeometry> {
+    let mut placements = Vec::new();
+    let mut basis = geometry;
+    while let SolvedCurveGeometry::Transformed(placed) = basis {
+        placements.push(placed.transform());
+        basis = placed.basis();
+    }
+    if placements.is_empty() {
+        return None;
+    }
+    placed_curve(composed(&placements)?, basis)
+}
+
+/// The basis of the placed surface `geometry` in model coordinates, at the
+/// same parameters. `None` where `geometry` is not placed or
+/// [`placed_surface`] cannot place its basis.
+#[must_use]
+pub fn surface_in_model(geometry: &SolvedSurfaceGeometry) -> Option<SolvedSurfaceGeometry> {
+    let mut placements = Vec::new();
+    let mut basis = geometry;
+    while let SolvedSurfaceGeometry::Transformed(placed) = basis {
+        placements.push(placed.transform());
+        basis = placed.basis();
+    }
+    if placements.is_empty() {
+        return None;
+    }
+    placed_surface(composed(&placements)?, basis)
+}
+
 /// Whether `transform` is a finite, right-handed rigid motion of the plane.
 fn is_proper_rigid_2d(transform: Transform2) -> bool {
     let [[a, b, _], [c, d, _]] = transform.affine_rows();

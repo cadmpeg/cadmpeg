@@ -20,7 +20,7 @@ use cadmpeg_ir::topology::BodyKind;
 
 use crate::container::{self, ContainerScan};
 use crate::history_records::chain::CachedRecordArchive;
-use crate::history_records::fast_map::{FastBuildHasher, FastMap};
+use crate::history_records::fast_map::FastMap;
 use crate::history_records::AsmHistory;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
@@ -242,29 +242,28 @@ impl StateTables {
         cached: &CachedRecordArchive,
     ) {
         let states = history.states();
-        cadmpeg_asm::history::walk_entity_versions_hashed::<FastBuildHasher>(
+        let mut walker = cadmpeg_asm::history::EntityVersionWalker::new(
             &history.changes,
             cached.active_count,
             &cached.archived_ids,
-            |state_index, versions| {
-                let visited = (key.0, states[state_index].state_id);
-                let read_later = self
-                    .last_use
-                    .get(&visited)
-                    .is_some_and(|last| *last >= position);
-                if !read_later || self.held.contains_key(&visited) {
-                    return;
-                }
-                let added = work_units(versions.len());
-                if visited != key && self.rows + added > MAX_HISTORY_BODY_WORK {
-                    return;
-                }
-                self.rows += added;
-                // A clone would keep the capacity of the largest state.
-                let table = versions.iter().map(|(&slot, &rev)| (slot, rev)).collect();
-                self.held.insert(visited, table);
-            },
         );
+        while let Some(state_index) = walker.next_step() {
+            let versions = walker.versions();
+            let visited = (key.0, states[state_index].state_id);
+            let read_later = self
+                .last_use
+                .get(&visited)
+                .is_some_and(|last| *last >= position);
+            if !read_later || self.held.contains_key(&visited) {
+                continue;
+            }
+            let added = work_units(versions.len());
+            if visited != key && self.rows + added > MAX_HISTORY_BODY_WORK {
+                continue;
+            }
+            self.rows += added;
+            self.held.insert(visited, versions.iter().collect());
+        }
     }
 
     /// Drops the table that no want after `position` reads.
@@ -444,7 +443,7 @@ fn body_record_closure<'a>(
             }
             _ => {}
         }
-        if record.name.ends_with("-attrib") {
+        if record.is_attribute() {
             if let Some(owner) = attribute_owner(record) {
                 incoming_attribs.entry(owner).or_default().push(slot);
             }

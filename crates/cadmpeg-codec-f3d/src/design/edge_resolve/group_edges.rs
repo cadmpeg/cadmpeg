@@ -9,6 +9,9 @@ use super::{
     ScopeTreatmentInputs,
 };
 use crate::design::treatment_sets::{self, Bevel, Law, Scalar};
+use crate::history_records::states::{
+    effective_scope_previous_history_state_id, histories_of_scope,
+};
 use crate::history_records::AsmHistory;
 use crate::records::feature::scope::DesignScopePayload;
 use crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
@@ -271,7 +274,7 @@ impl<'a> treatment_sets::Records<'a> for ScopeRecords<'_, 'a> {
 pub(crate) fn resolve<'a>(
     ctx: &DecodeContext<'_>,
     sources: Sources<'a>,
-    histories: &[AsmHistory],
+    (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
     losses: &mut Vec<LossNote>,
 ) -> Result<Resolved<'a>, CodecError> {
     let mut resolved = Resolved {
@@ -318,8 +321,9 @@ pub(crate) fn resolve<'a>(
                         sources.groups,
                         sources.operands,
                         sources.identities,
-                        crate::history_records::states::effective_scope_previous_history_state_id(
-                            scope, histories,
+                        effective_scope_previous_history_state_id(
+                            scope,
+                            histories_of_scope(&scope.id, scope_histories, histories),
                         ),
                         ctx,
                     )?;

@@ -224,7 +224,9 @@ pub(crate) fn decode(
         }
     }
     let mut look_annotations = AnnotationBuilder::new();
-    looks.finish(ir, &mut look_annotations)?;
+    outcome
+        .losses
+        .extend(looks.finish(ir, &mut look_annotations)?);
     annotations.append(look_annotations.build())?;
     outcome.losses.extend(tally.notes());
     if !undecoded.is_empty() {
@@ -264,18 +266,6 @@ pub(crate) fn probe_body(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<(),
     .map(|_| ())
 }
 
-/// The colour of an appearance look: `color` as eight-bit red, green, and
-/// blue, and `opacity` in `[0, 1]`.
-fn look_color(look: &Value) -> Option<Color> {
-    let channels = look.get("color")?.as_array()?;
-    let [r, g, b] = channels.as_slice() else {
-        return None;
-    };
-    let channel = |value: &Value| Some(f64::from(u8::try_from(value.as_u64()?).ok()?) / 255.0);
-    let opacity = look.get("opacity").and_then(Value::as_f64).unwrap_or(1.0);
-    Color::new(channel(r)?, channel(g)?, channel(b)?, opacity)
-}
-
 /// Names each face of the body by its persistent name, which a rebuild of
 /// the design keeps.
 fn name_faces(geometry: &mut Topology, body: &ModelBody<'_>) {
@@ -302,7 +292,7 @@ fn paint(
         let color = appearances
             .get("bodies")
             .and_then(|bodies| bodies.get(name))
-            .and_then(look_color);
+            .and_then(crate::look::color);
         if let (Some(color), Some(record)) = (color, geometry.bodies.first_mut()) {
             record.color = Some(color);
         }
@@ -320,7 +310,7 @@ fn paint(
     for look in looks {
         let (Some(name), Some(color)) = (
             look.get("name").and_then(Value::as_str),
-            look.get("look").and_then(look_color),
+            look.get("look").and_then(crate::look::color),
         ) else {
             continue;
         };
