@@ -875,7 +875,9 @@ pub(crate) enum F3dLossCode {
     HistoryTimelineGroupUnread,
     /// A timeline group that no timeline item names is stated as a folder nested in the folder of the group that contains its members.
     HistoryTimelineGroupNestingAssumed,
-    /// A new-component creation step stores the scope-member byte where the type table does not state it, or sets its no-result or rolled-back flag; the occurrence its carrier reference names is the component's occurrence.
+    /// The resource budget refuses the rows or the references of a new-component group; the group and its creation step are not read.
+    HistoryNewComponentUnread,
+    /// A new-component creation step stores or omits the scope-member byte where the type table does not state that form, or sets a byte that is read as its no-result or rolled-back flag; the occurrence its carrier reference names is the component's occurrence.
     HistoryNewComponentStepFlagAssumed,
     /// A new-component group stores rows, or a reference of the group or its creation step stores an inline type GUID; their layout and meaning are assumed.
     HistoryNewComponentFormAssumed,
@@ -2265,6 +2267,7 @@ impl F3dLossCode {
             Self::HistoryRollbackBoundUnread => "history.rollback-bound-unread",
             Self::HistoryTimelineGroupUnread => "history.timeline-group-unread",
             Self::HistoryTimelineGroupNestingAssumed => "history.timeline-group-nesting-assumed",
+            Self::HistoryNewComponentUnread => "history.new-component-unread",
             Self::HistoryNewComponentStepFlagAssumed => "history.new-component-step-flag-assumed",
             Self::HistoryNewComponentFormAssumed => "history.new-component-form-assumed",
             Self::HistoryStateUnread => "history.state-unread",
@@ -3293,6 +3296,7 @@ impl F3dLossCode {
             | Self::HistoryRollbackBoundUnread
             | Self::HistoryTimelineGroupUnread
             | Self::HistoryTimelineGroupNestingAssumed
+            | Self::HistoryNewComponentUnread
             | Self::HistoryNewComponentStepFlagAssumed
             | Self::HistoryNewComponentFormAssumed
             | Self::HistoryStateUnread
@@ -4009,6 +4013,7 @@ impl F3dLossCode {
             | Self::HistoryRollbackBoundUnread
             | Self::HistoryTimelineGroupUnread
             | Self::HistoryTimelineGroupNestingAssumed
+            | Self::HistoryNewComponentUnread
             | Self::HistoryNewComponentStepFlagAssumed
             | Self::HistoryNewComponentFormAssumed
             | Self::HistoryStateUnread
@@ -4937,6 +4942,7 @@ mod tests {
                 "history.rollback-bound-unread",
                 "history.timeline-group-unread",
                 "history.timeline-group-nesting-assumed",
+                "history.new-component-unread",
                 "history.new-component-step-flag-assumed",
                 "history.new-component-form-assumed",
                 "history.state-unread",

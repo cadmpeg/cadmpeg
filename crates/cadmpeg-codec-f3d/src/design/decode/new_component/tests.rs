@@ -33,6 +33,9 @@ struct Stored {
     flag_word: u32,
     /// The bytes after the group reference of the step.
     step_end: &'static [u8],
+    /// Whether a later row of the type table registers the locator, the step
+    /// and the carrier again.
+    repeated: bool,
 }
 
 impl Default for Stored {
@@ -48,6 +51,7 @@ impl Default for Stored {
             inline: [false; 2],
             flag_word: 0,
             step_end: &[],
+            repeated: false,
         }
     }
 }
@@ -116,6 +120,9 @@ impl Stored {
         for version in self.versions {
             types.push((SCOPE_MEMBER_TYPE, "", *version, "Fusion", &[]));
         }
+        if self.repeated {
+            types.push((GROUP_BASE, "", 1, "Fusion", &[STEP, CARRIER, LOCATOR]));
+        }
         let archive = f3d_with_smbh_and_instance_properties_and_design_with_metastream(
             &[],
             &[],
@@ -147,8 +154,9 @@ fn version_2_of_the_scope_member_type_states_the_byte_of_a_creation_step() {
     for (versions, member_byte, assumed) in [
         (&[2][..], Some(1), false),
         (&[1], None, false),
-        (&[2], None, false),
-        (&[], None, false),
+        (&[2], None, true),
+        (&[], None, true),
+        (&[1, 2], None, true),
         (&[1], Some(1), true),
         (&[], Some(1), true),
         (&[1, 2], Some(1), true),
@@ -164,7 +172,7 @@ fn version_2_of_the_scope_member_type_states_the_byte_of_a_creation_step() {
         assert_eq!(loss.is_some(), assumed, "{versions:?} {member_byte:?}");
         if let Some((code, text)) = loss {
             assert_eq!(code, "history.new-component-step-flag-assumed");
-            assert!(text.contains("a byte of value 1"));
+            assert!(text.contains("the byte of value 1"));
         }
     }
     let other = Stored {
@@ -244,8 +252,33 @@ fn a_budget_that_refuses_the_rows_leaves_the_group_unread() {
         ..plain
     };
     assert_eq!(rows.read().0.len(), 1);
-    let (groups, losses) = rows.read_within(&policy);
-    assert!(groups.is_empty() && losses.is_empty());
+    for refused in [
+        rows,
+        Stored {
+            inline: [false, true],
+            ..Stored::default()
+        },
+    ] {
+        let (groups, losses) = refused.read_within(&policy);
+        assert!(groups.is_empty());
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0].code.local_code(), "history.new-component-unread");
+    }
+}
+
+#[test]
+fn a_record_that_two_type_rows_register_keeps_both_types() {
+    let (group, loss) = Stored {
+        repeated: true,
+        rows: vec![(LOCATOR, None)],
+        ..Stored::default()
+    }
+    .one();
+    assert_eq!(
+        (group.step_record_index, group.occurrence_record_index),
+        (41, 42)
+    );
+    assert_eq!(loss.unwrap().0, "history.new-component-form-assumed");
 }
 
 #[test]

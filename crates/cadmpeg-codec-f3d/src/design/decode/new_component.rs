@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The occurrence step of a new-component group.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext};
+use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -13,19 +13,19 @@ use crate::container::ContainerScan;
 use crate::design::assembly::OPERAND_PATH_LOCATOR_TYPE_GUID;
 use crate::layout::{indexed_design_record_header as header, new_component_group_prefix as prefix};
 use crate::loss::F3dLossCode;
+use crate::metastream::PrimaryRecordFrame;
 use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use crate::records::feature::assembly_features::{
     DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
 };
 use crate::records::feature::new_component::{DesignNewComponent, DesignNewComponentRow};
 
-use super::scope_tables::{stores_member_byte, Fields, REFERENCE_LEN, SCOPE_MEMBER_BYTE};
+use super::scope_tables::{stores_member_byte, Fields, RegisteredTypes, REFERENCE_LEN};
+use super::scopes::{occurrence_step, OccurrenceStep};
 
 const GROUP_TYPE: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
 const GROUP_BASE: &str = "BADF6309-013D-48F0-9AB0-0C05FB086CF4";
 const STEP_BASE: &str = "D0D7E795-ECF7-48A8-A7A3-F983C5A29F8B";
-/// The zero bytes between the header of a step and its carrier reference.
-const STEP_ZERO_RUN: usize = 10;
 
 fn supported(row: &SegmentTypeData, guid: &str, base: &str, version: u32) -> bool {
     row.type_guid.as_str().eq_ignore_ascii_case(guid)
@@ -80,36 +80,63 @@ fn read_group(ctx: &DecodeContext<'_>, mut fields: Fields<'_>) -> Option<Group> 
     })
 }
 
-/// The occurrence step of a group.
-struct Step {
-    occurrence: u64,
-    member_byte: bool,
-    /// The no-result flag and the rolled-back flag.
-    flags: [bool; 2],
-    inline_type: bool,
+/// The records of one Design stream and the types that its type table registers.
+struct Segment<'a> {
+    bytes: &'a [u8],
+    frames: HashMap<u64, &'a PrimaryRecordFrame>,
+    types: RegisteredTypes<'a>,
 }
 
-/// The step that `fields` holds, when it names `group` and stores the
-/// scope-member byte as `member_byte` states.
-fn read_step(mut fields: Fields<'_>, group: u64, member_byte: bool) -> Option<Step> {
-    fields.zeros(STEP_ZERO_RUN)?;
-    let occurrence = fields.reference_to(OCCURRENCE_PLACEMENT_TYPE_GUID)?;
-    if member_byte && fields.byte()? != SCOPE_MEMBER_BYTE {
-        return None;
+impl Segment<'_> {
+    /// The start and the members of the record `entity`, when its header
+    /// selects the type row `tag`.
+    fn record(&self, tag: usize, entity: u64) -> Option<(u64, &[u8])> {
+        let frame = self.frames.get(&entity)?;
+        let bytes = self.bytes.get(frame.start..frame.member_end)?;
+        crate::metastream::indexed_header_selects(bytes, tag, entity)
+            .then(|| (u64_from_index(frame.start), bytes))
     }
-    let flags = [fields.flag()?, fields.flag()?];
-    fields.reference()?;
-    fields.zeros(1)?;
-    if fields.reference()? != group {
-        return None;
+
+    /// The group `entity` and its step. `tags` are the type rows of the group,
+    /// the step, and the carrier.
+    fn read(
+        &self,
+        ctx: &DecodeContext<'_>,
+        tags: [usize; 3],
+        entity: u32,
+    ) -> Result<Option<(Group, OccurrenceStep)>, CodecError> {
+        let [group_tag, step_tag, carrier_tag] = tags;
+        let Some((_, bytes)) = self.record(group_tag, u64::from(entity)) else {
+            return Ok(None);
+        };
+        let Some(group) = read_group(ctx, Fields::after_header(bytes, &self.types)) else {
+            return Ok(None);
+        };
+        let Some((_, bytes)) = self.record(step_tag, group.step) else {
+            return Ok(None);
+        };
+        let Some(step) = occurrence_step(ctx, bytes, entity, GROUP_TYPE)? else {
+            return Ok(None);
+        };
+        let relation = &step.relation;
+        let carrier = relation.carrier_reference.target;
+        let typed = [
+            &relation.carrier_reference,
+            &relation.middle_reference,
+            &relation.scope_reference,
+        ]
+        .into_iter()
+        .all(|reference| {
+            reference
+                .type_guid
+                .as_ref()
+                .is_none_or(|guid| self.types.has(reference.target, guid.as_str()))
+        });
+        let admitted = typed
+            && self.types.has(carrier, OCCURRENCE_PLACEMENT_TYPE_GUID)
+            && self.record(carrier_tag, carrier).is_some();
+        Ok(admitted.then_some((group, step)))
     }
-    fields.end()?;
-    Some(Step {
-        occurrence,
-        member_byte,
-        flags,
-        inline_type: fields.inline_type,
-    })
 }
 
 /// The numbers of groups and steps that are read with an assumption (DR-4065C).
@@ -119,6 +146,7 @@ struct Assumed {
     inline_types: usize,
     member_bytes: usize,
     step_flags: usize,
+    refused: usize,
 }
 
 impl Assumed {
@@ -139,12 +167,17 @@ impl Assumed {
             (
                 step,
                 self.member_bytes,
-                "new-component creation step(s) store a byte of value 1 after the carrier reference in a segment whose type table does not have version 2 as its one row of the scope-member type; it is read as the scope-member byte",
+                "new-component creation step(s) store or omit the byte of value 1 after the carrier reference although the one version of the scope-member type in the type table of the segment does not state that form; the byte is read as the scope-member byte, and the length of the step selects the form",
             ),
             (
                 step,
                 self.step_flags,
                 "new-component creation step(s) set a byte that is read as the no-result flag or the rolled-back flag; the carrier reference still names the occurrence of the component",
+            ),
+            (
+                F3dLossCode::HistoryNewComponentUnread,
+                self.refused,
+                "new-component group(s) have rows or references that the resource budget refuses; the group and its step are not read, and the timeline item keeps no occurrence",
             ),
         ]
         .into_iter()
@@ -211,98 +244,64 @@ pub(crate) fn decode(
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(_) => continue,
         };
-        let by_record = frames
-            .iter()
-            .map(|frame| (frame.entity_id, frame))
-            .collect::<HashMap<_, _>>();
-        let states_member_byte = stores_member_byte(&meta) == Some(true);
-        let mut types = HashMap::new();
-        for row in &meta.types {
-            for entity in row.entities.values() {
-                types.insert(*entity, row.type_guid.as_str());
-            }
-        }
-        let step_entities = step_type.entities.values().copied().collect::<HashSet<_>>();
-        let occurrence_entities = carrier_type
-            .entities
-            .values()
-            .copied()
-            .collect::<HashSet<_>>();
+        let states_member_byte = stores_member_byte(&meta);
+        let segment = Segment {
+            bytes,
+            frames: frames
+                .iter()
+                .map(|frame| (frame.entity_id, frame))
+                .collect(),
+            types: RegisteredTypes::new(&meta),
+        };
         for &entity in group_type.entities.values() {
-            let Some(group) = by_record.get(&entity) else {
+            let Ok(group_index) = u32::try_from(entity) else {
                 continue;
             };
-            let Some(group_bytes) = bytes.get(group.start..group.member_end) else {
-                continue;
-            };
-            if !crate::metastream::indexed_header_selects(group_bytes, *group_tag, entity) {
-                continue;
-            }
-            // A budget that refuses the rows leaves the group unread.
             let arena = DecodeArena::new();
-            let Ok(read) = ctx.try_transaction(&arena, |task| {
-                read_group(task, Fields::after_header(group_bytes, &types)).ok_or(())
-            }) else {
-                continue;
+            let read = ctx.try_transaction(&arena, |task| {
+                match segment.read(task, [*group_tag, *step_tag, *carrier_tag], group_index) {
+                    Ok(Some(read)) => Ok(read),
+                    Ok(None) => Err(None),
+                    Err(error) => Err(Some(error)),
+                }
+            });
+            let (group, step) = match read {
+                Ok(read) => read,
+                Err(Rollback::Unfit) => {
+                    assumed.refused += 1;
+                    continue;
+                }
+                Err(Rollback::Failed(None)) => continue,
+                Err(Rollback::Failed(Some(error))) => return Err(error),
             };
-            let step_index = read.step;
-            if !step_entities.contains(&step_index) {
-                continue;
-            }
-            let Some(step) = by_record.get(&step_index) else {
-                continue;
-            };
-            let Some(step_bytes) = bytes.get(step.start..step.member_end) else {
-                continue;
-            };
-            if !crate::metastream::indexed_header_selects(step_bytes, *step_tag, step_index) {
-                continue;
-            }
-            let Some(group_index) = u32::try_from(entity).ok() else {
-                continue;
-            };
-            let Some(step_read) = [false, true].into_iter().find_map(|member_byte| {
-                read_step(
-                    Fields::after_header(step_bytes, &types),
-                    entity,
-                    member_byte,
-                )
-            }) else {
-                continue;
-            };
-            let occurrence = step_read.occurrence;
-            if !occurrence_entities.contains(&occurrence) {
-                continue;
-            }
-            let Some(carrier) = by_record.get(&occurrence) else {
-                continue;
-            };
-            let Some(carrier_bytes) = bytes.get(carrier.start..carrier.member_end) else {
-                continue;
-            };
-            if !crate::metastream::indexed_header_selects(carrier_bytes, *carrier_tag, occurrence) {
-                continue;
-            }
-            let (Ok(step_index), Ok(occurrence_index), Ok(group_offset), Ok(step_offset)) = (
-                u32::try_from(step_index),
-                u32::try_from(occurrence),
-                u64::try_from(group.start),
-                u64::try_from(step.start),
+            let (Some((group_offset, _)), Some((step_offset, _))) = (
+                segment.record(*group_tag, entity),
+                segment.record(*step_tag, group.step),
             ) else {
                 continue;
             };
-            let [no_result, rolled_back] = step_read.flags;
+            let (Ok(step_index), Ok(occurrence_index)) = (
+                u32::try_from(group.step),
+                u32::try_from(step.relation.carrier_reference.target),
+            ) else {
+                continue;
+            };
+            let [no_result, rolled_back] = step.flags;
+            let inline_type = group.inline_type
+                || step.relation.carrier_reference.type_guid.is_some()
+                || step.relation.middle_reference.type_guid.is_some()
+                || step.relation.scope_reference.type_guid.is_some();
             let id = super::text::design_record_id(
                 &bulk_entry.name,
                 ":design-new-component#",
                 group_offset,
             );
-            let has_rows = !read.rows.is_empty();
+            let has_rows = !group.rows.is_empty();
             let record = DesignNewComponent {
                 id,
                 byte_offset: group_offset,
                 record_index: group_index,
-                rows: read.rows,
+                rows: group.rows,
                 step_record_index: step_index,
                 step_byte_offset: step_offset,
                 occurrence_record_index: occurrence_index,
@@ -314,8 +313,8 @@ pub(crate) fn decode(
             };
             ctx.charge_entities(1, "F3D new-component group")?;
             assumed.rows += usize::from(has_rows);
-            assumed.inline_types += usize::from(read.inline_type || step_read.inline_type);
-            assumed.member_bytes += usize::from(step_read.member_byte && !states_member_byte);
+            assumed.inline_types += usize::from(inline_type);
+            assumed.member_bytes += usize::from(states_member_byte != Some(step.member_byte));
             assumed.step_flags += usize::from(no_result || rolled_back);
             out.push(record);
         }

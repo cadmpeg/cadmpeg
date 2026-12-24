@@ -63,18 +63,42 @@ pub(super) fn stores_member_byte(meta: &MetaStream) -> Option<bool> {
     }
 }
 
+/// The types that the type table of a segment registers for each record.
+pub(super) struct RegisteredTypes<'a>(HashMap<u64, Vec<&'a str>>);
+
+impl<'a> RegisteredTypes<'a> {
+    pub(super) fn new(meta: &'a MetaStream) -> Self {
+        let mut types = HashMap::<u64, Vec<&str>>::new();
+        for row in &meta.types {
+            for &entity in row.entities.values() {
+                types
+                    .entry(entity)
+                    .or_default()
+                    .push(row.type_guid.as_str());
+            }
+        }
+        Self(types)
+    }
+
+    pub(super) fn has(&self, record: u64, guid: &str) -> bool {
+        self.0
+            .get(&record)
+            .is_some_and(|types| types.iter().any(|found| found.eq_ignore_ascii_case(guid)))
+    }
+}
+
 /// A cursor over one record of a segment whose type table is `types`.
 pub(super) struct Fields<'a> {
     pub(super) bytes: &'a [u8],
     pub(super) at: usize,
-    pub(super) types: &'a HashMap<u64, &'a str>,
+    pub(super) types: &'a RegisteredTypes<'a>,
     /// Whether a reference with an inline type GUID was read.
     pub(super) inline_type: bool,
 }
 
 impl<'a> Fields<'a> {
     /// The fields of `record` after its indexed header.
-    pub(super) fn after_header(record: &'a [u8], types: &'a HashMap<u64, &'a str>) -> Self {
+    pub(super) fn after_header(record: &'a [u8], types: &'a RegisteredTypes<'a>) -> Self {
         Self {
             bytes: record,
             at: header::LEN,
@@ -139,9 +163,7 @@ impl<'a> Fields<'a> {
     }
 
     pub(super) fn is_type(&self, record: u64, guid: &str) -> bool {
-        self.types
-            .get(&record)
-            .is_some_and(|found| found.eq_ignore_ascii_case(guid))
+        self.types.has(record, guid)
     }
 
     pub(super) fn reference_to(&mut self, guid: &str) -> Option<u64> {
@@ -326,12 +348,7 @@ fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, Code
         .iter()
         .map(|frame| (frame.entity_id, frame))
         .collect::<HashMap<_, _>>();
-    let mut types = HashMap::new();
-    for row in &meta.types {
-        for entity in row.entities.values() {
-            types.insert(*entity, row.type_guid.as_str());
-        }
-    }
+    let types = RegisteredTypes::new(meta);
     let member_byte = stores_member_byte(meta);
     let mut identities = Vec::new();
     let mut linked = Vec::new();
