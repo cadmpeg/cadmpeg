@@ -1241,6 +1241,45 @@ fn a_step_past_walked_states_restates_an_equal_record_with_another_revision() {
 }
 
 #[test]
+fn a_step_from_the_head_that_the_steps_go_back_to_restates_an_equal_record() {
+    use crate::design_v11::states::steps::Change;
+
+    // The head and the states before it hold equal edges in two revisions.
+    let bytes =
+        crate::test_support::history_stream::one_edge_update_after_idle_states_smbh(40, |_| {});
+    let (current_bodies, mut wanted) = head_bodies_and_states(&bytes);
+    let head = wanted.pop_last().expect("the head state");
+    // The steps go from the head to the state before it, back to the head,
+    // and then to the others.
+    let mut targets = vec![Some(head.clone())];
+    targets.extend(wanted.iter().rev().cloned().map(Some));
+    targets.insert(2, Some(head));
+    let run = |workers: usize| {
+        read_targets(
+            &bytes,
+            &current_bodies,
+            &wanted,
+            &targets,
+            workers,
+            MAX_STATE_WORK,
+        )
+    };
+    let serial = run(1);
+    let steps = serial.0.as_ref().expect("history read");
+    assert_eq!(steps.changes.len(), targets.len() - 1);
+    for change in &steps.changes[..3] {
+        let Change::Stepped(delta, _) = change else {
+            panic!("a step from or into the head fails");
+        };
+        assert_eq!(delta.records.edges.len(), 1);
+        assert!(delta.removed.is_empty());
+    }
+    for workers in [2, 4, 8] {
+        assert_eq!(run(workers), serial);
+    }
+}
+
+#[test]
 fn a_timeline_that_returns_to_a_state_steps_alike_with_any_number_of_workers() {
     let scale = crate::test_support::history_stream::DesignScale {
         states: 40,
