@@ -22,7 +22,7 @@ use crate::resolved_features::projections::{
 };
 use crate::resolved_features::scalars::{FeatureObjectNames, FeatureObjects};
 use crate::resolved_features::side_generators::LaneTagClasses;
-use crate::resolved_features::terminations::compact_surface_selection_value;
+use crate::resolved_features::terminations::{compact_surface_selection_value, WalkedFace};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -327,6 +327,17 @@ impl Read<'_> {
         exact.sole_face(&lane.id, &span)
     }
 
+    /// The one face of another document that the object of the reference plane
+    /// `record` refers to.
+    pub(in crate::design_v11) fn plane_foreign_face(
+        &self,
+        record: &records::Feature,
+    ) -> Option<WalkedFace> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.sole_foreign_face(&lane.id, &span)
+    }
+
     fn hops(&self, vector: &str) -> &[Vec<u32>] {
         self.hops.by_vector.get(vector).map_or(&[], Vec::as_slice)
     }
@@ -383,6 +394,31 @@ impl Read<'_> {
             })
             .map(|length| (length.start, length.end))
             .collect()
+    }
+
+    /// The one value, in metres, that the lanes hold for the length dimension
+    /// `name` of `record`.
+    pub(in crate::design_v11) fn stored_length(
+        &self,
+        record: &records::Feature,
+        name: &str,
+    ) -> Option<f64> {
+        let mut values = self.lanes.iter().flat_map(|lane| {
+            let named = |scalar: &&records::FeatureInputScalar| {
+                let mut names = lane.names.iter();
+                names.any(|held| held.id == scalar.name && held.value == name)
+            };
+            let owned = |scalar: &&records::FeatureInputScalar| {
+                scalar.feature_ref.as_deref() == Some(record.id.as_str())
+                    && scalar.archive_class == Some(records::ArchiveParameterClass::Length)
+            };
+            let scalars = lane.scalars.iter().filter(owned).filter(named);
+            scalars.filter_map(|scalar| Some(scalar.value?.get()))
+        });
+        let first = values.next()?;
+        values
+            .all(|value| value.to_bits() == first.to_bits())
+            .then_some(first)
     }
 
     /// The lane that holds the edge vectors of `record`, and those vectors.

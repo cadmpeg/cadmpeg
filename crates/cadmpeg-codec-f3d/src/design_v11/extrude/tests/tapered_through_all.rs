@@ -33,9 +33,8 @@ fn tapered(controls: [u32; 2], typed: bool) -> Stated {
     let [first, second] = controls;
     stored.extrude_side_controls = (controls != [0, 0]).then_some(DesignExtrudeSideControls {
         first,
-        second_prefix: 0,
         second,
-        shape_target: None,
+        ..DesignExtrudeSideControls::default()
     });
     let scope = if typed {
         let mut scope = parse(&typed_scope_frame(5, "Extrude")).expect("a typed scope");

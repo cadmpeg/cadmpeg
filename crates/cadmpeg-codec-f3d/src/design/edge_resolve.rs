@@ -2947,6 +2947,21 @@ pub(crate) fn resolved_edge_operand(operand: &DesignEdgeOperand) -> Option<i64> 
         .or_else(|| secondary_side_neighbor_edge(operand))
 }
 
+/// Bind `edge`, which the two-clause tail of `operand` selects, when the
+/// standard rules select no edge. Returns whether `edge` is bound.
+pub(crate) fn bind_two_clause_edge(operand: &mut DesignEdgeOperand, edge: i64) -> bool {
+    if resolved_edge_operand(operand).is_some()
+        || operand
+            .resolved_edge_slot
+            .is_some_and(|stored| stored != edge)
+    {
+        return false;
+    }
+    operand.resolved_edge_slot = Some(edge);
+    operand.two_clause_edge_slot.0 = Some(edge);
+    true
+}
+
 pub(crate) fn side_neighbor_assumed(operand: &DesignEdgeOperand) -> bool {
     (operand.recipe_program.is_empty() || operand.recipe_structure.is_some())
         && operand.resolved_edge_slot.is_none()
