@@ -155,6 +155,7 @@ fn reconciled(
     if stands && named.is_empty() {
         return Ok(None);
     }
+    let kept = !retained.is_empty() && retained.iter().all(|slot| referenced.contains(slot));
     let sole_retained = match retained[..] {
         [slot] if stands => Some(slot),
         _ => None,
@@ -166,7 +167,8 @@ fn reconciled(
         }
     }
     let admitted = |slot: &i64| named.is_empty() || named.contains(slot);
-    let retained: BTreeSet<_> = retained.into_iter().filter(admitted).collect();
+    let derived: BTreeSet<_> = retained.into_iter().collect();
+    let retained: BTreeSet<_> = derived.iter().copied().filter(admitted).collect();
     let preceding = &operand.preceding_candidate_faces;
     let candidate = match preceding.as_slice() {
         [face] => Some(face),
@@ -176,18 +178,18 @@ fn reconciled(
         },
     };
     let had_candidate = !matches!(face, FaceSelection::Native(_)) || candidate.is_some();
-    let preceding: BTreeSet<_> = candidate
+    let prior: BTreeSet<_> = candidate
         .and_then(|face| super::body_closures::stable_ref(face.as_str()))
-        .filter(admitted)
         .into_iter()
         .collect();
+    let preceding: BTreeSet<_> = prior.iter().copied().filter(admitted).collect();
     let tolerances = (input.linear_tolerance, input.angular_tolerance);
     let sketch = profile
         .planar()
         .and_then(|planar| planar.sketch())
         .and_then(|id| sketches.iter().find(|sketch| sketch.id == *id))
         .map(|sketch| sketch.frame);
-    let (selected, contradicting) = sketch
+    let (selected, contradicting, capped_candidate) = sketch
         .and_then(|SketchFrame { origin, normal, .. }| {
             let sweep = normal.get().scale(travel.sign()?).unit()?;
             let start = match &travel.start {
@@ -241,7 +243,10 @@ fn reconciled(
                 None => ahead(&referenced),
                 Some(_) => None,
             };
-            Some((selected, contradicting))
+            let capped_candidate = contradicting
+                .or_else(|| cap_match(&derived, None, retained_caps))
+                .or_else(|| cap_match(&prior, None, retained_caps));
+            Some((selected, contradicting, capped_candidate))
         })
         .unwrap_or_default();
     let assumed = |selection: &str| {
@@ -294,6 +299,22 @@ fn reconciled(
         losses.push(assumed(&format!("preceding faces {retained:?}")));
         return Ok(None);
     }
+    let undecided = |selection: &str| {
+        crate::loss::F3dLossCode::FeatureExtrudeTargetCandidateAssumed.note(format!(
+            "Extrude termination {} selects {selection} by the candidate rules: the first prefix operand of its recipe names faces {named:?}, and no recipe node, common plane or stored cap selects one of them.", operand.id
+        ))
+    };
+    if selected.is_none() && kept {
+        losses.push(undecided(&format!("preceding faces {derived:?}")));
+        return Ok(None);
+    }
+    let selected = selected.or_else(|| {
+        let slot = capped_candidate?;
+        losses.push(undecided(&format!(
+            "preceding face {slot}, with which a stored cap agrees,"
+        )));
+        Some(slot)
+    });
     if let Some(slot) = selected {
         operand.resolved_face_slots = vec![slot];
         operand.resolved_active_face = None;
