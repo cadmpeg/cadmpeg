@@ -15,6 +15,7 @@ use crate::xt::emitted::replay_solves::{
 use crate::xt::identity::XtScopeRole;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::geometry::periods::{lifted, LoopWalk};
+use cadmpeg_ir::geometry::revolved::RevolvedForm;
 
 fn ordered_fits<I: Sync, T: Send>(
     ctx: &DecodeContext<'_>,
@@ -4780,8 +4781,10 @@ fn loop_use_shifts(start: &LoopWalk, chain: &[Option<LoopUse>]) -> Vec<(usize, [
     shifts
 }
 
-/// Moves each pcurve of a loop on a periodic surface by whole periods so
-/// that it starts where the pcurve of the coedge before it ends. A pcurve
+/// Moves each pcurve of a loop on a surface of revolution by whole turns so
+/// that it starts where the pcurve of the coedge before it ends. The pcurves
+/// on a periodic B-spline surface stay on the period that the stream states: a
+/// stream can state the interval of a FIN pcurve against the FIN. A pcurve
 /// that one coedge alone uses moves; the chain starts at a line pcurve, which
 /// states the parameters of its edge, where the loop holds one. The use
 /// interval of a FIN pcurve, which a coedge in `fin_uses` holds, runs in the
@@ -4803,7 +4806,7 @@ pub(super) fn align_periodic_loop_pcurves(
         .iter()
         .filter_map(|surface| {
             let solved = surface.geometry.solved()?;
-            (solved.parameter_periods() != [None, None]).then_some((&surface.id, solved))
+            RevolvedForm::of(solved.unplaced()).map(|_| (&surface.id, solved))
         })
         .collect();
     let mut uses: HashMap<_, usize> = HashMap::default();
