@@ -17,6 +17,7 @@ mod primitive;
 mod revolve;
 mod shape_copy;
 mod sheet_metal;
+mod sheet_relief;
 mod surface;
 
 use std::cell::Cell;
@@ -45,7 +46,7 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::selection::{
     Anchor, DatumPart, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, PrincipalEntity, RuleTerm, Selection, SelectionRule,
@@ -237,10 +238,10 @@ pub(super) fn project(
     let stating = &Stating {
         feature: &feature.id,
         object: &feature.object,
-        anchor: if ordered {
-            Anchor::Input
-        } else {
-            Anchor::Current
+        anchor: match feature.operation.unfolded() {
+            Some(folded) => Anchor::Pinned(Position::After(Member::Feature(folded.clone()))),
+            None if ordered => Anchor::Input,
+            None => Anchor::Current,
         },
         context,
         named_only: Cell::new(false),
@@ -284,6 +285,12 @@ pub(super) fn project(
         ReadOperation::BendWall(read) => bend_wall::wall(read.wall.as_ref().ok()?, stating, losses),
         ReadOperation::BaseWall(read) => sheet_metal::base_wall(read, stating, losses)?,
         ReadOperation::Fold(read) => sheet_metal::fold(read, stating, losses)?,
+        ReadOperation::CornerRelief(read) => {
+            sheet_relief::corner_relief(read.cut.as_ref().ok()?, stating, losses)
+        }
+        ReadOperation::Unfold(read) => {
+            sheet_relief::flat_pattern(read.flat.as_ref().ok()?, stating, losses)
+        }
     };
     if stating.named_only.get() {
         stating.note(&["operand that no state holds"], losses);
@@ -314,6 +321,16 @@ impl Stating<'_> {
             .get(&(self.feature, name))?
             .first()
             .copied()
+    }
+
+    /// Whether an expression drives the property `name`.
+    fn is_driven(&self, name: &str) -> bool {
+        self.parameter(name).is_some_and(|parameter| {
+            !matches!(
+                parameter.definition,
+                ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Number { .. })))
+            )
+        })
     }
 
     /// The placement that the object stores. The identity where it stores
@@ -796,13 +813,8 @@ fn sloped<Q>(
     number: f64,
     taper: impl Fn(Dimension<Q>) -> HelixTaper,
 ) -> Option<HelixTaper> {
-    let driven = stating.parameter(name).is_some_and(|parameter| {
-        !matches!(
-            parameter.definition,
-            ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Number { .. })))
-        )
-    });
-    (number != 0.0 || driven).then(|| taper(stating.dimension(name, value, number)))
+    (number != 0.0 || stating.is_driven(name))
+        .then(|| taper(stating.dimension(name, value, number)))
 }
 
 /// An operation of `family` whose operands are its options.
