@@ -3598,7 +3598,8 @@ A version-3 motion record of type `8C188F11-5D1B-4E1C-8E87-AF7214CA3C83`
 stores its parent count at offset 20 and its first parent reference at
 offset 24. Each 15-byte parent entry stores an eleven-byte marked reference
 followed by a u32. A parent entry whose
-reference carries a context token is 64 bytes. Version 2 uses the same parent run. In the compact
+reference carries a context token is 64 bytes, and one with a cross-document
+reference is longer. Version 2 uses the same parent run. In the compact
 As-built form, the final parent reference
 names the joint. Version-2 motion names a version-4 joint. Version-3 motion
 names a version-5 joint. The preceding entries, when present, name
@@ -3633,19 +3634,19 @@ these members too.
 
 A motion record can name a joint of another document: a parent entry or the
 base level then refers to the joint record with a context token or by a
-cross-document reference. The joint has a motion record in its own document,
-which gives its motion. What the values of the other record state for the
-inserted joint is open (DR-4637B). The decoder keeps the values of the joint's
-own document, and reports `assembly.joint-motion-record-unbound` where the other
-record stores a freedom value, a lock, a suppression, or a light bulb that is
-off.
+cross-document reference. The motion record in the document of the joint gives
+its motion. What the values of the other record state for the inserted joint is
+open (DR-4637B). The decoder does not apply them, and reports
+`assembly.joint-motion-record-unbound` where that record stores a limit, a
+freedom value, a lock, a suppression, a light bulb that is off, or another
+suppression or light-bulb byte than `0` and `1`.
 
 Where no parent of another motion record is a joint, the decoder takes the joint
 from the base level. A record with a joint parent stands for the records without one
 that name the same joint. Without such a record, the records of one joint that
 store the same freedom codes and the same state give its motion. A record whose
-base level names no joint, and records of one joint that differ, bind no joint,
-and the decoder reports `assembly.joint-motion-record-unbound`.
+base level names no joint that is read, and records of one joint that differ,
+bind no joint, and the decoder reports `assembly.joint-motion-record-unbound`.
 
 The class-363 carrier subform uses the operand-frame reference as its locator.
 The class-363 frame is 389 bytes and has a paired class-264 header. Its rigid

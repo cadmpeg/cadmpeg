@@ -988,15 +988,16 @@ fn a_motion_record_without_parents_gives_its_state_to_the_joint_of_its_base_leve
 }
 
 /// A motion record of a joint in another document binds no joint. It is named
-/// where it stores a lock, a light bulb that is off, or a freedom value.
+/// where it stores a lock, a limit, a freedom value, or a state that is not that
+/// of a shown and active joint.
 #[test]
 fn a_motion_record_of_a_joint_in_another_document_is_named_for_what_it_states() {
-    let decode = |lock: u8, light_bulb: bool, word: u32| {
+    let decode = |offset: usize, stored: &[u8]| {
         let mut bytes = Vec::new();
         joint(&mut bytes, 10, None);
         scope(&mut bytes, 11, 10);
         let start = bytes.len();
-        registered_motion(&mut bytes, 20, Some(10), 10, light_bulb);
+        registered_motion(&mut bytes, 20, Some(10), 10, true);
         let mut parent = vec![1, 10, 0, 0, 0, 0, 0, 0, 0, 1];
         parent.extend_from_slice(&[7; 8]);
         parent.push(0);
@@ -1008,8 +1009,8 @@ fn a_motion_record_of_a_joint_in_another_document_is_named_for_what_it_states() 
         let at = start + super::MOTION_JOINT_REFERENCE;
         let locked = at + 11 + 4 + 9 + 8 + 4;
         assert_eq!(bytes[locked], 1);
-        bytes[locked] = lock;
-        bytes[locked + 13..locked + 17].copy_from_slice(&word.to_le_bytes());
+        bytes[locked] = 0;
+        bytes[locked + offset..locked + offset + stored.len()].copy_from_slice(stored);
         bytes.splice(at..at + 11, parent);
         header(&mut bytes, *b"350", 40);
         super::decode_stream(
@@ -1023,16 +1024,22 @@ fn a_motion_record_of_a_joint_in_another_document_is_named_for_what_it_states() 
             },
         )
     };
-    for (lock, light_bulb, word, external) in [
-        (0, true, 3, &[][..]),
-        (1, true, 3, &[20][..]),
-        (0, false, 3, &[20][..]),
-        (0, true, 1, &[20][..]),
+    // Offsets from the lock byte: the first f64 at 5, the word at 13, and the
+    // state at 41, after the entry and three empty slots.
+    let limit = 1.0_f64.to_le_bytes();
+    for (offset, stored, external) in [
+        (0, &[0][..], &[][..]),
+        (0, &[1][..], &[20][..]),
+        (5, &limit[..], &[20][..]),
+        (13, &[1][..], &[20][..]),
+        (41, &[1][..], &[20][..]),
+        (41, &[2][..], &[20][..]),
+        (46, &[0][..], &[20][..]),
     ] {
-        let decoded = decode(lock, light_bulb, word);
+        let decoded = decode(offset, stored);
         assert!(decoded.motions.is_empty() && decoded.unnamed.is_empty());
         assert!(decoded.ungrammatical.is_empty());
-        assert_eq!(decoded.external, external, "{lock} {light_bulb} {word}");
+        assert_eq!(decoded.external, external, "{offset} {stored:?}");
     }
     let named = [super::SkippedMotion {
         stream: "f3d:Design/BulkStream.dat".to_owned(),

@@ -77,13 +77,15 @@ struct EntryRecord {
 enum EntrySource {
     /// By the grammar of a registered motion record, which names `joint` and
     /// states `activation`. `unparented` marks a record without a joint among
-    /// its parents, whose base level names `joint`, and `external` one that
-    /// names a joint of another document.
+    /// its parents, whose base level names `joint`, `external` one that names a
+    /// joint of another document, and `state_unread` one whose state is not
+    /// read.
     Grammar {
         joint: Option<u32>,
         unparented: bool,
         external: bool,
         activation: Option<DesignJointActivation>,
+        state_unread: bool,
     },
     /// By a search for the bytes of an entry.
     Search,
@@ -138,8 +140,8 @@ pub(crate) struct JointMotions {
     /// The registered motion records that bind no joint and that no other
     /// record replaces.
     pub(crate) unnamed: Vec<SkippedMotion>,
-    /// The registered motion records that store a state or a freedom value for a
-    /// joint of another document.
+    /// The registered motion records that store a state, a limit or a freedom
+    /// value for a joint of another document.
     pub(crate) external: Vec<SkippedMotion>,
 }
 
@@ -247,7 +249,7 @@ pub(crate) fn motion_record_loss(ungrammatical: &[SkippedMotion]) -> Option<Loss
 pub(crate) fn unnamed_motion_loss(unnamed: &[SkippedMotion]) -> Option<LossNote> {
     (!unnamed.is_empty()).then(|| {
         F3dLossCode::AssemblyJointMotionRecordUnbound.note(format!(
-            "{} joint motion record(s) have no joint among their parents, and their base level names no joint, or one for which such records store different freedoms or states; their freedoms, suppression, lock, and light bulb are not read: {}",
+            "{} joint motion record(s) have no joint among their parents, and their base level names no joint that is read, or one for which such records store different freedoms or states; their freedoms, suppression, lock, and light bulb are not read: {}",
             unnamed.len(),
             unnamed
                 .iter()
@@ -258,12 +260,12 @@ pub(crate) fn unnamed_motion_loss(unnamed: &[SkippedMotion]) -> Option<LossNote>
     })
 }
 
-/// The loss of the registered motion records that store a state or a freedom
-/// value for a joint of another document.
+/// The loss of the registered motion records that store a state, a limit or a
+/// freedom value for a joint of another document.
 pub(crate) fn external_motion_loss(external: &[SkippedMotion]) -> Option<LossNote> {
     (!external.is_empty()).then(|| {
         F3dLossCode::AssemblyJointMotionRecordUnbound.note(format!(
-            "{} joint motion record(s) store a freedom value, a lock, a suppression, or a light bulb that is off for a joint of another document; the joint keeps the values of its own document: {}",
+            "{} joint motion record(s) store a limit, a freedom value, a lock, a suppression, a light bulb that is off, or an unknown state for a joint of another document; the values of these records are not read: {}",
             external.len(),
             external
                 .iter()
@@ -349,8 +351,8 @@ struct StreamMotions {
     /// The index of each registered motion record that binds no joint and that
     /// no other record replaces.
     unnamed: Vec<u32>,
-    /// The index of each registered motion record that stores a state or a
-    /// freedom value for a joint of another document.
+    /// The index of each registered motion record that stores a state, a
+    /// limit or a freedom value for a joint of another document.
     external: Vec<u32>,
 }
 
@@ -635,7 +637,8 @@ fn state_values(activation: Option<DesignJointActivation>) -> Option<(Option<boo
 /// names the same one, or where the records without one store different codes or
 /// states for it. Give the index of each record that is left without a joint
 /// and has no record with a joint parent in its place, and then of each record
-/// that stores a state or a freedom value for a joint of another document.
+/// that stores a state, a limit or a freedom value for a joint of another
+/// document.
 fn take_unnamed(records: &mut [EntryRecord]) -> (Vec<u32>, Vec<u32>) {
     let mut parented: HashSet<u32> = HashSet::new();
     let mut copies: HashMap<u32, (StoredValues, bool)> = HashMap::new();
@@ -668,6 +671,7 @@ fn take_unnamed(records: &mut [EntryRecord]) -> (Vec<u32>, Vec<u32>) {
             unparented: true,
             external,
             activation,
+            state_unread,
         } = &mut record.source
         else {
             continue;
@@ -676,10 +680,9 @@ fn take_unnamed(records: &mut [EntryRecord]) -> (Vec<u32>, Vec<u32>) {
         *joint =
             joint.filter(|named| !replaced && copies.get(named).is_some_and(|(_, agree)| *agree));
         if *external {
-            let stated = record
-                .entries
-                .iter()
-                .any(|entry| entry.locked.value || entry.word.value.is_some())
+            let stated = record.entries.iter().any(|entry| {
+                entry.locked.value || entry.word.value.is_some() || entry.word.maximum.is_some()
+            }) || *state_unread
                 || activation
                     .is_some_and(|state| state.suppressed.value || !state.light_bulb.value);
             if stated {
@@ -788,6 +791,7 @@ fn registered_records(
                     unparented: motion.unparented,
                     external: motion.external,
                     activation: motion.activation,
+                    state_unread: motion.state_unread,
                 },
             }),
         }

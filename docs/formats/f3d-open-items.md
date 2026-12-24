@@ -3219,7 +3219,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-4637B. Motion record of a joint in another document
 
-**Question.** What do the freedom values and the state of a motion record that names a joint of another document state for that joint in the design that inserts it?
+**Question.** What do the limits, the freedom values and the state of a motion record that names a joint of another document state for that joint in the design that inserts it?
 
 **Known.** `f3d.md` "Assembly operands" gives the record and its references to the joint. The joint has a motion record in its own document. A freedom entry of the other record can store the word `1` with a value (DR-94).
 
@@ -3227,7 +3227,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder keeps the values of the joint's own document and charges `assembly.joint-motion-record-unbound` where the other record stores a freedom value, a lock, a suppression, or a light bulb that is off.
+**Note.** The decoder does not apply the values of the other record. It charges `assembly.joint-motion-record-unbound` where that record stores a limit, a freedom value, a lock, a suppression, a light bulb that is off, or another suppression or light-bulb byte than `0` and `1`.
 
 ### DR-250. Motion of a joint record that an Assemble scope does not bind
 

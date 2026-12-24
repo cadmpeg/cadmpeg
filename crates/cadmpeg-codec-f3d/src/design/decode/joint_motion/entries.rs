@@ -36,6 +36,8 @@ pub(super) struct RegisteredMotion {
     pub(super) entries: Vec<FreedomEntry>,
     /// The state of a version-3 record.
     pub(super) activation: Option<DesignJointActivation>,
+    /// Whether a version-3 record stores a state that is not read.
+    pub(super) state_unread: bool,
 }
 
 /// The joint that a base level names.
@@ -121,6 +123,7 @@ pub(super) fn registered_motion<'t>(
         external,
         entries,
         activation,
+        state_unread: version == 3 && activation.is_none(),
     })
 }
 

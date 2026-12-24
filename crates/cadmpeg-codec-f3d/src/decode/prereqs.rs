@@ -97,8 +97,8 @@ pub(super) struct ProductPrereqs {
         Vec<crate::design::decode::joint_motion::SkippedMotion>,
     /// Motion records that bind no joint and that no other record replaces.
     pub(super) design_unnamed_motions: Vec<crate::design::decode::joint_motion::SkippedMotion>,
-    /// Motion records that store a state or a freedom value for a joint of
-    /// another document.
+    /// Motion records that store a state, a limit or a freedom value for a
+    /// joint of another document.
     pub(super) design_external_motions: Vec<crate::design::decode::joint_motion::SkippedMotion>,
     /// Occurrences that hidden-occurrence records name.
     pub(super) design_hidden_occurrences:
