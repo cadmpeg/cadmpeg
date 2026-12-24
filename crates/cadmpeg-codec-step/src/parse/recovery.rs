@@ -4,10 +4,10 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
 
+use super::expansion::{omitted_anchor_named, BoundedExpansions, ExpansionOmissions};
 use super::{
-    AnchorEntry, BTreeMap, BTreeSet, BoundedExpansions, DataRecords, DecodeContext,
-    ExpansionOmissions, GiveUpCause, GivenUpStatement, ParseDiagnostic, ParseDiagnosticKind,
-    ParseError, Parser, Range, RawRecord, RecordTable, Value,
+    AnchorEntry, BTreeMap, BTreeSet, DataRecords, DecodeContext, GiveUpCause, GivenUpStatement,
+    ParseDiagnostic, ParseDiagnosticKind, ParseError, Parser, Range, RawRecord, RecordTable, Value,
 };
 
 impl Parser<'_, '_, '_> {
@@ -282,8 +282,7 @@ impl Parser<'_, '_, '_> {
 
     /// The given-up statement of the omitted anchor that `bound` names.
     fn anchor_part(&self, bound: &str) -> Option<usize> {
-        super::omitted_anchor_named(bound)
-            .and_then(|anchor| self.given_up_anchors.get(anchor).copied())
+        omitted_anchor_named(bound).and_then(|anchor| self.given_up_anchors.get(anchor).copied())
     }
 
     pub(super) fn omit_unresolved_records(
@@ -636,7 +635,9 @@ fn statement_end(input: &[u8], start: usize, draft: bool) -> Result<usize, Parse
                     !byte.is_ascii_alphanumeric() && !matches!(byte, b'_' | b'!' | b'-')
                 })
         {
-            if let Some(mut end) = crate::lex::match_ignoring_controls(input, at, b"ENDSEC") {
+            if let Some(mut end) =
+                cadmpeg_ir::part21::lex::match_ignoring_controls(input, at, b"ENDSEC")
+            {
                 while input.get(end).is_some_and(u8::is_ascii_control) {
                     end += 1;
                 }
@@ -688,7 +689,7 @@ fn statement_end(input: &[u8], start: usize, draft: bool) -> Result<usize, Parse
                 if byte == delimiter {
                     if delimiter == b'\'' {
                         if let Some(end) =
-                            crate::lex::match_exact_ignoring_controls(input, at, b"''")
+                            cadmpeg_ir::part21::lex::match_exact_ignoring_controls(input, at, b"''")
                         {
                             at = end;
                             continue;

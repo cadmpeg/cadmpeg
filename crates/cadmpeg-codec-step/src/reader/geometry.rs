@@ -38,13 +38,14 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{HypotDirection2, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 
-use crate::geometry::knot_domain;
+use crate::geometry::{knot_domain, parabola};
 use crate::ids;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
 use super::claims::Claims;
 use super::index::{CarrierIndex, CurveIndex, PointIndex, SurfaceIndex};
+use super::placement2::placement2_references;
 use super::{opaque_record_id, StageOutcome};
 
 mod units;
@@ -1022,17 +1023,14 @@ pub(super) fn decode(
         if record.partial("AXIS2_PLACEMENT_2D").is_none() {
             continue;
         }
-        let placement = named_parameter(record, "AXIS2_PLACEMENT_2D", 1)
-            .and_then(Value::reference)
-            .and_then(|point| points2.get(&point).copied())
-            .and_then(|origin| {
-                let x_axis = match named_parameter(record, "AXIS2_PLACEMENT_2D", 2) {
-                    Some(Value::Reference(direction)) => directions2.get(direction).copied()?,
-                    Some(Value::Omitted) | None => HypotDirection2::X_AXIS,
-                    _ => return None,
-                };
-                Some((origin, x_axis, x_axis.quarter_turn()))
-            });
+        let placement = placement2_references(record).and_then(|(location, direction)| {
+            let origin = *points2.get(&location)?;
+            let x_axis = match direction {
+                Some(direction) => *directions2.get(&direction)?,
+                None => HypotDirection2::X_AXIS,
+            };
+            Some((origin, x_axis, x_axis.quarter_turn()))
+        });
         if let Some(placement) = placement {
             placements2.insert(id, placement);
             typed.insert(id);
@@ -5377,14 +5375,12 @@ fn decode_pcurve_geometry(
                         named_parameter(record, "PARABOLA", 2).and_then(Value::number)
                     );
                     records.insert(placement);
-                    PcurveGeometry::Parabola(geometry_or_none!(
-                        cadmpeg_ir::geometry::pcurve::ParabolaPcurve::from_parts(
-                            geometry_or_none!(cadmpeg_ir::units::FinitePoint2::new(vertex)),
-                            cadmpeg_ir::units::FinitePoint2::from(x_axis),
-                            cadmpeg_ir::units::FinitePoint2::from(y_axis),
-                            geometry_or_none!(PositiveReal::new(focal_distance)),
-                        )
-                    ))
+                    PcurveGeometry::Parabola(geometry_or_none!(parabola::from_step(
+                        vertex,
+                        x_axis,
+                        y_axis,
+                        focal_distance,
+                    )))
                 }
                 "HYPERBOLA" => {
                     let placement = geometry_or_none!(

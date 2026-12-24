@@ -14,7 +14,7 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeTrace};
 
 use super::{DataRecords, ParseDiagnostic, Parser, RawRecord};
-use crate::lex::{Token, TokenKind};
+use cadmpeg_ir::part21::lex::{Token, TokenKind};
 
 /// Sections shorter than this are parsed on the calling thread alone.
 const MIN_PARALLEL_BYTES: usize = 4 << 20;

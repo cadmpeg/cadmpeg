@@ -508,6 +508,34 @@ fn writer_reports_topology_without_an_emitted_region() {
 }
 
 #[test]
+fn an_edge_before_a_pole_is_reachable() {
+    use cadmpeg_ir::topology::AnchoredVertexUse;
+
+    let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
+        .into_parts()
+        .0;
+    let coedges = ir.geometry.loops[0].coedges().to_vec();
+    let pole = AnchoredVertexUse {
+        vertex: ir.geometry.vertices[0].id.clone(),
+        after: coedges[0].clone(),
+        pcurves: Vec::new(),
+    };
+    ir.geometry.loops[0]
+        .replace_ring(coedges, vec![pole])
+        .expect("ring with a pole");
+
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| loss.code != StepLossCode::TopologyUnreachableFromRegion.kind()),
+        "{:?}",
+        report.losses
+    );
+}
+
+#[test]
 fn writer_reports_wire_region_without_connected_edges() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.bodies[0].kind = cadmpeg_ir::topology::BodyKind::Wire;

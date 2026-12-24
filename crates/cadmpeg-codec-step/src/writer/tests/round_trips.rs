@@ -547,7 +547,7 @@ fn writer_round_trips_every_exact_step_pcurve_family(
                 Point2::new(2.0, 3.0),
                 x_axis,
                 y_axis,
-                1.5,
+                0.5,
             )
             .unwrap(),
         ),
@@ -632,6 +632,56 @@ fn writer_round_trips_every_exact_step_pcurve_family(
             .losses
             .iter()
             .all(|loss| !loss.message.contains("has no decoded surface or 2D curve")));
+    }
+    Ok(())
+}
+
+/// A parabola whose unit axes and focal distance are not the parameterization
+/// of a `PARABOLA` record.
+#[test]
+fn a_trimmed_parabola_keeps_its_points_through_the_parameter_of_its_record(
+) -> Result<(), cadmpeg_ir::geometry::nurbs::NurbsError> {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::eval::decode::pcurve_uv;
+    use cadmpeg_ir::geometry::pcurve::{ParabolaPcurve, PcurveGeometry, TrimmedPcurve};
+    use cadmpeg_ir::math::Point2;
+
+    let bytes = include_bytes!("../../../tests/fixtures/ap214_sheet.p21");
+    let template = decode_source(bytes).into_parts().0;
+    // The second pair turns clockwise, so its record runs the other way.
+    for (y_axis, same_sense) in [
+        (Point2::new(-0.8, 0.6), true),
+        (Point2::new(0.8, -0.6), false),
+    ] {
+        let parabola = PcurveGeometry::Parabola(
+            ParabolaPcurve::try_new(Point2::new(2.0, 3.0), Point2::new(0.6, 0.8), y_axis, 1.5)
+                .unwrap(),
+        );
+        let mut ir = template.clone();
+        ir.geometry.pcurves[0].geometry = PcurveGeometry::Trimmed(
+            TrimmedPcurve::try_new([0.75, 6.0], true, Box::new(parabola.clone())).unwrap(),
+        );
+        align_sheet_edge_to_pcurve(&mut ir, &parabola)?;
+
+        let decoded = decode_source(written_step(&ir, StepSchema::Ap214).0.into_bytes());
+        let PcurveGeometry::Trimmed(trimmed) = &decoded.ir().geometry.pcurves[0].geometry else {
+            panic!("the pcurve is a trimmed curve");
+        };
+        assert_eq!(trimmed.same_sense(), same_sense);
+        let point = |geometry: &PcurveGeometry, parameter: f64| {
+            pcurve_uv(EvaluationAdmission::Standard, geometry, parameter).unwrap()
+        };
+        let mut read = trimmed.parameter_range().endpoints();
+        if !same_sense {
+            read.reverse();
+        }
+        for (source, target) in [0.75, 6.0].into_iter().zip(read) {
+            let (expected, actual) = (point(&parabola, source), point(trimmed.basis(), target));
+            assert!(
+                (expected.u - actual.u).hypot(expected.v - actual.v) < 1.0e-12,
+                "{expected:?} is not {actual:?}"
+            );
+        }
     }
     Ok(())
 }

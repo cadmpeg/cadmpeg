@@ -22,7 +22,7 @@ use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::topology::{BodyKind, Region};
 
 use super::closed_surfaces::ClosedBound;
-use super::face_emit::{self, EmitStore, ModelTables};
+use super::face_emit::{self, BrepRegion, EmitStore, ModelTables, WrittenShells};
 use super::implicit_outer::OuterBound;
 use super::{Builder, FastMap, Helices, WrittenAnalyticSurface, WrittenSurface};
 use crate::geometry;
@@ -257,53 +257,12 @@ impl<'a> Builder<'a> {
         }
         let region_shells = meta.shells();
         if meta.is_wire() {
-            let wire_written = if let Some(item) = self.emit_wire_region(region, region_shells) {
-                let shape_item = self.place_body_item(&region.body, item, context);
-                items.push(shape_item);
-                self.body_shape_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(shape_item);
-                self.body_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(shape_item);
-                self.body_step_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(item);
-                self.body_step_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(item);
-                true
-            } else {
-                self.empty_wire_regions
-                    .insert(region.id.as_str().to_owned());
-                false
-            };
+            let wire_written = self.emit_region_wire(region, region_shells, context, items);
             self.emit_region_fallback_geometry(region, region_shells, context, wire_written, items);
             return;
         }
-        if meta.is_surface_set() {
-            if let Some(item) = self.emit_surface_set_region(region_shells) {
-                self.surface_set_items.insert(item);
-                let shape_item = self.place_body_item(&region.body, item, context);
-                items.push(shape_item);
-                self.body_shape_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(shape_item);
-                self.body_step_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(item);
-                self.body_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(shape_item);
-                self.body_step_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(item);
-                return;
-            }
+        if meta.is_surface_set() && self.emit_region_set(region, region_shells, context, items) {
+            return;
         }
         self.emit_brep_region_serial(region, region_shells, context, items);
     }
@@ -522,15 +481,11 @@ impl<'a> Builder<'a> {
             self.unwritten_pcurve_carriers.insert(id.to_owned());
         }
 
-        let region_shells = meta.shells();
-        let Some((_, void_ids)) = region_shells.split_first() else {
-            return;
+        let map_shell = |(shell, shell_closed): (Ref, bool)| (map_ref(shell), shell_closed);
+        let written = WrittenShells {
+            outer: chunk.shells.outer.map(map_shell),
+            voids: chunk.shells.voids.into_iter().map(map_shell).collect(),
         };
-        let outer = chunk.outer.map(|(r, c)| (map_ref(r), c));
-        let mut voids = Vec::with_capacity(chunk.voids.len());
-        for (r, c) in chunk.voids.into_iter().flatten() {
-            voids.push((map_ref(r), c));
-        }
         if chunk.emitter.span_overflow {
             self.emitter.mark_span_overflow();
         }
@@ -548,101 +503,14 @@ impl<'a> Builder<'a> {
             local_to_global: local_to_global_u32,
         });
 
-        let partial = meta.complete.is_none();
-        let closed = meta.is_closed();
-        let solid = closed
-            && !partial
-            && outer.is_some_and(|(_, shell_closed)| shell_closed)
-            && voids.len() == self.written_void_count(void_ids)
-            && voids.iter().all(|(_, shell_closed)| *shell_closed);
-        let mut shell_refs = outer.iter().map(|(shell, _)| *shell).collect::<Vec<_>>();
-        shell_refs.extend(voids.iter().map(|(shell, _)| *shell));
-        let Some(first_shell) = shell_refs.first().copied() else {
-            self.emit_region_fallback_geometry(region, region_shells, context, false, items);
-            return;
+        let brep = BrepRegion {
+            region,
+            shells: meta.shells(),
+            closed: meta.is_closed(),
+            partial: meta.complete.is_none(),
+            mixed_wire: meta.is_mixed_wire(),
         };
-        if closed && !solid && !partial {
-            self.region_loss(
-                region.id.as_str(),
-                StepLossCode::RegionSolidReducedToSheet,
-                format!(
-                    "region {} was written as a surface model because its solid shells are incomplete or open",
-                    region.id
-                ),
-            );
-        }
-        let name = crate::writer::string(
-            self.bodies
-                .get(region.body.as_str())
-                .and_then(|body| body.name.as_deref())
-                .unwrap_or(""),
-        );
-        let item = if !solid {
-            self.emitter.emit(
-                "SHELL_BASED_SURFACE_MODEL",
-                &format!("{name},{}", crate::writer::refs(&shell_refs)),
-            )
-        } else if voids.is_empty() {
-            self.emitter
-                .emit("MANIFOLD_SOLID_BREP", &format!("{name},{first_shell}"))
-        } else {
-            let void_refs: Vec<Ref> = voids
-                .iter()
-                .map(|(s, _)| {
-                    self.emitter
-                        .emit("ORIENTED_CLOSED_SHELL", &format!("'',*,{s},.F."))
-                })
-                .collect();
-            self.emitter.emit(
-                "BREP_WITH_VOIDS",
-                &format!("{name},{first_shell},{}", crate::writer::refs(&void_refs)),
-            )
-        };
-        if solid {
-            self.advanced_brep_items.insert(item);
-        }
-        let shape_item = self.place_body_item(&region.body, item, context);
-        items.push(shape_item);
-        self.body_shape_refs
-            .entry(region.body.as_str().to_owned())
-            .or_insert(shape_item);
-        self.body_item_refs
-            .entry(region.body.as_str().to_owned())
-            .or_default()
-            .push(shape_item);
-        self.body_step_item_refs
-            .entry(region.body.as_str().to_owned())
-            .or_default()
-            .push(item);
-        self.body_step_refs
-            .entry(region.body.as_str().to_owned())
-            .or_insert(if solid { item } else { first_shell });
-        let mut wire_written = false;
-        if meta.is_mixed_wire() {
-            if let Some(item) = self.emit_wire_region(region, region_shells) {
-                let shape_item = self.place_body_item(&region.body, item, context);
-                items.push(shape_item);
-                self.body_shape_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(shape_item);
-                self.body_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(shape_item);
-                self.body_step_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(item);
-                self.body_step_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(item);
-                wire_written = true;
-            } else {
-                self.empty_wire_regions
-                    .insert(region.id.as_str().to_owned());
-            }
-        }
-        self.emit_region_fallback_geometry(region, region_shells, context, wire_written, items);
+        self.finish_brep_region(&brep, written, context, items);
     }
 }
 
@@ -1549,8 +1417,7 @@ struct RegionChunk<'a> {
     edge_split_error: Option<CodecError>,
     surface_error: Option<CodecError>,
     consumed_approximations: Vec<(AheadKind, &'a str)>,
-    outer: Option<(Ref, bool)>,
-    voids: Vec<Option<(Ref, bool)>>,
+    shells: WrittenShells,
 }
 
 struct RegionChunkRunner<'t, 'a, 'c> {
@@ -1617,8 +1484,7 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
                 edge_split_error: None,
                 surface_error: None,
                 consumed_approximations: Vec::new(),
-                outer: None,
-                voids: Vec::new(),
+                shells: WrittenShells::default(),
             },
             active_surfaces: BTreeSet::new(),
             active_curves: BTreeSet::new(),
@@ -1987,12 +1853,6 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
         }
     }
 
-    fn loss(&mut self, code: StepLossCode, message: String) {
-        self.chunk.losses.push(ChunkLoss::Direct(code, message));
-    }
-}
-
-impl RegionChunkRunner<'_, '_, '_> {
     fn region_relation_loss(
         &mut self,
         region: &str,
@@ -2008,6 +1868,10 @@ impl RegionChunkRunner<'_, '_, '_> {
                 message,
             });
         }
+    }
+
+    fn loss(&mut self, code: StepLossCode, message: String) {
+        self.chunk.losses.push(ChunkLoss::Direct(code, message));
     }
 }
 
@@ -2035,36 +1899,10 @@ fn emit_brep_region_chunk<'a>(
     let Some((outer_id, void_ids)) = region_shells.split_first() else {
         return ChunkOutcome::NeedsSerial;
     };
-    runner.chunk.outer = face_emit::emit_shell_with(&mut runner, outer_id.as_str(), closed, false);
+    runner.chunk.shells =
+        face_emit::emit_region_shells(&mut runner, region_id, (outer_id, void_ids), closed);
     if runner.needs_serial {
         return ChunkOutcome::NeedsSerial;
-    }
-    if runner.chunk.outer.is_none() && !runner.tables.is_zero_area_shell(outer_id.as_str()) {
-        runner.region_relation_loss(
-            region_id,
-            format!("region:{region_id}:outer-shell:{outer_id}"),
-            StepLossCode::RegionNoWritableOuterShell,
-            format!("region {region_id} has no writable outer shell"),
-        );
-    }
-    let void_reversed = closed;
-    runner.chunk.voids.reserve(void_ids.len());
-    for sid in void_ids {
-        let void = face_emit::emit_shell_with(&mut runner, sid.as_str(), closed, void_reversed);
-        if runner.needs_serial {
-            return ChunkOutcome::NeedsSerial;
-        }
-        if void.is_none() && !runner.tables.is_zero_area_shell(sid.as_str()) {
-            runner.region_relation_loss(
-                region_id,
-                format!("region:{region_id}:void-shell:{sid}"),
-                StepLossCode::RegionOmittedVoidShell,
-                format!(
-                    "region {region_id} omitted void shell {sid} because it has no writable faces"
-                ),
-            );
-        }
-        runner.chunk.voids.push(void);
     }
     if runner.chunk.edge_split_error.is_some()
         || runner.chunk.surface_error.is_some()

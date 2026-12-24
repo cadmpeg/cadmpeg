@@ -7,13 +7,14 @@
 //! references, lists, and typed parameters. It also admits the complex entity
 //! instance `#n=( NAME(arguments) NAME(arguments) ... );` of the external
 //! mapping of ISO 10303-21, whose partial records follow one another with no
-//! separator.
+//! separator. A text that breaks the grammar is refused as a whole.
 
-use cadmpeg_core::bytes::find_from;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::part21::lex::{Lexer, Token, TokenKind};
+use cadmpeg_ir::part21::strings::{decode, DirectText};
 
 /// Deepest list nesting the reader admits.
 // resource-cap: MAX_DEPTH = 2
@@ -172,123 +173,80 @@ impl Part21 {
     }
 }
 
-struct Cursor<'a> {
-    bytes: &'a [u8],
-    at: usize,
+/// The text of the stored octets of a string. The octets themselves are the
+/// text where a reverse solidus starts no escape.
+fn text(stored: &[u8]) -> Result<String, CodecError> {
+    let quotes = stored.iter().filter(|byte| **byte == b'\'').count() / 2;
+    if stored.len() - quotes > MAX_STRING_OCTETS {
+        return Err(CodecError::malformed(format_args!(
+            "STEP_DATA string exceeds {MAX_STRING_OCTETS} octets (MAX_STRING_OCTETS)"
+        )));
+    }
+    Ok(decode(stored, DirectText::Latin1).unwrap_or_else(|_| {
+        let letters: String = stored.iter().map(|byte| char::from(*byte)).collect();
+        letters.replace("''", "'")
+    }))
+}
+
+fn instance_number(id: u64) -> Result<u32, CodecError> {
+    u32::try_from(id)
+        .map_err(|_| CodecError::malformed("STEP_DATA instance number does not fit 32 bits"))
+}
+
+struct Reader<'a, 'ctx, 'arena> {
+    lexer: Lexer<'a, 'ctx, 'arena>,
+    ctx: &'ctx DecodeContext<'arena>,
     /// The parameters read since the last instance began.
     parameters: usize,
 }
 
-impl<'a> Cursor<'a> {
-    fn peek(&self) -> Option<u8> {
-        self.bytes.get(self.at).copied()
-    }
-
-    fn bump(&mut self) {
-        self.at += 1;
-    }
-
-    fn skip_space(&mut self) {
-        loop {
-            match self.peek() {
-                Some(byte) if byte.is_ascii_whitespace() => self.bump(),
-                Some(b'/') if self.bytes.get(self.at + 1) == Some(&b'*') => {
-                    self.at += 2;
-                    while self.at < self.bytes.len()
-                        && !(self.bytes[self.at] == b'*'
-                            && self.bytes.get(self.at + 1) == Some(&b'/'))
-                    {
-                        self.at += 1;
-                    }
-                    self.at = (self.at + 2).min(self.bytes.len());
-                }
-                _ => break,
+impl Reader<'_, '_, '_> {
+    fn token(&mut self) -> Result<Token, CodecError> {
+        match self.lexer.next_token() {
+            Ok(Some(token)) => Ok(token),
+            Ok(None) => Err(CodecError::malformed(
+                "STEP_DATA ends without the ENDSEC of the DATA section",
+            )),
+            Err(error) => {
+                let message = format!("STEP_DATA {error}");
+                Err(error
+                    .into_resource_error()
+                    .unwrap_or_else(|| CodecError::malformed(message)))
             }
         }
     }
 
-    fn word(&mut self) -> &'a str {
-        let start = self.at;
-        while self
-            .peek()
-            .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        {
-            self.at += 1;
-        }
-        std::str::from_utf8(&self.bytes[start..self.at]).unwrap_or("")
-    }
-
-    fn require(&mut self, byte: u8, what: &str) -> Result<(), CodecError> {
-        self.skip_space();
-        if self.peek() == Some(byte) {
-            self.bump();
+    fn require(&mut self, kind: &TokenKind, what: &str) -> Result<(), CodecError> {
+        let token = self.token()?;
+        if token.kind == *kind {
             Ok(())
         } else {
             Err(CodecError::malformed(format_args!(
                 "STEP_DATA expects {what} at byte {}",
-                self.at
+                token.span.start
             )))
         }
     }
 
-    fn string(&mut self) -> Result<String, CodecError> {
-        let mut out = Vec::new();
+    /// The schema names of the header, through the start of the `DATA` section.
+    fn header(&mut self) -> Result<Vec<String>, CodecError> {
+        let mut schemas = Vec::new();
+        let mut in_schema = false;
         loop {
-            match self.peek() {
-                None => return Err(CodecError::malformed("STEP_DATA string is not closed")),
-                Some(b'\'') => {
-                    self.bump();
-                    if self.peek() == Some(b'\'') {
-                        if out.len() >= MAX_STRING_OCTETS {
-                            return Err(CodecError::malformed(
-                                "STEP_DATA escaped string exceeds MAX_STRING_OCTETS",
-                            ));
-                        }
-                        out.push(b'\'');
-                        self.bump();
-                    } else {
-                        break;
-                    }
+            match self.token()?.kind {
+                TokenKind::Name(name) if name == "FILE_SCHEMA" => in_schema = true,
+                TokenKind::Name(name) if name == "DATA" => {
+                    self.require(&TokenKind::Semicolon, "';' after DATA")?;
+                    return Ok(schemas);
                 }
-                Some(byte) => {
-                    if out.len() >= MAX_STRING_OCTETS {
-                        return Err(CodecError::malformed(format_args!(
-                            "STEP_DATA string exceeds {MAX_STRING_OCTETS} octets (MAX_STRING_OCTETS)"
-                        )));
-                    }
-                    out.push(byte);
-                    self.bump();
-                }
+                TokenKind::String(stored) if in_schema => schemas.push(text(&stored)?),
+                TokenKind::Semicolon => in_schema = false,
+                _ => {}
             }
-        }
-        Ok(out.iter().map(|byte| char::from(*byte)).collect())
-    }
-
-    fn number(&mut self) -> Result<Value, CodecError> {
-        let start = self.at;
-        while self.peek().is_some_and(|byte| {
-            byte.is_ascii_digit() || matches!(byte, b'+' | b'-' | b'.' | b'E' | b'e')
-        }) {
-            self.at += 1;
-        }
-        let text = std::str::from_utf8(&self.bytes[start..self.at]).unwrap_or("");
-        if text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'-' || byte == b'+')
-        {
-            if let Ok(value) = text.parse::<i64>() {
-                return Ok(Value::Int(value));
-            }
-        }
-        match text.parse::<f64>() {
-            Ok(value) if value.is_finite() => Ok(Value::Real(value)),
-            _ => Err(CodecError::malformed(format_args!(
-                "STEP_DATA number is not valid at byte {start}"
-            ))),
         }
     }
 
-    fn value(&mut self, depth: usize) -> Result<Value, CodecError> {
+    fn value(&mut self, token: Token, depth: usize) -> Result<Value, CodecError> {
         if depth > MAX_DEPTH {
             return Err(CodecError::malformed("STEP_DATA nests lists too deeply"));
         }
@@ -298,76 +256,72 @@ impl<'a> Cursor<'a> {
                 "STEP_DATA instance holds more than {MAX_INSTANCE_PARAMETERS} parameters (MAX_INSTANCE_PARAMETERS)"
             )));
         }
-        self.skip_space();
-        match self.peek() {
-            Some(b'$' | b'*') => {
-                self.bump();
-                Ok(Value::Null)
-            }
-            Some(b'\'') => {
-                self.bump();
-                Ok(Value::Str(self.string()?))
-            }
-            Some(b'.') => {
-                self.bump();
-                let word = self.word().to_owned();
-                self.require(b'.', "the closing dot of an enumeration")?;
-                Ok(Value::Enum(word))
-            }
-            Some(b'#') => {
-                self.bump();
-                let word = self.word();
-                word.parse::<u32>().map(Value::Ref).map_err(|_| {
-                    CodecError::malformed("STEP_DATA reference is not an instance number")
-                })
-            }
-            Some(b'(') => {
-                self.bump();
-                Ok(Value::List(self.list(depth)?))
-            }
-            Some(byte) if byte.is_ascii_digit() || matches!(byte, b'-' | b'+') => self.number(),
-            Some(byte) if byte.is_ascii_alphabetic() => {
-                let name = self.word().to_owned();
-                self.require(b'(', "the arguments of a typed parameter")?;
+        match token.kind {
+            TokenKind::Omitted | TokenKind::Derived => Ok(Value::Null),
+            TokenKind::Integer(value) => Ok(Value::Int(value)),
+            TokenKind::Real(value) => Ok(Value::Real(value.get())),
+            TokenKind::String(stored) => Ok(Value::Str(text(&stored)?)),
+            TokenKind::Enumeration(word) => Ok(Value::Enum(word)),
+            TokenKind::Instance(id) => Ok(Value::Ref(instance_number(id)?)),
+            TokenKind::LParen => Ok(Value::List(self.list(depth)?)),
+            TokenKind::Name(name) => {
+                self.require(&TokenKind::LParen, "the arguments of a typed parameter")?;
                 Ok(Value::Typed(name, self.list(depth)?))
             }
             _ => Err(CodecError::malformed(format_args!(
                 "STEP_DATA parameter is not valid at byte {}",
-                self.at
+                token.span.start
             ))),
+        }
+    }
+
+    /// The parameters after an opening parenthesis, through the closing one.
+    fn list(&mut self, depth: usize) -> Result<Vec<Value>, CodecError> {
+        let mut items = Vec::new();
+        let mut token = self.token()?;
+        if token.kind == TokenKind::RParen {
+            return Ok(items);
+        }
+        loop {
+            items.push(self.value(token, depth + 1)?);
+            let next = self.token()?;
+            match next.kind {
+                TokenKind::Comma => token = self.token()?,
+                TokenKind::RParen => return Ok(items),
+                _ => {
+                    return Err(CodecError::malformed(format_args!(
+                        "STEP_DATA list is not closed at byte {}",
+                        next.span.start
+                    )))
+                }
+            }
         }
     }
 
     /// The partial records of a complex instance after its opening
     /// parenthesis, through the closing one. A partial record is a name and
     /// its parenthesized arguments, and the records have no separator.
-    fn partial_records(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-    ) -> Result<Vec<(String, Vec<Value>)>, CodecError> {
+    fn partial_records(&mut self) -> Result<Vec<(String, Vec<Value>)>, CodecError> {
         let mut parts = Vec::new();
         loop {
-            self.skip_space();
-            match self.peek() {
-                Some(b')') => {
-                    self.bump();
-                    break;
-                }
-                Some(byte) if byte.is_ascii_alphabetic() => {
-                    let name = self.word().to_owned();
-                    self.require(b'(', "the arguments of a partial record")?;
+            let token = self.token()?;
+            match token.kind {
+                TokenKind::RParen => break,
+                TokenKind::Name(name) => {
+                    self.require(&TokenKind::LParen, "the arguments of a partial record")?;
                     if parts.len() >= MAX_INSTANCE_PARAMETERS {
                         return Err(CodecError::malformed(
                             "STEP_DATA complex instance exceeds MAX_INSTANCE_PARAMETERS partial records",
                         ));
                     }
-                    ctx.charge_entities(1, "admit STEP_DATA partial record")?;
+                    self.ctx
+                        .charge_entities(1, "admit STEP_DATA partial record")?;
                     parts.push((name, self.list(0)?));
                 }
                 _ => {
                     return Err(CodecError::malformed(format_args!(
                         "STEP_DATA complex instance is not closed at byte {}",
-                        self.at
+                        token.span.start
                     )))
                 }
             }
@@ -380,131 +334,80 @@ impl<'a> Cursor<'a> {
         Ok(parts)
     }
 
-    /// The parameters after an opening parenthesis, through the closing one.
-    fn list(&mut self, depth: usize) -> Result<Vec<Value>, CodecError> {
-        let mut items = Vec::new();
-        self.skip_space();
-        if self.peek() == Some(b')') {
-            self.bump();
-            return Ok(items);
-        }
-        loop {
-            items.push(self.value(depth + 1)?);
-            self.skip_space();
-            match self.peek() {
-                Some(b',') => self.bump(),
-                Some(b')') => {
-                    self.bump();
-                    return Ok(items);
-                }
-                _ => {
-                    return Err(CodecError::malformed(format_args!(
-                        "STEP_DATA list is not closed at byte {}",
-                        self.at
-                    )))
+    /// The instance `#id` after its number, through its semicolon.
+    fn instance(&mut self, id: u32) -> Result<Instance, CodecError> {
+        self.require(&TokenKind::Equals, "'=' after an instance number")?;
+        self.parameters = 0;
+        let token = self.token()?;
+        let instance = match token.kind {
+            TokenKind::LParen => Instance {
+                id,
+                name: String::new(),
+                args: Vec::new(),
+                parts: self.partial_records()?,
+            },
+            TokenKind::Name(name) => {
+                self.require(&TokenKind::LParen, "the arguments of an instance")?;
+                Instance {
+                    id,
+                    name,
+                    args: self.list(0)?,
+                    parts: Vec::new(),
                 }
             }
-        }
-    }
-}
-
-fn header_schemas(header: &[u8]) -> Vec<String> {
-    let Some(at) = find_from(header, b"FILE_SCHEMA", 0) else {
-        return Vec::new();
-    };
-    let mut cursor = Cursor {
-        bytes: header,
-        at,
-        parameters: 0,
-    };
-    let mut names = Vec::new();
-    cursor.at += b"FILE_SCHEMA".len();
-    while let Some(byte) = cursor.peek() {
-        match byte {
-            b'\'' => {
-                cursor.bump();
-                if let Ok(name) = cursor.string() {
-                    names.push(name);
-                }
+            _ => {
+                return Err(CodecError::malformed(format_args!(
+                    "STEP_DATA instance #{id} has no entity name at byte {}",
+                    token.span.start
+                )))
             }
-            b';' => break,
-            _ => cursor.bump(),
-        }
+        };
+        self.require(&TokenKind::Semicolon, "';' after an instance")?;
+        self.ctx.charge_entities(1, "admit STEP_DATA instance")?;
+        self.ctx.charge_entities(
+            u64::try_from(self.parameters).map_err(|_| {
+                CodecError::malformed("STEP_DATA parameter count does not fit 64 bits")
+            })?,
+            "admit STEP_DATA parameters",
+        )?;
+        Ok(instance)
     }
-    names
 }
 
 /// Reads the schema names and the entity instances of a Part 21 stream.
 pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Part21, CodecError> {
-    let data = find_from(bytes, b"DATA;", 0)
-        .ok_or_else(|| CodecError::malformed("STEP_DATA has no DATA section"))?;
-    let mut part = Part21 {
-        schemas: header_schemas(&bytes[..data]),
-        instances: BTreeMap::new(),
-    };
-    let mut cursor = Cursor {
-        bytes,
-        at: data + b"DATA;".len(),
+    let mut reader = Reader {
+        lexer: Lexer::new(bytes, ctx),
+        ctx,
         parameters: 0,
     };
+    let schemas = reader.header()?;
+    let mut instances = BTreeMap::new();
+    // A stream cut at an instance boundary has no ENDSEC and is refused, not
+    // taken for a complete section.
     loop {
-        cursor.skip_space();
-        match cursor.peek() {
-            Some(b'#') => {
-                cursor.bump();
-                let id = cursor
-                    .word()
-                    .parse::<u32>()
-                    .map_err(|_| CodecError::malformed("STEP_DATA instance has no number"))?;
-                cursor.require(b'=', "'=' after an instance number")?;
-                cursor.skip_space();
-                cursor.parameters = 0;
-                let (name, args, parts) = if cursor.peek() == Some(b'(') {
-                    cursor.bump();
-                    (String::new(), Vec::new(), cursor.partial_records(ctx)?)
-                } else {
-                    let name = cursor.word().to_owned();
-                    cursor.require(b'(', "the arguments of an instance")?;
-                    (name, cursor.list(0)?, Vec::new())
-                };
-                cursor.require(b';', "';' after an instance")?;
-                ctx.charge_entities(1, "admit STEP_DATA instance")?;
-                ctx.charge_entities(
-                    u64::try_from(cursor.parameters).map_err(|_| {
-                        CodecError::malformed("STEP_DATA parameter count does not fit 64 bits")
-                    })?,
-                    "admit STEP_DATA parameters",
-                )?;
-                if part
-                    .instances
-                    .insert(
-                        id,
-                        Instance {
-                            id,
-                            name,
-                            args,
-                            parts,
-                        },
-                    )
-                    .is_some()
-                {
+        let token = reader.token()?;
+        match token.kind {
+            TokenKind::Instance(id) => {
+                let id = instance_number(id)?;
+                if instances.insert(id, reader.instance(id)?).is_some() {
                     return Err(CodecError::malformed(format_args!(
                         "STEP_DATA repeats instance #{id}"
                     )));
                 }
             }
-            _ => break,
+            TokenKind::Name(name) if name == "ENDSEC" => {
+                reader.require(&TokenKind::Semicolon, "';' after ENDSEC")?;
+                return Ok(Part21 { schemas, instances });
+            }
+            _ => {
+                return Err(CodecError::malformed(format_args!(
+                    "STEP_DATA has no instance and no ENDSEC at byte {}",
+                    token.span.start
+                )))
+            }
         }
     }
-    // A stream cut at an instance boundary has no ENDSEC and is refused, not
-    // taken for a complete section.
-    if cursor.word() != "ENDSEC" {
-        return Err(CodecError::malformed(
-            "STEP_DATA ends without the ENDSEC of the DATA section",
-        ));
-    }
-    cursor.require(b';', "';' after ENDSEC")?;
-    Ok(part)
 }
 
 #[cfg(test)]
@@ -543,6 +446,49 @@ mod tests {
             Some(&Value::Typed("B".into(), vec![Value::Real(2.0)]))
         );
         assert_eq!(part.get(2).unwrap().args.len(), 0);
+    }
+
+    #[test]
+    fn a_string_holds_the_characters_of_its_escapes() {
+        let part = with_ctx(|ctx| {
+            parse(
+                ctx,
+                b"DATA;#1=A('\\X\\B0','\\X2\\2205\\X0\\','C:\\\\caf\\X\\E9.AD_PRT','cut\r\nline','C:\\part''s');ENDSEC;",
+            )
+            .unwrap()
+        });
+        let texts: Vec<_> = part
+            .get(1)
+            .unwrap()
+            .args
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "\u{b0}",
+                "\u{2205}",
+                "C:\\caf\u{e9}.AD_PRT",
+                "cutline",
+                "C:\\part's"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_data_section_starts_at_its_own_keyword() {
+        let part = with_ctx(|ctx| {
+            parse(
+                ctx,
+                b"ISO-10303-21;HEADER;/* DATA; */FILE_NAME('DATA;','',(''),(''),'','','');\
+                  FILE_SCHEMA(('ALIBRE_SCHEMA'));ENDSEC;DATA;#1=A(1\n2);ENDSEC;",
+            )
+            .unwrap()
+        });
+        assert!(part.is_alibre());
+        assert_eq!(part.schemas, ["ALIBRE_SCHEMA"]);
+        assert_eq!(part.get(1).unwrap().arg(0), Some(&Value::Int(12)));
     }
 
     #[test]

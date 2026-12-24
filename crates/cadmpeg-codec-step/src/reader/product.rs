@@ -163,7 +163,7 @@ pub(super) fn decode(
             definition_descriptions.entry(id).or_insert(description);
         }
     }
-    let mut shape_bindings = shape_bindings(exchange, &definitions, topology, ctx)?;
+    let mut shape_bindings = shape_bindings(exchange, &definitions, topology);
     // An assembly's shape representation places its components and holds
     // no body of its own.
     let mut assemblies = HashSet::new();
@@ -733,7 +733,7 @@ fn apply_body_placements(
     for (index, body) in ir.geometry.bodies.iter().enumerate() {
         body_indices.insert(body.id.clone(), index);
     }
-    let mut representation_cache = BTreeMap::new();
+    let mut represented = super::topology::RepresentationBodies::default();
     let mut placements_by_body = BTreeMap::<BodyId, Vec<(u64, Transform)>>::new();
     let drawing_owned_items = drawing_owned_items(exchange, ctx)?;
     for (id, item) in exchange.entities("MAPPED_ITEM") {
@@ -752,14 +752,7 @@ fn apply_body_placements(
         if is_two_dimensional_mapping(origin, target, exchange) {
             continue;
         }
-        let body_ids = super::topology::representation_bodies(
-            representation,
-            exchange,
-            topology,
-            &mut representation_cache,
-            &mut BTreeSet::new(),
-            ctx,
-        )?;
+        let body_ids = represented.of(representation, exchange, topology);
         if body_ids.is_empty() {
             continue;
         }
@@ -774,10 +767,11 @@ fn apply_body_placements(
             }
             Err(error) => return Err(placement_error(error)),
         };
-        for body in body_ids {
-            let grouped = placements_by_body.entry(body).or_default();
-
-            grouped.push((id, transform));
+        for body in body_ids.iter() {
+            placements_by_body
+                .entry(body.clone())
+                .or_default()
+                .push((id, transform));
         }
     }
     for (body, placements) in placements_by_body {
@@ -877,8 +871,7 @@ fn shape_bindings(
     exchange: &Exchange,
     definitions: &BTreeMap<u64, u64>,
     topology: &TopologyData,
-    ctx: &DecodeContext<'_>,
-) -> Result<BTreeMap<u64, Vec<BodyId>>, CodecError> {
+) -> BTreeMap<u64, Vec<BodyId>> {
     let mut pds = BTreeMap::new();
     for (id, record) in exchange.entities("PRODUCT_DEFINITION_SHAPE") {
         if let Some(definition) =
@@ -888,47 +881,34 @@ fn shape_bindings(
         }
     }
     let mut result = BTreeMap::<u64, Vec<BodyId>>::new();
-    let ownership =
-        bodies::RepresentationOwnership::build(exchange, topology, &pds, definitions, ctx);
+    let ownership = bodies::RepresentationOwnership::build(exchange, topology, &pds, definitions);
     for record in exchange
         .records()
         .values()
         .filter(|record| record.partial("SHAPE_DEFINITION_REPRESENTATION").is_some())
     {
-        if let Some((definition, body_ids)) = shape_binding(record, &pds, definitions, &ownership)?
-        {
-            let grouped = result.entry(definition).or_default();
-
-            grouped.extend(body_ids);
+        if let Some((definition, body_ids)) = shape_binding(record, &pds, definitions, &ownership) {
+            result.entry(definition).or_default().extend(body_ids);
         }
     }
-    Ok(result)
+    result
 }
 
 fn shape_binding(
     record: &RawRecord,
     pds: &BTreeMap<u64, u64>,
     definitions: &BTreeMap<u64, u64>,
-    ownership: &bodies::RepresentationOwnership<'_, '_>,
-) -> Result<Option<(u64, Vec<BodyId>)>, CodecError> {
-    let Some(shape) =
-        named_parameter(record, "SHAPE_DEFINITION_REPRESENTATION", 0).and_then(ValueExt::reference)
-    else {
-        return Ok(None);
-    };
-    let Some(&definition) = pds.get(&shape) else {
-        return Ok(None);
-    };
+    ownership: &bodies::RepresentationOwnership<'_>,
+) -> Option<(u64, BTreeSet<BodyId>)> {
+    let shape = named_parameter(record, "SHAPE_DEFINITION_REPRESENTATION", 0)
+        .and_then(ValueExt::reference)?;
+    let &definition = pds.get(&shape)?;
     if !definitions.contains_key(&definition) {
-        return Ok(None);
+        return None;
     }
-    let Some(representation) =
-        named_parameter(record, "SHAPE_DEFINITION_REPRESENTATION", 1).and_then(ValueExt::reference)
-    else {
-        return Ok(None);
-    };
-    let bodies = ownership.bodies(definition, representation)?;
-    Ok(Some((definition, bodies)))
+    let representation = named_parameter(record, "SHAPE_DEFINITION_REPRESENTATION", 1)
+        .and_then(ValueExt::reference)?;
+    Some((definition, ownership.bodies(definition, representation)))
 }
 
 fn definition_unit_systems(

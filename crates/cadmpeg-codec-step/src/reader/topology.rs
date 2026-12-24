@@ -210,78 +210,113 @@ fn settle_lost_members(
     }
 }
 
-/// Resolve the bodies represented by a representation item graph.
-///
-/// A representation can contain a body root directly or contain mapped items
-/// whose representation map points at another representation. Keep this
-/// traversal shared by topology classification and product placement so both
-/// consumers apply the same graph and cycle rules.
+/// How the walk of the bodies of a representation comes to another one.
+#[derive(Clone, Copy)]
+pub(super) enum RepresentationLink {
+    /// A mapped item places the representation.
+    Mapped(u64),
+    /// A shape representation relationship names it.
+    Related(u64),
+}
+
+/// The bodies that a representation stands for.
+pub(super) struct ReachedBodies {
+    pub(super) bodies: BTreeSet<BodyId>,
+    /// The representations found to stand for the same bodies: those that
+    /// relationships in both directions join to the first one, which is one
+    /// of them.
+    same: Vec<u64>,
+}
+
+/// The bodies that the representation `root` stands for: those of its items,
+/// and those of each representation that its mapped items and its shape
+/// representation relationships lead to. The walk goes on at a representation
+/// only where `follows` accepts the link to it.
 pub(super) fn representation_bodies(
-    representation: u64,
+    root: u64,
     exchange: &Exchange,
     topology: &TopologyData,
-    cache: &mut BTreeMap<u64, Vec<BodyId>>,
-    active: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Vec<BodyId>, cadmpeg_core::CodecError> {
-    if let Some(bodies) = cache.get(&representation) {
-        return Ok(bodies.clone());
-    }
-    let _depth_guard = ctx.enter_nested("step_representation_body_walk")?;
-    if let Some(bodies) = topology.body_by_root.get(&representation) {
-        cache.insert(representation, bodies.clone());
-        return Ok(bodies.clone());
-    }
-    if active.contains(&representation) {
-        return Ok(Vec::new());
-    }
-    active.insert(representation);
-    let mut body_ids = BTreeSet::new();
-    if let Some(items) = exchange
-        .records()
-        .get(representation)
-        .and_then(representation_item_values)
-    {
+    mut follows: impl FnMut(RepresentationLink) -> bool,
+) -> ReachedBodies {
+    let related = |id: u64| {
+        topology
+            .shape_representation_relationships
+            .get(&id)
+            .map_or(&[][..], Vec::as_slice)
+    };
+    let mut reached = ReachedBodies {
+        bodies: BTreeSet::new(),
+        same: Vec::new(),
+    };
+    let mut visited = BTreeSet::new();
+    let mut pending = vec![(root, true)];
+    while let Some((current, same)) = pending.pop() {
+        if !visited.insert(current) {
+            continue;
+        }
+        if same {
+            reached.same.push(current);
+        }
+        let mut take = |id: u64| {
+            let bodies = topology.body_by_root.get(&id);
+            for body in bodies.into_iter().flatten() {
+                if !reached.bodies.contains(body) {
+                    reached.bodies.insert(body.clone());
+                }
+            }
+            bodies.is_some()
+        };
+        take(current);
+        let items = exchange
+            .records()
+            .get(current)
+            .and_then(representation_item_values)
+            .unwrap_or_default();
         for item in items.iter().filter_map(ValueExt::reference) {
-            let Some(record) = exchange.records().get(item) else {
-                continue;
-            };
-            if let Some(bodies) = topology.body_by_root.get(&item) {
-                body_ids.extend(bodies.iter().cloned());
+            if take(item) {
                 continue;
             }
-            if record.partial("MAPPED_ITEM").is_none() {
-                continue;
+            let mapped = exchange
+                .records()
+                .get(item)
+                .and_then(|record| mapped_representation(record, exchange));
+            if let Some(mapped) = mapped {
+                if follows(RepresentationLink::Mapped(mapped)) {
+                    pending.push((mapped, false));
+                }
             }
-            let Some(mapped_representation) = mapped_representation(record, exchange) else {
-                continue;
-            };
-            let nested = representation_bodies(
-                mapped_representation,
-                exchange,
-                topology,
-                cache,
-                active,
-                ctx,
-            )?;
-            body_ids.extend(nested);
+        }
+        for &next in related(current) {
+            if follows(RepresentationLink::Related(next)) {
+                let back = related(next).binary_search(&current).is_ok();
+                pending.push((next, same && back));
+            }
         }
     }
-    for related in topology
-        .shape_representation_relationships
-        .get(&representation)
-        .into_iter()
-        .flatten()
-        .copied()
-    {
-        let nested = representation_bodies(related, exchange, topology, cache, active, ctx)?;
-        body_ids.extend(nested);
-    }
+    reached
+}
 
-    let bodies = body_ids.into_iter().collect::<Vec<_>>();
-    active.remove(&representation);
-    cache.insert(representation, bodies.clone());
-    Ok(bodies)
+/// The bodies of each representation asked for, over every link.
+#[derive(Default)]
+pub(super) struct RepresentationBodies(BTreeMap<u64, Rc<[BodyId]>>);
+
+impl RepresentationBodies {
+    pub(super) fn of(
+        &mut self,
+        representation: u64,
+        exchange: &Exchange,
+        topology: &TopologyData,
+    ) -> Rc<[BodyId]> {
+        if let Some(bodies) = self.0.get(&representation) {
+            return Rc::clone(bodies);
+        }
+        let reached = representation_bodies(representation, exchange, topology, |_| true);
+        let bodies = reached.bodies.into_iter().collect::<Rc<[BodyId]>>();
+        for same in reached.same {
+            self.0.insert(same, Rc::clone(&bodies));
+        }
+        bodies
+    }
 }
 
 /// Which representation of an assembly placement is the PARENT's and which the CHILD's.
@@ -724,7 +759,6 @@ pub(super) fn decode(
     }
     let scope_distinct_roots = root_sources.len() > 1;
     let mut built_roots = BTreeMap::<RootKey, RootBuilt>::new();
-    let mut representation_cache = BTreeMap::new();
     let mut admissions: Vec<PcurveAdmission> = Vec::new();
     // Pcurve evaluation uses the geometry fixed before topology drafting.
     // Build each distinct root against one index, then admit its draft through
@@ -1012,6 +1046,7 @@ pub(super) fn decode(
         }
         mark_standalone_geometric_set(id, record, exchange, carrier_index, &mut result.claims);
     }
+    let mut represented = RepresentationBodies::default();
     for (id, record) in exchange.entities_any(&[
         "MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
         "ADVANCED_BREP_REPRESENTATION",
@@ -1031,16 +1066,7 @@ pub(super) fn decode(
         {
             continue;
         }
-        let has_body = !representation_bodies(
-            id,
-            exchange,
-            &result,
-            &mut representation_cache,
-            &mut BTreeSet::new(),
-            ctx,
-        )?
-        .is_empty();
-        if has_body {
+        if !represented.of(id, exchange, &result).is_empty() {
             result.claims.insert(id);
         }
     }

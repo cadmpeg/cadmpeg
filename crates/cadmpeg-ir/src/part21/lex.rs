@@ -3,10 +3,10 @@
 
 use std::ops::Range;
 
+use crate::scalar::FiniteReal;
+use crate::unknown::part::Cause;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::unknown::part::Cause;
 
 /// The entity or value occurrence class.
 #[derive(Debug, Clone, Copy)]
@@ -17,16 +17,16 @@ enum OccurrencePrefix {
 
 /// A lexical token with its exact source-byte extent.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Token {
+pub struct Token {
     /// Parsed token category.
-    pub(crate) kind: TokenKind,
+    pub kind: TokenKind,
     /// Half-open byte range in the exchange structure.
-    pub(crate) span: Range<usize>,
+    pub span: Range<usize>,
 }
 
 /// Part 21 token categories.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum TokenKind {
+pub enum TokenKind {
     /// A lexical defect deferred to its containing statement's recovery,
     /// with the cause of its give-up.
     InvalidSource(Cause, String),
@@ -83,14 +83,15 @@ pub(crate) enum TokenKind {
 
 /// Binary literal payload packed most-significant nibble first.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BinaryValue {
+pub struct BinaryValue {
     /// Unused low-order bits in the final byte, including nibble padding.
     unused_bits: u8,
     data: Box<[u8]>,
 }
 
 impl BinaryValue {
-    pub(crate) fn data(&self) -> &[u8] {
+    /// The packed payload octets.
+    pub fn data(&self) -> &[u8] {
         &self.data
     }
 }
@@ -98,11 +99,11 @@ impl BinaryValue {
 /// Lexical failure with a stable byte position.
 #[derive(Debug, thiserror::Error)]
 #[error("{message} at byte {offset}")]
-pub(crate) struct LexError {
+pub struct LexError {
     /// Byte offset at which tokenization failed.
     offset: usize,
     /// Violated lexical invariant.
-    pub(crate) message: String,
+    pub message: String,
     /// [`Cause::Undecoded`] for a token that the grammar admits and whose
     /// value the reader holds no form for.
     cause: Cause,
@@ -110,27 +111,36 @@ pub(crate) struct LexError {
 }
 
 impl LexError {
-    pub(crate) fn offset(&self) -> usize {
+    /// The byte offset at which tokenization failed.
+    pub fn offset(&self) -> usize {
         self.offset
     }
-    pub(crate) fn cause(&self) -> Cause {
+
+    /// Why the token has no value.
+    pub fn cause(&self) -> Cause {
         self.cause
     }
-    pub(crate) fn into_codec_error(self) -> CodecError {
+
+    /// The error as a refusal of the whole text.
+    pub fn into_codec_error(self) -> CodecError {
         match self.resource {
             Some(error) => error,
             None => CodecError::malformed(format_args!("{} at byte {}", self.message, self.offset)),
         }
     }
 
-    pub(crate) fn into_resource_error(self) -> Option<CodecError> {
+    /// The resource refusal behind the error, when it is one.
+    pub fn into_resource_error(self) -> Option<CodecError> {
         self.resource
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum LiteralAdmission {
+/// What a literal without an admitted value does to the text.
+#[derive(Debug, Clone, Copy)]
+pub enum LiteralAdmission {
+    /// The literal is a lexical error.
     Required,
+    /// The literal reads as [`TokenKind::UninterpretedLiteral`].
     Metadata,
 }
 
@@ -140,7 +150,8 @@ enum ExchangeSyntax {
     Draft,
 }
 
-pub(crate) struct Lexer<'a, 'ctx, 'arena> {
+/// The tokens of one exchange text, read in order.
+pub struct Lexer<'a, 'ctx, 'arena> {
     input: &'a [u8],
     budget: &'ctx DecodeContext<'arena>,
     literal_admission: LiteralAdmission,
@@ -151,61 +162,81 @@ pub(crate) struct Lexer<'a, 'ctx, 'arena> {
     syntax: ExchangeSyntax,
 }
 
-pub(crate) fn print_control_end(input: &[u8], at: usize) -> Option<usize> {
+/// The end of the print control directive `\N\` or `\F\` that starts at `at`.
+pub fn print_control_end(input: &[u8], at: usize) -> Option<usize> {
     match_exact_ignoring_controls(input, at, b"\\N\\")
         .or_else(|| match_exact_ignoring_controls(input, at, b"\\F\\"))
 }
 
 impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
-    pub(crate) fn new(input: &'a [u8], ctx: &'ctx DecodeContext<'arena>) -> Self {
-        let draft_offset = crate::codec::draft_exchange_offset(input);
+    /// A lexer over `input` in the grammar of the standard.
+    pub fn new(input: &'a [u8], ctx: &'ctx DecodeContext<'arena>) -> Self {
         Self {
             input,
             budget: ctx,
             literal_admission: LiteralAdmission::Required,
-            at: draft_offset.unwrap_or(0),
+            at: 0,
             allow_print_controls: true,
             previous_was_signature: false,
             tag_name_expected: false,
-            syntax: if draft_offset.is_some() {
-                ExchangeSyntax::Draft
-            } else {
-                ExchangeSyntax::Standard
-            },
+            syntax: ExchangeSyntax::Standard,
         }
     }
 
-    pub(crate) fn set_literal_admission(&mut self, admission: LiteralAdmission) {
+    /// A lexer over the draft exchange text that starts at `at` in `input`.
+    pub fn draft(input: &'a [u8], ctx: &'ctx DecodeContext<'arena>, at: usize) -> Self {
+        Self {
+            at,
+            syntax: ExchangeSyntax::Draft,
+            ..Self::new(input, ctx)
+        }
+    }
+
+    /// Selects what a literal without an admitted value does to the text.
+    pub fn set_literal_admission(&mut self, admission: LiteralAdmission) {
         self.literal_admission = admission;
     }
 
-    pub(crate) fn allows_uninterpreted_literals(&self) -> bool {
+    /// Whether a literal without an admitted value reads as a token.
+    pub fn allows_uninterpreted_literals(&self) -> bool {
         matches!(self.literal_admission, LiteralAdmission::Metadata)
     }
 
-    pub(crate) fn set_allow_print_controls(&mut self, allow: bool) {
+    /// Selects whether a print control directive may stand between tokens and in
+    /// a literal.
+    pub fn set_allow_print_controls(&mut self, allow: bool) {
         self.allow_print_controls = allow;
     }
 
-    pub(crate) fn input(&self) -> &'a [u8] {
+    /// The whole input, from its first byte.
+    pub fn input(&self) -> &'a [u8] {
         self.input
     }
 
-    pub(crate) fn is_draft(&self) -> bool {
+    /// Whether the text is in the draft grammar.
+    pub fn is_draft(&self) -> bool {
         matches!(self.syntax, ExchangeSyntax::Draft)
     }
 
-    pub(crate) fn position(&self) -> usize {
+    /// The byte offset after the last token.
+    pub fn position(&self) -> usize {
         self.at
     }
 
-    pub(crate) fn seek(&mut self, at: usize) {
+    /// Continues at `at`, which starts a token or the space before one.
+    pub fn seek(&mut self, at: usize) {
         self.at = at;
         self.tag_name_expected = false;
         self.previous_was_signature = false;
     }
 
-    pub(crate) fn next_token(&mut self) -> Result<Option<Token>, LexError> {
+    /// The next token, or `None` at the end of the input.
+    ///
+    /// # Errors
+    ///
+    /// The bytes form no token, a token has no value in its type, or a limit of
+    /// the decode context refuses its storage.
+    pub fn next_token(&mut self) -> Result<Option<Token>, LexError> {
         if !self.skip_trivia()? {
             return Ok(None);
         }
@@ -965,15 +996,14 @@ impl HexDigit {
     }
 }
 
-pub(crate) fn match_exact_ignoring_controls(
-    input: &[u8],
-    at: usize,
-    expected: &[u8],
-) -> Option<usize> {
+/// The end of `expected` at `at`, with control bytes skipped.
+pub fn match_exact_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
     match_bytes_ignoring_controls(input, at, expected, u8::eq)
 }
 
-pub(crate) fn match_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
+/// The end of `expected` at `at` in either ASCII case, with control bytes
+/// skipped.
+pub fn match_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
     match_bytes_ignoring_controls(input, at, expected, u8::eq_ignore_ascii_case)
 }
 

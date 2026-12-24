@@ -20,6 +20,7 @@ use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint3, UnitVector3};
 
+use self::parabola::WrittenParabola;
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 
 const EPS_GEOMETRY_SIMILARITY_TRANSFORM_E12: f64 = 1.0e-12;
@@ -452,16 +453,14 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
                 Emitter::push_real(out, minor_radius.get());
             })
         }
-        PcurveGeometry::Parabola(parabola_pcurve) => {
-            let vertex = parabola_pcurve.vertex();
-            let x_axis = parabola_pcurve.x_axis();
-            let focal_distance = parabola_pcurve.focal_distance();
-            let placement = axis2_placement_2d(e, vertex.get(), x_axis.get())?;
+        PcurveGeometry::Parabola(parabola) => {
+            let written = WrittenParabola::of(parabola)?;
+            let placement = axis2_placement_2d(e, written.vertex, written.x_axis)?;
             e.emit_entity("PARABOLA", |out| {
                 out.push_str("'',");
                 push_ref(out, placement);
                 out.push(',');
-                Emitter::push_real(out, focal_distance.get());
+                Emitter::push_real(out, written.focal_distance);
             })
         }
         PcurveGeometry::Hyperbola(hyperbola_pcurve) => {
@@ -541,18 +540,19 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
             })
         }
         PcurveGeometry::Trimmed(trimmed_pcurve) => {
-            let parameter_range = trimmed_pcurve.parameter_range();
-            let same_sense = trimmed_pcurve.same_sense();
             let basis = trimmed_pcurve.basis();
+            let ([start, end], reversed) =
+                written_range(basis, trimmed_pcurve.parameter_range().endpoints());
+            let same_sense = trimmed_pcurve.same_sense() != reversed;
             let basis = pcurve(e, basis)?;
             let sense = if same_sense { ".T." } else { ".F." };
             e.emit_entity("TRIMMED_CURVE", |out| {
                 out.push_str("'',");
                 push_ref(out, basis);
                 out.push_str(",(");
-                Emitter::push_real(out, parameter_range.endpoints()[0]);
+                Emitter::push_real(out, start);
                 out.push_str("),(");
-                Emitter::push_real(out, parameter_range.endpoints()[1]);
+                Emitter::push_real(out, end);
                 out.push_str("),");
                 out.push_str(sense);
                 out.push_str(",.PARAMETER.");
@@ -576,6 +576,20 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
         | PcurveGeometry::PolarNurbs { .. }
         | PcurveGeometry::SphericalGreatCircle(_) => return None,
     })
+}
+
+/// `range`, an interval of the parameter of `geometry`, in the parameter of the
+/// record that [`pcurve`] writes for it, and whether that record runs the
+/// other way.
+fn written_range(geometry: &PcurveGeometry, range: [f64; 2]) -> ([f64; 2], bool) {
+    match geometry {
+        PcurveGeometry::Parabola(parabola) => {
+            WrittenParabola::of(parabola).map_or((range, false), |written| written.range(range))
+        }
+        PcurveGeometry::Offset(offset) => written_range(offset.basis(), range),
+        PcurveGeometry::Transformed(placed) => written_range(placed.basis(), range),
+        _ => (range, false),
+    }
 }
 
 /// Whether [`pcurve`] writes `geometry` without a `CURVE_REPLICA`: it is not
@@ -1228,6 +1242,7 @@ pub(crate) fn nurbs_surface(e: &mut impl StepEmit, n: &NurbsSurface) -> Option<R
 mod curve_knots;
 #[cfg(test)]
 mod elliptical_cone_tests;
+pub(crate) mod parabola;
 #[cfg(test)]
 mod replica_tests;
 #[cfg(test)]

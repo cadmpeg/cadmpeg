@@ -1730,18 +1730,6 @@ impl<'a> Builder<'a> {
         self.losses.push(code.note(message).with_entity(region));
     }
 
-    fn region_relation_loss(
-        &mut self,
-        region: &str,
-        identity: String,
-        code: StepLossCode,
-        message: String,
-    ) {
-        if self.topology_relation_losses.insert(identity) {
-            self.region_loss(region, code, message);
-        }
-    }
-
     #[cfg(test)]
     pub(crate) fn build(&mut self) {
         self.build_with_workers(cadmpeg_core::parallelism());
@@ -3397,30 +3385,8 @@ impl<'a> Builder<'a> {
             if body_kind == BodyKind::Wire
                 || (body_kind == BodyKind::General && !has_surface_topology)
             {
-                let wire_written = if let Some(item) = self.emit_wire_region(region, region_shells)
-                {
-                    let shape_item = self.place_body_item(&region.body, item, context);
-                    items.push(shape_item);
-                    self.body_shape_refs
-                        .entry(region.body.as_str().to_owned())
-                        .or_insert(shape_item);
-                    self.body_item_refs
-                        .entry(region.body.as_str().to_owned())
-                        .or_default()
-                        .push(shape_item);
-                    self.body_step_item_refs
-                        .entry(region.body.as_str().to_owned())
-                        .or_default()
-                        .push(item);
-                    self.body_step_refs
-                        .entry(region.body.as_str().to_owned())
-                        .or_insert(item);
-                    true
-                } else {
-                    self.empty_wire_regions
-                        .insert(region.id.as_str().to_owned());
-                    false
-                };
+                let wire_written =
+                    self.emit_region_wire(region, region_shells, context, &mut items);
                 self.emit_region_fallback_geometry(
                     region,
                     region_shells,
@@ -3431,27 +3397,10 @@ impl<'a> Builder<'a> {
                 continue;
             }
             let closed = body_kind == BodyKind::Solid;
-            if let Some(item) = (!closed && !mixed_wire)
-                .then(|| self.emit_surface_set_region(region_shells))
-                .flatten()
+            if !closed
+                && !mixed_wire
+                && self.emit_region_set(region, region_shells, context, &mut items)
             {
-                self.surface_set_items.insert(item);
-                let shape_item = self.place_body_item(&region.body, item, context);
-                items.push(shape_item);
-                self.body_shape_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(shape_item);
-                self.body_step_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(item);
-                self.body_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(shape_item);
-                self.body_step_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(item);
                 continue;
             }
             self.emit_brep_region_serial(region, region_shells, context, &mut items);
@@ -3488,46 +3437,44 @@ impl<'a> Builder<'a> {
         if let (true, Some(shells)) = (closed, complete) {
             self.split_non_manifold_edges(shells);
         }
-        let outer = face_emit::emit_shell_with(self, outer_id.as_str(), closed, false);
-        if outer.is_none() && !self.is_zero_area_shell(outer_id.as_str()) {
-            self.region_relation_loss(
-                region.id.as_str(),
-                format!("region:{}:outer-shell:{}", region.id, outer_id),
-                StepLossCode::RegionNoWritableOuterShell,
-                format!("region {} has no writable outer shell", region.id),
-            );
-        }
-        let mut voids = Vec::new();
-        // A solid void is the base shell of an `ORIENTED_CLOSED_SHELL`
-        // with orientation false, so its base faces carry the reverse of
-        // the CADIR face use.
-        let void_reversed = closed;
-        for sid in void_ids {
-            if let Some(void) =
-                face_emit::emit_shell_with(self, sid.as_str(), closed, void_reversed)
-            {
-                voids.push(void);
-            } else if !self.is_zero_area_shell(sid.as_str()) {
-                self.region_relation_loss(
-                    region.id.as_str(),
-                    format!("region:{}:void-shell:{}", region.id, sid),
-                    StepLossCode::RegionOmittedVoidShell,
-                    format!(
-                        "region {} omitted void shell {} because it has no writable faces",
-                        region.id, sid
-                    ),
-                );
-            }
-        }
+        let written =
+            face_emit::emit_region_shells(self, region.id.as_str(), (outer_id, void_ids), closed);
+        let brep = face_emit::BrepRegion {
+            region,
+            shells: region_shells,
+            closed,
+            partial,
+            mixed_wire,
+        };
+        self.finish_brep_region(&brep, written, context, items);
+    }
+
+    /// Write the item over the written shells of a region, then its wire edges
+    /// and the geometry that no shell holds.
+    pub(super) fn finish_brep_region(
+        &mut self,
+        brep: &face_emit::BrepRegion<'a, '_>,
+        written: face_emit::WrittenShells,
+        context: Ref,
+        items: &mut Vec<Ref>,
+    ) {
+        let &face_emit::BrepRegion {
+            region,
+            shells,
+            closed,
+            partial,
+            mixed_wire,
+        } = brep;
+        let face_emit::WrittenShells { outer, voids } = written;
         let solid = closed
             && !partial
             && outer.is_some_and(|(_, shell_closed)| shell_closed)
-            && voids.len() == self.written_void_count(void_ids)
+            && voids.len() == self.written_void_count(shells.get(1..).unwrap_or_default())
             && voids.iter().all(|(_, shell_closed)| *shell_closed);
         let mut shell_refs = outer.iter().map(|(shell, _)| *shell).collect::<Vec<_>>();
         shell_refs.extend(voids.iter().map(|(shell, _)| *shell));
         let Some(first_shell) = shell_refs.first().copied() else {
-            self.emit_region_fallback_geometry(region, region_shells, context, false, items);
+            self.emit_region_fallback_geometry(region, shells, context, false, items);
             return;
         };
         if closed && !solid && !partial {
@@ -3570,48 +3517,77 @@ impl<'a> Builder<'a> {
         if solid {
             self.advanced_brep_items.insert(item);
         }
-        let shape_item = self.place_body_item(&region.body, item, context);
-        items.push(shape_item);
-        self.body_shape_refs
-            .entry(region.body.as_str().to_owned())
-            .or_insert(shape_item);
-        self.body_item_refs
-            .entry(region.body.as_str().to_owned())
-            .or_default()
-            .push(shape_item);
-        self.body_step_item_refs
-            .entry(region.body.as_str().to_owned())
-            .or_default()
-            .push(item);
+        self.add_body_item(&region.body, item, context, items);
         self.body_step_refs
             .entry(region.body.as_str().to_owned())
             .or_insert(if solid { item } else { first_shell });
-        let mut wire_written = false;
-        if mixed_wire {
-            if let Some(item) = self.emit_wire_region(region, region_shells) {
-                let shape_item = self.place_body_item(&region.body, item, context);
-                items.push(shape_item);
-                self.body_shape_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(shape_item);
-                self.body_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(shape_item);
-                self.body_step_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(item);
-                self.body_step_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(item);
-                wire_written = true;
-            } else {
-                self.empty_wire_regions
-                    .insert(region.id.as_str().to_owned());
-            }
-        }
-        self.emit_region_fallback_geometry(region, region_shells, context, wire_written, items);
+        let wire_written = mixed_wire && self.emit_region_wire(region, shells, context, items);
+        self.emit_region_fallback_geometry(region, shells, context, wire_written, items);
+    }
+
+    /// Write the wire edges of a region as one item of its body. Returns
+    /// whether the region has an edge to write.
+    pub(super) fn emit_region_wire(
+        &mut self,
+        region: &'a cadmpeg_ir::topology::Region,
+        shells: &[ShellId],
+        context: Ref,
+        items: &mut Vec<Ref>,
+    ) -> bool {
+        let Some(item) = self.emit_wire_region(region, shells) else {
+            self.empty_wire_regions
+                .insert(region.id.as_str().to_owned());
+            return false;
+        };
+        self.add_body_item(&region.body, item, context, items);
+        self.body_step_refs
+            .entry(region.body.as_str().to_owned())
+            .or_insert(item);
+        true
+    }
+
+    /// Write a region whose faces are whole bounded surfaces as one set of
+    /// them. Returns whether they are.
+    pub(super) fn emit_region_set(
+        &mut self,
+        region: &'a cadmpeg_ir::topology::Region,
+        shells: &[ShellId],
+        context: Ref,
+        items: &mut Vec<Ref>,
+    ) -> bool {
+        let Some(item) = self.emit_surface_set_region(shells) else {
+            return false;
+        };
+        self.surface_set_items.insert(item);
+        self.add_body_item(&region.body, item, context, items);
+        self.body_step_refs
+            .entry(region.body.as_str().to_owned())
+            .or_insert(item);
+        true
+    }
+
+    /// Place `item` in its body as a shape item. Returns the placed item.
+    fn add_body_item(
+        &mut self,
+        body: &BodyId,
+        item: Ref,
+        context: Ref,
+        items: &mut Vec<Ref>,
+    ) -> Ref {
+        let shape_item = self.place_body_item(body, item, context);
+        items.push(shape_item);
+        self.body_shape_refs
+            .entry(body.as_str().to_owned())
+            .or_insert(shape_item);
+        self.body_item_refs
+            .entry(body.as_str().to_owned())
+            .or_default()
+            .push(shape_item);
+        self.body_step_item_refs
+            .entry(body.as_str().to_owned())
+            .or_default()
+            .push(item);
+        shape_item
     }
 
     fn emit_region_fallback_geometry(
@@ -3780,20 +3756,8 @@ impl<'a> Builder<'a> {
         item: Ref,
         items: &mut Vec<Ref>,
     ) {
-        let shape_item = self.place_body_item(&region.body, item, context);
+        let shape_item = self.add_body_item(&region.body, item, context, items);
         self.region_recovery_items.insert(shape_item);
-        items.push(shape_item);
-        self.body_shape_refs
-            .entry(region.body.as_str().to_owned())
-            .or_insert(shape_item);
-        self.body_item_refs
-            .entry(region.body.as_str().to_owned())
-            .or_default()
-            .push(shape_item);
-        self.body_step_item_refs
-            .entry(region.body.as_str().to_owned())
-            .or_default()
-            .push(item);
     }
 
     /// The qualifying faces for a `GEOMETRIC_SET` of a region whose faces are
@@ -5516,6 +5480,18 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         Builder::topology_relation_loss(self, identity, code, message);
     }
 
+    fn region_relation_loss(
+        &mut self,
+        region: &str,
+        identity: String,
+        code: StepLossCode,
+        message: String,
+    ) {
+        if self.topology_relation_losses.insert(identity) {
+            self.region_loss(region, code, message);
+        }
+    }
+
     fn loss(&mut self, code: StepLossCode, message: String) {
         Builder::loss(self, code, message);
     }
@@ -5637,11 +5613,6 @@ impl Builder<'_> {
                 for vid in loop_.vertices() {
                     if let Some(vidx) = tables.vertices.index_of(vid.as_str()) {
                         seen_vertices[vidx].store(true, Ordering::Relaxed);
-                    }
-                }
-                for vertex_use in loop_.anchored_vertex_uses() {
-                    if let Some(cidx) = tables.coedges.index_of(vertex_use.after.as_str()) {
-                        seen_coedges[cidx].store(true, Ordering::Relaxed);
                     }
                 }
                 for coedge_id in loop_.coedges() {
