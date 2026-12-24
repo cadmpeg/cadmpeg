@@ -5,8 +5,8 @@ use crate::nurbs::core::curve_cache;
 use crate::nurbs::core::decode_curve_cache;
 use crate::nurbs::core::decode_surface_cache;
 use crate::nurbs::core::final_curve_patch_layout;
-use crate::nurbs::core::final_surface_patch_layout;
-use crate::nurbs::core::first_curve_patch_layout;
+use crate::nurbs::core::solved_curve_patch_layout;
+use crate::nurbs::core::solved_surface_patch_layout;
 use crate::nurbs::core::surface_cache;
 use crate::nurbs::core::surface_patch_layout_at;
 use crate::nurbs::pcurve::tests::assert_no_procedural_curve;
@@ -35,13 +35,13 @@ fn curve_cache_decodes_in_both_integer_widths() {
         assert_eq!(curve.control_points().len(), 2);
         assert_eq!(curve.control_points()[1].x, 10.0); // cm→mm ×10
         assert_eq!(curve.knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
-        assert!(first_curve_patch_layout(&block, int_width).is_some());
+        assert!(solved_curve_patch_layout(&block, int_width).is_some());
         assert!(final_curve_patch_layout(&block, int_width).is_some());
         let other_width = match int_width {
             RefWidth::Four => RefWidth::Eight,
             RefWidth::Eight => RefWidth::Four,
         };
-        assert!(first_curve_patch_layout(&block, other_width).is_none());
+        assert!(solved_curve_patch_layout(&block, other_width).is_none());
         assert!(final_curve_patch_layout(&block, other_width).is_none());
     }
 }
@@ -178,7 +178,7 @@ fn patch_layout_roles_exclude_nested_construction_caches() {
         surfaces.extend_from_slice(&surface_block_with_x_offset(int_width, 9.0));
         surfaces.extend_from_slice(&[0x10, 0x10]);
         assert_eq!(
-            final_surface_patch_layout(&surfaces, int_width)
+            solved_surface_patch_layout(&surfaces, int_width)
                 .expect("owned surface layout")
                 .end(),
             surface_end
@@ -189,7 +189,7 @@ fn patch_layout_roles_exclude_nested_construction_caches() {
         push_ident(&mut ambiguous_surfaces, "competing");
         ambiguous_surfaces.extend_from_slice(&surface_block(int_width));
         ambiguous_surfaces.push(0x10);
-        assert!(final_surface_patch_layout(&ambiguous_surfaces, int_width).is_none());
+        assert!(solved_surface_patch_layout(&ambiguous_surfaces, int_width).is_none());
 
         let mut curves = Vec::new();
         push_ident(&mut curves, "intcurve");
@@ -205,8 +205,8 @@ fn patch_layout_roles_exclude_nested_construction_caches() {
         curves.extend_from_slice(&curve_block_with_endpoint(int_width, [9.0, 0.0, 0.0]));
         curves.extend_from_slice(&[0x10, 0x10]);
         assert_eq!(
-            first_curve_patch_layout(&curves, int_width)
-                .expect("first owned curve layout")
+            solved_curve_patch_layout(&curves, int_width)
+                .expect("solved curve layout")
                 .end(),
             curve_end
         );
@@ -247,12 +247,164 @@ fn surface_cache_decodes_in_both_integer_widths() {
             .unwrap_or_else(|| panic!("surface cache at width {int_width}"));
         assert_eq!((surface.u_degree(), surface.v_degree()), (1, 1));
         assert_eq!((surface.u_count(), surface.v_count()), (2, 2));
-        assert!(final_surface_patch_layout(&block, int_width).is_some());
+        assert!(solved_surface_patch_layout(&block, int_width).is_some());
         let other_width = match int_width {
             RefWidth::Four => RefWidth::Eight,
             RefWidth::Eight => RefWidth::Four,
         };
-        assert!(final_surface_patch_layout(&block, other_width).is_none());
+        assert!(solved_surface_patch_layout(&block, other_width).is_none());
+    }
+}
+
+/// A patch layout needs a record whose scopes all close.
+#[test]
+fn patch_layouts_refuse_a_record_with_an_open_scope() {
+    for int_width in [RefWidth::Four, RefWidth::Eight] {
+        for (name, block) in [
+            ("carrier", curve_block(int_width)),
+            ("exact_int_cur", curve_block(int_width)),
+        ] {
+            let mut bytes = vec![0x0f];
+            push_ident(&mut bytes, name);
+            bytes.extend_from_slice(&block);
+            assert!(solved_curve_patch_layout(&bytes, int_width).is_none());
+            bytes.push(0x10);
+            assert!(solved_curve_patch_layout(&bytes, int_width).is_some());
+            bytes.push(0x0f);
+            push_ident(&mut bytes, "support");
+            assert!(solved_curve_patch_layout(&bytes, int_width).is_some());
+        }
+    }
+}
+
+/// One framed `head` record that holds the construction scope `scope`.
+fn framed_record(
+    head: &str,
+    scope: &[u8],
+    int_width: RefWidth,
+) -> (Vec<u8>, Vec<crate::sab::Record>) {
+    let mut bytes = Vec::new();
+    push_ident(&mut bytes, head);
+    bytes.push(0x0b);
+    bytes.extend_from_slice(scope);
+    bytes.push(0x11);
+    let records = crate::test_support::sab::frame(&bytes, 0, bytes.len(), int_width)
+        .expect("one framed record");
+    (bytes, records)
+}
+
+/// `docs/formats/asm.md` states that the leading block of a `comp_spl_sur` is
+/// the face cache, and that the component surfaces after it do not replace it.
+#[test]
+fn an_edit_of_a_compound_face_writes_the_block_that_the_decoder_reads() {
+    for int_width in [RefWidth::Four, RefWidth::Eight] {
+        let mut scope = vec![0x0f];
+        push_ident(&mut scope, "comp_spl_sur");
+        scope.extend_from_slice(&surface_block_with_x_offset(int_width, 5.0));
+        push_f64(&mut scope, 0.001);
+        put_int(&mut scope, int_width, 0x04, 1);
+        push_f64(&mut scope, 0.25);
+        push_ident(&mut scope, "spline");
+        let component = surface_block_with_x_offset(int_width, 7.0);
+        scope.extend_from_slice(&component);
+        scope.push(0x10);
+        let (mut bytes, records) = framed_record("spline", &scope, int_width);
+        let edits = crate::edit::AsmEditSet::from_framed(records.clone(), int_width);
+
+        let moved = decode_surface_cache(&surface_block_with_x_offset(int_width, 6.0))
+            .expect("the moved face");
+        edits
+            .patch_nurbs_surface(
+                &mut bytes,
+                &records[0],
+                crate::edit::NurbsSurfaceEdit {
+                    surface: &moved,
+                    periodic: None,
+                },
+                None,
+            )
+            .expect("patch the face");
+        edits
+            .patch_procedural_surface_fit(&mut bytes, &records[0], 0.02)
+            .expect("patch the fit");
+
+        let tokens = crate::test_support::sab::frame(&bytes, 0, bytes.len(), int_width)
+            .expect("the patched record")
+            .remove(0)
+            .tokens;
+        assert_eq!(surface_cache(&tokens), Some(moved));
+        let fit = tokens
+            .iter()
+            .position(|token| matches!(token, crate::sab::Token::Double(value) if *value == 0.002));
+        let count = tokens
+            .iter()
+            .position(|token| matches!(token, crate::sab::Token::Double(value) if *value == 0.25));
+        assert_eq!(fit.map(|fit| fit + 2), count);
+        assert!(bytes
+            .windows(component.len())
+            .any(|window| window == component));
+    }
+}
+
+/// `docs/formats/asm.md` states that `offset_int_cur`, `subset_int_cur` and
+/// `comp_int_cur` store their source curves before the solved curve.
+#[test]
+fn an_edit_of_a_curve_that_wraps_its_source_writes_the_solved_block() {
+    for int_width in [RefWidth::Four, RefWidth::Eight] {
+        let source = curve_block_with_endpoint(int_width, [3.0, 0.0, 0.0]);
+        let solved = curve_block_with_endpoint(int_width, [5.0, 0.0, 0.0]);
+        let mut offset = vec![0x0f];
+        push_ident(&mut offset, "offset_int_cur");
+        offset.push(0x0b);
+        offset.extend_from_slice(&source);
+        push_f64(&mut offset, 0.0);
+        push_f64(&mut offset, 1.0);
+        push_vector(&mut offset, [2.0, 0.0, 0.0]);
+        for (label, code) in [("source", 7), ("offset", 9)] {
+            push_string(&mut offset, label);
+            put_int(&mut offset, int_width, 0x04, code);
+        }
+        let mut subset = vec![0x0f];
+        push_ident(&mut subset, "subset_int_cur");
+        subset.extend_from_slice(&source);
+        push_f64(&mut subset, 0.0);
+        push_f64(&mut subset, 1.0);
+        let mut compound = vec![0x0f];
+        push_ident(&mut compound, "comp_int_cur");
+        put_int(&mut compound, int_width, 0x04, 0);
+        put_int(&mut compound, int_width, 0x04, 1);
+        push_f64(&mut compound, 0.0);
+        compound.push(0x0b);
+        compound.extend_from_slice(&source);
+
+        for mut scope in [offset, subset, compound] {
+            scope.extend_from_slice(&solved);
+            push_f64(&mut scope, 0.001);
+            scope.push(0x10);
+            let (mut bytes, records) = framed_record("intcurve", &scope, int_width);
+            let edits = crate::edit::AsmEditSet::from_framed(records.clone(), int_width);
+
+            let moved = decode_curve_cache(&curve_block_with_endpoint(int_width, [6.0, 0.0, 0.0]))
+                .expect("the moved curve");
+            edits
+                .patch_nurbs_curve(
+                    &mut bytes,
+                    &records[0],
+                    crate::edit::NurbsCurveEdit {
+                        curve: &moved,
+                        periodic: None,
+                    },
+                    crate::edit::CacheTarget::Solved,
+                )
+                .expect("patch the curve");
+
+            let tokens = crate::test_support::sab::frame(&bytes, 0, bytes.len(), int_width)
+                .expect("the patched record")
+                .remove(0)
+                .tokens;
+            assert_eq!(curve_cache(&tokens), Some(moved));
+            assert!(bytes.windows(source.len()).any(|window| window == source));
+        }
     }
 }
 
