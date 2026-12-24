@@ -473,7 +473,8 @@ impl FaceRecipeIndex {
 
     /// The edges of `edges` that `node` binds: the faces of `lanes` that its
     /// incident pair names bound the edge, and the faces around the ends of
-    /// the edge match its endpoint clauses in the stored direction.
+    /// the edge match its endpoint clauses in the stored direction. A node
+    /// without endpoint clauses binds every closed edge between its faces.
     pub(super) fn node_edges(
         &self,
         node: &DesignFaceRecipeStructure,
@@ -503,7 +504,10 @@ impl FaceRecipeIndex {
             return false;
         };
         let closed = vertices[0] == vertices[1];
-        if closed != (node.sides.len() == 1) || node.sides.is_empty() {
+        if node.sides.is_empty() {
+            return closed;
+        }
+        if closed != (node.sides.len() == 1) {
             return false;
         }
         let ordinals = |side: usize| {
