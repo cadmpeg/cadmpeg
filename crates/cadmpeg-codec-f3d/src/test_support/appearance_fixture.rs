@@ -377,6 +377,41 @@ pub(crate) fn f3d_with_material_appearance(smbh: &[u8], stated: MaterialAppearan
     design.archive(smbh, visuals)
 }
 
+/// An archive whose body-presentation record of type version `version` ends
+/// with the appearance entry of its body, which stores the default colour and
+/// `library`, and the bytes `tail`.
+pub(crate) fn f3d_with_body_entry(
+    smbh: &[u8],
+    version: u32,
+    library: &str,
+    tail: &[u8],
+) -> Vec<u8> {
+    let mut design = Design::generated();
+    design.set_body_version(version);
+    let (ordinal, start) = design.body_record();
+    let end = usize::try_from(design.records[ordinal + 1].1).expect("record offset");
+    let mut visual = Vec::new();
+    lp_utf16(&mut visual, BODY_VISUAL);
+    let at = design.bulk[start..end]
+        .windows(visual.len())
+        .position(|window| window == visual)
+        .expect("the visual token of the body record")
+        + start;
+    let mut face_guid = Vec::new();
+    lp_utf16(&mut face_guid, FACE_GUID);
+    let mut bytes = FaceEntry::new(BODY_VISUAL)
+        .bytes()
+        .split_off(face_guid.len());
+    bytes.extend_from_slice(tail);
+    design.bulk.drain(at..end);
+    for (_, offset) in &mut design.records[ordinal + 1..] {
+        *offset -= u64::try_from(end - at).expect("removed length");
+    }
+    design.insert(at, &bytes);
+    design.replace_in_body(APPEARANCE_LIBRARY_ID, library);
+    design.archive(smbh, &[BODY_VISUAL])
+}
+
 /// An archive whose body-presentation record stores `physical` as the library
 /// id and the token of the physical material, and `visual` as the library id
 /// of the visual token.

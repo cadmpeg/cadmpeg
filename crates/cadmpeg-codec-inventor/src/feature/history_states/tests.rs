@@ -363,6 +363,22 @@ fn a_scan_over_the_work_cap_is_bounded() {
     );
 }
 
+#[test]
+fn a_scan_charges_an_older_state_for_its_changes_and_body_keys() {
+    let bytes = carrier(RefWidth::Eight, Break::default());
+    // The head state holds four records, one change leads to the middle state
+    // and two to the oldest, and each state holds one body.
+    let work = (4 + 1) + (1 + 1) + (2 + 1);
+    assert!(matches!(
+        read(&bytes, RefWidth::Eight, work),
+        Some(Reading::Read(_))
+    ));
+    assert_eq!(
+        read(&bytes, RefWidth::Eight, work - 1),
+        Some(Reading::Unread(Unread::Bounded))
+    );
+}
+
 fn index() -> StateIndex {
     StateIndex {
         states: vec![
