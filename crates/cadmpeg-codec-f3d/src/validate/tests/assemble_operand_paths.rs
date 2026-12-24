@@ -480,6 +480,14 @@ fn a_wrapper_that_skips_an_index_ends_before_the_adjacent_locator() {
         let accepted = findings(&native);
         assert!(accepted.is_empty(), "{accepted:?}");
 
+        // Only an alignment with a facing states what places its occurrences.
+        let mut placing = scope_with_adjacent_envelopes();
+        placing.design_parameter_scopes[0]
+            .assembly_alignment_mut()
+            .unwrap()
+            .paths_place_occurrences = true;
+        assert_eq!(findings(&placing).len(), 1);
+
         native.design_types[2].set_entities(ReferenceRun::unlocated(vec![65, 66, 69]));
         let rejected = findings(&native);
         assert_eq!(rejected.len(), 1, "{rejected:?}");
