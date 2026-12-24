@@ -903,7 +903,7 @@ fn finalize_result(
             let walked = crate::design_v11::state_picks::walk_batch_with_base(
                 &mut ir, base, &records, &requests,
             )?;
-            let mut outcomes: std::collections::HashMap<usize, _> = walked
+            let mut outcomes: crate::history_records::fast_map::FastMap<usize, _> = walked
                 .map(|list| active_indices.into_iter().zip(list).collect())
                 .unwrap_or_default();
             for (idx, mut member) in pending_picks.into_iter().enumerate() {

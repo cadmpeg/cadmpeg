@@ -14,7 +14,7 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -298,10 +298,7 @@ fn width_parameter(side: &str, scope: &ProductDefinitionId, width: f64) -> Desig
         position: None,
         name: Some(NonBlankString::new("w").unwrap()),
         kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
-        unit: Some(Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Mm,
-            power: std::num::NonZeroI8::new(1).unwrap(),
-        }])),
+        unit: Some(Unit::from(UnitSymbol::Mm)),
         definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(
             parse(&text, &[], &[]).unwrap(),
         ))),

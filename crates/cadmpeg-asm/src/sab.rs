@@ -7,11 +7,12 @@
 //! Record names join a chain of `0x0e` sub-identifiers ending in one `0x0d`
 //! identifier.
 //!
-//! [`frame`] returns an indexed [`Record`] table. Framing every token preserves
-//! byte synchronization and record extents without requiring semantic decoding
-//! of each payload.
+//! [`frame_solved`] frames the solved records of a model stream as its header
+//! declares them, and [`frame`] frames one byte range. Framing every token
+//! preserves byte synchronization and record extents without requiring semantic
+//! decoding of each payload.
 
-use crate::kernel_header::RefWidth;
+use crate::kernel_header::{BinaryHeader, RefWidth};
 use crate::stream_error::{StreamError, StreamFailure, StreamFormat};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -48,65 +49,84 @@ pub(crate) fn exact_identifier_at(bytes: &[u8], at: usize, expected: &str) -> bo
         && payload.get(..usize::from(length)) == Some(expected.as_bytes())
 }
 
-/// Scan record boundaries and exact names without constructing a record table.
+/// The record that closes the solved partition of a binary stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Boundary {
+    /// The first record of the construction history: the
+    /// `Begin-of-ACIS-History-Data` or `Begin-of-ASM-History-Data` preamble, or
+    /// a `delta_state` in a stream that stores no preamble.
+    History,
+    /// `End-of-ACIS-data` or `End-of-ASM-data`.
+    End,
+}
+
+impl Boundary {
+    /// The boundary that a record with the name chain `parts` marks. The names
+    /// are stored as one identifier or as one identifier per word.
+    pub(crate) fn of(parts: &[&str]) -> Option<Self> {
+        match parts {
+            ["delta_state", ..]
+            | ["Begin-of-ACIS-History-Data" | "Begin-of-ASM-History-Data"]
+            | ["Begin", "of", "ACIS" | "ASM", "History", "Data"] => Some(Self::History),
+            ["End-of-ACIS-data" | "End-of-ASM-data"] | ["End", "of", "ACIS" | "ASM", "data"] => {
+                Some(Self::End)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Number of words in the longest name chain that [`Boundary::of`] knows.
+const BOUNDARY_WORDS: usize = 5;
+
+/// Offset of the first construction-history record, found from record
+/// boundaries and names without constructing a record table. String payloads
+/// can store the same bytes as a name, so a byte search does not find it.
 pub(crate) fn scan_history_boundary(
     bytes: &[u8],
     start: usize,
     ref_width: RefWidth,
-    preamble: Option<&[&str]>,
 ) -> Option<usize> {
-    if start > bytes.len() {
-        return None;
-    }
-    {
-        let mut pos = start;
-        while pos < bytes.len() {
-            let rec_start = pos;
-            let mut name_index = 0usize;
-            let mut preamble_matches = preamble.is_some();
-            let mut delta_matches = true;
-            let mut preamble_candidate = false;
-            let mut name_done = false;
-            let mut depth = 0usize;
-            loop {
-                let (lexed, next) = lex(bytes, pos, ref_width).ok()?;
-                pos = next;
-                let terminal_name = matches!(lexed, Lexed::Ident(_));
-                match lexed {
-                    Lexed::SubIdent(part) | Lexed::Ident(part) if !name_done => {
-                        let part = part.text().ok()?;
-                        preamble_matches &= preamble
-                            .and_then(|parts| parts.get(name_index))
-                            .is_some_and(|expected| *expected == part);
-                        delta_matches &= name_index == 0 && part == "delta_state";
-                        name_index += 1;
-                        if terminal_name {
-                            name_done = true;
-                            preamble_candidate = (preamble_matches
-                                && preamble.is_some_and(|parts| parts.len() == name_index))
-                                || (preamble.is_some()
-                                    && name_index == 1
-                                    && part == "Begin-of-ASM-History-Data");
-                            if delta_matches && name_index == 1 {
-                                return Some(rec_start);
-                            }
-                        }
+    let mut pos = start;
+    while pos < bytes.len() {
+        let rec_start = pos;
+        let mut words = [""; BOUNDARY_WORDS];
+        let mut word_count = 0usize;
+        let mut name_done = false;
+        let mut depth = 0usize;
+        loop {
+            let (lexed, next) = lex(bytes, pos, ref_width).ok()?;
+            pos = next;
+            let last_word = matches!(lexed, Lexed::Ident(_));
+            match lexed {
+                Lexed::SubIdent(word) | Lexed::Ident(word) if !name_done => {
+                    let word = word.text().ok()?;
+                    if let Some(slot) = words.get_mut(word_count) {
+                        *slot = word;
                     }
-                    Lexed::Value(Token::SubtypeOpen) => depth = depth.checked_add(1)?,
-                    Lexed::Value(Token::SubtypeClose) => depth = depth.checked_sub(1)?,
-                    Lexed::Terminator if depth == 0 => {
-                        if preamble_candidate {
+                    word_count += 1;
+                    if last_word {
+                        name_done = true;
+                        let chain = words.get(..word_count).unwrap_or_default();
+                        if Boundary::of(chain) == Some(Boundary::History) {
                             return Some(rec_start);
                         }
-                        break;
                     }
-                    Lexed::Terminator => return None,
-                    _ => {}
+                }
+                Lexed::Terminator if depth == 0 => break,
+                Lexed::Terminator => return None,
+                payload => {
+                    name_done = true;
+                    match payload {
+                        Lexed::Value(Token::SubtypeOpen) => depth = depth.checked_add(1)?,
+                        Lexed::Value(Token::SubtypeClose) => depth = depth.checked_sub(1)?,
+                        _ => {}
+                    }
                 }
             }
         }
-        None
     }
+    None
 }
 
 /// Whether a record name chain is the history-section wrapper of a
@@ -1015,6 +1035,9 @@ fn windows_1252(byte: u8) -> char {
     }
 }
 
+/// Tag that ends a record.
+const TERMINATOR_TAG: u8 = 0x11;
+
 /// Class identifier of the untagged naming block (asm.md §2.5).
 const UNTAGGED_NAMING_CLASS_ID: [u8; 16] = [
     0x08, 0xac, 0x26, 0xae, 0x33, 0xcd, 0xd3, 0x11, 0xb5, 0x89, 0x00, 0x90, 0x27, 0x07, 0xc6, 0xf2,
@@ -1178,7 +1201,7 @@ fn lex_fast<const WIDE: bool>(
         }
         0x0f => (Lexed::Value(Token::SubtypeOpen), p),
         0x10 => (Lexed::Value(Token::SubtypeClose), p),
-        0x11 => (Lexed::Terminator, p),
+        TERMINATOR_TAG => (Lexed::Terminator, p),
         0x13 => (
             Lexed::Value(Token::Position(
                 View::f64s_le_at(bytes, p).ok_or_else(truncated)?,
@@ -1261,20 +1284,12 @@ impl ExtendedBaseRemoval {
 /// it removed, for the caller to report.
 ///
 /// A record qualifies when it is not an attribute record (attribute records
-/// keep their stored form) and its third value is an integer followed by a
-/// reference. That integer is removed. A `body`
-/// record then also stores one integer before its first-lump reference, which
-/// is removed too.
-pub fn normalize_extended_base(
-    records: &mut [Record],
-    save_format: Option<u32>,
-) -> ExtendedBaseRemoval {
+/// keep their stored form) and its first four values are the extended base: a
+/// reference, two integers and a reference. The second integer is removed. A
+/// `body` record then also stores one integer before its first-lump reference,
+/// which is removed too.
+fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
     let mut removed = ExtendedBaseRemoval::default();
-    if !save_format
-        .is_some_and(|version| crate::kernel_header::EXTENDED_ACIS_SAVE_FORMATS.contains(&version))
-    {
-        return removed;
-    }
     for record in records {
         if record.is_attribute() {
             continue;
@@ -1288,7 +1303,15 @@ pub fn normalize_extended_base(
             .take(5)
             .collect();
         let value = |nth: usize| value_positions.get(nth).map(|&at| &record.tokens[at]);
-        if !matches!(value(2), Some(Token::Long(_))) || !matches!(value(3), Some(Token::Ref(_))) {
+        if !matches!(
+            (value(0), value(1), value(2), value(3)),
+            (
+                Some(Token::Ref(_)),
+                Some(Token::Long(_)),
+                Some(Token::Long(_)),
+                Some(Token::Ref(_))
+            )
+        ) {
             continue;
         }
         removed.base_integers += 1;
@@ -1296,10 +1319,7 @@ pub fn normalize_extended_base(
             removed.base_deviations += 1;
         }
         let mut drop = vec![value_positions[2]];
-        if record.head() == "body"
-            && matches!(value(3), Some(Token::Ref(_)))
-            && matches!(value(4), Some(Token::Long(_)))
-        {
+        if record.head() == "body" && matches!(value(4), Some(Token::Long(_))) {
             drop.push(value_positions[4]);
             removed.body_integers += 1;
             if !matches!(value(4), Some(Token::Long(EXTENDED_BODY_INTEGER))) {
@@ -1368,38 +1388,124 @@ pub fn frame(
         limit,
         ref_width,
         declared_entities,
-        FrameMode::default(),
+        FrameMode {
+            extent: Extent::Exact,
+            intern_names: false,
+        },
     )
+    .map(|framed| framed.records)
 }
 
-/// Frame like [`frame`], or like [`frame_history`] when
-/// `eof_terminates_final_record` is set, for the save format the header
-/// declares. A save format of [`EXTENDED_ACIS_SAVE_FORMATS`] stores identifiers
-/// through the intern table, which framing resolves.
-pub fn frame_for_header(
+/// The solved records of a binary model stream.
+#[derive(Debug)]
+pub struct SolvedPartition {
+    /// The records in `RecordTable` order. The record that ends the partition
+    /// is not one of them.
+    pub records: Vec<Record>,
+    /// What the reduction of the extended entity base removed from `records`.
+    pub removed: ExtendedBaseRemoval,
+    /// Byte offset of the first record.
+    pub start: usize,
+    /// Byte offset of the first byte that framing left unread.
+    pub limit: usize,
+    /// What the stream stores at `limit`.
+    pub end: PartitionEnd,
+}
+
+/// How the solved partition of a binary model stream ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartitionEnd {
+    /// The end record closes the stream.
+    Closed,
+    /// Bytes follow the end record.
+    Trailing,
+    /// The construction history follows.
+    History,
+    /// The stream ends without an end record.
+    Unmarked,
+}
+
+impl SolvedPartition {
+    /// The offset of the bytes that framing left unread, if it left any.
+    #[must_use]
+    pub const fn unread(&self) -> Option<usize> {
+        match self.end {
+            PartitionEnd::Trailing | PartitionEnd::History => Some(self.limit),
+            PartitionEnd::Closed | PartitionEnd::Unmarked => None,
+        }
+    }
+
+    /// Refuse a stream that stores another record, or bytes that do not lex,
+    /// after its end record. Values after it belong to the end record, which
+    /// states nothing about the model.
+    pub fn refuse_trailing(self, bytes: &[u8], ref_width: RefWidth) -> Result<Self, StreamError> {
+        if self.end == PartitionEnd::Trailing {
+            let mut pos = self.limit;
+            while pos < bytes.len() {
+                let (lexed, next) = lex(bytes, pos, ref_width)?;
+                if matches!(lexed, Lexed::Terminator) {
+                    return Err(StreamError {
+                        format: StreamFormat::Binary,
+                        offset: pos,
+                        reason: "a record follows the end record".to_owned(),
+                    });
+                }
+                pos = next;
+            }
+        }
+        Ok(self)
+    }
+}
+
+/// Frame the solved records of the model stream `bytes`, whose first record is
+/// at `start` ([`BinaryHeader::record_stream_start`]).
+///
+/// Framing stops at the construction history, at the end record, or at the last
+/// byte. In a save format of [`EXTENDED_ACIS_SAVE_FORMATS`] it resolves the
+/// interned identifiers and reduces the extended entity base, so that a record
+/// field has the same position in every save format.
+///
+/// [`EXTENDED_ACIS_SAVE_FORMATS`]: crate::kernel_header::EXTENDED_ACIS_SAVE_FORMATS
+pub fn frame_solved(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     start: usize,
-    limit: usize,
-    ref_width: RefWidth,
-    header: &crate::kernel_header::KernelHeader,
-    eof_terminates_final_record: bool,
-) -> Result<Vec<Record>, StreamFailure> {
-    let intern_names = header
-        .save_format_version
-        .is_some_and(|version| crate::kernel_header::EXTENDED_ACIS_SAVE_FORMATS.contains(&version));
-    frame_impl(
+    header: &BinaryHeader,
+) -> Result<SolvedPartition, StreamFailure> {
+    let extended = header.metadata.has_extended_records();
+    let Framed {
+        mut records,
+        limit,
+        boundary,
+    } = frame_impl(
         ctx,
         bytes,
         start,
-        limit,
-        ref_width,
-        header.entity_count,
+        bytes.len(),
+        header.width,
+        header.metadata.entity_count,
         FrameMode {
-            eof_terminates_final_record,
-            intern_names,
+            extent: Extent::Solved,
+            intern_names: extended,
         },
-    )
+    )?;
+    let removed = if extended {
+        normalize_extended_base(&mut records)
+    } else {
+        ExtendedBaseRemoval::default()
+    };
+    Ok(SolvedPartition {
+        records,
+        removed,
+        start,
+        limit,
+        end: match boundary {
+            Some(Boundary::History) => PartitionEnd::History,
+            Some(Boundary::End) if limit < bytes.len() => PartitionEnd::Trailing,
+            Some(Boundary::End) => PartitionEnd::Closed,
+            None => PartitionEnd::Unmarked,
+        },
+    })
 }
 
 /// Frame a history-section slice whose final record ends at the enclosing
@@ -1420,19 +1526,39 @@ pub fn frame_history(
         ref_width,
         declared_entities,
         FrameMode {
-            eof_terminates_final_record: true,
+            extent: Extent::OpenEnd,
             intern_names: false,
         },
     )
+    .map(|framed| framed.records)
+}
+
+/// Where one framing pass stops. Every pass stops at a `delta_state` record.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Extent {
+    /// At the limit, which follows the `0x11` terminator of the last record.
+    Exact,
+    /// At the limit, which can end the last record without a terminator.
+    OpenEnd,
+    /// Like [`Extent::OpenEnd`], or at the [`Boundary`] of the solved records.
+    Solved,
 }
 
 /// How one framing pass treats the stream end and identifiers.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct FrameMode {
-    /// The final record ends at the stream boundary without a `0x11` terminator.
-    eof_terminates_final_record: bool,
+    extent: Extent,
     /// Identifiers are resolved through the save format's intern table.
     intern_names: bool,
+}
+
+/// The records of one framing pass.
+struct Framed {
+    records: Vec<Record>,
+    /// Offset of the first byte that the pass left unread.
+    limit: usize,
+    /// The record that stopped the pass before its limit.
+    boundary: Option<Boundary>,
 }
 
 fn frame_impl(
@@ -1443,7 +1569,7 @@ fn frame_impl(
     ref_width: RefWidth,
     declared_entities: Option<u64>,
     mode: FrameMode,
-) -> Result<Vec<Record>, StreamFailure> {
+) -> Result<Framed, StreamFailure> {
     match ref_width {
         RefWidth::Four => {
             frame_impl_wide::<false>(ctx, bytes, start, limit, declared_entities, mode)
@@ -1461,9 +1587,9 @@ fn frame_impl_wide<const WIDE: bool>(
     limit: usize,
     declared_entities: Option<u64>,
     mode: FrameMode,
-) -> Result<Vec<Record>, StreamFailure> {
+) -> Result<Framed, StreamFailure> {
     let FrameMode {
-        eof_terminates_final_record,
+        extent,
         intern_names,
     } = mode;
     let Some(bytes) = bytes.get(..limit) else {
@@ -1507,6 +1633,7 @@ fn frame_impl_wide<const WIDE: bool>(
     let mut pending: Vec<PendingRecord> = Vec::with_capacity(256);
     let mut embedded_history_parts: Vec<&str> = Vec::new();
     let mut max_guards = Vec::new();
+    let mut boundary = None;
     while pos < limit {
         let rec_start = pos;
         name_parts.clear();
@@ -1514,12 +1641,11 @@ fn frame_impl_wide<const WIDE: bool>(
         embedded_history_parts.clear();
         let mut depth = 0usize;
         let mut name_done = false;
-        let mut is_delta = false;
         let mut embedded_history_name = None;
         let mut payload_start = true;
 
         loop {
-            if eof_terminates_final_record && pos == limit && depth == 0 && !name_parts.is_empty() {
+            if extent != Extent::Exact && pos == limit && depth == 0 && !name_parts.is_empty() {
                 break;
             }
             let token_offset = pos;
@@ -1543,10 +1669,13 @@ fn frame_impl_wide<const WIDE: bool>(
                     let part = names.resolve(s, token_offset)?;
                     name_parts.push(part);
                     name_done = true;
-                    // The history partition opens with the delta_state record.
-                    // Stop at its name; the active slice ends before its payload.
-                    if name_parts.first() == Some(&"delta_state") {
-                        is_delta = true;
+                    boundary = match extent {
+                        Extent::Solved => Boundary::of(&name_parts),
+                        Extent::Exact | Extent::OpenEnd => (name_parts.first()
+                            == Some(&"delta_state"))
+                        .then_some(Boundary::History),
+                    };
+                    if boundary.is_some() {
                         break;
                     }
                 }
@@ -1607,7 +1736,12 @@ fn frame_impl_wide<const WIDE: bool>(
             }
         }
 
-        if is_delta {
+        if let Some(boundary) = boundary {
+            pos = match boundary {
+                Boundary::History => rec_start,
+                Boundary::End if bytes.get(pos) == Some(&TERMINATOR_TAG) => pos + 1,
+                Boundary::End => pos,
+            };
             break;
         }
         let name = embedded_history_name.unwrap_or_else(|| match name_parts.as_slice() {
@@ -1676,7 +1810,11 @@ fn frame_impl_wide<const WIDE: bool>(
     }
     flush_slab(&mut slab_buf, &mut pending, &mut records);
 
-    Ok(records)
+    Ok(Framed {
+        records,
+        limit: pos,
+        boundary,
+    })
 }
 
 struct PendingRecord {
@@ -1738,19 +1876,9 @@ mod tests {
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
             bytes.extend_from_slice(b"\x0d\x01x\x0b\x11\x0d\x0bdelta_state");
-            let header = if acis {
-                crate::acis_header::parse(&bytes)
-            } else {
-                crate::asm_header::parse(&bytes)
-            }
-            .expect("binary header");
+            let header = crate::kernel_header::BinaryHeader::parse(&bytes).expect("binary header");
             let boundary = bytes.len() - 13;
-            let result = if acis {
-                crate::acis_header::solved_record_limit_with_header(&bytes, &header)
-            } else {
-                crate::asm_header::solved_record_limit_with_header(&bytes, &header)
-            };
-            assert_eq!(result, Some(boundary));
+            assert_eq!(header.solved_record_limit(&bytes), Some(boundary));
         }
     }
 
@@ -1785,23 +1913,27 @@ mod tests {
         );
     }
 
-    fn framed_for(save_format: u32, bytes: &[u8]) -> Vec<Record> {
+    /// The solved records of a bare ACIS record stream of `save_format`.
+    fn solved(save_format: u32, bytes: &[u8]) -> Result<super::SolvedPartition, StreamFailure> {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())
             .expect("test stream fits the service input limit");
-        let header = crate::kernel_header::KernelHeader {
-            save_format_version: Some(save_format),
-            entity_count: None,
-            flags: None,
-            product_family: None,
-            product_version: None,
-            save_date: None,
-            scale: None,
-            linear: None,
-            angular: None,
+        let header = crate::kernel_header::BinaryHeader {
+            family: crate::kernel_header::KernelFamily::Acis,
+            width: RefWidth::Four,
+            metadata: crate::kernel_header::KernelHeader {
+                save_format_version: Some(save_format),
+                entity_count: None,
+                flags: None,
+                product_family: None,
+                product_version: None,
+                save_date: None,
+                scale: None,
+                linear: None,
+                angular: None,
+            },
         };
-        super::frame_for_header(&ctx, bytes, 0, bytes.len(), RefWidth::Four, &header, false)
-            .unwrap_or_else(|_| panic!("test stream frames"))
+        super::frame_solved(&ctx, bytes, 0, &header)
     }
 
     #[test]
@@ -1810,7 +1942,12 @@ mod tests {
         bytes.extend_from_slice(b"body%\x01\x00\x00\x00");
         bytes.push(0x11);
         bytes.extend_from_slice(&[0x0d, 5, b'%', 1, 0, 0, 0, 0x11]);
-        let extended = framed_for(3300, &bytes);
+        let framed_for = |save_format| {
+            solved(save_format, &bytes)
+                .expect("test stream frames")
+                .records
+        };
+        let extended = framed_for(3300);
         assert_eq!(
             extended
                 .iter()
@@ -1818,7 +1955,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["body", "body"]
         );
-        let older = framed_for(21800, &bytes);
+        let older = framed_for(21800);
         assert_eq!(older[0].name, "body%\x01\x00\x00\x00");
         assert_eq!(older[1].name, "%\x01\x00\x00\x00");
     }
@@ -2940,10 +3077,11 @@ mod tests {
             RefWidth::Four,
             None,
             super::FrameMode {
-                eof_terminates_final_record: false,
+                extent: super::Extent::Exact,
                 intern_names,
             },
         )
+        .map(|framed| framed.records)
     }
 
     #[test]
@@ -3007,7 +3145,7 @@ mod tests {
                 vec![reference(-1), Token::Long(7), reference(-1)],
             ),
         ];
-        let removed = super::normalize_extended_base(&mut records, Some(3300));
+        let removed = super::normalize_extended_base(&mut records);
         assert_eq!(
             removed,
             super::ExtendedBaseRemoval {
@@ -3032,6 +3170,19 @@ mod tests {
             "attribute records keep their form"
         );
         assert_eq!(records[3].tokens.len(), 3);
+    }
+
+    #[test]
+    fn a_record_whose_first_field_is_no_reference_keeps_its_integers() {
+        let tokens = vec![
+            Token::Long(-1),
+            Token::Long(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+        ];
+        let mut records = [record(0, "lump", tokens.clone())];
+        assert!(super::normalize_extended_base(&mut records).is_empty());
+        assert_eq!(*records[0].tokens, tokens);
     }
 
     #[test]
@@ -3060,7 +3211,7 @@ mod tests {
                 ],
             ),
         ];
-        let removed = super::normalize_extended_base(&mut records, Some(3300));
+        let removed = super::normalize_extended_base(&mut records);
         assert_eq!(removed.base_integers, 2);
         assert_eq!(removed.body_integers, 1);
         assert!(!removed.is_empty());
@@ -3069,23 +3220,179 @@ mod tests {
         assert_eq!(records[1].tokens.len(), 3);
     }
 
+    fn reference(value: i32) -> Vec<u8> {
+        let mut out = vec![0x0c];
+        out.extend_from_slice(&value.to_le_bytes());
+        out
+    }
+
+    fn long(value: i32) -> Vec<u8> {
+        let mut out = vec![0x04];
+        out.extend_from_slice(&value.to_le_bytes());
+        out
+    }
+
+    /// One identifier token with its name-table index.
+    fn name(tag: u8, text: &str, id: u32) -> Vec<u8> {
+        let mut out = vec![tag, u8::try_from(text.len() + 5).expect("short name")];
+        out.extend_from_slice(text.as_bytes());
+        out.push(b'%');
+        out.extend_from_slice(&id.to_le_bytes());
+        out
+    }
+
+    /// The extended entity base: attribute, entity id, extension integer,
+    /// pattern reference.
+    fn extended_base() -> Vec<u8> {
+        [reference(-1), long(-1), long(-1), reference(-1)].concat()
+    }
+
+    const END_OF_ACIS_DATA: &[u8] = b"\x0d\x10End-of-ACIS-data";
+
+    /// A body, two lumps (the second repeats the interned name), and the end
+    /// record.
+    fn interned_stream() -> Vec<u8> {
+        let mut out = name(0x0d, "body", 1);
+        out.extend(extended_base());
+        out.extend(long(0));
+        out.extend([reference(1), reference(-1), reference(-1)].concat());
+        out.push(0x11);
+        out.extend(name(0x0d, "lump", 2));
+        out.extend(extended_base());
+        out.extend([reference(-1), reference(2), reference(0)].concat());
+        out.push(0x11);
+        out.extend(name(0x0d, "", 2));
+        out.extend(extended_base());
+        out.extend([reference(-1), reference(-1), reference(0)].concat());
+        out.push(0x11);
+        out.extend_from_slice(END_OF_ACIS_DATA);
+        out
+    }
+
+    #[test]
+    fn interned_names_resolve_and_extended_prefixes_reduce() {
+        let framed = solved(3200, &interned_stream()).unwrap();
+        let names: Vec<_> = framed
+            .records
+            .iter()
+            .map(|record| record.name.as_str())
+            .collect();
+        assert_eq!(names, ["body", "lump", "lump"]);
+        assert_eq!(framed.removed.base_integers, 3);
+        assert_eq!(framed.removed.body_integers, 1);
+        assert_eq!(framed.end, super::PartitionEnd::Closed);
+        let body = &framed.records[0];
+        assert_eq!(body.ref_at(3), Some(1));
+        assert_eq!(body.chunk(1), Some(&Token::Long(-1)));
+        assert_eq!(framed.records[1].ref_at(4), Some(2));
+        assert_eq!(framed.records[1].ref_at(5), Some(0));
+    }
+
+    #[test]
+    fn a_stream_without_the_end_marker_is_unmarked() {
+        let mut bytes = name(0x0d, "body", 1);
+        bytes.extend(extended_base());
+        bytes.push(0x11);
+        let framed = solved(3200, &bytes).unwrap();
+        assert_eq!(framed.records.len(), 1);
+        assert_eq!(framed.end, super::PartitionEnd::Unmarked);
+        assert_eq!(framed.unread(), None);
+    }
+
+    #[test]
+    fn a_history_partition_is_reported_unread() {
+        let mut bytes = name(0x0d, "body", 1);
+        bytes.extend(extended_base());
+        bytes.extend(long(0));
+        bytes.extend([reference(-1), reference(-1), reference(-1)].concat());
+        bytes.push(0x11);
+        let history = bytes.len();
+        bytes.extend(name(0x0d, "delta_state", 2));
+        bytes.extend(long(0));
+        bytes.push(0x11);
+        let framed = solved(3200, &bytes).unwrap();
+        assert_eq!(framed.records.len(), 1);
+        assert_eq!(framed.end, super::PartitionEnd::History);
+        assert_eq!(framed.unread(), Some(history));
+    }
+
+    /// The preamble of either branch starts the history, in one identifier or
+    /// one per word, also when the header declares no history.
+    #[test]
+    fn a_history_preamble_ends_the_solved_records() {
+        for branch in ["ACIS", "ASM"] {
+            let mut words = Vec::new();
+            for (tag, word) in [
+                (0x0e, "Begin"),
+                (0x0e, "of"),
+                (0x0e, branch),
+                (0x0e, "History"),
+                (0x0d, "Data"),
+            ] {
+                words.extend_from_slice(&[tag, u8::try_from(word.len()).unwrap()]);
+                words.extend_from_slice(word.as_bytes());
+            }
+            let whole = format!("Begin-of-{branch}-History-Data");
+            let mut joined = vec![0x0d, u8::try_from(whole.len()).unwrap()];
+            joined.extend_from_slice(whole.as_bytes());
+            for preamble in [words, joined] {
+                let mut bytes = b"\x0d\x04body".to_vec();
+                bytes.extend(reference(-1));
+                bytes.push(0x11);
+                let history = bytes.len();
+                bytes.extend(preamble);
+                bytes.extend(long(4));
+                bytes.push(0x11);
+                let framed = solved(21_800, &bytes).unwrap();
+                assert_eq!(framed.records.len(), 1, "{branch}");
+                assert_eq!(framed.unread(), Some(history), "{branch}");
+                assert_eq!(
+                    super::scan_history_boundary(&bytes, 0, RefWidth::Four),
+                    Some(history),
+                    "{branch}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bytes_after_the_end_marker_are_reported_unread() {
+        let mut bytes = interned_stream();
+        let end = bytes.len();
+        bytes.extend_from_slice(b"tail");
+        let framed = solved(3200, &bytes).unwrap();
+        assert_eq!(framed.end, super::PartitionEnd::Trailing);
+        assert_eq!(framed.unread(), Some(end));
+        assert!(framed.refuse_trailing(&bytes, RefWidth::Four).is_err());
+        let framed = solved(3200, &interned_stream()).unwrap();
+        assert_eq!(framed.unread(), None);
+    }
+
+    #[test]
+    fn values_after_the_end_marker_belong_to_the_end_record() {
+        let framed = |tail: &[u8]| {
+            let mut bytes = interned_stream();
+            bytes.extend_from_slice(tail);
+            solved(3200, &bytes)
+                .unwrap()
+                .refuse_trailing(&bytes, RefWidth::Four)
+        };
+        assert_eq!(framed(b"").unwrap().records.len(), 3);
+        assert_eq!(framed(b"\x11").unwrap().end, super::PartitionEnd::Closed);
+        assert_eq!(framed(b"\x0a").unwrap().records.len(), 3);
+        assert!(framed(b"\x0a\x11").is_err());
+        assert!(framed(b"\x11\x0d\x04body\x11").is_err());
+    }
+
     #[test]
     fn extended_base_normalization_leaves_other_save_formats_alone() {
-        let record = record(
-            0,
-            "body",
-            vec![
-                Token::Ref(-1),
-                Token::Long(5),
-                Token::Long(77),
-                Token::Ref(-1),
-            ],
-        );
-        for save_format in [None, Some(700), Some(10_000)] {
-            let mut records = vec![record.clone()];
-            let removed = super::normalize_extended_base(&mut records, save_format);
-            assert!(removed.is_empty(), "{save_format:?}");
-            assert_eq!(records[0].tokens, record.tokens);
+        let mut bytes = b"\x0d\x04body".to_vec();
+        bytes.extend(extended_base());
+        bytes.push(0x11);
+        for save_format in [700, 10_000] {
+            let framed = solved(save_format, &bytes).unwrap();
+            assert!(framed.removed.is_empty(), "{save_format}");
+            assert_eq!(framed.records[0].tokens.len(), 4);
         }
     }
 

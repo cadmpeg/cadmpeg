@@ -668,8 +668,20 @@ object named `name`, or else the object whose label is `name` when exactly one o
 
 `Placement.Base.x`, `.y`, and `.z` identify the translation components of a
 `PropertyPlacement`; each component is a length in millimetres. An expression target
-`.Placement.Base.<axis>` binds the matching component of the owning object. A qualified
-object-name reference `object.Placement.Base.<axis>` identifies the named object's component.
+`.Placement.Base.<axis>` binds the matching component of the owning object. A reference
+`object.Placement.Base.<axis>` identifies the component of the object that `object` names, by name
+or by label. A path whose component is a link property goes on at the linked object: where `Next` of
+`Vars` links to `Pad`, `Vars.Next.Length` is `Pad.Length`. A path that ends in `.Value` is the number
+of a quantity in the unit in which FreeCAD stores it: `mm`, `kg`, `deg`, `s`, and their powers.
+
+A property takes a number without a unit in the stored unit of its quantity. An integer property
+takes the result rounded to an integer, and a Boolean property is true where that integer is not 0.
+CADIR decision: the neutral expression states each of these conversions (`$0 * 1[mm]`, `$0 / 1[mm]`,
+`round($0 / 3[mm])`, `round($0) != 0`). A formula whose neutral form does not agree with the kind of
+its parameter or of one of its operands stays the source's text, and so does a formula of an integer
+property whose stored value no double holds. CADIR decision: the reader parses a formula of at most
+1024 tokens and 64 nesting levels. A longer or deeper formula of a property stays the source's text
+without references, and its parameter emits `parameter.dependency-dropped`.
 
 Spreadsheet sheets are equation-tree nodes. Every persisted used cell becomes an ordered design
 parameter whose identity includes its sheet and address. Address and alias remain separate;
@@ -684,8 +696,8 @@ Other content is text, including `3 bolts`, `2*3`, `-5 mm`, and `2 mm^2`.
 A text cell's value is its text. A value cell's value
 is a length in millimetres, an angle in radians, or a dimensionless real; a value of another
 quantity has no legacy value. A formula states its own value where it is a number with an optional
-length unit (`nm`, `um`, `mm`, `cm`, `dm`, `m`, `km`, `in`, `"`, `ft`, `'`, `thou`, `mil`, `yd`) or
-angle unit (`deg`, `°`, `rad`). Other formula content remains an expression without a value.
+sign and an optional unit of length or angle. Other formula content remains an expression without a
+value.
 Content without a leading `=` references nothing.
 Same-sheet aliases and qualified `Sheet.alias` references connect spreadsheet and feature
 parameters without evaluating arbitrary formulas in the decoder. Cell counts are bounded and must
@@ -2525,9 +2537,10 @@ property carrier names it. Forward links have the same meaning as backward links
 `Group` or legacy `Model` links carry structural membership. Body child lists are not construction
 inputs. A native dependency, parent, or expression graph can contain cycles.
 The dependency envelope has no neutral cycle ordinal or edge-discard field.
-CADIR decision: when acyclic admission cannot progress, the remaining cycle-affected objects receive
-ordinals in persisted object order for stable identity. The design operation of each is typed,
-and an operand of an object in a dependency cycle names its source with no resolved entity. The
+CADIR decision: each object receives an ordinal after those of the objects that it depends on, and a
+cycle opens at its first object in persisted object order. The design operation of each is typed,
+and an operand of an object in a dependency cycle names its source with no resolved entity. An
+object that depends on a cycle and is in none keeps its operands. The
 exact ObjectDeps, parent-membership, property-link, and expression records remain
 in the native graph, and each feature of an object in a dependency cycle reports blocking loss
 `feature.cyclic-history`. The decoder does not choose a source-order cycle break or assign a

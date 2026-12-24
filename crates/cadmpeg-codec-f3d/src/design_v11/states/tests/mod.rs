@@ -505,7 +505,7 @@ fn walk_deleting<'d>(
     deleted: &[Option<usize>],
     stored: &[Stored],
 ) -> (Vec<Entry<'d>>, Vec<(usize, String)>) {
-    let mut placed = std::collections::HashSet::new();
+    let mut placed = super::FastSet::default();
     let mut entries = design
         .scope
         .members
@@ -651,7 +651,7 @@ fn walks(
                     ir: stopping.ir,
                     fidelity: stopping.fidelity,
                     shared_ids: &shared_ids,
-                    carried: std::collections::HashMap::new(),
+                    carried: super::FastMap::default(),
                     digests: super::DigestCache::default(),
                 }));
             }

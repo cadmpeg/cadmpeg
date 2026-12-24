@@ -6,6 +6,8 @@ use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::spatial_sketches::SpatialSketchGeometry;
 use crate::records::FeatureInputLane;
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::design::regions::chains::{begun_by_least, chains, Chain};
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3};
 
 const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-7;
@@ -376,166 +378,35 @@ fn point3_at(payload: &[u8], offset: usize) -> Option<Point3> {
     cadmpeg_ir::units::FinitePoint3::new(point).map(cadmpeg_ir::units::FinitePoint3::get)
 }
 
-fn coincident(left: Point3, right: Point3) -> bool {
-    (left.x - right.x).abs() <= PATH_JOIN_TOLERANCE_MM
-        && (left.y - right.y).abs() <= PATH_JOIN_TOLERANCE_MM
-        && (left.z - right.z).abs() <= PATH_JOIN_TOLERANCE_MM
-}
-
+/// The curves as one chain or one cycle, joined at either end of each curve, and
+/// whether that order assumes a direction. The order is the one with fewer
+/// reversals; a tie keeps the earliest record and then the stored direction of
+/// that record.
 fn ordered<G>(curves: Vec<Curve<G>>) -> Option<(Vec<Curve<G>>, bool)> {
-    if curves.is_empty() {
-        return None;
-    }
-    if let Some(order) = directed_order(&curves) {
-        return Some((permute(curves, &order)?, false));
-    }
-    let order = undirected_order(&curves)?;
-    Some((permute(curves, &order)?, true))
-}
-
-fn directed_order<G>(curves: &[Curve<G>]) -> Option<Vec<usize>> {
-    let mut starts = (0..curves.len()).filter(|&index| {
-        !curves
-            .iter()
-            .any(|other| coincident(other.end, curves[index].start))
-    });
-    let first = starts.next()?;
-    if starts.next().is_some() {
-        return None;
-    }
-    let mut order = Vec::with_capacity(curves.len());
-    let mut used = vec![false; curves.len()];
-    order.push(first);
-    used[first] = true;
-    while order.len() < curves.len() {
-        let end = curves[*order.last()?].end;
-        let mut next =
-            (0..curves.len()).filter(|&index| !used[index] && coincident(end, curves[index].start));
-        let index = next.next()?;
-        if next.next().is_some() {
-            return None;
-        }
-        used[index] = true;
-        order.push(index);
-    }
-    Some(order)
-}
-
-fn side_point<G>(curve: &Curve<G>, side: usize) -> Point3 {
-    if side == 0 {
-        curve.start
-    } else {
-        curve.end
-    }
-}
-
-/// One chain or one cycle joined at either end of each curve. The returned
-/// order is the walk with fewer reversals; a tie keeps the earliest record
-/// and then the stored direction of that record.
-fn undirected_order<G>(curves: &[Curve<G>]) -> Option<Vec<usize>> {
-    let mut links: Vec<[Option<(usize, usize)>; 2]> = vec![[None, None]; curves.len()];
-    let count = links.len();
-    for left in 0..count {
-        for right in left + 1..count {
-            for (left_side, right_side) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-                if !coincident(
-                    side_point(&curves[left], left_side),
-                    side_point(&curves[right], right_side),
-                ) {
-                    continue;
-                }
-                if links[left][left_side].is_some() || links[right][right_side].is_some() {
-                    return None;
-                }
-                links[left][left_side] = Some((right, right_side));
-                links[right][right_side] = Some((left, left_side));
-            }
-        }
-    }
-    let degree = |index: usize| links[index].iter().filter(|link| link.is_some()).count();
-    if (0..count).any(|index| {
-        let linked = degree(index);
-        linked == 0 || linked > 2
-    }) {
-        return None;
-    }
-    let ends = (0..count)
-        .filter(|&index| degree(index) == 1)
-        .collect::<Vec<_>>();
-    let candidates = if ends.is_empty() {
-        let start = (0..count).min_by_key(|&index| curves[index].offset)?;
-        vec![(start, 0), (start, 1)]
-    } else if ends.len() == 2 {
-        ends.iter()
-            .map(|&index| {
-                let enter = usize::from(links[index][0].is_some());
-                (index, enter)
-            })
-            .collect()
-    } else {
-        return None;
+    let mut joints = PointGrid::<Point3, 3>::new(PATH_JOIN_TOLERANCE_MM);
+    let ends: Vec<_> = curves
+        .iter()
+        .map(|curve| [curve.start, curve.end].map(|point| joints.weld(point)))
+        .collect();
+    let offset = |curve: usize| curves[curve].offset;
+    let mut found = chains(&ends);
+    let (mut links, closed) = match (found.pop()?, found.is_empty()) {
+        (Chain::Open(links), true) => (links, false),
+        (Chain::Closed(links), true) if links.len() > 1 => (begun_by_least(links, offset), true),
+        _ => return None,
     };
-    let mut best: Option<(Vec<usize>, usize, usize)> = None;
-    for (start, enter) in candidates {
-        let Some((order, reversals)) = walk(&links, start, enter) else {
-            continue;
-        };
-        let first = curves[order[0]].offset;
-        let replace = match &best {
-            None => true,
-            Some((previous, previous_reversals, previous_enter)) => {
-                let previous_first = curves[previous[0]].offset;
-                reversals < *previous_reversals
-                    || (reversals == *previous_reversals && first < previous_first)
-                    || (reversals == *previous_reversals
-                        && first == previous_first
-                        && enter < *previous_enter)
-            }
-        };
-        if replace {
-            best = Some((order, reversals, enter));
-        }
+    let forward = links.iter().filter(|link| !link.reversed).count();
+    let backward = links.len() - forward;
+    let [first, last] = [links.first()?, links.last()?].map(|link| offset(link.curve));
+    if forward < backward || (forward == backward && !closed && last < first) {
+        links[usize::from(closed)..].reverse();
     }
-    best.map(|(order, _, _)| order)
-}
-
-fn walk(
-    links: &[[Option<(usize, usize)>; 2]],
-    start: usize,
-    enter: usize,
-) -> Option<(Vec<usize>, usize)> {
-    let mut seen = vec![false; links.len()];
-    let mut order = Vec::with_capacity(links.len());
-    let mut reversals = 0;
-    let mut index = start;
-    let mut enter = enter;
-    loop {
-        if seen[index] {
-            return (order.len() == links.len()).then_some((order, reversals));
-        }
-        seen[index] = true;
-        reversals += enter;
-        order.push(index);
-        match links[index][1 - enter] {
-            Some((next, next_side)) => {
-                index = next;
-                enter = next_side;
-            }
-            None => return (order.len() == links.len()).then_some((order, reversals)),
-        }
-    }
-}
-
-fn permute<G>(curves: Vec<Curve<G>>, order: &[usize]) -> Option<Vec<Curve<G>>> {
-    if order.len() != curves.len() {
-        return None;
-    }
-    let mut taken = curves.into_iter().map(Some).collect::<Vec<_>>();
-    let mut result = Vec::with_capacity(order.len());
-    for &index in order {
-        result.push(taken.get_mut(index)?.take()?);
-    }
-    Some(result)
+    let mut taken: Vec<_> = curves.into_iter().map(Some).collect();
+    let curves = links
+        .iter()
+        .map(|link| taken[link.curve].take())
+        .collect::<Option<Vec<_>>>()?;
+    Some((curves, closed || forward.min(backward) > 0))
 }
 
 #[cfg(test)]

@@ -440,10 +440,10 @@ pub(crate) fn derived_base_result_scopes<'a>(
 
 /// `outputs` in the order of the scopes of a derived base group, each scope
 /// contributing the outputs of its own history state.
-pub(crate) fn derived_base_output_order(
+pub(crate) fn derived_base_output_order<S: std::hash::BuildHasher>(
     group: &[&super::scope::DesignParameterScope],
     history_index: usize,
-    state_outputs: &std::collections::HashMap<(usize, i64), Option<Vec<i64>>>,
+    state_outputs: &std::collections::HashMap<(usize, i64), Option<Vec<i64>>, S>,
     outputs: Vec<i64>,
 ) -> Vec<i64> {
     let mut ordered = Vec::new();

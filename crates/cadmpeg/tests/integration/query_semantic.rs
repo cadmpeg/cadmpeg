@@ -2,7 +2,6 @@
 //! Semantic `cadmpeg query` views over typed design documents.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroI8;
 use std::path::{Path, PathBuf};
 
 use cadmpeg_core::text::NonBlankString;
@@ -25,7 +24,7 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, Parame
 use cadmpeg_ir::design::refs::{ConfigurationRef, Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{Anchor, OccurrencePath, PathStep, Picks, Selection, StepRef};
-use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
+use cadmpeg_ir::design::units::{Unit, UnitSymbol};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::NestedOverride;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -111,10 +110,7 @@ pub(crate) fn payload(stdout: &str, view: &str) -> Vec<serde_json::Value> {
 }
 
 fn millimeters() -> Unit {
-    Unit(vec![UnitFactor {
-        symbol: UnitSymbol::Mm,
-        power: NonZeroI8::new(1).unwrap(),
-    }])
+    Unit::from(UnitSymbol::Mm)
 }
 
 fn real(value: f64) -> FiniteReal {
