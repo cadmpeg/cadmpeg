@@ -702,6 +702,23 @@ fn a_tangent_contact_is_a_cut_of_both_curves() {
 }
 
 #[test]
+fn circles_whose_centers_differ_by_rounding_do_not_cut_each_other() {
+    // The line u = 0 cuts both circles at the angles pi / 2 and 3 pi / 2.
+    let entities = vec![
+        circle("round", (0.0, 0.0), 10.0),
+        circle("again", (3.0e-16, 4.0e-16), 10.0),
+        line("across", (0.0, -15.0), (0.0, 15.0)),
+    ];
+    let arrangement = arrange(&entities);
+    for circle in 0..2 {
+        assert_cuts(
+            arrangement.cuts(circle).expect("cuts"),
+            &[PI / 2.0, 3.0 * PI / 2.0],
+        );
+    }
+}
+
+#[test]
 fn collinear_overlapping_lines_cut_each_other_at_the_ends_of_the_overlap() {
     let entities = vec![
         line("a", (0.0, 0.0), (10.0, 0.0)),
