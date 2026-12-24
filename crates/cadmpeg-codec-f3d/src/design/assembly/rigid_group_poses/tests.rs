@@ -514,6 +514,7 @@ fn stated(by: Stated) -> (XrefReference, BTreeMap<String, OperationPose>) {
                     path_record_indices: path.to_vec(),
                     path_ordinal: None,
                     table_version: Some(1),
+                    overruled: false,
                 },
             );
         }
@@ -630,6 +631,151 @@ fn place_standalone(
         &mut Vec::new(),
     )
     .unwrap();
+}
+
+/// The captured pose of the outer owner in [`recorded_outer_owner`].
+fn captured() -> Transform {
+    translate(1.0, 0.0, 0.0)
+}
+
+/// The tree of [`moved_outer_owner`] with `outer` at its component-path record,
+/// and the operation tables that bind there. The table of `outer` states
+/// `outer_table`, and the table of placement 500 states 60 mm along x.
+fn recorded_outer_owner(
+    reference: &XrefReference,
+    outer_table: Transform,
+) -> (CadIr, BTreeMap<String, OperationPose>) {
+    use crate::xref::operation_pose::OperationTables;
+    use crate::xref_compose::operation_pose::{bind, RootComponent};
+
+    let ctx = service_decode_context();
+    let (mut ir, _, _) = moved_outer_owner(reference);
+    let mut outer = local_carrier(9, true);
+    outer.current_pose.as_mut().unwrap().transform = Some(recorded(1.0).rows().try_into().unwrap());
+    ir.native
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
+        .set_arena(
+            &ctx,
+            "design_component_occurrences",
+            &[outer, local_carrier(10, false)],
+        )
+        .unwrap();
+    ir.model.occurrences[0].transform = Some(recorded(10.0));
+    let table = |carrier, path: &[u64], pose: Transform| {
+        let pose = OperationPose {
+            matrix: pose.rows(),
+            frame: Vec::new(),
+            carrier,
+            source_root_record_index: 3,
+            outer_record_index: (path.len() > 1).then(|| path[0]),
+            path_record_indices: path.to_vec(),
+            path_ordinal: None,
+            table_version: Some(1),
+            overruled: false,
+        };
+        ((STREAM.to_owned(), path.to_vec()), Some(pose))
+    };
+    let tables = OperationTables {
+        poses: [
+            table(20, &[9], outer_table),
+            table(21, &[9, 10, 500], translate(6.0, 0.0, 0.0)),
+        ]
+        .into_iter()
+        .collect(),
+        native: 0,
+    };
+    let root = RootComponent {
+        record: 3,
+        entity: 50,
+    };
+    let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
+    let bound = bind(
+        &ctx,
+        ir.native.own(token).unwrap(),
+        &ir.model,
+        tables,
+        &BTreeMap::from([(STREAM.to_owned(), root)]),
+        (&[], &BTreeMap::new()),
+        &mut Vec::new(),
+    )
+    .unwrap();
+    (ir, bound)
+}
+
+/// The recorded pose of `outer`; `unit` is the length of a centimetre.
+fn recorded(unit: f64) -> Transform {
+    rotate_z_90_at(unit, 2.0 * unit, 3.0 * unit)
+}
+
+#[test]
+fn a_later_move_of_an_owner_carries_an_external_occurrence_that_no_own_path_places() {
+    // `outer` moved after the captured position. The world pose of an own path
+    // that lists its present owners includes that move.
+    let world = translate(60.0, 0.0, 0.0);
+    let carried = translate(50.0, 0.0, 0.0);
+    let (without, _) = stated(Stated::Table(&[9, 10, 500], false));
+    let (alone, _) = stated(Stated::Table(&[9, 10, 500], true));
+    for (reference, own) in [
+        (without, false),
+        (alone, false),
+        (stated(Stated::Chain(&[10, 500])).0, false),
+        (stated(Stated::Chain(&[9, 10, 500])).0, true),
+        (stated(Stated::Listed(&[10, 9])).0, true),
+    ] {
+        for merged in [false, true] {
+            let (mut ir, tables) = recorded_outer_owner(&reference, captured());
+            assert_eq!(tables.contains_key(&reference.id), !own);
+            if merged {
+                let references = references_beside(&reference);
+                place_merged(&mut ir, references, &[], &tables, &mut []);
+            } else {
+                place_standalone(&mut ir, &tables, &mut []);
+            }
+            let local = |at: usize| ir.model.occurrences[at].transform.unwrap();
+            assert_transform_close(local(0), recorded(10.0));
+            assert_transform_close(local(1), Transform::identity());
+            if own {
+                assert_transform_close(local(0).compose(local(2)).unwrap(), world);
+            } else {
+                assert_transform_close(local(2), carried);
+            }
+            assert_transform_close(local(3), translate(30.0, 0.0, 0.0));
+        }
+    }
+}
+
+#[test]
+fn a_carried_pose_beside_a_superseded_own_path_follows_the_owner_that_carries_it() {
+    let (reference, _) = stated(Stated::Table(&[9, 10, 500], true));
+    for (outer_table, carried) in [(captured(), true), (recorded(1.0), false)] {
+        let (mut ir, tables) = recorded_outer_owner(&reference, outer_table);
+        let projection = crate::xref_compose::operation_pose::project_protected(
+            &service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &mut ir,
+            &tables,
+            &BTreeSet::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let grouped = translate(0.0, 700.0, 0.0);
+        crate::xref_compose::own_path::keep_own_poses(
+            &mut ir,
+            &BTreeMap::new(),
+            &projection.own_placed,
+            |ir| {
+                ir.model.occurrences[0].transform = Some(grouped);
+                Ok(1)
+            },
+        )
+        .unwrap();
+        let local = ir.model.occurrences[2].transform.unwrap();
+        if carried {
+            assert_transform_close(local, translate(50.0, 0.0, 0.0));
+        } else {
+            assert_transform_close(grouped.compose(local).unwrap(), translate(60.0, 0.0, 0.0));
+        }
+    }
 }
 
 /// An inserted design holds a local owner, which holds the placement of the
@@ -932,6 +1078,7 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
             path_record_indices: vec![10],
             path_ordinal: None,
             table_version: Some(1),
+            overruled: false,
         },
     )]);
     let joints = group(

@@ -3,8 +3,8 @@ use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::topology::BodyKind;
 
 use crate::families::b5::graph::body_groups::B5BodyGroup;
-use crate::families::b5::graph::object_stream_frames;
 use crate::families::b5::transfer::{transfer_groups, GroupTransfer};
+use crate::families::object_frames::object_stream_frames;
 use crate::test_support::test_b5::{
     append_b5_record, b5_closed_triangle_stream_with_native_vertex_chain, b5_object_ref,
 };

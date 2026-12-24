@@ -8,7 +8,8 @@ use cadmpeg_ir::topology::Sense;
 
 use cadmpeg_core::decode::WorkBudget;
 
-use super::{frame_payload, leading_references, ObjectFrame};
+use super::leading_references;
+use crate::families::object_frames::ObjectFrame;
 
 /// References that the body groups of a stream of any size can read.
 const GROUP_READS_FLOOR: usize = 1 << 12;
@@ -170,7 +171,7 @@ fn members<'a>(
         if roster.class == 0x61 {
             members.rosters.push(roster);
         }
-        let Some(references) = frame_payload(stream, roster).and_then(leading_references) else {
+        let Some(references) = roster.payload(stream).and_then(leading_references) else {
             members.complete = false;
             continue;
         };

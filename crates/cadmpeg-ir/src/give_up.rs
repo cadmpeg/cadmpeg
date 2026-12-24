@@ -31,6 +31,7 @@ use crate::design::refs::{EntityRef, Member, RecordRef};
 use crate::document::{ArenaHome, ArenaName, CadIr, Topology};
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::index::identities::FastBuildHasher;
+use crate::native_refs;
 use crate::products::RepresentationContent;
 use crate::report::loss::LossNote;
 use crate::schema::{ArenaRecord, EntitySchema};
@@ -38,7 +39,6 @@ use crate::source_fidelity::SourceFidelity;
 use crate::topology::Coedge;
 use crate::unknown::part::GivenUpPart;
 
-mod native_refs;
 mod restate;
 pub(crate) mod stand_in;
 
@@ -677,7 +677,7 @@ fn typed_targets<T: EntitySchema>(
             Ok(())
         })
         .ok()?;
-    native_refs::visit(entity, &mut |target: &str| {
+    native_refs::of_record(entity, &mut |target: &str| {
         if target != entity.identity() {
             name(target);
         }

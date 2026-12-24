@@ -523,44 +523,6 @@ impl<'a> DesignRecords<'a> {
         )
     }
 
-    /// Every feature definition the design states, with the record that
-    /// states it and the feature it defines: each feature's own, and each
-    /// definition override of a configuration or an arrangement.
-    pub(in crate::validate) fn feature_definitions(
-        &self,
-    ) -> Vec<(&'a str, &'a str, &'a FeatureDefinition)> {
-        let design = &self.ir.design;
-        let overrides = design
-            .configurations
-            .iter()
-            .map(|configuration| (configuration.id.as_str(), &configuration.overrides))
-            .chain(
-                design
-                    .arrangements
-                    .iter()
-                    .map(|arrangement| (arrangement.id.as_str(), &arrangement.overrides)),
-            );
-        design
-            .features
-            .iter()
-            .map(|feature| {
-                (
-                    feature.id.as_str(),
-                    feature.id.as_str(),
-                    &feature.definition,
-                )
-            })
-            .chain(overrides.flat_map(|(holder, overrides)| {
-                overrides
-                    .features
-                    .iter()
-                    .filter_map(move |(feature, state)| {
-                        Some((holder, feature.as_str(), state.definition.as_ref()?))
-                    })
-            }))
-            .collect()
-    }
-
     fn holds_several_definitions(&self, scope: &str) -> bool {
         self.several_scopes
             .get_or_init(|| {

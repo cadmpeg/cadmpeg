@@ -155,7 +155,7 @@ fn run_projection(
         Places::new(
             &geom_model.model.definitions,
             &geom_model.model.occurrences,
-            OperandKeys::new(&geom_model.carriers, &[], scopes),
+            &OperandKeys::new(&geom_model.carriers, &[], scopes),
         ),
     )
     .with_geometric_relationships(GeometricInputs::new(

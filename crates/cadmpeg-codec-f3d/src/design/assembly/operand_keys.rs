@@ -62,32 +62,33 @@ impl<'a> OperandKeys<'a> {
         self.0.get(record.as_str()).copied()
     }
 
-    /// The children of each occurrence by their native keys and by their
-    /// identity segments. `parents` gives each occurrence's parent.
+    /// The children of each parent by their native keys and by their identity
+    /// segments. Each item is a parent, what stands for its child, and the child.
+    pub(crate) fn index<'c, P: Clone + Eq + Hash, C: Copy + Eq>(
+        &self,
+        children: impl IntoIterator<Item = (P, C, &'c Occurrence)>,
+    ) -> KeyedChildren<P, C> {
+        let mut index = KeyedChildren::new();
+        for (parent, value, child) in children {
+            let segment = crate::tree::identity_segment(&child.id);
+            for key in std::iter::once(segment).chain(self.native(child)) {
+                index.insert(parent.clone(), key, value);
+            }
+        }
+        index
+    }
+
+    /// The children of each occurrence. `parents` gives each occurrence's parent.
     pub(crate) fn children<'o>(
         &self,
         occurrences: &'o [Occurrence],
         parents: &BTreeMap<OccurrenceId, OccurrenceId>,
     ) -> KeyedOccurrences<'o> {
-        let mut children = KeyedChildren::new();
-        for child in occurrences {
-            let Some(parent) = parents.get(&child.id) else {
-                continue;
-            };
-            let segment = crate::tree::identity_segment(&child.id);
-            for key in std::iter::once(segment).chain(self.native(child)) {
-                children.insert(parent.clone(), key, &child.id);
-            }
-        }
-        children
-    }
-
-    /// Whether `key` is the identity segment or the native key of `child`.
-    pub(crate) fn names(&self, child: &Occurrence, key: &str) -> bool {
-        crate::tree::identity_segment(&child.id).eq_ignore_ascii_case(key)
-            || self
-                .native(child)
-                .is_some_and(|native_key| native_key.eq_ignore_ascii_case(key))
+        self.index(
+            occurrences
+                .iter()
+                .filter_map(|child| Some((parents.get(&child.id)?.clone(), &child.id, child))),
+        )
     }
 }
 

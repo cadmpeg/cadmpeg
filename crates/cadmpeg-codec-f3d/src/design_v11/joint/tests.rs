@@ -263,7 +263,7 @@ fn restate_keyed(
         Places::new(
             &model.definitions,
             &model.occurrences,
-            OperandKeys::new(carriers, &[], &[]),
+            &OperandKeys::new(carriers, &[], &[]),
         ),
     );
     let owned = features
@@ -1326,7 +1326,7 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
             Places::new(
                 &model.definitions,
                 &model.occurrences,
-                OperandKeys::new(&[], &[], &[]),
+                &OperandKeys::new(&[], &[], &[]),
             ),
         );
         let mut losses = Vec::new();

@@ -35,7 +35,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
 
-use crate::design::assembly::operand_keys::{KeyedOccurrences, OperandKeys};
+use crate::design::assembly::operand_keys::{KeyedChildren, KeyedOccurrences, OperandKeys};
 use crate::design::assembly::{
     conflicting_rotation_lane, conflicting_rotation_limits, RigidAsBuilt,
 };
@@ -80,49 +80,40 @@ pub(super) struct Places<'a> {
     pub(super) parents: BTreeMap<OccurrenceId, OccurrenceId>,
     /// The definition that lists each occurrence.
     pub(super) owners: HashMap<&'a OccurrenceId, &'a ProductDefinitionId>,
-    /// The occurrences each definition lists.
-    children: HashMap<&'a ProductDefinitionId, Vec<&'a Occurrence>>,
-    /// The occurrences below each occurrence, by the keys that name them.
-    below: KeyedOccurrences<'a>,
-    keys: OperandKeys<'a>,
+    /// The occurrence that each key names below the occurrence that holds it.
+    by_parent: KeyedOccurrences<'a>,
+    /// The position of the occurrence that each key names below the definition
+    /// that lists it.
+    by_definition: KeyedChildren<&'a ProductDefinitionId, usize>,
 }
 
 impl<'a> Places<'a> {
     pub(super) fn new(
         definitions: &'a [ProductDefinition],
         occurrences: &'a [Occurrence],
-        keys: OperandKeys<'a>,
+        keys: &OperandKeys<'_>,
     ) -> Self {
-        let by_id = occurrences
-            .iter()
-            .map(|occurrence| (&occurrence.id, occurrence))
-            .collect::<HashMap<_, _>>();
         let parents = crate::tree::parent_ids(definitions, occurrences);
+        let owners = definitions
+            .iter()
+            .flat_map(|definition| {
+                definition
+                    .occurrences
+                    .iter()
+                    .map(move |occurrence| (occurrence, &definition.id))
+            })
+            .collect::<HashMap<_, _>>();
         Self {
             occurrences,
-            below: keys.children(occurrences, &parents),
-            children: definitions
-                .iter()
-                .map(|definition| {
-                    let children = definition
-                        .occurrences
-                        .iter()
-                        .filter_map(|id| by_id.get(id).copied())
-                        .collect();
-                    (&definition.id, children)
-                })
-                .collect(),
+            by_parent: keys.children(occurrences, &parents),
+            by_definition: keys.index(
+                occurrences
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(at, child)| Some((*owners.get(&child.id)?, at, child))),
+            ),
             parents,
-            owners: definitions
-                .iter()
-                .flat_map(|definition| {
-                    definition
-                        .occurrences
-                        .iter()
-                        .map(move |occurrence| (occurrence, &definition.id))
-                })
-                .collect(),
-            keys,
+            owners,
         }
     }
 
@@ -189,9 +180,30 @@ impl<'a> Places<'a> {
             return None;
         };
         let keys = occurrence_path.iter().chain(&operand.subelements);
-        let descent = self.below.descend(occurrence, keys.clone());
+        let descent = self.by_parent.descend(occurrence, keys.clone());
         let rest = keys.skip(descent.consumed).cloned().collect();
         Some((descent.occurrence.clone(), rest))
+    }
+
+    /// The occurrences below `start` that the leading keys of `keys` name,
+    /// outermost first, while exactly one child matches. The walk goes down
+    /// through the definition each occurrence places, so the keys pick an
+    /// occurrence of a definition that several occurrences place.
+    pub(super) fn below(
+        &self,
+        start: &'a Occurrence,
+        keys: &[impl AsRef<str>],
+    ) -> Vec<&'a Occurrence> {
+        let mut at = start;
+        let mut below = Vec::new();
+        for key in keys {
+            let Some(Some(child)) = self.by_definition.step(&&at.prototype, key.as_ref()) else {
+                break;
+            };
+            at = &self.occurrences[child];
+            below.push(at);
+        }
+        below
     }
 
     /// The path from `owner` to the occurrence that a rigid-group connector
@@ -270,24 +282,20 @@ impl<'a> Places<'a> {
         else {
             return None;
         };
-        let keys = occurrence_path.iter().chain(subelements);
-        let mut at = self
+        let keys = occurrence_path
+            .iter()
+            .chain(subelements)
+            .collect::<Vec<_>>();
+        let start_at = self
             .occurrences
             .iter()
             .find(|occurrence| occurrence.id == *start)?;
-        let mut chain = vec![at];
-        for key in keys {
-            let mut named = self
-                .children
-                .get(&at.prototype)?
-                .iter()
-                .filter(|child| self.keys.names(child, key));
-            let (Some(child), None) = (named.next(), named.next()) else {
-                return None;
-            };
-            at = *child;
-            chain.push(at);
+        let named = self.below(start_at, &keys);
+        if named.len() != keys.len() {
+            return None;
         }
+        let mut chain = vec![start_at];
+        chain.extend(named);
         let listed = chain
             .iter()
             .rposition(|occurrence| self.owners.get(&occurrence.id) == Some(&owner));
@@ -1540,7 +1548,7 @@ fn stored_parts(operand: &Operand) -> Vec<&str> {
 }
 
 /// A native name of `parts` joined by `/`.
-fn native_name<'s>(parts: impl IntoIterator<Item = &'s str>) -> Option<NativeName> {
+pub(super) fn native_name<'s>(parts: impl IntoIterator<Item = &'s str>) -> Option<NativeName> {
     Some(NativeName {
         codec: cadmpeg_ir::codec_id!("f3d"),
         value: NativeNameValue::Text(NonBlankString::new(
@@ -1549,7 +1557,7 @@ fn native_name<'s>(parts: impl IntoIterator<Item = &'s str>) -> Option<NativeNam
     })
 }
 
-fn codec_name(name: &str) -> Option<CodecName> {
+pub(super) fn codec_name(name: &str) -> Option<CodecName> {
     CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name)
 }
 

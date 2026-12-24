@@ -677,15 +677,17 @@ pub(super) fn try_decode_freeform_surfaces(
         } else {
             None
         };
-        let b2_nurbs_curves = crate::families::b2::records::b2_nurbs_curves_from_records(
+        let b2_nurbs_curves = crate::families::spline_record::space_splines_from_records(
             &scan.data,
             &consolidated_records,
+            crate::wire::records::ConsolidatedFamily::B,
             refusal,
         );
         let b2_nurbs_curve_count = b2_nurbs_curves.len();
-        let a5_nurbs_curves = crate::families::a5a8::records::a5_nurbs_curves_from_records(
+        let a5_nurbs_curves = crate::families::spline_record::space_splines_from_records(
             &scan.data,
             &consolidated_records,
+            crate::wire::records::ConsolidatedFamily::A,
             refusal,
         );
         let a5_nurbs_curve_count = a5_nurbs_curves.len();
@@ -707,7 +709,10 @@ pub(super) fn try_decode_freeform_surfaces(
         let resolved_consolidated_revolution_count = resolved_consolidated_revolutions.len();
         let b2_spatial_circle_count = b2_spatial_circles.len();
         let no_a8_jets = if fallback_surfaces.as_ref().is_some_and(Vec::is_empty) {
-            let jets = crate::families::a5a8::records::a8_freeform_curves(&scan.data);
+            let jets = crate::families::a5a8::records::a8_freeform_curves(
+                &scan.data,
+                crate::families::object_frames::object_stream_frames(&scan.data),
+            );
             jets.is_empty()
         } else {
             false
@@ -1096,7 +1101,7 @@ pub(super) fn try_decode_freeform_surfaces(
             ));
             for profile in &line_profiles {
                 let id = profile.curve.id.clone();
-                standalone_wires.push((id, profile.range, profile.pos));
+                standalone_wires.push((id, Some(profile.range), profile.pos));
             }
             if let Err(error) = append_consolidated_line_profiles(
                 &mut ir,
@@ -1114,7 +1119,6 @@ pub(super) fn try_decode_freeform_surfaces(
                     ir.geometry.curves.len(),
                     CurveId::mint
                 ));
-                let parameter_range = curve.geometry.full_knot_endpoints();
                 admitted!(annotate(
                     &mut annotations,
                     &id,
@@ -1127,13 +1131,13 @@ pub(super) fn try_decode_freeform_surfaces(
                 ir.geometry.curves.push(Curve {
                     parameter_range: None,
                     id: id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.geometry)),
+                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.spline.nurbs)),
                     source_object: Some(admitted!(cgm_source_key(
                         "b2-nurbs-curve-frame",
                         format_args!("{:010}", curve.pos)
                     ))),
                 });
-                standalone_wires.push((id, parameter_range.endpoints(), curve.pos));
+                standalone_wires.push((id, curve.spline.range, curve.pos));
             }
             for curve in a5_nurbs_curves {
                 let id = admitted!(crate::resource::compose_index_id(
@@ -1141,7 +1145,6 @@ pub(super) fn try_decode_freeform_surfaces(
                     ir.geometry.curves.len(),
                     CurveId::mint
                 ));
-                let parameter_range = curve.geometry.full_knot_endpoints();
                 admitted!(annotate(
                     &mut annotations,
                     &id,
@@ -1154,13 +1157,13 @@ pub(super) fn try_decode_freeform_surfaces(
                 ir.geometry.curves.push(Curve {
                     parameter_range: None,
                     id: id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.geometry)),
+                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.spline.nurbs)),
                     source_object: Some(admitted!(cgm_source_key(
                         "a5-nurbs-curve-frame",
                         format_args!("{:010}", curve.pos)
                     ))),
                 });
-                standalone_wires.push((id, parameter_range.endpoints(), curve.pos));
+                standalone_wires.push((id, curve.spline.range, curve.pos));
             }
             for circle in b2_spatial_circles {
                 let id = admitted!(crate::resource::compose_index_id(
@@ -1201,7 +1204,7 @@ pub(super) fn try_decode_freeform_surfaces(
                         format_args!("{:010}", circle.pos)
                     ))),
                 });
-                standalone_wires.push((id, parameter_range, circle.pos));
+                standalone_wires.push((id, Some(parameter_range), circle.pos));
             }
         }
         let standalone_population = !topology_transferred
@@ -1209,9 +1212,20 @@ pub(super) fn try_decode_freeform_surfaces(
             && standalone_wires.len() == ir.geometry.curves.len()
             && !standalone_wires.is_empty();
         let shown_wires = owned_patch_outcome.shown_wires;
-        if let Some(shown) = &shown_wires {
-            standalone_wires.retain(|(_, _, position)| shown.curves.contains(position));
-        }
+        let standalone_wires = standalone_wires
+            .into_iter()
+            .filter(|(_, _, position)| {
+                shown_wires
+                    .as_ref()
+                    .is_none_or(|shown| shown.curves.contains(position))
+            })
+            .filter_map(|(id, range, position)| {
+                if standalone_population && range.is_none() {
+                    refusal.push_free_curve_limits(position);
+                }
+                Some((id, range?, position))
+            })
+            .collect::<Vec<_>>();
         let wire_topology_transferred = if standalone_population && !standalone_wires.is_empty() {
             match attach_standalone_wires(
                 &mut ir,
@@ -2975,10 +2989,13 @@ enum ConsolidatedCarrierChart<'a> {
         radius: f64,
     },
     Sphere {
-        radius: f64,
+        /// Scale of both angles. It can differ from the radius of the sphere.
+        construction_radius: f64,
     },
     Cone {
         cone: &'a crate::families::b2::records::B2Cone,
+        /// Axial position of the first slant limit on the surface.
+        axial_shift: f64,
     },
     Torus {
         torus: &'a crate::families::b2::records::B2Torus,
@@ -3017,15 +3034,25 @@ struct ConsolidatedStandardFaceBinding {
     inferred_partner: Option<(usize, usize)>,
 }
 
-impl ConsolidatedCarrierChart<'_> {
+impl<'a> ConsolidatedCarrierChart<'a> {
+    /// The chart of the cone that `cone` states.
+    fn cone(cone: &'a crate::families::b2::records::B2Cone) -> Self {
+        Self::Cone {
+            cone,
+            axial_shift: 0.0,
+        }
+    }
+
     pub(super) fn point(&self, [u, v]: [f64; 2]) -> [f64; 2] {
         match self {
             Self::Identity => [u, v],
             Self::Cylinder { radius } => [u / radius, v],
-            Self::Sphere { radius } => [u / radius, v / radius],
-            Self::Cone { cone } => [
+            Self::Sphere {
+                construction_radius,
+            } => [u / construction_radius, v / construction_radius],
+            Self::Cone { cone, axial_shift } => [
                 u / cone.angular_scale.get(),
-                (v - cone.slant_range.lower()) * cone.half_angle.get().cos(),
+                (v - cone.slant_range.lower()).mul_add(cone.half_angle.get().cos(), *axial_shift),
             ],
             Self::Torus { torus } => [u / torus.major_scale.get(), v / torus.minor_scale.get()],
             Self::RollingBall { arc_length } => [u, v / arc_length],
@@ -3041,8 +3068,10 @@ impl ConsolidatedCarrierChart<'_> {
         match self {
             Self::Identity | Self::Revolution(_) => [u, v],
             Self::Cylinder { radius } => [u / radius, v],
-            Self::Sphere { radius } => [u / radius, v / radius],
-            Self::Cone { cone } => [
+            Self::Sphere {
+                construction_radius,
+            } => [u / construction_radius, v / construction_radius],
+            Self::Cone { cone, .. } => [
                 u / cone.angular_scale.get(),
                 v * cone.half_angle.get().cos(),
             ],
@@ -3449,7 +3478,7 @@ fn append_resolved_consolidated_surface_curves(
                     (*pos, None),
                     crate::families::b2::records::b2_cone_geometry(cone),
                     None,
-                    ConsolidatedCarrierChart::Cone { cone },
+                    ConsolidatedCarrierChart::cone(cone),
                     "consolidated_b2_03_29_cone",
                     cadmpeg_ir::identity_namespace!("catia", "consolidated", "cone"),
                 )
@@ -3463,7 +3492,7 @@ fn append_resolved_consolidated_surface_curves(
                     crate::families::b2::records::b2_sphere_geometry(sphere),
                     None,
                     ConsolidatedCarrierChart::Sphere {
-                        radius: sphere.radius.get(),
+                        construction_radius: sphere.construction_radius.get(),
                     },
                     "consolidated_b2_03_2a_sphere",
                     cadmpeg_ir::identity_namespace!("catia", "consolidated", "sphere"),
@@ -4543,7 +4572,10 @@ fn append_a8_rolling_ball_pools(
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    for jet in crate::families::a5a8::records::a8_freeform_curves(data) {
+    for jet in crate::families::a5a8::records::a8_freeform_curves(
+        data,
+        crate::families::object_frames::object_stream_frames(data),
+    ) {
         let Some(definition) = crate::families::a5a8::records::rolling_ball_jet_definition(&jet)
         else {
             continue;
@@ -4953,6 +4985,85 @@ mod tests {
                 .count();
             assert_eq!(loss_count, usize::from(expect_face_loss));
         });
+    }
+
+    /// A `b2 03 16` polyline over the knots 0, 1, and 3 with poles at `x`
+    /// equal to the knot.
+    fn free_spline(marker: &[u8], ordinals: [u8; 2], limits: [f64; 2]) -> Vec<u8> {
+        let mut payload = [&[0x05, 0x0d][..], marker].concat();
+        payload.extend([0.0_f64, 1.0, 3.0].map(f64::to_le_bytes).concat());
+        payload.push(0x01);
+        for x in [0.0_f64, 1.0, 3.0] {
+            payload.extend([x, 0.0, 0.0].map(f64::to_le_bytes).concat());
+        }
+        payload.extend(ordinals.map(|ordinal| 4 * ordinal + 1));
+        payload.extend(
+            [limits[0], limits[1], 1.0, 0.0]
+                .map(f64::to_le_bytes)
+                .concat(),
+        );
+        payload.extend([0x00, 0x07]);
+        let length = u8::try_from(payload.len()).expect("a short record");
+        [&[0xb2, 0x03, 0x16, length, 0x05][..], &payload].concat()
+    }
+
+    #[test]
+    fn a_free_spline_becomes_a_wire_between_its_stored_limits() {
+        for (splines, wires, unresolved) in [
+            (
+                vec![free_spline(&[0x0c], [1, 2], [0.25, 0.5])],
+                &[[0.25, 1.5]][..],
+                0,
+            ),
+            (
+                vec![free_spline(&[0x08, 0x05], [1, 1], [0.0, 2.0])],
+                &[[1.0, 3.0]],
+                0,
+            ),
+            (vec![free_spline(&[0x0c], [1, 2], [0.0, 3.0])], &[], 1),
+            (
+                vec![
+                    free_spline(&[0x0c], [1, 2], [0.0, 3.0]),
+                    free_spline(&[0x0c], [1, 2], [0.0, 2.0]),
+                ],
+                &[[0.0, 3.0]],
+                1,
+            ),
+        ] {
+            let bytes = crate::test_support::test_container::standard_catpart_from_streams(
+                &[],
+                &splines.concat(),
+            );
+            crate::test_support::with_service_context(|ctx| {
+                let scan = crate::container::scan_bytes(ctx, bytes).expect("complete container");
+                let mut refusal = crate::nurbs::LaneRefusals::new();
+                let output = super::try_decode_freeform_surfaces(ctx, &scan, &mut refusal)
+                    .expect("freeform transfer")
+                    .expect("standalone wire route");
+                let geometry = &output.ir.geometry;
+                assert_eq!(geometry.curves.len(), splines.len());
+                assert_eq!(geometry.edges.len(), wires.len());
+                for (edge, wire) in geometry.edges.iter().zip(wires) {
+                    let range = edge.param_range().expect("a bounded edge").get();
+                    assert_eq!(range, *wire);
+                    let ends = edge.ends.as_ref().expect("two ends");
+                    for (id, x) in [&ends.start, &ends.end].into_iter().zip(range) {
+                        let vertex = geometry.vertices.iter().find(|vertex| vertex.id == *id);
+                        let point = &vertex.expect("a stored vertex").point;
+                        let point = geometry.points.iter().find(|stored| stored.id == *point);
+                        assert_eq!(
+                            point.expect("a stored point").position().get(),
+                            Point3::new(x, 0.0, 0.0)
+                        );
+                    }
+                }
+                let notes = refusal.take_notes();
+                assert_eq!(notes.len(), unresolved);
+                assert!(notes.iter().all(|note| {
+                    note.code == crate::loss::CatiaLossCode::GeometryParameterRangeInvalid.kind()
+                }));
+            });
+        }
     }
 
     #[test]
