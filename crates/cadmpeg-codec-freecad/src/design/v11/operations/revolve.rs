@@ -29,9 +29,8 @@ pub(super) fn state(
         }
         None => unread(None, &stating.anchor),
     };
-    let axis = Construction::<kinds::Axis> {
-        inputs: read
-            .reference
+    let axis = Construction::<kinds::Axis>::new(
+        read.reference
             .iter()
             .map(|selection| ConstructionInput {
                 role: None,
@@ -40,15 +39,11 @@ pub(super) fn state(
                 reversed: None,
             })
             .collect(),
-        resolved: Some(AxisValue {
+        Some(AxisValue {
             origin: read.origin,
             direction: read.direction,
         }),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved_in: BTreeMap::new(),
-    };
+    );
     let span = match &read.extent {
         ReadRevolveExtent::OneSided(angular) => Span::one_side(limit(angular, stating, "Angle")),
         ReadRevolveExtent::TwoSided { first, second } => Span::between(
@@ -57,7 +52,7 @@ pub(super) fn state(
         ),
         ReadRevolveExtent::Symmetric(angular) => match limit(angular, stating, "Angle") {
             Limit::Amount(amount) => Span::symmetric(amount, SymmetricMeasure::Total),
-            limit => Span::between(limit.clone(), limit),
+            limit => Span::each_side(limit),
         },
     };
     let mut native_options = BTreeMap::new();
