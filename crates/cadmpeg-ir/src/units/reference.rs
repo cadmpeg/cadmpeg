@@ -84,16 +84,15 @@ impl ReferenceRule {
     /// is normalized here is longer than `0.4`.
     #[must_use]
     pub fn direction(self, normal: UnitVector3) -> UnitVector3 {
-        let normal = normal.0;
         let seed = match self.seed {
-            Seed::LeastAligned => least_aligned(normal),
-            Seed::XUnlessNear if normal.x.abs() < NEAR_X => Vector3::new(1.0, 0.0, 0.0),
+            Seed::LeastAligned => least_aligned(normal.0),
+            Seed::XUnlessNear if normal.0.x.abs() < NEAR_X => Vector3::new(1.0, 0.0, 0.0),
             Seed::XUnlessNear => Vector3::new(0.0, 1.0, 0.0),
         };
         UnitVector3(divided_by_norm(match self.square {
-            Square::Projected => projected(seed, normal),
-            Square::NormalCrossSeed => normal.cross(seed),
-            Square::SeedCrossNormal => seed.cross(normal),
+            Square::Projected => normal.perpendicular_part(seed),
+            Square::NormalCrossSeed => normal.0.cross(seed),
+            Square::SeedCrossNormal => seed.cross(normal.0),
         }))
     }
 }
@@ -101,7 +100,7 @@ impl ReferenceRule {
 /// The least-aligned model axis projected into the plane of the unit vector
 /// `normal`, at unit length.
 pub(crate) fn shared(normal: Vector3) -> Vector3 {
-    divided_by_norm(projected(least_aligned(normal), normal))
+    divided_by_norm(UnitVector3(normal).perpendicular_part(least_aligned(normal)))
 }
 
 /// The model axis with the smallest component along `normal`.
@@ -115,16 +114,6 @@ fn least_aligned(normal: Vector3) -> Vector3 {
     }
 }
 
-/// `seed` less its part along the unit vector `normal`.
-fn projected(seed: Vector3, normal: Vector3) -> Vector3 {
-    let along = normal.x * seed.x + normal.y * seed.y + normal.z * seed.z;
-    Vector3::new(
-        seed.x - along * normal.x,
-        seed.y - along * normal.y,
-        seed.z - along * normal.z,
-    )
-}
-
 fn divided_by_norm(value: Vector3) -> Vector3 {
     let norm = value.norm();
     Vector3::new(value.x / norm, value.y / norm, value.z / norm)
@@ -136,72 +125,73 @@ mod tests {
     use crate::math::Vector3;
     use crate::units::UnitVector3;
 
-    /// Every rule of the table with its answers for +z and +x.
-    const TABLE: [(ReferenceRule, [f64; 3], [f64; 3]); 13] = [
+    /// Every rule of the table with its answers for the normals +z, +x and
+    /// (0.6, 0, 0.8). The two seeds differ only for the last one.
+    const TABLE: [(ReferenceRule, [[f64; 3]; 3]); 13] = [
         (
             ReferenceRule::ALIBRE_DATUM,
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.8, 0.0, -0.6]],
         ),
-        (ReferenceRule::ACIS_PLANE, [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+        (
+            ReferenceRule::ACIS_PLANE,
+            [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-0.8, 0.0, 0.6]],
+        ),
         (
             ReferenceRule::FREECAD_AXIS,
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
+            [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-0.8, 0.0, 0.6]],
         ),
         (
             ReferenceRule::INVENTOR_COIL,
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.8, 0.0, -0.6]],
         ),
         (
             ReferenceRule::INVENTOR_MIRROR,
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
+            [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-0.8, 0.0, 0.6]],
         ),
         (
             ReferenceRule::ONSHAPE_EVALUATION,
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
+            [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]],
         ),
         (
             ReferenceRule::ONSHAPE_MIRROR,
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.8, 0.0, -0.6]],
         ),
         (
             ReferenceRule::SLDPRT_MATE,
-            [0.0, -1.0, 0.0],
-            [0.0, 0.0, -1.0],
+            [[0.0, -1.0, 0.0], [0.0, 0.0, -1.0], [0.0, -1.0, 0.0]],
         ),
         (
             ReferenceRule::SOLIDCRAFT_AXIS,
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.8, 0.0, -0.6]],
         ),
         (
             ReferenceRule::SOLID_EDGE_PLANE,
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
+            [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-0.8, 0.0, 0.6]],
         ),
-        (ReferenceRule::STEP_CSG, [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
-        (ReferenceRule::USD_BREP, [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+        (
+            ReferenceRule::STEP_CSG,
+            [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-0.8, 0.0, 0.6]],
+        ),
+        (
+            ReferenceRule::USD_BREP,
+            [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-0.8, 0.0, 0.6]],
+        ),
         (
             ReferenceRule::USD_COLLIDER,
-            [0.0, -1.0, 0.0],
-            [0.0, 0.0, -1.0],
+            [[0.0, -1.0, 0.0], [0.0, 0.0, -1.0], [0.8, 0.0, -0.6]],
         ),
     ];
 
     #[test]
-    fn each_source_keeps_its_rule_for_the_model_axes() {
-        for (rule, for_z, for_x) in TABLE {
-            for (normal, expected) in [(UnitVector3::Z_AXIS, for_z), (UnitVector3::X_AXIS, for_x)] {
+    fn each_source_keeps_its_rule() {
+        let normals = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.6, 0.0, 0.8]];
+        for (rule, answers) in TABLE {
+            for (normal, expected) in normals.into_iter().zip(answers) {
+                let normal = UnitVector3::new(normal.into()).expect("a unit normal");
                 let direction = *rule.direction(normal).as_raw();
-                assert_eq!(
-                    [direction.x, direction.y, direction.z],
-                    expected,
-                    "{rule:?}"
+                assert!(
+                    (direction - Vector3::from(expected)).norm() < 1.0e-15,
+                    "{rule:?} gives {direction:?} for {normal:?}"
                 );
             }
         }
@@ -217,7 +207,7 @@ mod tests {
             Vector3::new(1.0e-9, 1.0, 1.0e-9),
         ] {
             let normal = UnitVector3::normalized(normal).expect("a direction");
-            for (rule, _, _) in TABLE {
+            for (rule, _) in TABLE {
                 let direction = rule.direction(normal);
                 assert!(direction.as_raw().dot(*normal.as_raw()).abs() < 1.0e-15);
                 assert!((direction.as_raw().norm() - 1.0).abs() < 1.0e-15);

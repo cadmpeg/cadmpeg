@@ -1060,8 +1060,9 @@ pub(super) fn historical_edge_axis(
         .map(|axis| (axis.origin, axis.direction));
     let first = axes.next()?;
     let line = |(origin, direction)| Some((origin, UnitVector3::normalized(direction)?));
+    let first_line = line(first);
     axes.all(|axis| {
-        line(first)
+        first_line
             .zip(line(axis))
             .is_some_and(|(first, axis)| same_axis_line(first, axis))
     })

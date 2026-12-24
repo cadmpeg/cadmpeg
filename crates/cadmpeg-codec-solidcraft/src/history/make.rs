@@ -97,11 +97,6 @@ pub(super) fn frame_value(frame: &Frame) -> Option<FrameValue> {
     })
 }
 
-/// The frame at `origin` with x axis `x` and z axis `z`.
-pub(super) fn frame_of(origin: V3, x: V3, z: V3) -> Option<FrameValue> {
-    FrameValue::from_axes(point3(origin)?, unit3(z)?, unit3(x)?)
-}
-
 pub(super) fn frame(value: FrameValue) -> Construction<kinds::Frame> {
     Construction {
         resolved: Some(value),

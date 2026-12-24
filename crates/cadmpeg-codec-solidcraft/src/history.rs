@@ -59,6 +59,7 @@ use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeReal};
 use cadmpeg_ir::units::reference::ReferenceRule;
+use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 use serde_json::{Map, Value};
 
@@ -1390,7 +1391,11 @@ fn primitive(
                 PrimitiveShape::Box {
                     size: size.map(Some),
                 },
-                make::frame_of(corner, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])?,
+                FrameValue::from_axes(
+                    make::point3(corner)?,
+                    UnitVector3::Z_AXIS,
+                    UnitVector3::X_AXIS,
+                )?,
             )
         }
         "cylinder" => (
