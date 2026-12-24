@@ -681,7 +681,18 @@ impl Reader<'_> {
                 plane.resolved = resolved;
                 plane
             }
-            (None, None) => self.placed("the plane of a mirror", resolved),
+            (None, None) => {
+                let walked = self.context.read.mirror_plane(self.record);
+                let walked = walked.and_then(|entity| self.entity(entity));
+                match picks::named(std::iter::once(walked)) {
+                    Some(walked) => {
+                        let mut plane = picks::coincident(self.selection(walked));
+                        plane.resolved = resolved;
+                        plane
+                    }
+                    None => self.placed("the plane of a mirror", resolved),
+                }
+            }
         };
         PatternLayout::Mirror(MirrorLayout {
             plane,

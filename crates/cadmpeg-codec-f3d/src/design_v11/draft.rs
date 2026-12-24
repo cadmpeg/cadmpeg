@@ -12,6 +12,7 @@ use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::SlopeAngle;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::Exactness;
 
 use super::body::{expanded, input, Source};
 use crate::loss::F3dLossCode;
@@ -97,7 +98,14 @@ pub(super) fn draft(
     }
     let (pull, neutral, parting) = match anchor {
         Anchor::Neutral(group) => {
-            let neutral = plane(group, "the neutral plane", source);
+            let mut neutral = plane(group, "the neutral plane", source);
+            if neutral.resolved.is_none() && flags.is_some() {
+                neutral.resolved = group.and_then(|g| source.read.face_plane(source.scope, g));
+                if neutral.resolved.is_some() {
+                    source.mark("value.neutral.resolved", Exactness::Derived);
+                    source.mark("value.pull.resolved", Exactness::Derived);
+                }
+            }
             if group.is_some() && (neutral.resolved.is_none() || stored.is_none()) {
                 source.assume(
                     F3dLossCode::DraftNeutralAnchorAssumed,

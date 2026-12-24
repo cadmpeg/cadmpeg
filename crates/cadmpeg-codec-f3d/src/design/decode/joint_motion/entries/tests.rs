@@ -195,8 +195,40 @@ fn the_state_after_the_slots_does_not_depend_on_the_joint_ordinal() {
     let mut unread = record(3, revolute);
     state(&mut unread, 2, 1, 1);
     assert!(read(&unread, 3).unwrap().activation.is_none());
-    // Version 2 stores another layout before its slots.
-    assert!(read(&record(2, revolute), 2).unwrap().activation.is_none());
+}
+
+#[test]
+fn a_version_two_record_stores_its_state_before_the_slots() {
+    let runs: [fn(&mut Vec<u8>); 2] = [limited_and_driven, |out| out.extend_from_slice(&[0; 24])];
+    for slots in runs {
+        let mut run = Vec::new();
+        slots(&mut run);
+        let slots_len = run.len();
+        for (light_bulb, suppressed) in [(1, 0), (0, 0), (1, 1), (0, 1)] {
+            let mut bytes = record(2, slots);
+            // Six bytes of the fixture follow the slots, and four zero bytes
+            // stand between the state and the slots.
+            let at = bytes.len() - 6 - slots_len - 6;
+            bytes[at] = light_bulb;
+            bytes[at + 1] = suppressed;
+            let stated = read(&bytes, 2).unwrap().activation.expect("a state");
+            let at = u64::try_from(at).unwrap();
+            assert_eq!(
+                (stated.light_bulb.value, stated.light_bulb.offset),
+                (light_bulb == 1, at)
+            );
+            assert_eq!(
+                (stated.suppressed.value, stated.suppressed.offset),
+                (suppressed == 1, at + 1)
+            );
+        }
+        for unread in [0, 1] {
+            let mut bytes = record(2, slots);
+            let at = bytes.len() - 6 - slots_len - 6 + unread;
+            bytes[at] = 2;
+            assert!(read(&bytes, 2).unwrap().activation.is_none());
+        }
+    }
 }
 
 #[test]
@@ -290,12 +322,9 @@ fn a_record_without_parents_takes_the_joint_of_its_base_level() {
         assert!(motion.unparented);
         assert_eq!(motion.joint, Some(JOINT), "{version} {occurrences}");
         assert_eq!(motion.entries.len(), 1);
-        if version == 2 {
-            assert!(motion.activation.is_none());
-            continue;
-        }
         let state = motion.activation.expect("a state");
-        assert!(state.suppressed.value && !state.light_bulb.value);
+        assert_eq!(state.suppressed.value, version == 3);
+        assert!(!state.light_bulb.value);
         assert!(!state.locked.expect("a lock byte").value);
     }
     // A parent that is a joint is the joint.

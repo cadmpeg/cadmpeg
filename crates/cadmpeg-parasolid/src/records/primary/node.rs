@@ -512,7 +512,7 @@ impl<'r> Node<'r> {
 
     /// The values of a variable integer field.
     #[must_use]
-    pub(crate) fn integers(&self, name: &str) -> Option<Vec<u32>> {
+    pub fn integers(&self, name: &str) -> Option<Vec<u32>> {
         let (mut view, count) = self.variable(name, DataType::Integer)?;
         (0..count).map(|_| view.u32_be()).collect()
     }
