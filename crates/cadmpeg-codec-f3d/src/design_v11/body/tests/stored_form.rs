@@ -2,9 +2,8 @@
 
 use std::collections::HashMap;
 
-use super::{group, scope, scope_at, Document, Stated};
+use super::{group, scope, Document, Stated};
 use crate::loss::F3dLossCode;
-use crate::records::feature::direct_face::DesignMoveOperation;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::{
     DesignStoredFlag, DesignSweepConstruction, DesignSweepOrientation,
@@ -13,6 +12,7 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut, D
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::BodyForm;
+use cadmpeg_ir::topology::BodyKind;
 
 /// The output body kinds of a case.
 #[derive(Clone, Copy, Debug)]
@@ -92,9 +92,22 @@ fn inferred(stated: &Stated) -> Option<&str> {
         .map(|loss| loss.message.as_str())
 }
 
+/// `document` after the end of the history projection of a decode, which
+/// states the inserted kinds and then releases the rows that give them.
+fn projected(mut document: Document, scope_histories: &HashMap<String, String>) -> Document {
+    crate::history::feature_outputs::state_inserted_body_kinds(
+        &mut document.records.design_parameter_scopes,
+        &document.records.histories,
+        scope_histories,
+    );
+    crate::history::discard_projection_caches(&mut document.records.histories);
+    document
+}
+
 /// The form of the Sweep of `inserting_document`.
 fn inserted_form(operation: DesignExtrudeOperation, closed: bool, read: bool) -> Option<BodyForm> {
-    let stated = inserting_document(operation, closed, read).stated();
+    let document = inserting_document(operation, closed, read);
+    let stated = projected(document, &HashMap::new()).stated();
     assert_eq!(inferred(&stated).is_some(), read);
     body(&stated)
 }
@@ -129,49 +142,47 @@ fn inserting_document(operation: DesignExtrudeOperation, closed: bool, read: boo
     document
 }
 
-/// The Sweep of `inserting_document` after its histories are compacted, beside
-/// a Move Face that is bound to the history of the Sweep. With `ambiguous`, a
-/// second history holds the state pair of both.
-fn compacted_form(ambiguous: bool) -> Stated {
-    let mut document = inserting_document(DesignExtrudeOperation::NewBody, true, true);
-    let bound = document.records.histories[0].id.clone();
-    if ambiguous {
+#[test]
+fn a_state_pair_of_two_histories_gives_a_form_only_where_the_scope_binds_one() {
+    let form = |bound: bool| {
+        let mut document = inserting_document(DesignExtrudeOperation::NewBody, true, true);
+        let first = document.records.histories[0].id.clone();
         let mut second = document.records.histories[0].clone();
         second.id = "f3d:asm-history#2".into();
         document.records.histories.push(second);
-    }
-    let mut moved = scope_at(DesignFeatureKind::MoveFace, 20);
-    moved
-        .try_edit(|draft| {
-            draft.history_state_id = Some(1);
-            draft.previous_history_state_id = Some(0);
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    let DesignScopePayloadMut::MoveFace(slot) = moved.payload_mut() else {
-        panic!("move face scope")
+        let scope = document.records.design_parameter_scopes[0].id.clone();
+        let scope_histories = bound.then_some((scope, first)).into_iter().collect();
+        projected(document, &scope_histories).stated()
     };
-    *slot = Some(DesignMoveOperation::default());
-    let scope_histories = HashMap::from([(moved.id.clone(), bound.clone())]);
-    document.records.design_parameter_scopes.push(moved);
-    document
-        .records
-        .compact_histories(&[], Some(&scope_histories));
-    let [kept] = document.records.histories.as_slice() else {
-        panic!("one history stays")
-    };
-    assert_eq!(kept.id, bound);
-    document.stated()
+    let bound = form(true);
+    assert_eq!(body(&bound), Some(BodyForm::Solid));
+    assert!(inferred(&bound).is_some());
+    let ambiguous = form(false);
+    assert_eq!(body(&ambiguous), None);
+    assert_eq!(inferred(&ambiguous), None);
 }
 
 #[test]
-fn a_state_pair_of_two_histories_gives_no_form_when_one_of_them_stays() {
-    let unique = compacted_form(false);
-    assert_eq!(body(&unique), Some(BodyForm::Solid));
-    assert!(inferred(&unique).is_some());
-    let ambiguous = compacted_form(true);
-    assert_eq!(body(&ambiguous), None);
-    assert_eq!(inferred(&ambiguous), None);
+fn a_solid_flag_that_states_the_form_leaves_the_inserted_kind_unstated() {
+    for (value, kind) in [
+        (None, Some(BodyKind::Solid)),
+        (Some(7), Some(BodyKind::Solid)),
+        (Some(0), None),
+        (Some(1), None),
+    ] {
+        let mut document = inserting_document(DesignExtrudeOperation::NewBody, true, true);
+        let DesignScopePayloadMut::Sweep(Some(DesignSweepScope {
+            construction: Some(sweep),
+            ..
+        })) = document.records.design_parameter_scopes[0].payload_mut()
+        else {
+            panic!("sweep scope")
+        };
+        sweep.solid_flag = value.map(|value| DesignStoredFlag { value, offset: 36 });
+        let document = projected(document, &HashMap::new());
+        let scope = &document.records.design_parameter_scopes[0];
+        assert_eq!(scope.inserted_body_kind, kind, "{value:?}");
+    }
 }
 
 #[test]
@@ -216,7 +227,7 @@ fn with_wire_body(mut document: Document, alone: bool) -> Document {
 fn an_inserted_wire_body_leaves_the_form_to_the_bodies_with_faces() {
     let form = |closed, read, alone| {
         let document = inserting_document(DesignExtrudeOperation::NewBody, closed, read);
-        body(&with_wire_body(document, alone).stated())
+        body(&projected(with_wire_body(document, alone), &HashMap::new()).stated())
     };
     assert_eq!(form(true, true, false), Some(BodyForm::Solid));
     assert_eq!(form(false, true, false), Some(BodyForm::Sheet));

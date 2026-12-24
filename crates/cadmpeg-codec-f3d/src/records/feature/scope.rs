@@ -109,6 +109,12 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_identity_history, String, "identity_history");
 
 cadmpeg_core::named_optional_field!(
+    deserialize_inserted_body_kind,
+    cadmpeg_ir::topology::BodyKind,
+    "inserted_body_kind"
+);
+
+cadmpeg_core::named_optional_field!(
     deserialize_decal_prefix,
     crate::records::decal::DesignDecalPrefix,
     "decal_prefix"
@@ -1295,6 +1301,10 @@ pub(crate) struct DesignParameterScope {
     /// The bodies that the feature makes or changes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
+    /// The one kind of the bodies with faces that the history transition of a
+    /// new-body `Loft` or `Sweep` without a stored form inserts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) inserted_body_kind: Option<cadmpeg_ir::topology::BodyKind>,
     /// The product definition that owns the feature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) product_owner: Option<super::owner::DesignScopeOwner>,
@@ -1456,6 +1466,12 @@ struct DesignParameterScopeSerde {
     datum_inputs: Vec<super::datum_input::DesignDatumInput>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_inserted_body_kind"
+    )]
+    inserted_body_kind: Option<cadmpeg_ir::topology::BodyKind>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -3268,6 +3284,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let input_states = std::mem::take(&mut wire.input_states);
         let datum_inputs = std::mem::take(&mut wire.datum_inputs);
         let output_bodies = std::mem::take(&mut wire.output_bodies);
+        let inserted_body_kind = wire.inserted_body_kind.take();
         let product_owner = wire.product_owner.take();
         let configured_suppression = wire.configured_suppression.take();
         let linked_scopes = std::mem::take(&mut wire.linked_scopes);
@@ -3497,6 +3514,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.input_states = input_states;
         admitted.datum_inputs = datum_inputs;
         admitted.output_bodies = output_bodies;
+        admitted.inserted_body_kind = inserted_body_kind;
         admitted.product_owner = product_owner;
         admitted.configured_suppression = configured_suppression;
         admitted.linked_scopes = linked_scopes;
@@ -3547,6 +3565,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             input_states: scope.input_states,
             datum_inputs: scope.datum_inputs,
             output_bodies: scope.output_bodies,
+            inserted_body_kind: scope.inserted_body_kind,
             product_owner: scope.product_owner,
             configured_suppression: scope.configured_suppression,
             linked_scopes: scope.linked_scopes,
@@ -4230,6 +4249,7 @@ impl DesignParameterScope {
             input_states: Vec::new(),
             datum_inputs: Vec::new(),
             output_bodies: Vec::new(),
+            inserted_body_kind: None,
             product_owner: None,
             configured_suppression: None,
             linked_scopes: Vec::new(),

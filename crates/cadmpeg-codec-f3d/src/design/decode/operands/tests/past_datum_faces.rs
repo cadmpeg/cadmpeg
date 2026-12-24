@@ -160,3 +160,20 @@ fn a_datum_keeps_the_past_face_whose_names_a_current_face_carries() {
         assert_eq!(candidates(kind, bound, past), (current.clone(), Vec::new()));
     }
 }
+
+#[test]
+fn a_past_name_with_another_discriminator_than_the_current_one_stays() {
+    let past = |discriminator| PersistentSubentityTag {
+        discriminator,
+        ..tag("past", ORIGINAL, 2, &[75])
+    };
+    for (discriminator, stays) in [(0, false), (5, true)] {
+        let mut brep = Brep {
+            persistent_subentity_tags: vec![tag("persistent", COPY, 2, &[75])],
+            ..Brep::default()
+        };
+        brep.add_past_tags(vec![past(discriminator)]);
+        assert_eq!(brep.persistent_subentity_tags.len() == 2, stays);
+        assert_eq!(brep.replaced_subentity_tags.is_empty(), stays);
+    }
+}

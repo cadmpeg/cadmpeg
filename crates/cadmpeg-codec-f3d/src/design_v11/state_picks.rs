@@ -16,7 +16,9 @@ use crate::history_records::fast_map::FastMap;
 use cadmpeg_core::CodecError;
 
 type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
-use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, ConstructionKind, InputReference, Relation,
+};
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
@@ -46,7 +48,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::{
-    InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    parallel, InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProductDefinitionId, SurfaceId,
@@ -62,6 +64,7 @@ use super::exactness::{self, Mark, MarkOwner};
 use super::records::Records;
 use super::unresolved_reason;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
+use crate::history::datum_inputs::DATUM_INPUT_LINE_SINE;
 use crate::history::face_resolution::historical_brep_source;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
@@ -574,6 +577,7 @@ fn walk_feature_in_scope(
         scope_record_index,
         asm_move_face_slots: env.bound_move_faces.contains(&feature.id),
         datum_element: false,
+        axis_direction: None,
         assumed_datum: std::cell::Cell::new(false),
         assumed_datum_face: std::cell::Cell::new(false),
         assumed_datum_input: std::cell::Cell::new(false),
@@ -784,6 +788,7 @@ fn resolve_inner(
             scope_record_index,
             asm_move_face_slots: bound_move_faces.contains(&feature.id),
             datum_element: false,
+            axis_direction: None,
             assumed_datum: std::cell::Cell::new(false),
             assumed_datum_face: std::cell::Cell::new(false),
             assumed_datum_input: std::cell::Cell::new(false),
@@ -1083,6 +1088,22 @@ fn build_occurrence_brep_sources<'a>(
             .or_insert_with(|| Some(sources.clone()));
     }
     out
+}
+
+/// The stored direction of `axis`, where it is perpendicular to its one input
+/// and no later step moves it.
+fn perpendicular_axis_direction(axis: &Construction<kinds::Axis>) -> Option<UnitVector3> {
+    let [input] = axis.inputs.as_slice() else {
+        return None;
+    };
+    let perpendicular = input
+        .role
+        .as_ref()
+        .is_some_and(|role| role.relation == Relation::Perpendicular);
+    axis.resolved
+        .as_ref()
+        .filter(|_| perpendicular && axis.after.is_empty())
+        .map(|line| line.direction)
 }
 
 /// The slots of a pick whose operand names no BREP.
@@ -4481,6 +4502,9 @@ struct FeatureWalker<'a, 'b> {
     scope_record_index: u32,
     asm_move_face_slots: bool,
     datum_element: bool,
+    /// The stored direction of a datum axis whose one input it is perpendicular
+    /// to, while that input resolves.
+    axis_direction: Option<UnitVector3>,
     assumed_datum: std::cell::Cell<bool>,
     assumed_datum_face: std::cell::Cell<bool>,
     assumed_datum_input: std::cell::Cell<bool>,
@@ -4626,6 +4650,15 @@ impl FeatureWalker<'_, '_> {
                         "{entity} slot {slot} matches {count} {entity}s of the input state"
                     );
                 }
+                if self
+                    .states
+                    .match_slot(stored, self.prefix, source.or(brep), kind, slot)
+                    .is_some_and(|found| self.contradicts_axis(&found))
+                {
+                    return format!(
+                        "{entity} slot {slot} is a planar face that the stored direction of the axis is not normal to"
+                    );
+                }
             }
             return format!(
                 "{entity} slots {slots:?} do not each match one {entity} of every stored input state"
@@ -4694,6 +4727,21 @@ impl FeatureWalker<'_, '_> {
         let body = body_identity::bound(body, &self.states.pool, stored)?;
         self.assumed_identity.set(true);
         Some((vec![EntityRef::Body(body)], Exactness::Inferred))
+    }
+
+    /// Whether `entity` is a planar face that the stored direction of the
+    /// perpendicular datum axis is not normal to.
+    fn contradicts_axis(&self, entity: &EntityRef) -> bool {
+        let (Some(direction), EntityRef::Face(face)) = (self.axis_direction, entity) else {
+            return false;
+        };
+        self.states
+            .topo
+            .face_oriented_plane(face)
+            .and_then(|(_, normal)| UnitVector3::normalized(normal))
+            .is_some_and(|normal| {
+                parallel::directions(direction, normal, DATUM_INPUT_LINE_SINE).is_none()
+            })
     }
 
     /// The entity that the datum input of `pick` names in agreement with the
@@ -4902,6 +4950,12 @@ impl FeatureWalker<'_, '_> {
             let entity = self
                 .states
                 .match_slot(stored, self.prefix, source, kind, slot)?;
+            if self.contradicts_axis(&entity) {
+                if datum_candidates {
+                    continue;
+                }
+                return None;
+            }
             if !resolved.contains(&entity) {
                 resolved.push(entity);
             }
@@ -6539,7 +6593,9 @@ impl FeatureWalker<'_, '_> {
                         }
                     }
                     DatumElement::Axis(axis) => {
+                        self.axis_direction = perpendicular_axis_direction(axis);
                         self.construction("element.value", axis, ExpectedKind::Any);
+                        self.axis_direction = None;
                     }
                     DatumElement::Frame(frame) => {
                         self.construction("element.value", frame, ExpectedKind::Any);
