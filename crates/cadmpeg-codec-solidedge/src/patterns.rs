@@ -453,8 +453,11 @@ fn seed_of(
     group: u32,
     id: u32,
 ) -> Result<u32, String> {
-    let cutoff = listed.positions.get(&group).copied().unwrap_or(usize::MAX);
-    let readable = listed.positions.get(&id).is_some_and(|&pos| pos < cutoff)
+    let cutoff = listed.positions.get(&group).copied();
+    let readable = listed
+        .positions
+        .get(&id)
+        .is_some_and(|&pos| cutoff.is_none_or(|limit| pos < limit))
         && !matches!(
             listed.kinds.get(&id),
             Some(Kind::Folder(_) | Kind::Unreadable)
