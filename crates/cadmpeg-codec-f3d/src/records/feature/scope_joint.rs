@@ -65,6 +65,12 @@ pub(crate) enum JointForm {
         ratio: FiniteReal,
         joints: [JointId; 2],
     },
+    /// A coupling of a revolute joint and a slider, in this order: the turn of
+    /// the first in radians per millimetre of travel of the second.
+    RackPinion {
+        ratio: FiniteReal,
+        joints: [JointId; 2],
+    },
 }
 
 /// The limits a scope's limit owners store, in order: radians, or
@@ -231,6 +237,7 @@ rewrite_native_enum!(JointForm, []; {
     Cylindrical {angle, offset},
     Ball,
     Gears {ratio, joints},
+    RackPinion {ratio, joints},
 });
 rewrite_native_scalar!(ScopeLimits);
 rewrite_native_record!(Connector, []; {operand, frame, member_root, origin});
