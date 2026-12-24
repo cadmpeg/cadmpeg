@@ -1309,8 +1309,9 @@ pub(crate) enum F3dLossCode {
     /// The one number of a selection names a design object and an edge or a face of the input state and is read as the design object.
     FeatureSelectionSketchOrBodyAssumed,
     /// The document that a `DerivedContext` record names is read as the source
-    /// of its derive, and a body element that repeats the identity of that
-    /// document as a body in it.
+    /// of its derive, and a body element with the source identity of the root
+    /// component element as a body in it. Records are read as naming one
+    /// document, one of several definitions as that document, or none.
     FeatureDerivedSourceAssumed,
     /// A `SurfaceExtend` scope stores a nonpositive extension distance and stays native.
     FeatureSurfaceExtendDistanceNonpositive,

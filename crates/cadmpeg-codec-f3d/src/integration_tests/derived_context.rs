@@ -152,7 +152,7 @@ fn a_derive_record_in_the_timeline_links_its_document_alone_and_in_an_archive() 
     let design = design();
     let archive = f3z_archive("root.f3d", &[("root.f3d", &design)]);
     let everything = DecodeDemand::everything();
-    for (bytes, others) in [(&design, Vec::new()), (&archive, vec![true])] {
+    for (bytes, others) in [(&design, vec![false]), (&archive, vec![true])] {
         for demand in [everything, everything.with_native(NativeDemand::None)] {
             let result = decode(bytes, demand);
             assert_eq!(linked(&result), [NAME]);

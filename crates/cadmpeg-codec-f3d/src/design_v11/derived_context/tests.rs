@@ -93,7 +93,13 @@ fn link(
         assumed,
         field,
     } = linked(context, led);
-    assert!(assumed.contains("`Source v17`"), "{assumed}");
+    let document = "the document `Source v17` that the derive record names is read as the source of the derive";
+    let bodies = if field == "value.origin.source" {
+        ", and the bodies with the source identity of its root component as the source bodies"
+    } else {
+        ""
+    };
+    assert_eq!(assumed, format!("{document}{bodies} (DR-4509)"));
     let operation = stored(origin.clone());
     let value = cadmpeg_core::serde_erase::json::to_value(&operation).unwrap();
     let path = format!("/{}", field.replace('.', "/"));
@@ -503,7 +509,10 @@ fn a_loss_names_each_record_of_a_shared_version_with_another_asset() {
     assert_eq!(found, [0]);
     assert_eq!(
         losses,
-        [shared(60, "Other v17", "another name and asset GUID", 40)]
+        [
+            shared(60, "Other v17", "another name", 40),
+            shared(60, "Other v17", "another asset GUID", 40)
+        ]
     );
     let (_, losses) = definitions_of([40, 50], |contexts| {
         contexts[1].source_asset = Some("aaaaaaaa-2222-4333-8444-555555555555".to_owned());
@@ -515,7 +524,7 @@ fn a_loss_names_each_record_of_a_shared_version_with_another_asset() {
         contexts[2].source_asset = Some("aaaaaaaa-2222-4333-8444-555555555555".to_owned());
     });
     assert_eq!(found, [0]);
-    assert_eq!(losses, [shared(60, "Source v17", "another asset GUID", 40)]);
+    assert_eq!(losses, [shared(60, "Source v17", "another asset GUID", 50)]);
 }
 
 #[test]
@@ -531,24 +540,29 @@ fn the_records_of_one_asset_and_name_share_one_definition() {
         contexts[3].source_asset = Some(ASSET.to_owned());
     });
     assert_eq!(found, [0, 2, 3]);
+    assert_eq!(losses, [unversioned("the name and the asset GUID")]);
+}
+
+/// The loss of the record 50, which shares `what` with the record 40.
+fn unversioned(what: &str) -> LossNote {
     let [first, second] = [40, 50].map(|record| context(record, &[]).id);
-    assert_eq!(
-        losses,
-        [F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-            "derive record {second}: the document `Source v17` has the asset GUID and the name of the document `Source v17` of derive record {first} and no stored version, and both are read as one (DR-4509)."
-        ))]
-    );
+    F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
+        "derive record {second}: the document `Source v17` has {what} of the document `Source v17` of derive record {first} and no stored version, and both are read as one (DR-4509)."
+    ))
 }
 
 #[test]
-fn a_record_that_stores_only_a_name_has_its_own_definition() {
-    let (found, losses) = definitions_of([40, 50], |contexts| {
-        for context in contexts {
+fn the_records_that_store_only_one_name_share_one_definition() {
+    let (found, losses) = definitions_of([40, 50, 60, 70], |contexts| {
+        for context in contexts.iter_mut() {
             context.source_version_urn = None;
             context.source_asset = None;
         }
+        contexts[2].source_name = "Source v18".to_owned();
+        contexts[3].source_asset = Some(ASSET.to_owned());
     });
-    assert_eq!((found, losses), (vec![0, 1], Vec::new()));
+    assert_eq!(found, [0, 2, 3]);
+    assert_eq!(losses, [unversioned("the name")]);
 }
 
 #[test]
@@ -643,9 +657,9 @@ fn a_derive_links_the_definition_that_the_document_has_of_its_source() {
             &own,
             Some(apart(false)),
         ),
-        (vec![newer.clone()], false, &own, None),
+        (vec![newer.clone()], false, &own, Some(apart(false))),
         (vec![newer], true, &own, Some(apart(true))),
-        (Vec::new(), false, &own, None),
+        (Vec::new(), false, &own, Some(apart(false))),
     ] {
         let (ir, losses) = united(rows.clone(), archive);
         assert_eq!(losses, Vec::from_iter(expected), "{rows:?}");

@@ -47,14 +47,14 @@ pub(super) fn index(contexts: &[DesignDerivedContext]) -> Contexts<'_> {
 }
 
 /// The definition of the document that `context` names: one for each cloud
-/// file version. Records without one share a definition where their asset GUID
-/// and their name are equal. A record without an asset GUID has its own.
+/// file version. Records without one share a definition where their name and
+/// their asset GUID, or its absence, are equal.
 pub(crate) fn definition_id(context: &DesignDerivedContext) -> ProductDefinitionId {
     let name = &context.source_name;
     let key = match (&context.source_version_urn, &context.source_asset) {
         (Some(version), _) => format!("version {version}"),
         (None, Some(asset)) => format!("asset {} {name}", asset.to_ascii_lowercase()),
-        (None, None) => format!("record {}", context.id),
+        (None, None) => format!("name {name}"),
     };
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("f3d", "derive", "document"),
@@ -395,36 +395,37 @@ pub(super) fn define(
     {
         match known.entry(definition_id(context)) {
             Entry::Vacant(vacant) => {
-                vacant.insert((context, context.source_asset.as_ref()));
+                // The first record, and the first one with an asset GUID.
+                vacant.insert((context, context));
                 ctx.charge_entities(1, "F3D derive source definition")?;
                 ir.model.product_definitions.push(definition(context));
             }
             Entry::Occupied(mut held) => {
-                let (first, asset) = held.get_mut();
-                let own = context.source_asset.as_ref();
-                let another = asset
-                    .zip(own)
-                    .is_some_and(|(asset, own)| !asset.eq_ignore_ascii_case(own));
-                *asset = asset.or(own);
-                let shared = if context.source_version_urn.is_none() {
-                    "the asset GUID and the name of"
-                } else {
-                    match (first.source_name != context.source_name, another) {
-                        (false, false) => continue,
-                        (true, false) => "another name than",
-                        (false, true) => "another asset GUID than",
-                        (true, true) => "another name and asset GUID than",
+                let (first, stated) = held.get_mut();
+                let mut assume = |reason: &str, of: &DesignDerivedContext, basis: &str| {
+                    losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
+                        "derive record {}: the document `{}` has {reason} the document `{}` of derive record {} {basis}, and both are read as one (DR-4509).",
+                        context.id, context.source_name, of.source_name, of.id
+                    )));
+                };
+                let version = "with the same stored version";
+                let none = "and no stored version";
+                match (&context.source_version_urn, &context.source_asset) {
+                    (None, None) => assume("the name of", first, none),
+                    (None, Some(_)) => assume("the name and the asset GUID of", first, none),
+                    (Some(_), asset) => {
+                        if first.source_name != context.source_name {
+                            assume("another name than", first, version);
+                        }
+                        match (&stated.source_asset, asset) {
+                            (Some(asset), Some(own)) if !asset.eq_ignore_ascii_case(own) => {
+                                assume("another asset GUID than", stated, version);
+                            }
+                            (None, Some(_)) => *stated = context,
+                            _ => {}
+                        }
                     }
-                };
-                let basis = if context.source_version_urn.is_none() {
-                    "and no stored version"
-                } else {
-                    "with the same stored version"
-                };
-                losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-                    "derive record {}: the document `{}` has {shared} the document `{}` of derive record {} {basis}, and both are read as one (DR-4509).",
-                    context.id, context.source_name, first.source_name, first.id
-                )));
+                }
             }
         }
     }
@@ -456,8 +457,8 @@ fn is_derive_document(definition: &ProductDefinition) -> bool {
 /// Link each derive to the definition that `ir` already has of its source
 /// document at that version, first one that the decode read (`cadir-v11.md`
 /// §8.1), and remove the definition of the derive. A loss names a document
-/// that several such definitions state, and one that keeps its own definition
-/// beside other external documents or in an `archive`.
+/// that several such definitions state, and one that keeps its own definition,
+/// which a member of an `archive` can hold.
 pub(crate) fn unite(
     ir: &mut CadIr,
     archive: bool,
@@ -470,9 +471,6 @@ pub(crate) fn unite(
         .collect::<Vec<_>>();
     // The documents that the decode read go before the others.
     held.sort_by_key(|row| !matches!(row.storage, Storage::File { .. }));
-    let beside = held
-        .iter()
-        .any(|row| matches!(row.storage, Storage::External(_)));
     let mut united = BTreeMap::new();
     for definition in definitions.iter().filter(|row| is_derive_document(row)) {
         let name = definition.source_name.as_deref().unwrap_or_default();
@@ -499,11 +497,10 @@ pub(crate) fn unite(
                 "no other definition is read as the derive source `{name}`, and {} states it as an external document, although a member of the archive can hold it (DR-4509).",
                 definition.id
             )),
-            [] if beside => Some(format!(
+            [] => Some(format!(
                 "no other definition is read as the derive source `{name}`, and {} states it as an external document (DR-4509).",
                 definition.id
             )),
-            [] => None,
         };
         losses
             .extend(assumed.map(|assumed| F3dLossCode::FeatureDerivedSourceAssumed.note(assumed)));
