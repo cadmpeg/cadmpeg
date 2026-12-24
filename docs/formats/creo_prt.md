@@ -7723,6 +7723,12 @@ The `e1` null reference may be omitted, as saved assemblies do.
 When `family_name` equals `name`, the row references the child model file
 `<name>.asm` for type `01` or `<name>.prt` for type `02`.
 
+A `NeuAsmSld` section can also carry `ConfigName` attributes keyed by the
+component identifier: each `e3 ConfigName\0 e2 33 <value>\0 <id>` record names
+the family-table configuration of the member with compact integer `id`. The
+member keeps that configuration name when present, and the transferred
+occurrence uses it as its name instead of the component `name`.
+
 `e1`, `e2`, and `e3` are the child x, y, and z axes in assembly coordinates.
 They form a right-handed orthonormal frame. `origin` is the child origin in
 assembly coordinates and uses the assembly length unit. The placement maps a

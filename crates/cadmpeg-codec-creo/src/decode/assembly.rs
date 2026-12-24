@@ -135,7 +135,12 @@ pub(super) fn transfer_assembly_members(
         )?;
         ctx.charge_entities(1, "admit Creo assembly member occurrences")?;
         let mut occurrence = Occurrence::new(id.clone(), prototype, Some(transform));
-        occurrence.name = Some(member.name.clone());
+        occurrence.name = Some(
+            member
+                .config_name
+                .clone()
+                .unwrap_or_else(|| member.name.clone()),
+        );
         source_carriers.admit_occurrence(ir, occurrence)?;
         owned.push(id);
         transferred += 1;

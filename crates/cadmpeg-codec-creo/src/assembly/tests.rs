@@ -2,7 +2,7 @@
 
 use cadmpeg_core::decode::View;
 
-use super::{frame_scalar, frame_slots, member_table, MemberKind, RowFault};
+use super::{config_names, frame_scalar, frame_slots, member_table, MemberKind, RowFault};
 use crate::test_support::members_table;
 
 fn scalar(bytes: &[u8]) -> Option<(f64, usize)> {
@@ -204,6 +204,23 @@ fn table_rows_decode_in_source_order() {
         .members
         .iter()
         .all(|member| member.family_name == member.name));
+}
+
+#[test]
+fn config_names_attach_to_their_member_rows() {
+    let payload =
+        b"\xe3ConfigName\0\xe2\x33CONFIG_A\0\x2a\xe3ConfigName\0\xe2\x33CONFIG_B\0\x8a\x0f";
+    let names = config_names(payload);
+    assert_eq!(names.get(&0x2a).map(String::as_str), Some("CONFIG_A"));
+    assert_eq!(names.get(&0x0a0f).map(String::as_str), Some("CONFIG_B"));
+
+    let mut table = members_table();
+    table.extend_from_slice(
+        b"\xe3ConfigName\0\xe2\x33CONFIG_A\0\x2a\xe3ConfigName\0\xe2\x33CONFIG_B\0\x8a\x0f",
+    );
+    let parsed = member_table(&table).expect("member table");
+    assert_eq!(parsed.members[0].config_name.as_deref(), Some("CONFIG_A"));
+    assert_eq!(parsed.members[2].config_name, None);
 }
 
 #[test]
