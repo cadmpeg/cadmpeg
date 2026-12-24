@@ -8,8 +8,8 @@ use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::CadIr;
 
 use super::assembly::{
-    assembled_extent, assert_extent, assert_valid, count_loss, decode_with, definition, named,
-    swap, twin_extent, Files, ASM_NESTED, SUB3, TOP_FLEX, TOP_NESTED_HIDDEN, TOP_TWO_SUBS,
+    assert_extent, assert_valid, count_loss, decode_with, definition, instances_extent, named,
+    swap, twin, Files, ASM_NESTED, SUB3, TOP_FLEX, TOP_NESTED_HIDDEN, TOP_TWO_SUBS,
 };
 use super::mate_operands::document;
 use crate::loss::AlibreLossCode;
@@ -46,7 +46,7 @@ fn a_flexible_and_a_rigid_subassembly_place_their_components_as_the_step_exports
     let one = ([-10.0, -15.0, 0.0], [40.0, 15.0, 35.0]);
     // The second subassembly of top_two_subs, the flexible one, is at y 60.
     let two = ([-10.0, -15.0, 0.0], [40.0, 75.0, 35.0]);
-    for (bytes, twin, expected, name) in [
+    for (bytes, export, expected, name) in [
         (SUB3, SUB3_TWIN, one, "sub3"),
         (TOP_FLEX, TOP_FLEX_TWIN, one, "top_flex"),
         (
@@ -59,9 +59,9 @@ fn a_flexible_and_a_rigid_subassembly_place_their_components_as_the_step_exports
     ] {
         let result = decode_with(bytes, &Files::corpus());
         assert_valid(&result, name);
-        assert_extent(assembled_extent(result.ir(), |_| true), expected, name);
+        assert_extent(instances_extent(result.ir()), expected, name);
         assert_extent(
-            twin_extent(twin, |_| true),
+            instances_extent(twin(export).ir()),
             expected,
             &format!("{name} twin"),
         );
@@ -95,7 +95,7 @@ fn a_member_two_levels_down_hides_its_component_and_not_the_subassembly_between(
         .iter()
         .map(|step| match &step.occurrence {
             StepRef::Occurrence(id) => id,
-            other => panic!("an occurrence of the document, found {other:?}"),
+            other @ StepRef::Native(_) => panic!("an occurrence of the document, found {other:?}"),
         })
         .collect::<Vec<&OccurrenceId>>();
     assert_eq!(steps, [&middle.id, &cylinder.id]);

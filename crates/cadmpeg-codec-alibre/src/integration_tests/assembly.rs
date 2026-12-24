@@ -260,6 +260,30 @@ pub(super) type Extent = ([f64; 3], [f64; 3]);
 /// The box of the bodies one occurrence places, in the instance space of the
 /// occurrence.
 pub(super) fn occurrence_extent(ir: &CadIr, occurrence: &OccurrenceId) -> Option<Extent> {
+    measured_extent(
+        ir,
+        &Selection {
+            occurrence: Some(occurrence.clone()),
+            ..Selection::default()
+        },
+    )
+}
+
+/// The box of every placed instance of the bodies, also of a body that an
+/// assembly below the top one places more than once.
+pub(super) fn instances_extent(ir: &CadIr) -> Extent {
+    measured_extent(
+        ir,
+        &Selection {
+            instances: true,
+            ..Selection::default()
+        },
+    )
+    .expect("a placed body")
+}
+
+/// The box of the bodies that a pass over `selection` measures.
+fn measured_extent(ir: &CadIr, selection: &Selection) -> Option<Extent> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
@@ -268,12 +292,8 @@ pub(super) fn occurrence_extent(ir: &CadIr, occurrence: &OccurrenceId) -> Option
         fidelity: None,
         geometry_transferred: true,
     };
-    let selection = Selection {
-        occurrence: Some(occurrence.clone()),
-        ..Selection::default()
-    };
     let report = Measurer::new(input, MeasureOptions::default())
-        .measure(&ctx, &selection)
+        .measure(&ctx, selection)
         .unwrap();
     ctx.finish_session().unwrap();
     let mut extent: Option<Extent> = None;
@@ -340,10 +360,14 @@ pub(super) fn assert_extent(actual: Extent, expected: Extent, what: &str) {
 }
 
 pub(super) fn twin_extent(bytes: &[u8], keep: impl Fn(&Occurrence) -> bool) -> Extent {
-    let result = cadmpeg_codec_step::StepCodec::default()
+    assembled_extent(twin(bytes).ir(), keep)
+}
+
+/// The decoded STEP export of an assembly.
+pub(super) fn twin(bytes: &[u8]) -> DecodeResult {
+    cadmpeg_codec_step::StepCodec::default()
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    assembled_extent(result.ir(), keep)
+        .unwrap()
 }
 
 pub(super) fn count_loss(result: &DecodeResult, code: AlibreLossCode) -> usize {

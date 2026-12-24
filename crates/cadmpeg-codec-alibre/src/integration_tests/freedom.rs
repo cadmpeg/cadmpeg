@@ -105,7 +105,7 @@ fn element(ir: &CadIr, connector: &JointConnector) -> Element {
         .iter()
         .map(|step| match &step.occurrence {
             StepRef::Occurrence(id) => id.clone(),
-            other => panic!("an occurrence of the document, found {other:?}"),
+            other @ StepRef::Native(_) => panic!("an occurrence of the document, found {other:?}"),
         })
         .collect::<Vec<_>>();
     let placement = steps
@@ -305,7 +305,7 @@ pub(super) fn remaining(ir: &CadIr) -> BTreeMap<String, usize> {
         .filter_map(|root| ir.design.containers.iter().find(|row| row.id() == root))
         .flat_map(|container| match container {
             Container::Unordered { members, .. } => members.iter(),
-            other => panic!("a group of joints, found {other:?}"),
+            other @ Container::Ordered { .. } => panic!("a group of joints, found {other:?}"),
         })
         .filter_map(|member| match member {
             Member::Feature(id) => ir.design.features.iter().find(|row| row.id == *id),
