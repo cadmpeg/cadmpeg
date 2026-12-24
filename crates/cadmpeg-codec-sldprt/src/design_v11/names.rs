@@ -205,7 +205,7 @@ impl<'a> Names<'a> {
     ) -> Self {
         let mut producers = HashMap::new();
         for record in histories.iter().flat_map(|history| &history.features) {
-            let Some(source) = record.source_value() else {
+            let Some(source) = record.object_value() else {
                 continue;
             };
             let producer = features

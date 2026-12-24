@@ -89,7 +89,7 @@ pub(crate) fn read(
 ) -> Result<Vec<Conversion>, CodecError> {
     let mut conversions = Vec::new();
     for history in histories {
-        let by_source = sources(history);
+        let by_source = history.features_by_source();
         for feature in history
             .features
             .iter()
@@ -190,25 +190,10 @@ pub(crate) fn fixed_face(
     else {
         return Ok(None);
     };
-    let Some(window) = window(lane, source, &sources(history)) else {
+    let Some(window) = window(lane, source, &history.features_by_source()) else {
         return Ok(None);
     };
     Ok(stated(ctx, &lane.native_payload, window)?.map(|(stated, marker)| (marker, stated.fixed)))
-}
-
-/// The feature of each object identifier of `history`, or `None` where
-/// several features share it.
-fn sources(history: &FeatureHistory) -> HashMap<u32, Option<&Feature>> {
-    let mut by_source = HashMap::<u32, Option<&Feature>>::new();
-    for feature in &history.features {
-        if let Some(source) = feature.source_value() {
-            by_source
-                .entry(source)
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(feature));
-        }
-    }
-    by_source
 }
 
 /// The parameters of the one `moCompSheetmetalFeat_c` that `payload`

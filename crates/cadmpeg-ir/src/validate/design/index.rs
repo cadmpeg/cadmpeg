@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use cadmpeg_core::graph::keyed_cycles;
+
 use crate::design::container::{Container, Rollback};
 use crate::design::feature::FeatureOperation;
 use crate::design::ops::sketch::{Planar, SketchEntity, Spatial};
@@ -150,7 +152,8 @@ impl<'a> DesignIndex<'a> {
 
     /// Each set of features that depend on each other in a cycle.
     pub(super) fn dependency_cycles(&self) -> Vec<Vec<&'a str>> {
-        crate::validate::cycles::cycles(&self.dependencies)
+        let graph = self.dependencies.iter();
+        keyed_cycles(graph.map(|(&feature, needed)| (feature, needed.iter().copied()))).sets
     }
 
     /// The container holding a member and the member's index.

@@ -18,7 +18,7 @@ use cadmpeg_ir::units::FinitePoint2;
 use super::Incidence;
 use crate::design::sketches::{SketchEntity as Stored, SketchLocus};
 use crate::loss::F3dLossCode;
-use cadmpeg_core::collections::unique_values;
+use cadmpeg_core::decode::unique_index;
 
 /// A point of a curve, in the order of its roles on the curve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -163,7 +163,7 @@ impl<'a> Points<'a> {
                 .iter()
                 .map(|entity| (entity.id(), *entity))
                 .collect(),
-            records: unique_values(
+            records: unique_index(
                 entities
                     .iter()
                     .filter_map(|entity| Some((entity.native_ref.as_deref()?, *entity))),

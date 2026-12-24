@@ -79,7 +79,7 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
 use crate::records::topology::fillet::DesignFilletRadiusGroup;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
-use cadmpeg_core::collections::unique_values;
+use cadmpeg_core::decode::unique_index;
 
 /// The stream, the record index of the scope, and the record index of an
 /// operand of that scope.
@@ -434,7 +434,7 @@ impl<'a> Index<'a> {
                     (selected.entity == entity).then_some((stream, group, selected))
                 })
         };
-        let group_faces = unique_values(grouped(DesignGroupEntity::Face).flat_map(
+        let group_faces = unique_index(grouped(DesignGroupEntity::Face).flat_map(
             |(stream, group, selected)| {
                 let members = group.members().iter().zip(&selected.member_slots);
                 members.filter_map(move |(member, slot)| {
@@ -443,7 +443,7 @@ impl<'a> Index<'a> {
                 })
             },
         ));
-        let mut edges = unique_values(grouped(DesignGroupEntity::Edge).flat_map(
+        let mut edges = unique_index(grouped(DesignGroupEntity::Edge).flat_map(
             |(stream, group, selected)| {
                 let members = group.members().iter().zip(&selected.member_slots);
                 members.filter_map(move |(member, slot)| {
@@ -452,7 +452,7 @@ impl<'a> Index<'a> {
                 })
             },
         ));
-        for (key, edge) in unique_values(
+        for (key, edge) in unique_index(
             records
                 .design_edge_identity_operands
                 .iter()
@@ -518,7 +518,7 @@ impl<'a> Index<'a> {
             threads,
             face_operands: &records.design_face_operands,
             design_types: &records.design_types,
-            body_recipes: unique_values(records.design_body_recipe_operands.iter().filter_map(
+            body_recipes: unique_index(records.design_body_recipe_operands.iter().filter_map(
                 |operand| {
                     let stream = native_stream(&operand.id)?;
                     Some((
@@ -527,18 +527,18 @@ impl<'a> Index<'a> {
                     ))
                 },
             )),
-            scopes: unique_values(records.design_parameter_scopes.iter().filter_map(|scope| {
+            scopes: unique_index(records.design_parameter_scopes.iter().filter_map(|scope| {
                 Some(((native_stream(&scope.id)?, scope.record_index), scope))
             })),
             groups,
-            faces: unique_values(records.design_face_operands.iter().filter_map(|operand| {
+            faces: unique_index(records.design_face_operands.iter().filter_map(|operand| {
                 let stream = native_stream(&operand.id)?;
                 Some((
                     (stream, operand.scope_record_index, operand.record_index()),
                     operand,
                 ))
             })),
-            entities: unique_values(records.design_entity_selection_operands.iter().filter_map(
+            entities: unique_index(records.design_entity_selection_operands.iter().filter_map(
                 |operand| {
                     let stream = native_stream(&operand.id)?;
                     Some((
@@ -547,7 +547,7 @@ impl<'a> Index<'a> {
                     ))
                 },
             )),
-            profile_curves: unique_values(
+            profile_curves: unique_index(
                 records
                     .design_profile_curve_selections
                     .iter()
@@ -561,7 +561,7 @@ impl<'a> Index<'a> {
             ),
             edges,
             group_faces,
-            edge_operands: unique_values(records.design_edge_operands.iter().filter_map(
+            edge_operands: unique_index(records.design_edge_operands.iter().filter_map(
                 |operand| {
                     let stream = native_stream(&operand.id)?;
                     Some((
@@ -572,7 +572,7 @@ impl<'a> Index<'a> {
             )),
             direct_faces,
             fillet_radius_groups,
-            scalar_owners: unique_values(records.design_parameter_owners.iter().filter_map(
+            scalar_owners: unique_index(records.design_parameter_owners.iter().filter_map(
                 |owner| {
                     let stream = native_stream(owner.id())?;
                     Some((
@@ -582,7 +582,7 @@ impl<'a> Index<'a> {
                 },
             )),
             placements: &records.design_placement_constructions,
-            sketch_placements: unique_values(records.design_sketch_placements.iter().filter_map(
+            sketch_placements: unique_index(records.design_sketch_placements.iter().filter_map(
                 |placement| {
                     Some((
                         (native_stream(&placement.id)?, placement.entity_id.suffix()),
@@ -590,7 +590,7 @@ impl<'a> Index<'a> {
                     ))
                 },
             )),
-            sketch_placements_by_scope: unique_values(
+            sketch_placements_by_scope: unique_index(
                 records
                     .design_sketch_placements
                     .iter()
@@ -603,7 +603,7 @@ impl<'a> Index<'a> {
             ),
             curves: by_owner,
             curves_by_record: by_record,
-            points: unique_values(records.sketch_points.iter().filter_map(|point| {
+            points: unique_index(records.sketch_points.iter().filter_map(|point| {
                 Some((
                     (
                         native_stream(&point.id)?,
@@ -659,10 +659,10 @@ impl<'a> Index<'a> {
                     Some((stream, root_uuid))
                 })
                 .collect(),
-            trim_cells: unique_values(records.design_surface_trim_operations.iter().filter_map(
+            trim_cells: unique_index(records.design_surface_trim_operations.iter().filter_map(
                 |table| Some(((native_stream(&table.id)?, table.scope_record_index), table)),
             )),
-            settings: unique_values(records.design_sheet_metal_settings.iter().filter_map(
+            settings: unique_index(records.design_sheet_metal_settings.iter().filter_map(
                 |settings| {
                     Some((
                         (native_stream(settings.id())?, settings.record_index),
@@ -670,7 +670,7 @@ impl<'a> Index<'a> {
                     ))
                 },
             )),
-            face_sources: unique_values(
+            face_sources: unique_index(
                 records
                     .design_face_source_groups
                     .iter()
@@ -688,13 +688,13 @@ impl<'a> Index<'a> {
             bindings,
             meshes,
             partial_meshes,
-            inline_meshes: unique_values(records.design_inline_meshes.iter().filter_map(|mesh| {
+            inline_meshes: unique_index(records.design_inline_meshes.iter().filter_map(|mesh| {
                 Some(((native_stream(&mesh.id)?, mesh.scope_record_index), mesh))
             })),
-            canvases: unique_values(records.design_canvas_images.iter().filter_map(|image| {
+            canvases: unique_index(records.design_canvas_images.iter().filter_map(|image| {
                 Some(((native_stream(&image.id)?, image.scope_record_index), image))
             })),
-            decals: unique_values(records.design_decal_images.iter().filter_map(|image| {
+            decals: unique_index(records.design_decal_images.iter().filter_map(|image| {
                 Some((
                     (native_stream(&image.id)?, image.scope_record_index()),
                     image,
@@ -753,7 +753,7 @@ impl<'a> Read<'a> {
             scope,
             unordered_sketches: BTreeSet::new(),
             unordered_profile_entities: BTreeSet::new(),
-            sketch_entities: unique_values(planar.chain(spatial)),
+            sketch_entities: unique_index(planar.chain(spatial)),
             planar_entities: &sketches.entities,
             sketch_planes: sketches
                 .records

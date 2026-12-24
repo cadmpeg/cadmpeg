@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::identities;
 use super::typed::{IdentityMap, RewriteIdentities};
+use super::{arena, identities};
 use crate::ids::PointId;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::json;
@@ -262,5 +262,38 @@ fn full_fidelity_reference_rewrites_without_rewriting_identical_display_text() {
     assert_eq!(
         wire["endpoint_refs"],
         cadmpeg_core::json!(["scoped:native:point#1"])
+    );
+}
+
+#[test]
+fn a_long_arena_keeps_its_order_and_the_first_refusal() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let ids = (0..1000)
+        .map(|key| id(&key.to_string()))
+        .collect::<Vec<_>>();
+    let expected = (0..1000)
+        .map(|key| format!("test:occurrence:point#{key}"))
+        .collect::<Vec<_>>();
+    let rewritten = arena(&ctx, ids.clone(), &|| {
+        IdentityMap::new(|source| Ok(source.replace("test:model:", "test:occurrence:")))
+    })
+    .unwrap();
+    assert_eq!(
+        rewritten.iter().map(PointId::as_str).collect::<Vec<_>>(),
+        expected
+    );
+
+    let refused = arena(&ctx, ids, &|| {
+        IdentityMap::new(|source| match source {
+            "test:model:point#300" | "test:model:point#900" => {
+                Err(CodecError::malformed(format_args!("refused {source}")))
+            }
+            _ => Ok(source.to_owned()),
+        })
+    })
+    .unwrap_err();
+    assert!(
+        refused.to_string().contains("test:model:point#300"),
+        "{refused}"
     );
 }

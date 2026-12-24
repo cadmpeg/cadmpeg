@@ -5,6 +5,7 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use crate::brep::feature_source::FeatureSourceId;
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
@@ -365,6 +366,11 @@ impl Feature {
             .filter(|source| *source != FeatureSource::Reserved && self.names_object())
     }
 
+    /// The value of [`Feature::object_identity`].
+    pub(crate) fn object_value(&self) -> Option<u32> {
+        self.object_identity().and_then(FeatureSource::value)
+    }
+
     pub(crate) fn tree_parent_record_id(&self) -> Option<&str> {
         self.tree_parent.as_ref().and_then(TreeParent::record_id)
     }
@@ -546,19 +552,14 @@ pub(crate) struct FeatureHistory {
 }
 
 impl FeatureHistory {
-    /// The one feature of each source identifier. `None` marks an identifier
+    /// The one feature of each object identifier. `None` marks an identifier
     /// that more than one feature states.
     pub(crate) fn features_by_source(&self) -> HashMap<u32, Option<&Feature>> {
-        let mut by_source = HashMap::<u32, Option<&Feature>>::new();
-        for feature in &self.features {
-            if let Some(source) = feature.source_value() {
-                by_source
-                    .entry(source)
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(feature));
-            }
-        }
-        by_source
+        unique_index(
+            self.features
+                .iter()
+                .filter_map(|feature| Some((feature.object_value()?, feature))),
+        )
     }
 }
 

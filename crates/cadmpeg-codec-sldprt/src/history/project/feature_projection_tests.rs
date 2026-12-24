@@ -2,9 +2,7 @@
 //! Native history identity and classification tests.
 
 use crate::classification::TreeNodeRole;
-use crate::history::classify::{
-    feature_tree_node_role, principal_plane_in_history, scene_role_is_assumed,
-};
+use crate::history::classify::{feature_tree_node_role, scene_role_is_assumed, PrincipalPlanes};
 use crate::history::project::neutral_feature_id;
 use crate::history::tests::{feature, feature_input_lane};
 use crate::history::{enrich_design_classes, enrich_scene_classes, DesignClasses};
@@ -789,45 +787,46 @@ fn shifted_reserved_triplet_does_not_classify_principal_planes() {
     }
     scene.input_class = Some("moSceneFolder_c".into());
     let features = [scene, front.clone(), top.clone(), right.clone()];
-    let by_source = features
-        .iter()
-        .filter_map(|feature| Some((feature.source_id?, feature)))
-        .collect::<HashMap<_, _>>();
+    let planes = PrincipalPlanes::new(&features);
 
-    assert_eq!(
-        principal_plane_in_history(&front, &by_source, &features),
-        None
-    );
-    assert_eq!(
-        principal_plane_in_history(&top, &by_source, &features),
-        None
-    );
-    assert_eq!(
-        principal_plane_in_history(&right, &by_source, &features),
-        None
-    );
+    assert_eq!(planes.of(&front), None);
+    assert_eq!(planes.of(&top), None);
+    assert_eq!(planes.of(&right), None);
 }
 #[test]
 fn legacy_principal_plane_requires_a_complete_matching_triplet() {
     let front = feature("front", Some("2"), 0);
     let top = feature("top", Some("3"), 1);
     let right = feature("right", Some("4"), 2);
-    let features = [&front, &top, &right]
-        .into_iter()
-        .map(|feature| (feature.source_id.expect("required invariant"), feature))
-        .collect::<HashMap<_, _>>();
+    let mut features = [front.clone(), top, right];
     assert_eq!(
-        principal_plane_in_history(&front, &features, &[]),
+        PrincipalPlanes::new(&features).of(&front),
         Some(crate::classification::PrincipalPlane::Front)
     );
 
-    let mut mismatched = right.clone();
-    mismatched.kind = "Different".into();
-    let features = [&front, &top, &mismatched]
-        .into_iter()
-        .map(|feature| (feature.source_id.expect("required invariant"), feature))
-        .collect::<HashMap<_, _>>();
-    assert_eq!(principal_plane_in_history(&front, &features, &[]), None);
+    features[2].kind = "Different".into();
+    assert_eq!(PrincipalPlanes::new(&features).of(&front), None);
+}
+#[test]
+fn a_repeated_source_id_leaves_the_legacy_principal_planes() {
+    let front = feature("front", Some("2"), 0);
+    let top = feature("top", Some("3"), 1);
+    let right = feature("right", Some("4"), 2);
+    let mut extrusion = feature("extrusion", Some("3"), 3);
+    extrusion.xml_tag = "Extrusion".into();
+    let mut layer = feature("layer", Some("4"), 4);
+    layer.xml_tag = "Layer".into();
+    let features = [front, top.clone(), right.clone(), extrusion.clone(), layer];
+    let planes = PrincipalPlanes::new(&features);
+    assert_eq!(
+        planes.of(&top),
+        Some(crate::classification::PrincipalPlane::Top)
+    );
+    assert_eq!(
+        planes.of(&right),
+        Some(crate::classification::PrincipalPlane::Right)
+    );
+    assert_eq!(planes.of(&extrusion), None);
 }
 #[test]
 fn idless_legacy_principal_planes_require_an_exact_bounded_triplet() {
@@ -839,16 +838,13 @@ fn idless_legacy_principal_planes_require_an_exact_bounded_triplet() {
     let records = [front.clone(), top.clone(), right.clone(), successor.clone()];
 
     assert_eq!(
-        principal_plane_in_history(&front, &HashMap::new(), &records),
+        PrincipalPlanes::new(&records).of(&front),
         Some(crate::classification::PrincipalPlane::Front)
     );
 
     let mut unbounded = records.clone();
     unbounded[3].kind = unbounded[0].kind.clone();
-    assert_eq!(
-        principal_plane_in_history(&front, &HashMap::new(), &unbounded),
-        None
-    );
+    assert_eq!(PrincipalPlanes::new(&unbounded).of(&front), None);
 
     let second_front = feature("front-2", None, 20);
     let second_top = feature("top-2", None, 21);
@@ -865,10 +861,7 @@ fn idless_legacy_principal_planes_require_an_exact_bounded_triplet() {
         second_right,
         second_successor,
     ];
-    assert_eq!(
-        principal_plane_in_history(&ambiguous[0], &HashMap::new(), &ambiguous),
-        None
-    );
+    assert_eq!(PrincipalPlanes::new(&ambiguous).of(&ambiguous[0]), None);
 }
 #[test]
 fn hole_profile_rejects_more_than_supported_dimension_roles() {

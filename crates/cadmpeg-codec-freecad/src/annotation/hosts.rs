@@ -2,8 +2,9 @@
 //! The drawing record or the annotation that each annotation object lies on.
 
 use std::collections::HashMap;
-use std::hash::Hash;
 use std::ops::ControlFlow;
+
+use cadmpeg_core::graph::follow;
 
 use cadmpeg_ir::drawings::DrawingId;
 
@@ -170,33 +171,6 @@ fn listers(drawings: &[DrawingRecord], targets: &LinkTargets) -> HashMap<String,
         }
     }
     listers
-}
-
-/// What the chain of `step` that starts at `start` ends in. `known` keeps the
-/// answer for each link, so each link is followed once. A chain that returns
-/// to a link ends in nothing.
-pub(crate) fn follow<K: Copy + Eq + Hash, A: Copy>(
-    start: K,
-    known: &mut HashMap<K, Option<A>>,
-    step: impl Fn(K) -> ControlFlow<Option<A>, K>,
-) -> Option<A> {
-    let mut chain = Vec::new();
-    let mut link = start;
-    let answer = loop {
-        if let Some(answer) = known.get(&link) {
-            break *answer;
-        }
-        known.insert(link, None);
-        chain.push(link);
-        match step(link) {
-            ControlFlow::Break(answer) => break answer,
-            ControlFlow::Continue(next) => link = next,
-        }
-    };
-    for link in chain {
-        known.insert(link, answer);
-    }
-    answer
 }
 
 /// The property whose first link names what the annotation lies on.

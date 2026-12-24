@@ -489,13 +489,10 @@ pub(crate) fn enrich_history_cosmetic_thread_diameters(
 ) {
     for history in histories {
         let mut features_by_id = HashMap::new();
-        let mut features_by_source = HashMap::new();
         for feature in &history.features {
             features_by_id.entry(feature.id.as_str()).or_insert(feature);
-            if let Some(source) = feature.source_id {
-                features_by_source.insert(source, feature);
-            }
         }
+        let features_by_source = history.features_by_source();
         let mut candidates = HashMap::<String, Option<f64>>::new();
         for lane in lanes {
             for selection in &lane.surface_selections {
@@ -570,7 +567,7 @@ pub(crate) fn enrich_history_cosmetic_thread_diameters(
 
 fn threaded_hole_major_diameter(
     feature: &crate::records::Feature,
-    features_by_source: &HashMap<FeatureSource, &crate::records::Feature>,
+    features_by_source: &HashMap<u32, Option<&crate::records::Feature>>,
     history_features: &[crate::records::Feature],
 ) -> Option<f64> {
     if classify(feature) != Some(FeatureClass::Hole)
@@ -597,7 +594,8 @@ fn threaded_hole_major_diameter(
             {
                 let record = FeatureSource::try_from(child)
                     .ok()
-                    .and_then(|source| features_by_source.get(&source).copied())
+                    .and_then(FeatureSource::value)
+                    .and_then(|source| features_by_source.get(&source).copied().flatten())
                     .or_else(|| {
                         let mut matches = history_features
                             .iter()
@@ -711,7 +709,7 @@ mod thread_diameter_tests {
             .into_iter()
             .map(|name| FeatureContent::Dimension(name.into()))
             .collect();
-        let sources = HashMap::from([(profile.source_id.unwrap(), &profile)]);
+        let sources = HashMap::from([(11, Some(&profile))]);
         assert_eq!(
             threaded_hole_major_diameter(&hole, &sources, std::slice::from_ref(&profile)),
             Some(3.0)
