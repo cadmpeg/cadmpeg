@@ -372,10 +372,10 @@ fn travel(profile: &OrderedSelection, reversed: bool, read: &Read<'_>) -> Extrud
     };
     match normal {
         Some(normal) => ExtrudeDirection::Along {
-            direction: Construction::<kinds::Direction>::new(
+            direction: Box::new(Construction::<kinds::Direction>::new(
                 Vec::new(),
                 Some(if reversed { normal.negated() } else { normal }),
-            ),
+            )),
             lengths_along_normal: None,
         },
         None => ExtrudeDirection::ProfileNormal {

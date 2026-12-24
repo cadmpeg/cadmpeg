@@ -1138,11 +1138,13 @@ fn bind_one_extrude_profile_selection_indexed(
                     if turned_profile {
                         break 'feature_edit;
                     }
+                    // The curves of several profiles do not state them.
+                    let stated = profiles.len() == 1;
                     if let Ok(resolved) =
                         ProfileRef::spatial_sketch_profiles(spatial_sketch.id.clone(), profiles)
                     {
                         *profile = resolved;
-                        if assumed {
+                        if assumed && stated {
                             scoped_resolution
                                 .profile_work
                                 .note_spatial_transition_assumed();

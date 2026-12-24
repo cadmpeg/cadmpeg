@@ -4792,7 +4792,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Need.** A frame on a spatial Sketch without a nested selection, and the stored body of its Extrude transition.
 
-**Note.** On a Sketch with more than one profile, the decoder states every distinct profile of such a frame only when the far caps of the Extrude transition certify their union; otherwise the frame stays a native spatial-Sketch selection with `feature.design-operand-native` and `feature.profile-region-unresolved`. On a Sketch with one profile, and for profiles that the selection groups or a nested region selection name, the decoder states the profiles when the far caps do not certify them, with `feature.spatial-profile-transition-assumed`.
+**Note.** On a Sketch with more than one profile, the decoder selects every distinct profile of such a frame only when the far caps of the Extrude transition certify their union; otherwise the frame stays a native spatial-Sketch selection with `feature.design-operand-native` and `feature.profile-region-unresolved`. On a Sketch with one profile, and for one profile that the selection groups or a nested region selection name, the decoder states the profile when the far caps do not certify it, with `feature.spatial-profile-transition-assumed`. A selection of several profiles stays a native pick with `feature.profile-region-unresolved`.
 
 ### DR-781. Planar Sketch selections with secondary curve identities
 

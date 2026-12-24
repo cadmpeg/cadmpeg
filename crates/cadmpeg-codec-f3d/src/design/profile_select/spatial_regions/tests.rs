@@ -479,8 +479,9 @@ fn an_extrude_binds_the_profile_of_the_spatial_sketch_that_its_operand_names() {
     assert!(inferred, "no transition certifies the profile");
     assert_eq!(reasons, Vec::<String>::new());
 
-    let (profile, _, reasons) = bound(&[square(), vec![vec![(5, 0)]]], UP);
+    let (profile, inferred, reasons) = bound(&[square(), vec![vec![(5, 0)]]], UP);
     assert_eq!(profile, profiles(vec![0, 1]));
+    assert!(!inferred, "the pick stays native");
     let [reason] = reasons.as_slice() else {
         panic!("one reason: {reasons:?}")
     };

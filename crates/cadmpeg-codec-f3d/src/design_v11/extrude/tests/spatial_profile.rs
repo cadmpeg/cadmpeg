@@ -5,6 +5,8 @@ use super::*;
 use cadmpeg_ir::design::ids::SpatialSketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{SpatialCurve, SpatialSketch};
 
+use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+
 /// An extrusion whose profile operand names a spatial sketch with the entity
 /// `edge`, and the id of that entity.
 fn over_spatial_sketch(reversed: bool) -> (Document, SpatialSketchEntityId) {
@@ -91,4 +93,36 @@ fn an_unresolved_profile_is_a_native_pick_within_its_spatial_sketch() {
         }
     );
     assert_eq!(reversed(&stated), Some(true));
+}
+
+#[test]
+fn the_unresolved_profile_of_an_emboss_names_no_spatial_sketch() {
+    let (extruded, _) = over_spatial_sketch(true);
+    let operand = extruded.records.design_parameter_scopes[0]
+        .extrude_profile()
+        .cloned();
+    let mut scope = crate::design_v11::body::tests::scope(DesignFeatureKind::Emboss);
+    crate::test_support::read_emboss_construction(&mut scope, [1, 0]);
+    let DesignScopePayloadMut::Emboss(Some(construction)) = scope.payload_mut() else {
+        panic!("an emboss construction")
+    };
+    construction.sketch_profile = operand;
+    let mut document = Document::new([scope]).groups([
+        group(0, 41, &[101], DesignOperandRole::PROFILE),
+        group(2, 48, &[51], DesignOperandRole::ROLE_0X10),
+    ]);
+    document.records.design_sketch_placements = extruded.records.design_sketch_placements;
+    document.sketches = extruded.sketches;
+    let stated = document.stated();
+    let FeatureOperation::Emboss(emboss) = &stated.operation else {
+        panic!("expected an emboss")
+    };
+    assert_eq!(names(&emboss.profile), [101]);
+    let Picks::Named(picks) = &emboss.profile.picks else {
+        panic!("named picks")
+    };
+    assert_eq!(
+        picks.as_slice()[0].target,
+        PickTarget::Native { within: None }
+    );
 }
