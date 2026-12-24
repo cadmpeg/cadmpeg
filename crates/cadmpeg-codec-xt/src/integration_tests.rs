@@ -496,7 +496,7 @@ fn an_intersection_edge_range_within_the_cache_fit_decodes_unchanged() {
 }
 
 #[test]
-fn a_blend_supported_edge_range_past_the_cache_decodes_clamped_to_the_cache() {
+fn a_blend_supported_edge_range_past_the_cache_decodes_on_a_curve_that_spans_it() {
     let mut ir = cadmpeg_parasolid::test_support::intersection::intersection_on_blend(
         0.25,
         Some(1),
@@ -510,27 +510,25 @@ fn a_blend_supported_edge_range_past_the_cache_decodes_clamped_to_the_cache() {
     let written = edge_ranges(&ir.geometry);
     let decoded = decode(&written_file(&ir)).unwrap();
     let model = &decoded.ir().geometry;
-    let [domain] = model
+    let read = edge_ranges(model);
+    let edge = read
+        .iter()
+        .position(|edge| holds_edge(std::slice::from_ref(edge), &written[0]))
+        .expect("the edge with its stated range");
+    let carrier = model.edges[edge].carrier.curve().expect("the edge curve");
+    let curve = model
         .curves
         .iter()
-        .filter_map(|curve| match curve.geometry.solved() {
-            Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(cache)) => {
-                cadmpeg_ir::eval::nurbs_curve_parameter_domain(cache)
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>()[..]
+        .find(|curve| curve.id == *carrier)
+        .expect("the curve record");
+    let Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(cache)) = curve.geometry.solved()
     else {
-        panic!("one solved B-curve cache")
+        panic!("a solved B-curve")
     };
-    let clamped = (
-        written[0].0,
-        written[0].1,
-        Some(range.map(|value| value.clamp(domain[0], domain[1]))),
-    );
-    assert!(domain[1] < range[1]);
-    assert!(holds_edge(&edge_ranges(model), &clamped));
+    let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(cache)
+        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .expect("a knot domain");
+    assert!(domain[0] <= range[0] && range[1] <= domain[1]);
 }
 
 #[test]
