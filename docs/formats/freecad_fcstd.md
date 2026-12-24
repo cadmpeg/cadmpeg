@@ -616,6 +616,14 @@ locus from the sketch root point. The persisted endpoint-one selector of an isol
 to the point entity, not to a nonexistent curve endpoint. Negative indices resolve through the
 ordered external-reference entities. Invalid indices, unresolved operands, and future family codes
 remain explicit native relations rather than being guessed.
+A perpendicular constraint whose two operands each name an end of a curve makes the two ends one point
+and the curves perpendicular there. In `corpus/freecad_fcstd/fixtures/cam/cam-1.1.4.FCStd`, sketch
+`Sketch003`, constraint index 16 relates the start of an arc to the end of a line; no other constraint
+joins these ends, the stored ends coincide, and the line passes through the arc center. CADIR decision:
+for two lines, or a line and a circular arc, this constraint is a `Perpendicular` relation of the curves
+and a `Coincident` relation of the ends, whose id is the id of the first with `:ends`. The stored `Value`
+angle is the source option `value` of the first. At other points or on other curves the constraint stays
+native. Loss `design.sketch-relation-native` names the fact that a native constraint lacks.
 CADIR decision: a missing or malformed `Type` is retained as a native constraint with kind
 `missing_type` or `malformed_type`; a numeric code outside the known family range is retained as
 `unknown_future_constraint`. None of these cases is projected as `Disabled`.
@@ -633,8 +641,9 @@ case-sensitive. An absent or empty `Name` supplies no name path. A repeated name
 first constraint in list order that stores it. An expression can refer to a named constraint with
 `object.Constraints.name`, where `object` is the sketch object's persisted name.
 
-CADIR decision: concurrent index and name bindings emit `sketch.constraint-binding-conflict`;
-neither binding enters the neutral parameter. Exact expression records remain native.
+CADIR decision: an index binding and a name binding of one constraint with the same expression text are
+one binding. Where the texts differ, they emit `sketch.constraint-binding-conflict`, and neither binding
+enters the neutral parameter. Exact expression records remain native.
 
 An expression binding is retained independently from its target property's cached scalar. The
 neutral parameter carries the exact decoded expression, evaluated canonical value, scalar-property
@@ -2511,7 +2520,10 @@ from `AngleXU` when present, else `AxisAngle`. The `gp_Ax2` reflection for norma
 only to `AngleXU`, the key that `GeomConic::getAngleXU` writes. No file under `corpus/` stores
 `MajorAngle`, `AxisAngle`, or a two-component major-axis direction with a normal `-Z`. The decoder
 reads these keys as sketch angles or directions, applies the normal only to the parameter
-interval, and charges `sketch.conic-normal-assumed` naming the key when the normal is `-Z`. Sketch endpoint positions 1 and 2 select the start and end of the
+interval, and charges `sketch.conic-normal-assumed` naming the key when the normal is `-Z`. In
+`corpus/freecad_fcstd/fixtures/sketch_conics.FCStd` the ends of the arcs of ellipse, hyperbola, and
+parabola, from `AngleXU` and the bounds with normal `+Z`, are the vertices of the stored sketch shape.
+No sketch under `corpus/` stores a normal `-Z`. Sketch endpoint positions 1 and 2 select the start and end of the
 counterclockwise interval. An absent `AngleXU` on a circular arc is zero; an ellipse, hyperbola,
 or parabola with no axis angle or direction stays a named native geometry record. An absent
 normal component takes its value in the default normal `(0, 0, 1)`. A normal component that is
@@ -2540,6 +2552,12 @@ The neutral knot vector prepends the last `q` entries before the final `m` entri
 entries of `U`, each plus `b - a`. It appends the first `q` poles and weights to
 the stored poles and weights. The periodic flag stays set. The neutral domain is
 `[a,b]`; the extension preserves the rational basis and its parameter values.
+An internal alignment names a pole or a knot by `InternalAlignmentIndex`, from zero. A pole circle has its
+center at the pole and the weight of the pole as its radius. The knot index counts the stored `Knot`
+records, not their multiplicities: in `corpus/freecad_fcstd/fixtures/sketch_constraints.FCStd` the cubic
+of sketch `SplineWeightRelation` stores two knots of multiplicity 4, and the point aligned to knot 1 is at
+the end of the curve. The neutral role `Knot(i)` names the first entry of the neutral knot vector with the
+value of that knot. An index past the stored poles or knots leaves the alignment native.
 A declared count or multiplicity sum that disagrees with these relations is malformed.
 A record with no admitted finite planar neutral representation remains native with a loss.
 
@@ -2549,7 +2567,9 @@ list, and point-on-object retains the point locus separately from its supporting
 The third operand of a symmetry relation is either a whole line, which is the mirror axis, or a
 vertex, which is the center of point symmetry. A vertex is a start or end position of an open
 curve, the mid position of a conic, a point entity, or the root point. A line segment has no
-neutral mid locus, so a relation about a line's mid position remains native. Refraction retains its two curve loci,
+neutral mid locus, so a relation about a line's mid position remains native. A parabola stores its vertex
+in `CenterX` and `CenterY`. CADIR decision: a constraint on the mid position of a parabola states a point
+at the vertex, whose role is `fcstd:parabola_vertex`, and charges `design.sketch-locus-assumed`. Refraction retains its two curve loci,
 interface entity, and dimensionless index ratio. Spline weights remain dimensionless parameters,
 and internal-alignment helpers retain their conic or spline family plus control-point or knot index.
 Group relations retain their ordered handle and member loci. Text relations additionally decode
