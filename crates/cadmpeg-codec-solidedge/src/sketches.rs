@@ -8,7 +8,7 @@
 //! projects. Stored lengths are metres; the design states millimetres.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -19,7 +19,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, Planar, PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
+    EllipseAxes, EntityDefinition, Planar, PlanarCurve, Sketch, SketchEntity, SketchPlane,
+    SketchSolve,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
@@ -663,32 +664,32 @@ fn arc_direction(bytes: &[u8]) -> Option<u8> {
     bytes.get(arc_2d::DIRECTION).copied()
 }
 
-/// An elliptical arc (§5.2). The model ellipse has its major axis first, so a
-/// ratio above one turns the stored axis and the angles by a quarter turn.
+/// An elliptical arc (§5.2). The ratio is the second radius over the first.
 fn elliptical_arc(bytes: &[u8]) -> Option<PlanarCurve> {
     let axis = point(bytes, elliptical_arc_2d::AXIS_X)?.get();
     let ratio = View::f64_le_at(bytes, elliptical_arc_2d::RATIO)?;
     let along = axis.u.hypot(axis.v);
-    let first = PositiveLength::new(along)?;
-    let second = PositiveLength::new(along * ratio)?;
-    let direction = UnitVector2::new([axis.u / along, axis.v / along])?;
-    let (major, radii, turn) = if ratio > 1.0 {
-        (direction.quarter_turn(), [second, first], FRAC_PI_2)
-    } else {
-        (direction, [first, second], 0.0)
+    let stored = EllipseAxes {
+        angle: 0.0,
+        radii: [along, along * ratio],
+        range: Some([
+            View::f64_le_at(bytes, elliptical_arc_2d::START_ANGLE)?,
+            View::f64_le_at(bytes, elliptical_arc_2d::END_ANGLE)?,
+        ]),
     };
-    let angle = |at: usize| Angle::new(View::f64_le_at(bytes, at)? - turn);
-    let mut range = [
-        angle(elliptical_arc_2d::START_ANGLE)?,
-        angle(elliptical_arc_2d::END_ANGLE)?,
-    ];
+    let axes = stored.major_first();
+    let [start, end] = axes.range?;
+    let mut range = [Angle::new(start)?, Angle::new(end)?];
     if *bytes.get(elliptical_arc_2d::DIRECTION)? == CLOCKWISE {
         range.reverse();
     }
     Some(PlanarCurve::Ellipse {
         center: point(bytes, elliptical_arc_2d::CENTER_X)?,
-        major,
-        radii,
+        major: stored.major_direction(UnitVector2::new([axis.u / along, axis.v / along])?),
+        radii: [
+            PositiveLength::new(axes.radii[0])?,
+            PositiveLength::new(axes.radii[1])?,
+        ],
         range: Some(increasing(range)?),
     })
 }

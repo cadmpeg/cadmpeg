@@ -501,8 +501,7 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
             ..Default::default()
         },
         &mut Vec::new(),
-    )
-    .unwrap();
+    );
     let half = parameters
         .iter()
         .find(|parameter| parameter.name == "Half")

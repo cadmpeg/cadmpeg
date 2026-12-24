@@ -82,16 +82,16 @@ pub(crate) fn layers(form: StreamForm, stream: &[u8]) -> (DialectLayers, Vec<Los
             .map(|schema| (schema, Carrier::new(STREAM_CARRIER.to_owned())))
             .into_iter()
             .collect();
-        for message in cadmpeg_parasolid::push_extras(
+        let report = cadmpeg_parasolid::add_layers(
             &mut layers,
-            cadmpeg_parasolid::extra_layers(carriers, crate::XtCodec::VERIFIED_PARASOLID_GRAMMARS),
-        ) {
+            carriers,
+            crate::XtCodec::VERIFIED_PARASOLID_GRAMMARS,
+        );
+        for message in report.collisions {
             losses.push(XtLossCode::SourceDialectLayerCollision.note(message));
         }
-        for layer in layers.iter() {
-            if let Some(message) = cadmpeg_parasolid::unverified_message(layer) {
-                losses.push(XtLossCode::SourceKernelDialectUnverified.note(message));
-            }
+        for message in report.unverified {
+            losses.push(XtLossCode::SourceKernelDialectUnverified.note(message));
         }
     }
     (layers, losses)

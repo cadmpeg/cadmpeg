@@ -4913,8 +4913,9 @@ Parameters carry no declared per-parameter unit (`unit` is omitted), because
 value objects store a quantity code and SI value rather than a display unit.
 Neutral literals use the document authoring unit (§2.2) for length and angle
 when present (else `m` and `rad`), and storage units `kg`, `m²`, and `m³` for
-mass, area, and volume, rounded to 15 significant digits. Cached parameter
-values remain in canonical units.
+mass, area, and volume. The number of a literal is the shortest decimal whose
+canonical value equals the stored value to 15 significant digits. Cached
+parameter values remain in canonical units.
 
 ### 17.2 Variable value objects
 

@@ -3,6 +3,7 @@
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
+use crate::design::decode::scope_tables::SCOPE_MEMBER_BYTE;
 use crate::layout::{
     derived_instance_count_prefix as count_prefix, derived_instance_guid_trailer as guid_trailer,
     derived_instance_matrix as matrix_layout, derived_instance_prefix as prefix_layout,
@@ -383,69 +384,112 @@ fn read_relation(
     Ok(Some(relation))
 }
 
+/// The relation of a `DerivedInstance` scope, whose no-result and rolled-back
+/// flags are clear.
 fn relation_frame(
     ctx: &DecodeContext<'_>,
     frame: &[u8],
     scope_record_index: u32,
     owner_type: &str,
 ) -> ReadResult<DesignDerivedInstanceRelation> {
+    let step = step_frame(ctx, frame, scope_record_index, owner_type)?;
+    if step.flags == [false; 2] {
+        Ok(step.relation)
+    } else {
+        Err(ReadError::Form)
+    }
+}
+
+/// One occurrence step.
+pub(in crate::design::decode) struct OccurrenceStep {
+    pub(in crate::design::decode) relation: DesignDerivedInstanceRelation,
+    /// Whether the step stores the scope-member byte.
+    pub(in crate::design::decode) member_byte: bool,
+    /// The no-result flag and the rolled-back flag.
+    pub(in crate::design::decode) flags: [bool; 2],
+}
+
+/// The occurrence step `frame`, when it names the record `owner` of type
+/// `owner_type`.
+pub(in crate::design::decode) fn occurrence_step(
+    ctx: &DecodeContext<'_>,
+    frame: &[u8],
+    owner: u32,
+    owner_type: &str,
+) -> Result<Option<OccurrenceStep>, CodecError> {
+    match step_frame(ctx, frame, owner, owner_type) {
+        Ok(step) => Ok(Some(step)),
+        Err(ReadError::Form) => Ok(None),
+        Err(ReadError::Codec(error)) => Err(error),
+    }
+}
+
+fn step_frame(
+    ctx: &DecodeContext<'_>,
+    frame: &[u8],
+    owner: u32,
+    owner_type: &str,
+) -> ReadResult<OccurrenceStep> {
     if frame.get(header_layout::LEN..prefix_layout::REFERENCE_MARKER) != Some(&[0; 10]) {
         return Err(ReadError::Form);
     }
     let mut at = prefix_layout::REFERENCE_MARKER;
     let carrier_reference = read_reference(ctx, frame, &mut at)?;
-    match frame.get(at) {
-        Some(0) => {
-            if take(frame, &mut at, 2)? != [0; 2] {
-                return Err(ReadError::Form);
+    for member_byte in [false, true] {
+        match step_tail(ctx, frame, at, member_byte) {
+            Ok((flags, middle_reference, scope_reference))
+                if scope_reference.target == u64::from(owner)
+                    && scope_reference.matches_type(owner_type) =>
+            {
+                return Ok(OccurrenceStep {
+                    relation: DesignDerivedInstanceRelation {
+                        carrier_reference,
+                        middle_reference,
+                        scope_reference,
+                        carrier: None,
+                    },
+                    member_byte,
+                    flags,
+                });
             }
+            Ok(_) | Err(ReadError::Form) => {}
+            Err(error) => return Err(error),
         }
-        Some(1) => {
-            if take(frame, &mut at, 3)? != [1, 0, 0] {
-                return Err(ReadError::Form);
-            }
-        }
-        _ => return Err(ReadError::Form),
     }
+    Err(ReadError::Form)
+}
+
+type StepTail = (
+    [bool; 2],
+    DesignDerivedInstanceReference,
+    DesignDerivedInstanceReference,
+);
+
+/// The flags and the last two references of the step `frame`, whose carrier
+/// reference ends at `at`.
+fn step_tail(
+    ctx: &DecodeContext<'_>,
+    frame: &[u8],
+    mut at: usize,
+    member_byte: bool,
+) -> ReadResult<StepTail> {
+    if member_byte && take(frame, &mut at, 1)? != [SCOPE_MEMBER_BYTE] {
+        return Err(ReadError::Form);
+    }
+    let &[no_result @ (0 | 1), rolled_back @ (0 | 1)] = take(frame, &mut at, 2)? else {
+        return Err(ReadError::Form);
+    };
     let middle_reference = read_reference(ctx, frame, &mut at)?;
     if take(frame, &mut at, 1)? != [0] {
         return Err(ReadError::Form);
     }
     let scope_reference = read_reference(ctx, frame, &mut at)?;
-    if at != frame.len()
-        || scope_reference.target != u64::from(scope_record_index)
-        || !scope_reference.matches_type(owner_type)
-    {
+    if at != frame.len() {
         return Err(ReadError::Form);
     }
-    Ok(DesignDerivedInstanceRelation {
-        carrier_reference,
+    Ok((
+        [no_result == 1, rolled_back == 1],
         middle_reference,
         scope_reference,
-        carrier: None,
-    })
-}
-
-/// The plain relation of a creation step, with whether its carrier reference
-/// is followed by the flagged separator `01 00 00` of the 58-byte form.
-pub(in crate::design::decode) fn group_relation(
-    ctx: &DecodeContext<'_>,
-    frame: &[u8],
-    group_record_index: u32,
-    group_type: &str,
-) -> Result<Option<(DesignDerivedInstanceRelation, bool)>, CodecError> {
-    match relation_frame(ctx, frame, group_record_index, group_type) {
-        Ok(relation)
-            if relation.carrier_reference.type_guid.is_none()
-                && relation.middle_reference.type_guid.is_none()
-                && relation.scope_reference.type_guid.is_none() =>
-        {
-            let flagged =
-                frame.get(prefix_layout::REFERENCE_MARKER + reference_layout::LEN) == Some(&1);
-            Ok(Some((relation, flagged)))
-        }
-        Ok(_) => Ok(None),
-        Err(ReadError::Form) => Ok(None),
-        Err(ReadError::Codec(error)) => Err(error),
-    }
+    ))
 }

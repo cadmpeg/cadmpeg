@@ -176,8 +176,13 @@ fn deviation(ir: &CadIr, surface: &SurfaceId, fitted: NurbsSurface, ranges: [[f6
 fn an_extrusion_of_a_stored_spline_is_its_moved_directrix_of_degree_one_along_the_sweep() {
     let cases = [
         (Some([0.0, 2.0]), Some([10.0, 14.0]), false, [10.0, 14.0]),
-        (Some([-2.0, 0.0]), Some([10.0, 14.0]), true, [10.0, 14.0]),
-        (Some([-2.0, 0.0]), Some([10.0, 14.0]), true, [10.5, 13.25]),
+        (Some([0.0, 2.0]), Some([10.0, 14.0]), false, [10.5, 13.25]),
+        (
+            Some([-2.0, 0.0]),
+            Some([-1.75, -0.25]),
+            true,
+            [-1.75, -0.25],
+        ),
         (Some([-2.0, 0.0]), None, true, [-1.5, 0.0]),
         (None, Some([0.0, 2.0]), false, [0.0, 2.0]),
         (None, None, false, [0.25, 1.75]),
