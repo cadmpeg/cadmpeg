@@ -7,9 +7,7 @@ mod point_edges;
 mod reversed_torus;
 mod wire_edges;
 
-use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, EllipseCurve, HyperbolaCurve, LineCurve, ParabolaCurve,
-};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, HyperbolaCurve, ParabolaCurve};
 use cadmpeg_ir::geometry::{PlacedCurve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;

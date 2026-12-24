@@ -159,6 +159,14 @@ fn circle_segments(radius: f64, span: f64, chord: f64, angle: f64) -> Option<usi
     Some(count.max(2))
 }
 
+/// The solved form of a curve, looking through placements.
+fn basis(geometry: &SolvedCurveGeometry) -> &SolvedCurveGeometry {
+    match geometry {
+        SolvedCurveGeometry::Transformed(placed) => basis(placed.basis()),
+        other => other,
+    }
+}
+
 /// The samples of `edge` to the `chord` and `angle` limits, under the
 /// edge's own work budget.
 pub(crate) fn samples<'t>(
