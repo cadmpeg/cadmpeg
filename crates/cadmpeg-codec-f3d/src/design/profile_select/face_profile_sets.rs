@@ -33,6 +33,7 @@ type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::planar::segment::point_chord_distance;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -45,7 +46,7 @@ use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{
     extrude_profile_group_operand_indices, extrude_profile_group_roots,
 };
-use crate::design::geometry::{point_in_polygon, point_segment_distance};
+use crate::design::geometry::point_in_polygon;
 use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory};
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
@@ -126,9 +127,11 @@ enum CapReading {
     Selected(Vec<i64>, PassedOver),
     /// Why no face set holds: a face carrier cannot be read, an inserted
     /// planar face has no unit normal, a selection that could be the profile
-    /// fails its checks, two such sets differ, or a cap over such faces or
-    /// such a face that reaches into a cap is unreadable.
+    /// fails its checks, or a cap over such faces or such a face that reaches
+    /// into a cap is unreadable.
     Disputed(&'static str),
+    /// Two face sets, each of which could be the profile.
+    Different,
     /// No cap selects a preceding face set that could be the profile, and
     /// the candidates the search passes over.
     Absent(PassedOver),
@@ -193,10 +196,12 @@ fn disputed(group: &str, reason: &str) -> LossNote {
 }
 
 /// Replace each native single-group Extrude face profile whose set its own
-/// transition infers with the inferred historical faces.
+/// transition infers with the inferred historical faces. `contradicted` takes
+/// each group that stays native although its transition states a face set.
 pub(crate) fn bind_extrude_face_profile_sets(
     extrusions: &mut [Extrusion<'_>],
     resolution: &FaceProfileSetResolution<'_>,
+    contradicted: &mut HashSet<String>,
 ) -> Result<Vec<LossNote>, CodecError> {
     let FaceProfileSetResolution {
         groups,
@@ -233,21 +238,34 @@ pub(crate) fn bind_extrude_face_profile_sets(
                 linear_tolerance,
                 ctx: local_ctx,
             };
-            let notes = bind_one(&mut extrusion, &local_resolution, SEARCH_LIMITS).ok()?;
-            Some((extrusion, notes))
+            let mut contradicted = HashSet::new();
+            let notes = bind_one(
+                &mut extrusion,
+                &local_resolution,
+                SEARCH_LIMITS,
+                &mut contradicted,
+            )
+            .ok()?;
+            Some((extrusion, notes, contradicted))
         });
         for (&idx, result) in eligible.iter().zip(results) {
             if !ctx.commit_fork(&result) {
                 break;
             }
-            let (extrusion, notes) = result.value;
+            let (extrusion, notes, groups) = result.value;
             extrusions[idx] = extrusion;
+            contradicted.extend(groups);
             losses.extend(notes);
             done += 1;
         }
     }
     for &idx in &eligible[done..] {
-        losses.extend(bind_one(&mut extrusions[idx], resolution, SEARCH_LIMITS)?);
+        losses.extend(bind_one(
+            &mut extrusions[idx],
+            resolution,
+            SEARCH_LIMITS,
+            contradicted,
+        )?);
     }
     Ok(losses)
 }
@@ -256,6 +274,7 @@ fn bind_one(
     extrusion: &mut Extrusion<'_>,
     resolution: &FaceProfileSetResolution<'_>,
     limits: SearchLimits,
+    contradicted: &mut HashSet<String>,
 ) -> Result<Vec<LossNote>, CodecError> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
@@ -322,8 +341,11 @@ fn bind_one(
     else {
         return Ok(Vec::new());
     };
-    let histories =
-        super::histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = crate::history_records::states::histories_of_scope(
+        &scope.id,
+        resolution.scope_histories,
+        resolution.histories,
+    );
     let Some((history, state, previous_state)) =
         crate::history_records::states::unique_history_state_pair(
             histories,
@@ -377,6 +399,7 @@ fn bind_one(
     }) {
         CapReading::Selected(faces, passed) => {
             if let Some(other) = deleted.filter(|other| other.faces != faces) {
+                contradicted.insert(group.clone());
                 return Ok(vec![disputed(
                     &group,
                     &format!(
@@ -403,6 +426,13 @@ fn bind_one(
             (SetRule::DeletedFaces, deleted.faces, note)
         }
         CapReading::Disputed(reason) => return Ok(vec![disputed(&group, reason)]),
+        CapReading::Different => {
+            contradicted.insert(group.clone());
+            return Ok(vec![disputed(
+                &group,
+                "two selections that can be the profile differ",
+            )]);
+        }
         CapReading::Capped => {
             return Ok(vec![F3dLossCode::FeatureExtrudeProfileFaceSearchCapped.note(
                 format!(
@@ -413,6 +443,7 @@ fn bind_one(
         }
     };
     let Some(ordered) = member_order(&members, &faces) else {
+        contradicted.insert(group.clone());
         return Ok(vec![disputed(
             &group,
             &format!("its inferred faces {faces:?} do not fill its members"),
@@ -447,7 +478,7 @@ fn bind_one(
 
 /// Whether the prologue of the scope at `scope` states that the profile normal
 /// of a face profile is the outward normal of the face.
-fn side_is_stated(prologue: Option<DesignExtrudePrologue>, scope: u64) -> bool {
+pub(crate) fn side_is_stated(prologue: Option<DesignExtrudePrologue>, scope: u64) -> bool {
     prologue.is_some_and(|prologue| {
         !prologue.direction_reversed()
             && prologue.solid_operation()
@@ -824,7 +855,7 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
     match (selections.next(), selections.next()) {
         (Some(faces), None) => CapReading::Selected(faces, passed),
         (None, _) => CapReading::Absent(passed),
-        (Some(_), Some(_)) => CapReading::Disputed("two selections that can be the profile differ"),
+        (Some(_), Some(_)) => CapReading::Different,
     }
 }
 
@@ -944,7 +975,7 @@ fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
         let clearance = rings
             .iter()
             .flat_map(|ring| (0..ring.len()).map(move |k| (ring[k], ring[(k + 1) % ring.len()])))
-            .map(|segment| point_segment_distance(point, segment))
+            .map(|segment| point_chord_distance(point, segment))
             .fold(f64::INFINITY, f64::min);
         parity && clearance > tolerance
     };

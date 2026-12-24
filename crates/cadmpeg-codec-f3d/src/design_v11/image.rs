@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Canvases and decals in the v11 design layer (§6.4).
 
+use std::collections::HashMap;
+
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::assets::AssetContent;
@@ -12,13 +14,67 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::dressup::{Decal, DecalPlacement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Fraction, Length, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
+use crate::design::features::{composed_name_loss, stored_name};
+use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::decal::DesignDecalPlacement;
+use crate::records::canvas::DesignCanvasImage;
+use crate::records::decal::{DesignDecalImage, DesignDecalPlacement};
+use crate::records::feature::scope::DesignFeatureKind;
+
+/// Give the canvases and decals of `features` the names that their image
+/// records store, and charge each of them that keeps a composed name.
+pub(super) fn names(
+    features: &mut [crate::design::features::Feature<'_>],
+    canvases: &[DesignCanvasImage],
+    decals: &[DesignDecalImage],
+    losses: &mut Vec<LossNote>,
+) {
+    let mut stored = HashMap::<(&str, u32), Option<&str>>::new();
+    let mut state = |id, record: u32, name| {
+        if let Some(stream) = native_stream(id) {
+            stored
+                .entry((stream, record))
+                .and_modify(|known| *known = known.filter(|known| Some(*known) == name))
+                .or_insert(name);
+        }
+    };
+    for image in canvases {
+        state(&image.id, image.scope_record_index, Some(image.label()));
+    }
+    for image in decals {
+        state(
+            &image.id,
+            image.scope_record_index(),
+            image
+                .placement
+                .as_ref()
+                .map(|placement| placement.image_name.as_str()),
+        );
+    }
+    for feature in features {
+        let scope = feature.scope;
+        if !matches!(
+            scope.kind(),
+            DesignFeatureKind::Canvas | DesignFeatureKind::Decal
+        ) || stored_name(scope).is_some()
+        {
+            continue;
+        }
+        let name = native_stream(&scope.id)
+            .and_then(|stream| *stored.get(&(stream, scope.record_index))?);
+        match name {
+            Some(name) => name.clone_into(&mut feature.name),
+            None => losses.push(composed_name_loss(scope, &feature.name)),
+        }
+    }
+}
 
 /// A canvas states its image, its frame and its opacity as options.
 pub(super) fn canvas(source: &mut Source<'_>) -> Option<FeatureOperation> {
@@ -125,10 +181,17 @@ pub(super) fn decal(source: &mut Source<'_>) -> Option<FeatureOperation> {
             AssetContent::Embedded { data } => pixel_size(data.as_bytes()),
             AssetContent::External { .. } => None,
         };
-        place(placement, pixels, source)
+        place(
+            placement,
+            stored.placement_layout_is_assumed(),
+            pixels,
+            source,
+        )
     });
     if placement.is_none() {
         source.unstated("the placement");
+    } else if stored.placement_layout_is_assumed() {
+        source.mark("value.placement", Exactness::Inferred);
     }
     Some(FeatureOperation::Decal(Box::new(Decal {
         image: image.id.clone(),
@@ -143,14 +206,15 @@ pub(super) fn decal(source: &mut Source<'_>) -> Option<FeatureOperation> {
 
 fn place(
     stored: &DesignDecalPlacement,
+    layout_is_assumed: bool,
     pixels: Option<[u32; 2]>,
     source: &mut Source<'_>,
 ) -> Option<DecalPlacement> {
     let [u, v, normal] = [stored.u_axis, stored.v_axis, stored.normal].map(Vector3::from);
-    if !stored.has_stated_layout() {
+    if layout_is_assumed {
         source.assume(
             F3dLossCode::DecalPlacementLayoutAssumed,
-            "the frame is read at the one position that closes the placement record (DR-484)",
+            "the record does not state type version 7 with its stored layout, and the frame is read in the first known layout that closes the record (DR-484)",
         );
     }
     if !stored.normal_is_parallel_to_axes() {

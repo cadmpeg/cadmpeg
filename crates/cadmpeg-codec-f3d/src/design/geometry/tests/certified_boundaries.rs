@@ -93,16 +93,66 @@ fn certified_pieces_separated_matches_every_pair_test() {
 fn certified_pieces_separated_rejects_exact_lines_that_share_an_endpoint() {
     let shared = Point2::new(1.0, 1.0);
     let left = [super::super::CertifiedPiece::Exact(
-        super::super::ProfileBoundarySegment::Line {
+        cadmpeg_ir::math::planar::segment::PlanarSegment::Line {
             start: Point2::new(0.0, 0.0),
             end: shared,
         },
     )];
     let right = [super::super::CertifiedPiece::Exact(
-        super::super::ProfileBoundarySegment::Line {
+        cadmpeg_ir::math::planar::segment::PlanarSegment::Line {
             start: shared,
             end: Point2::new(2.0, 0.0),
         },
     )];
     assert!(!super::super::certified_pieces_separated(&left, &right));
+}
+
+#[test]
+fn certified_loops_apart_are_disjoint_and_nested_or_crossing_ones_are_not() {
+    use super::super::{CertifiedProfileLoop, ProfileBoundary};
+    let loop_at = |offset: f64, scale: f64| {
+        let vertices =
+            triangle().map(|at| Point2::new(offset + scale * at.u, offset + scale * at.v));
+        ProfileBoundary::CertifiedLoop(CertifiedProfileLoop::from_vertices(&vertices).unwrap())
+    };
+    let first = loop_at(0.0, 1.0);
+    for (offset, scale, apart) in [
+        (5.0, 1.0, true),
+        (-0.5, 0.1, true),
+        (0.5, 0.2, false),
+        (0.5, 1.0, false),
+    ] {
+        let other = loop_at(offset, scale);
+        assert_eq!(first.is_provably_disjoint(&other), apart, "{offset}");
+        assert_eq!(other.is_provably_disjoint(&first), apart, "{offset}");
+    }
+}
+
+#[test]
+fn a_whole_circle_holds_the_points_inside_it_at_the_height_of_its_ends() {
+    use std::f64::consts::TAU;
+    let center = Point2::new(14.0, 5.0);
+    let radius = PositiveLength::new(3.0).unwrap();
+    for first in [0.0, 0.3, 4.0] {
+        for (start_angle, end_angle) in [(first, first + TAU), (first + TAU, first)] {
+            let circle = super::super::CertifiedProfileLoop::from_segments([PlanarSegment::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            }])
+            .unwrap();
+            let height = 3.0 * first.sin();
+            for v in [height.next_down(), height, height.next_up()] {
+                for (u, inside) in [(-9.0, false), (0.0, true), (9.0, false)] {
+                    let point = Point2::new(center.u + u, center.v + v);
+                    assert_eq!(
+                        circle.contains_point(point),
+                        inside,
+                        "{point:?} from {start_angle} to {end_angle}"
+                    );
+                }
+            }
+        }
+    }
 }

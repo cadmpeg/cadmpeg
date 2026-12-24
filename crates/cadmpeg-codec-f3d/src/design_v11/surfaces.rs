@@ -8,7 +8,9 @@ use cadmpeg_ir::design::construction::{kinds, Construction, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NameKind;
-use cadmpeg_ir::design::ops::body::{Extract, Kept, PieceForm, Split, SplitMode, SplitTool};
+use cadmpeg_ir::design::ops::body::{
+    Extract, Kept, PieceForm, ReverseBodies, Split, SplitMode, SplitTool,
+};
 use cadmpeg_ir::design::ops::shared::Law;
 use cadmpeg_ir::design::ops::surface::{
     DirectionRelation, Extend, ExtendLimit, ExtendMethod, FaceReference, ImplicitSection,
@@ -19,7 +21,7 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, NativeOption, NativeOptions, SheetOutput, SolidOutput, Solidify,
 };
 use cadmpeg_ir::design::selection::{
-    Fragment, PickDomain, PickTarget, Picked, Picks, SelectionRule, SetSelection,
+    Fragment, NativeOwner, PickDomain, PickTarget, Picked, Picks, SelectionRule, SetSelection,
 };
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::math::Vector3;
@@ -28,7 +30,9 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::body::{self, input, Source, MM_PER_CM};
 use super::{read, selections};
-use crate::design::feature_project::reverse_normal::unverified_bodies;
+use crate::design::feature_project::reverse_normal::{
+    foreign_bodies, foreign_records, unverified_bodies,
+};
 use crate::design::feature_project::unstitch::known_unstitch_frame;
 use crate::loss::F3dLossCode;
 use crate::records::feature::body_ops::{
@@ -449,12 +453,19 @@ fn direction(
 }
 
 /// A trim of the bodies of the first group by the members of the second. The
-/// cell table numbers the pieces that it removes.
+/// scope lists the pieces of each region that it removes.
 pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
     let groups = source.read.groups(source.scope);
     let (target, tool) = match groups {
         [target, tool] if target.role() == DesignOperandRole::BODIES_A => {
             (Some(*target), Some(*tool))
+        }
+        [tool]
+            if source
+                .scope
+                .unclosed_group_precedes(tool.scope_reference_ordinal) =>
+        {
+            (None, Some(*tool))
         }
         [target] if target.role() == DesignOperandRole::BODIES_A => (Some(*target), None),
         _ => (None, None),
@@ -483,7 +494,7 @@ pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
         tools,
         extend: None,
     });
-    let kept = removed(&targets, source);
+    let kept = removed(source);
     if kept.is_none() {
         source.unstated("the removed pieces");
     }
@@ -499,32 +510,23 @@ pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
     }))
 }
 
-/// The cells that the trim removes. A cell of one target is a piece of it.
-fn removed(targets: &SetSelection, source: &Source<'_>) -> Option<Kept<Dimension<bool>>> {
-    let table = source.read.trim_cells(source.scope)?;
-    let count = table.trailing_value;
-    let entries = table.cell_entries();
-    if u32::try_from(entries.len()).ok()? >= count {
+/// The pieces that the trim removes. Each is one of the numbered pieces of the
+/// face that its recipe names. A trim removes at least one piece, so an empty
+/// list is unread.
+fn removed(source: &Source<'_>) -> Option<Kept<Dimension<bool>>> {
+    let operation = source.read.trim_cells(source.scope)?;
+    if operation.removed_pieces.is_empty() {
         return None;
     }
-    let target = match &targets.picks {
-        Picks::Named(members) => match members.as_slice() {
-            [target] => target.target.clone(),
-            _ => PickTarget::Native { within: None },
-        },
-        _ => PickTarget::Native { within: None },
-    };
-    let mut pieces = BTreeSet::new();
-    let picks = entries
+    let picks = operation
+        .removed_pieces
         .iter()
-        .map(|entry| {
-            let index = u32::try_from(entry.ordinal)
-                .ok()?
-                .checked_sub(1)
-                .filter(|index| *index < count && pieces.insert(*index))?;
+        .map(|piece| {
+            let index = piece.number.get().checked_sub(1)?;
+            let fragment = Fragment::of(index, piece.partition?.piece_count);
             Some(Picked {
-                domain: Some(PickDomain::Fragment(Fragment::of(index, count))),
-                ..read::named(target.clone(), entry.record_index)
+                domain: Some(PickDomain::Fragment(fragment)),
+                ..read::named(PickTarget::Native { within: None }, piece.record_index)
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -557,6 +559,9 @@ pub(super) fn silhouette(
         1 => Some(Kept::Native(cadmpeg_core::nonblank_literal!(
             "f3d:silhouette_split_shelled_body"
         ))),
+        2 if stored.planar_cut => Some(Kept::All {
+            form: Some(PieceForm::Bodies),
+        }),
         2 => Some(Kept::Native(cadmpeg_core::nonblank_literal!(
             "f3d:silhouette_split_solid_body"
         ))),
@@ -583,43 +588,85 @@ pub(super) fn silhouette(
     }))
 }
 
+/// Whether the operand record of `pick` names no sketch, datum or origin
+/// entity.
+fn can_be_body(pick: &Picked) -> bool {
+    match &pick.target {
+        PickTarget::Native { within } => !matches!(
+            within,
+            Some(NativeOwner::Sketch(_) | NativeOwner::SpatialSketch(_))
+        ),
+        _ => false,
+    }
+}
+
 /// A reversal of the normals of the bodies of the scope's group.
 pub(super) fn reverse_normal(
     stored: Option<&DesignReverseNormalOperation>,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
     const BODIES: &str = "the reversed bodies";
-    let (bodies, group) = match stored {
-        Some(stored) => {
-            let record = stored.body_group.value;
-            let group = source.read.group_at(source.scope, record);
-            (source.listed([record], BODIES), group)
+    let group = match stored {
+        Some(stored) => source
+            .read
+            .group_at(source.scope, stored.body_group.value)
+            .filter(|group| !group.members().is_empty()),
+        None => source.group(DesignOperandRole::BODIES_A),
+    };
+    let types = source.read.index.design_types;
+    let mut foreign =
+        group.is_some_and(|group| !foreign_bodies(source.scope, group, types).is_empty());
+    let bodies: SetSelection = match (stored, group) {
+        (Some(_), Some(group)) => source.listed([group.record_index], BODIES),
+        (Some(stored), None) => {
+            let references = source.scope.reference_members().values().skip(1);
+            let references = references.copied().collect::<Vec<_>>();
+            if !references.is_empty() {
+                source.assume(
+                    F3dLossCode::FeatureReverseNormalBodyUnverified,
+                    format_args!(
+                        "the body group {} gives no member, and the later references {references:?} of the scope are taken as its members",
+                        stored.body_group.value
+                    ),
+                );
+            }
+            foreign = !foreign_records(source.scope, references.iter().copied(), types).is_empty();
+            source.records(references, BODIES)
         }
-        None => {
-            let group = source.group(DesignOperandRole::BODIES_A);
-            (source.members(group, BODIES), group)
-        }
+        (None, group) => source.members(group, BODIES),
+    };
+    foreign |= match &bodies.picks {
+        Picks::Named(picks) => picks.as_slice().iter().any(|pick| !can_be_body(pick)),
+        Picks::Unread | Picks::Rule { .. } => false,
     };
     let unverified = group.map_or_else(Vec::new, |group| {
-        unverified_bodies(source.scope, group, source.read.index.design_types)
+        unverified_bodies(source.scope, group, types)
     });
     if !unverified.is_empty() {
         source.assume(
             F3dLossCode::FeatureReverseNormalBodyUnverified,
             format_args!(
-                "the group members {unverified:?} are read as whole bodies, and the type table registers no whole-body record for them"
+                "the type table registers no whole-body record for the group members {unverified:?}{}",
+                if foreign { "" } else { ", which are read as whole bodies" }
             ),
         );
     }
-    FeatureOperation::Native {
-        kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
-        marker: None,
-        native_options: NativeOptions::from([(
-            cadmpeg_ir::codec_name!("f3d:bodies"),
-            NativeOption::Selection(bodies),
-        )]),
-        source_settings: NativeOptions::new(),
+    if stored.is_none() || foreign {
+        return FeatureOperation::Native {
+            kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
+            marker: None,
+            native_options: NativeOptions::from([(
+                cadmpeg_ir::codec_name!("f3d:bodies"),
+                NativeOption::Selection(bodies),
+            )]),
+            source_settings: NativeOptions::new(),
+        };
     }
+    FeatureOperation::ReverseBodies(Box::new(ReverseBodies {
+        bodies,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
 }
 
 /// A copy of the bodies whose entity ids end in the stored source suffixes.

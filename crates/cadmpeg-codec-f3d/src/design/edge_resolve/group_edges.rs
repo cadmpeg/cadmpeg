@@ -9,6 +9,9 @@ use super::{
     ScopeTreatmentInputs,
 };
 use crate::design::treatment_sets::{self, Bevel, Law, Scalar};
+use crate::history_records::states::{
+    effective_scope_previous_history_state_id, histories_of_scope,
+};
 use crate::history_records::AsmHistory;
 use crate::records::feature::scope::DesignScopePayload;
 use crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
@@ -248,6 +251,18 @@ impl<'a> treatment_sets::Records<'a> for ScopeRecords<'_, 'a> {
             .map(|owner| owner.record_index())
     }
 
+    fn scalar_record(&self, scalar: Scalar<'a>) -> Option<u32> {
+        match scalar {
+            Scalar::Owner(record) => self
+                .owners()
+                .iter()
+                .any(|owner| owner.record_index() == record)
+                .then_some(record),
+            Scalar::Lane { record, .. } => Some(record),
+            Scalar::Parameter(_) => None,
+        }
+    }
+
     fn is_edge(&self, record: u32) -> bool {
         self.index.operands.contains(&(self.key(), record))
     }
@@ -271,7 +286,7 @@ impl<'a> treatment_sets::Records<'a> for ScopeRecords<'_, 'a> {
 pub(crate) fn resolve<'a>(
     ctx: &DecodeContext<'_>,
     sources: Sources<'a>,
-    histories: &[AsmHistory],
+    (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
     losses: &mut Vec<LossNote>,
 ) -> Result<Resolved<'a>, CodecError> {
     let mut resolved = Resolved {
@@ -304,6 +319,7 @@ pub(crate) fn resolve<'a>(
                         sources.identities,
                         previous,
                         ctx,
+                        losses,
                     )?;
                     let edges =
                         super::mark_side_neighbor_selection(group, sources.operands, edges, losses);
@@ -317,8 +333,9 @@ pub(crate) fn resolve<'a>(
                         sources.groups,
                         sources.operands,
                         sources.identities,
-                        crate::history_records::states::effective_scope_previous_history_state_id(
-                            scope, histories,
+                        effective_scope_previous_history_state_id(
+                            scope,
+                            histories_of_scope(&scope.id, scope_histories, histories),
                         ),
                         ctx,
                     )?;
@@ -614,9 +631,15 @@ pub(crate) fn bind(
                     ));
                 }
                 let member_order_assumed = assumed.is_some();
+                let assigned = if whole || has_member_conflict || is_treatment {
+                    None
+                } else {
+                    assigned_member_slots(group, &members, slots, unresolved, operands)
+                };
                 let member_slots = peeled
                     .or(bound)
                     .or(assumed)
+                    .or(assigned)
                     .unwrap_or_else(|| member_slots(&members, slots, whole));
                 let member_evidence =
                     member_evidence(group, *state_id, &member_slots, whole, operands, identities);
@@ -673,9 +696,72 @@ pub(crate) fn bind(
                     });
                 }
             }
-            _ => {}
+            _ => {
+                if let Some(selection) = two_clause_selection(group, operands, identities) {
+                    group.selected = Some(selection);
+                }
+            }
         }
     }
+}
+
+/// The edges of the members whose reading assumes the two-clause tail of a
+/// recipe. The members whose words match the tail alone set the history state,
+/// and with two such states there is no selection. A member of another state
+/// and a member without such an edge keep the edges of their operands.
+fn two_clause_selection(
+    group: &DesignConstructionOperandGroup,
+    operands: &OperandIndex<'_>,
+    identities: &IdentityIndex<'_>,
+) -> Option<DesignGroupSelection> {
+    let tail = |member: u32| {
+        let operand = find_group_operand(group, member, operands)?;
+        Some((
+            operand.recipe_state_id?,
+            operand.two_clause_edge_slot.0?,
+            resolved_edge_operand(operand).is_none(),
+        ))
+    };
+    let members = group
+        .members()
+        .iter()
+        .map(|member| tail(member.value))
+        .collect::<Vec<_>>();
+    let mut states = members
+        .iter()
+        .flatten()
+        .filter_map(|(state, _, tail_alone)| tail_alone.then_some(*state));
+    let state_id = match states.next() {
+        Some(state_id) => state_id,
+        None => members.iter().flatten().next()?.0,
+    };
+    if states.any(|state| state != state_id) {
+        return None;
+    }
+    let member_slots = members
+        .iter()
+        .map(|member| member.and_then(|(state, slot, _)| (state == state_id).then_some(slot)))
+        .collect::<Vec<_>>();
+    let mut slots = Vec::new();
+    if member_slots.iter().all(Option::is_some) {
+        let mut seen = HashSet::new();
+        slots.extend(
+            member_slots
+                .iter()
+                .flatten()
+                .filter(|slot| seen.insert(**slot)),
+        );
+    }
+    let member_evidence =
+        member_evidence(group, state_id, &member_slots, true, operands, identities);
+    Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id,
+        member_slots,
+        slots,
+        inferred: true,
+        member_evidence,
+    })
 }
 
 type OperandIndex<'a> = HashMap<(Option<&'a str>, u32, u32), &'a DesignEdgeOperand>;
@@ -870,6 +956,45 @@ fn member_slots(members: &[Option<i64>], slots: &[i64], whole: bool) -> Vec<Opti
         .iter()
         .map(|own| own.filter(|slot| slots.contains(slot)))
         .collect()
+}
+
+/// The selected edge of each member of a set that leaves the `unresolved`
+/// operands out. The members that state no edge alone and are not left out take
+/// the edges that no member states, in member order, when there are as many.
+fn assigned_member_slots(
+    group: &DesignConstructionOperandGroup,
+    members: &[Option<i64>],
+    slots: &[i64],
+    unresolved: &[String],
+    operands: &OperandIndex<'_>,
+) -> Option<Vec<Option<i64>>> {
+    let open = group
+        .members()
+        .iter()
+        .zip(members)
+        .map(|(member, own)| {
+            own.is_none()
+                && find_group_operand(group, member.value, operands)
+                    .is_none_or(|operand| !unresolved.contains(&operand.id))
+        })
+        .collect::<Vec<_>>();
+    let unstated = slots
+        .iter()
+        .copied()
+        .filter(|slot| !members.contains(&Some(*slot)))
+        .collect::<Vec<_>>();
+    if unstated.is_empty() || unstated.len() != open.iter().filter(|open| **open).count() {
+        return None;
+    }
+    let mut unstated = unstated.into_iter();
+    let assigned = members.iter().zip(open).map(|(own, open)| {
+        if open {
+            unstated.next()
+        } else {
+            own.filter(|slot| slots.contains(slot))
+        }
+    });
+    Some(assigned.collect())
 }
 
 /// The edges that no member states, when they are as many as the members that

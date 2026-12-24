@@ -22,7 +22,7 @@ use surface_local::{
 
 use crate::geometry::helix::HelixCurveConstruction;
 use crate::geometry::laws::{LawExpression, LawFormula};
-use crate::geometry::nurbs::bezier::{homogeneous_spans, positive_controls};
+use crate::geometry::nurbs::bezier::{homogeneous_spans, positive_controls, split_into};
 use crate::geometry::nurbs::bounds::speed_bound_by;
 use crate::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use crate::geometry::pcurve::PcurveGeometry;
@@ -38,7 +38,7 @@ use crate::scalar::{
     NonZeroReal, PositiveReal, SegmentPosition, UnitCosine,
 };
 use crate::topology::{IncreasingParameterInterval, ParameterInterval};
-use crate::transform::Transform;
+use crate::transform::{Transform, Turn};
 use crate::units::{FinitePoint2, FiniteVector, UnitVector3};
 use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
@@ -54,8 +54,17 @@ pub fn curve_endpoints_coincident(endpoints: [Point3; 2], tolerance: f64) -> boo
 /// Resource policies for geometry evaluation.
 pub mod admission;
 
+/// Parameter-space curves on spline surfaces that are built from arcs.
+pub mod arc_chart;
+
+/// The radius of a blend along the edge that it replaced, from the rails of the
+/// blend.
+pub mod blend_rails;
+
 /// Evaluation under the caller decode resource limits.
 pub mod decode;
+/// The parameter range of an edge on its curve.
+pub mod edge_range;
 
 /// Polynomial B-spline approximation of native helix paths.
 pub mod helix_nurbs;
@@ -73,6 +82,8 @@ mod fast_nurbs;
 mod model_surface_point;
 mod near_point;
 pub mod nurbs_projection;
+/// Cubic B-spline approximation of planar offsets.
+pub mod offset_nurbs;
 mod pole_hull_bounds;
 mod polyline;
 pub(crate) mod projected_curve;
@@ -92,8 +103,8 @@ mod sweep_law;
 mod test_support;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
-pub use basis::differentiate_window_const;
 use basis::fill_bspline_basis;
+pub use basis::{differentiate_window_const, SpanBasis};
 use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use jet_section::rolling_ball_jet_section;
@@ -236,7 +247,13 @@ pub fn analytic_surface_parameters_solved(
             let axis = sphere_surface.frame().axis().as_raw();
             let ref_direction = sphere_surface.frame().reference().as_raw();
             let (x, y, z) = components(center, *axis, *ref_direction);
-            let (x, y, z) = (x?, y?, z?);
+            let (mut x, mut y, mut z) = (x?, y?, z?);
+            // A negative radius has at `(u, v)` the point opposite to the one
+            // that the positive radius has there.
+            if sphere_surface.radius().get() < 0.0 {
+                let opposite = |value: FiniteReal| FiniteReal::new(0.0 - value.get());
+                (x, y, z) = (opposite(x)?, opposite(y)?, opposite(z)?);
+            }
             Some(FinitePoint2::from_coordinates(
                 FiniteReal::atan2(y, x),
                 ExtendedReal::atan2(finite(z), ExtendedReal::hypot(x, y)),
@@ -707,12 +724,12 @@ fn split_rational_surface_patch(
         for line in 0..line_count {
             let row = line * v_count;
             let controls = &patch.controls[row..row + v_count];
-            bezier::split_homogeneous_bezier_into(
+            split_into(
                 controls,
                 fraction.get(),
                 &mut first_controls[row..row + v_count],
                 &mut second_controls[row..row + v_count],
-            )?;
+            );
         }
     } else if u_count <= STACK_CONTROLS {
         let mut column = [[0.0; 4]; STACK_CONTROLS];
@@ -722,12 +739,12 @@ fn split_rational_surface_patch(
             for (u, slot) in column.iter_mut().enumerate().take(u_count) {
                 *slot = patch.controls[u * v_count + line];
             }
-            bezier::split_homogeneous_bezier_into(
+            split_into(
                 &column[..u_count],
                 fraction.get(),
                 &mut left_col[..u_count],
                 &mut right_col[..u_count],
-            )?;
+            );
             for u in 0..u_count {
                 first_controls[u * v_count + line] = left_col[u];
                 second_controls[u * v_count + line] = right_col[u];
@@ -741,12 +758,7 @@ fn split_rational_surface_patch(
             for (u, slot) in column.iter_mut().enumerate() {
                 *slot = patch.controls[u * v_count + line];
             }
-            bezier::split_homogeneous_bezier_into(
-                &column,
-                fraction.get(),
-                &mut left_col,
-                &mut right_col,
-            )?;
+            split_into(&column, fraction.get(), &mut left_col, &mut right_col);
             for u in 0..u_count {
                 first_controls[u * v_count + line] = left_col[u];
                 second_controls[u * v_count + line] = right_col[u];
@@ -1660,22 +1672,6 @@ fn homogeneous_curve_sum(
             ))
         }),
     ))?
-}
-
-/// The bounded domain of a curve that an edge with no range runs over: its
-/// stored interval, or the effective knot domain of a clamped NURBS curve.
-/// Validation checks such an edge's vertices at its ends, and a writer that
-/// states the edge's range seeds its inversions from them.
-pub(crate) fn bounded_curve_domain(curve: &crate::geometry::Curve) -> Option<[f64; 2]> {
-    if let Some(range) = curve.parameter_range {
-        return Some(range.endpoints());
-    }
-    match curve.geometry.solved() {
-        Some(crate::geometry::SolvedCurveGeometry::Nurbs(nurbs)) if !nurbs.periodic() => {
-            nurbs_curve_parameter_domain(nurbs).map(IncreasingParameterInterval::endpoints)
-        }
-        _ => None,
-    }
 }
 
 /// The knots at index `degree` and at index `pole_count`, which bound the
@@ -4121,7 +4117,15 @@ fn model_curve_differential_by_id_inner(
                 ProceduralCurveDefinition::Helix(helix) => {
                     return helix_differential(helix, parameter);
                 }
-                _ => {}
+                definition => {
+                    if let (Some(offset), None) =
+                        (definition.plane_offset(), curve.geometry.solved())
+                    {
+                        return projected_curve::offset_differential(
+                            admission, index, offset, parameter,
+                        );
+                    }
+                }
             }
         }
         if let Some(cache) = curve.geometry.solved_cache() {
@@ -4201,7 +4205,13 @@ fn model_curve_differential_point_by_id_inner(
                     return helix_differential(helix, parameter)
                         .map(|differential| differential.point);
                 }
-                _ => {}
+                definition => {
+                    if let (Some(offset), None) =
+                        (definition.plane_offset(), curve.geometry.solved())
+                    {
+                        return projected_curve::offset_point(admission, index, offset, parameter);
+                    }
+                }
             }
         }
         let solved = curve.geometry.solved().ok_or(EvaluationFailure::NoValue)?;
@@ -4236,35 +4246,6 @@ fn subset_source_parameter(
     })
 }
 
-/// The admitted revolution axis scaled by the reciprocal of its length. The
-/// admission holds the length within `1e-9` of one without rescaling, and the
-/// rotation needs unit length to rounding.
-fn unit_length_axis(direction: UnitVector3) -> Vector3 {
-    let direction = *direction.as_raw();
-    scale_vector(direction, 1.0 / direction.norm())
-}
-
-fn rotate_vector_about_axis(vector: Vector3, axis: Vector3, angle: f64) -> Vector3 {
-    let cosine = angle.portable_cos();
-    let sine = angle.portable_sin();
-    vector_sum(&[
-        (cosine, vector),
-        (sine, axis.cross(vector)),
-        (axis.dot(vector) * (1.0 - cosine), axis),
-    ])
-}
-
-/// `point` rotated by `angle` about the unit `axis` through `axis_origin`.
-fn revolved_point(point: Point3, axis_origin: Point3, axis: Vector3, angle: f64) -> Point3 {
-    offset(
-        axis_origin,
-        &[(
-            1.0,
-            rotate_vector_about_axis(point_displacement(point, axis_origin), axis, angle),
-        )],
-    )
-}
-
 /// The point of a directrix revolved about an axis, or why it has none. A
 /// directrix point outside the finite range leaves the surface there, at the
 /// point its revolution reaches.
@@ -4280,10 +4261,10 @@ fn model_axis_revolution_point(
     if !angle.is_finite() {
         return Err(EvaluationFailure::NoValue);
     }
-    let axis = unit_length_axis(axis_direction);
+    let turn = Turn::new(axis_direction, angle);
     let point = model_curve_point_by_id(admission, index, directrix, parameter)
-        .map_err(|failure| failure.map(|point| revolved_point(point, axis_origin, axis, angle)))?;
-    admit_point(revolved_point(point.get(), axis_origin, axis, angle))
+        .map_err(|failure| failure.map(|point| turn.point(axis_origin, point)))?;
+    admit_point(turn.point(axis_origin, point.get()))
 }
 
 /// The jet of a directrix revolved about an axis, or why its point has none.
@@ -4302,45 +4283,25 @@ fn model_axis_revolution_jet(
     if !angle.is_finite() {
         return Err(EvaluationFailure::NoValue);
     }
-    let axis = unit_length_axis(axis_direction);
+    let turn = Turn::new(axis_direction, angle);
+    let axis = turn.axis();
     let differential = model_curve_differential_by_id_inner(admission, index, directrix, parameter)
-        .map_err(|failure| failure.map(|point| revolved_point(point, axis_origin, axis, angle)))?;
-    let rotated = rotate_vector_about_axis(
-        point_displacement(differential.point.get(), axis_origin),
-        axis,
-        angle,
-    );
+        .map_err(|failure| failure.map(|point| turn.point(axis_origin, point)))?;
+    let rotated = turn.vector(differential.point.get().vector_from(axis_origin));
     let point = admit_point(offset(axis_origin, &[(1.0, rotated)]))?;
     let du = axis.cross(rotated);
     let rotated_tangent = differential
         .tangent
-        .map(|tangent| rotate_vector_about_axis(tangent.get(), axis, angle));
+        .map(|tangent| turn.vector(tangent.get()));
     let rotated_acceleration = differential
         .acceleration
-        .map(|acceleration| rotate_vector_about_axis(acceleration.get(), axis, angle));
+        .map(|acceleration| turn.vector(acceleration.get()));
     Ok(SurfaceJet::formed(
         point,
         rotated_tangent.map(|tangent| [du, tangent]),
         rotated_tangent
             .and_then(|tangent| Ok([axis.cross(du), axis.cross(tangent), rotated_acceleration?])),
     ))
-}
-
-/// Map a construction-space directrix parameter to the carrier curve and
-/// return the carrier derivative with respect to the construction parameter.
-///
-/// IGES line entities use a normalized surface interval while the neutral
-/// line carrier uses signed distance. Other curve carriers retain their native
-/// parameterization. A line used by more than one edge is only unambiguous
-/// when every retained edge range agrees, unless the construction stores its
-/// neutral carrier interval explicitly.
-fn record_u_interval(
-    record_bounds: Option<crate::geometry::RecordBounds>,
-) -> Option<[FiniteReal; 2]> {
-    let [Some(start), Some(end), _, _] = record_bounds?.finite_values() else {
-        return None;
-    };
-    Some([start, end])
 }
 
 /// The descent is bounded by [`PlacedCurve`](crate::geometry::PlacedCurve)
@@ -4365,11 +4326,19 @@ struct ConstructionParameter {
 }
 
 /// The carrier parameter of a construction parameter and its derivative, or
-/// why there is no carrier parameter. A parameter that is not finite or lies
-/// outside its interval, an interval that is empty or reversed, and a line
-/// carrier whose edge ranges disagree have no value. A width or mapped
-/// parameter that overflows, and a derivative the mapping reads, leave the
-/// finite range; the evaluation reaches no coordinate there.
+/// why there is no carrier parameter.
+///
+/// IGES line entities use a normalized surface interval while the neutral
+/// line carrier uses signed distance. Other curve carriers retain their native
+/// parameterization. A line used by more than one edge is only unambiguous
+/// when every retained edge range agrees, unless the construction stores its
+/// neutral carrier interval explicitly.
+///
+/// A parameter that is not finite or lies outside its interval, an interval
+/// that is empty or reversed, and a line carrier whose edge ranges disagree
+/// have no value. A width or mapped parameter that overflows, and a derivative
+/// the mapping reads, leave the finite range; the evaluation reaches no
+/// coordinate there.
 fn construction_curve_parameter(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
@@ -4690,7 +4659,7 @@ pub(crate) fn procedural_surface_breaks(
     else {
         return Ok(breaks);
     };
-    let carrier_interval = record_u_interval(procedural.record_bounds());
+    let carrier_interval = procedural.directrix_carrier_interval();
     let identity = |parameter: f64| -> Result<Option<f64>, ResourceLimit> { Ok(Some(parameter)) };
     match procedural.definition() {
         ProceduralSurfaceDefinition::Extrusion(construction) => {
@@ -4802,15 +4771,15 @@ fn model_native_revolution_point(
     )?;
     let (angle, _) = native_revolution_angle(construction, angular_parameter)?;
     let axis_origin = construction.axis_origin().get();
-    let axis = unit_length_axis(construction.axis_direction());
+    let turn = Turn::new(construction.axis_direction(), angle);
     let point = model_curve_differential_point_by_id_inner(
         admission,
         index,
         construction.directrix(),
         carrier.parameter.get(),
     )
-    .map_err(|failure| failure.map(|point| revolved_point(point, axis_origin, axis, angle)))?;
-    admit_point(revolved_point(point.get(), axis_origin, axis, angle))
+    .map_err(|failure| failure.map(|point| turn.point(axis_origin, point)))?;
+    admit_point(turn.point(axis_origin, point.get()))
 }
 
 /// The jet of a native revolution, or why its point has none. Each partial
@@ -4910,8 +4879,14 @@ fn model_curve_point_by_id_inner(
         {
             projected_curve::projection_point(admission, index, payload, parameter)
         }
-        ProceduralCurveDefinition::Offset(payload) if curve.geometry.solved_cache().is_none() => {
-            projected_curve::offset_point(admission, index, payload, parameter)
+        definition @ (ProceduralCurveDefinition::Offset(_)
+        | ProceduralCurveDefinition::SpatialOffset(_))
+            if curve.geometry.solved_cache().is_none() =>
+        {
+            let offset = definition
+                .plane_offset()
+                .ok_or(EvaluationFailure::NoValue)?;
+            projected_curve::offset_point(admission, index, offset, parameter)
         }
         ProceduralCurveDefinition::Replica { source, transform } => placed_point(
             *transform,
@@ -5109,11 +5084,7 @@ fn model_curve_parameter_near_point_with_tolerance(
                 else {
                     return Ok(None);
                 };
-                // The scale is a finite norm, so the admission refuses only an
-                // overflowed product.
-                let Some(basis_tolerance) =
-                    NonNegativeLength::new(tolerance.get() * tolerance_scale)
-                else {
+                let Some(basis_tolerance) = scaled_tolerance(tolerance, tolerance_scale) else {
                     return Ok(None);
                 };
                 return model_curve_parameter_near_point_with_tolerance(
@@ -5125,51 +5096,10 @@ fn model_curve_parameter_near_point_with_tolerance(
                     basis_tolerance,
                 );
             }
-            ProceduralCurveDefinition::Subset(definition_payload) => {
-                let source = definition_payload.source();
-                let [start, end] = definition_payload.parameter_range().endpoints();
-                let sense = definition_payload.sense();
-                {
-                    let Some(interval) = IncreasingParameterInterval::new([start, end]) else {
-                        return Ok(None);
-                    };
-                    let span = interval.scaled_span().finite();
-                    if !seed.is_finite() || seed < 0.0 || span.is_ok_and(|span| seed > span.get()) {
-                        return Ok(None);
-                    }
-                    let source_seed = if *sense { start + seed } else { end - seed };
-                    let Some(source_parameter) = model_curve_parameter_near_point_with_tolerance(
-                        ctx,
-                        index,
-                        source,
-                        point,
-                        source_seed,
-                        tolerance,
-                    )?
-                    else {
-                        return Ok(None);
-                    };
-                    let source_parameter = source_parameter.get();
-                    let Some(parameter) = FiniteReal::new(if *sense {
-                        source_parameter - start
-                    } else {
-                        end - source_parameter
-                    }) else {
-                        return Ok(None);
-                    };
-                    let evaluated = finite_or_refusal(model_curve_point_by_id(
-                        crate::eval::admission::EvaluationAdmission::Decode(ctx),
-                        index,
-                        curve_id,
-                        parameter.get(),
-                    ))?;
-                    return Ok((parameter.get() >= 0.0
-                        && span.map_or(true, |span| parameter <= span)
-                        && evaluated.is_some_and(|evaluated| {
-                            evaluated.distance(point) <= tolerance.get()
-                        }))
-                    .then_some(parameter));
-                }
+            ProceduralCurveDefinition::Subset(subset) => {
+                return subset_parameter_near_point(
+                    ctx, index, curve_id, subset, point, seed, tolerance,
+                );
             }
             ProceduralCurveDefinition::Helix(_) => {
                 return helix_parameter_near_point(
@@ -5518,6 +5448,97 @@ fn helix_parameter_near_point(
     Ok((distance.is_finite() && distance <= tolerance).then_some(parameter))
 }
 
+/// The parameter near `seed`, on the parameter `[0, span]` of the trimmed curve
+/// `curve_id`, of a point of the curve within `tolerance` of `point`.
+///
+/// The source inverts to the period nearest the seed. The parameter is taken
+/// in each period that can reach the trim, and one past an end of the trim is
+/// that end. Of the points that lie no farther from `point` than the nearest
+/// one and the linear tolerance of the document, the first is the one next to
+/// the seed.
+fn subset_parameter_near_point(
+    ctx: &DecodeContext<'_>,
+    index: &crate::index::ModelIndex<'_>,
+    curve_id: &crate::ids::CurveId,
+    subset: &crate::geometry::curve_payloads::SubsetCurveConstruction,
+    point: Point3,
+    seed: f64,
+    tolerance: NonNegativeLength,
+) -> Result<Option<FiniteReal>, CodecError> {
+    let [start, end] = subset.parameter_range().endpoints();
+    let Some(interval) = IncreasingParameterInterval::new([start, end]) else {
+        return Ok(None);
+    };
+    let span = interval
+        .scaled_span()
+        .finite()
+        .map_or(f64::MAX, FiniteReal::get);
+    if !(0.0..=span).contains(&seed) {
+        return Ok(None);
+    }
+    let local = |parameter: f64| {
+        if *subset.sense() {
+            parameter - start
+        } else {
+            end - parameter
+        }
+    };
+    let source_seed = if *subset.sense() {
+        start + seed
+    } else {
+        end - seed
+    };
+    let Some(parameter) = model_curve_parameter_near_point_with_tolerance(
+        ctx,
+        index,
+        subset.source(),
+        point,
+        source_seed,
+        tolerance,
+    )?
+    else {
+        return Ok(None);
+    };
+    let parameter = local(parameter.get());
+    let period = edge_range::model_curve_period(index, subset.source())
+        .map(|period| period.upper() - period.lower());
+    let next = period.map_or(parameter, |period| {
+        parameter + ((seed - parameter) / period).round() * period
+    });
+    let places = match period {
+        Some(period) if !(0.0..=span).contains(&next) => {
+            [Some(next), Some(next - period), Some(next + period)]
+        }
+        _ => [Some(next), None, None],
+    };
+    let mut reached = [None; 3];
+    for (reached, place) in reached.iter_mut().zip(places) {
+        let Some(parameter) = place.filter(|place| place.is_finite()) else {
+            continue;
+        };
+        let parameter = parameter.clamp(0.0, span);
+        *reached = finite_or_refusal(model_curve_point_by_id(
+            crate::eval::admission::EvaluationAdmission::Decode(ctx),
+            index,
+            curve_id,
+            parameter,
+        ))?
+        .map(|at| (parameter, at.distance(point)))
+        .filter(|(_, distance)| *distance <= tolerance.get());
+    }
+    let nearest = reached
+        .iter()
+        .flatten()
+        .map(|(_, distance)| *distance)
+        .fold(f64::INFINITY, f64::min);
+    let slack = index.ir().tolerances.linear.get();
+    Ok(reached
+        .into_iter()
+        .flatten()
+        .find(|(_, distance)| *distance <= nearest + slack)
+        .and_then(|(parameter, _)| FiniteReal::new(parameter)))
+}
+
 /// Invert a direct curve carrier near a caller-selected parameter seed.
 pub(crate) fn curve_parameter_near_point(
     ctx: &DecodeContext<'_>,
@@ -5562,27 +5583,8 @@ fn direct_curve_parameter_near_point(
                     Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
                 FiniteReal::new(delta.dot(direction) / direction.dot(direction))?
             }
-            SolvedCurveGeometry::Circle(circle_curve) => {
-                let center = circle_curve.center().get();
-                let axis = circle_curve.frame().axis().as_raw();
-                let ref_direction = circle_curve.frame().reference().as_raw();
-                let radius = circle_curve.radius().get();
-                let (x, y, _) = components(center, *axis, *ref_direction);
-                let canonical = (y / radius).portable_atan2(x / radius);
-                FiniteReal::new(
-                    canonical
-                        + ((seed.get() - canonical) / std::f64::consts::TAU).round()
-                            * std::f64::consts::TAU,
-                )?
-            }
-            SolvedCurveGeometry::Ellipse(ellipse_curve) => {
-                let center = ellipse_curve.center().get();
-                let axis = ellipse_curve.frame().axis().as_raw();
-                let major_direction = ellipse_curve.frame().reference().as_raw();
-                let major_radius = ellipse_curve.major_radius().get();
-                let minor_radius = ellipse_curve.minor_radius().get();
-                let (x, y, _) = components(center, *axis, *major_direction);
-                let canonical = (y / minor_radius).portable_atan2(x / major_radius);
+            SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
+                let canonical = edge_range::conic_angle(geometry, point)?;
                 FiniteReal::new(
                     canonical
                         + ((seed.get() - canonical) / std::f64::consts::TAU).round()
@@ -5635,9 +5637,7 @@ fn direct_curve_parameter_near_point(
             SolvedCurveGeometry::Transformed(placed) => {
                 let (basis_point, tolerance_scale) =
                     inverse_affine_point(*placed.transform(), point)?;
-                // The scale is a finite norm, so the admission refuses only an
-                // overflowed product.
-                let basis_tolerance = NonNegativeLength::new(tolerance * tolerance_scale)?;
+                let basis_tolerance = scaled_tolerance(admitted_tolerance, tolerance_scale)?;
                 match direct_curve_parameter_near_point(
                     ctx,
                     placed.basis(),
@@ -5674,6 +5674,12 @@ fn direct_curve_parameter_near_point(
         (error.is_finite() && error <= tolerance).then_some(Ok(parameter))
     })();
     result.transpose()
+}
+
+/// `tolerance` in the space of a basis whose lengths are up to `scale` times
+/// as long. A product past the finite range admits every finite distance.
+fn scaled_tolerance(tolerance: NonNegativeLength, scale: f64) -> Option<NonNegativeLength> {
+    NonNegativeLength::new((tolerance.get() * scale).min(f64::MAX))
 }
 
 fn inverse_affine_point(transform: Transform, point: Point3) -> Option<(Point3, f64)> {
@@ -6448,7 +6454,7 @@ fn model_surface_point_inner(
         .procedural_surface_construction(construction.as_str(), admission)
         .map_err(EvaluationFailure::from)?
         .ok_or(EvaluationFailure::NoValue)?;
-    let carrier_interval = record_u_interval(procedural.record_bounds());
+    let carrier_interval = procedural.directrix_carrier_interval();
     match procedural.definition() {
         ProceduralSurfaceDefinition::Extrusion(definition_payload) => model_native_extrusion_point(
             admission,
@@ -8338,7 +8344,7 @@ fn model_surface_mapping_selected<'ir>(
     let procedural = selected_procedural_surface(admission, index, surface, selected)
         .map_err(EvaluationFailure::from)?;
     let carrier_interval =
-        procedural.and_then(|procedural| record_u_interval(procedural.record_bounds()));
+        procedural.and_then(crate::geometry::ProceduralSurface::directrix_carrier_interval);
     let direct = |base: SurfaceJet| SurfaceMapping {
         base,
         offset_distance: 0.0,

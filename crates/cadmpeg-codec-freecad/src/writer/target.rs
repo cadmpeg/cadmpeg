@@ -135,7 +135,15 @@ pub(crate) fn plan(
             ));
         }
         if super::parametric::has_history(ir) {
-            return super::parametric::plan(ir);
+            return match super::parametric::plan(ir) {
+                // Only a design without a FreeCAD form gives way to its
+                // bodies: a limit, a cancellation, or a malformed document
+                // refuses the write.
+                Err(CodecError::NotImplemented(reason)) if !ir.geometry.bodies.is_empty() => {
+                    super::synthesis::plan_without_history(input, &reason)
+                }
+                planned => planned,
+            };
         }
         if namespace.is_some() && ir.geometry.bodies.is_empty() {
             return Err(resolved.unavailable(BASELINE_UNAVAILABLE));

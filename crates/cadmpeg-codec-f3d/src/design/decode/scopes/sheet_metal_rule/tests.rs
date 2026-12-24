@@ -1,4 +1,5 @@
 use super::*;
+use crate::records::sheet_metal_settings::PRESENTATION_GUID;
 use crate::test_support::indexed_header;
 use crate::test_support::optional_reference;
 use crate::test_support::sheet_metal_rule::Rule;
@@ -16,11 +17,11 @@ const WRAPPER_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 fn inline_reference_type_must_agree_with_registered_target() {
     let mut bytes = Vec::new();
     reference(&mut bytes, 10, Some(SELECTION_GUID));
-    let types = HashMap::from([(10, (SETTINGS_GUID, 1))]);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([(10, (SETTINGS_GUID, 1))]);
     assert!(local(&mut View::over_retained(&bytes), &types, None).is_none());
     assert!(local(
         &mut View::over_retained(&bytes),
-        &HashMap::new(),
+        &crate::design::decode::meta::StreamTypes::default(),
         Some(SETTINGS_GUID)
     )
     .is_none());
@@ -31,7 +32,10 @@ fn rule_values_read_the_record_and_its_allowance() {
     for version in [0, 1] {
         let mut bytes = Vec::new();
         Rule::new(version).write(&mut bytes);
-        let types = HashMap::from([(60, (RULE_GUID, version)), (61, (ALLOWANCE_GUID, 0))]);
+        let types = crate::design::decode::meta::StreamTypes::from_iter([
+            (60, (RULE_GUID, version)),
+            (61, (ALLOWANCE_GUID, 0)),
+        ]);
         let read = |bytes: &[u8], types: &Types<'_>| {
             rule_values(bytes, &IndexedRecordOffsets::build(bytes), types, 60)
         };
@@ -39,7 +43,11 @@ fn rule_values_read_the_record_and_its_allowance() {
         assert_eq!(values.bend_radius.unwrap().value.get(), 0.5);
         assert_eq!(values.thickness.unwrap().value.get(), 0.125);
         assert_eq!(values.k_factor.unwrap().value.get(), 0.3);
-        assert!(read(&bytes, &HashMap::from([(60, (SETTINGS_GUID, version))])).is_none());
+        assert!(read(
+            &bytes,
+            &crate::design::decode::meta::StreamTypes::from_iter([(60, (SETTINGS_GUID, version))])
+        )
+        .is_none());
         if version == 0 {
             bytes[21..25].copy_from_slice(&u32::MAX.to_le_bytes());
             assert!(read(&bytes, &types).is_none());
@@ -48,7 +56,7 @@ fn rule_values_read_the_record_and_its_allowance() {
 }
 
 #[test]
-fn settings_rule_checks_versioned_optional_slots_and_owner_boundary() {
+fn the_settings_scan_checks_the_versioned_prefix_and_the_owner_boundary() {
     for (version, slots) in [(1, 6), (2, 7), (3, 9)] {
         for typed_references in [false, true] {
             let mut bytes = Vec::new();
@@ -66,19 +74,22 @@ fn settings_rule_checks_versioned_optional_slots_and_owner_boundary() {
             bytes.push(0);
             reference(&mut bytes, 80, typed_references.then_some(UNFOLD_GUID));
             indexed_header(&mut bytes, *b"001", 30);
-            let types = HashMap::from([(30, (SETTINGS_GUID, version))]);
+            let types = crate::design::decode::meta::StreamTypes::from_iter([
+                (30, (SETTINGS_GUID, version)),
+                (60, (RULE_GUID, 1)),
+            ]);
             let records = IndexedRecordOffsets::build(&bytes);
             assert_eq!(
-                settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
-                Some((60, false))
+                scanned_settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
+                Some(60)
             );
             assert_eq!(
-                settings_rule(&bytes, &records, &types, 30, 81, UNFOLD_GUID),
+                scanned_settings_rule(&bytes, &records, &types, 30, 81, UNFOLD_GUID),
                 None
             );
             bytes[11] = 1;
             assert_eq!(
-                settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
+                scanned_settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
                 None
             );
         }
@@ -86,7 +97,7 @@ fn settings_rule_checks_versioned_optional_slots_and_owner_boundary() {
 }
 
 #[test]
-fn settings_rule_assumes_a_version_three_frame_that_differs_from_the_stored_order() {
+fn the_settings_scan_takes_the_one_rule_that_a_frame_names() {
     for typed_references in [false, true] {
         for (mask_first, ambiguous, tail) in [
             (false, false, [1, 0, 0]),
@@ -120,7 +131,7 @@ fn settings_rule_assumes_a_version_three_frame_that_differs_from_the_stored_orde
             bytes.push(0);
             reference(&mut bytes, 80, typed_references.then_some(UNFOLD_GUID));
             indexed_header(&mut bytes, *b"001", 30);
-            let types = HashMap::from([
+            let types = crate::design::decode::meta::StreamTypes::from_iter([
                 (30, (SETTINGS_GUID, 3)),
                 (60, (RULE_GUID, 1)),
                 (61, (RULE_GUID, 0)),
@@ -129,41 +140,20 @@ fn settings_rule_assumes_a_version_three_frame_that_differs_from_the_stored_orde
             ]);
             let records = IndexedRecordOffsets::build(&bytes);
             assert_eq!(
-                settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
-                (!ambiguous).then_some((60, mask_first || tail != [1, 0, 0]))
+                scanned_settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
+                (!ambiguous).then_some(60)
             );
             assert_eq!(
-                settings_rule(&bytes, &records, &types, 30, 81, UNFOLD_GUID),
+                scanned_settings_rule(&bytes, &records, &types, 30, 81, UNFOLD_GUID),
                 None
             );
             bytes[11] = 1;
             assert_eq!(
-                settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
+                scanned_settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
                 None
             );
         }
     }
-}
-
-#[test]
-fn a_mask_first_frame_of_version_three_names_a_rule_of_any_version() {
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"000", 30);
-    bytes.extend([0; 10]);
-    bytes.extend(4_u32.to_le_bytes());
-    bytes.extend([0; 9]);
-    reference(&mut bytes, 60, None);
-    bytes.extend([0; 2]);
-    reference(&mut bytes, 31, None);
-    bytes.push(0);
-    reference(&mut bytes, 80, None);
-    indexed_header(&mut bytes, *b"001", 30);
-    let types = HashMap::from([(30, (SETTINGS_GUID, 3)), (60, (RULE_GUID, 2))]);
-    let records = IndexedRecordOffsets::build(&bytes);
-    assert_eq!(
-        settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
-        Some((60, true))
-    );
 }
 
 #[test]
@@ -198,7 +188,7 @@ fn linked_settings_rule_takes_the_decoded_record_for_the_owning_scope() {
         linked_settings_rule(
             &[],
             &IndexedRecordOffsets::build(&[]),
-            &Types::new(),
+            &Types::default(),
             30,
             &scope,
             UNFOLD_GUID,

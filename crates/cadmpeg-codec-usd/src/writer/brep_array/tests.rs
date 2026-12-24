@@ -196,7 +196,7 @@ fn written(prepared: &super::Prepared<'_>) -> String {
         prepared.breps,
         prepared.untrimmed_breps,
         prepared.pole_breps,
-        prepared.unmeshed,
+        prepared.faults.unmeshed,
         prepared.tessellated
     )
 }

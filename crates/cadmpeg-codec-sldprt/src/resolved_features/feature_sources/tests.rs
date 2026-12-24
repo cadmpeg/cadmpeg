@@ -142,3 +142,17 @@ fn records_with_duplicate_ids_keep_their_own_lane_sources() {
         assert!(std::ptr::eq(named.feature, feature));
     }
 }
+
+#[test]
+fn a_layer_index_names_no_feature() {
+    let mut layer = feature("layer", FeatureSource::from_value(42), 1);
+    layer.xml_tag = crate::records::LAYER_XML_TAG.into();
+    let features = [feature("producer", FeatureSource::from_value(42), 0), layer];
+    for index in [
+        FeatureIndex::new(&features),
+        FeatureIndex::for_lane(&features, &lane(&[])),
+    ] {
+        let named = index.unique_by_source(42).unwrap();
+        assert!(std::ptr::eq(named.feature, &raw const features[0]));
+    }
+}

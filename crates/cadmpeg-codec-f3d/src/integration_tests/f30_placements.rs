@@ -110,3 +110,45 @@ fn f30_insertions_follow_the_captured_owner_subtree_move() {
         assert!(validation.is_ok(), "{validation:#?}");
     }
 }
+
+/// The two insertions differ in the first byte of the control word of their
+/// placement records: `0` in record 329 and `1` in record 337.
+#[test]
+fn f30_insertions_state_whether_they_are_grounded_to_their_parent() {
+    for bytes in [
+        &include_bytes!("../../../../corpus/f3d/F30a.f3z")[..],
+        &include_bytes!("../../../../corpus/f3d/F30b.f3z")[..],
+    ] {
+        let result = decode(bytes.to_vec());
+        super::assert_valid(&result);
+        let ir = result.ir();
+        let native = f3d_native(ir);
+        assert_eq!(native.xref_references.len(), 2);
+        for reference in &native.xref_references {
+            let record = reference
+                .placement_source
+                .as_ref()
+                .unwrap()
+                .carrier_record_index;
+            let occurrence = ir
+                .model
+                .occurrences
+                .iter()
+                .find(|occurrence| {
+                    occurrence
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+                        == Some(reference.id.as_str())
+                })
+                .unwrap();
+            let grounded = ir
+                .design
+                .scopes
+                .iter()
+                .find_map(|scope| scope.occurrences.get(&occurrence.id))
+                .and_then(|design| design.grounded);
+            assert_eq!(grounded, Some(record == 337), "record {record}");
+        }
+    }
+}

@@ -33,6 +33,7 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use crate::families::b2::records::{b2_edge_nodes_from_records, b2_parameter_points_from_records};
 use crate::families::FamilyEntityAdmission;
+use crate::solve::closed_walk::link_directions;
 use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
 use crate::wire::records::{
     records_are_contiguous, ConsolidatedFamily as Family, ConsolidatedFrameFlag as Flag,
@@ -365,8 +366,8 @@ fn rectangle(boundary: &Boundary) -> Option<([SideSpec; 4], bool)> {
     let edges = boundary.sides.each_ref().map(|side| side.vertices);
     let uv = uv.map(|[a, b]| a.zip(b).map(|(a, b)| [a, b]));
     let uv = [uv[0]?, uv[1]?, uv[2]?, uv[3]?];
-    let (vertex_order, _) = cycle(edges)?;
-    let (corner_order, corner_forward) = cycle(uv)?;
+    let vertex_order = walk_corners(edges)?;
+    let corner_order = walk_corners(uv)?;
     let mut specs = [SideSpec {
         curve: 0,
         vertices: [0, 0],
@@ -393,34 +394,17 @@ fn rectangle(boundary: &Boundary) -> Option<([SideSpec; 4], bool)> {
             increasing,
         };
     }
-    Some((specs, corner_forward))
+    Some((specs, (corner_order[0] + 1) % 4 == corner_order[1]))
 }
 
-fn cycle(edges: [[usize; 2]; 4]) -> Option<([usize; 4], bool)> {
-    let mut solution = None;
-    for reverse in [false, true] {
-        let start = edges[0][usize::from(reverse)];
-        let mut vertex = start;
-        let mut order = [0; 4];
-        for (slot, [a, b]) in edges.into_iter().enumerate() {
-            order[slot] = vertex;
-            vertex = match (a == vertex, b == vertex) {
-                (true, false) => b,
-                (false, true) => a,
-                _ => break,
-            };
-            if slot == 3
-                && vertex == start
-                && order.iter().copied().collect::<BTreeSet<_>>().len() == 4
-            {
-                if solution.is_some() {
-                    return None;
-                }
-                solution = Some((order, (order[0] + 1) % 4 == order[1]));
-            }
-        }
+/// The start node of each side on the closed walk over four distinct nodes.
+fn walk_corners(sides: [[usize; 2]; 4]) -> Option<[usize; 4]> {
+    let directions = link_directions(&sides)?;
+    let mut corners = [0; 4];
+    for ((corner, [first, second]), forward) in corners.iter_mut().zip(sides).zip(directions) {
+        *corner = if forward { first } else { second };
     }
-    solution
+    (BTreeSet::from(corners).len() == corners.len()).then_some(corners)
 }
 
 fn fit(

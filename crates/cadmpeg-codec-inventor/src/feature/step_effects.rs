@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::ControlFlow;
 
+use cadmpeg_asm::history::content::{changes_attributes_only, same_content};
 use cadmpeg_asm::history::{walk_entity_versions_until, EntityChange};
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
@@ -29,8 +30,8 @@ pub(crate) const MAX_STEP_EFFECT_WORK: usize = 1 << 22;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StepEffect {
     /// Every record the step inserted or deleted is an attribute record, and
-    /// every record it updated equals its earlier revision in all payload
-    /// fields but the first (the attribute reference).
+    /// every record it updated is an attribute record or equals its earlier
+    /// revision in name and all payload fields but the attribute reference.
     AttributesOnly,
     /// The step inserted or deleted the `body` record of a part solid.
     MakesOrRemovesPartSolid,
@@ -94,12 +95,19 @@ struct StepChange<'a> {
 }
 
 impl StepChange<'_> {
-    /// Whether an update changes any payload field but the first.
+    /// Whether an update changes any payload field but the attribute reference.
     fn changes_payload(&self) -> bool {
-        match (self.before, self.after) {
-            (Some(before), Some(after)) => !before.chunks().skip(1).eq(after.chunks().skip(1)),
-            _ => true,
-        }
+        self.before
+            .zip(self.after)
+            .is_none_or(|(before, after)| !same_content(before, after))
+    }
+
+    /// Whether the archive holds each revision that the change names, and the
+    /// change is one of attribute data.
+    fn changes_attributes_only(&self) -> bool {
+        self.before.is_some() == self.change.old_ref().is_some()
+            && self.after.is_some() == self.change.new_ref().is_some()
+            && changes_attributes_only(self.before, self.after)
     }
 }
 
@@ -110,17 +118,7 @@ fn decide_record_level(steps: &[StepChange], part_keys: &HashSet<i64>) -> Option
     if steps.is_empty() {
         return None;
     }
-    let attributes_only = steps
-        .iter()
-        .all(|step| match (&step.change, step.before, step.after) {
-            (EntityChange::Insert { .. }, _, Some(after)) => after.name.ends_with("attrib"),
-            (EntityChange::Delete { .. }, Some(before), _) => before.name.ends_with("attrib"),
-            (EntityChange::Update { .. }, Some(before), Some(after)) => {
-                before.chunks().skip(1).eq(after.chunks().skip(1))
-            }
-            _ => false,
-        });
-    if attributes_only {
+    if steps.iter().all(StepChange::changes_attributes_only) {
         return Some(StepEffect::AttributesOnly);
     }
     for step in steps {

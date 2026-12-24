@@ -95,3 +95,61 @@ fn both_directions_of_a_linear_pattern_name_their_count_parameters() {
         std::collections::BTreeSet::from([&id("first"), &id("second")])
     );
 }
+
+/// A circular record states the angle of the whole run or the angle of one
+/// step, also at a full turn, and the angle keeps its parameter.
+#[test]
+fn a_circular_run_states_and_binds_its_angle() {
+    use cadmpeg_ir::scalar::Angle;
+
+    let parameter =
+        cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#synthetic-angle")
+            .expect("parameter");
+    let spacing = |step: bool, bound: bool| {
+        let mut operation = admit(&operation::Operation::Pattern {
+            seeds: vec![operation::Seed::Feature(feature_id(
+                "inventor:design:feature#seed",
+            ))],
+            law: operation::PatternLaw::Circular {
+                origin: point(0.0, 0.0, 0.0),
+                direction: direction(0.0, 0.0, 1.0),
+                angle: Angle::FULL_TURN,
+                count: 6,
+                step,
+                omitted: Vec::new(),
+            },
+        });
+        if bound {
+            bind_circular_angle(&mut operation, [6].into_iter(), &|slot| {
+                (slot == 6).then(|| parameter.clone())
+            });
+        }
+        let FeatureOperation::Pattern(value) = operation else {
+            panic!("pattern");
+        };
+        let PatternLayout::Circular(layout) = value.layout else {
+            panic!("circular");
+        };
+        layout.angular.spacing
+    };
+    let count = Some(Dimension::Literal(6));
+    for (bound, angle) in [
+        (false, Dimension::Literal(Angle::FULL_TURN)),
+        (true, Dimension::Parameter(parameter.clone())),
+    ] {
+        assert_eq!(
+            spacing(false, bound),
+            Spacing::Span {
+                count: count.clone(),
+                span: Some(angle.clone())
+            }
+        );
+        assert_eq!(
+            spacing(true, bound),
+            Spacing::Pitch {
+                count: count.clone(),
+                pitch: Some(angle)
+            }
+        );
+    }
+}

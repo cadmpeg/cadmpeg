@@ -443,7 +443,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                 let Some(geometry) = super::consolidated_jet_pcurve(
                     &jet,
                     &super::ConsolidatedCarrierChart::Sphere {
-                        radius: sphere.radius.get(),
+                        construction_radius: sphere.construction_radius.get(),
                     },
                     refusal,
                 ) else {

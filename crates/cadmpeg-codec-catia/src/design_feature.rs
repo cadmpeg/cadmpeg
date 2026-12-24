@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer of exact CATIA reference history nodes.
 
+use cadmpeg_core::graph::follow;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
@@ -9,8 +10,7 @@ use cadmpeg_ir::ids::{Identity, IdentityComponent};
 use crate::operation::{Operation, PrincipalPlane, Record as OperationRecord};
 use crate::sketch::record::{ConstraintRecord, SketchRecord};
 use std::collections::{HashMap, HashSet};
-
-use crate::chain_walk::{ChainStep, ChainStops};
+use std::ops::ControlFlow;
 
 use crate::design_v11;
 use crate::ids::neutral_history_id;
@@ -71,13 +71,15 @@ impl DesignFeatureTransfer {
     }
 
     /// The earlier transferred features each exact payload reference selects. A
-    /// target may resolve through its complete owner-design-object chain.
+    /// target selects the first transferred feature on its exact chain of
+    /// owner design objects: structural groups may sit between two features.
+    /// A missing link or a cycle rejects the chain.
     /// Storage selectors, unresolved targets, self-links, and forward targets
     /// do not establish history edges.
     fn parents(&self, native: &CatiaNative) -> HashMap<FeatureId, Vec<FeatureId>> {
         let design_objects = design_objects_by_id(native);
         let by_object = self.by_design_object();
-        let mut nearest = nearest_features(&design_objects, &by_object);
+        let mut nearest = HashMap::new();
         let mut parents = HashMap::new();
         for record in &self.operations {
             let mut selected = Vec::new();
@@ -95,7 +97,17 @@ impl DesignFeatureTransfer {
                 let target = relation
                     .target_design_object
                     .as_deref()
-                    .and_then(|target| nearest.of(target))
+                    .and_then(|target| {
+                        follow(target, &mut nearest, |id| {
+                            let Some(object) = design_objects.get(id) else {
+                                return ControlFlow::Break(None);
+                            };
+                            match (by_object.get(id), object.owner_design_object.as_deref()) {
+                                (None, Some(owner)) => ControlFlow::Continue(owner),
+                                (feature, _) => ControlFlow::Break(feature.copied()),
+                            }
+                        })
+                    })
                     .filter(|target| target.id != record.id && target.ordinal < record.ordinal);
                 if let Some(target) = target {
                     if seen.insert(&target.id) {
@@ -124,61 +136,6 @@ fn design_objects_by_id(native: &CatiaNative) -> HashMap<&str, &CatiaDesignObjec
         .iter()
         .map(|object| (object.id.as_str(), object))
         .collect()
-}
-
-/// Walk one exact owner-design-object chain to the first object that
-/// `is_stop` accepts.
-///
-/// A missing object, a chain end or a cycle answers `None`.
-pub(crate) fn owner_chain_step<'a>(
-    id: &'a str,
-    object: Option<&'a CatiaDesignObject>,
-    is_stop: impl FnOnce(&str) -> bool,
-) -> ChainStep<&'a str> {
-    let Some(object) = object else {
-        return ChainStep::End;
-    };
-    if is_stop(id) {
-        return ChainStep::Stop;
-    }
-    object
-        .owner_design_object
-        .as_deref()
-        .filter(|parent| *parent != id)
-        .map_or(ChainStep::End, ChainStep::Next)
-}
-
-/// The nearest transferred feature on each exact owner chain.
-///
-/// Structural groups may sit between a native feature object and another
-/// feature object. Stop at the first transferred feature so a nested feature
-/// keeps its immediate structural parent. A missing link or a cycle rejects
-/// the chain instead of inferring a relationship from field vocabulary.
-struct NearestFeatures<'a, F> {
-    stops: ChainStops<&'a str, F>,
-    features: &'a HashMap<&'a str, &'a OperationRecord>,
-}
-
-fn nearest_features<'a>(
-    design_objects: &'a HashMap<&'a str, &'a CatiaDesignObject>,
-    features: &'a HashMap<&'a str, &'a OperationRecord>,
-) -> NearestFeatures<'a, impl FnMut(&'a str) -> ChainStep<&'a str>> {
-    NearestFeatures {
-        stops: ChainStops::new(move |id: &'a str| {
-            owner_chain_step(id, design_objects.get(id).copied(), |id| {
-                features.contains_key(id)
-            })
-        }),
-        features,
-    }
-}
-
-impl<'a, F: FnMut(&'a str) -> ChainStep<&'a str>> NearestFeatures<'a, F> {
-    fn of(&mut self, design_object: &'a str) -> Option<&'a OperationRecord> {
-        self.stops
-            .stop(design_object)
-            .and_then(|object| self.features.get(object).copied())
-    }
 }
 
 /// Transfer exact owner-bound reference history nodes.

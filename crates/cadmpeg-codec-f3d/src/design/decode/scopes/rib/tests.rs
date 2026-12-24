@@ -4,7 +4,6 @@ use super::{decode, RIB_TYPE_GUID, WEB_TYPE_GUID};
 use crate::records::feature::rib::{DesignRibCurve, DesignRibOperation};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::{Located, ReferenceRun};
-use std::collections::HashMap;
 
 const SCOPE: u32 = 369;
 const NULL_LINK: &str = "00000000-0000-0000-0000-000000000000";
@@ -145,7 +144,8 @@ fn decoded_bytes(
             draft.paired_byte_offset = end + 400;
         })
         .unwrap();
-    let types = HashMap::from([(u64::from(SCOPE), (guid, version))]);
+    let types =
+        crate::design::decode::meta::StreamTypes::from_iter([(u64::from(SCOPE), (guid, version))]);
     decode(bytes, &scope, &types)
 }
 

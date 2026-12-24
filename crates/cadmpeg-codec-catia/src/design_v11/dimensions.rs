@@ -7,24 +7,24 @@
 //! `ANGLE` is in degrees.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::num::NonZeroI8;
+use std::ops::ControlFlow;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::graph::follow;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::dimension::ParameterRef;
-use cadmpeg_ir::design::expr::{Expression, Neutral, Node, UnaryOp};
+use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::NameTable;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
+use cadmpeg_ir::scalar::FiniteReal;
 
 use super::definitions::support_element;
 use super::names::{Names, Stated};
@@ -33,7 +33,6 @@ use super::placements::{Placements, Sketched};
 use super::tree::{Item, SetKind, Tree};
 use super::{classes, Records};
 use crate::appearance::SelectedFaces;
-use crate::chain_walk::{ChainStep, ChainStops};
 use crate::formula::record::Parameter;
 use crate::ids::neutral_history_id;
 use crate::native::display::record_key;
@@ -225,8 +224,7 @@ fn relation_owners(
         .filter(|parameter| !parameter.user)
         .filter_map(|parameter| Some((parameter.native_ref.as_deref()?, &parameter.id)))
         .collect::<HashMap<_, _>>();
-    let owner = |id: u32| named.record(graph, id)?.object.owner_entity_id();
-    let mut stops = owner_stops(named, graph, features);
+    let mut owning = OwningFeatures::new(named, graph, features);
     let mut owners = BTreeMap::new();
     for record in named
         .graphs()
@@ -237,7 +235,7 @@ fn relation_owners(
         let Some(parameter) = stated.get(record.entity.id.as_str()) else {
             continue;
         };
-        if let Some(feature) = owner(record.entity.entity_id).and_then(|id| stops.stop(id)) {
+        if let Some(feature) = owning.of(record.entity.entity_id) {
             owners.insert(
                 (*parameter).clone(),
                 feature_id(tree.graph_offset, feature)?,
@@ -247,26 +245,36 @@ fn relation_owners(
     Ok(owners)
 }
 
-/// The owner chain of an entity, one step at a time.
-type OwnerStep<'s> = Box<dyn FnMut(u32) -> ChainStep<u32> + 's>;
-
-/// The first of `features` on the owner chain from each entity.
-fn owner_stops<'s>(
-    named: &'s NamedRecords<'_>,
+/// The first of the listed features on the owner chain of each entity.
+struct OwningFeatures<'s, 'a> {
+    named: &'s NamedRecords<'a>,
     graph: &'s str,
-    features: &[(u32, &str)],
-) -> ChainStops<u32, OwnerStep<'s>> {
-    let listed = features.iter().map(|(id, _)| *id).collect::<BTreeSet<_>>();
-    ChainStops::new(Box::new(move |id: u32| {
-        if listed.contains(&id) {
-            ChainStep::Stop
-        } else {
-            named
-                .record(graph, id)
-                .and_then(|record| record.object.owner_entity_id())
-                .map_or(ChainStep::End, ChainStep::Next)
+    listed: BTreeSet<u32>,
+    known: HashMap<u32, Option<u32>>,
+}
+
+impl<'s, 'a> OwningFeatures<'s, 'a> {
+    fn new(named: &'s NamedRecords<'a>, graph: &'s str, features: &[(u32, &str)]) -> Self {
+        Self {
+            named,
+            graph,
+            listed: features.iter().map(|(id, _)| *id).collect(),
+            known: HashMap::new(),
         }
-    }))
+    }
+
+    fn of(&mut self, entity: u32) -> Option<u32> {
+        let owner = |id| {
+            let record = self.named.record(self.graph, id)?;
+            record.object.owner_entity_id()
+        };
+        follow(owner(entity)?, &mut self.known, |id| {
+            if self.listed.contains(&id) {
+                return ControlFlow::Break(Some(id));
+            }
+            owner(id).map_or(ControlFlow::Break(None), ControlFlow::Continue)
+        })
+    }
 }
 
 /// The sketches that `listed` holds, by their entity.
@@ -419,8 +427,7 @@ fn owned_values<'n, 'a>(
     features: &[(u32, &str)],
     reached: &BTreeSet<u32>,
 ) -> HashMap<u32, Vec<&'n NamedRecord<'a>>> {
-    let owner = |id: u32| named.record(graph, id)?.object.owner_entity_id();
-    let mut stops = owner_stops(named, graph, features);
+    let mut owning = OwningFeatures::new(named, graph, features);
     let mut owned = HashMap::<u32, Vec<&'n NamedRecord<'a>>>::new();
     for entity in entities {
         if reached.contains(&entity.entity_id) {
@@ -432,7 +439,7 @@ fn owned_values<'n, 'a>(
         else {
             continue;
         };
-        if let Some(feature) = owner(entity.entity_id).and_then(|owner| stops.stop(owner)) {
+        if let Some(feature) = owning.of(entity.entity_id) {
             owned.entry(feature).or_default().push(value);
         }
     }
@@ -465,11 +472,11 @@ impl Kind {
         }
     }
 
-    fn unit(self) -> Option<UnitSymbol> {
+    fn unit(self) -> Unit {
         match self {
-            Self::Length => Some(UnitSymbol::Mm),
-            Self::Angle => Some(UnitSymbol::Deg),
-            Self::Real | Self::Integer => None,
+            Self::Length => UnitSymbol::Mm.into(),
+            Self::Angle => UnitSymbol::Deg.into(),
+            Self::Real | Self::Integer => Unit::default(),
         }
     }
 }
@@ -501,9 +508,9 @@ impl OwnedScalar {
                 )?)
             }
         };
-        let expression = literal(self.stored, self.kind.unit()).ok_or(CodecError::malformed(
-            "a feature parameter evaluation is not finite",
-        ))?;
+        let expression = Node::literal(self.stored, self.kind.unit()).ok_or(
+            CodecError::malformed("a feature parameter evaluation is not finite"),
+        )?;
         let name = NonBlankString::new(name)
             .ok_or(CodecError::malformed("a feature parameter name is blank"))?;
         Ok(DesignParameter {
@@ -569,26 +576,6 @@ pub(super) fn feature_id(graph_offset: u64, entity_id: u32) -> Result<FeatureId,
 pub(super) fn parameter_id(entity_id: &str) -> Result<ParameterId, CodecError> {
     neutral_history_id(entity_id, &cadmpeg_ir::identity_component!("parameter"))
         .map(ParameterId::from)
-}
-
-fn literal(value: f64, unit: Option<UnitSymbol>) -> Option<Node<ParameterRef>> {
-    let power = NonZeroI8::new(1)?;
-    let node = Node::Number {
-        value: NonNegativeReal::new(value.abs())?,
-        unit: Unit(
-            unit.map(|symbol| UnitFactor { symbol, power })
-                .into_iter()
-                .collect(),
-        ),
-    };
-    Some(if value < 0.0 {
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand: Box::new(node),
-        }
-    } else {
-        node
-    })
 }
 
 #[cfg(test)]

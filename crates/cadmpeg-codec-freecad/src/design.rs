@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer of `FCStd` construction history into neutral design entities.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::design::sketch_curve::SketchLocus;
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::graph::{closing_edges, cycles, dependency_order};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::DefiningRole;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::design::{
     ids::SpreadsheetId,
     spreadsheet::{CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetRange},
@@ -23,12 +24,15 @@ use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonZeroReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::FinitePoint2;
 
 use sketch_curve::{ReadEntity, ReadGeometry, SketchCurve};
 
+use cell_content::formula::{self, Reference};
+use cell_content::{CellContent, CellKind};
 use feature::ReadFeature;
+use names::Names;
 use operand::Links;
 use operation::ReadOperation;
 
@@ -49,10 +53,25 @@ macro_rules! required {
     };
 }
 
+/// The value of an option, or the return of the reason it leaves a sheet-metal
+/// object native.
+macro_rules! stated {
+    ($value:expr, $reason:expr) => {
+        match $value {
+            Some(value) => value,
+            None => return Ok(Err($reason)),
+        }
+    };
+}
+
+mod axis_line;
+mod bend;
+mod bend_wall;
 mod binder;
 mod body;
 pub(crate) mod cell_content;
 mod combine;
+mod corner_relief;
 mod curve;
 mod datum;
 mod dressup;
@@ -63,21 +82,24 @@ mod helical_sweep;
 mod hole;
 pub(crate) use hole::freecad_program_version;
 mod loft;
+pub(crate) mod names;
+pub(crate) mod neutral;
 mod offset_parameters;
 mod operand;
 mod operation;
 mod pattern;
 mod pipe;
-mod placed;
 mod primitive;
 pub(crate) mod primitive_placement;
 pub(crate) mod resolve;
 mod revolve;
 mod shape_copy;
+mod sheet_metal;
 mod sketch_cache;
 mod sketch_curve;
 mod stored;
 mod surface;
+mod unfold;
 pub(crate) mod v11;
 
 pub(crate) use stored::FileParameters;
@@ -102,24 +124,35 @@ pub(crate) struct DesignObjects<'a> {
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) extensions: &'a [crate::native::ExtensionRecord],
     pub(crate) products: &'a [crate::native::ProductNodeRecord],
+    /// The elements of the decoded shapes.
+    pub(crate) topology: &'a [crate::topology_transfer::TopologyOccurrence],
 }
 
 #[derive(Clone, Copy)]
 struct DesignReferenceGraph<'a> {
     objects: &'a HashMap<&'a str, &'a ObjectRecord>,
     properties_by_owner: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
+    shapes: &'a axis_line::Shapes<'a>,
 }
 
 /// What [`transfer`] read.
 pub(crate) struct Transfer {
-    pub(crate) cycle_affected: BTreeSet<String>,
+    pub(crate) in_cycle: BTreeSet<String>,
     pub(crate) losses: Vec<LossNote>,
     pub(crate) sketches: StoredSketches,
     pub(crate) parameters: FileParameters,
     pub(crate) features: Vec<ReadFeature>,
     /// The losses of the features, the sketch elements, and the sketch
     /// constraints that are kept native, in that order.
-    pub(crate) native_losses: Vec<LossNote>,
+    pub(crate) native_losses: Vec<NativeLoss>,
+}
+
+/// The loss of a record kept native.
+pub(crate) struct NativeLoss {
+    /// The feature whose native kind the loss is for, where nothing else
+    /// than that kind causes it.
+    pub(crate) feature: Option<FeatureId>,
+    pub(crate) note: LossNote,
 }
 
 pub(crate) fn transfer(
@@ -138,6 +171,7 @@ pub(crate) fn transfer(
         objects,
         extensions,
         products,
+        topology,
     } = graph;
     let attachment_owners = extensions
         .iter()
@@ -170,11 +204,7 @@ pub(crate) fn transfer(
         .rev()
         .map(|e| (e.name(), e.data()))
         .collect::<HashMap<_, _>>();
-    let reference_graph = DesignReferenceGraph {
-        objects: &by_id,
-        properties_by_owner: &properties_by_owner,
-    };
-    let expression_objects = ExpressionObjects::new(objects, &properties_by_owner);
+    let names = Names::new(objects, properties);
     let mut parent_by_member = HashMap::new();
     for body in objects.iter().filter(|object| is_body(&object.type_name)) {
         let Some(property) = properties_by_owner
@@ -222,22 +252,36 @@ pub(crate) fn transfer(
             .or_default()
             .push(index);
     }
-    let (feature_ordinals, cycle_affected) = feature_ordinals(
+    let (feature_ordinals, in_cycle) = feature_ordinals(
         objects,
         &properties_by_owner,
+        &names,
         &parent_by_member,
         &attachment_owners,
     )?;
+    let shapes = axis_line::Shapes::new(
+        ir,
+        properties,
+        payloads,
+        topology,
+        &parent_map,
+        (&feature_ordinals, &in_cycle),
+    );
+    let reference_graph = DesignReferenceGraph {
+        objects: &by_id,
+        properties_by_owner: &properties_by_owner,
+        shapes: &shapes,
+    };
     let profile_dependencies = preceding_profile_feature_dependencies(
         objects,
         &properties_by_owner,
         payloads,
-        &ir.geometry.bodies,
+        &ir.geometry,
         ProfileFeatureOrder {
             feature_ids: &feature_ids,
             ordinals: &feature_ordinals,
         },
-        &cycle_affected,
+        &in_cycle,
         &attachment_owners,
     );
     let starts_body = first_feature::starting_members(objects, &properties_by_owner);
@@ -250,9 +294,8 @@ pub(crate) fn transfer(
         references: reference_graph,
         pattern: pattern::Sources {
             features: &feature_ids,
-            objects: &by_id,
             index: &patterns,
-            properties_by_owner: &properties_by_owner,
+            references: reference_graph,
             entries: &entries,
         },
         parent_map: &parent_map,
@@ -322,7 +365,7 @@ pub(crate) fn transfer(
                 }
             }
         }
-        let cyclic = cycle_affected.contains(object.id().as_str());
+        let cyclic = in_cycle.contains(object.id().as_str());
         let cleanup = feature::read_cleanup(ctx, &owned)?;
         let stored = keeps_stored_shape(object, &owned);
         // A control with no value keeps the object native.
@@ -372,11 +415,7 @@ pub(crate) fn transfer(
                         .filter_map(|link| link.as_ref()?.object()),
                 );
             }
-            dependency_objects.extend(expression_dependency_objects(
-                object,
-                &owned,
-                &expression_objects,
-            ));
+            dependency_objects.extend(expression_dependency_objects(object, &owned, &names));
             let mut seen_dependencies = BTreeSet::new();
             let mut dependencies = Vec::new();
             for dependency in dependency_objects {
@@ -415,7 +454,14 @@ pub(crate) fn transfer(
             );
         }
     }
-    append_property_expression_parameters(&mut reads, objects, &properties_by_owner)?;
+    bend_wall::settle(
+        ir,
+        properties,
+        topology,
+        &stored_sketches.sketches,
+        &mut features,
+    );
+    append_property_expression_parameters(&mut reads, objects, &properties_by_owner, &names)?;
     offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
     let read = FileParameters {
         parameters: reads,
@@ -423,12 +469,26 @@ pub(crate) fn transfer(
     };
     let mut native_losses = features
         .iter()
-        .filter_map(|feature| feature.native_loss(cycle_affected.contains(&feature.object)))
+        .filter_map(|feature| {
+            let cyclic = in_cycle.contains(&feature.object);
+            Some(NativeLoss {
+                feature: (!cyclic).then(|| feature.id.clone()),
+                note: feature.native_loss(cyclic)?,
+            })
+        })
         .collect::<Vec<_>>();
-    native_losses.extend(sketch_losses.entities);
-    native_losses.extend(sketch_losses.constraints);
+    native_losses.extend(
+        sketch_losses
+            .entities
+            .into_iter()
+            .chain(sketch_losses.constraints)
+            .map(|note| NativeLoss {
+                feature: None,
+                note,
+            }),
+    );
     Ok(Transfer {
-        cycle_affected,
+        in_cycle,
         losses,
         sketches: stored_sketches,
         parameters: read,
@@ -498,6 +558,15 @@ fn read_operation(
     } = *sources;
     let (id, kind) = (object.id().as_str(), object.type_name.as_str());
     Ok(match kind {
+        _ if bend_wall::is_bend_wall(object, owned) => {
+            Some(Read::BendWall(bend_wall::read(ctx, owned, links)?))
+        }
+        _ if corner_relief::is_corner_relief(object, owned) => {
+            Some(Read::CornerRelief(corner_relief::read(ctx, owned, links)?))
+        }
+        _ if unfold::is_unfold(object, owned) => {
+            Some(Read::Unfold(unfold::read(ctx, owned, links)?))
+        }
         kind if is_body(kind) => {
             body::read(id, owned, links.feature_ids, parent_map).map(Read::Body)
         }
@@ -550,7 +619,7 @@ fn read_operation(
             extrude::read(ctx, kind, id, owned, links, normal)?.map(Read::Extrude)
         }
         kind if is_revolution(kind) => {
-            revolve::read(ctx, kind, id, owned, links)?.map(Read::Revolve)
+            revolve::read(ctx, kind, id, owned, links, references)?.map(Read::Revolve)
         }
         "PartDesign::Thickness" | "Part::Thickness" => {
             dressup::read_thickness(ctx, kind, owned, links)?.map(Read::Thickness)
@@ -581,6 +650,9 @@ fn read_operation(
         "Part::ProjectOnSurface" => {
             curve::read_projection(ctx, owned, links)?.map(Read::Projection)
         }
+        "PartDesign::FeaturePython" | "Part::FeaturePython" => {
+            sheet_metal::read(ctx, owned, links)?
+        }
         _ => None,
     })
 }
@@ -604,114 +676,83 @@ fn body_membership_carrier_is_valid(properties: &[&PropertyRecord]) -> bool {
     }
 }
 
+/// The ordinal of each design object, and the objects in cycles of
+/// dependencies. Each object follows those that it depends on, first in source
+/// order where several can. A cycle opens at its first object in source order.
 fn feature_ordinals<'a>(
     objects: &'a [ObjectRecord],
     properties_by_owner: &HashMap<&'a str, Vec<&'a PropertyRecord>>,
+    names: &Names<'a>,
     parent_by_member: &HashMap<&'a str, FeatureId>,
     attachment_owners: &HashSet<&str>,
 ) -> Result<(HashMap<&'a str, u64>, BTreeSet<String>), CodecError> {
-    let mut design_objects = Vec::new();
-    design_objects.extend(objects.iter().filter(|object| {
-        is_design_object(&object.type_name) || parent_by_member.contains_key(object.id().as_str())
-    }));
-    let expression_objects = ExpressionObjects::new(objects, properties_by_owner);
+    let design_objects = objects
+        .iter()
+        .filter(|object| {
+            is_design_object(&object.type_name)
+                || parent_by_member.contains_key(object.id().as_str())
+        })
+        .collect::<Vec<_>>();
     let mut object_by_feature = HashMap::new();
-
+    let mut position_by_id = HashMap::new();
     let mut source_ordinals = Vec::new();
-    for object in &design_objects {
+    for (position, object) in design_objects.iter().enumerate() {
         object_by_feature.insert(feature_id(object)?, object.id().as_str());
+        position_by_id.insert(object.id().as_str(), position);
         source_ordinals.push(cadmpeg_core::decode::u64_from_index(object.order));
     }
-    source_ordinals.sort_unstable_by(Ord::cmp);
-    let unresolved_cycle = || {
-        CodecError::malformed(
-            "design object ordering lost an un-emitted object while resolving a cycle",
-        )
-    };
-    let mut position_by_id = HashMap::new();
-    for (position, object) in design_objects.iter().enumerate() {
-        position_by_id.insert(object.id().as_str(), position);
-    }
+    source_ordinals.sort_unstable();
     if position_by_id.len() != design_objects.len() {
-        return Err(unresolved_cycle());
+        return Err(CodecError::malformed(
+            "two design objects have one identity",
+        ));
     }
-
-    // Kahn's algorithm. `waiting` counts the distinct design objects that must
-    // still be emitted before each object is ready.
-    let mut waiting = Vec::new();
-    let mut dependents = Vec::new();
-    dependents.resize_with(design_objects.len(), Vec::new);
-    for (position, object) in design_objects.iter().enumerate() {
-        let dependencies = design_object_dependencies(
-            object,
-            properties_by_owner,
-            parent_by_member,
-            &object_by_feature,
-            &expression_objects,
-            &position_by_id,
-            attachment_owners,
+    let count = design_objects.len();
+    let dependencies = design_objects
+        .iter()
+        .map(|object| {
+            design_object_dependencies(
+                object,
+                properties_by_owner,
+                parent_by_member,
+                &object_by_feature,
+                names,
+                &position_by_id,
+                attachment_owners,
+            )
+        })
+        .collect::<Vec<_>>();
+    let targets = |position: usize| dependencies[position].iter().copied();
+    let place = |position: usize| design_objects[position].order;
+    let mut order = dependency_order(count, targets, place);
+    let mut in_cycle = BTreeSet::new();
+    if order.len() < count {
+        in_cycle.extend(
+            cycles(count, targets)
+                .members()
+                .map(|position| design_objects[position].id().to_owned()),
         );
-        waiting.push(dependencies.len());
-        for dependency in dependencies {
-            dependents[dependency].push(position);
-        }
-    }
-    let mut ready = BinaryHeap::new();
-    for (position, object) in design_objects.iter().enumerate() {
-        if waiting[position] == 0 {
-            ready.push(Reverse((object.order, position)));
-        }
-    }
-    let mut by_source_order = (0..design_objects.len()).collect::<Vec<_>>();
-    by_source_order.sort_unstable_by_key(|&position| (design_objects[position].order, position));
-    let mut cycle_candidates = by_source_order.into_iter();
-    let mut emitted = Vec::new();
-    emitted.resize(design_objects.len(), false);
-    let mut ordinals = HashMap::new();
-    let mut cycle_affected = BTreeSet::new();
-
-    for ordinal in source_ordinals {
-        // The ready object earliest in source order is emitted next. When none
-        // is ready, every un-emitted object is cycle-affected and the earliest
-        // one is emitted anyway.
-        let next = if let Some(Reverse((_, position))) = ready.pop() {
-            position
-        } else {
-            if cycle_affected.is_empty() {
-                for (position, object) in design_objects.iter().enumerate() {
-                    if !emitted[position] {
-                        cycle_affected.insert(object.id().to_owned());
-                    }
-                }
-            }
-            cycle_candidates
-                .by_ref()
-                .find(|&position| !emitted[position])
-                .ok_or_else(unresolved_cycle)?
+        let closing = &closing_edges(count, targets, place);
+        let open = |position: usize| {
+            targets(position).filter(move |target| !closing.contains(&(position, *target)))
         };
-        emitted[next] = true;
-        ordinals.insert(design_objects[next].id().as_str(), ordinal);
-        for &dependent in &dependents[next] {
-            let Some(remaining) = waiting[dependent].checked_sub(1) else {
-                continue;
-            };
-            waiting[dependent] = remaining;
-            if remaining == 0 && !emitted[dependent] {
-                ready.push(Reverse((design_objects[dependent].order, dependent)));
-            }
-        }
+        order = dependency_order(count, open, place);
     }
-
-    Ok((ordinals, cycle_affected))
+    let ordinals = order
+        .into_iter()
+        .map(|position| design_objects[position].id().as_str())
+        .zip(source_ordinals)
+        .collect();
+    Ok((ordinals, in_cycle))
 }
 
-/// Positions of the design objects that must be emitted before `object`.
+/// Positions of the design objects that `object` depends on.
 fn design_object_dependencies(
     object: &ObjectRecord,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
     parent_by_member: &HashMap<&str, FeatureId>,
     object_by_feature: &HashMap<FeatureId, &str>,
-    expression_objects: &ExpressionObjects<'_>,
+    names: &Names<'_>,
     position_by_id: &HashMap<&str, usize>,
     attachment_owners: &HashSet<&str>,
 ) -> BTreeSet<usize> {
@@ -729,7 +770,7 @@ fn design_object_dependencies(
             dependencies.extend(position_by_id.get(dependency.as_str()).copied());
         }
     }
-    for dependency in expression_dependency_objects(object, properties, expression_objects) {
+    for dependency in expression_dependency_objects(object, properties, names) {
         dependencies.extend(position_by_id.get(dependency).copied());
     }
     if is_body(&object.type_name) {
@@ -751,113 +792,38 @@ fn design_object_dependencies(
     dependencies
 }
 
-struct ExpressionObjects<'a> {
-    names: HashMap<&'a str, &'a ObjectRecord>,
-    labels: HashMap<String, Option<&'a ObjectRecord>>,
-}
-
-impl<'a> ExpressionObjects<'a> {
-    fn new(
-        objects: &'a [ObjectRecord],
-        properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
-    ) -> Self {
-        let names = objects
-            .iter()
-            .map(|object| (object.name().as_str(), object))
-            .collect();
-        let mut labels = HashMap::new();
-        for object in objects {
-            let Some(properties) = properties_by_owner.get(object.id().as_str()) else {
-                continue;
-            };
-            let Some(label) = property(properties, "Label").and_then(PropertyRecord::label) else {
-                continue;
-            };
-            labels
-                .entry(label.to_owned())
-                .and_modify(|object| *object = None)
-                .or_insert(Some(object));
-        }
-        Self { names, labels }
-    }
-}
-
+/// The other objects that the expressions of `object` read.
 fn expression_dependency_objects<'a>(
-    object: &ObjectRecord,
+    object: &'a ObjectRecord,
     properties: &[&PropertyRecord],
-    objects: &ExpressionObjects<'a>,
+    names: &Names<'a>,
 ) -> BTreeSet<&'a str> {
-    properties
+    let mut found = BTreeSet::new();
+    for value in properties
         .iter()
         .filter(|property| property.type_name == "App::PropertyExpressionEngine")
         .flat_map(|property| property.values())
         .filter(|value| value.tag == "Expression")
-        .filter_map(|value| value.attributes.get("expression"))
-        .flat_map(|expression| expression_object_tokens(expression))
-        .filter_map(|(owner, label)| {
-            if label {
-                objects.labels.get(owner).copied().flatten()
-            } else {
-                objects.names.get(owner).copied()
-            }
-        })
-        .filter(|dependency| dependency.id() != object.id())
-        .map(|dependency| dependency.id().as_str())
-        .collect()
-}
-
-fn expression_object_tokens(expression: &str) -> Vec<(&str, bool)> {
-    let bytes = expression.as_bytes();
-    let mut cursor = 0;
-    let mut owners = Vec::new();
-    while cursor < bytes.len() {
-        if matches!(bytes[cursor], b'\'' | b'"') {
-            let quote = bytes[cursor];
-            cursor += 1;
-            while cursor < bytes.len() {
-                if bytes[cursor] == b'\\' {
-                    cursor += 1;
-                    if cursor < bytes.len() {
-                        cursor += 1;
-                    }
-                } else if bytes[cursor] == quote {
-                    cursor += 1;
-                    break;
-                } else {
-                    cursor += 1;
-                }
-            }
+    {
+        let Some(Ok(node)) = value
+            .attributes
+            .get("expression")
+            .map(|text| formula::parse(text))
+        else {
             continue;
-        }
-        if bytes[cursor..].starts_with(b"<<") {
-            let start = cursor + 2;
-            let Some(end) = expression[start..].find(">>").map(|offset| start + offset) else {
-                break;
+        };
+        for reference in node.references() {
+            let Reference::Path(path) = reference else {
+                continue;
             };
-            cursor = end + 2;
-            if bytes.get(cursor) == Some(&b'.') && (start == 2 || bytes[start - 3] != b'#') {
-                owners.push((&expression[start..end], true));
+            if let Some(named) = names.resolve(object, path) {
+                found.extend(named.links.iter().map(|link| link.owner.as_str()));
+                found.insert(named.object.id().as_str());
             }
-            continue;
         }
-        if bytes[cursor].is_ascii_alphabetic() || bytes[cursor] == b'_' {
-            let start = cursor;
-            cursor += 1;
-            while cursor < bytes.len()
-                && (bytes[cursor].is_ascii_alphanumeric() || bytes[cursor] == b'_')
-            {
-                cursor += 1;
-            }
-            if bytes.get(cursor) == Some(&b'.')
-                && (start == 0 || !matches!(bytes[start - 1], b'#' | b'.'))
-            {
-                owners.push((&expression[start..cursor], false));
-            }
-            continue;
-        }
-        cursor += 1;
     }
-    owners
+    found.remove(object.id().as_str());
+    found
 }
 
 fn dependency_link(
@@ -928,71 +894,23 @@ fn direct_spreadsheet_value<'a, 'input: 'a>(
 }
 
 /// The value a spreadsheet cell states by itself: the text of a text cell,
-/// the length, angle, or real of a value cell (`cell_content`), or a number
-/// with an optional length or angle unit written as the whole `=` formula. A
-/// cell computed from other cells or functions, and a value of another
-/// quantity, has no stated value.
-const MILLIMETRES_PER_NANOMETRE: f64 = 1.0e-6;
-const MILLIMETRES_PER_MICROMETRE: f64 = 1.0e-3;
-
+/// the length, angle, or real of a value cell (`cell_content`), or that of a
+/// number written as the whole `=` formula. A cell computed from other cells or
+/// functions, and a value of another quantity, has no stated value.
 fn spreadsheet_cell_value(content: &str) -> Option<StoredValue> {
-    use cadmpeg_ir::design::units::Quantity;
-    use cell_content::{CellContent, CellKind};
-    let text = match cell_content::read(content) {
-        CellContent::Formula(formula) => formula,
+    let (number, quantity) = match cell_content::read(content) {
+        CellContent::Formula(text) => formula::parse(text).ok()?.literal()?,
         CellContent::Text(text) => return Some(StoredValue::String(text.to_owned())),
-        CellContent::Value(value) => {
-            return match value.kind {
-                CellKind::Quantity(Quantity::LENGTH) => {
-                    Length::new(value.number).map(StoredValue::Length)
-                }
-                CellKind::Quantity(Quantity::ANGLE) => {
-                    cadmpeg_ir::scalar::Angle::new(value.number).map(StoredValue::Angle)
-                }
-                CellKind::Quantity(Quantity::REAL) => {
-                    cadmpeg_ir::scalar::FiniteReal::new(value.number).map(StoredValue::Real)
-                }
-                CellKind::Quantity(_) | CellKind::Native(_) => None,
-            };
-        }
+        CellContent::Value(value) => match value.kind {
+            CellKind::Quantity(quantity) => (value.number, quantity),
+            CellKind::Native(_) => return None,
+        },
     };
-    let text = text.trim();
-    let number_end = text
-        .find(|character: char| !(character.is_ascii_digit() || "+-.eE".contains(character)))
-        .unwrap_or(text.len());
-    let number = text[..number_end]
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite())?;
-    let unit = text[number_end..].trim();
-    // Millimetres per length unit and radians per angle unit.
-    let length = match unit {
-        "nm" => Some(MILLIMETRES_PER_NANOMETRE),
-        "um" | "µm" => Some(MILLIMETRES_PER_MICROMETRE),
-        "mm" => Some(1.0),
-        "cm" => Some(10.0),
-        "dm" => Some(100.0),
-        "m" => Some(1000.0),
-        "km" => Some(1.0e6),
-        "in" | "\"" => Some(25.4),
-        "ft" | "'" => Some(304.8),
-        "thou" | "mil" => Some(0.0254),
-        "yd" => Some(914.4),
+    match quantity {
+        Quantity::LENGTH => Length::new(number).map(StoredValue::Length),
+        Quantity::ANGLE => Angle::new(number).map(StoredValue::Angle),
+        Quantity::REAL => FiniteReal::new(number).map(StoredValue::Real),
         _ => None,
-    };
-    let angle = match unit {
-        "deg" | "°" => Some(std::f64::consts::PI / 180.0),
-        "rad" => Some(1.0),
-        _ => None,
-    };
-    if unit.is_empty() {
-        cadmpeg_ir::scalar::FiniteReal::new(number).map(StoredValue::Real)
-    } else if let Some(scale) = length {
-        Length::new(number * scale).map(StoredValue::Length)
-    } else if let Some(scale) = angle {
-        cadmpeg_ir::scalar::Angle::new(number * scale).map(StoredValue::Angle)
-    } else {
-        None
     }
 }
 
@@ -1387,16 +1305,15 @@ fn append_operation_parameters(
         "Factor",
     ];
     let owner = feature_id(object)?;
+    let class_names = sheet_metal::parameter_names(properties);
     let mut known = reads[reads_start..]
         .iter()
         .filter(|parameter| parameter.owner.as_ref() == Some(&owner))
         .map(|parameter| parameter.name.clone())
         .collect::<std::collections::HashSet<_>>();
-    for property in properties
-        .iter()
-        .copied()
-        .filter(|property| NAMES.contains(&property.name.as_str()))
-    {
+    for property in properties.iter().copied().filter(|property| {
+        NAMES.contains(&property.name.as_str()) || class_names.contains(&property.name.as_str())
+    }) {
         if matches!(
             property.name.as_str(),
             "Offset" | "Offset2" | "TaperAngle" | "TaperAngle2"
@@ -1470,24 +1387,31 @@ fn append_operation_parameters(
             parameter.value = scalar_text(ctx, property, str::parse::<i64>)?
                 .and_then(Result::ok)
                 .map(StoredValue::Integer);
-        } else if property.name == "Factor" && is_pattern(&object.type_name) {
+        } else if (property.name == "Factor" && is_pattern(&object.type_name))
+            || (sheet_metal::is_neutral_factor(&property.name)
+                && class_names.contains(&property.name.as_str()))
+        {
             parameter.value = Some(StoredValue::Real(value));
         }
         known.insert(property.name.clone());
         reads.push(parameter);
     }
-    if is_property_bag(object, properties) {
+    let is_bag = is_property_bag(object, properties);
+    let is_wall = bend_wall::is_bend_wall(object, properties);
+    if is_bag || is_wall {
         for property in properties.iter().copied().filter(|property| {
             matches!(
                 property.type_name.as_str(),
                 "App::PropertyLength" | "App::PropertyDistance" | "App::PropertyAngle"
-            ) && matches!(
-                property.body,
-                PropertyBody::Persisted {
-                    dynamic: Some(_),
-                    ..
-                }
-            )
+            ) && ((is_wall && bend_wall::DIMENSIONS.contains(&property.name.as_str()))
+                || (is_bag
+                    && matches!(
+                        property.body,
+                        PropertyBody::Persisted {
+                            dynamic: Some(_),
+                            ..
+                        }
+                    )))
         }) {
             if known.contains(&property.name) {
                 continue;
@@ -1912,6 +1836,16 @@ fn sketch_attributes(carrier: Option<roxmltree::Node<'_, '_>>) -> BTreeMap<Strin
     attributes
 }
 
+/// The id of the entity of the `Geometry` record at `index`, from zero.
+fn sketch_entity_id(object: &ObjectRecord, index: usize) -> Result<SketchEntityId, CodecError> {
+    SketchEntityId::mint(design_identity_text(
+        "sketch-entity",
+        object,
+        format_args!(":{}", index + 1),
+    ))
+    .map_err(CodecError::malformed)
+}
+
 fn parse_sketch(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
@@ -1963,12 +1897,7 @@ fn parse_sketch(
                 None => sketch_geometry(&native_kind, &attributes, losses)?,
             };
             read_entities.push(ReadEntity::curve(
-                SketchEntityId::mint(design_identity_text(
-                    "sketch-entity",
-                    object,
-                    format_args!(":{}", index + 1),
-                ))
-                .map_err(CodecError::malformed)?,
+                sketch_entity_id(object, index)?,
                 curve,
                 is_construction_geometry(node),
                 Some(geometry.id.clone()),
@@ -3086,12 +3015,8 @@ fn append_property_expression_parameters(
     reads: &mut Vec<StoredParameter>,
     objects: &[ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
+    names: &Names<'_>,
 ) -> Result<(), CodecError> {
-    let objects_by_name = objects
-        .iter()
-        .filter(|object| is_design_object(&object.type_name))
-        .map(|object| (object.name().as_str(), object))
-        .collect::<HashMap<_, _>>();
     let mut needs = Vec::<PlacementExpressionParameter<'_>>::new();
     let mut positions = HashMap::<(&str, &'static str), usize>::new();
 
@@ -3133,17 +3058,29 @@ fn append_property_expression_parameters(
                     Some((engine.id.as_str(), expression)),
                 );
             }
-            for (object_name, axis) in placement_component_references(expression) {
-                let Some(referenced_object) = objects_by_name.get(object_name).copied() else {
+            let Ok(node) = formula::parse(expression) else {
+                continue;
+            };
+            for reference in node.references() {
+                let Reference::Path(path) = reference else {
                     continue;
                 };
-                request_placement_expression_parameter(
-                    &mut needs,
-                    &mut positions,
-                    referenced_object,
-                    axis,
-                    None,
-                );
+                let component = names.resolve(object, path).and_then(|named| {
+                    named.parameter(|object, path| {
+                        is_design_object(&object.type_name)
+                            .then(|| Some((object, placement_base_axis(path)?)))
+                            .flatten()
+                    })
+                });
+                if let Some(((object, axis), _)) = component {
+                    request_placement_expression_parameter(
+                        &mut needs,
+                        &mut positions,
+                        object,
+                        axis,
+                        None,
+                    );
+                }
             }
         }
     }
@@ -3254,75 +3191,15 @@ fn request_placement_expression_parameter<'a>(
     });
 }
 
-fn placement_component_references(
-    expression: &str,
-) -> impl Iterator<Item = (&str, &'static str)> + '_ {
-    expression_identifiers(expression)
-        .into_iter()
-        .filter_map(|identifier| {
-            [
-                ("x", ".Placement.Base.x"),
-                ("y", ".Placement.Base.y"),
-                ("z", ".Placement.Base.z"),
-            ]
-            .into_iter()
-            .find_map(|(axis, suffix)| identifier.strip_suffix(suffix).map(|object| (object, axis)))
-        })
-}
-
-fn expression_identifiers(expression: &str) -> Vec<&str> {
-    let bytes = expression.as_bytes();
-    let mut identifiers = Vec::new();
-    let mut cursor = 0;
-    let identifier_len = |text: &str| {
-        text.find(|character: char| !character.is_alphanumeric() && !matches!(character, '_' | '.'))
-            .unwrap_or(text.len())
+/// The axis of the placement component that `path` names, from the object's
+/// property on.
+fn placement_base_axis(path: &[String]) -> Option<&'static str> {
+    let [placement, base, component] = path else {
+        return None;
     };
-    while cursor < bytes.len() {
-        if matches!(bytes[cursor], b'\'' | b'"') {
-            let quote = bytes[cursor];
-            cursor += 1;
-            while cursor < bytes.len() {
-                if bytes[cursor] == b'\\' {
-                    cursor += 1;
-                    if cursor < bytes.len() {
-                        cursor += 1;
-                    }
-                } else if bytes[cursor] == quote {
-                    cursor += 1;
-                    break;
-                } else {
-                    cursor += 1;
-                }
-            }
-            continue;
-        }
-        if bytes[cursor..].starts_with(b"<<") {
-            let Some(end) = expression[cursor + 2..]
-                .find(">>")
-                .map(|offset| cursor + 2 + offset)
-            else {
-                break;
-            };
-            cursor = end + 2;
-            if bytes.get(cursor) == Some(&b'.') {
-                cursor += 1;
-                cursor += identifier_len(&expression[cursor..]);
-            }
-            continue;
-        }
-        let Some(character) = expression[cursor..].chars().next() else {
-            break;
-        };
-        if character.is_alphabetic() || character == '_' {
-            let start = cursor;
-            cursor += identifier_len(&expression[cursor..]);
-            identifiers.push(&expression[start..cursor]);
-            continue;
-        }
-        cursor += character.len_utf8();
-    }
-    identifiers
+    ["x", "y", "z"]
+        .into_iter()
+        .find(|axis| placement == "Placement" && base == "Base" && component == axis)
 }
 
 fn constraint_operands(node: roxmltree::Node<'_, '_>) -> Result<Vec<(i64, i64)>, CodecError> {
@@ -3896,16 +3773,16 @@ fn preceding_profile_feature_dependencies<'a>(
     objects: &'a [ObjectRecord],
     properties_by_owner: &HashMap<&'a str, Vec<&'a PropertyRecord>>,
     payloads: &[ShapePayloadMeta],
-    bodies: &[cadmpeg_ir::topology::Body],
+    geometry: &cadmpeg_ir::document::Topology,
     feature_order: ProfileFeatureOrder<'a>,
-    cycle_affected: &BTreeSet<String>,
+    in_cycle: &BTreeSet<String>,
     attachment_owners: &HashSet<&str>,
 ) -> HashMap<(&'a str, &'a str), FeatureId> {
     #[derive(Clone, Copy)]
     struct WireProfileOutput {
         roots: Option<usize>,
         bodies: usize,
-        all_wires: bool,
+        all_curves: bool,
     }
 
     let mut payload_states = payloads
@@ -3913,7 +3790,7 @@ fn preceding_profile_feature_dependencies<'a>(
         .map(|payload| WireProfileOutput {
             roots: payload.root_count,
             bodies: 0,
-            all_wires: true,
+            all_curves: true,
         })
         .collect::<Vec<_>>();
     let mut payload_by_property = HashMap::<&str, Option<usize>>::with_capacity(payloads.len());
@@ -3938,7 +3815,8 @@ fn preceding_profile_feature_dependencies<'a>(
             }
         }
     }
-    for body in bodies {
+    let point_bodies = geometry.point_bodies();
+    for body in &geometry.bodies {
         let body_id = body.id.as_str();
         let Some(separator) = body_id.rfind(':') else {
             continue;
@@ -3949,7 +3827,8 @@ fn preceding_profile_feature_dependencies<'a>(
         };
         let state = &mut payload_states[*index];
         state.bodies += 1;
-        state.all_wires &= body.kind == cadmpeg_ir::topology::BodyKind::Wire;
+        state.all_curves &=
+            body.kind == cadmpeg_ir::topology::BodyKind::Wire && !point_bodies.contains(&body.id);
     }
 
     let mut shape_property_by_owner = HashMap::with_capacity(properties_by_owner.len());
@@ -3989,14 +3868,14 @@ fn preceding_profile_feature_dependencies<'a>(
         let Some(root_count) = state.roots else {
             continue;
         };
-        if root_count > 0 && state.bodies == root_count && state.all_wires {
+        if root_count > 0 && state.bodies == root_count && state.all_curves {
             wire_features.insert(object.id().as_str(), feature.clone());
         }
     }
     let mut result = HashMap::with_capacity(objects.len());
     for object in objects {
         let owner = object.id().as_str();
-        if cycle_affected.contains(owner) {
+        if in_cycle.contains(owner) {
             continue;
         }
         let Some(owner_ordinal) = feature_order.ordinals.get(owner) else {
@@ -4007,7 +3886,7 @@ fn preceding_profile_feature_dependencies<'a>(
                 let Some(feature) = wire_features.get(target) else {
                     return;
                 };
-                if cycle_affected.contains(target)
+                if in_cycle.contains(target)
                     || feature_order
                         .ordinals
                         .get(target)
@@ -4402,13 +4281,38 @@ fn enumeration_label(
     Ok(selected.map(ToOwned::to_owned))
 }
 
+/// The axis that property `name` states: a vector, a frame axis, or the line
+/// that its link selects.
 fn axis_reference(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
-    objects: &HashMap<&str, &ObjectRecord>,
-    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
+    references: DesignReferenceGraph<'_>,
+    edges: axis_line::Edges,
+) -> Result<Option<axis_line::ReadAxis>, CodecError> {
+    if let Some((origin, direction)) = frame_axis_reference(ctx, properties, name, references)? {
+        return Ok(Some(axis_line::ReadAxis {
+            origin,
+            direction,
+            pick: operand::ReadLinePick::None,
+        }));
+    }
+    let property = required!(property(properties, name));
+    axis_line::selected_axis(ctx, property, references, edges)
+}
+
+/// The vector or the frame axis that property `name` states.
+fn frame_axis_reference(
+    ctx: &DecodeContext<'_>,
+    properties: &[&PropertyRecord],
+    name: &str,
+    references: DesignReferenceGraph<'_>,
 ) -> Result<Option<(Point3, cadmpeg_ir::units::UnitVector3)>, CodecError> {
+    let DesignReferenceGraph {
+        objects,
+        properties_by_owner,
+        ..
+    } = references;
     if let Some(direction) = vector_property(ctx, properties, name)? {
         return Ok(Some((
             Point3::new(0.0, 0.0, 0.0),

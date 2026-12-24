@@ -17,13 +17,15 @@ Authored in Fusion `2706.1.17` (CAD Fixture Recipes). `Owner B` is nested inside
 
 ### Occurrence placements
 
-Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Every occurrence is a child of the root component. The API read back each occurrence's `transform2`, name, and component, along with each body's world bounding box.
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Every occurrence is a child of the root component, except `B:1` in the files that move it into `Outer`. The API read back each occurrence's `transform2`, name, and component, along with each body's world bounding box.
 
 | File | Description |
 | --- | --- |
 | `occurrence_moved_uncaptured.f3d` | Component `A` (`20 × 10 × 5 mm` box at identity, `A:1`) and component `B` (`10 mm` cube); `transform2` moves `B:1` after creation to origin `(30, 15, 5) mm`, X axis `(0, 1, 0)`, Y axis `(−1, 0, 0)`; position is pending and not captured |
 | `occurrence_moved_captured.f3d` | Same move as `occurrence_moved_uncaptured.f3d`, followed by Capture Position adding timeline item `Position1` |
 | `occurrence_moved_second_instance.f3d` | Same pending uncaptured move of `B:1`, plus a second occurrence `B:2` added while `B:1` is pending and set to origin `(−20, 0, 0) mm` with identity rotation (not captured) |
+| `occurrence_moved_into_component.f3d` | `A:1` (`20 × 10 × 5 mm` box) and `B:1` (`10 mm` cube) at identity and empty `Outer:1` at `(0, 80, 0) mm`; `B:1` moved to `(30, 15, 5) mm` and captured, moved to `(30, 15, 12) mm` without a capture, then moved into `Outer`, which discards the pending move; `Outer:1` then moved to `(0, 80, 40) mm` and captured. World origin of `B:1`: `(30, 15, 45) mm` |
+| `occurrence_moved_into_component_group.f3d` | Same components; `B:1` moved to `(30, 15, 5) mm` without a capture, then moved into `Outer`, which discards the pending move; rigid group of `A:1` and `B:1`; `Outer:1` then moved to `(0, 80, 40) mm` and captured. World origin of `B:1`: `(0, 0, 0) mm` |
 | `occurrence_creation_placements.f3d` | `PCB:1` (`30 × 20 × 1.6 mm` board at identity) plus `R1:1`, `C1:1`, and `U1:1` placed at `(5, 5, 1.6)`, `(12, 5, 1.6)`, and `(20, 10, 1.6) mm` with identity rotation set at creation (no move, capture, or joint) |
 | `occurrence_component_renamed.f3d` | Same assembly as `occurrence_creation_placements.f3d` with component `R1` renamed to `renamed_part`; the browser displays its occurrence as `renamed_part:1` |
 
@@ -37,6 +39,8 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `occurrence_ground_first_off.f3d` | `isGroundToParent` of `A:1` turned off; neither occurrence is grounded |
 | `occurrence_ground_second_on.f3d` | `isGroundToParent` of `B:1` turned on; both occurrences are grounded to their parent |
 | `occurrence_ground_pinned.f3d` | `isGrounded` of `A:1` turned on, which adds the timeline item `Pin1`; `isGroundToParent` as in `occurrence_ground_default.f3d` |
+| `occurrence_ground_pin_suppressed.f3d` | `isGroundToParent` of both occurrences turned off, `isGrounded` of `B:1` turned on, and its timeline item `Pin1` suppressed; the API reads `isGrounded` false |
+| `occurrence_ground_pin_nested.f3d` | `A:1`, and component `S` with `S:1` at `(0, 60, 0) mm` that holds `P:1` and `Q:1`. `A:1` and `P:1` are pinned, `Q:1` is grounded to its parent, and a rigid as-built joint connects `P:1` to `Q:1`. A rigid joint that needs `S:1` to move by `30 mm` fails with a conflict |
 
 ### Rigid as-built joint and rigid group
 
@@ -46,6 +50,23 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | --- | --- |
 | `as_built_rigid_joint.f3d` | Rigid as-built joint between `B:1` and `A:1` |
 | `rigid_group_pair.f3d` | Rigid group of `A:1` and `B:1` |
+
+### Motion links
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box; component `B` is a `10 mm` cube with the occurrences `B:1` and `B:2`. The revolute joint `Revolute 1` connects `B:1` to `A:1`, and an as-built joint connects `B:2` to `A:1`. A motion link couples the two joints. The API read back the two joints, the two values and `isReversed`.
+
+| File | Description |
+| --- | --- |
+| `motion_link_reversed.f3d` | The as-built joint is revolute; `30°` are linked to `60°`, and `isReversed` is true |
+| `motion_link_revolute_slider.f3d` | The as-built joint is a slider; `30°` are linked to `5 mm`, and `isReversed` is false |
+
+### Joint to the origin of its component
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. The root places component `Sub` once, turned by 90° about Z, with its origin at `(50, 20, 10) mm`. `Sub` holds the parts `A` and `B`, and the root also places the part `C`. The API read back the owner of the joint, its occurrences, and its two origins.
+
+| File | Description |
+| --- | --- |
+| `joint_to_component_origin.f3d` | Rigid joint of `Sub` between `Sub:1+A:1` and the origin of `Sub`, which Fusion reads at `(50, 20, 10) mm` |
 
 ### Component mirror after the removal of a nested component
 
@@ -67,7 +88,7 @@ Built through the Fusion API in Fusion `2706.1.17` (`mirror_component_with_remov
 
 ### Profile regions
 
-Built through the Fusion API in Fusion `2704.1.53`; `region_loop_added_later.f3d` and `region_three_of_four_cells.f3d` in `2706.1.17`. Each file extrudes a nested sketch profile-region selection.
+Built through the Fusion API in Fusion `2704.1.53`; `region_loop_added_later.f3d`, `region_overlapping_lines.f3d`, `region_three_of_four_cells.f3d`, and `region_two_holes_joined_by_line.f3d` in `2706.1.17`. Each file extrudes a nested sketch profile-region selection.
 
 | File | Description | API measurements |
 | --- | --- | --- |
@@ -76,7 +97,9 @@ Built through the Fusion API in Fusion `2704.1.53`; `region_loop_added_later.f3d
 | `region_C.f3d` | One selected region with a hole | `543.4513 mm³` |
 | `region_D.f3d` | Two separate selected regions | `40.0 mm³` |
 | `region_loop_added_later.f3d` | `5 mm` Extrude of a `20 × 10 mm` rectangle without a circle of radius `2 mm`; the Sketch then gained a concentric circle of radius `3 mm`. Fusion lists the regions outside and inside the later circle (`171.7257` and `15.708 mm²`) as the profiles | `937.1681 mm³`, `7 faces` |
+| `region_overlapping_lines.f3d` | `5 mm` Extrude of both parts (`80` and `120 mm²`) of a `20 × 10 mm` rectangle that a line at `x = 8 mm` divides. Two more lines run along its bottom side, from `x = 0` to `12 mm` and from `x = 20` to `8 mm` | `1000.0 mm³`, `6 faces` |
 | `region_three_of_four_cells.f3d` | `5 mm` Extrude of three of the four `10 × 10 mm` cells of one Sketch | `1500.0 mm³`, `8 faces` |
+| `region_two_holes_joined_by_line.f3d` | `5 mm` Extrude of a `40 × 20 mm` rectangle without two `15 × 14 mm` rectangles (`380 mm²`); a line joins the two inner rectangles | `1900.0 mm³`, `14 faces` |
 | `strip_cut.f3d` | Cut whose single Sketch-profile operand selects 3 of 5 profiles (`3.0`, `14.61354`, and `2.0 mm²`), followed by a rectangular pattern of the cut | `Extrude1`: `990 mm³`, `6 faces`; cut: `975.38646 mm³`, `10 faces`; pattern: `898.882541 mm³`, `30 faces` |
 
 ### Timeline state
@@ -126,6 +149,10 @@ Built through the Fusion API in Fusion `2706.1.17`. `Extrude1` creates a `20 × 
 
 Built through the Fusion API in Fusion `2706.1.17`. `extrude_to_cylinder_face.f3d` extrudes a `6 × 10 mm` rectangle from `z = 20 mm` down to the side face of a radius-`10 mm` cylinder about the line `x = 20`, `z = 0`, as a new body of `609.1256 mm³`. Its cylinder-face end carries two equal generic-tag attributes.
 
+### Extrude by a distance and to a face
+
+Built through the Fusion API in Fusion `2706.1.17`. `extrude_distance_then_face.f3d` holds a `40 × 30 × 10 mm` block from `z = 0..10 mm` and a two-sided New Body Extrude of a `10 × 10 mm` rectangle on its top face. Side one travels `3 mm` along `+Z`, and side two ends at the bottom face of the block. The new body spans `z = 0..13 mm` and has `1300 mm³`.
+
 ### Tapered Cuts
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `Extrude1` creates a `40 × 30 × 10 mm` block from `z = 0..10 mm`. Sketch `T` contains a radius-`4 mm` circle at `(20, 15) mm`. `Extrude2` cuts that circle through all of the block with a taper angle. The API read the edges and the volume at the end of the timeline.
@@ -134,6 +161,43 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | --- | --- | --- | ---: | ---: | ---: |
 | `extrude_cut_taper_one_sided.f3d` | Top face, `z = 10` | One-sided, `−Z`, `5°` | `4.875 mm` | `4 mm` | `11379.388` |
 | `extrude_cut_taper_two_sided.f3d` | `XY` offset by `5 mm` | Two-sided: side one `+Z` `5°`, side two `−Z` `−5°` | `3.563 mm` | `4.437 mm` | `11495.341` |
+
+### Extrude offsets From Object and To Object
+
+Built through the Fusion API in Fusion `2706.1.17`. The bodies were read at the end of the timeline.
+
+| File | Extrude | Result |
+| --- | --- | --- |
+| `extrude_to_plane_below_plus2.f3d` | Radius-`4 mm` circle on `XY`, new body, to a construction plane at `z = −12 mm` with normal `+Z`, offset `2 mm` | Body over `z = −10..0 mm` |
+| `extrude_to_face_plus2.f3d` | `10 × 10 mm` square at `z = −10 mm`, new body, to the bottom face of a box at `z = 0`, offset `2 mm` | Body over `z = −10..−2 mm` |
+| `extrude_from_inclined_face_plus2.f3d` | `10 × 10 mm` square on `XY` over `x = 10..20 mm`, new body, `6 mm` from the `45°` face `z = x`, start offset `2 mm` | Body over `z = 12.828..28.828 mm`, `600 mm³` |
+| `extrude_to_inclined_face_plus2.f3d` | `10 × 10 mm` square at `z = 40 mm` over `x = 10..20 mm`, new body, down to the `45°` face `z = x`, offset `2 mm` | Body over `z = 12.828..40 mm`, `2217.1573 mm³` |
+
+### Extrude to a face behind its sketch
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `Extrude1` creates a `40 × 30 × 10 mm` block from `z = 0..10 mm`. Sketch `T` on the top face contains a square over `x = 15..25`, `y = 10..20 mm`, with normal `+Z`. `Extrude2` is a one-sided Cut of that square with an object as its extent.
+
+| File | Target object | Removed |
+| --- | --- | --- |
+| `extrude_cut_to_bottom_face.f3d` | Bottom face, `z = 0`, offset `0 mm` | `z = 0..10 mm` |
+
+### Extrude to construction planes
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Sketch `T` on the root `XY` plane contains a radius-`4 mm` circle at the origin, with normal `+Z`. `EXT` extrudes it as a new body to construction planes parallel to `XY`, with offset `0 mm`.
+
+| File | Side one | Side two | Body |
+| --- | --- | --- | --- |
+| `extrude_to_plane_above_reversed.f3d` | Plane at `z = 12`, direction hint `−Z` | None | `z = 0..12 mm` |
+| `extrude_two_targets_swapped.f3d` | Plane at `z = −7` | Plane at `z = 12` | `z = −7..12 mm` |
+
+### Extrude from a construction plane with an offset
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Sketch `S` on the root `XY` plane contains a `10 × 10 mm` square with normal `+Z`. `Ext` extrudes it as a new body from a construction plane at `z = 5`, with start offset `2 mm`.
+
+| File | Normal of the start plane | Extent | Body |
+| --- | --- | --- | --- |
+| `extrude_from_plane_to_plane_below.f3d` | `+Z` | To the plane at `z = −10` | `z = −10..7 mm` |
+| `extrude_from_flipped_plane_reversed.f3d` | `−Z` | Distance `−6 mm` | `z = −3..3 mm` |
 
 ### Extrude of a face where two bodies touch
 
@@ -206,7 +270,25 @@ Built through the Fusion API in Fusion `2706.1.17` for the participant bodies of
 | `P2` | `3937.1681` | 8 |
 | `P3` | `4000` | 6 |
 
+### Hole on an edge
+
+Built through the Fusion API in Fusion `2706.1.17` for a `Hole` placed on an edge (`hole_on_edge_midpoint.f3d`). `Hole1` lies on the top face of a `40 × 30 × 10 mm` box, at the midpoint of the edge from `(0, 0, 10)` to `(40, 0, 10) mm`. It has diameter `4 mm`, depth `6 mm` and a flat bottom. Its position is `(20, 0, 10) mm`; the body has volume `11962.3009 mm³` and 8 faces.
+
+### Mirror with Combine
+
+Built through the Fusion API in Fusion `2706.1.17` for the Combine setting of a body `Mirror` (`mirror_body_combine.f3d`). Boxes `P1` (`x = 0..20 mm`) and `P2` (`x = 30..50 mm`) both span `y = 0..20`, `z = 0..10 mm`. `Mirror1` reflects `P1` across its face at `x = 20 mm` with `isCombine` set. `P1` then spans `x = 0..40 mm` with volume `8000 mm³` and 6 faces, and `P2` stays a separate body of `4000 mm³`.
+
+### Silhouette splits
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save.
+
+| File | Description |
+| --- | --- |
+| `silhouette_split_solid.f3d` | Sphere of radius `8 mm` at the origin; a Silhouette Split of type Solid Body along the X origin axis into two bodies of `1072.3303 mm³` |
+
 ### Removed bodies
+
+Built through the Fusion API in Fusion `2706.1.17` (`component_only_body_removed.f3d`). Component `C` holds one box, extruded by `10 mm`. A `Remove` deletes the box, so that `C:1` stays in the design without a body.
 
 Built through the Fusion API in Fusion `2704.1.53` for body selections of a removed body (`mirror_remove.f3d`):
 
@@ -216,6 +298,37 @@ Built through the Fusion API in Fusion `2704.1.53` for body selections of a remo
 | Cut | 1 | `993.716815` | 8 |
 | `Mirror1` across `YZ` origin plane | 2 | `1987.43363` | 16 |
 | `RemoveBody` of original body | 1 | `993.716815` | 8 |
+
+### Component mirrors
+
+Built through the Fusion API in Fusion `2706.1.17` for the states before and after a component `Mirror` of several components (DR-1071). Component `A` holds a `40 × 30 × 10 mm` box, `B` one `10 × 10 × 10 mm` box, and `C` two such boxes. `MirrorComponent1` mirrors `A` and `B` across the `YZ` origin plane in one item.
+
+| File | Timeline marker | Bodies before the mirror | Bodies in the saved state |
+| --- | --- | ---: | ---: |
+| `mirror_two_components.f3d` | At the end | 4 | 6 |
+| `mirror_two_components_rolled.f3d` | Before `MirrorComponent1` | 4 | 4 |
+
+### Parting-line drafts
+
+Built through the Fusion API in Fusion `2706.1.17`. The face `x = 40 mm` of a `40 × 30 × 10 mm` block holds a Sketch line from `(40, 0, 4)` to `(40, 30, 6) mm`. A Draft of this face takes the line as its parting line and the bottom face as its plane.
+
+| File | Parting line and angles | Volume (mm³) | Faces |
+| --- | --- | ---: | ---: |
+| `draft_fixed_parting_line.f3d` | Fixed, `5°` on the side of the line that the normal of the bottom face points to and `8°` on the other | `11913.35` | 7 |
+| `draft_moving_parting_line.f3d` | Moving, `5°` on the side of the line that the normal of the bottom face points to | `12065.62` | 7 |
+
+### Mesh Tessellate with quads
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `tessellate_quads.f3d` tessellates one cylinder (`20 mm` diameter, `20 mm` height) with the medium refinement and quads. Fusion read back `300` nodes, `596` triangles, and `260` quads.
+
+### Mesh operations
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Each design imports a mesh cube `M` of `20 mm` with a corner at the origin. Fusion read back the box and the volume of each mesh body.
+
+| File | Description |
+| --- | --- |
+| `mesh_cut_flip.f3d` | `Mesh Plane Cut` of `M`, Trim with Flip on and Minimal fill, at a work plane `8 mm` above the XY plane; `M` keeps `0 ≤ z ≤ 8` (`3200 mm³`) |
+| `mesh_separate_shells.f3d` | A `20 × 20 × 30 mm` box at `(10, 10, 0) mm` is tessellated into `M2`; `Mesh Combine` merges `M2` into `M`, then `Mesh Separate` by shells gives two mesh bodies (`8000` and `12000 mm³`) |
 
 ### Shells
 
@@ -228,6 +341,10 @@ Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `S
 | `shell_two_faces.f3d` | top and bottom | `5280` | 10 | 1 |
 | `shell_two_faces_tangent_chain_off.f3d` | top and bottom, `isTangentChaining = False` | `5280` | 10 | 1 |
 
+### Sheet-metal conversion
+
+Built through the Fusion API in Fusion `2706.1.17` for the faces of a `ConvertToSheetMetal` scope (DR-4156). `convert_to_sheet_metal.f3d` is a `60 × 40 × 2 mm` plate converted with its top face picked at `(30, 20, 2) mm` as the face that stays in place. It yields `1 body` of `4800 mm³`.
+
 ### Ribs and webs
 
 Built through the Fusion API in Fusion `2706.1.17` for the curve list of a `Rib` or `Web` scope (DR-1250). Each wall is symmetric and grows to the next material. Every fixture yields `1 body`.
@@ -236,6 +353,16 @@ Built through the Fusion API in Fusion `2706.1.17` for the curve list of a `Rib`
 | --- | --- | ---: | ---: | ---: |
 | `rib_two_lines.f3d` | two connected lines, one chain; `isFlipped = True` | `4` | `11250` | 12 |
 | `web_two_chains.f3d` | two separate chains of two connected lines; `isFlipped = False`, `isExtended = True` | `2` | `11040` | 23 |
+
+### Surface trims
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Each design has a surface `S1` over `x = 0..40 mm`, `z = 0..20 mm` at `y = 0`.
+
+| File | Tool | Removed piece | Remaining area (mm²) |
+| --- | --- | --- | ---: |
+| `trim_plane_upper.f3d` | Construction plane `8 mm` above `XY`, on `S1` | the part of `S1` at `z > 8 mm` | `320` |
+| `trim_circle_inside.f3d` | Sketch circle of radius `5 mm` at `(20, 0, 10) mm`, on `S1` | the disc inside the circle | `721.4602` |
+| `trim_circle_then_plane.f3d` | Sketch circle of radius `12 mm` at `(20, 0, 10) mm`, then construction plane `10 mm` above `XY`, on `S1` | the part of `S1` at `x < 8 mm` and outside the circle, then the part of the rest at `z > 10 mm` | `304.0942` |
 
 ### Folds
 
@@ -258,6 +385,16 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | | box, `x = 40, y = 30` | `2 mm` and `30°` | `2 mm` on `x = 40`, `1.1547 mm` on `y = 30` |
 | `chamfer_distance_angle_reversed.f3d` | box, `y = 0, z = 10` | `3 mm` and `30°`, reversed | `3 mm` on `y = 0`, `1.7321 mm` on `z = 10` |
 | `chamfer_distance_angle_oblique.f3d` | prism, `x = 30, z = 30`, faces at `45°` | `2 mm` and `30°`, reversed | `2 mm` on `x = 30`, `1.0353 mm` on the inclined face |
+
+### Split Faces by Sketch curves
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Each design has a `40 × 30 × 10 mm` block whose top face is split.
+
+| File | Tool | Method |
+| --- | --- | --- |
+| `split_face_line_on_face.f3d` | Line at `x = 15 mm` across the face, in a Sketch on the face | Surface intersection |
+| `split_face_inclined_circle.f3d` | Circle of radius `5 mm` about `(20, 15, 15) mm`, in a Sketch inclined `30°` to the face about a line parallel to `X` | Surface intersection without tool extension; the new face is an ellipse of `90.69 mm²`, from `y = 12.113249 mm` to `y = 23.660254 mm` |
+| `split_face_spatial_line.f3d` | Line from `(-5, 12, 44.4338) mm` to `(45, 12, 15.5662) mm`, an edge of a second body that a Sketch on the `XY` plane includes as 3D geometry | Surface intersection without tool extension; the cut is the line `y = 12 mm` |
 
 ### Fillet edges
 
@@ -294,6 +431,15 @@ Built through the Fusion API in Fusion `2706.1.17`. A `40 × 30 × 10 mm` box fr
 | `S5` | `P5`, tangent to the cylinder | `(0, 5, 0)` |
 | `S6` | box top face | `(0, 0, 10)` |
 
+### Construction geometry inputs
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Each design holds a `40 × 30 × 10 mm` block with one corner at the design origin.
+
+| File | Description |
+| --- | --- |
+| `axis_two_vertices.f3d` | Block with a `10 mm` through hole; construction axis through the vertices `(0, 0, 0)` and `(40, 30, 10) mm` |
+| `ucs_face_center.f3d` | User Coordinate System at the centre `(20, 15, 10) mm` of the top face, with zero offsets and angles |
+
 ### Combine tools
 
 Built through the Fusion API in Fusion `2704.1.53`. A target box (`Extrude 1`) is joined with tool boxes created by separate Extrudes that partly overlap it (`Keep Tools` off).
@@ -316,6 +462,15 @@ Built through the Fusion API in Fusion `2706.1.17` with one `Combine` as the fin
 | `combine_new_component.f3d` | Join | Target `T`, tool `B`, `New Component` on, `Keep Tools` off | `T` remains in root; result `T` is in `Component1`; a hidden `RemoveBody` removes `B` |
 | `combine_cross_component.f3d` | Join in `Comp1` | Target `T`, tools `B1` (`x = −18..−2`, `y = −8..8`, `z = 0..20`) in `Comp2` and `B2` (`x = 2..18`, `y = −8..8`, `z = 0..20`) in `Comp1`, `Keep Tools` off | `T`; a hidden `RemoveBody` removes `B1`, and the Combine consumes `B2` |
 
+### Boundary Fill
+
+Built through the Fusion API in Fusion `2706.1.17` with one new-body `Boundary Fill` as the final timeline item and `Remove Tools` off. Box `T` spans `x = −20..20`, `y = −20..20`, `z = 0..10 mm`; box `B` spans `x = −10..10`, `y = −10..10`, `z = 0..20 mm`.
+
+| File | Tools | Kept cells | Result bodies |
+| --- | --- | --- | --- |
+| `boundary_fill_solids.f3d` | Boxes `T` and `B` | The part of `B` above `T` | `T`, `B`, and one solid of `4000 mm³` at `z = 10..20 mm` |
+| `boundary_fill_two_cells.f3d` | Surface `S1` with the four sides of a `40 × 30 × 10 mm` box, and offset planes at `z = 0`, `5`, and `10 mm` | Both cells, `z = 0..5` and `z = 5..10 mm` | `S1` and one solid of `12000 mm³` |
+
 ### Contour flange travel
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. A `10 mm` box has the corner `(50, 0, 0)`. The sketch lies on its bottom face, with the normal `(0, 0, -1)`, and holds the lines from `(0, 0)` to `(30, 0)` and from there to `(30, -20)` in model `x` and `y`. A Contour Flange of `2.5 mm` takes both lines. The API read back the boxes of the bodies.
@@ -336,6 +491,8 @@ Built through the Fusion API in Fusion `2706.1.17`. Each file pastes `10 × 10 m
 | `copy_paste_two_components.f3d` | One box from each of two components | 4 | `2600` | 24 |
 | `copy_paste_three_bodies.f3d` | Three boxes from one component | 6 | `3600` | 36 |
 
+`cut_paste_body_into_component.f3d` moves the `20 × 20 × 10 mm` box `P2` of the root into the component `K` with one `Cut/Paste Bodies`. The occurrence `K:1` is at `y = +40 mm`. `P2` keeps its place in the root and is a body of `K` after the paste; the box `P1` stays in the root.
+
 ### Surface revolves
 
 Built through the Fusion API in Fusion `2706.1.17`. A `Sketch` on the `XZ` origin plane is revolved about the `Z` origin axis as a new surface body (`isSolid = false`) with an angle extent of `90°` and `Symmetric` on.
@@ -345,6 +502,23 @@ Built through the Fusion API in Fusion `2706.1.17`. A `Sketch` on the `XZ` origi
 | `symmetric_surface_revolve.f3d` | Closed rectangle at `x = 5..10 mm`, `z = 0..10 mm` | 1 surface body | `706.85835` | 4 (cylinders at radii `5` and `10 mm`, plus two planar annular faces) |
 | `open_profile_surface_revolve.f3d` | Open line from `(10, 0, 0)` to `(10, 0, 10) mm` via `createOpenProfile` | 1 surface body | `314.15927` | 1 cylindrical face |
 
+### Thickened surfaces
+
+Built through the Fusion API in Fusion `2706.1.17`. The four side faces of an open `40 × 30 × 10 mm` surface box are thickened by `2 mm` outward as a new body.
+
+| File | Corner type | Volume of the new body (mm³) | Faces |
+| --- | --- | ---: | ---: |
+| `thicken_corner_rounded.f3d` | Rounded | `2925.6637` | 14 |
+
+### T-spline forms
+
+Authored in Fusion `2706.1.17`. Each file holds one Form on the root `XY` plane with a T-spline plane of `40 × 30 mm`, `2 × 2` faces, centred at the origin. `form_plane.f3d` was built through the Fusion API, and `form_plane_thickened.f3d` was placed in the Fusion UI.
+
+| File | Form | Bodies | Volume (mm³) | Area (mm²) | Faces | Edges |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `form_plane.f3d` | Plane only | 1 surface body | `0` | `1200` | 1 | 4 |
+| `form_plane_thickened.f3d` | Plane, then Thicken `3 mm`, type Sharp, direction Normal | 1 | `3600` | `2820` | 6 | 12 |
+
 ### Surface loft
 
 Built through the Fusion API in Fusion `2706.1.17`. `Sketch1` has a circle of radius `10 mm` on the `XY` plane, and `Sketch2` has a circle of radius `6 mm` on a plane offset `20 mm` from `XY`. `Loft1` is a new-body Loft of the two profiles with `isSolid = false`.
@@ -353,6 +527,16 @@ Built through the Fusion API in Fusion `2706.1.17`. `Sketch1` has a circle of ra
 | --- | --- | ---: | ---: | ---: | --- |
 | `reverse_normal_loft_control.f3d` | `Loft1` only | 1 surface body | `0` | `1025.2187` | 1 cone face |
 | `reverse_normal_loft.f3d` | `Loft1`, then `Reverse Normal` of the Loft body | 1 surface body | `0` | `1025.2187` | 1 cone face |
+
+### Edges of lofts, ruled surfaces, and sweeps
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save.
+
+| File | Description |
+| --- | --- |
+| `loft_body_edge.f3d` | Cylinder of radius `10 mm` and height `20 mm`; a joining Loft from its top edge to a circle of radius `5 mm` on a plane `35 mm` above `XY`, both end conditions Free |
+| `ruled_sheet_edge.f3d` | Surface over `x = 0..40 mm`, `z = 0..20 mm` at `y = 0`; a Ruled Surface of `5 mm`, normal to it, along its edge at `z = 20 mm` |
+| `sweep_sheet_edge.f3d` | The same surface; a New Body Sweep of a circle of radius `2 mm` along its edge at `z = 20 mm`, `502.6548 mm³` |
 
 ### Reverse Normal
 
@@ -387,6 +571,17 @@ Placed through the Fusion UI in Fusion `2706.1.17`; the dialog `Length` is `Dist
 | `box_neg.f3d` | root `XY`, `Height -10`, new body | `x 0..30, y 0..20, z −10..0` | `6000` |
 | `join_box.f3d` | top face of a `40 × 30 × 10` block, `10 × 8 × 5`, join | block `z 0..15` | `12400` |
 | `box_edited.f3d` | root `XY`, `30 × 20 × 10`, then `DistanceX 24`, `DistanceY 36`, `DistanceZ 12` | `x −6..30, y 0..24, z 0..12` | `10368` |
+
+### Cylinder primitives
+
+Placed through the Fusion UI in Fusion `2706.1.17`. The block is `40 × 30 × 10 mm` with a corner at the origin. Every fixture yields `1 body`. The dialog offers no target selection for a join; Fusion selects the targets of `cyl_join_two.f3d`.
+
+| File | Cylinder | Base centre (mm) and direction | Volume (mm³) |
+| --- | --- | --- | ---: |
+| `cyl_offset_plane.f3d` | plane `7 mm` above `XY`, `D 8`, `H 12`, new body | `(10, 5, 7)`, `+z` | `603.1858` |
+| `cyl_cut.f3d` | top face of the block, `D 8`, `H -6`, cut | `(20, 15, 10)`, `-z` | `11698.4071` |
+| `cyl_on_face_sketch.f3d` | side face `x = 40` of the block, `D 6`, `H 8`, join | `(40, 14, 5)`, `+x` | `12226.1947` |
+| `cyl_join_two.f3d` | root `XY`, `D 16`, `H 10`, join of two `20 × 30 × 10` blocks at `x 0..20` and `30..50` | `(25, 15, 0)`, `+z` | `13488.6682` |
 
 ## Pattern fixtures
 
@@ -469,6 +664,17 @@ Built on an `80 × 80 × 5 mm` plate with a `4 mm` hole at `(40, 40) mm`, patter
 | `suppressed_symmetric_both.f3d` | `3 × 3`, both `Symmetric` | `(−6, −6)` and `(+6, +6) mm` suppressed | `31560.18` | 13 |
 | `suppressed_direction_two_only.f3d` | `4` along `Y` only | `+6` and `+18 mm` suppressed | `31874.34` | 8 |
 
+### Path patterns
+
+Built through the Fusion API in Fusion `2706.1.17`. An `80 × 80 × 5 mm` plate has a `4 mm` hole cut at `(10, 10) mm`. A second Sketch on the top face holds a line from `(10, 10)` to `(40, 10) mm` and an arc from the end of the line to `(60, 30) mm`. The hole is patterned along these curves with `Compute Adjust`. The patterns of the `path_pattern_start_*` files are made in the Fusion UI.
+
+| File | Pattern | Volume (mm³) | Faces |
+| --- | --- | ---: | ---: |
+| `path_pattern_oriented.f3d` | Quantity `4` at `15 mm` along the line and the arc, oriented along the path | `31748.67` | 10 |
+| `path_pattern_symmetric.f3d` | Quantity `3` at `10 mm` along the line, `Symmetric`, start point `0.5` | `31811.50` | 9 |
+| `path_pattern_start_extent.f3d` | Quantity `5` over an extent of `60 mm` along the line, start point `0.25` | `31685.84` | 11 |
+| `path_pattern_start_chain.f3d` | Quantity `5` at `26 mm` along the line and the arc, start point `0.25` | `31685.84` | 11 |
+
 ### Circular patterns
 
 #### Compute option
@@ -480,6 +686,24 @@ Built through the Fusion API in Fusion `2706.1.17`. A `40 × 40 × 5 mm` plate h
 | `circular_compute_optimized.f3d` | `360°`, `Compute Optimized` |
 | `circular_compute_identical.f3d` | `360°`, `Compute Identical` |
 | `circular_symmetric_optimized.f3d` | `90°` total, `Symmetric`, `Compute Optimized` |
+
+#### Circular edge axis, sketch arc axis and negative angle
+
+Built through the Fusion API in Fusion `2706.1.17` on an `80 × 80 × 5 mm` plate with a `4 mm` hole at `(20, 40) mm`, which the pattern repeats, and exported without a cloud save. Fusion read back the centre of each hole.
+
+| File | Pattern | Holes of the pattern (mm) | Volume (mm³) |
+| --- | --- | --- | ---: |
+| `circular_axis_edge.f3d` | `2` over `180°` about the top circular edge of a boss (`12 mm` diameter, `4 mm` high) at `(40, 40) mm` | `(20, 40)`, `(60, 40)` | `32263.89` |
+| `circular_axis_sketch_arc.f3d` | `2` over `180°` about a sketch arc of `10 mm` radius about `(40, 40) mm` on the top face; the plate has the same boss | `(20, 40)`, `(60, 40)` | `32263.89` |
+| `circular_negative_angle.f3d` | `3` over `−90°` about an upward construction axis through `(40, 40) mm` | `(20, 40)`, `(25.86, 54.14)`, `(40, 60)` | `31748.67` |
+
+#### Sense of a positive circular angle
+
+Built through the Fusion API in Fusion `2706.1.17` on a `5 mm` plate about the origin with a `4 mm` hole at `(30, 0) mm`, which the pattern repeats `3` times over `90°`, and exported without a cloud save. Fusion read back the axis entity and the centre of each hole.
+
+| File | Axis | Holes of the pattern (mm) | Volume (mm³) |
+| --- | --- | --- | ---: |
+| `circular_axis_sketch_circle_down.f3d` | Sketch circle about the origin; the normal of its Sketch is `−Z` | `(30, 0)`, `(21.21, −21.21)`, `(0, −30)` | `31811.50` |
 
 #### Suppressed circular instances
 

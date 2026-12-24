@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::annotations::FieldName;
 use cadmpeg_ir::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
     PlaneValue, Relation, ScalarDimension, Subject,
@@ -47,8 +48,9 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::blend_rails::BlendRails;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -68,6 +70,7 @@ use crate::history::{
     Parameter, ParameterKind, PointRole, Sketch as HistorySketch, SketchAxis, Support, Vec3,
 };
 use crate::loss::AlibreLossCode;
+use crate::radius_law::{self, Radius, Stored};
 use crate::selections::Selections;
 
 fn invalid(what: &str) -> CodecError {
@@ -182,6 +185,9 @@ struct Projection<'a> {
     /// The faces that the topology signatures select, where the part stores
     /// them.
     selections: Option<Selections>,
+    /// What the blend of each variable fillet proves, or why it proves
+    /// nothing, by the position of the fillet.
+    radii: BTreeMap<usize, Result<Radius, &'static str>>,
 }
 
 impl Projection<'_> {
@@ -206,11 +212,98 @@ impl Projection<'_> {
         (!picks.is_empty()).then_some(picks)
     }
 
-    fn fillet_start(&self, signatures: &[String]) -> Option<Picked> {
+    /// The start of the variable fillet at `at` with the edges `signatures`:
+    /// the end that its blend shows to have the first radius, or the end that
+    /// the records give.
+    fn fillet_start(&self, at: usize, signatures: &[String]) -> Option<Picked> {
+        self.shown_start(at)
+            .cloned()
+            .or_else(|| self.recorded_start(signatures))
+    }
+
+    /// The radius that the blend of the variable fillet at `at` proves.
+    fn proven(&self, at: usize) -> Option<&Radius> {
+        self.radii.get(&at)?.as_ref().ok()
+    }
+
+    fn shown_start(&self, at: usize) -> Option<&Picked> {
+        self.proven(at)?.start.as_ref()
+    }
+
+    fn recorded_start(&self, signatures: &[String]) -> Option<Picked> {
         let [signature] = signatures else {
             return None;
         };
         self.selections.as_ref()?.fillet_start(signature)
+    }
+
+    /// What the blend of each variable fillet proves in `ir`.
+    fn variable_radii(
+        &self,
+        ir: &CadIr,
+    ) -> Result<BTreeMap<usize, Result<Radius, &'static str>>, CodecError> {
+        let mut radii = BTreeMap::new();
+        let mut rails = None;
+        for (at, feature) in self.history.features.iter().enumerate() {
+            let Operation::Fillet {
+                radius,
+                end_radius: Some(end_radius),
+                edge_signatures,
+            } = &feature.operation
+            else {
+                continue;
+            };
+            let Some(selections) = &self.selections else {
+                radii.insert(at, Err("the part stores no topology signatures"));
+                continue;
+            };
+            let stored = Stored {
+                fillet: &self.features[at],
+                earlier: &self.features[..at],
+                signatures: edge_signatures,
+                radii: [*radius, *end_radius]
+                    .map(|parameter| self.history.parameters[parameter].value),
+            };
+            let shown = radius_law::prove(
+                rails.get_or_insert_with(|| BlendRails::new(&ir.geometry)),
+                selections,
+                stored,
+                ir.tolerances.linear.get(),
+            )
+            .map_err(CodecError::ResourceLimit)?;
+            radii.insert(at, shown);
+        }
+        Ok(radii)
+    }
+
+    /// The fields of the variable fillets that the geometry proves and no
+    /// record states.
+    fn derived_fields(&self) -> Vec<(FeatureId, FieldName)> {
+        let mut fields = Vec::new();
+        for (at, feature) in self.history.features.iter().enumerate() {
+            let Operation::Fillet {
+                edge_signatures, ..
+            } = &feature.operation
+            else {
+                continue;
+            };
+            let Some(radius) = self.proven(at) else {
+                continue;
+            };
+            fields.push((
+                self.features[at].clone(),
+                cadmpeg_ir::field_name!("definition.operation.value.sets.0.section.size.value.law"),
+            ));
+            if radius.start.is_some() && radius.start != self.recorded_start(edge_signatures) {
+                fields.push((
+                    self.features[at].clone(),
+                    cadmpeg_ir::field_name!(
+                        "definition.operation.value.sets.0.section.size.value.chain_start"
+                    ),
+                ));
+            }
+        }
+        fields
     }
 
     /// The selection of the face `signature` for a sketch with `frame`: the
@@ -507,10 +600,7 @@ impl Projection<'_> {
                     reversed: Some(Dimension::Literal(*reversed)),
                 }),
                 origin: Some(ExtrudeOrigin::ProfilePlane),
-                span: Some(Span::Between {
-                    start: Box::new(Limit::AtOrigin),
-                    end: Box::new(self.limit(*end)),
-                }),
+                span: Some(Span::one_side(self.limit(*end))),
                 draft: None,
                 fit: None,
                 outside: None,
@@ -549,10 +639,7 @@ impl Projection<'_> {
                         }),
                         ..Construction::default()
                     }),
-                    span: Some(Span::Between {
-                        start: Box::new(Limit::AtOrigin),
-                        end: Box::new(Limit::Amount(self.dimension(*angle))),
-                    }),
+                    span: Some(Span::one_side(Limit::Amount(self.dimension(*angle)))),
                     fit: None,
                     output: output(),
                     native_options: BTreeMap::new(),
@@ -595,9 +682,9 @@ impl Projection<'_> {
                                         })
                                     })
                                     .collect::<Result<_, CodecError>>()?,
-                                law: None,
+                                law: self.proven(at).map(|radius| radius.law.clone()),
                                 chain_start: self
-                                    .fillet_start(edge_signatures)
+                                    .fillet_start(at, edge_signatures)
                                     .map(|pick| picks_of(vec![pick], Vec::new()))
                                     .transpose()?,
                             }),
@@ -1023,35 +1110,14 @@ impl Projection<'_> {
             ParameterKind::Real => (ValueKind::Quantity(Quantity::REAL), None),
             ParameterKind::Integer(_) => (ValueKind::Integer, None),
         };
-        let unit = symbol
-            .map(|symbol| -> Result<Unit, CodecError> {
-                Ok(Unit(vec![UnitFactor {
-                    symbol,
-                    power: std::num::NonZeroI8::new(1).ok_or_else(|| invalid("unit power"))?,
-                }]))
-            })
-            .transpose()?;
-        let literal_unit = unit.clone().unwrap_or_else(|| Unit(Vec::new()));
+        let unit = symbol.map(Unit::from);
         let value = FiniteReal::new(parameter.value)
             .ok_or_else(|| invalid("a parameter value is not finite"))?;
         let definition = match equation {
             Some(expression) => expression,
-            None => match NonNegativeReal::new(parameter.value) {
-                Some(number) => Expression::Neutral(Neutral(Node::Number {
-                    value: number,
-                    unit: literal_unit,
-                })),
-                None => Expression::Source {
-                    dialect: cadmpeg_ir::design::expr::ExpressionDialect::Native(
-                        NonBlankString::new("alibre")
-                            .ok_or_else(|| invalid("the dialect name is blank"))?,
-                    ),
-                    tokens: vec![cadmpeg_ir::design::expr::ExpressionToken::Text(
-                        parameter.value.to_string(),
-                    )],
-                    unplaced: Vec::new(),
-                },
-            },
+            None => Node::stored(parameter.value, unit.clone().unwrap_or_default())
+                .map(|literal| Expression::Neutral(Neutral(literal)))
+                .ok_or_else(|| invalid("a parameter value is not finite"))?,
         };
         let owner = self
             .owners
@@ -1118,6 +1184,7 @@ fn initial_solid(features: &[HistoryFeature]) -> bool {
                 | Operation::Plane { .. }
                 | Operation::OffsetPlane { .. }
                 | Operation::Sketch(_)
+                | Operation::SpatialSketch(_)
         )
     })
 }
@@ -1186,7 +1253,8 @@ fn datum(element: DatumElement) -> FeatureOperation {
 }
 
 /// States the design scope of the root definition: its timeline in state
-/// order, its features, its sketches, and its parameters.
+/// order, its features, its sketches, and its parameters. The result names the
+/// fields of the features that the geometry proves and no record states.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1194,7 +1262,7 @@ pub(crate) fn project(
     autograph: Option<Autograph>,
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<(FeatureId, FieldName)>, CodecError> {
     let mut notes = history.losses.clone();
     for feature in &history.features {
         if let Operation::Hole { sketch, .. } = &feature.operation {
@@ -1255,12 +1323,14 @@ pub(crate) fn project(
         sketches: BTreeMap::new(),
         scope: definition.clone(),
         selections: None,
+        radii: BTreeMap::new(),
     };
     for feature in &history.features {
         projection.features.push(mint("feature", feature.record)?);
     }
     projection.selections =
         autograph.map(|autograph| Selections::new(ir, autograph, history, &projection.features));
+    projection.radii = projection.variable_radii(ir)?;
     for feature in &history.features {
         match &feature.operation {
             Operation::Sketch(sketch) => {
@@ -1300,22 +1370,37 @@ pub(crate) fn project(
     let variable = history
         .features
         .iter()
-        .filter(|feature| {
+        .enumerate()
+        .filter(|(at, feature)| {
             matches!(
                 &feature.operation,
                 Operation::Fillet {
                     end_radius: Some(_),
                     edge_signatures,
                     ..
-                } if projection.fillet_start(edge_signatures).is_none()
+                } if projection.fillet_start(*at, edge_signatures).is_none()
             )
         })
-        .map(|feature| feature.name.as_str())
+        .map(|(_, feature)| feature.name.as_str())
         .collect::<Vec<_>>();
     if !variable.is_empty() {
         notes.push(AlibreLossCode::HistoryVariableFilletDirectionAssumed.note(format!(
-            "variable fillet(s) {} take the radius at attribute 3 at the start of the edge chain, in the stored direction of the first picked edge, which no record checks against the sketch plane",
+            "variable fillet(s) {} take the radius at attribute 3 at the start of the edge chain, in the stored direction of the first picked edge, which neither a record nor the decoded blend checks",
             variable.join(", ")
+        )));
+    }
+    let unproven = projection
+        .radii
+        .iter()
+        .filter_map(|(at, shown)| {
+            let reason = shown.as_ref().err()?;
+            Some(format!("{} ({reason})", history.features[*at].name))
+        })
+        .collect::<Vec<_>>();
+    if !unproven.is_empty() {
+        notes.push(AlibreLossCode::HistoryVariableFilletLawUnproven.note(format!(
+            "variable fillet(s) state a radius at each end and no law between them, because no record stores the law and the decoded blend proves none: {}",
+            unproven.join(", ")
         )));
     }
     for parameter in &history.parameters {
@@ -1528,5 +1613,5 @@ pub(crate) fn project(
     ir.design.sketch_entities.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketch_constraints.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(())
+    Ok(projection.derived_fields())
 }

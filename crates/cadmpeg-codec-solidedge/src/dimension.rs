@@ -4,8 +4,9 @@
 use cadmpeg_core::decode::View;
 
 use crate::layout::{
-    dimension, dimension_compact, dimension_legacy_289, dimension_legacy_325, dimension_older_402,
-    dimension_older_423, dimension_older_434,
+    dimension, dimension_compact, dimension_legacy_289, dimension_legacy_325, dimension_older_358,
+    dimension_older_402, dimension_older_410, dimension_older_423, dimension_older_434,
+    dimension_older_450,
 };
 
 /// The offsets of one dimension layout: marker, target, repeated target and
@@ -72,6 +73,27 @@ fn read(bytes: &[u8], form: &Form) -> Option<f64> {
 pub(crate) fn value(bytes: &[u8]) -> Option<f64> {
     FORMS.iter().find_map(|form| read(bytes, form)).or_else(|| {
         let form = match bytes.len() {
+            450 => Form {
+                marker: dimension_older_450::MARKER,
+                marker_value: dimension_older_450::MARKER_VALUE,
+                target: dimension_older_450::TARGET,
+                target_repeat: dimension_older_450::TARGET_REPEAT,
+                value: dimension_older_450::VALUE,
+            },
+            410 => Form {
+                marker: dimension_older_410::MARKER,
+                marker_value: dimension_older_410::MARKER_VALUE,
+                target: dimension_older_410::TARGET,
+                target_repeat: dimension_older_410::TARGET_REPEAT,
+                value: dimension_older_410::VALUE,
+            },
+            358 => Form {
+                marker: dimension_older_358::MARKER,
+                marker_value: dimension_older_358::MARKER_VALUE,
+                target: dimension_older_358::TARGET,
+                target_repeat: dimension_older_358::TARGET_REPEAT,
+                value: dimension_older_358::VALUE,
+            },
             325 | 332 => Form {
                 marker: dimension_legacy_325::MARKER,
                 marker_value: dimension_legacy_325::MARKER_VALUE,
@@ -171,5 +193,31 @@ mod tests {
     #[test]
     fn legacy_289_dimension_requires_its_length_marker_targets_and_finite_value() {
         assert_legacy_form(289, 92, 126);
+    }
+
+    #[test]
+    fn older_fixed_length_dimensions_require_length_marker_targets_and_finite_value() {
+        for (size, p) in [(450, 140), (410, 120), (358, 108)] {
+            let bytes = object(size, p, 0x2a, 0.0125);
+            assert_eq!(value(&bytes), Some(0.0125));
+            for length in [size - 1, size + 1] {
+                let mut changed = bytes.clone();
+                changed.resize(length, 0);
+                assert_eq!(value(&changed), None);
+            }
+            for stored in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                let mut changed = bytes.clone();
+                changed[p + 54..p + 62].copy_from_slice(&stored.to_le_bytes());
+                assert_eq!(value(&changed), None);
+            }
+            let mut changed = bytes.clone();
+            changed[p..p + 4].fill(0);
+            changed[p + 50..p + 54].fill(0);
+            assert_eq!(value(&changed), None);
+            assert_eq!(value(&object(size, p, 0x2b, 0.0125)), None);
+            let mut changed = bytes;
+            changed[p - 4..p].fill(0);
+            assert_eq!(value(&changed), None);
+        }
     }
 }

@@ -6,7 +6,7 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::feature::scope::DesignScopeTailFlags;
 use super::identity::{DesignEntityId, Located, NativeRecordId, ReferenceRun};
-use super::mesh::DesignRelaxedGuidText;
+use super::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use super::references::DesignClassTag;
 use serde::{Deserialize, Serialize};
 
@@ -483,6 +483,35 @@ pub(crate) struct DesignFeatureTimeline {
     /// The state of each item whose record holds an item tail and whose
     /// parameter scope states none, in item order.
     item_tails: Vec<DesignTimelineItemTail>,
+    /// Each pin whose occurrence path reads, in item order.
+    pins: Vec<DesignTimelinePin>,
+    /// Each paste object whose tail links one `Base Feature` scope, in item
+    /// order.
+    pastes: Vec<DesignTimelinePaste>,
+}
+
+/// The type of a timeline item that pins one occurrence in place.
+pub(crate) const PIN_TYPE_GUID: &str = "21E03EC1-0E53-406D-A852-6D088D4D1E95";
+
+/// The occurrence path of one pin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignTimelinePin {
+    /// Design record index of the pin.
+    pub(crate) record_index: u64,
+    /// The keys of the occurrence path, outermost first.
+    pub(crate) occurrence_keys: Vec<DesignOccurrenceKey>,
+}
+
+/// The `Base Feature` scope that the tail of one paste object links.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignTimelinePaste {
+    /// Design record index of the paste object.
+    pub(crate) record_index: u64,
+    /// Design record index of the scope, which stores the history state of the
+    /// paste.
+    pub(crate) scope_record_index: u64,
 }
 
 /// The state that the item tail of one timeline item stores.
@@ -492,6 +521,10 @@ pub(crate) struct DesignTimelineItemTail {
     /// Design record index of the item.
     pub(crate) record_index: u64,
     pub(crate) flags: DesignScopeTailFlags,
+    /// The parameter owner records that the ordered reference table of the
+    /// item names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) parameter_owner_record_indices: Vec<u64>,
 }
 
 #[cfg(test)]
@@ -512,6 +545,8 @@ impl Clone for DesignFeatureTimeline {
             source_ordinal: self.source_ordinal,
             context_record_index: self.context_record_index,
             item_tails: self.item_tails.clone(),
+            pins: self.pins.clone(),
+            pastes: self.pastes.clone(),
         }
     }
 }
@@ -551,6 +586,8 @@ impl DesignFeatureTimeline {
             source_ordinal,
             context_record_index,
             item_tails: Vec::new(),
+            pins: Vec::new(),
+            pastes: Vec::new(),
         })
     }
 
@@ -571,9 +608,57 @@ impl DesignFeatureTimeline {
         Ok(self)
     }
 
+    /// This timeline with the occurrence paths of some of its pins.
+    pub(crate) fn with_pins(mut self, pins: Vec<DesignTimelinePin>) -> Result<Self, String> {
+        let mut items = self.frame.items().iter();
+        for pin in &pins {
+            if !items.any(|item| item.value == pin.record_index) {
+                return Err("timeline.pins must name items of the timeline in item order".into());
+            }
+            if pin.occurrence_keys.is_empty() {
+                return Err("timeline.pins must name an occurrence each".into());
+            }
+        }
+        self.pins = pins;
+        Ok(self)
+    }
+
+    /// This timeline with the linked scopes of some of its paste objects.
+    pub(crate) fn with_pastes(mut self, pastes: Vec<DesignTimelinePaste>) -> Result<Self, String> {
+        let mut items = self.frame.items().iter();
+        for paste in &pastes {
+            if !items.any(|item| item.value == paste.record_index) {
+                return Err("timeline.pastes must name items of the timeline in item order".into());
+            }
+        }
+        self.pastes = pastes;
+        Ok(self)
+    }
+
+    /// Each paste object whose tail links one `Base Feature` scope, in item
+    /// order.
+    pub(crate) fn pastes(&self) -> &[DesignTimelinePaste] {
+        &self.pastes
+    }
+
+    /// Each pin whose occurrence path reads, in item order.
+    pub(crate) fn pins(&self) -> &[DesignTimelinePin] {
+        &self.pins
+    }
+
     /// Drop the stored state of each item that `stated` names.
     pub(crate) fn drop_item_tails(&mut self, stated: impl Fn(u64) -> bool) {
         self.item_tails.retain(|tail| !stated(tail.record_index));
+    }
+
+    /// The item record and the owner record of each parameter owner that an
+    /// item without a parameter scope names.
+    pub(crate) fn item_parameter_owners(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.item_tails.iter().flat_map(|tail| {
+            tail.parameter_owner_record_indices
+                .iter()
+                .map(move |owner| (tail.record_index, *owner))
+        })
     }
 
     /// The stored state of the item `record`, where its parameter scope
@@ -618,6 +703,10 @@ struct DesignFeatureTimelineWireRef<'a> {
     item_record_index_offsets: TimelineOffsets<'a>,
     #[serde(skip_serializing_if = "<[DesignTimelineItemTail]>::is_empty")]
     item_tails: &'a [DesignTimelineItemTail],
+    #[serde(skip_serializing_if = "<[DesignTimelinePin]>::is_empty")]
+    pins: &'a [DesignTimelinePin],
+    #[serde(skip_serializing_if = "<[DesignTimelinePaste]>::is_empty")]
+    pastes: &'a [DesignTimelinePaste],
 }
 
 impl Serialize for DesignFeatureTimeline {
@@ -635,6 +724,8 @@ impl Serialize for DesignFeatureTimeline {
             item_record_indices: TimelineValues(&self.frame.items),
             item_record_index_offsets: TimelineOffsets(&self.frame.items),
             item_tails: &self.item_tails,
+            pins: &self.pins,
+            pastes: &self.pastes,
         }
         .serialize(serializer)
     }
@@ -668,6 +759,12 @@ struct DesignFeatureTimelineWire {
     /// The stored state of items without a parameter scope that states it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     item_tails: Vec<DesignTimelineItemTail>,
+    /// The occurrence paths of the pins.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pins: Vec<DesignTimelinePin>,
+    /// The linked scopes of the paste objects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pastes: Vec<DesignTimelinePaste>,
 }
 
 impl TryFrom<DesignFeatureTimelineWire> for DesignFeatureTimeline {
@@ -700,7 +797,9 @@ impl TryFrom<DesignFeatureTimelineWire> for DesignFeatureTimeline {
             std::num::NonZeroU64::new(wire.context_record_index)
                 .ok_or("timeline.context_record_index must be nonzero")?,
         )?
-        .with_item_tails(wire.item_tails)
+        .with_item_tails(wire.item_tails)?
+        .with_pins(wire.pins)?
+        .with_pastes(wire.pastes)
     }
 }
 
@@ -717,6 +816,8 @@ impl From<DesignFeatureTimeline> for DesignFeatureTimelineWire {
             item_record_indices,
             item_record_index_offsets,
             item_tails: value.item_tails,
+            pins: value.pins,
+            pastes: value.pastes,
             id: value.id.into_string(),
             byte_offset: value.frame.byte_offset,
             class_tag: value.class_tag.into(),

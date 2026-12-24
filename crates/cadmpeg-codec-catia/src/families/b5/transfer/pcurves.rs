@@ -5,12 +5,13 @@
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
-use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
+use cadmpeg_ir::eval::arc_chart::ArcChart;
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface};
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::PcurveId;
-use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::math::{reflected_knots, Point2, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
@@ -24,8 +25,9 @@ use super::super::vecmath::{add, components, coordinates, scale};
 use super::edges::ordered_subrange;
 use super::{dot, point3, subtract, vector, CurvePlan, HelixPlan, TransferPlan, POINT_TOLERANCE};
 use crate::analytic::signed_reference_frame;
+use crate::families::freeform::rolling_ball_patch::fit_refusable_edge;
 use crate::math::{distance, unit_vector};
-use crate::nurbs::{reverse_knots, reverse_nurbs_curve};
+use crate::nurbs::reverse_nurbs_curve;
 
 const EPS_PCURVE_RESIDUAL: f64 = 1.0e-9;
 const EPS_PCURVE_PARAMETER: f64 = 1.0e-12;
@@ -305,7 +307,7 @@ pub(super) fn oriented_nurbs_range(
             .map(|parameter| interval_end(parameter, domain_ends).unwrap_or(parameter));
         let range = bounded_occurrence_range(ends, domain_ends)?.map(FiniteReal::get);
         let (curve, range) = if range[0] > range[1] {
-            let reflected = reverse_knots(&[range[1], range[0]], domain);
+            let reflected = reflected_knots(&[range[1], range[0]], domain);
             (
                 reverse_nurbs_curve(curve, domain).ok()?,
                 [*reflected.first()?, *reflected.last()?],
@@ -353,6 +355,7 @@ pub(super) fn isocurve_endpoint_parameters(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &B5Pcurve,
     endpoint_parameters: [f64; 2],
+    arcs: &ArcChart,
 ) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
     let varying_dimension = if constant_coordinate(&pcurve.control_points, 0).is_some() {
         1
@@ -385,7 +388,10 @@ pub(super) fn isocurve_endpoint_parameters(
     let Some(end) = evaluate_pcurve(ctx, pcurve, endpoint_parameters[1])? else {
         return Ok(None);
     };
-    Ok(Some([start[varying_dimension], end[varying_dimension]]))
+    Ok(Some([start, end].map(|native| {
+        let point = arcs.point(Point2::new(native[0], native[1]));
+        [point.u, point.v][varying_dimension]
+    })))
 }
 
 pub(super) fn neutral_pcurve_point(
@@ -470,7 +476,8 @@ pub(super) fn parameterized_lift(
                 if !scale.is_finite() || scale == 0.0 {
                     return Ok(None);
                 }
-                let Some(mut curve) = nurbs_isocurve(ctx, pcurve, surface)? else {
+                let Some(mut curve) = nurbs_isocurve(ctx, pcurve, surface, &ArcChart::default())?
+                else {
                     return Ok(None);
                 };
                 if scale < 0.0 {
@@ -499,42 +506,20 @@ pub(super) fn parameterized_lift(
         if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
             return Ok(None);
         }
-        let eval_error = std::cell::RefCell::new(None);
-        let eval_3d = |t: f64| -> Option<[f64; 3]> {
-            let uv = match evaluate_pcurve(ctx, pcurve, t) {
-                Ok(Some(uv)) => uv,
-                Ok(None) => return None,
-                Err(error) => {
-                    *eval_error.borrow_mut() = Some(error);
-                    return None;
-                }
+        let eval_3d = |t: f64| -> Result<Option<[f64; 3]>, cadmpeg_core::CodecError> {
+            let Some([u, v]) = evaluate_pcurve(ctx, pcurve, t)? else {
+                return Ok(None);
             };
-            let point = match cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, surface, uv[0], uv[1]),
-            ) {
-                Ok(Some(point)) => point.get(),
-                Ok(None) => return None,
-                Err(error) => {
-                    *eval_error.borrow_mut() = Some(cadmpeg_core::CodecError::ResourceLimit(error));
-                    return None;
-                }
-            };
-            Some([point.x, point.y, point.z])
+            let point = cadmpeg_ir::eval::finite_or_refusal(
+                cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, surface, u, v),
+            )?;
+            Ok(point.map(|point| point.get().into()))
         };
-        let fitted = crate::families::freeform::rolling_ball_patch::fit_edge_with_error(
-            range, eval_3d, 0.00015,
-        )
-        .or_else(|| {
-            if eval_error.borrow().is_some() {
-                return None;
-            }
-            crate::families::freeform::rolling_ball_patch::fit_edge_with_error(
-                range, eval_3d, 0.001,
-            )
-        });
-        if let Some(error) = eval_error.borrow_mut().take() {
-            return Err(error);
-        }
+        let fit = |tolerance| fit_refusable_edge(range, &[], eval_3d, tolerance);
+        let fitted = match fit(0.00015)? {
+            Some(curve) => Some(curve),
+            None => fit(0.001)?,
+        };
         let Some(curve) = fitted else {
             return Ok(None);
         };
@@ -542,11 +527,7 @@ pub(super) fn parameterized_lift(
         for step in 0..=64 {
             let f = f64::from(step) / 64.0;
             let t = (range[1] - range[0]).mul_add(f, range[0]);
-            let target = eval_3d(t);
-            if let Some(error) = eval_error.borrow_mut().take() {
-                return Err(error);
-            }
-            let Some(target) = target else {
+            let Some(target) = eval_3d(t)? else {
                 return Ok(None);
             };
             let Some(fitted_point) = cadmpeg_ir::eval::finite_or_refusal(
@@ -585,28 +566,50 @@ pub(super) fn parameterized_lift(
     if constant_coordinate(&pcurve.control_points, 0).is_none() {
         return Ok(None);
     }
-    let points = (pcurve.control_points.iter().map(|uv| {
-        point3(cylinder_point(
+    Ok(lifted_spline(pcurve, |uv| {
+        cylinder_point(
             coordinates(*origin),
             components(frame.reference()),
             components(frame.axis()),
             radius.get(),
             angular_scale.get(),
-            uv.get(),
-        ))
+            uv,
+        )
     }))
-    .collect::<Vec<_>>();
-    let knots = (knots.into_iter().map(FiniteReal::get)).collect::<Vec<_>>();
-    let weights = pcurve
-        .weights
-        .as_ref()
-        .map(|weights| (weights.iter().copied().map(PositiveReal::get)).collect::<Vec<_>>());
-    Ok(
-        NurbsCurve::from_lanes(pcurve.degree, knots, points, weights, false)
-            .ok()
-            .map(SolvedCurveGeometry::Nurbs)
-            .map(CurveGeometry::Solved),
-    )
+}
+
+/// The pcurve of the record with each pole mapped by `map`. The record states
+/// clamped knots.
+pub(super) fn record_spline(
+    pcurve: &B5Pcurve,
+    map: impl Fn([f64; 2]) -> Point2,
+) -> Option<Result<PcurveNurbs, NurbsError>> {
+    let knots: Vec<_> = pcurve_nurbs_knots(pcurve)?
+        .into_iter()
+        .map(FiniteReal::get)
+        .collect();
+    let points: Vec<_> = pcurve
+        .control_points
+        .iter()
+        .map(|point| map(point.get()))
+        .collect();
+    let weights = pcurve.weights.as_ref();
+    let weights = weights.map(|weights| weights.iter().copied().map(PositiveReal::get).collect());
+    Some(PcurveNurbs::from_lanes(
+        pcurve.degree,
+        knots,
+        points,
+        weights,
+        false,
+    ))
+}
+
+/// The model curve of the record on a surface that `lift` states, where `lift`
+/// is affine over the poles.
+fn lifted_spline(pcurve: &B5Pcurve, lift: impl Fn([f64; 2]) -> [f64; 3]) -> Option<CurveGeometry> {
+    let nurbs = record_spline(pcurve, |[u, v]| Point2::new(u, v))?.ok()?;
+    let nurbs = nurbs.lift(|uv| point3(lift([uv.u, uv.v]))).ok()?;
+    Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)))
 }
 
 pub(super) fn lifted_curve_geometry(
@@ -614,9 +617,6 @@ pub(super) fn lifted_curve_geometry(
     pcurve: &B5Pcurve,
     surface: &B5Surface,
 ) -> Result<Option<CurveGeometry>, cadmpeg_core::CodecError> {
-    let Some(native_knots) = pcurve_nurbs_knots(pcurve) else {
-        return Ok(None);
-    };
     if let B5Surface::Plane {
         origin,
         frame,
@@ -624,41 +624,16 @@ pub(super) fn lifted_curve_geometry(
         ..
     } = surface
     {
-        let knots = native_knots
-            .into_iter()
-            .map(FiniteReal::get)
-            .collect::<Vec<_>>();
         let (origin, direction_u) = (coordinates(*origin), components(frame.reference()));
-        let points = pcurve
-            .control_points
-            .iter()
-            .map(|uv| {
-                point3(add(
-                    origin,
-                    add(scale(direction_u, uv[0]), scale(direction_v.get(), uv[1])),
-                ))
-            })
-            .collect::<Vec<_>>();
-        let weights = pcurve.weights.as_ref().map(|weights| {
-            weights
-                .iter()
-                .copied()
-                .map(PositiveReal::get)
-                .collect::<Vec<_>>()
-        });
-        return Ok(cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-            pcurve.degree,
-            knots,
-            points,
-            weights,
-            false,
-        )
-        .ok()
-        .map(SolvedCurveGeometry::Nurbs)
-        .map(CurveGeometry::Solved));
+        return Ok(lifted_spline(pcurve, |[u, v]| {
+            add(
+                origin,
+                add(scale(direction_u, u), scale(direction_v.get(), v)),
+            )
+        }));
     }
     if let B5Surface::Nurbs(surface) = surface {
-        return Ok(nurbs_isocurve(ctx, pcurve, surface)?
+        return Ok(nurbs_isocurve(ctx, pcurve, surface, &ArcChart::default())?
             .map(SolvedCurveGeometry::Nurbs)
             .map(CurveGeometry::Solved));
     }
@@ -820,12 +795,13 @@ pub(super) fn nurbs_isocurve(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &B5Pcurve,
     surface: &NurbsSurface,
+    arcs: &ArcChart,
 ) -> Result<Option<NurbsCurve>, cadmpeg_core::CodecError> {
     use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
     let fixed = if let Some(u) = constant_coordinate(&pcurve.control_points, 0) {
-        (SurfaceParameterAxis::U, u)
+        (SurfaceParameterAxis::U, arcs.point(Point2::new(u, 0.0)).u)
     } else if let Some(v) = constant_coordinate(&pcurve.control_points, 1) {
-        (SurfaceParameterAxis::V, v)
+        (SurfaceParameterAxis::V, arcs.point(Point2::new(0.0, v)).v)
     } else {
         return Ok(None);
     };

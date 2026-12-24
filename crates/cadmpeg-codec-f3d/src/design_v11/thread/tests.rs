@@ -103,6 +103,45 @@ fn the_length_of_a_thread_is_its_second_scalar_or_its_whole_faces() {
 }
 
 #[test]
+fn a_thread_of_a_stored_length_states_the_end_that_it_is_measured_from() {
+    let end = |stated: &Stated| {
+        stated_thread(stated)
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("f3d:thread_end"))
+            .cloned()
+    };
+    let text = |end| {
+        let end = NonBlankString::new(end).unwrap();
+        Some(NativeOption::Text(Dimension::Literal(end)))
+    };
+    let mut stored = construction();
+    for (stored_end, name) in [
+        (DesignThreadEnd::High, "high"),
+        (DesignThreadEnd::Low, "low"),
+    ] {
+        stored.extended.as_mut().unwrap().end = Some(stored_end);
+        stored.full_length = Some(true);
+        assert_eq!(end(&document(&stored).stated()), None);
+        stored.full_length = Some(false);
+        let stated = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
+        assert!(stated.complete() && !stated.noted(F3dLossCode::ThreadEndAssumed));
+        assert_eq!(end(&stated), text(name));
+    }
+    stored.extended = None;
+    for (form, name) in [
+        (DesignThreadForm::Standard, "high"),
+        (DesignThreadForm::StandardOwnersLeading, "low"),
+        (DesignThreadForm::CompactOwnersLeading, "high"),
+        (DesignThreadForm::CompactOwnersTrailing, "low"),
+    ] {
+        stored.form = form;
+        let stated = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
+        assert!(stated.complete() && stated.noted(F3dLossCode::ThreadEndAssumed));
+        assert_eq!(end(&stated), text(name));
+    }
+}
+
+#[test]
 fn a_thread_class_without_an_extended_table_comes_from_its_prefix_class() {
     let mut stored = construction();
     stored.extended = None;

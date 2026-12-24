@@ -44,7 +44,7 @@ use super::projections::bind_circular_profile_by_dimension;
 use super::reference_geometry::reference_plane_frame_key;
 use super::relation_geometry::{declared_entity_handle_circular_marker, owned_relation_parameters};
 use super::relation_loci::same_dimension_length;
-use super::scalars::FeatureObjectNames;
+use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::sketch_lists::{
     construction_record, external_record, helper_record, listed_entity, off_chord_arc,
     point_coordinates, unchecked_record_conflict, ChordConflict, FramedCurve, ListedEntity,
@@ -55,6 +55,7 @@ use super::stream_readings::{
     addition, is_revolve_profile, marker_reading, note_dropped_reading, EntityIndex, MarkerReading,
     SolidEdges, UnboundMarkerReading, UnboundReason,
 };
+use super::terminations::WalkedFace;
 use super::transforms::{
     sketch_frame_marker_transform, MarkerTransform, COMPACT_SKETCH_KIND, LEGACY_CONFIG_SKETCH_KIND,
     MARKER_SKETCH_KIND,
@@ -63,6 +64,7 @@ use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
 };
 use super::{is_class_token, SKETCH_POINT_TOLERANCE};
+use crate::carchive::word::{CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::relations::SketchConstraint;
@@ -121,15 +123,6 @@ impl NodePositions {
     }
 }
 
-/// Bit 15 of a class tag, set over the class's map index.
-const CLASS_TAG_BIT: u16 = 0x8000;
-
-/// The word that opens a long class tag, before a u32.
-const LONG_TAG_WORD: u16 = 0x7fff;
-
-/// The bit of that u32 that a class tag sets beside its class's map index.
-const LONG_CLASS_TAG_BIT: u32 = 0x8000_0000;
-
 /// The profile bodies and proved feature inputs of each lane (§2.3).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ExactProfiles {
@@ -143,8 +136,17 @@ pub(crate) struct ExactProfiles {
     /// Where the walk of each lane read a thin wall spec, and its wall type, in
     /// stream order.
     thin_walls: HashMap<String, Vec<(usize, u32)>>,
+    /// The counted lists of references that the walk of each lane read.
+    reference_lists: HashMap<String, Vec<crate::carchive::references::ReferenceList>>,
+    /// The macro features of each lane that take the mesh of another feature,
+    /// with the number of that feature, and those that hold a mesh.
+    mesh_sources: HashMap<String, Vec<(u32, crate::carchive::reader::MeshSource)>>,
+    /// The closing words of the combines of each lane, with the place of each.
+    combine_words: HashMap<String, Vec<(usize, u32)>>,
     /// The chamfers that the walk of each lane read.
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
+    /// The body mirrors that the walk of each lane read.
+    mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     /// What the components of the references of each lane name, with the
     /// position after each, in stream order.
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
@@ -164,13 +166,23 @@ pub(crate) struct ExactProfiles {
     /// The sweeps that the walk of each lane read.
     sweeps: HashMap<String, Vec<crate::carchive::reader::WalkedSweep>>,
     /// Where the walk of each lane read a component in an assembly context.
-    contexts: HashMap<String, Vec<usize>>,
+    contexts: HashMap<String, Vec<crate::carchive::reader::WalkedContext>>,
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
     /// The modeled threads that the walk of each lane read.
     threads: HashMap<String, Vec<crate::carchive::reader::WalkedThread>>,
+    /// The names of the flat patterns that the walk of each lane read, each
+    /// with the list of its fixed face.
+    flat_faces: HashMap<String, Vec<(String, Vec<u32>)>>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
     /// The suppression flag fields the walk of each lane read.
     pub(crate) flag_fields: HashMap<String, super::suppression::WalkedFields>,
+}
+
+/// The word of the one entry of `words` whose place lies in `span`.
+fn one_word(words: &[(usize, u32)], span: &std::ops::Range<usize>) -> Option<u32> {
+    let mut held = words.iter().filter(|(at, _)| span.contains(at));
+    let (_, word) = held.next()?;
+    held.next().is_none().then_some(*word)
 }
 
 impl ExactProfiles {
@@ -232,12 +244,67 @@ impl ExactProfiles {
         self.thin_walls.insert(lane.to_owned(), walls);
     }
 
+    /// Keep the counted lists of references that the walk of the lane `lane`
+    /// read.
+    pub(crate) fn insert_reference_lists(
+        &mut self,
+        lane: &str,
+        lists: Vec<crate::carchive::references::ReferenceList>,
+    ) {
+        self.reference_lists.insert(lane.to_owned(), lists);
+    }
+
+    /// The counted lists of references in `span` of the lane `lane`, in stream
+    /// order.
+    pub(crate) fn reference_lists(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::references::ReferenceList] {
+        let lists = self
+            .reference_lists
+            .get(lane)
+            .map_or(&[][..], Vec::as_slice);
+        let first = lists.partition_point(|list| list.at < span.start);
+        let last = lists.partition_point(|list| list.at < span.end);
+        lists.get(first..last).unwrap_or_default()
+    }
+
     /// The wall type of the one thin wall spec in `span` of the lane `lane`.
     pub(crate) fn thin_wall(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
-        let walls = self.thin_walls.get(lane)?.iter();
-        let mut walls = walls.filter(|(at, _)| span.contains(at));
-        let (_, wall) = walls.next()?;
-        walls.next().is_none().then_some(*wall)
+        one_word(self.thin_walls.get(lane)?, span)
+    }
+
+    /// Keep the closing words of the combines of the lane `lane`.
+    pub(crate) fn insert_combine_words(&mut self, lane: &str, words: Vec<(usize, u32)>) {
+        self.combine_words.insert(lane.to_owned(), words);
+    }
+
+    /// The closing word of the one combine in `span` of the lane `lane`.
+    pub(crate) fn combine_word(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
+        one_word(self.combine_words.get(lane)?, span)
+    }
+
+    /// Keep where the macro features of the lane `lane` take a mesh from.
+    pub(crate) fn insert_mesh_sources(
+        &mut self,
+        lane: &str,
+        sources: Vec<(u32, crate::carchive::reader::MeshSource)>,
+    ) {
+        self.mesh_sources.insert(lane.to_owned(), sources);
+    }
+
+    /// Where the one macro feature `object` of the lane `lane` takes its mesh
+    /// from.
+    pub(crate) fn mesh_source(
+        &self,
+        lane: &str,
+        object: u32,
+    ) -> Option<crate::carchive::reader::MeshSource> {
+        let sources = self.mesh_sources.get(lane)?.iter();
+        let mut held = sources.filter(|(number, _)| *number == object);
+        let (_, source) = held.next()?;
+        held.next().is_none().then_some(*source)
     }
 
     /// Keep the chamfers that the walk of the lane `lane` read.
@@ -258,6 +325,28 @@ impl ExactProfiles {
         let chamfers = self.chamfers.get(lane)?.iter();
         let mut named = chamfers.filter(|chamfer| chamfer.name == name);
         named.next().filter(|_| named.next().is_none())
+    }
+
+    /// Keep the body mirrors that the walk of the lane `lane` read.
+    pub(crate) fn insert_mirrors(
+        &mut self,
+        lane: &str,
+        mirrors: Vec<crate::carchive::reader::WalkedMirror>,
+    ) {
+        self.mirrors.insert(lane.to_owned(), mirrors);
+    }
+
+    /// The plane of the one body mirror named `name` that the walk of the lane
+    /// `lane` read.
+    pub(crate) fn mirror_plane(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+        let mirrors = self.mirrors.get(lane)?.iter();
+        let mut named = mirrors.filter(|mirror| mirror.name == name);
+        let mirror = named.next().filter(|_| named.next().is_none())?;
+        Some(&mirror.plane)
     }
 
     /// Keep what the components that the walk of the lane `lane` read name.
@@ -405,6 +494,22 @@ impl ExactProfiles {
         sweeps.next().filter(|_| sweeps.next().is_none())
     }
 
+    /// Keep the fixed faces of the flat patterns the walk of the lane `lane`
+    /// read.
+    pub(crate) fn insert_flat_faces(&mut self, lane: &str, faces: Vec<(String, Vec<u32>)>) {
+        self.flat_faces.insert(lane.to_owned(), faces);
+    }
+
+    /// The list of the fixed face of the flat pattern named `name` that the
+    /// walk of the lane `lane` read. A stream can hold the object of one flat
+    /// pattern more than once; the objects then name one face.
+    pub(crate) fn flat_face(&self, lane: &str, name: &str) -> Option<&Vec<u32>> {
+        let faces = self.flat_faces.get(lane)?.iter();
+        let mut faces = faces.filter(|(flat, _)| flat == name);
+        let (_, list) = faces.next()?;
+        faces.all(|(_, other)| other == list).then_some(list)
+    }
+
     /// Keep the modeled threads the walk of the lane `lane` read.
     pub(crate) fn insert_threads(
         &mut self,
@@ -427,7 +532,11 @@ impl ExactProfiles {
 
     /// Keep where the walk of the lane `lane` read components in an assembly
     /// context.
-    pub(crate) fn insert_contexts(&mut self, lane: &str, contexts: Vec<usize>) {
+    pub(crate) fn insert_contexts(
+        &mut self,
+        lane: &str,
+        contexts: Vec<crate::carchive::reader::WalkedContext>,
+    ) {
         self.contexts.insert(lane.to_owned(), contexts);
     }
 
@@ -436,9 +545,38 @@ impl ExactProfiles {
     /// component in an assembly context gives none.
     pub(crate) fn sole_face(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<Vec<u32>> {
         let contexts = self.contexts.get(lane).map_or(&[][..], Vec::as_slice);
-        if contexts.iter().any(|at| span.contains(at)) {
+        if contexts.iter().any(|context| span.contains(&context.at)) {
             return None;
         }
+        self.one_face(lane, span)
+    }
+
+    /// The one face of another document that the face references of the lane
+    /// `lane` in `span` name through one component of an assembly.
+    pub(crate) fn sole_foreign_face(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<WalkedFace> {
+        let contexts = self.contexts.get(lane)?.iter();
+        let place = |own| {
+            let mut paths = contexts
+                .clone()
+                .filter(|context| span.contains(&context.at) && context.own == own)
+                .map(|context| &context.path);
+            let first = paths.next()?;
+            paths.all(|path| path == first).then(|| first.clone())
+        };
+        Some(WalkedFace {
+            list: self.one_face(lane, span)?,
+            foreign: Some(crate::carchive::reader::ForeignEntity {
+                target: Some(place(false)?),
+                own: place(true),
+            }),
+        })
+    }
+
+    fn one_face(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<Vec<u32>> {
         let mut lists = self
             .face_refs(lane)
             .iter()
@@ -745,10 +883,7 @@ fn enclosed_general_curve_profile(
     else {
         return false;
     };
-    let lane_key = lane
-        .id
-        .rsplit_once('#')
-        .map_or(lane.id.as_str(), |(_, key)| key);
+    let lane_key = lane.key();
     owner == lane_key
         && offset.parse::<u64>().is_ok_and(|offset| {
             offset > start
@@ -777,7 +912,6 @@ pub(crate) fn bind_sketch_profiles(
     let native_features = crate::records::HistoryFeatures::new(histories);
     let node_positions = NodePositions::new(nodes);
     for lane in lanes {
-        let names = FeatureObjectNames::new(&lane.names);
         let mut lane_sketches = Vec::new();
         for (position, sketch) in sketches.iter().enumerate() {
             if sketch.native_ref.as_deref() != Some(lane.id.as_str()) {
@@ -795,26 +929,19 @@ pub(crate) fn bind_sketch_profiles(
         let lane_holders = exact
             .of(lane.id.as_str())
             .map(|profiles| holders(&lane_sketches, profiles));
-        let mut starts = Vec::<(u64, usize, &crate::records::Feature)>::new();
-        for feature in native_features.iter() {
-            if metadata_ids.contains(feature.id.as_str()) {
-                continue;
-            }
-            let Some(name) = names.of(feature) else {
-                continue;
-            };
-            let ordinal = starts.len();
-            starts.push((name.offset, ordinal, feature));
-        }
-        starts.sort_unstable_by_key(|left| (left.0, left.1));
-        for (index, &(start, _, native_feature)) in starts.iter().enumerate() {
+        let counted = native_features
+            .iter()
+            .filter(|feature| !metadata_ids.contains(feature.id.as_str()));
+        let objects = FeatureObjects::among(counted, lane);
+        for (start, end, native_feature) in objects.intervals() {
             let Some(node) = node_positions
                 .first(native_feature.id.as_str())
                 .and_then(|position| nodes.get_mut(position))
             else {
                 continue;
             };
-            let end = starts.get(index + 1).map(|next| next.0);
+            let start = u64_from_index(start);
+            let end = end.map(u64_from_index);
             let Some(sketch) =
                 profile_position(&lane_sketches, lane_holders.as_deref(), start, end)
                     .and_then(|position| sketches.get_mut(position))
@@ -1069,7 +1196,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
         };
         let owned_names;
         let names = if let Some(cached) = cached {
-            cached.names()
+            cached.profile_objects().names()
         } else {
             owned_names = FeatureObjectNames::new(&lane.names);
             &owned_names
@@ -1213,10 +1340,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             else {
                 continue;
             };
-            let lane_key = lane
-                .id
-                .rsplit_once('#')
-                .map_or(lane.id.as_str(), |(_, key)| key);
+            let lane_key = lane.key();
             let Some(sketch_id) = compact_sketch_id(lane_key, native_feature.ordinal) else {
                 continue;
             };
@@ -1366,7 +1490,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 }
                 let mut crossing = false;
                 let profile = if let Some(profile) =
-                    complete_ordered_compact_line_profile(ctx, &lines, markers.len())?
+                    complete_ordered_compact_line_profile(&lines, markers.len())
                 {
                     let segments = lines
                         .iter()
@@ -2095,10 +2219,7 @@ fn walked_texts<'a>(
 
 /// The identifier of the text whose tag starts at `at` in `lane`.
 fn walked_text_id(lane: &FeatureInputLane, at: usize) -> Option<SketchEntityId> {
-    let lane_key = lane
-        .id
-        .rsplit_once('#')
-        .map_or(lane.id.as_str(), |(_, key)| key);
+    let lane_key = lane.key();
     SketchEntityId::mint(format!(
         "sldprt:model:sketch-entity#markers:{lane_key}:text:{at}"
     ))
@@ -2349,7 +2470,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         }
         let owned_names;
         let names = if let Some(cached) = cached {
-            cached.names()
+            cached.profile_objects().names()
         } else {
             owned_names = FeatureObjectNames::new(&lane.names);
             &owned_names
@@ -2517,10 +2638,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     Vector3::new(1.0, 0.0, 0.0),
                 ))
             });
-            let lane_key = lane
-                .id
-                .rsplit_once('#')
-                .map_or(lane.id.as_str(), |(_, key)| key);
+            let lane_key = lane.key();
             let Some(sketch_id) = marker_sketch_id(lane_key, native_feature.ordinal) else {
                 continue;
             };
@@ -4327,23 +4445,14 @@ pub(crate) fn project_sketch_block_profiles(
         .collect::<Vec<_>>();
     let node_positions = NodePositions::new(nodes);
     for lane in lanes {
-        let names = FeatureObjectNames::new(&lane.names);
         for (history, metadata) in histories.iter().zip(&metadata) {
-            let mut objects = Vec::new();
-            for (ordinal, feature) in history.features.iter().enumerate() {
-                if let Some(name) = names.of(feature) {
-                    if !metadata.contains(feature) {
-                        objects.push((name.offset, feature, ordinal));
-                    }
-                }
-            }
-            objects.sort_unstable_by(
-                |(left_offset, _, left_ordinal), (right_offset, _, right_ordinal)| {
-                    (left_offset, left_ordinal).cmp(&(right_offset, right_ordinal))
-                },
-            );
-
-            for (profile_position, (_, native_profile, _)) in objects.iter().enumerate() {
+            let counted = history
+                .features
+                .iter()
+                .filter(|feature| !metadata.contains(feature));
+            let objects = FeatureObjects::among(counted, lane);
+            let objects = objects.in_order();
+            for (profile_position, &(_, native_profile)) in objects.iter().enumerate() {
                 if !super::component_paths::is_profile_feature_object(native_profile) {
                     continue;
                 }
@@ -4358,18 +4467,18 @@ pub(crate) fn project_sketch_block_profiles(
                     .iter()
                     .enumerate()
                     .skip(profile_position + 1)
-                    .find(|(_, (_, feature, _))| !is_sketch_block_object(feature))
+                    .find(|(_, (_, feature))| !is_sketch_block_object(feature))
                     .map_or(objects.len(), |(index, _)| index);
                 let intervening = &objects[profile_position + 1..end];
                 if !super::component_paths::profile_owns_intervening_sketch_blocks(
                     native_profile,
-                    intervening.iter().map(|(_, feature, _)| *feature),
+                    intervening.iter().map(|(_, feature)| *feature),
                 ) {
                     continue;
                 }
                 let inferred_children = if explicit_children.is_none() {
                     let mut children = HashSet::new();
-                    for (_, feature, _) in intervening.iter().filter(|(_, feature, _)| {
+                    for (_, feature) in intervening.iter().filter(|(_, feature)| {
                         native_object_class(feature.input_class.as_deref().unwrap_or_default())
                             == NativeClassKind::SketchBlockDefinition
                     }) {
@@ -4395,7 +4504,7 @@ pub(crate) fn project_sketch_block_profiles(
                 let mut block_sketches = HashMap::<u32, SketchId>::new();
                 let mut block_feature_ids = HashMap::<u32, String>::new();
                 let mut definitions_complete = true;
-                for (_, native_definition, _) in intervening.iter().filter(|(_, feature, _)| {
+                for (_, native_definition) in intervening.iter().filter(|(_, feature)| {
                     native_object_class(feature.input_class.as_deref().unwrap_or_default())
                         == NativeClassKind::SketchBlockDefinition
                 }) {
@@ -4435,7 +4544,7 @@ pub(crate) fn project_sketch_block_profiles(
 
                 let mut instances = Vec::new();
                 let mut instances_complete = true;
-                for (_, native_instance, _) in intervening.iter().filter(|(_, feature, _)| {
+                for (_, native_instance) in intervening.iter().filter(|(_, feature)| {
                     native_object_class(feature.input_class.as_deref().unwrap_or_default())
                         == NativeClassKind::SketchBlockInstance
                 }) {
@@ -4492,10 +4601,7 @@ pub(crate) fn project_sketch_block_profiles(
                     }
                     continue;
                 }
-                let lane_key = lane
-                    .id
-                    .rsplit_once('#')
-                    .map_or(lane.id.as_str(), |(_, key)| key);
+                let lane_key = lane.key();
                 let sketch_text = format!(
                     "sldprt:model:sketch#{BLOCK_PROFILE_SKETCH_KEY}{lane_key}:{}",
                     native_profile.ordinal
@@ -4716,18 +4822,16 @@ fn id_key(id: &str) -> &str {
     id.rsplit_once('#').map_or(id, |(_, key)| key)
 }
 
-fn sketch_block_scale(transform: Transform) -> Option<f64> {
-    let mut rows = transform.affine_rows();
-    let scale = rows[0][0].hypot(rows[1][0]).hypot(rows[2][0]);
-    if !scale.is_finite() || scale <= 0.0 {
-        return None;
-    }
-    for row in &mut rows {
-        for value in &mut row[..3] {
-            *value /= scale;
-        }
-    }
-    Transform::affine(rows)?.is_proper_rigid().then_some(scale)
+/// The largest deviation of a sketch block instance from a similarity.
+const EPS_BLOCK_SIMILARITY: f64 = 1.0e-9;
+
+/// The uniform scale of a sketch block instance. A mirrored or sheared
+/// instance has none.
+pub(crate) fn sketch_block_scale(transform: Transform) -> Option<f64> {
+    transform
+        .similarity(EPS_BLOCK_SIMILARITY)
+        .filter(|similarity| !similarity.mirrored)
+        .map(|similarity| similarity.scale.get())
 }
 
 fn sketch_block_assembly_frame(
@@ -4933,10 +5037,7 @@ fn project_detached_legacy_config_sketches_with_cache(
         .filter(|lane| is_supplemental_config_lane(lane))
     {
         let cached = cache.and_then(|cache| cache.get(lane));
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         let detached_frame = {
             let mut frames = lane
                 .sketch_entities

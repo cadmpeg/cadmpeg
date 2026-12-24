@@ -11,6 +11,7 @@ use cadmpeg_ir::design::ids::{
 };
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::design::regions::ArrangedEntity;
+use cadmpeg_ir::geometry::analytic::OrderedMajorRadius;
 use cadmpeg_ir::geometry::nurbs::{BsplineSurface, NurbsCurve};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -121,6 +122,30 @@ impl SketchGeometry {
     }
 }
 
+/// Whether `curve` is an arc that runs clockwise: its record states it about
+/// the normal opposite to that of the sketch.
+pub(crate) fn runs_clockwise(curve: &PlanarCurve) -> bool {
+    matches!(curve, PlanarCurve::Arc { start, end, .. } if end.get() < start.get())
+}
+
+/// `curve` in the neutral model, where every arc runs counterclockwise.
+pub(crate) fn neutral_curve(curve: &PlanarCurve) -> Cow<'_, PlanarCurve> {
+    match curve {
+        PlanarCurve::Arc {
+            center,
+            radius,
+            start,
+            end,
+        } if runs_clockwise(curve) => Cow::Owned(PlanarCurve::Arc {
+            center: *center,
+            radius: *radius,
+            start: *end,
+            end: *start,
+        }),
+        _ => Cow::Borrowed(curve),
+    }
+}
+
 /// An entity of a planar sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchEntity {
@@ -163,7 +188,7 @@ impl<'a> From<&'a SketchEntity> for ArrangedEntity<'a> {
             id: &entity.id,
             sketch: &entity.sketch,
             construction: entity.construction,
-            curve: entity.geometry.curve().map(Cow::Borrowed),
+            curve: entity.geometry.curve().map(neutral_curve),
         }
     }
 }
@@ -686,11 +711,26 @@ pub(crate) enum SpatialSketchGeometry {
         start_angle: Angle,
         end_angle: Angle,
     },
+    /// The point at the parameter `t` is `center + major cos t
+    /// reference_direction + minor sin t (normal x reference_direction)`.
+    Ellipse {
+        center: FinitePoint3,
+        normal: UnitVector3,
+        reference_direction: UnitVector3,
+        radii: OrderedMajorRadius,
+        /// The start and end parameters of an elliptical arc. `None` is the
+        /// full ellipse.
+        range: Option<[Angle; 2]>,
+    },
     Nurbs {
         curve: NurbsCurve,
     },
     NurbsSurface {
         surface: BsplineSurface,
+    },
+    /// A curve that has no solved geometry. `kind` names its source form.
+    Native {
+        kind: &'static str,
     },
 }
 
@@ -757,6 +797,40 @@ impl SpatialSketchGeometry {
             start_angle,
             end_angle,
         })
+    }
+
+    /// The ellipse about `center` of the perpendicular major and minor axes,
+    /// or its arc over `range`.
+    pub(crate) fn ellipse(
+        center: Point3,
+        [major, minor]: [Vector3; 2],
+        [major_radius, minor_radius]: [PositiveLength; 2],
+        range: Option<[Angle; 2]>,
+    ) -> Option<Self> {
+        let normal =
+            FiniteVector3::new(major.cross(minor)).and_then(UnitVector3::normalized_nonzero)?;
+        let reference_direction = UnitVector3::new(major)?;
+        let dot = normal.as_raw().dot(*reference_direction.as_raw());
+        (dot.abs() <= EPS_FRAME_ORTHOGONALITY).then_some(Self::Ellipse {
+            center: FinitePoint3::new(center)?,
+            normal,
+            reference_direction,
+            radii: OrderedMajorRadius::new(major_radius, minor_radius)?,
+            range,
+        })
+    }
+
+    /// Whether the entity is a curve: it is no point and no surface.
+    pub(crate) fn is_curve(&self) -> bool {
+        matches!(
+            self,
+            Self::Line { .. }
+                | Self::Circle { .. }
+                | Self::Arc { .. }
+                | Self::Ellipse { .. }
+                | Self::Nurbs { .. }
+                | Self::Native { .. }
+        )
     }
 
     /// The NURBS curve of a degree of at least one and of positive weights.

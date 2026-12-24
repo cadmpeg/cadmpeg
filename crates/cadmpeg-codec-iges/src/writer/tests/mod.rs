@@ -244,6 +244,7 @@ mod exact_equivalents;
 mod extrusion_directrix;
 mod native_omissions;
 mod native_restatement;
+mod nested_composites;
 mod open_shell_restatement;
 mod ownership;
 mod partial;
@@ -252,6 +253,7 @@ mod physical_dependence;
 mod quarantine;
 mod revolved_restatement;
 mod roundtrip;
+mod swept;
 
 /// Asserts that the IGES 5.3 curve entity of `geometry` over `span` is not
 /// implemented.
