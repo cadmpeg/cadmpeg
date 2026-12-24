@@ -851,7 +851,8 @@ fn the_type_rows_give_the_versions_of_the_scope_the_set_and_the_item_base() {
     let code = scope.class_tag.code();
     let (set, other_set, item) = (set_row(2), set_row(0), item_row(2));
     let read = |rows: &[(u32, &crate::records::entity_header::SegmentType)]| {
-        let versions = ChamferVersions::from_rows(&scope, &rows.iter().copied().collect());
+        let rows = rows.iter().copied().collect();
+        let versions = ChamferVersions::from_rows(&rows).of_scope(&scope, &rows);
         (versions.scope, versions.set, versions.item)
     };
     let rows = [(code, &scope_row), (code + 1, &set), (code + 2, &item)];
@@ -884,7 +885,19 @@ fn the_type_table_versions_select_the_prefix_and_the_set_frame() {
         assert_eq!(set.distance_reversed, (versions.1 == 2).then_some(false));
         assert_eq!(stored.read(ChamferVersions::default()), Some(list));
         let known = stored.versions();
-        assert!(stored.losses(known).is_empty());
+        let losses = stored.losses(known);
+        if versions == (3, 2, 2) {
+            assert!(losses.is_empty(), "{losses:?}");
+        } else {
+            let (scope, set, item) = versions;
+            let text = format!(
+                "scope class version {scope}, set class version {set} and item base version {item}"
+            );
+            assert!(
+                matches!(losses.as_slice(), [loss] if loss.contains(&text)),
+                "{versions:?}: {losses:?}"
+            );
+        }
         for unknown in [
             ChamferVersions::default(),
             ChamferVersions {
@@ -1020,86 +1033,100 @@ fn the_prefix_flag_byte_is_kept() {
 
 #[test]
 fn each_assumed_part_of_a_set_list_has_its_loss() {
-    let base = Stored::BASE;
+    let base = Stored {
+        versions: (3, 2, 2),
+        ..Stored::BASE
+    };
+    let older = Stored::BASE;
+    let empty = Stored { entries: 0, ..base };
     let face_only = (None, Some(FACE_GROUP));
-    let cases = [
-        (base, ""),
-        (Stored { kind: 2, ..base }, "base version 1"),
-        (Stored { kind: 3, ..base }, "base version 1"),
+    let both = (Some(GROUP), Some(FACE_GROUP));
+    let layout = "select the layout that fits";
+    let item = "of base version 1";
+    let level = "or the no-result flag of a set with entries";
+    let cases: [(Stored, &[&str]); 17] = [
+        (base, &[]),
+        (empty, &[]),
+        (Stored { kind: 2, ..base }, &[]),
+        (Stored { kind: 3, ..base }, &[]),
         (
             Stored {
-                kind: 2,
-                versions: (3, 2, 2),
+                groups: both,
                 ..base
             },
-            "",
+            &[],
+        ),
+        (
+            Stored {
+                level_flags: [1, 0],
+                ..empty
+            },
+            &[],
+        ),
+        (older, &[layout]),
+        (Stored { kind: 2, ..older }, &[layout, item]),
+        (Stored { kind: 3, ..older }, &[layout, item]),
+        (
+            Stored {
+                groups: both,
+                ..older
+            },
+            &[layout, item],
+        ),
+        (
+            Stored {
+                entries: 0,
+                ..older
+            },
+            &[layout, "a list without entries"],
         ),
         (
             Stored {
                 groups: face_only,
                 ..base
             },
-            "is the face group",
-        ),
-        (
-            Stored {
-                groups: (Some(GROUP), Some(FACE_GROUP)),
-                ..base
-            },
-            "base version 1",
+            &["is the face group"],
         ),
         (
             Stored {
                 kind: 2,
-                groups: (Some(GROUP), Some(FACE_GROUP)),
-                versions: (3, 2, 2),
+                groups: both,
                 ..base
             },
-            "where an equal-distance set does",
+            &["where an equal-distance set does"],
         ),
         (
             Stored {
                 level_flags: [1, 0],
                 ..base
             },
-            "no-result flag of a set with entries",
+            &[level],
         ),
         (
             Stored {
-                level_flags: [1, 0],
-                entries: 0,
-                versions: (3, 2, 2),
+                level_flags: [0, 1],
                 ..base
             },
-            "",
+            &[level],
         ),
         (
             Stored {
                 level_flags: [1, 1],
-                ..base
+                ..empty
             },
-            "rolled-back flag",
+            &[level],
         ),
-        (Stored { flag: 0, ..base }, "clear flag byte"),
-        (Stored { entries: 0, ..base }, "without entries"),
-        (
-            Stored {
-                entries: 0,
-                versions: (3, 2, 2),
-                ..base
-            },
-            "",
-        ),
+        (Stored { flag: 0, ..base }, &["clear flag byte"]),
     ];
-    for (ordinal, (stored, text)) in cases.into_iter().enumerate() {
+    for (ordinal, (stored, texts)) in cases.into_iter().enumerate() {
         let losses = stored.losses(stored.versions());
-        if text.is_empty() {
-            assert!(losses.is_empty(), "case {ordinal}: {losses:?}");
-        } else {
-            assert!(
-                matches!(losses.as_slice(), [loss] if loss.contains(text) && !loss.contains(';')),
-                "case {ordinal}: {losses:?}"
-            );
+        assert_eq!(losses.len(), usize::from(!texts.is_empty()), "{ordinal}");
+        for loss in losses {
+            let parts = loss.split("; ").collect::<Vec<_>>();
+            assert_eq!(parts.len(), texts.len(), "case {ordinal}: {loss}");
+            for (part, text) in parts.iter().zip(texts) {
+                assert!(part.contains(text), "case {ordinal}: {loss}");
+            }
         }
     }
 }

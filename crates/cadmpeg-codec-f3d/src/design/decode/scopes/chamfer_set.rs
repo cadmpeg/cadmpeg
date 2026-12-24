@@ -54,11 +54,8 @@ pub(super) struct ChamferVersions {
 }
 
 impl ChamferVersions {
-    /// The versions in the type rows of one segment.
-    pub(super) fn from_rows(
-        scope: &DesignParameterScope,
-        rows: &HashMap<u32, &SegmentType>,
-    ) -> Self {
+    /// The versions in the type rows of one segment, without the scope class.
+    pub(super) fn from_rows(rows: &HashMap<u32, &SegmentType>) -> Self {
         let version = |guid: &str| {
             let mut versions = rows
                 .values()
@@ -68,9 +65,21 @@ impl ChamferVersions {
             versions.all(|version| version == first).then_some(first)
         };
         Self {
-            scope: rows.get(&scope.class_tag.code()).map(|row| row.version),
+            scope: None,
             set: version(SET_TYPE_GUID),
             item: version(ITEM_BASE_TYPE_GUID),
+        }
+    }
+
+    /// These versions with the version of the class of `scope`.
+    pub(super) fn of_scope(
+        self,
+        scope: &DesignParameterScope,
+        rows: &HashMap<u32, &SegmentType>,
+    ) -> Self {
+        Self {
+            scope: rows.get(&scope.class_tag.code()).map(|row| row.version),
+            ..self
         }
     }
 
@@ -156,34 +165,39 @@ fn layout_assumptions(
     fits_versions: bool,
     list: &DesignChamferSetList,
 ) -> Option<LossNote> {
-    let mut assumed = Vec::new();
+    let mut assumed: Vec<std::borrow::Cow<'static, str>> = Vec::new();
     let any = |test: fn(&DesignChamferSet) -> bool| list.sets.iter().any(test);
     let equal =
         |set: &DesignChamferSet| matches!(set.spec, DesignChamferSetSpec::EqualDistance { .. });
     let both_groups = |set: &DesignChamferSet| {
         set.group_record_index.is_some() && set.face_group_record_index.is_some()
     };
-    if !fits_versions {
-        assumed.push("the registered class versions do not select a known layout that fits the list, whose prefix and sets are each read by the one layout that fits them");
-    } else if versions.item == Some(1)
-        && list.sets.iter().any(|set| !equal(set) || both_groups(set))
-    {
-        assumed.push("a set with two distances, an angle, or two groups omits the byte after its set number as other sets of base version 1 do");
+    match (versions.scope, versions.set, versions.item) {
+        (Some(scope), Some(set), Some(item)) if fits_versions => {
+            if (scope, set, item) != (3, 2, 2) {
+                assumed.push(format!("scope class version {scope}, set class version {set} and item base version {item} select the layout that fits the list").into());
+            }
+            if item == 1 && list.sets.iter().any(|set| !equal(set) || both_groups(set)) {
+                assumed.push("a set with two distances, an angle, or two groups omits the byte after its set number as other sets of base version 1 do".into());
+            }
+        }
+        _ => assumed.push("the registered class versions do not select a known layout that fits the list, whose prefix and sets are each read by the one layout that fits them".into()),
     }
     if list.sets.iter().any(|set| !equal(set) && both_groups(set)) {
-        assumed.push("a set with two distances or an angle stores its face group where an equal-distance set does (DR-1125)");
+        assumed.push("a set with two distances or an angle stores its face group where an equal-distance set does (DR-1125)".into());
     }
     if any(|set| set.rolled_back || set.no_result && set.entry_count != 0) {
-        assumed.push("the rolled-back flag, or the no-result flag of a set with entries, does not change the set");
+        assumed.push("the rolled-back flag, or the no-result flag of a set with entries, does not change the set".into());
     }
     if any(|set| set.group_record_index.is_none()) {
-        assumed.push("the group of a set without its first group reference is the face group");
+        assumed
+            .push("the group of a set without its first group reference is the face group".into());
     }
     if !list.flag {
-        assumed.push("the clear flag byte before the entry count does not change the list");
+        assumed.push("the clear flag byte before the entry count does not change the list".into());
     }
     if versions.scope == Some(2) && list.entry_keys.is_empty() {
-        assumed.push("the sets of a list without entries have the set number zero");
+        assumed.push("the sets of a list without entries have the set number zero".into());
     }
     (!assumed.is_empty()).then(|| {
         crate::loss::F3dLossCode::FeatureChamferSetLayoutAssumed.note(format!(

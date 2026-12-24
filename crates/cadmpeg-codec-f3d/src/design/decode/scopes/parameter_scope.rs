@@ -263,6 +263,7 @@ struct StreamScopeContext<'a> {
     stream_types: &'a HashMap<u64, (&'a str, u32)>,
     class_types: &'a HashMap<u32, &'a crate::records::entity_header::SegmentType>,
     axis_classes: &'a HashMap<u32, (&'a str, u32)>,
+    chamfer_versions: ChamferVersions,
     body_owners: &'a HashMap<u32, Vec<TimelineBodyOwner>>,
     split_face_frames: &'a [crate::design::decode::meta::DesignPrimaryFrame<'a>],
     paste_nodes: &'a super::base_feature::PasteNodes,
@@ -428,6 +429,7 @@ fn read_streams(
             stream_types: &stream_types,
             class_types: &class_types,
             axis_classes: &axis_classes,
+            chamfer_versions: ChamferVersions::from_rows(&class_types),
             body_owners: &body_owners,
             split_face_frames: &split_face_frames,
             paste_nodes: &paste_nodes,
@@ -1112,7 +1114,7 @@ fn decode_header_chunk(
         {
             let construction =
                 exact_fixed_chamfer_parameters(bytes, records, &scope, parameter_owners);
-            let versions = ChamferVersions::from_rows(&scope, class_types);
+            let versions = stream_ctx.chamfer_versions.of_scope(&scope, class_types);
             let sets = chamfer_set_list(bytes, records, &scope, versions, losses);
             if let scope::DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() {
                 *slot = crate::records::feature::chamfer_set::DesignChamferScope {

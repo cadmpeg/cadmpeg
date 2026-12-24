@@ -102,6 +102,14 @@ impl<'a> treatment_sets::Records<'a> for Source<'a> {
         self.read.parameter_owner(self.scope, parameter)
     }
 
+    fn scalar_record(&self, scalar: Scalar<'a>) -> Option<u32> {
+        match scalar {
+            Scalar::Owner(record) => self.read.scalar_owner(self.scope, record).map(|_| record),
+            Scalar::Lane { record, .. } => Some(record),
+            Scalar::Parameter(parameter) => self.owner_record(parameter),
+        }
+    }
+
     fn is_edge(&self, record: u32) -> bool {
         self.read.is_edge(self.scope, record)
     }
@@ -480,11 +488,29 @@ fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mu
             "the fixed size applies to each face group beside the edge group (DR-891)",
         );
     }
-    if sets.iter().any(|set| set.unnamed_lane) {
+    if sets.iter().any(|set| set.unlisted) {
         source.assume(
             F3dLossCode::FeatureChamferSetLayoutAssumed,
-            "the fixed size of the scope is the size of a set whose references do not name its scalars, or of a group that no set names (DR-460)",
+            "a set whose references do not name its scalars, or a group that no set names, takes the size that it has without the set list (DR-460)",
         );
+    }
+    if let Some([only]) = stored.sets.as_ref().map(|list| list.sets.as_slice()) {
+        let unnamed_face = |set: &BevelSet<'_>| {
+            set.shared
+                && !set.unlisted
+                && !set.bevel.is_fixed()
+                && set.group.is_some_and(|group| {
+                    group.role() == DesignOperandRole::ROLE_0X10
+                        && ![only.group_record_index, only.face_group_record_index]
+                            .contains(&Some(group.record_index))
+                })
+        };
+        if only.face_group_record_index.is_some() && sets.iter().any(unnamed_face) {
+            source.assume(
+                F3dLossCode::FeatureChamferSetLayoutAssumed,
+                "the size of the only set is also the size of a face group beside the face group that it names (DR-460)",
+            );
+        }
     }
     if shared.any(|group| {
         !matches!(
@@ -541,7 +567,7 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         reversed,
         shared,
         entry_count,
-        unnamed_lane: _,
+        unlisted: _,
     } = set;
     let edges = edges(group, chain, source);
     let size = match bevel {

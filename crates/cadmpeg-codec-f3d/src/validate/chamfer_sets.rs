@@ -4,11 +4,16 @@ use super::{design_stream, push_constant_finding, Ctx};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::HashSet;
 
+/// The length of an equal-distance set with two groups in the frame that
+/// `f3d.md` states. The order of the two groups in other frames is assumed.
+const EQUAL_TWO_GROUP_FRAME: u64 = 93;
+
 /// Every chamfer set names reference-table members of its scope as its edge
 /// and face groups, the scope itself, and owners of its scope whose parameters belong to
 /// the namespace of its specification, or, in a scope with fixed scalars, records that are no owners. A set
 /// with both groups names a role-`0x08` edge group and a role-`0x10` face group;
-/// a set with two distances or an angle names them in either order.
+/// a set with two distances or an angle, or in another frame than the one that
+/// `f3d.md` states, names them in either order.
 pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     use crate::design::decode::scopes::chamfer_set::{
         spec_owners, two_distance_kinds_pair, ANGLE_KINDS, DISTANCE_KINDS, FIRST_DISTANCE_KINDS,
@@ -100,7 +105,8 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                             && has_role(faces, DesignOperandRole::ROLE_0X10)
                     };
                     ordered(group, face_group)
-                        || !matches!(set.spec, DesignChamferSetSpec::EqualDistance { .. })
+                        || (set.frame_length != EQUAL_TWO_GROUP_FRAME
+                            || !matches!(set.spec, DesignChamferSetSpec::EqualDistance { .. }))
                             && ordered(face_group, group)
                 }
                 _ => true,

@@ -418,6 +418,12 @@ impl<'a> Source<'a> {
         found
     }
 
+    /// The record index of the owner record of `parameter`.
+    pub(super) fn owner_record(&self, parameter: &DesignParameter) -> Option<u32> {
+        let native = parameter.native_ref.as_ref()?;
+        Some(self.places.get(native.as_str())?.owner_index)
+    }
+
     /// The parameters of `kind` with the stored role `role`.
     pub(super) fn roles(&self, role: &str, kind: &ValueKind) -> Vec<&'a DesignParameter> {
         self.owned_parameters(kind)

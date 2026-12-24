@@ -119,7 +119,8 @@ fn a_chamfer_set_with_a_face_group_names_a_role_0x08_edge_group_and_a_role_0x10_
     use crate::test_support::extrusion::group;
     let findings_of = |spec: DesignChamferSetSpec,
                        edge_role: DesignOperandRole,
-                       face_role: DesignOperandRole| {
+                       face_role: DesignOperandRole,
+                       frame_length: u64| {
         let mut native = super::fillet_group::radius_native(true);
         native.design_parameter_scopes[0] = DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#10",
@@ -158,7 +159,7 @@ fn a_chamfer_set_with_a_face_group_names_a_role_0x08_edge_group_and_a_role_0x10_
             sets: vec![DesignChamferSet {
                 record_index: 11,
                 byte_offset: 500,
-                frame_length: 93,
+                frame_length,
                 group_record_index: Some(100),
                 face_group_record_index: Some(101),
                 spec,
@@ -178,20 +179,20 @@ fn a_chamfer_set_with_a_face_group_names_a_role_0x08_edge_group_and_a_role_0x10_
             findings.len()
         })
     };
-    let findings = |edge_role, face_role| {
-        let equal = DesignChamferSetSpec::EqualDistance {
-            distance_owner_record_index: 204,
-        };
-        findings_of(equal, edge_role, face_role)
+    let equal = DesignChamferSetSpec::EqualDistance {
+        distance_owner_record_index: 204,
     };
+    let findings = |edge_role, face_role| findings_of(equal, edge_role, face_role, 93);
     let two = DesignChamferSetSpec::TwoDistances {
         first_owner_record_index: 206,
         second_owner_record_index: 208,
     };
     let (edges, faces) = (DesignOperandRole::BODIES_B, DesignOperandRole::ROLE_0X10);
-    assert_eq!(findings_of(two, edges, faces), 0);
-    assert_eq!(findings_of(two, faces, edges), 0);
-    assert_eq!(findings_of(two, edges, edges), 1);
+    assert_eq!(findings_of(two, edges, faces, 93), 0);
+    assert_eq!(findings_of(two, faces, edges, 93), 0);
+    assert_eq!(findings_of(two, edges, edges, 93), 1);
+    assert_eq!(findings_of(equal, faces, edges, 92), 0);
+    assert_eq!(findings_of(equal, edges, edges, 92), 1);
     assert_eq!(
         findings(DesignOperandRole::BODIES_B, DesignOperandRole::ROLE_0X10),
         0

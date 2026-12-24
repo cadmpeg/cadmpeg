@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    edge_at, face_operand, group, names, picks, referring, scope, state, Document, Stated, STREAM,
+    edge_at, face_operand, group, names, picks, place_last_parameter, referring, scope, state,
+    Document, Stated, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::fixed_parameters::{
@@ -930,7 +931,157 @@ fn a_face_group_that_the_only_set_does_not_name_stays() {
             sized,
             "edge group {edge_group:?}"
         );
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureChamferSetLayoutAssumed),
+            edge_group.is_some(),
+            "edge group {edge_group:?}"
+        );
     }
+}
+
+/// The sizes of the groups of a scope with the `Distance` parameters `sizes`,
+/// whose list has a set for each of `sets`: its edge group, its face group and
+/// its distance owner. The owner records are 20, 30 and so on.
+fn listed_sizes(
+    sets: &[(Option<u32>, Option<u32>, u32)],
+    groups: Vec<DesignConstructionOperandGroup>,
+    sizes: &[f64],
+) -> (Vec<Option<f64>>, bool) {
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let sets = sets
+        .iter()
+        .zip(200..)
+        .map(|((edges, faces, owner), record)| {
+            let mut set = bevel(
+                record,
+                100,
+                &cadmpeg_core::json!({
+                    "kind": "equal_distance", "distance_owner_record_index": *owner
+                }),
+            );
+            let fields = set.as_object_mut().unwrap();
+            fields.remove("group_record_index");
+            if let Some(edges) = edges {
+                fields.insert("group_record_index".into(), (*edges).into());
+            }
+            if let Some(faces) = faces {
+                fields.insert("face_group_record_index".into(), (*faces).into());
+            }
+            set
+        })
+        .collect::<Vec<_>>();
+    let records = || (0_u32..).map(|ordinal| 20 + 10 * ordinal);
+    let mut document = Document::new([chamfer_scope(&cadmpeg_core::json!(sets))])
+        .groups(groups)
+        .owners(records().zip(sizes.iter().map(|size| size / MM_PER_CM)));
+    for (size, record) in sizes.iter().zip(records()) {
+        let value = ParameterValue::Number(FiniteReal::new(*size).unwrap());
+        document = place_last_parameter(
+            document.parameter("Distance", length.clone(), value),
+            record,
+            size / MM_PER_CM,
+        );
+    }
+    let stated = document.stated();
+    let sizes = chamfer(&stated)
+        .sets
+        .iter()
+        .map(|set| match &set.size {
+            Some(ChamferSize::Distance(Dimension::Literal(size))) => Some(size.get()),
+            Some(ChamferSize::Distance(Dimension::Parameter(id))) => {
+                let ordinal: usize = id.as_str().rsplit('#').next().unwrap().parse().unwrap();
+                Some(sizes[ordinal])
+            }
+            _ => None,
+        })
+        .collect();
+    (
+        sizes,
+        stated.noted(F3dLossCode::FeatureChamferSetLayoutAssumed),
+    )
+}
+
+#[test]
+fn a_group_that_the_list_does_not_size_keeps_its_size_without_the_list() {
+    let faces = DesignOperandRole::ROLE_0X10;
+    let edge = |ordinal, record| group(ordinal, record, &[record + 1], EDGES);
+    let face = |ordinal, record| group(ordinal, record, &[record + 1], faces);
+    let two = || vec![edge(0, 100), edge(1, 110)];
+    // The only set names the face group.
+    assert_eq!(
+        listed_sizes(
+            &[(None, Some(110), 20)],
+            vec![edge(0, 100), face(1, 110)],
+            &[1.0]
+        ),
+        (vec![Some(1.0); 2], true)
+    );
+    // The set names no owner of the scope.
+    assert_eq!(
+        listed_sizes(&[(Some(100), None, 99)], vec![edge(0, 100)], &[1.0]),
+        (vec![Some(1.0)], true)
+    );
+    // One set of two names no owner of the scope.
+    assert_eq!(
+        listed_sizes(
+            &[(Some(100), None, 20), (Some(110), None, 99)],
+            two(),
+            &[1.0, 2.0]
+        ),
+        (vec![Some(1.0), Some(2.0)], true)
+    );
+    // The owner order gives the group the size that the other set names.
+    assert_eq!(
+        listed_sizes(
+            &[(Some(100), None, 30), (Some(110), None, 99)],
+            two(),
+            &[1.0, 2.0]
+        ),
+        (vec![Some(2.0), None], false)
+    );
+    assert_eq!(
+        listed_sizes(
+            &[(Some(100), None, 30), (Some(110), None, 20)],
+            two(),
+            &[1.0, 2.0]
+        ),
+        (vec![Some(2.0), Some(1.0)], false)
+    );
+}
+
+#[test]
+fn an_edge_group_that_no_set_names_takes_the_fixed_distance() {
+    let mut set = bevel(
+        200,
+        110,
+        &cadmpeg_core::json!({
+            "kind": "equal_distance", "distance_owner_record_index": 20
+        }),
+    );
+    set.as_object_mut().unwrap().remove("group_record_index");
+    set["face_group_record_index"] = 110.into();
+    let mut scope = chamfer_scope(&cadmpeg_core::json!([set]));
+    let DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() else {
+        panic!("chamfer scope")
+    };
+    slot.fixed = Some(DesignFixedChamferParameters::EqualDistance {
+        distance: DesignFixedChamferDistance {
+            value: PositiveReal::new(0.2).unwrap(),
+            record_index: 20,
+            value_offset: 0,
+        },
+    });
+    let faces = DesignOperandRole::ROLE_0X10;
+    let stated = Document::new([scope])
+        .groups([group(0, 100, &[101], EDGES), group(1, 110, &[111], faces)])
+        .stated();
+    let size = Some(ChamferSize::Distance(Dimension::Literal(
+        PositiveLength::new(2.0).unwrap(),
+    )));
+    let sets = &chamfer(&stated).sets;
+    assert_eq!(sets.len(), 2);
+    assert!(sets.iter().all(|set| set.size == size));
+    assert!(stated.noted(F3dLossCode::FeatureChamferSetLayoutAssumed));
 }
 
 #[test]

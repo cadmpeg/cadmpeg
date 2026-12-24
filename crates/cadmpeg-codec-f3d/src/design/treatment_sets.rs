@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sets of fillets and chamfers, as the records of a scope store them.
 
+use std::collections::HashSet;
+
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::Quantity;
 
@@ -41,6 +43,10 @@ pub(crate) trait Records<'a> {
 
     /// The owner record whose parameter is at `parameter`.
     fn owner(&self, parameter: u32) -> Option<u32>;
+
+    /// The record that states `scalar` for the scope: its scalar owner or its
+    /// lane.
+    fn scalar_record(&self, scalar: Scalar<'a>) -> Option<u32>;
 
     /// Whether the operand at `record` is an edge recipe.
     fn is_edge(&self, record: u32) -> bool;
@@ -396,6 +402,10 @@ impl<'a> Bevel<'a> {
             (self, other),
             (Self::Distance(_) | Self::Unread, Self::Distance(_))
                 | (Self::Distances(_) | Self::Unread, Self::Distances(_))
+                | (
+                    Self::DistanceAngle(_) | Self::Unread,
+                    Self::DistanceAngle(_)
+                )
         )
     }
 
@@ -418,9 +428,9 @@ pub(crate) struct BevelSet<'a> {
     pub(crate) shared: bool,
     /// The number of edges that the prefix of the scope lists for the set.
     pub(crate) entry_count: Option<u32>,
-    /// Whether the size is the fixed size of the scope, which the records of
-    /// the set do not name.
-    pub(crate) unnamed_lane: bool,
+    /// Whether the size is the one that the group has without the set list of
+    /// the scope, because the list does not state it.
+    pub(crate) unlisted: bool,
 }
 
 impl<'a> BevelSet<'a> {
@@ -432,7 +442,7 @@ impl<'a> BevelSet<'a> {
             reversed: None,
             shared: false,
             entry_count: None,
-            unnamed_lane: false,
+            unlisted: false,
         }
     }
 }
@@ -449,8 +459,21 @@ pub(crate) fn bevels<'a>(
         .filter(|group| group.extrude_role().is_none())
         .collect::<Vec<_>>();
     match (&stored.sets, &stored.fixed) {
-        (Some(list), None) => listed(&list.sets, &groups),
-        (Some(list), Some(fixed)) => in_fixed_lanes(listed(&list.sets, &groups), fixed, &groups),
+        (Some(list), None) => completed(
+            listed(&list.sets, &groups),
+            &[],
+            &paired(&by_order(records), &groups),
+            records,
+        ),
+        (Some(list), Some(fixed)) => {
+            let size = fixed_bevel(fixed);
+            completed(
+                listed(&list.sets, &groups),
+                size.scalars(),
+                &paired(&[size], &groups),
+                records,
+            )
+        }
         (None, Some(fixed)) => paired(&[fixed_bevel(fixed)], &groups),
         (None, None) => paired(&by_order(records), &groups),
     }
@@ -470,31 +493,48 @@ fn fixed_bevel<'a>(fixed: &DesignFixedChamferParameters) -> Bevel<'a> {
     }
 }
 
-/// The named `sets` of a scope with scalar lanes: a set takes the lanes that
-/// its records name. When they do not name all of its scalars, the size of its
-/// form that its group has without the list replaces them.
-fn in_fixed_lanes<'a>(
+/// The named `sets` of a scope: a set takes the `lanes` that its records name.
+/// When its records do not state all of its scalars, the size of its form that
+/// its group has in `unlisted`, the sets of the scope without its list,
+/// replaces them. A size that another set names replaces them only where it is
+/// the one size of all groups.
+fn completed<'a>(
     mut sets: Vec<BevelSet<'a>>,
-    fixed: &DesignFixedChamferParameters,
-    groups: &[&'a Group],
+    lanes: &[Scalar<'a>],
+    unlisted: &[BevelSet<'a>],
+    records: &impl Records<'a>,
 ) -> Vec<BevelSet<'a>> {
-    let size = fixed_bevel(fixed);
-    let lanes = size.scalars();
-    let unlisted = paired(&[size], groups);
-    let record = |set: &BevelSet<'_>| set.group.map(|group| group.record_index);
+    let stated = |bevel: &Bevel<'a>| {
+        let scalars = bevel.scalars().iter();
+        scalars
+            .map(|scalar| records.scalar_record(*scalar))
+            .collect::<Option<Vec<_>>>()
+            .filter(|scalars| !scalars.is_empty())
+    };
+    let mut named = HashSet::new();
     for set in &mut sets {
         set.bevel = set.bevel.in_lanes(lanes);
-        let owner = |scalar: &Scalar<'_>| matches!(scalar, Scalar::Owner(_));
-        if !set.bevel.scalars().is_empty() && !set.bevel.scalars().iter().any(owner) {
+        named.extend(stated(&set.bevel).into_iter().flatten());
+    }
+    for set in &mut sets {
+        if stated(&set.bevel).is_some() {
             continue;
         }
-        if let Some(other) = unlisted
-            .iter()
-            .find(|other| record(other) == record(set) && set.bevel.admits(&other.bevel))
-        {
+        let record = set.group.map(|group| group.record_index);
+        let other = unlisted.iter().find(|other| {
+            other.group.map(|group| group.record_index) == record
+                && set.bevel.admits(&other.bevel)
+                && (other.shared
+                    || !other.bevel.scalars().iter().any(|scalar| {
+                        records
+                            .scalar_record(*scalar)
+                            .is_some_and(|record| named.contains(&record))
+                    }))
+        });
+        if let Some(other) = other {
             set.bevel = other.bevel;
             set.shared |= other.shared;
-            set.unnamed_lane = true;
+            set.unlisted = true;
         }
     }
     sets
@@ -533,7 +573,7 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
             reversed: set.distance_reversed,
             shared: false,
             entry_count: (set.entry_count != 0).then_some(set.entry_count),
-            unnamed_lane: false,
+            unlisted: false,
         };
         let faces = groups.iter().filter(|group| {
             set.group_record_index
