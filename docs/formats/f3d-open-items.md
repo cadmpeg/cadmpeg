@@ -1773,7 +1773,7 @@ The first closing reference run identifies a direct contained child by its local
 
 **Conflict.** None.
 
-**Note.** A scope whose owner collection has no context directly before it takes the last component stored before it, the component of the scope that creates the body of its history, or the component that owns the bodies that it makes or changes, and charges `scope.owner-position-assumed`. A `CutPaste`, and a Base Feature whose result bodies no one component holds, name no component there and charge `scope.owner-unresolved`. A scope that names a component other than the root without a product definition takes the stored-frame group that holds every output body, and charges `scope.owner-unresolved`. A feature of the one bound component takes the root definition, and `assembly.component-naming-space-unbound` names that assumption.
+**Note.** A scope whose owner collection has no context directly before it takes the last component stored before it, the component of the scope that creates the body of its history, or the component that owns the bodies that it makes or changes, and charges `scope.owner-position-assumed`. A `CutPaste`, and a Base Feature whose result bodies no one component holds, name no component there and charge `scope.owner-unresolved`. A scope that names a component other than the root without a product definition takes the stored-frame group that holds every output body of the features of that component, and charges `scope.owner-unresolved`. A feature of the one bound component takes the root definition where the root instance names no other component, and `assembly.component-naming-space-unbound` names that assumption.
 
 ### DR-110. Version-4 rigid-group member locators
 

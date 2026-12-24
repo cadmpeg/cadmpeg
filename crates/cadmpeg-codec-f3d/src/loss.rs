@@ -295,7 +295,8 @@ pub(crate) enum F3dLossCode {
     ComponentPropertiesUnplaced,
     /// Registered component entities with no context-UUID binding in this
     /// document; their naming spaces are dropped, and the root definition is
-    /// assumed to stand for the one bound component of a stream.
+    /// assumed to stand for the one bound component of a stream whose root
+    /// instance names no other component.
     ComponentNamingSpaceUnbound,
     ComponentReferenceContextAssumed,
     /// An empty-path root frame has no decoded component-definition reference.

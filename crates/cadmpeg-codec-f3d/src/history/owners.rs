@@ -242,18 +242,7 @@ pub(crate) fn attach(
     let components = decode_local_components(scan, &native.design_component_naming_spaces)?;
     let implicit_roots = components
         .values()
-        .filter_map(|stream| {
-            stream
-                .root_component
-                .and_then(|root| stream.roots.get(&root))
-                .or_else(|| {
-                    if stream.roots.len() == 1 {
-                        stream.roots.values().next()
-                    } else {
-                        None
-                    }
-                })
-        })
+        .filter_map(StreamComponents::root)
         .map(|root| crate::record_ids::neutral_component_id(&root.context_uuid))
         .collect();
     let listed = sketch_owners::read(
@@ -494,10 +483,7 @@ fn read(
         .iter()
         .map(|feature| feature.scope)
         .collect::<BTreeSet<_>>();
-    let groups = features
-        .iter()
-        .filter_map(|feature| Some((feature.scope, stored_frame_group(native, sources, feature)?)))
-        .collect::<HashMap<_, _>>();
+    let groups = stored_frame_groups(native, sources, &features);
     let mut owners = timeline
         .into_iter()
         .map(|position| {
@@ -768,27 +754,51 @@ fn read(
             }
         }
     }
+    // A record states these owners, so an input without a readable owner follows
+    // them as it follows a moved feature.
+    if features.iter().any(|feature| !feature.stated) {
+        for (index, feature) in features.iter().enumerate() {
+            let scope = &native.design_parameter_scopes[feature.scope];
+            let listed = feature
+                .sketch
+                .as_ref()
+                .is_some_and(|sketch| sources.listed.contains_key(sketch));
+            if (feature.stated || listed) && !component_context::is_joint(scope) {
+                moved.extend(feature.owner.clone().map(|owner| (index, owner)));
+            }
+        }
+    }
     if !moved.is_empty() {
         let inputs = inputs::read(native, sources.sketches, &features, parameters)?;
-        follow_consumed_inputs(&mut features, native, &inputs, moved, sources.listed);
+        follow_consumed_inputs(
+            &mut features,
+            native,
+            &inputs,
+            moved,
+            sources,
+            scope_histories,
+        );
     }
     Ok(features)
 }
 
-/// Moves the inputs a feature consumes to the definition its outputs moved
-/// it to, so that definition's history replays on its own.
+/// Moves the inputs a feature consumes to the definition that its outputs moved
+/// it to or that a record states, so that definition's history replays on its own.
 ///
 /// An input moves only when it produces and changes no body and every feature that
 /// consumes it already belongs to the new definition. The captured bodies of a
 /// base feature keep their component, and so do a joint, a rigid group, a scope
 /// that names its owner collection, and a sketch that a collection of another
-/// definition lists: the explicit collection reference outranks consumption.
+/// definition lists: the explicit collection reference outranks consumption. An
+/// input of a body history does not follow a stated owner. A `CutPaste` without a
+/// readable owner keeps none.
 fn follow_consumed_inputs(
     features: &mut [Owned],
     native: &F3dNative,
     consumed: &[BTreeSet<usize>],
     mut moved: Vec<(usize, ProductDefinitionId)>,
-    listed: &BTreeMap<SketchId, ProductDefinitionId>,
+    sources: &Sources<'_>,
+    scope_histories: &HashMap<String, String>,
 ) {
     if moved.is_empty() {
         return;
@@ -810,11 +820,18 @@ fn follow_consumed_inputs(
                 || scope.kind() == DesignFeatureKind::BaseFeature
                 || crate::records::feature::derived_base::is_derived_base(scope)
                 || component_context::is_joint(scope)
+                || scope.kind_name() == "CutPaste"
+                || names_component(sources.components.get(&scope.id))
+                || features[feature].stated && scope_histories.contains_key(&scope.id)
             {
                 continue;
             }
-            let elsewhere =
-                |sketch: &SketchId| listed.get(sketch).is_some_and(|holder| *holder != owner);
+            let elsewhere = |sketch: &SketchId| {
+                sources
+                    .listed
+                    .get(sketch)
+                    .is_some_and(|holder| *holder != owner)
+            };
             let all_consumers_moved = consumers[input]
                 .iter()
                 .all(|&consumer| features[consumer].owner.as_ref() == Some(&owner));
@@ -970,7 +987,7 @@ fn owned_by_position(native: &F3dNative, id: &str, record_index: u32) -> bool {
 /// The assumed owner of the scope `id`, which names no component.
 fn position_assumed(id: &str) -> LossNote {
     F3dLossCode::ScopeOwnerPositionAssumed.note(format!(
-        "Scope {id} names no owner collection of one component; its owner is assumed from the last component stored before it or from the bodies that it changes."
+        "Scope {id} names no owner collection of one component; its owner is assumed from the last component stored before it, from the bodies that it changes or from the features that consume it."
     ))
 }
 
@@ -980,6 +997,66 @@ fn is_joint_scope(native: &F3dNative, id: &str) -> bool {
         .design_parameter_scopes
         .iter()
         .any(|scope| scope.id == id && component_context::is_joint(scope))
+}
+
+/// The stored-frame group that owns each feature of a component definition record
+/// without a naming space, by scope position. Where the features of a record with
+/// output bodies give one group, its other features take that group too, except
+/// one with an output body outside the group, a joint, a rigid group, and a sketch
+/// that a collection lists.
+fn stored_frame_groups<'a>(
+    native: &F3dNative,
+    sources: &Sources<'a>,
+    features: &[Owned],
+) -> HashMap<usize, &'a ProductDefinitionId> {
+    let record = |feature: &Owned| {
+        let scope = &native.design_parameter_scopes[feature.scope];
+        match sources.components.get(&scope.id) {
+            Some(StoredOwner::Unbound(record)) => Some((native_stream(&scope.id)?, *record)),
+            _ => None,
+        }
+    };
+    let mut groups = HashMap::new();
+    let mut by_record = HashMap::new();
+    for feature in features {
+        let Some(group) = stored_frame_group(native, sources, feature) else {
+            continue;
+        };
+        groups.insert(feature.scope, group);
+        by_record
+            .entry(record(feature))
+            .and_modify(|slot: &mut Option<&ProductDefinitionId>| {
+                *slot = slot.filter(|held| *held == group);
+            })
+            .or_insert(Some(group));
+    }
+    for feature in features {
+        let Some(group) = by_record.get(&record(feature)).copied().flatten() else {
+            continue;
+        };
+        let listed = feature
+            .sketch
+            .as_ref()
+            .is_some_and(|sketch| sources.listed.contains_key(sketch));
+        let joint = component_context::is_joint(&native.design_parameter_scopes[feature.scope]);
+        let held = sources
+            .definitions
+            .iter()
+            .any(|definition| definition.id == *group && holds_outputs(definition, feature));
+        if !listed && !joint && held {
+            groups.entry(feature.scope).or_insert(group);
+        }
+    }
+    groups
+}
+
+/// Whether `definition` holds every output body of `feature`. The body that an
+/// `UnStitch` consumes takes no part.
+fn holds_outputs(definition: &ProductDefinition, feature: &Owned) -> bool {
+    feature
+        .outputs
+        .iter()
+        .all(|body| feature.consumed.as_ref() == Some(body) || definition.bodies.contains(body))
 }
 
 /// The group of fallback-owned bodies that holds every output body of `feature`,
@@ -1002,11 +1079,7 @@ fn stored_frame_group<'a>(
         .definitions
         .iter()
         .filter(|definition| crate::ids::is_stored_frame_group(&definition.id))
-        .find(|definition| {
-            feature.outputs.iter().all(|body| {
-                feature.consumed.as_ref() == Some(body) || definition.bodies.contains(body)
-            })
-        })
+        .find(|definition| holds_outputs(definition, feature))
         .map(|definition| &definition.id)
 }
 
@@ -1037,7 +1110,7 @@ fn unbound_owner(
     let owner = record_definition(sources, id, record);
     if owner.is_none() {
         let reading = if let Some(group) = group {
-            format!("The stored-frame group {group} that holds every output body is assumed to own its feature.")
+            format!("The stored-frame group {group} that holds every output body of a feature of this component is assumed to own its feature.")
         } else if is_joint_scope(native, id) {
             "A connector without an occurrence path is read in the definition of the design."
                 .to_owned()
