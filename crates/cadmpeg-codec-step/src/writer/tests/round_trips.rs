@@ -648,10 +648,12 @@ fn a_trimmed_parabola_keeps_its_points_through_the_parameter_of_its_record(
 
     let bytes = include_bytes!("../../../tests/fixtures/ap214_sheet.p21");
     let template = decode_source(bytes).into_parts().0;
-    // The second pair turns clockwise, so its record runs the other way.
-    for (y_axis, sense) in [
-        (Point2::new(-0.8, 0.6), ".T."),
-        (Point2::new(0.8, -0.6), ".F."),
+    // ISO 10303-42 has `C + F (u² x + 2 u y)`: the record has the parameter
+    // `u = t / (2 F)`. The second pair turns clockwise, so its record runs the
+    // other way.
+    for (y_axis, sense, trims) in [
+        (Point2::new(-0.8, 0.6), ".T.", [0.25, 2.0]),
+        (Point2::new(0.8, -0.6), ".F.", [-0.25, -2.0]),
     ] {
         let parabola = PcurveGeometry::Parabola(
             ParabolaPcurve::try_new(Point2::new(2.0, 3.0), Point2::new(0.6, 0.8), y_axis, 1.5)
@@ -670,6 +672,18 @@ fn a_trimmed_parabola_keeps_its_points_through_the_parameter_of_its_record(
             .find(|line| line.contains("TRIMMED_CURVE("))
             .expect("the record of the trim");
         assert!(record.contains(&format!("{sense},.PARAMETER.")), "{record}");
+        let stated = record.split('(').skip(2).map(|rest| {
+            let (value, _) = rest.split_once(')').unwrap();
+            value.parse::<f64>().unwrap()
+        });
+        assert!(
+            stated
+                .zip(trims)
+                .filter(|(stated, expected)| (stated - expected).abs() < 1.0e-12)
+                .count()
+                == 2,
+            "{record}"
+        );
         let decoded = decode_source(written.into_bytes());
         let PcurveGeometry::Trimmed(trimmed) = &decoded.ir().geometry.pcurves[0].geometry else {
             panic!("the pcurve is a trimmed curve");
