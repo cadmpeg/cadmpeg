@@ -66,7 +66,10 @@ pub(super) fn leaves_face_unchanged<'a>(
         .collect::<HashSet<_>>();
     let edges = topology_queries
         .boundaries
-        .get(topology, super::topology_cache::FaceBoundaries::new)
+        .get(
+            topology,
+            crate::history_records::face_points::FaceBoundaries::new,
+        )
         .stated_edges(face)
         .collect::<HashSet<_>>();
     state_chain_transitions(history, state, previous_state_id).is_some_and(|slice| {
