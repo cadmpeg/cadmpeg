@@ -279,6 +279,26 @@ Tangent chains follow the response's
 vertex connectivity and edge tangents. A next-face termination requires a
 common first intersection across the complete selected profile.
 
+An `UP_TO_SURFACE` extrude ends on the face that `endBoundEntityFace` selects.
+The design states that face as the `ToGeometry` end of a `Between` span, by its
+reference in the rollback state before the extrude, whatever its surface is.
+The reference names the producing feature, so the target program finds the face
+again after an upstream edit. The decoder computes no end distance. A plane or
+a cylinder also gives the witness below. A face with another surface has no
+carrier: the reference stays and `history.not-supported` is charged. A face id
+that the rollback state does not hold keeps its stored reference without a
+witness and charges the same code. With `hasOffset`, `offsetDistance` is a
+translated offset of the end, and `offsetOppositeDirection` gives its sign.
+
+The parameters do not state whether the face extends beyond its boundary. The
+decoder reads it as extended (`extend` is true) and charges
+`extrude.face-extension-assumed`. They also do not state which intersection
+ends the extrude where the surface has more than one along the travel. The
+decoder reads the first and charges `extrude.first-intersection-assumed` for
+each terminating face that is not a stored plane. CADIR states `far` for body
+targets only, so the design carries no field for that choice. Both readings are
+open in ONSHAPE-4065F.
+
 A face selection that names a face of the consuming feature's rollback
 response carries the face surface as a witness. The surface `origin` in
 metres is the witness point in millimetres. A `PLANE` surface gives its unit

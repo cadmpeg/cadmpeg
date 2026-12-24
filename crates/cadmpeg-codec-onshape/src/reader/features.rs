@@ -1422,7 +1422,7 @@ pub(super) fn map(
                         "endBoundEntityFace",
                         topology::OperandKind::Face,
                     )?;
-                    state.require_planes(&face)?;
+                    state.require_terminating_face(&face)?;
                     End::Face(face)
                 }
                 Some("UP_TO_NEXT") => {

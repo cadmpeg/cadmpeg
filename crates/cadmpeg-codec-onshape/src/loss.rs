@@ -11,6 +11,8 @@ pub(super) enum OnshapeLossCode {
     SheetMetalFlangePlacementAssumed,
     ExtrudeBodyFaceUnsupported,
     ExtrudeFaceOrientationAssumed,
+    ExtrudeFaceExtensionAssumed,
+    ExtrudeFirstIntersectionAssumed,
     SymmetricDepthAssumed,
     HistoryNotSupported,
     SketchFaceProducerUnresolved,
@@ -107,6 +109,8 @@ pub(super) enum OnshapeLossCode {
 impl OnshapeLossCode {
     const fn code(self) -> &'static str {
         match self {
+            Self::ExtrudeFaceExtensionAssumed => "extrude.face-extension-assumed",
+            Self::ExtrudeFirstIntersectionAssumed => "extrude.first-intersection-assumed",
             Self::SymmetricDepthAssumed => "history.symmetric-depth-assumed",
             Self::ExtrudeFaceOrientationAssumed => "extrude.face-orientation-assumed",
             Self::ExtrudeBodyFaceUnsupported => "extrude.body-face-unsupported",
@@ -270,6 +274,14 @@ mod tests {
         assert_eq!(
             OnshapeLossCode::ExtrudeFaceOrientationAssumed.code(),
             "extrude.face-orientation-assumed"
+        );
+        assert_eq!(
+            OnshapeLossCode::ExtrudeFaceExtensionAssumed.code(),
+            "extrude.face-extension-assumed"
+        );
+        assert_eq!(
+            OnshapeLossCode::ExtrudeFirstIntersectionAssumed.code(),
+            "extrude.first-intersection-assumed"
         );
         assert_eq!(
             OnshapeLossCode::ExtrudeBodyFaceUnsupported.code(),

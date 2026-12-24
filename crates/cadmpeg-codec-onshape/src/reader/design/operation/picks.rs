@@ -296,6 +296,23 @@ pub(super) fn selected_in<O: MemberOrder>(
     Ok(selection(face_picks(source, key, &ids, state)?)?)
 }
 
+/// Whether every face that `key` selects is a plane in `state`.
+pub(super) fn planar(
+    source: &Source<'_>,
+    key: &'static str,
+    state: Option<&InputState>,
+) -> Reading<bool> {
+    let ids = ids(source, key)?;
+    Ok(state.is_some_and(|state| {
+        ids.iter().all(|id| {
+            state
+                .faces
+                .iter()
+                .any(|sample| sample.face == *id && sample.planar)
+        })
+    }))
+}
+
 pub(super) fn face_picks(
     source: &Source<'_>,
     key: &str,

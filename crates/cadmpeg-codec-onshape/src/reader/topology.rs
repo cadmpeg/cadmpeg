@@ -116,6 +116,7 @@ pub(in crate::reader) struct Cylinder {
 #[derive(Debug, Clone)]
 pub(in crate::reader) struct FaceSample {
     pub(in crate::reader) face: String,
+    pub(in crate::reader) planar: bool,
     pub(in crate::reader) origin: [f64; 3],
     pub(in crate::reader) direction: [f64; 3],
 }
@@ -1143,13 +1144,14 @@ fn load_response(
 fn face_sample(id: &str, face: &Value) -> Option<FaceSample> {
     let surface = face.get("surface")?;
     let origin = vector(surface.get("origin")?, 1000.0).ok()?;
-    let direction = match text(surface, "type").ok()? {
-        "PLANE" => surface.get("normal")?,
-        "CYLINDER" => surface.get("axis")?,
+    let (planar, direction) = match text(surface, "type").ok()? {
+        "PLANE" => (true, surface.get("normal")?),
+        "CYLINDER" => (false, surface.get("axis")?),
         _ => return None,
     };
     Some(FaceSample {
         face: id.to_owned(),
+        planar,
         origin,
         direction: unit(vector(direction, 1.0).ok()?).ok()?,
     })
@@ -1545,6 +1547,21 @@ impl State {
             }
         }
         Ok(())
+    }
+
+    pub(in crate::reader) fn require_terminating_face(&self, selection: &Picked) -> Mapping<()> {
+        let [face_id] = selection.ids.as_slice() else {
+            return Err("more than one terminating face is not supported yet".into());
+        };
+        let face = self.faces.get(face_id).ok_or("input face is missing")?;
+        let surface = face
+            .get("surface")
+            .ok_or("terminating face surface is missing")?;
+        if surface.get("type").and_then(Value::as_str) == Some("PLANE") {
+            return self.require_planes(selection);
+        }
+        evaluations::require_surface_carrier(surface)
+            .map_err(|reason| format!("terminating face: {reason}"))
     }
 
     pub(in crate::reader) fn require_planes(&self, selection: &Picked) -> Mapping<()> {

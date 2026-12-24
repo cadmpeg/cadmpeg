@@ -397,7 +397,9 @@ fn read<'a>(
                 return split::project(source, context)
                     .map_err(|refusal| unresolved(source, refusal));
             }
-            Some("extrude") => Some(extrude(source, context)),
+            Some("extrude") => {
+                return extrude(source, context).map_err(|refusal| unresolved(source, refusal));
+            }
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => {
                 let default_section = source.peek_tag("crossSection").is_none();
@@ -667,7 +669,26 @@ fn signed<Q>(
     Ok(dimension)
 }
 
-fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+/// The extension assumption of an extrude that ends on a selected face.
+pub(super) fn face_extension_assumed(operation: &FeatureOperation) -> Option<&'static str> {
+    let FeatureOperation::Extrude(extrude) = operation else {
+        return None;
+    };
+    let Some(Span::Between { end, .. }) = &extrude.span else {
+        return None;
+    };
+    matches!(end.as_ref(), Limit::ToGeometry { extend: Some(_), .. }).then_some(
+        "the file does not state whether the terminating face extends beyond its boundary; it is read as extended",
+    )
+}
+
+const FIRST_INTERSECTION: &str =
+    "the file does not state which intersection with the terminating face ends the extrude; the first along the travel is read";
+
+fn extrude(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Reading<(FeatureOperation, Option<Assumption>)> {
     let body = match source.tag("bodyType") {
         Some("SOLID") => BodyForm::Solid,
         Some("SURFACE") => BodyForm::Sheet,
@@ -757,6 +778,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             .usage
             .account(&["offsetDistance", "offsetOppositeDirection"]);
     }
+    let mut assumed = None;
     let end = match bound {
         Some("BLIND" | "SYMMETRIC") => Limit::Amount(distance(
             "depth",
@@ -797,7 +819,18 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
                 Limit::ToGeometry {
                     target: match picks::datum_native(source, key)? {
                         Some(target) => target,
-                        None => picks::selected_in(source, key, context.state(source).as_deref())?,
+                        None => {
+                            let state = context.state(source);
+                            if bound == "UP_TO_SURFACE"
+                                && !picks::planar(source, key, state.as_deref())?
+                            {
+                                assumed = Some((
+                                    OnshapeLossCode::ExtrudeFirstIntersectionAssumed,
+                                    FIRST_INTERSECTION,
+                                ));
+                            }
+                            picks::selected_in(source, key, state.as_deref())?
+                        }
                     },
                     offset,
                     extend: (bound == "UP_TO_SURFACE").then_some(Dimension::Literal(true)),
@@ -988,7 +1021,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         neutral: Some(DraftNeutral::Origin),
         holes: None,
     });
-    Ok(FeatureOperation::Extrude(Box::new(Extrude {
+    let operation = FeatureOperation::Extrude(Box::new(Extrude {
         profile,
         loops: None,
         direction: (source.peek_flag("hasExtrudeDirection") == Ok(false)).then_some(
@@ -1008,7 +1041,8 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         },
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
-    })))
+    }));
+    Ok((operation, assumed))
 }
 
 fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {

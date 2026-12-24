@@ -720,6 +720,14 @@ pub(super) fn project<'a>(
                 if let Some(reason) = operation::mirror_plane_unresolved(source, &operation) {
                     note(notes, OnshapeLossCode::MirrorPlaneUnresolved, name, &reason);
                 }
+                if let Some(assumed) = operation::face_extension_assumed(&operation) {
+                    note(
+                        notes,
+                        OnshapeLossCode::ExtrudeFaceExtensionAssumed,
+                        name,
+                        assumed,
+                    );
+                }
                 if let FeatureOperation::SheetMetal(sheet) = &operation {
                     for assumed in operation::sheet_metal::flange_placement_assumed(&sheet.kind) {
                         note(

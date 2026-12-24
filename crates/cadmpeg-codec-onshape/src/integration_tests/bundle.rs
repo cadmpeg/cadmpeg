@@ -443,14 +443,14 @@ fn up_to_face_uses_analytic_boundaries_of_that_feature_input() {
 
     let curved = changed(&bytes, |path, value| {
         if path.ends_with("bodydetails/2.json") {
-            value["bodies"][0]["faces"][0]["surface"]["type"] = json!("CYLINDER");
+            value["bodies"][0]["faces"][0]["surface"] = json!({
+                "type":"CYLINDER", "origin":[0.0,0.0,0.0],
+                "axis":[0.0,0.0,1.0], "radius":0.003
+            });
         }
     });
-    let (_, report) = read(&curved).unwrap();
-    assert!(report
-        .losses()
-        .iter()
-        .any(|loss| loss.detail.contains("non-planar terminating")));
+    let (model, _) = read(&curved).unwrap();
+    assert_eq!(design_kinds(&model), ["sketch", "extrude", "extrude"]);
 }
 
 #[test]

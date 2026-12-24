@@ -327,3 +327,15 @@ Need: Save one sheet with a right-angle flange, change only `flangeAlignment` be
 Conflict: The opposite face reading moves the flange by one sheet thickness.
 
 Note: The decoder reads `OUTER` as the outer face on the edge, `INNER` as the inner face on the edge, and `distance` at a right angle from the intersection of the outer faces. Each reading charges `sheet-metal.flange-placement-assumed`. Another angle states no height datum.
+
+## ONSHAPE-4065F — Extrude termination on a selected face
+
+Question: Where an extrude ends on a selected face, does the face extend beyond its boundary, and which intersection ends the extrude when its surface has more than one along the travel?
+
+Known: An `UP_TO_SURFACE` extrude stores the face in `endBoundEntityFace`, with an optional `hasOffset`, `offsetDistance` and `offsetOppositeDirection`. It stores no extension control and no intersection choice. A plane that crosses the travel has one intersection. A cylinder can have two.
+
+Need: Save an extrude toward a cylinder that the complete profile meets twice, with the convex half and then the concave half selected. Save an extrude whose profile extends past the boundary of the selected face. Compare the end faces in the rollback state after each extrude.
+
+Conflict: The two intersections of one surface give different lengths.
+
+Note: The decoder reads the face as extended and charges `extrude.face-extension-assumed`. It reads the first intersection and charges `extrude.first-intersection-assumed` where the face is not a stored plane.
