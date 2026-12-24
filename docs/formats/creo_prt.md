@@ -428,6 +428,22 @@ Every direct element must be a complete `unit_arr` object, and the array and
 all three selected fields must be unique. A missing, repeated, incomplete,
 non-finite, or conflicting record does not select a coordinate unit system.
 
+When the binary selector names no supported system and no legacy ASCII unit
+record is present, an expanded `UnitSystemDef_L03` section supplies the active
+length scale. Its `string_xar` name table supplies the length unit named by the
+string after `Offset` (`mm`, `cm`, `m`, `in`/`inch`, `ft`/`foot`, or
+`um`/`micron`), and its ten-scalar `double_xar` heap supplies the scale: the
+first scale-offset pair's first value is metres per stored length unit,
+compared as millimetres (`metres * 1000`). When both readings are present and
+disagree beyond a relative tolerance of `1e-9`, the stored heap scale is kept
+as the active scale and the disagreement is reported
+(`geometry.length-unit-assumed` for geometry, and `pmi.length-unit-assumed`
+for PMI lengths), naming both the length name and the stored scale. When only
+one reading is present it selects the scale. Known scales 1, 10, and 25.4
+select mmNs, CGS, and inLbmS; another finite positive scale selects a legacy
+length scale. A missing, non-finite, or non-positive heap value with no known
+length name selects no system.
+
 Unit-definition records can include inactive units. `history_scale` is a version/history array and does not scale coordinates.
 
 ## 2. PSB primitive encoding
