@@ -241,6 +241,20 @@ impl<'ctx> IdentityMap<'ctx> {
         }
     }
 
+    /// Rewrite a validated `<format>:<scope>` namespace prefix using the
+    /// bijective prefix rule without materializing a full record identity.
+    ///
+    /// Returns `None` when this map has no bijective prefix rule, has already
+    /// recorded a resource refusal, or `namespace` does not start with the
+    /// rule's format prefix.
+    #[must_use]
+    pub fn rewrite_namespace_prefix(&self, namespace: &str) -> Option<String> {
+        if self.resource_refusal.is_some() {
+            return None;
+        }
+        self.bijective.as_ref()?.apply(namespace)
+    }
+
     /// Replace an identity once and refuse invalid or colliding targets.
     pub fn identity(&mut self, source: &str) -> Result<String, CodecError> {
         if let Some(limit) = self.resource_refusal {

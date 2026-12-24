@@ -57,6 +57,7 @@ mod independent_stops;
 mod linked_scopes;
 mod member_bindings;
 mod native_carry;
+mod owned_states;
 mod removed_bodies;
 mod revision_changes;
 mod starts;
@@ -506,7 +507,7 @@ fn walk_deleting<'d>(
     deleted: &[Option<usize>],
     stored: &[Stored],
 ) -> (Vec<Entry<'d>>, Vec<(usize, String)>) {
-    let mut placed = std::collections::HashSet::new();
+    let mut placed = super::FastSet::default();
     let mut entries = design
         .scope
         .members
@@ -536,6 +537,7 @@ fn walk_deleting<'d>(
                 role,
                 current: false,
                 deleted_in: deleted.get(position).copied().flatten(),
+                open: None,
                 kind,
                 state_of: StateOf::Item,
                 creates: creates(&design.ir, feature, None, &mut placed),
@@ -651,7 +653,7 @@ fn walks(
                     ir: stopping.ir,
                     fidelity: stopping.fidelity,
                     shared_ids: &shared_ids,
-                    carried: std::collections::HashMap::new(),
+                    carried: super::FastMap::default(),
                     digests: super::DigestCache::default(),
                 }));
             }
@@ -864,6 +866,8 @@ fn run_stopping(
         fidelity,
         scope: &design.scope,
         tails: &tails,
+        owned: &super::owned::Items::default(),
+        unread: &mut BTreeMap::new(),
         pairs: &pairs,
         bindings: &[],
         body_states: &BTreeSet::new(),

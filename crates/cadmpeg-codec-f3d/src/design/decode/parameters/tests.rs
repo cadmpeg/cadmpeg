@@ -7,7 +7,7 @@
 )]
 
 use crate::test_support::typed_local_reference;
-use crate::test_support::zip_fixture::manifest_archive;
+use crate::test_support::zip_fixture::{design_stream_archive, manifest_archive};
 use crate::test_support::{counted_reference_record, put_reference};
 use cadmpeg_core::serde_erase::json;
 
@@ -1272,8 +1272,7 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
             ..Default::default()
         },
         &mut Vec::new(),
-    )
-    .unwrap();
+    );
     assert!(stated.iter().any(|parameter| {
         parameter.record == native_parameters[0].id
             && native_parameters[0].owner_record_index()

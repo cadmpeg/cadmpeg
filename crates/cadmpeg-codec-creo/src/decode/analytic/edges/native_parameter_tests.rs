@@ -3,7 +3,8 @@ use crate::decode::analytic::edges::{
     full_periodic_nurbs_edge_parameter_range, nonperiodic_conic_parameter,
     nonperiodic_nurbs_edge_parameter_range, orient_nonperiodic_conic_edge_carrier,
     orient_nonperiodic_nurbs_edge_carrier, orient_periodic_conic_edge_carrier,
-    periodic_conic_edge_parameter_range, periodic_conic_edge_parameter_range_containing,
+    orient_periodic_conic_edge_carrier_within, periodic_conic_edge_parameter_range,
+    periodic_conic_edge_parameter_range_containing,
 };
 use crate::decode::analytic::pcurves::{
     native_pcurve_midpoint, pcurve_backed_periodic_conic_parameter_range, ModelSurfacePositions,
@@ -678,6 +679,40 @@ fn a_periodic_arc_from_the_end_vertex_reverses_its_carrier() {
         Some([0.0, std::f64::consts::PI])
     );
     assert_eq!(forward, circle());
+}
+
+#[test]
+fn a_periodic_arc_accepts_a_stored_sample_endpoint_within_its_tolerance() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("root");
+    let mut points = [[-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]];
+    points[1][1] = 1.0e-7;
+    let mut strict = circle();
+    assert_eq!(
+        orient_periodic_conic_edge_carrier(&ctx, &mut strict, [0.0, std::f64::consts::PI], points,)
+            .expect("orient the circle"),
+        None
+    );
+    let mut tolerant = circle();
+    let range = orient_periodic_conic_edge_carrier_within(
+        &ctx,
+        &mut tolerant,
+        [0.0, std::f64::consts::PI],
+        points,
+        1.0e-5,
+    )
+    .expect("orient the circle")
+    .expect("range");
+    assert_eq!(range, [std::f64::consts::PI, std::f64::consts::TAU]);
+    let first = evaluated(&tolerant, range[0]);
+    assert!(
+        (first[0] - points[0][0]).abs() <= 1.0e-12 && (first[1] - points[0][1]).abs() <= 1.0e-12
+    );
 }
 
 #[test]

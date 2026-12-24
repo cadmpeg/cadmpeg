@@ -8,9 +8,7 @@ use super::geometry::{
     source_object, BoundaryEndpoint, BoundaryVertexDerivation, BoundaryVertexSourceEndpoint,
     DeclaredInterval, ProjectionOutcome,
 };
-use super::nurbs_controls::{
-    bezier_blends, bezier_span_count, BlendCheck, RefiningNet, MAX_BEZIER_BLENDS,
-};
+use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use super::{affine_parameter_map, point_position, pointer};
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::{ProjectedGlobal, RealPrecision};
@@ -20,6 +18,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan;
+use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
 use cadmpeg_ir::geometry::nurbs::{NurbsError, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
 use cadmpeg_ir::geometry::pcurve::{
@@ -1419,37 +1419,6 @@ fn linear_boundary_relationship_is_valid(
     Some(rings_are_disjoint(rings))
 }
 
-type HomogeneousPcurveSplit = (Vec<[f64; 4]>, Vec<[f64; 4]>);
-
-/// Splits a Bézier polygon at `parameter` with de Casteljau's levels, keeping
-/// only the level ends that the two halves use.
-fn split_homogeneous_pcurve(
-    controls: &[[f64; 4]],
-    parameter: f64,
-) -> Option<HomogeneousPcurveSplit> {
-    if controls.is_empty() || !parameter.is_finite() || !(0.0..=1.0).contains(&parameter) {
-        return None;
-    }
-    let mut level = controls.to_vec();
-    let mut left = Vec::new();
-    let mut right = Vec::new();
-    left.push(*level.first()?);
-    right.push(*level.last()?);
-    while level.len() > 1 {
-        for index in 0..level.len() - 1 {
-            let (first, second) = (level[index], level[index + 1]);
-            level[index] = std::array::from_fn(|axis| {
-                (1.0 - parameter) * first[axis] + parameter * second[axis]
-            });
-        }
-        level.pop();
-        left.push(*level.first()?);
-        right.push(*level.last()?);
-    }
-    right.reverse();
-    Some((left, right))
-}
-
 #[cfg(test)]
 fn pcurve_within_declared_bounds(
     geometry: &PcurveGeometry,
@@ -1457,14 +1426,9 @@ fn pcurve_within_declared_bounds(
     bounds: Option<[Option<f64>; 4]>,
     periodic: [bool; 2],
 ) -> bool {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::service())
-            .expect("test setup");
     let bounds = bounds
         .map(|bounds| bounds.map(|bound| bound.map(|value| DeclaredInterval::around(value, 0.0))));
-    pcurve_declared_interval_bounds(geometry, range, bounds, periodic, &ctx).expect("test setup")
-        == PcurveBounds::Within
+    pcurve_declared_interval_bounds(geometry, range, bounds, periodic) == PcurveBounds::Within
 }
 
 /// Whether a boundary pcurve stays inside the declared support intervals.
@@ -1504,21 +1468,20 @@ fn pcurve_declared_interval_bounds(
     range: [f64; 2],
     bounds: Option<[Option<DeclaredInterval>; 4]>,
     periodic: [bool; 2],
-    ctx: &DecodeContext<'_>,
-) -> Result<PcurveBounds, CodecError> {
+) -> PcurveBounds {
     #[cfg(test)]
     SUPPORT_BOUNDS_CHECKS.with(|checks| checks.set(checks.get() + 1));
     let Some(bounds) = bounds else {
-        return Ok(PcurveBounds::Within);
+        return PcurveBounds::Within;
     };
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
-        return Ok(PcurveBounds::Outside);
+        return PcurveBounds::Outside;
     };
     let Some(degree) = usize::try_from(nurbs.degree()).ok() else {
-        return Ok(PcurveBounds::Outside);
+        return PcurveBounds::Outside;
     };
     if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
-        return Ok(PcurveBounds::Outside);
+        return PcurveBounds::Outside;
     }
     let knots = nurbs.knots();
     let span_count = knots
@@ -1526,138 +1489,38 @@ fn pcurve_declared_interval_bounds(
         .zip(knots.get(nurbs.pole_rows().count()))
         .map_or(1, |(start, end)| bezier_span_count(knots, [*start, *end]));
     if bezier_blends(span_count, degree).is_none_or(|blends| blends > MAX_BEZIER_BLENDS) {
-        return Ok(PcurveBounds::Unchecked);
+        return PcurveBounds::Unchecked;
     }
-    let Some(controls) = homogeneous_pcurve_controls(nurbs) else {
-        return Ok(PcurveBounds::Outside);
-    };
-    let within =
-        pcurve_spans_within_intervals(degree, knots, &controls, range, bounds, periodic, ctx)?;
-    Ok(if within {
+    if pcurve_within_intervals(nurbs, range, bounds, periodic) {
         PcurveBounds::Within
     } else {
         PcurveBounds::Outside
-    })
-}
-
-/// The homogeneous controls `[w, w·u, w·v, 0]` of `nurbs`, or `None` where
-/// a pole has no point or a weight is not positive.
-fn homogeneous_pcurve_controls(nurbs: &PcurveNurbs) -> Option<Vec<[f64; 4]>> {
-    let mut controls = Vec::new();
-    for index in 0..nurbs.pole_rows().count() {
-        let point = nurbs
-            .pole_rows()
-            .point_at(index)
-            .map(cadmpeg_ir::units::FinitePoint2::get)?;
-        let weight = nurbs.pole_rows().weight_at(index).unwrap_or(1.0);
-        if weight <= 0.0 {
-            return None;
-        }
-        controls.push([weight, weight * point.u, weight * point.v, 0.0]);
     }
-    Some(controls)
 }
 
-/// The Bézier net of each knot span of a homogeneous parameter curve inside
-/// `range`, in parameter order, or `None` where the curve has no valid net
-/// or an end of `range` lies outside its domain. An empty or reversed
-/// `range` holds no span and gives an empty list. Each end of `range` and
-/// each knot between them with fewer than `degree` copies is first inserted
-/// up to `degree` copies, so every span inside `range` starts and ends on at
-/// least `degree` equal knots, also where the stored knots are unclamped.
+/// The Bézier span between each two knots of `nurbs` inside `range`, in
+/// parameter order. `None` where a weight is not positive, `range` is empty
+/// or reversed, or an end of it lies outside the knot domain.
 fn restricted_pcurve_spans(
-    degree: usize,
-    knots: &[f64],
-    controls: &[[f64; 4]],
+    nurbs: &PcurveNurbs,
     range: [f64; 2],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<Vec<[f64; 4]>>>, CodecError> {
-    let Some(expected_knots) = controls
-        .len()
-        .checked_add(degree)
-        .and_then(|value| value.checked_add(1))
-    else {
-        return Ok(None);
-    };
-    if degree == 0
-        || degree >= controls.len()
-        || knots.len() != expected_knots
-        || knots.iter().any(|knot| !knot.is_finite())
-        || knots.windows(2).any(|pair| pair[0] > pair[1])
-    {
-        return Ok(None);
+) -> Option<Vec<HomogeneousBezierSpan>> {
+    let spline = HomogeneousSpline::from(nurbs);
+    if spline.poles().iter().any(|pole| pole[3] <= 0.0) {
+        return None;
     }
-    let domain = [knots[degree], knots[controls.len()]];
-    if !(domain[0] < domain[1]
-        && range
-            .iter()
-            .all(|end| domain[0] <= *end && *end <= domain[1]))
-    {
-        return Ok(None);
-    }
-    if range[0] >= range[1] {
-        return Ok(Some(Vec::new()));
-    }
-    let mut breaks = vec![range[0]];
-    for &knot in knots {
-        if range[0] < knot && knot < range[1] && breaks.last() != Some(&knot) {
-            breaks.push(knot);
-        }
-    }
-    breaks.push(range[1]);
-    let multiplicity = |knot: f64| {
-        knots.partition_point(|candidate| *candidate <= knot)
-            - knots.partition_point(|candidate| *candidate < knot)
-    };
-    let mut insertions = 0_usize;
-    for &value in &breaks {
-        let Some(shortfall) = degree.checked_sub(multiplicity(value)) else {
-            continue;
-        };
-        let Some(total) = insertions.checked_add(shortfall) else {
-            return Ok(None);
-        };
-        insertions = total;
-    }
-    let mut net = RefiningNet::new(ctx, knots, controls, insertions)?;
-    for value in breaks {
-        for _ in multiplicity(value)..degree {
-            if net.insert(value, degree, BlendCheck::Denominator).is_none() {
-                return Ok(None);
-            }
-        }
-    }
-    let (refined_knots, refined_controls) = net.into_parts();
-    let mut nets = Vec::new();
-    for (span, pair) in refined_knots
-        .windows(2)
-        .enumerate()
-        .take(refined_controls.len())
-        .skip(degree)
-    {
-        if !(range[0] <= pair[0] && pair[0] < pair[1] && pair[1] <= range[1]) {
-            continue;
-        }
-        let Some(span_controls) = span
-            .checked_sub(degree)
-            .and_then(|start| refined_controls.get(start..=span))
-        else {
-            return Ok(None);
-        };
-        nets.push(span_controls.to_vec());
-    }
-    Ok(Some(nets))
+    spline
+        .restricted(range, RANGE_ROUNDING)
+        .ok()?
+        .bezier_spans()
 }
 
-fn pcurve_spans_within_intervals(
-    degree: usize,
-    knots: &[f64],
-    controls: &[[f64; 4]],
+fn pcurve_within_intervals(
+    nurbs: &PcurveNurbs,
     range: [f64; 2],
     bounds: [Option<DeclaredInterval>; 4],
     periodic: [bool; 2],
-    ctx: &DecodeContext<'_>,
-) -> Result<bool, CodecError> {
+) -> bool {
     let in_bound =
         |value: f64, lower: Option<DeclaredInterval>, upper: Option<DeclaredInterval>| {
             value.is_finite()
@@ -1678,22 +1541,22 @@ fn pcurve_spans_within_intervals(
         _ => Some((lower, upper)),
     };
     let Some((u_lower, u_upper)) = expand_periodic(bounds[0], bounds[1], periodic[0]) else {
-        return Ok(false);
+        return false;
     };
     let Some((v_lower, v_upper)) = expand_periodic(bounds[2], bounds[3], periodic[1]) else {
-        return Ok(false);
+        return false;
     };
-    let Some(nets) = restricted_pcurve_spans(degree, knots, controls, range, ctx)? else {
-        return Ok(false);
-    };
-    Ok(!nets.is_empty()
-        && nets.iter().flatten().all(|control| {
-            let weight = control[0];
-            weight.is_finite()
-                && weight > 0.0
-                && in_bound(control[1] / weight, u_lower, u_upper)
-                && in_bound(control[2] / weight, v_lower, v_upper)
-        }))
+    restricted_pcurve_spans(nurbs, range).is_some_and(|spans| {
+        spans
+            .iter()
+            .flat_map(|span| &span.controls)
+            .all(|&[u, v, _, weight]| {
+                weight.is_finite()
+                    && weight > 0.0
+                    && in_bound(u / weight, u_lower, u_upper)
+                    && in_bound(v / weight, v_lower, v_upper)
+            })
+    })
 }
 
 fn periodic_surface_parameters(surface: &SurfaceGeometry) -> [bool; 2] {
@@ -2769,8 +2632,7 @@ fn stage_trimmed_entry<'entry>(
                             *range,
                             support_parameter_intervals,
                             periodic_parameters,
-                            ctx,
-                        )?;
+                        );
                         let polygon_within = bounds != PcurveBounds::Within
                             && source_curve_control_polygon_within_bounds(
                                 carrier_index,

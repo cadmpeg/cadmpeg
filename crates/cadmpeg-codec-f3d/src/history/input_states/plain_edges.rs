@@ -3,7 +3,7 @@
 //! plane faces, each the only face in its plane, whose boundary edges are
 //! straight.
 
-use std::collections::{HashMap, HashSet};
+use crate::history_records::fast_map::{FastMap, FastSet};
 
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
@@ -86,7 +86,7 @@ struct PlaneOrder {
 }
 
 impl PlaneOrder {
-    fn new(sides: &HashMap<i64, Side>) -> Self {
+    fn new(sides: &FastMap<i64, Side>) -> Self {
         let mut faces = sides
             .iter()
             .map(|(face, side)| (side.height(PROBE).abs(), *face))
@@ -173,15 +173,15 @@ fn can_be_flat(points: &[Point3]) -> bool {
 #[derive(Default)]
 pub(super) struct PlainEdges {
     /// The outward sides of the plane faces.
-    sides: HashMap<i64, Side>,
+    sides: FastMap<i64, Side>,
     /// The face of each coedge of an edge.
-    faces_of_edge: HashMap<i64, Vec<i64>>,
-    edges_of_face: HashMap<i64, Vec<i64>>,
-    ends: HashMap<i64, [Point3; 2]>,
+    faces_of_edge: FastMap<i64, Vec<i64>>,
+    edges_of_face: FastMap<i64, Vec<i64>>,
+    ends: FastMap<i64, [Point3; 2]>,
     /// The faces of the shells whose every edge has two coedges.
-    closed: HashSet<i64>,
+    closed: FastSet<i64>,
     /// The faces that share their surface with no other face.
-    alone: HashSet<i64>,
+    alone: FastSet<i64>,
     planes: PlaneOrder,
     /// The poles of the spans of the spline faces that can be flat.
     flat_spans: Vec<Vec<Point3>>,
@@ -194,16 +194,42 @@ impl PlainEdges {
     /// The index of `topology`, built in one pass over its rows and one sort of
     /// its plane faces.
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
-        let face_of_loop = topology
-            .face_loops
-            .iter()
-            .flat_map(|face| {
-                face.member_refs
-                    .iter()
-                    .map(|owned| (*owned, face.owner_ref))
-            })
-            .collect::<HashMap<_, _>>();
-        let mut index = Self::default();
+        let mut face_of_loop = FastMap::with_capacity_and_hasher(
+            topology.loop_coedges.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for face in &topology.face_loops {
+            for &owned in &face.member_refs {
+                face_of_loop.insert(owned, face.owner_ref);
+            }
+        }
+        let mut index = Self {
+            sides: FastMap::with_capacity_and_hasher(
+                topology.face_samples.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            faces_of_edge: FastMap::with_capacity_and_hasher(
+                topology.edges.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            edges_of_face: FastMap::with_capacity_and_hasher(
+                topology.faces.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            ends: FastMap::with_capacity_and_hasher(
+                topology.edge_vertices.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            closed: FastSet::with_capacity_and_hasher(
+                topology.faces.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            alone: FastSet::with_capacity_and_hasher(
+                topology.faces.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+            ..Self::default()
+        };
         for coedge in &topology.coedge_topology {
             if let Some(face) = face_of_loop.get(&coedge.owner_loop) {
                 let faces = index.faces_of_edge.entry(coedge.edge).or_default();
@@ -212,11 +238,13 @@ impl PlainEdges {
                 edges.push(coedge.edge);
             }
         }
-        let sampled = topology
-            .face_samples
-            .iter()
-            .map(|sample| sample.face)
-            .collect::<HashSet<_>>();
+        let mut sampled = FastSet::with_capacity_and_hasher(
+            topology.face_samples.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for sample in &topology.face_samples {
+            sampled.insert(sample.face);
+        }
         index.has_unread_face = topology.faces.iter().any(|face| !sampled.contains(face));
         for sample in &topology.face_samples {
             match &sample.surface {
@@ -234,16 +262,22 @@ impl PlainEdges {
             }
         }
         index.planes = PlaneOrder::new(&index.sides);
-        let points = topology
-            .point_positions
-            .iter()
-            .map(|held| (held.point, held.position))
-            .collect::<HashMap<_, _>>();
-        let vertices = topology
-            .vertex_points
-            .iter()
-            .filter_map(|binding| Some((binding.entity, *points.get(&binding.carrier)?)))
-            .collect::<HashMap<_, _>>();
+        let mut points = FastMap::with_capacity_and_hasher(
+            topology.point_positions.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for held in &topology.point_positions {
+            points.insert(held.point, held.position);
+        }
+        let mut vertices = FastMap::with_capacity_and_hasher(
+            topology.vertex_points.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for binding in &topology.vertex_points {
+            if let Some(&pos) = points.get(&binding.carrier) {
+                vertices.insert(binding.entity, pos);
+            }
+        }
         for edge in &topology.edge_vertices {
             let ends = [edge.start_vertex, edge.end_vertex].map(|vertex| vertices.get(&vertex));
             if let [Some(start), Some(end)] = ends {
@@ -262,7 +296,10 @@ impl PlainEdges {
                 index.closed.extend(shell.member_refs.iter().copied());
             }
         }
-        let mut faces_of_surface: HashMap<i64, Vec<i64>> = HashMap::new();
+        let mut faces_of_surface: FastMap<i64, Vec<i64>> = FastMap::with_capacity_and_hasher(
+            topology.surfaces.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
         for binding in &topology.face_surfaces {
             let faces = faces_of_surface.entry(binding.carrier).or_default();
             faces.push(binding.entity);

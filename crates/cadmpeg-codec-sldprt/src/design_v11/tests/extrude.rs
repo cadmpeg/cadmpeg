@@ -249,6 +249,48 @@ fn ends(boss: &Boss) -> (&Limit<Length>, &Limit<Length>) {
     (start, end)
 }
 
+/// An end at a body picks the body of the feature that its list names. A body
+/// of an unknown feature leaves the end unread.
+#[test]
+fn an_extrude_ends_at_the_body_that_its_end_names() {
+    use cadmpeg_ir::design::names::{NameKind, TopoName};
+
+    for (producer, known) in [(8, true), (999, false)] {
+        let body = Termination::Body {
+            condition: FaceCondition::ToFace,
+            list: vec![74, producer, 7, 0, 1],
+        };
+        let boss = ended(&[], Some(body));
+        let (_, Limit::ToGeometry { target, .. }) = ends(&boss) else {
+            panic!("the extrude ends at geometry");
+        };
+        let named = matches!(&target.picks, Picks::Named(picks) if matches!(
+            &picks.as_slice()[0].target,
+            PickTarget::Entity(TopoName::Generated { kind: NameKind::Body, .. })
+        ));
+        assert_eq!(named, known);
+        assert_eq!(boss.unread("the face an extrude ends at"), !known);
+    }
+}
+
+/// The end spec of an end at a body can hold a depth dimension, which the end
+/// does not use: a native option keeps it.
+#[test]
+fn an_end_at_a_body_keeps_the_depth_that_it_does_not_use() {
+    let body = Termination::Body {
+        condition: FaceCondition::ToFace,
+        list: vec![74, 8, 7, 0, 1],
+    };
+    let boss = ended(&[("D1", "10")], Some(body));
+    let (_, Limit::ToGeometry { offset: None, .. }) = ends(&boss) else {
+        panic!("the extrude ends at geometry");
+    };
+    let depth = Dimension::Parameter(boss.dimensions["D1"].clone());
+    let options = boss.extrude.native_options.values().collect::<Vec<_>>();
+    assert_eq!(options, [&NativeOption::Length(depth)]);
+    assert!(!boss.unread("a dimension that no operand holds"));
+}
+
 #[test]
 fn an_extrude_picks_the_sketch_beside_it() {
     let boss = ended(&[("D1", "10")], None);
@@ -633,6 +675,26 @@ fn an_extrude_to_a_face_that_no_vector_names_keeps_the_reference_of_its_lane() {
 
     let boss = ended(&[], face(FaceCondition::OffsetFromFace));
     assert!(boss.unread("the offset of an extrude from its face"));
+}
+
+/// The lanes of an extrude can agree on its second end alone.
+#[test]
+fn a_second_end_without_a_first_one_charges_its_unread_offset_sense() {
+    let boss = boss(&[("D2", "3mm")], None, |objects, record| {
+        let mut spec = end_spec(None, Some(false), None);
+        spec.second = Some(SecondEnd::Read(Termination::Face {
+            condition: FaceCondition::OffsetFromFace,
+            reference: FaceReference::Canonical("face".into()),
+            selection: None,
+            walked: None,
+            identity: "face".into(),
+        }));
+        objects.end_specs.insert(record.to_owned(), spec);
+    });
+    let options = &boss.extrude.native_options;
+    assert!(options.contains_key(&cadmpeg_ir::codec_name!("sldprt:second_face_offset")));
+    assert!(boss.noted(SldprtLossCode::DesignExtrudeOffsetSenseUnread));
+    assert!(boss.unread("the sense of an extrude's offset from its face"));
 }
 
 /// A face of another document of the assembly is a pick in the context of that assembly, by the

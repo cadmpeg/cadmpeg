@@ -26,6 +26,7 @@ use crate::curve::TwoChartPcurveSamples;
 use crate::decode::analytic::pcurves::{
     linear_pcurve_carrier, unresolved_plane_chart_ids, ModelSurfaceIndex,
 };
+use crate::decode::analytic::stored_samples::{self, EPS_STORED_SAMPLE};
 use crate::decode::operation::RevolutionAxis;
 use crate::decode::sketch_transfer::identity::semantic_saved_section_entities;
 use crate::decode::source_carriers::SourceUnitCarriers;
@@ -34,10 +35,10 @@ use crate::decode::surfaces::prototypes::unique_surface_prototype_associations;
 use crate::lane_refusal::JoinedLaneRecords;
 use crate::loss::CreoLossCode;
 use crate::scalar;
-use crate::vecmath::normalize;
-use crate::vecmath::{dot, points_agree_within};
+use crate::vecmath::{dot, normalize, normalize_with_length, points_agree_within};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -365,105 +366,18 @@ pub(in super::super) fn revolved_nurbs_surface(
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Option<NurbsSurface> {
-    let axis_direction = normalize([axis.direction.x, axis.direction.y, axis.direction.z])?;
-    let axis_origin = [axis.origin.x, axis.origin.y, axis.origin.z];
-    let angular_poles = [
-        [1.0, 0.0],
-        [1.0, 1.0],
-        [0.0, 1.0],
-        [-1.0, 1.0],
-        [-1.0, 0.0],
-        [-1.0, -1.0],
-        [0.0, -1.0],
-        [1.0, -1.0],
-        [1.0, 0.0],
-    ];
-    let diagonal_weight = std::f64::consts::FRAC_1_SQRT_2;
-    let angular_weights = [
-        1.0,
-        diagonal_weight,
-        1.0,
-        diagonal_weight,
-        1.0,
-        diagonal_weight,
-        1.0,
-        diagonal_weight,
-        1.0,
-    ];
-    let mut control_points = Vec::new();
-    let mut weights = Vec::new();
-    for index in 0..directrix.pole_count() {
-        let point = directrix.pole_rows().point_at(index)?;
-        let relative = [
-            point.x - axis_origin[0],
-            point.y - axis_origin[1],
-            point.z - axis_origin[2],
-        ];
-        let axial_distance = dot(relative, axis_direction);
-        let center: [f64; 3] = std::array::from_fn(|component| {
-            axis_origin[component] + axial_distance * axis_direction[component]
-        });
-        let radial = [
-            point.x - center[0],
-            point.y - center[1],
-            point.z - center[2],
-        ];
-        let tangent = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(axis_direction)
-                .cross(cadmpeg_ir::math::Vector3::from(radial)),
-        );
-        let directrix_weight = directrix
-            .pole_rows()
-            .weight_at(index)
-            .map_or(1.0, |weight| weight);
-        let mut point_row = Vec::new();
-        let mut weight_row = Vec::new();
-        for ([radial_scale, tangent_scale], angular_weight) in
-            angular_poles.into_iter().zip(angular_weights)
-        {
-            point_row.push(Point3::new(
-                center[0] + radial_scale * radial[0] + tangent_scale * tangent[0],
-                center[1] + radial_scale * radial[1] + tangent_scale * tangent[1],
-                center[2] + radial_scale * radial[2] + tangent_scale * tangent[2],
-            ));
-            weight_row.push(directrix_weight * angular_weight);
-        }
-        control_points.push(point_row);
-        weights.push(weight_row);
-    }
-    let mut u_knots = Vec::new();
-    u_knots.extend_from_slice(directrix.knots().as_slice());
-    let angular_knots = [
-        0.0,
-        0.0,
-        0.0,
-        std::f64::consts::FRAC_PI_2,
-        std::f64::consts::FRAC_PI_2,
-        std::f64::consts::PI,
-        std::f64::consts::PI,
-        3.0 * std::f64::consts::FRAC_PI_2,
-        3.0 * std::f64::consts::FRAC_PI_2,
-        std::f64::consts::TAU,
-        std::f64::consts::TAU,
-        std::f64::consts::TAU,
-    ];
-    let mut v_knots = Vec::new();
-    v_knots.extend(angular_knots);
-    match NurbsSurface::from_lanes(
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(directrix.degree(), u_knots, false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(2, v_knots, false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(control_points, Some(weights)),
-        false,
-    ) {
-        Ok(surface) => Some(surface),
-        Err(error) => {
+    let (direction, _) =
+        normalize_with_length([axis.direction.x, axis.direction.y, axis.direction.z])?;
+    let turn = [0.0, std::f64::consts::TAU];
+    let turn = RationalArc::circular(turn, turn)?;
+    NurbsSurface::revolved(directrix, axis.origin.get(), direction, turn, false)
+        .map_err(|error| {
             refusal.note(
                 format_args!("creo revolved NURBS surface record for {record}"),
                 &error,
             );
-            None
-        }
-    }
+        })
+        .ok()
 }
 
 pub(in super::super) struct RevolvedSectionCircle {
@@ -471,6 +385,13 @@ pub(in super::super) struct RevolvedSectionCircle {
     axis: Vector3,
     ref_direction: Vector3,
     radius: f64,
+}
+
+impl RevolvedSectionCircle {
+    /// Whether the circle leaves its section point to the side of `direction`.
+    pub(super) fn leaves_along(&self, direction: Vector3) -> bool {
+        self.axis.cross(self.ref_direction).dot(direction) > 0.0
+    }
 }
 
 impl TryFrom<RevolvedSectionCircle> for CurveGeometry {
@@ -1175,12 +1096,9 @@ const EPS_SAMPLE_POINT: f64 = 1.0e-9;
 const EPS_SAMPLE_PARAMETER: f64 = 1.0e-9;
 const EPS_SAMPLE_ANGLE: f64 = 1.0e-9;
 
-fn finite_points_agree(left: [f64; 3], right: [f64; 3], tolerance: f64) -> bool {
-    left.into_iter().chain(right).all(f64::is_finite) && points_agree_within(left, right, tolerance)
-}
-
 fn points_agree(left: [f64; 3], right: [f64; 3]) -> bool {
-    finite_points_agree(left, right, EPS_SAMPLE_POINT)
+    left.into_iter().chain(right).all(f64::is_finite)
+        && points_agree_within(left, right, EPS_SAMPLE_POINT)
 }
 
 fn circle_agrees(left: &CurveGeometry, right: &CurveGeometry) -> bool {
@@ -1225,35 +1143,23 @@ fn paired_points(
     let [Some(first), Some(second)] = record.faces.map(|face| index.unique(face)) else {
         return Ok(None);
     };
+    let charts = [first, second].map(|surface| source_carriers.surface_geometry(surface));
     let mut points = ctx.alloc_filled(
         record.samples.len(),
         [0.; 3],
         "map Creo sweep chart samples",
     )?;
     for (sample, point) in record.samples.iter().zip(&mut points) {
-        let mut pair = [[0.; 3]; 2];
-        for ((surface, uv), output) in [first, second].into_iter().zip(sample).zip(&mut pair) {
-            let Some(mapped) =
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::surface_point(
-                    ctx,
-                    source_carriers.surface_geometry(surface),
-                    uv[0],
-                    uv[1],
-                ))?
-            else {
-                return Ok(None);
-            };
-            *output = [mapped.get().x, mapped.get().y, mapped.get().z];
-        }
-        if !finite_points_agree(pair[0], pair[1], EPS_ANGULAR_SAMPLE_POINT) {
+        let Some([first, second]) = stored_samples::paired_points(ctx, charts, *sample)? else {
+            return Ok(None);
+        };
+        if !points_agree_within(first, second, EPS_STORED_SAMPLE) {
             return Ok(None);
         }
-        *point = pair[0];
+        *point = first;
     }
     Ok(Some(points))
 }
-
-const EPS_ANGULAR_SAMPLE_POINT: f64 = 1.0e-5;
 
 fn admit_angular_chart_pair(
     ctx: &DecodeContext<'_>,
@@ -1285,7 +1191,7 @@ fn angular_point_on_carrier(
     carrier: crate::decode::analytic::equations::CarrierEquation,
 ) -> bool {
     use crate::decode::analytic::equations::CarrierEquation;
-    let tolerance = EPS_ANGULAR_SAMPLE_POINT;
+    let tolerance = EPS_STORED_SAMPLE;
     let dot = |left: [f64; 3], right: [f64; 3]| {
         left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
     };
