@@ -62,7 +62,7 @@ pub(in crate::design_v11) mod class {
     /// what a nonzero third field states is not established.
     pub(in crate::design_v11) const END_FACE_3INT: u32 = 81;
     /// `moFilletSurfIdRep_c`: a fillet or chamfer face, by its ordinal.
-    pub(super) const FILLET: u32 = 72;
+    pub(in crate::design_v11) const FILLET: u32 = 72;
     /// `moSurfaceIdRep_c`: the four-word set of a feature's faces.
     pub(super) const SURFACE: u32 = 36;
     /// `moWzdHoleSurfIdRep_c`: a face that a Hole Wizard operation makes.
