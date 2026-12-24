@@ -93,6 +93,12 @@ pub(crate) enum F3dLossCode {
     BendStationaryRoleAssumed,
     /// The angle of each line of a Bend is taken from the order of the reference table.
     BendLineOwnerOrderAssumed,
+    /// The first face group of a conversion is read as the face that stays in
+    /// place where the point pick does not select the same face.
+    ConvertFaceOrderAssumed,
+    /// The one rule that a conversion made is read as the rule of the one
+    /// conversion of the design.
+    ConvertRuleAssumed,
     /// A displayed path matches several neutral occurrences.
     SceneOverrideAmbiguous,
     /// A displayed path has no neutral occurrence.
@@ -1727,6 +1733,8 @@ impl F3dLossCode {
             }
             Self::BendStationaryRoleAssumed => "feature.bend-stationary-role-assumed",
             Self::BendLineOwnerOrderAssumed => "feature.bend-line-owner-order-assumed",
+            Self::ConvertFaceOrderAssumed => "feature.convert-face-order-assumed",
+            Self::ConvertRuleAssumed => "feature.convert-rule-assumed",
             Self::FilletCachedParameterAssumed => "feature.fillet-cached-parameter-assumed",
             Self::FilletParameterUnitAssumed => "feature.fillet-parameter-unit-assumed",
             Self::UnfoldSelectionSlotsAssumed => "feature.unfold-selection-slots-assumed",
@@ -2780,6 +2788,8 @@ impl F3dLossCode {
             Self::SettingsUpAxisRecordZeroAssumed => Severity::Warning,
             Self::BendStationaryRoleAssumed
             | Self::BendLineOwnerOrderAssumed
+            | Self::ConvertFaceOrderAssumed
+            | Self::ConvertRuleAssumed
             | Self::MeshInlineFrameAssumed
             | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
@@ -3557,6 +3567,8 @@ impl F3dLossCode {
             Self::SettingsUpAxisRecordZeroAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::BendStationaryRoleAssumed
             | Self::BendLineOwnerOrderAssumed
+            | Self::ConvertFaceOrderAssumed
+            | Self::ConvertRuleAssumed
             | Self::MeshInlineFrameAssumed
             | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
@@ -4443,6 +4455,8 @@ mod tests {
                 "feature.unfold-settings-rule-reference-assumed",
                 "feature.bend-stationary-role-assumed",
                 "feature.bend-line-owner-order-assumed",
+                "feature.convert-face-order-assumed",
+                "feature.convert-rule-assumed",
                 "scene.override-ambiguous",
                 "scene.override-unbound",
                 "assembly.operation-table-pose",

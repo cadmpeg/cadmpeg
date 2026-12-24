@@ -232,6 +232,10 @@ Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `S
 | `shell_two_faces.f3d` | top and bottom | `5280` | 10 | 1 |
 | `shell_two_faces_tangent_chain_off.f3d` | top and bottom, `isTangentChaining = False` | `5280` | 10 | 1 |
 
+### Sheet-metal conversion
+
+Built through the Fusion API in Fusion `2706.1.17` for the faces of a `ConvertToSheetMetal` scope (DR-4156). `convert_to_sheet_metal.f3d` is a `60 × 40 × 2 mm` plate converted with its top face picked at `(30, 20, 2) mm` as the face that stays in place. It yields `1 body` of `4800 mm³`.
+
 ### Ribs and webs
 
 Built through the Fusion API in Fusion `2706.1.17` for the curve list of a `Rib` or `Web` scope (DR-1250). Each wall is symmetric and grows to the next material. Every fixture yields `1 body`.

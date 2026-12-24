@@ -6410,6 +6410,10 @@ impl FeatureWalker<'_, '_> {
                     } => {
                         self.selection("kind.fixed", fixed, ExpectedKind::Face);
                     }
+                    SheetMetalKind::Convert(convert) => {
+                        self.selection("kind.value.body", &mut convert.body, ExpectedKind::Body);
+                        self.selection("kind.value.fixed", &mut convert.fixed, ExpectedKind::Face);
+                    }
                     _ => {}
                 }
                 self.native_options(&mut sheet.native_options);

@@ -10,9 +10,9 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendAllowance, BendPosition, BendSet, BendSpec, BendZone, Flange, FlangeHeight, FlangeWidth,
-    HeightDatum, Hem, HemForm, HemLengthBasis, HemSide, NormalSide, RadiusSide, SheetMetal,
-    SheetMetalKind, SheetMetalRule,
+    BendAllowance, BendPosition, BendSet, BendSpec, BendZone, Convert, ConvertFrom, Flange,
+    FlangeHeight, FlangeWidth, HeightDatum, Hem, HemForm, HemLengthBasis, HemSide, NormalSide,
+    RadiusSide, SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
@@ -23,7 +23,9 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{
+    Angle, FiniteReal, Length, NonNegativeLength, NonNegativeReal, PositiveLength, PositiveReal,
+};
 use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::Exactness;
 
@@ -35,6 +37,7 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::sheet_metal::contour::{
     DesignContourExtent, DesignContourFlangeOperation,
 };
+use crate::records::feature::sheet_metal::convert::DesignConvertOperation;
 use crate::records::feature::sheet_metal::edge::{
     DesignEdgeFlangeScope, DesignReferenceEdgeFlange, DesignReferenceFlangeEdge,
 };
@@ -52,7 +55,18 @@ use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
-/// The rules that the settings records name.
+/// A rule record as the native record that names it repeats its values, with
+/// lengths in centimetres.
+struct StoredRule<'a> {
+    named_by: &'a str,
+    record: u64,
+    thickness: Option<PositiveReal>,
+    bend_radius: Option<NonNegativeReal>,
+    k_factor: Option<FiniteReal>,
+    values_assumed: bool,
+}
+
+/// The rules that the settings records and the conversions name.
 pub(super) fn rules(
     ctx: &DecodeContext<'_>,
     records: &Records,
@@ -60,25 +74,45 @@ pub(super) fn rules(
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<SheetMetalRule>, CodecError> {
     let mut rules = BTreeMap::new();
-    for settings in &records.design_sheet_metal_settings {
-        let Some((id, definition)) = native_stream(settings.id()).and_then(|stream| {
+    let named = records
+        .design_sheet_metal_settings
+        .iter()
+        .map(|settings| StoredRule {
+            named_by: settings.id(),
+            record: settings.rule_record_index,
+            thickness: settings.rule_thickness,
+            bend_radius: settings.rule_bend_radius.map(|radius| radius.value),
+            k_factor: settings.rule_k_factor.map(|factor| factor.value),
+            values_assumed: settings.rule_values_assumed,
+        });
+    let converted = records.design_parameter_scopes.iter().filter_map(|scope| {
+        let rule = scope.convert_operation()?.rule.as_ref()?;
+        Some(StoredRule {
+            named_by: &scope.id,
+            record: u64::from(rule.record_index),
+            thickness: rule.thickness.map(|thickness| thickness.value),
+            bend_radius: rule.bend_radius.map(|radius| radius.value),
+            k_factor: rule.k_factor.map(|factor| factor.value),
+            values_assumed: rule.values_assumed,
+        })
+    });
+    for stored in named.chain(converted) {
+        let Some((id, definition)) = native_stream(stored.named_by).and_then(|stream| {
             let definition = definitions.get(crate::ids::document_prefix(stream))?;
-            let id = crate::ids::neutral_sheet_metal_rule_id(
-                definition,
-                stream,
-                settings.rule_record_index,
-            );
+            let id = crate::ids::neutral_sheet_metal_rule_id(definition, stream, stored.record);
             Some((id, definition))
         }) else {
             continue;
         };
         if let Entry::Vacant(entry) = rules.entry(id.clone()) {
             ctx.charge_entities(1, "project F3D sheet-metal rule")?;
-            let thickness = rule_thickness(settings);
-            let radius = rule_bend_radius(settings);
+            let thickness = stored.thickness.and_then(|value| positive(value.get()));
+            let radius = stored
+                .bend_radius
+                .and_then(|value| NonNegativeLength::new(value.get() * MM_PER_CM));
             let mut retained = Vec::new();
             if thickness.is_none() {
-                retained.push(if settings.rule_thickness.is_some() {
+                retained.push(if stored.thickness.is_some() {
                     "its thickness, which no length represents"
                 } else {
                     "its thickness"
@@ -87,7 +121,7 @@ pub(super) fn rules(
             if radius.is_none() {
                 retained.push("its bend radius");
             }
-            if settings.rule_k_factor.is_none() {
+            if stored.k_factor.is_none() {
                 retained.push("its allowance");
             }
             retained.push("its gap, relief and corner entries");
@@ -95,8 +129,8 @@ pub(super) fn rules(
             losses.push(F3dLossCode::SheetMetalRuleControlsNative.note(format!(
                 "Sheet-metal rule {id} retains {retained} in the source record (DR-93)."
             )));
-            if settings.rule_values_assumed {
-                let reading = if radius.is_some() || settings.rule_k_factor.is_some() {
+            if stored.values_assumed {
+                let reading = if radius.is_some() || stored.k_factor.is_some() {
                     "The bend radius and the K factor of version-0 sheet-metal rule"
                 } else {
                     "The thickness, in a record version above 1, of sheet-metal rule"
@@ -115,12 +149,12 @@ pub(super) fn rules(
                     radius_side: radius.map(|_| RadiusSide::Inside),
                     relief: None,
                 },
-                allowance: settings
-                    .rule_k_factor
-                    .map(|factor| BendAllowance::KFactor(Dimension::Literal(factor.value))),
+                allowance: stored
+                    .k_factor
+                    .map(|factor| BendAllowance::KFactor(Dimension::Literal(factor))),
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
-                native_ref: native_record_id(settings.id().to_owned()),
+                native_ref: native_record_id(stored.named_by.to_owned()),
             });
         }
     }
@@ -1529,6 +1563,77 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
         },
         native_options,
     )
+}
+
+/// A thin solid turned into sheet metal. Its first face group is the face that
+/// stays in place. The scope stores neither its body nor its rule.
+pub(super) fn convert(
+    stored: Option<&DesignConvertOperation>,
+    source: &mut Source<'_>,
+) -> FeatureOperation {
+    let faces = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| group.role() == DesignOperandRole::ROLE_0X10)
+        .map(|group| group.record_index)
+        .collect::<Vec<_>>();
+    let mut source_settings = NativeOptions::new();
+    let fixed = if let [fixed, second] = faces.as_slice() {
+        source_settings.insert(
+            cadmpeg_ir::codec_name!("f3d:convert_second_face"),
+            NativeOption::Selection(source.listed([*second], "the second face")),
+        );
+        if stored.is_none_or(|stored| !stored.point_pick_repeats_first_face) {
+            source.assume(
+                F3dLossCode::ConvertFaceOrderAssumed,
+                "the first face group is read as the face that stays in place, because the point pick does not select the same face (DR-4156)",
+            );
+        }
+        source.listed([*fixed], "the face that stays in place")
+    } else {
+        source.unread("the face that stays in place")
+    };
+    let body = source.unread("the converted body");
+    let made = stored.and_then(|stored| {
+        let made = stored.rule.as_ref()?;
+        let rule = source
+            .read
+            .rule_record(source.scope, u64::from(made.record_index))?;
+        Some((made, rule))
+    });
+    if made.is_some() {
+        source.assume(
+            F3dLossCode::ConvertRuleAssumed,
+            "the one sheet-metal rule whose name ends in `(Convert)` is read as the rule of the conversion (DR-4156)",
+        );
+    } else {
+        source.unstated("the sheet-metal rule");
+    }
+    let thickness = made
+        .as_ref()
+        .and_then(|(made, _)| positive(made.thickness?.value.get()));
+    if thickness.is_none() {
+        source.unstated("the thickness");
+    }
+    FeatureOperation::SheetMetal(Box::new(SheetMetal {
+        kind: SheetMetalKind::Convert(Convert {
+            body,
+            fixed,
+            thickness: thickness.map(Dimension::Literal),
+            from: ConvertFrom::ThinSolid,
+            rips: Vec::new(),
+            bend: BendSpec {
+                radius: None,
+                radius_side: None,
+                relief: None,
+            },
+            keep_solid: None,
+            rule: made.map(|(_, rule)| rule),
+        }),
+        native_options: NativeOptions::new(),
+        source_settings,
+    }))
 }
 
 #[cfg(test)]

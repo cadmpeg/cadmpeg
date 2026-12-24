@@ -483,6 +483,13 @@ fn read_streams(
             sources,
             &mut out[stream_scope_start..],
         );
+        super::convert::bind(
+            bytes,
+            &records,
+            &stream_types,
+            sources,
+            &mut out[stream_scope_start..],
+        );
         super::fold::bind(
             ctx,
             bytes,

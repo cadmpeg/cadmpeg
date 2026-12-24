@@ -852,6 +852,9 @@ fn operation(
         DesignScopePayload::Unfold(stored) => Some(sheet_metal::unfold(stored.as_ref(), source)),
         DesignScopePayload::Refold(stored) => Some(sheet_metal::refold(stored.as_ref(), source)),
         DesignScopePayload::Bend(_) => Some(sheet_metal::bend(source)),
+        DesignScopePayload::ConvertToSheetMetal(stored) => {
+            Some(sheet_metal::convert(stored.as_ref(), source))
+        }
         DesignScopePayload::WorkPlane(Some(_)) => super::datum::plane(source),
         DesignScopePayload::WorkAxis(Some(_)) => super::datum::axis(ctx, source)?,
         DesignScopePayload::WorkPoint(Some(stored)) => super::datum::point(stored, source),

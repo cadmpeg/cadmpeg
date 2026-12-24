@@ -1058,6 +1058,18 @@ sha256 = "2fe2e06d7a6213a24ec8a2c8828f40e8df18433ee95588678098953973deb572"
 notes = "CC0 Fusion API save. As compute_adjust with Compute Optimized."
 
 [[file]]
+filename = "f3d/convert_to_sheet_metal.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "37e87e3ada491c9052e5ae2cb9f8eea7795cf7299de530054cbaa6757c315bbe"
+notes = "CC0 Fusion API save. A 60 x 40 x 2 mm plate converted to sheet metal with its top face picked as the face that stays in place; 1 body, 4800 mm3."
+
+[[file]]
 filename = "f3d/compute_identical.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
