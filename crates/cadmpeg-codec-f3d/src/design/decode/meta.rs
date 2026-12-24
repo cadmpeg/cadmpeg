@@ -1632,6 +1632,24 @@ pub(crate) fn is_construction_plane_entity(
     })
 }
 
+/// Return whether the Design type table lists `identity` under the axis type
+/// and under no other type.
+pub(crate) fn is_construction_axis_entity(
+    types: &[SegmentType],
+    stream: &str,
+    identity: u64,
+) -> bool {
+    let Some(entry) = stream
+        .strip_prefix("f3d:")
+        .and_then(crate::ids::decode_identity_key_component)
+    else {
+        return false;
+    };
+    with_origin_summary(types, &entry, |summary| {
+        summary.roles.get(&identity) == Some(&OriginRole::Axis)
+    })
+}
+
 /// Complete type-table row keyed by the segment-local dynamic class tag.
 pub(super) fn stream_types_by_class_tag<'a>(
     types: &'a [SegmentType],

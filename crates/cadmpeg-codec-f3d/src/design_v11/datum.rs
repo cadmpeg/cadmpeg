@@ -33,6 +33,8 @@ use crate::records::feature::work_geometry::{
     DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
 };
 
+mod one_selection;
+
 #[cfg(test)]
 mod tests;
 
@@ -1291,6 +1293,22 @@ fn path_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str
     )))
 }
 
+/// The `refType` of a work plane that no placement rule reads, as the reason
+/// that its construction is unread. Empty where no unique placement states one.
+fn unread_rule(source: &Source<'_>) -> String {
+    crate::design::decode::placement_construction::work_planes::unique_placement(
+        source.scope,
+        source.read.index.placements,
+    )
+    .map(|placement| {
+        format!(
+            "; no rule reads its placement refType {}",
+            placement.fields.ref_type.value
+        )
+    })
+    .unwrap_or_default()
+}
+
 /// A work plane: the three vertices that construct it, else the inputs of its
 /// placement rule with their roles, else its offset from its parent plane:
 /// an origin plane or earlier work plane that `offset_known_parent` proves, else the plane that
@@ -1318,6 +1336,7 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
             let rule = match plane_rule(source) {
                 Some(rule) => Some(rule),
                 None => angle_with_one_selection(source)
+                    .or_else(|| one_selection::rule(source))
                     .or_else(|| angle_rule(source))
                     .or_else(|| path_rule(source)),
             };
@@ -1364,7 +1383,7 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
                     Some(Err(reason)) => {
                         Err(format!("; its offset is not stated because {reason}"))
                     }
-                    None => Err(String::new()),
+                    None => Err(unread_rule(source)),
                 },
             };
             match reading {
