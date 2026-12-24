@@ -449,6 +449,24 @@ fn a_closed_chain_starts_at_the_earliest_record() {
 }
 
 #[test]
+fn a_path_that_meets_itself_has_no_order() {
+    // Each line starts where the line before it ends.
+    let run = |points: &[[f64; 2]]| {
+        ordered(
+            points
+                .windows(2)
+                .enumerate()
+                .map(|(offset, ends)| placed(offset, ends[0], ends[1]))
+                .collect(),
+        )
+    };
+    let [a, b, c, d] = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [2.0, 1.0]];
+    assert!(run(&[a, b, c, d]).is_some());
+    assert!(run(&[a, b, c, b]).is_none());
+    assert!(run(&[a, b, c, d, b]).is_none());
+}
+
+#[test]
 fn a_branch_is_not_a_path() {
     assert!(ordered(vec![
         placed(1, [0.0, 0.0], [1.0, 0.0]),
