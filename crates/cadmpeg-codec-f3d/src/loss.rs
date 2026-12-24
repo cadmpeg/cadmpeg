@@ -825,7 +825,8 @@ pub(crate) enum F3dLossCode {
     BodyAppearanceUnread,
     /// Body-presentation records of a type version without a settled meaning are read as the others.
     BodyPresentationVersionAssumed,
-    /// Bodies take their appearance from the record of another body that names them.
+    /// Bodies take their appearance from the record of another body that names them,
+    /// or from a record that the body map alone or a browser node of an unsettled form joins to them.
     BodyAppearanceOwnerAssumed,
     /// Parameter expression symbols name same-stream parameters without an edge.
     ParameterExpressionUnbound,

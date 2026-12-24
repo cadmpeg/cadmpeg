@@ -5,7 +5,7 @@ use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::is_decimal_digits;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -332,6 +332,107 @@ fn scene_node_guid(bytes: &[u8], start: usize, end: usize) -> Result<Option<Stri
         }
     }
     Ok(found)
+}
+
+/// The browser-node GUIDs of one Design stream, in lower case.
+pub(crate) struct BrowserNodeGuids {
+    /// The entity suffix of each GUID that names one entity, from the nodes
+    /// that store one in the byte after the hidden flag.
+    pub(crate) named: HashMap<String, u64>,
+    /// The entity suffix of each GUID, from the nodes of both forms, and none
+    /// for a GUID that several entities have or whose reference is not read.
+    pub(crate) every: HashMap<String, Option<u64>>,
+    /// The members of `named` that no node of the settled type version and
+    /// GUID position gives.
+    pub(crate) assumed: HashSet<String>,
+}
+
+/// Read the first GUID and the marked entity reference after it of each record
+/// that the type table registers as a browser node. A GUID of `scanned` that
+/// none of them has names its entity by assumption.
+pub(crate) fn browser_node_guids(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+    scanned: &HashMap<String, u64>,
+) -> Result<BrowserNodeGuids, CodecError> {
+    fn insert(nodes: &mut HashMap<String, Option<u64>>, guid: String, suffix: u64) {
+        nodes
+            .entry(guid)
+            .and_modify(|entity| {
+                if *entity != Some(suffix) {
+                    *entity = None;
+                }
+            })
+            .or_insert(Some(suffix));
+    }
+    let entities = meta
+        .types
+        .iter()
+        .filter(|row| {
+            row.type_guid
+                .as_str()
+                .eq_ignore_ascii_case(BROWSER_NODE_TYPE_GUID)
+        })
+        .flat_map(|row| {
+            let version = row.version;
+            row.entities.values().map(move |entity| (*entity, version))
+        })
+        .collect::<HashMap<_, _>>();
+    let mut named = HashMap::new();
+    let mut every = HashMap::new();
+    let mut settled = HashSet::new();
+    for frame in crate::metastream::primary_record_frames(meta, bytes.len())? {
+        let Some(version) = entities.get(&frame.entity_id) else {
+            continue;
+        };
+        let record = &bytes[frame.start..frame.end];
+        let Some((guid, after)) = (0..record.len()).find_map(|at| {
+            lp_utf16_bounded(record, at, GUID_LEN..=GUID_LEN)
+                .filter(|(guid, _)| is_guid_prefix(guid))
+        }) else {
+            continue;
+        };
+        let guid = guid.to_ascii_lowercase();
+        let tail = record.get(after..after + 3);
+        let (flag, suffix) = match (tail, View::u64_le_at(record, after + 3)) {
+            (Some([0 | 1, 0 | 1, 0]), _) | (Some([0 | 1, 0 | 1, 1]), Some(0)) => continue,
+            (Some([0 | 1, flag @ (0 | 1), 1]), Some(suffix)) => (*flag, suffix),
+            _ => {
+                every.insert(guid, None);
+                continue;
+            }
+        };
+        if flag == 1 {
+            insert(&mut named, guid.clone(), suffix);
+            if *version == BROWSER_NODE_TYPE_VERSION
+                && browser_node_guid(record).is_some_and(|(_, end)| end == after)
+            {
+                settled.insert(guid.clone());
+            }
+        }
+        insert(&mut every, guid, suffix);
+    }
+    for (guid, suffix) in scanned {
+        // The reference count and the reference after the GUID of a scope read
+        // as a suffix above u32.
+        if *suffix != 0 && u32::try_from(*suffix).is_ok() && !every.contains_key(guid) {
+            named.insert(guid.clone(), Some(*suffix));
+            every.insert(guid.clone(), Some(*suffix));
+        }
+    }
+    let named = named
+        .into_iter()
+        .filter_map(|(guid, entity)| Some((guid, entity?)))
+        .collect::<HashMap<_, _>>();
+    Ok(BrowserNodeGuids {
+        assumed: named
+            .keys()
+            .filter(|guid| !settled.contains(*guid))
+            .cloned()
+            .collect(),
+        named,
+        every,
+    })
 }
 
 /// Map each decoded browser node's GUID, compared case-insensitively, to its
@@ -1248,6 +1349,172 @@ mod tests {
         ] {
             assert_eq!(suffixes(Some(second)), Some(None), "{second:?}");
         }
+    }
+
+    #[test]
+    fn a_browser_node_guid_names_the_entity_of_its_typed_records() {
+        const GUID: &str = "AAAAAAAA-BBBB-8CCC-9DDD-EEEEEEEEEEEE";
+        const OTHER_TYPE: &str = "B1E5B971-C007-48C9-8FF5-F4CCD91F87A4";
+        let current = BROWSER_NODE_TYPE_VERSION;
+        let guids = |type_guid: &'static str, version, lead: &[u8], tail: &[u8]| {
+            let mut bytes = Vec::new();
+            push_browser_node(&mut bytes, "256", 43, GUID, [0, 1, 1], 42);
+            let second = primary_record(50, bytes.len());
+            lp_ascii(&mut bytes, "257");
+            bytes.extend_from_slice(&50u32.to_le_bytes());
+            bytes.extend_from_slice(lead);
+            lp_utf16(&mut bytes, GUID);
+            bytes.extend_from_slice(tail);
+            let next = primary_record(60, bytes.len());
+            bytes.extend_from_slice(&[1; 16]);
+            let node_type = |guid, version, entity| {
+                let base = Some(BROWSER_NODE_BASE_TYPE_GUID);
+                design_type(guid, base, version, DESIGN_MODULE_FUSION, vec![entity])
+            };
+            let meta = crate::metastream::MetaStream {
+                types: vec![
+                    node_type(BROWSER_NODE_TYPE_GUID, current, 43),
+                    node_type(type_guid, version, 50),
+                ],
+                records: vec![primary_record(43, 0), second, next],
+                secondary_records: Vec::new(),
+            };
+            let scanned = crate::design::decode::body::scanned_browser_node_entities(&bytes);
+            let nodes = super::browser_node_guids(&bytes, &meta, &scanned).unwrap();
+            let guid = GUID.to_ascii_lowercase();
+            (nodes.named.get(&guid).copied(), nodes.every[&guid])
+        };
+        let node = BROWSER_NODE_TYPE_GUID;
+        let tail = |form: [u8; 3], suffix: u64| [&form[..], &suffix.to_le_bytes()].concat();
+        let zeros = [0; 31];
+        let mut text = zeros[..10].to_vec();
+        lp_utf16(&mut text, "A text that has thirty-six code unit");
+        let plain = &zeros[..10];
+        let (same, other) = (tail([0, 1, 1], 42), tail([0, 1, 1], 49));
+        let mut before_unindexed_record = same.clone();
+        lp_ascii(&mut before_unindexed_record, "258");
+        lp_utf16(&mut before_unindexed_record, GUID);
+        before_unindexed_record.extend_from_slice(&other);
+        assert_eq!(
+            guids(node, current, plain, &tail([1, 1, 1], 49)),
+            (None, None)
+        );
+        for (version, lead) in [
+            (current + 1, plain),
+            (current, &zeros[..14]),
+            (current, &zeros[..]),
+            (current, &text[..]),
+        ] {
+            let read = guids(node, version, lead, &other);
+            assert_eq!(read, (None, None), "{version} {lead:?}");
+        }
+        let unmarked = guids(node, current, plain, &tail([0, 0, 1], 49));
+        assert_eq!(unmarked, (Some(42), None));
+        for unread in [
+            tail([2, 1, 1], 42),
+            tail([2, 1, 0], 42),
+            tail([0, 2, 1], 42),
+            tail([0, 2, 0], 42),
+            tail([0, 1, 2], 42),
+            vec![],
+            vec![0, 1],
+            vec![0, 1, 1],
+            same[..10].to_vec(),
+        ] {
+            let read = guids(node, current + 1, plain, &unread);
+            assert_eq!(read, (Some(42), None), "{unread:?}");
+        }
+        for (type_guid, lead, tail) in [
+            (OTHER_TYPE, plain, other),
+            (node, plain, tail([0, 1, 0], 49)),
+            (node, plain, tail([0, 1, 1], 0)),
+            (node, plain, same.clone()),
+            (node, plain, before_unindexed_record),
+            (node, &zeros[..14], same),
+        ] {
+            assert_eq!(
+                guids(type_guid, current, lead, &tail),
+                (Some(42), Some(42)),
+                "{type_guid} {lead:?} {tail:?}"
+            );
+        }
+    }
+
+    /// A node of the settled type version and GUID position names its entity.
+    /// Another node, or the members of a node outside each registered node,
+    /// name one by assumption.
+    #[test]
+    fn a_browser_node_guid_of_another_form_is_assumed() {
+        const GUID: &str = "AAAAAAAA-BBBB-8CCC-9DDD-EEEEEEEEEEEE";
+        let settled = BROWSER_NODE_TYPE_VERSION;
+        let read = |type_guid: &'static str, version, lead: usize, suffix: u64| {
+            let mut bytes = Vec::new();
+            lp_ascii(&mut bytes, "256");
+            bytes.extend_from_slice(&43u32.to_le_bytes());
+            bytes.resize(bytes.len() + lead, 0);
+            lp_utf16(&mut bytes, GUID);
+            bytes.extend_from_slice(&[0, 1, 1]);
+            bytes.extend_from_slice(&suffix.to_le_bytes());
+            let base = Some(BROWSER_NODE_BASE_TYPE_GUID);
+            let row = design_type(type_guid, base, version, DESIGN_MODULE_FUSION, vec![43]);
+            let meta = crate::metastream::MetaStream {
+                types: vec![row],
+                records: vec![primary_record(43, 0)],
+                secondary_records: Vec::new(),
+            };
+            let scanned = crate::design::decode::body::scanned_browser_node_entities(&bytes);
+            assert_eq!(scanned.len(), 1);
+            let nodes = super::browser_node_guids(&bytes, &meta, &scanned).unwrap();
+            let guid = GUID.to_ascii_lowercase();
+            assert_eq!(
+                nodes.every.get(&guid).copied().flatten(),
+                nodes.named.get(&guid).copied()
+            );
+            (
+                nodes.named.get(&guid).copied(),
+                nodes.assumed.contains(&guid),
+            )
+        };
+        let node = BROWSER_NODE_TYPE_GUID;
+        let other = "B1E5B971-C007-48C9-8FF5-F4CCD91F87A4";
+        assert_eq!(read(node, settled, 10, 42), (Some(42), false));
+        assert_eq!(read(node, settled + 1, 10, 42), (Some(42), true));
+        assert_eq!(read(node, settled, 14, 42), (Some(42), true));
+        assert_eq!(read(other, settled, 10, 42), (Some(42), true));
+        assert_eq!(read(other, settled, 10, 0), (None, false));
+        // The count `1` and a marked reference to record 42.
+        assert_eq!(
+            read(other, settled, 10, (42 << 32) | 0x0100_0000),
+            (None, false)
+        );
+    }
+
+    #[test]
+    fn a_browser_node_without_a_guid_names_nothing() {
+        let mut bytes = Vec::new();
+        push_browser_node(
+            &mut bytes,
+            "256",
+            43,
+            "{AAAAAAAA-BBBB-8CCC-9DDD-EEEEEEEEEEEE}",
+            [0, 1, 1],
+            42,
+        );
+        let base = Some(BROWSER_NODE_BASE_TYPE_GUID);
+        let version = BROWSER_NODE_TYPE_VERSION;
+        let meta = crate::metastream::MetaStream {
+            types: vec![design_type(
+                BROWSER_NODE_TYPE_GUID,
+                base,
+                version,
+                DESIGN_MODULE_FUSION,
+                vec![43],
+            )],
+            records: vec![primary_record(43, 0)],
+            secondary_records: Vec::new(),
+        };
+        let nodes = super::browser_node_guids(&bytes, &meta, &HashMap::new()).unwrap();
+        assert!(nodes.named.is_empty() && nodes.every.is_empty());
     }
 
     #[test]

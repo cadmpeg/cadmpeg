@@ -8,10 +8,11 @@ use cadmpeg_test_support::EditableDecodeResult;
 use super::decode;
 use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID};
 use crate::test_support::appearance_fixture::{
-    f3d_with_appearance_record, f3d_with_appearance_record_and_assets, f3d_with_body_entry,
-    f3d_with_body_libraries, f3d_with_body_visual, f3d_with_body_visual_and_assets,
-    f3d_with_material_appearance, f3d_with_painted_face, FaceEntry, MaterialAppearance,
-    BODY_VISUAL, EARLIER_BODY_PRESENTATION, FEATURE_APPEARANCE,
+    f3d_with_a_node_guid_after_the_material, f3d_with_appearance_record,
+    f3d_with_appearance_record_and_assets, f3d_with_body_entry, f3d_with_body_libraries,
+    f3d_with_body_visual, f3d_with_body_visual_and_assets, f3d_with_material_appearance,
+    f3d_with_painted_face, f3d_with_unnamed_body, FaceEntry, MaterialAppearance, UnnamedBody,
+    BODY_VISUAL, BROWSER_NODE, EARLIER_BODY_PRESENTATION, FEATURE_APPEARANCE,
 };
 use crate::test_support::push_reference_u64;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
@@ -189,13 +190,250 @@ fn a_body_entry_that_leads_to_the_end_of_its_record_states_the_appearance_of_the
 
 #[test]
 fn an_unread_appearance_of_a_body_charges_a_loss() {
-    for (names_body, asset) in [(false, true), (true, false)] {
+    for names_body in [false, true] {
         let stated = MaterialAppearance {
             names_body,
-            asset,
+            asset: false,
             version: 18,
         };
         assert_eq!(material_appearance(stated), (Vec::new(), 1, 0));
+    }
+}
+
+/// The appearances of the body, and the counts of the unread, the version, and
+/// the owner losses.
+fn unnamed_body(stated: UnnamedBody<'_>) -> (Vec<String>, usize, usize, usize) {
+    let bytes = f3d_with_unnamed_body(&synthetic_geometry_smbh(), stated);
+    let owner = count_losses(
+        &decode(bytes.clone()),
+        "material.body-appearance-owner-assumed",
+    );
+    let (shown, unread, version) = body_appearance(bytes);
+    (shown, unread, version, owner)
+}
+
+const UNNAMED: UnnamedBody<'_> = UnnamedBody {
+    library: APPEARANCE_LIBRARY_ID,
+    version: 18,
+    guid: true,
+    nodes: &[],
+    node_type: BROWSER_NODE,
+    other: None,
+};
+const LIBRARIES: [&str; 2] = [APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID];
+
+/// The body-map pair with the index of the record names the body when no
+/// browser node has the GUID of the record.
+#[test]
+fn a_body_record_without_a_browser_node_states_the_appearance_of_its_body() {
+    let bound = || vec![BODY_VISUAL.to_owned()];
+    for library in LIBRARIES {
+        for (version, expected) in [
+            (15, (bound(), 0, 0, 1)),
+            (17, (bound(), 0, 1, 1)),
+            (18, (bound(), 0, 0, 1)),
+            (20, (Vec::new(), 1, 0, 0)),
+        ] {
+            for guid in [false, true] {
+                let stated = UnnamedBody {
+                    library,
+                    version,
+                    guid,
+                    ..UNNAMED
+                };
+                assert_eq!(unnamed_body(stated), expected, "{library} {version} {guid}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_current_body_record_without_a_guid_stays_unread() {
+    for library in LIBRARIES {
+        let stated = UnnamedBody {
+            library,
+            version: 19,
+            guid: false,
+            ..UNNAMED
+        };
+        assert_eq!(unnamed_body(stated), (Vec::new(), 1, 0, 0), "{library}");
+    }
+}
+
+/// The scene node of the record names the body. The browser node of the body
+/// stores `0` in the byte after the hidden flag.
+#[test]
+fn a_current_body_record_with_a_node_of_the_other_form_states_its_appearance() {
+    for library in LIBRARIES {
+        let stated = UnnamedBody {
+            library,
+            version: 19,
+            nodes: &[(0, 985)],
+            ..UNNAMED
+        };
+        let bound = vec![BODY_VISUAL.to_owned()];
+        assert_eq!(unnamed_body(stated), (bound, 0, 0, 0), "{library}");
+    }
+}
+
+#[test]
+fn the_material_record_of_a_body_confirms_the_equal_token_of_a_second_record() {
+    for (visual, assumed) in [(OTHER_VISUAL, 1), (BODY_VISUAL, 0)] {
+        let stated = UnnamedBody {
+            library: PHYSICAL_MATERIAL_LIBRARY_ID,
+            nodes: &[(1, 985)],
+            other: Some((visual, true)),
+            ..UNNAMED
+        };
+        let result = decode(f3d_with_unnamed_body(&synthetic_geometry_smbh(), stated));
+        let owners = count_losses(&result, "material.body-appearance-owner-assumed");
+        assert_eq!(owners, assumed, "{visual}");
+    }
+}
+
+/// The body map adds nothing to a record that names its body, so the two
+/// records are overrides of one rank.
+#[test]
+fn a_record_that_names_its_body_is_no_fallback_for_a_second_record() {
+    let stated = UnnamedBody {
+        nodes: &[(1, 985)],
+        other: Some((OTHER_VISUAL, true)),
+        ..UNNAMED
+    };
+    let result = decode(f3d_with_unnamed_body(&synthetic_geometry_smbh(), stated));
+    for (code, charged) in [
+        ("appearance.body-override-superseded", 1),
+        ("appearance.body-override-precedence-assumed", 0),
+    ] {
+        assert_eq!(count_losses(&result, code), charged, "{code}");
+    }
+}
+
+/// A browser node with the GUID of the record names another body, and several
+/// such nodes name no single one.
+#[test]
+fn a_body_record_with_the_browser_node_of_another_body_states_no_appearance() {
+    for library in LIBRARIES {
+        for nodes in [
+            &[(1, 1)][..],
+            &[(1, 1), (1, 2)],
+            &[(0, 1)],
+            &[(0, 985), (0, 1)],
+        ] {
+            let stated = UnnamedBody {
+                library,
+                nodes,
+                ..UNNAMED
+            };
+            assert_eq!(
+                unnamed_body(stated),
+                (Vec::new(), 1, 0, 0),
+                "{library} {nodes:?}"
+            );
+        }
+    }
+}
+
+/// A reference with a zero target names no body.
+#[test]
+fn a_browser_node_of_the_body_or_of_no_body_agrees_with_the_body_map() {
+    for library in LIBRARIES {
+        for nodes in [&[(0, 985)][..], &[(0, 0)], &[(1, 0)]] {
+            let stated = UnnamedBody {
+                library,
+                nodes,
+                ..UNNAMED
+            };
+            let bound = vec![BODY_VISUAL.to_owned()];
+            assert_eq!(
+                unnamed_body(stated),
+                (bound, 0, 0, 1),
+                "{library} {nodes:?}"
+            );
+        }
+    }
+}
+
+/// A scope stores the GUID, a zero byte, a form byte, the reference count `1`,
+/// and a marked reference to the body-presentation record. It is no browser
+/// node, so the body map joins the record.
+#[test]
+fn a_scope_with_the_guid_of_a_record_is_no_browser_node() {
+    for library in LIBRARIES {
+        let stated = UnnamedBody {
+            library,
+            nodes: &[(1, (985 << 32) | 0x0100_0000)],
+            node_type: FEATURE_APPEARANCE,
+            ..UNNAMED
+        };
+        let bound = vec![BODY_VISUAL.to_owned()];
+        assert_eq!(unnamed_body(stated), (bound, 0, 0, 1), "{library}");
+    }
+}
+
+/// No registered browser node has the GUID, and the members of one follow it in
+/// another record. The owner header and the scene node of a record of type
+/// version `19` name its body, whatever the GUID names.
+#[test]
+fn a_guid_with_the_members_of_a_browser_node_names_a_body_by_assumption() {
+    for library in LIBRARIES {
+        let bound = || vec![BODY_VISUAL.to_owned()];
+        for (version, own, other) in [
+            (18, (bound(), 0, 0, 1), (Vec::new(), 1, 0, 0)),
+            (19, (bound(), 0, 0, 0), (bound(), 0, 0, 0)),
+            (20, (bound(), 0, 1, 1), (Vec::new(), 1, 0, 0)),
+        ] {
+            for (entity, expected) in [(985, own), (1, other)] {
+                let stated = UnnamedBody {
+                    library,
+                    version,
+                    nodes: &[(1, entity)],
+                    node_type: FEATURE_APPEARANCE,
+                    ..UNNAMED
+                };
+                assert_eq!(
+                    unnamed_body(stated),
+                    expected,
+                    "{library} {version} {entity}"
+                );
+            }
+        }
+    }
+}
+
+/// The body takes the appearance from the record of another body before its
+/// own, and its own when that one is not decoded.
+#[test]
+fn a_record_that_names_the_body_precedes_one_without_a_browser_node() {
+    for library in LIBRARIES {
+        for (other, asset, shown, unread, owner, replaced) in [
+            (OTHER_VISUAL, true, OTHER_VISUAL, 0, 1, 1),
+            (OTHER_VISUAL, false, BODY_VISUAL, 1, 1, 0),
+            (BODY_VISUAL, true, BODY_VISUAL, 0, 1, 0),
+        ] {
+            let stated = UnnamedBody {
+                library,
+                other: Some((other, asset)),
+                ..UNNAMED
+            };
+            let bytes = f3d_with_unnamed_body(&synthetic_geometry_smbh(), stated);
+            let result = decode(bytes.clone());
+            assert_eq!(
+                body_appearance(bytes),
+                (vec![shown.to_owned()], unread, 0),
+                "{library} {other} {asset}"
+            );
+            for (code, charged) in [
+                ("material.body-appearance-owner-assumed", owner),
+                ("appearance.body-override-precedence-assumed", replaced),
+            ] {
+                assert_eq!(
+                    count_losses(&result, code),
+                    charged,
+                    "{code} {library} {other} {asset}"
+                );
+            }
+        }
     }
 }
 
@@ -368,5 +606,22 @@ fn an_appearance_from_the_record_of_another_body_charges_the_assumption() {
         );
         assert_eq!(owners, assumed, "{visual}");
         assert_eq!(body_appearance(bytes).0, [visual]);
+    }
+}
+
+/// The GUID of each of these nodes, and of a record of another type with the
+/// members of a node, is no visual token.
+#[test]
+fn a_node_guid_after_the_material_is_no_unread_token() {
+    for (node_type, nodes, unread) in [
+        (BROWSER_NODE, &[][..], 1),
+        (BROWSER_NODE, &[(1, 0)], 0),
+        (BROWSER_NODE, &[(0, 985)], 0),
+        (FEATURE_APPEARANCE, &[(1, 985)], 0),
+    ] {
+        let smbh = synthetic_geometry_smbh();
+        let bytes = f3d_with_a_node_guid_after_the_material(&smbh, node_type, nodes);
+        let (bound, charged, _) = body_appearance(bytes);
+        assert_eq!((bound, charged), (Vec::new(), unread), "{nodes:?}");
     }
 }
