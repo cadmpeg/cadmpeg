@@ -19,7 +19,7 @@ use crate::ids::{BodyId, ProductDefinitionId, UnknownId};
 use crate::report::decode::{DecodeTransfer, TransferOutcome};
 use crate::report::loss::LossNote;
 use crate::source_fidelity::{RetainedSourceRecord, SourceFidelity};
-use crate::unknown::part::{Cause, Part};
+use crate::unknown::part::{Cause, DecodeParts, Part};
 use crate::{SourceProvenance, StreamName};
 
 const BODY: &str = "test:model:body#1";

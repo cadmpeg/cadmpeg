@@ -354,7 +354,7 @@ impl<'a> Index<'a> {
             return records.get(&key).copied();
         }
         let mut others = records
-            .range(&key..)
+            .range::<[String; N], _>(&key..)
             .take_while(|(other, _)| other[..state] == key[..state])
             .filter(|(other, _)| other[state + 1..] == key[state + 1..])
             .map(|(_, record)| *record);
