@@ -444,7 +444,7 @@ fn patch_asm_geometry(
                 bytes,
                 record,
                 asm_nurbs_curve_edit(edit),
-                CacheTarget::First,
+                CacheTarget::Solved,
             )?;
         }
         let tolerant_curve_id = format!("f3d:brep:tolerant-coedge-curve#{}", record.index);
@@ -464,14 +464,14 @@ fn patch_asm_geometry(
                         curve: &native_curve,
                         periodic: edit.periodic,
                     },
-                    CacheTarget::First,
+                    CacheTarget::Solved,
                 )?;
             } else {
                 asm_edits.patch_nurbs_curve(
                     bytes,
                     record,
                     asm_nurbs_curve_edit(edit),
-                    CacheTarget::First,
+                    CacheTarget::Solved,
                 )?;
             }
         }
@@ -490,7 +490,7 @@ fn patch_asm_geometry(
                 bytes,
                 record,
                 asm_nurbs_curve_edit(edit),
-                CacheTarget::First,
+                CacheTarget::Solved,
             )?;
         }
         let spine_id = format!("f3d:brep:procedural_surface#{}:spine", record.index);
