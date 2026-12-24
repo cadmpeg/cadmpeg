@@ -1299,3 +1299,48 @@ fn recipe_reference_suffix_accepts_counted_multi_entry_and_rejects_malformed() {
     multi_extra_two_zeros.extend_from_slice(&[0, 0]);
     assert!(!super::recipe_reference_suffix(&multi_extra_two_zeros));
 }
+
+#[test]
+fn a_recipe_takes_named_faces_with_a_discriminator_where_it_joins_no_other() {
+    use super::RecipeTags;
+    use crate::records::dimensions::DesignRecipeReference;
+
+    let tag = |attribute: u32, ordinal: u32, face: &str, discriminator| PersistentSubentityTag {
+        id: format!("f3d:design:persistent-subentity-tag#{attribute}:{ordinal}"),
+        target: AttributeTarget::Face(FaceId::mint(face).expect("identity grammar")),
+        selector: 1,
+        token: cadmpeg_core::text::NonBlankString::new("2").unwrap(),
+        token_integer: 0,
+        discriminator,
+        design_references: vec![40],
+        ordinal,
+    };
+    let mut name: DesignRecipeReference = json::from_value(cadmpeg_core::json!({
+        "selector": 1, "selector_offset": 0, "token": "2", "token_offset": 8,
+        "discriminator": 0x0400_0200, "design_reference": 40,
+        "design_reference_offset": 13,
+    }))
+    .unwrap();
+    // The attribute 2 holds a zero and a nonzero group.
+    let tags = [
+        tag(1, 0, "f3d:brep:entity#10", 0),
+        tag(2, 0, "f3d:brep:entity#20", 0),
+        tag(2, 1, "f3d:brep:entity#20", 0x0400_0200),
+        tag(3, 0, "f3d:brep:entity#30", 0x0400_0100),
+    ];
+    let owner = "f3d:design:edge-operand#1";
+    let all = RecipeTags::new(&tags);
+    all.bind(&mut name, owner);
+    let names = [name];
+    let faces = |tags: &RecipeTags<'_>, names: &[DesignRecipeReference]| {
+        tags.recipe_faces(40, names, owner)
+            .iter()
+            .map(|face| face.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names[0].candidate_faces.len(), 1);
+    assert_eq!(faces(&all, &names), ["f3d:brep:entity#10"]);
+    let other = RecipeTags::new(&tags[1..]);
+    assert_eq!(faces(&other, &names), ["f3d:brep:entity#20"]);
+    assert!(faces(&other, &[]).is_empty());
+}
