@@ -944,13 +944,18 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The form of every body that the feature of `scope` produces.
+    /// The form of every body that the feature of `scope` produces. Where it has
+    /// no current output body, the bodies that its history transition inserts
+    /// give the form.
     pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
         let mut kinds = scope
             .output_bodies
             .iter()
             .map(|output| self.index.bodies.get(output).map(|body| body.kind));
-        let kind = kinds.next()??;
+        let kind = match kinds.next() {
+            Some(kind) => kind?,
+            None => scope.inserted_body_kind?,
+        };
         kinds.all(|other| other == Some(kind)).then_some(())?;
         match kind {
             BodyKind::Solid => Some(BodyForm::Solid),

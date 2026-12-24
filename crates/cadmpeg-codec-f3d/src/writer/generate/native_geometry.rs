@@ -677,14 +677,16 @@ fn native_procedural_surface_definition(
                     .ok_or_else(|| {
                         CodecError::Malformed("taper reference curve is missing".into())
                     })?;
-                let reference = native_spline_field_curve(
-                    reference.geometry.solved().ok_or_else(|| {
-                        cadmpeg_core::CodecError::NotImplemented(
-                            "carrier has no solved geometry".into(),
-                        )
-                    })?,
-                    native_pcurve_knot_domain(pcurve.as_ref())?,
-                )?;
+                let solved_reference = || -> Result<NurbsCurve, CodecError> {
+                    native_spline_field_curve(
+                        reference.geometry.solved().ok_or_else(|| {
+                            cadmpeg_core::CodecError::NotImplemented(
+                                "carrier has no solved geometry".into(),
+                            )
+                        })?,
+                        native_pcurve_knot_domain(pcurve.as_ref())?,
+                    )
+                };
                 let subtype = match taper {
                     cadmpeg_ir::geometry::procedural_surfaces::TaperSurfaceKind::Standard {} => {
                         "taper_spl_sur"
@@ -724,7 +726,14 @@ fn native_procedural_surface_definition(
                         &support.geometry,
                         &form.support_bounds,
                     )?;
-                    native_nurbs_curve(bytes, &reference)?;
+                    if matches!(
+                        reference.geometry,
+                        CurveGeometry::Procedural { cache: None, .. }
+                    ) {
+                        native_embedded_cacheless_helix(bytes, owners, &reference.id)?;
+                    } else {
+                        native_nurbs_curve(bytes, &solved_reference()?)?;
+                    }
                     for value in form.reference_endpoints {
                         native_optional_f64(bytes, value);
                     }
@@ -743,7 +752,7 @@ fn native_procedural_surface_definition(
                 bytes.push(0x0f);
                 native_ident(bytes, subtype)?;
                 native_embedded_surface(bytes, &support.geometry)?;
-                native_nurbs_curve(bytes, &reference)?;
+                native_nurbs_curve(bytes, &solved_reference()?)?;
                 native_optional_support_pcurve(bytes, &support.geometry, pcurve.as_ref())?;
                 native_f64(bytes, parameter.get());
                 native_nurbs_surface(bytes, solved_cache)?;
@@ -5840,6 +5849,41 @@ pub(super) fn native_cacheless_procedural_curve(
             procedural.id
         )));
     };
+    native_intcurve_base(bytes, false)?;
+    native_helix_scope(bytes, helix_payload)?;
+    Ok(true)
+}
+
+/// Write a cacheless helix into an embedded curve field: `intcurve`, the
+/// forward sense, and the inline `helix_int_cur` scope.
+fn native_embedded_cacheless_helix(
+    bytes: &mut Vec<u8>,
+    owners: &ProceduralOwners<'_>,
+    curve_id: &CurveId,
+) -> Result<(), CodecError> {
+    let helix_payload = match owners.curve(curve_id) {
+        [procedural] => match procedural.definition() {
+            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(helix) => {
+                Some(helix)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+    .ok_or_else(|| {
+        CodecError::NotImplemented(format!(
+            "source-less F3D cannot serialize embedded cacheless curve {curve_id}"
+        ))
+    })?;
+    native_ident(bytes, "intcurve")?;
+    bytes.push(native_bool(false));
+    native_helix_scope(bytes, helix_payload)
+}
+
+fn native_helix_scope(
+    bytes: &mut Vec<u8>,
+    helix_payload: &cadmpeg_ir::geometry::helix::HelixCurveConstruction,
+) -> Result<(), CodecError> {
     let angle_range = helix_payload.angle_range();
     let center = helix_payload.center().as_raw();
     let major = helix_payload.major();
@@ -5848,7 +5892,6 @@ pub(super) fn native_cacheless_procedural_curve(
     let apex_factor = helix_payload.apex_factor();
     let axis = helix_payload.axis();
 
-    native_intcurve_base(bytes, false)?;
     bytes.push(0x0f);
     native_ident(bytes, "helix_int_cur")?;
     for value in *angle_range {
@@ -5876,7 +5919,7 @@ pub(super) fn native_cacheless_procedural_curve(
     native_f64(bytes, apex_factor.get());
     native_vector(bytes, [axis.x, axis.y, axis.z]);
     bytes.push(0x10);
-    Ok(true)
+    Ok(())
 }
 
 fn native_embedded_surface(
