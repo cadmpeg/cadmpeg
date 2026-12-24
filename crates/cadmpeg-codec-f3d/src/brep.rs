@@ -40,6 +40,10 @@ pub(crate) struct Brep {
     pub(crate) persistent_design_links: Vec<PersistentDesignLink>,
     /// Variable-width persistent tag groups attached to solved faces and edges.
     pub(crate) persistent_subentity_tags: Vec<PersistentSubentityTag>,
+    /// Face tag groups of the bodies outside the current model that carry a
+    /// name of a current face.
+    #[serde(skip)]
+    pub(crate) replaced_subentity_tags: Vec<PersistentSubentityTag>,
     /// Original authoring times attached to solved entities.
     pub(crate) creation_timestamps: Vec<CreationTimestamp>,
     /// Sketch-region bodies removed from keyless blobs.
@@ -77,6 +81,7 @@ impl Brep {
             sketch_curve_links,
             persistent_design_links,
             persistent_subentity_tags,
+            replaced_subentity_tags: Vec::new(),
             creation_timestamps,
             sketch_region_bodies_omitted: 0,
             ordinal_blobs: BTreeSet::new(),
@@ -148,6 +153,7 @@ impl Brep {
             sketch_curve_links,
             persistent_design_links,
             persistent_subentity_tags,
+            replaced_subentity_tags,
             creation_timestamps,
         );
     }

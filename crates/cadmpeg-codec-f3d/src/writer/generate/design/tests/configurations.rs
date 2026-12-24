@@ -6,9 +6,10 @@ use std::collections::BTreeSet;
 use cadmpeg_ir::design::configuration::{
     DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
 };
-use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{parse, Expression, Neutral};
-use cadmpeg_ir::design::ids::ConfigurationId;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::CadIr;
 
@@ -18,7 +19,7 @@ use super::{
 };
 use crate::integration_tests::configuration_wire::{length_override, test_row};
 use crate::loss::F3dLossCode;
-use crate::records::configuration::table::{ColumnTarget, ConfiguredValue};
+use crate::records::configuration::table::{set_cell, CellData, ColumnTarget, ConfiguredValue};
 use crate::records::configuration::{
     DesignConfiguration as NativeConfiguration, DesignConfigurationKind,
 };
@@ -381,22 +382,20 @@ fn a_driven_dimension_keeps_its_configuration_binding_when_the_timeline_is_gener
     assert_no_parameter_value_loss(&report, &decoded, "gap", "Gap");
 }
 
-#[test]
-fn configuration_feature_columns_bind_the_emitted_sketch_scope() {
-    let mut ir = configured(super::dimensions::on_xy(), "gap", 20.0, 30.0);
-    let sketch = ir
-        .design
+/// The sketch feature of `ir`.
+fn sketch_feature(ir: &CadIr) -> Option<FeatureId> {
+    ir.design
         .features
         .iter()
-        .find(|feature| {
-            matches!(
-                feature.definition.operation,
-                cadmpeg_ir::design::feature::FeatureOperation::Sketch(_)
-            )
-        })
-        .unwrap()
-        .id
-        .clone();
+        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
+        .map(|feature| feature.id.clone())
+}
+
+/// The decode, without its source, of a design whose active configuration
+/// `A` computes the sketch and whose configuration `B` suppresses it.
+fn decoded_with_a_sketch_column() -> CadIr {
+    let mut ir = configured(super::dimensions::on_xy(), "gap", 20.0, 30.0);
+    let sketch = sketch_feature(&ir).unwrap();
     ir.design.configurations[1].overrides.features.insert(
         sketch,
         FeatureStateOverride {
@@ -405,6 +404,13 @@ fn configuration_feature_columns_bind_the_emitted_sketch_scope() {
         },
     );
     let (_, mut decoded) = write(&ir);
+    decoded.source = None;
+    decoded
+}
+
+#[test]
+fn configuration_feature_columns_bind_the_emitted_sketch_scope() {
+    let decoded = decoded_with_a_sketch_column();
     let native = f3d_native(&decoded);
     let sketch = native
         .design_parameter_scopes
@@ -430,7 +436,6 @@ fn configuration_feature_columns_bind_the_emitted_sketch_scope() {
             .and_then(|state| state.suppressed),
         Some(true)
     );
-    decoded.source = None;
     let (_, rewritten) = write(&decoded);
     assert!(rewritten
         .design
@@ -442,6 +447,101 @@ fn configuration_feature_columns_bind_the_emitted_sketch_scope() {
             .features
             .values()
             .any(|state| state.suppressed == Some(true))));
+}
+
+/// State in the active configuration of `ir` whether `sketch` is suppressed.
+fn state_in_active(ir: &mut CadIr, sketch: FeatureId, suppressed: bool) {
+    let active = ir.design.scopes[0].active_configuration.clone();
+    let row = ir
+        .design
+        .configurations
+        .iter_mut()
+        .find(|row| Some(&row.id) == active.as_ref())
+        .unwrap();
+    row.overrides.features.insert(
+        sketch,
+        FeatureStateOverride {
+            suppressed: Some(suppressed),
+            definition: None,
+        },
+    );
+}
+
+/// The Design stream stores the state of the active row (f3d.md §1.2), and
+/// the writer writes no suppressed sketch.
+#[test]
+fn a_rewritten_design_omits_the_sketch_that_the_active_configuration_suppresses() {
+    let mut decoded = decoded_with_a_sketch_column();
+    let sketch = sketch_feature(&decoded).unwrap();
+    state_in_active(&mut decoded, sketch, true);
+    let (report, rewritten) = write(&decoded);
+    assert!(sketch_feature(&rewritten).is_none(), "{:#?}", report.losses);
+    assert_active_row_agrees(&report);
+}
+
+/// The stored cell of the active row suppresses the sketch, as the Design
+/// stream it belongs to does. The written stream holds the state that the
+/// design gives the row (f3d.md §1.2), so the written cell does too.
+#[test]
+fn a_rewritten_design_holds_the_sketch_that_the_active_configuration_computes() {
+    let mut decoded = decoded_with_a_sketch_column();
+    update_f3d_native(&mut decoded, |native| {
+        for scope in &mut native.design_parameter_scopes {
+            if scope.source_kind_name() == "Sketch" {
+                let flags = scope.tail_flags.as_mut().unwrap();
+                flags.suppression = [true, true];
+                flags.no_result = true;
+            }
+        }
+        for document in &mut native.design_configurations {
+            let mut payload = document.payload().clone();
+            for table in document.tables() {
+                for column in &table.columns {
+                    if matches!(column.target, ColumnTarget::Feature(_)) {
+                        let row = table.rows.iter().find(|row| row.name == "A").unwrap();
+                        set_cell(
+                            &mut payload,
+                            table.position,
+                            &row.id,
+                            &column.id,
+                            Some(&CellData::Computed(false)),
+                        );
+                    }
+                }
+            }
+            *document = document.with_payload(payload).unwrap();
+        }
+    });
+    let sketch = sketch_feature(&decoded).unwrap();
+    decoded
+        .design
+        .features
+        .iter_mut()
+        .find(|feature| feature.id == sketch)
+        .unwrap()
+        .suppressed = Some(Dimension::Literal(true));
+    state_in_active(&mut decoded, sketch, false);
+    let (report, rewritten) = write(&decoded);
+    let sketch = sketch_feature(&rewritten).expect("the written sketch");
+    let sketch = rewritten
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id == sketch)
+        .unwrap();
+    assert!(!sketch.is_suppressed(), "{:?}", sketch.suppressed);
+    assert_active_row_agrees(&report);
+}
+
+#[track_caller]
+fn assert_active_row_agrees(report: &cadmpeg_ir::report::export::ExportReport) {
+    assert!(
+        loss(report, "export/value.unwritable")
+            .iter()
+            .all(|message| !message.contains("states these features otherwise")),
+        "{:#?}",
+        report.losses
+    );
 }
 
 #[test]

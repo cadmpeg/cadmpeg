@@ -17,6 +17,7 @@ use crate::history_records::states::{
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -55,22 +56,23 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         let hist_slice = histories.get();
         let chunk_size = (operands.len() / workers).clamp(8, 64);
         let chunks = operands.chunks(chunk_size).collect::<Vec<_>>();
-        crate::scoped::ordered(chunks.len(), |ci| {
-            let base = ci * chunk_size;
-            chunks[ci]
-                .iter()
-                .enumerate()
-                .filter(|(_, operand)| !is_finalized(&operand.id))
-                .filter_map(|(offset, operand)| {
-                    let (history, state, previous) =
-                        body_recipe_operand_state_indexes(operand, &scopes_by_key, hist_slice)?;
-                    Some((history, previous, (base + offset, state)))
-                })
-                .collect::<Vec<_>>()
-        })
-        .into_iter()
-        .flatten()
-        .collect()
+        Schedule::at_once(workers)
+            .map(chunks.len(), |ci| {
+                let base = ci * chunk_size;
+                chunks[ci]
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, operand)| !is_finalized(&operand.id))
+                    .filter_map(|(offset, operand)| {
+                        let (history, state, previous) =
+                            body_recipe_operand_state_indexes(operand, &scopes_by_key, hist_slice)?;
+                        Some((history, previous, (base + offset, state)))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .into_iter()
+            .flatten()
+            .collect()
     } else {
         operands
             .iter()

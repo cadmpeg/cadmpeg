@@ -36,7 +36,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::transform::Transform;
@@ -174,25 +174,10 @@ pub(crate) fn project(
         let empty_tip = source.property(&body.read.object, "Tip").is_some_and(|property| {
             property.type_name == "App::PropertyLink" && matches!(property.values(), [value] if value.tag == "Link" && value.attributes.get("value").is_some_and(String::is_empty))
         });
-        let (rollback, at) = match tip_position {
-            Some(index) => (
-                Some(
-                    members
-                        .get(index + 1)
-                        .map_or(Rollback::End, |next| Rollback::Before(next.clone())),
-                ),
-                Position::After(members[index].clone()),
-            ),
-            None if empty_tip => (
-                Some(
-                    members
-                        .first()
-                        .map_or(Rollback::End, |first| Rollback::Before(first.clone())),
-                ),
-                Position::Start(id.clone()),
-            ),
-            None => (None, Position::After(Member::Container(id.clone()))),
-        };
+        let built = tip_position
+            .map(|index| index + 1)
+            .or_else(|| empty_tip.then_some(0));
+        let (rollback, at) = Rollback::built_through(&id, &members, built);
         current.push(CurrentState {
             at,
             bodies: body.read.outputs.clone(),
@@ -268,14 +253,10 @@ pub(crate) fn project(
     );
     let unheld = bindings::unheld([&document.read.parameters, &minted], objects, properties);
     let design_scope = |current| DesignScope {
-        definition,
         roots,
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
         occurrences: joints.grounded,
         current,
-        unproduced: BTreeSet::new(),
-        unstated: None,
+        ..DesignScope::new(definition)
     };
     if !ctx.wants(Product::ModelingHistory) {
         if features.is_empty() && parameters.is_empty() {
@@ -372,8 +353,7 @@ pub(crate) fn project(
             let read = history.features.get(&feature.id);
             grouped.contains(&Member::Feature(feature.id.clone()))
                 && read.is_some_and(|read| !read.outputs.is_empty())
-                && !matches!(feature.suppressed, Some(Dimension::Literal(true)))
-                && !feature.definition.operation.cannot_change_state()
+                && !feature.is_stateless()
         })
         .map(|feature| &feature.id)
         .chain(body_containers.keys())
@@ -482,64 +462,8 @@ pub(crate) fn state_unproduced(ir: &mut CadIr) {
     let Some(scope) = ir.design.scopes.first() else {
         return;
     };
-    let spanned = spanned_definitions(
-        &ir.model.product_definitions,
-        &ir.model.occurrences,
-        &scope.definition,
-    );
-    let unproduced = ir.unproduced_bodies(scope, |definition| spanned.contains(definition));
+    let unproduced = ir.unproduced_bodies(scope);
     ir.design.scopes[0].unproduced = unproduced;
-}
-
-/// The root definition `root` and the definitions its scope spans (§5.1):
-/// each `Embedded` definition that no occurrence places, and each `Embedded`
-/// definition an occurrence of a spanned definition places.
-fn spanned_definitions<'a>(
-    definitions: &'a [ProductDefinition],
-    occurrences: &[cadmpeg_ir::products::Occurrence],
-    root: &'a ProductDefinitionId,
-) -> BTreeSet<&'a ProductDefinitionId> {
-    let embedded = |definition: &ProductDefinition| matches!(definition.storage, Storage::Embedded);
-    let placed = occurrences
-        .iter()
-        .map(|occurrence| &occurrence.prototype)
-        .collect::<BTreeSet<_>>();
-    let prototypes = occurrences
-        .iter()
-        .map(|occurrence| (&occurrence.id, &occurrence.prototype))
-        .collect::<BTreeMap<_, _>>();
-    let by_id = definitions
-        .iter()
-        .rev()
-        .map(|row| (&row.id, row))
-        .collect::<BTreeMap<_, _>>();
-    let mut spanned = BTreeSet::from([root]);
-    let mut pending = vec![root];
-    for definition in definitions {
-        if embedded(definition)
-            && !placed.contains(&definition.id)
-            && spanned.insert(&definition.id)
-        {
-            pending.push(&definition.id);
-        }
-    }
-    while let Some(id) = pending.pop() {
-        let Some(definition) = by_id.get(id) else {
-            continue;
-        };
-        for occurrence in &definition.occurrences {
-            let Some(prototype) = prototypes
-                .get(occurrence)
-                .and_then(|prototype| by_id.get(*prototype).copied())
-            else {
-                continue;
-            };
-            if embedded(prototype) && spanned.insert(&prototype.id) {
-                pending.push(&prototype.id);
-            }
-        }
-    }
-    spanned
 }
 
 /// The `Place` or `PlaceSet` feature of each `App::Link` and each array of
@@ -553,16 +477,12 @@ fn places(
     nodes: &ProductNodes,
     losses: &mut Vec<LossNote>,
 ) -> Vec<Feature> {
-    let spanned = spanned_definitions(
-        &ir.model.product_definitions,
-        &ir.model.occurrences,
-        definition,
-    );
+    let spanned = ir.spanned_definitions(definition);
     let owned = ir
         .model
         .product_definitions
         .iter()
-        .filter(|definition| spanned.contains(&definition.id))
+        .filter(|definition| spanned.contains(definition.id.as_str()))
         .flat_map(|definition| &definition.occurrences)
         .collect::<BTreeSet<_>>();
     let mut by_object = HashMap::<&str, Vec<&Occurrence>>::new();
@@ -829,6 +749,20 @@ impl<'a> Source<'a> {
     /// The property `name` that object `object` stores.
     fn property(&self, object: &str, name: &str) -> Option<&'a PropertyRecord> {
         self.properties.get(&(object, name)).copied()
+    }
+
+    /// The properties that each of `objects` stores, by name.
+    fn stored_by(&self, objects: &BTreeSet<&str>) -> HashMap<&'a str, Vec<&'a PropertyRecord>> {
+        let mut stored = HashMap::<_, Vec<_>>::new();
+        for (&(owner, _), &property) in &self.properties {
+            if objects.contains(owner) && !property.is_transient() {
+                stored.entry(owner).or_default().push(property);
+            }
+        }
+        for owned in stored.values_mut() {
+            owned.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+        }
+        stored
     }
 
     /// The `Label` that object `object` stores, its user-visible name.

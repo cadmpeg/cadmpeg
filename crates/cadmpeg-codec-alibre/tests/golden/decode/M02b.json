@@ -171,7 +171,7 @@
                             "value": {
                               "kind": "generated",
                               "value": {
-                                "feature": "alibre:step:feature#159",
+                                "feature": "alibre:m1@step:feature#159",
                                 "kind": "face",
                                 "role": {
                                   "kind": "start"
@@ -215,7 +215,7 @@
                             "value": {
                               "kind": "generated",
                               "value": {
-                                "feature": "alibre:step:feature#216",
+                                "feature": "alibre:m0@step:feature#216",
                                 "kind": "face",
                                 "role": {
                                   "kind": "end"
@@ -319,10 +319,10 @@
                             "value": {
                               "kind": "generated",
                               "value": {
-                                "feature": "alibre:step:feature#159",
+                                "feature": "alibre:m1@step:feature#159",
                                 "generator": {
                                   "kind": "sketch_entity",
-                                  "value": "alibre:step:sketch-entity#128"
+                                  "value": "alibre:m1@step:sketch-entity#128"
                                 },
                                 "kind": "face",
                                 "role": {
@@ -367,7 +367,7 @@
                             "value": {
                               "kind": "generated",
                               "value": {
-                                "feature": "alibre:step:feature#218",
+                                "feature": "alibre:m0@step:feature#218",
                                 "index": 65537,
                                 "kind": "face",
                                 "role": {
@@ -799,7 +799,7 @@
                     "kind": "input"
                   },
                   "native": [
-                    "alibre:m0@topology-signature:#0"
+                    "alibre:topology-signature:#0"
                   ],
                   "picks": {
                     "kind": "named",
@@ -2353,7 +2353,7 @@
                       "kind": "input"
                     },
                     "native": [
-                      "alibre:m0@topology-signature:#0"
+                      "alibre:topology-signature:#0"
                     ],
                     "picks": {
                       "kind": "named",
@@ -7311,7 +7311,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS; the component references of CONSTITUENTS repeat those of STEP_DATA",
+        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION",
         "severity": "warning"
       },
       {
@@ -8563,9 +8563,12 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "b1b8c17035fca13f8dba08ca037dedd8f1a6e9c218b26098488a912dee719e71",
+    "content_digest": "9c81c4c47074a8273079364ba42da172edf833dfadcb67a00438a56c77355c3f",
     "decode_digest": "6a371f3283b1d682938234521183a10af7dba505b1ad955df0917a2b0cc21314",
-    "file_digests": {},
+    "file_digests": {
+      "alibre:xref:product-definition#m0": "12957dc3b1666b015a74c36b5b7f92a6cd229b64f263fcc2776022f26dd01b0a",
+      "alibre:xref:product-definition#m1": "894c87f8bfdf52eedf3c1ec56cb94c3e6bf94b663c6bcd5bf4abf660aef4393f"
+    },
     "retained_records": {},
     "unrepresented": []
   }

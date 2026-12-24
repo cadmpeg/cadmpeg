@@ -2,33 +2,23 @@
 //!
 //! Family-agnostic geometry math consumed across decode families and the
 //! decode/transfer paths: knot expansion and pole counting, degree-5 jet to
-//! B-spline conversion, circular
-//! interval canonicalization, and exact circular-helix fitting.
-
-use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
+//! B-spline conversion, and circular interval canonicalization.
 
 use cadmpeg_ir::eval::edge_range::{self, snap_to_domain};
-use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::arc::{ArcPole, RationalArc};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
-const EPS_NURBS_COARSE_GEOMETRY: f64 = 1.0e-6;
 const EPS_NURBS_GEOMETRY: f64 = 1.0e-9;
 
 const EPS_PERIODIC_SWEEP: f64 = EPS_NURBS_GEOMETRY;
-const EPS_HELIX_FRAME: f64 = EPS_NURBS_GEOMETRY;
-const EPS_HELIX_RADIUS: f64 = EPS_NURBS_GEOMETRY;
-const EPS_HELIX_ORTHO: f64 = EPS_NURBS_GEOMETRY;
-const EPS_HELIX_PITCH_ALIGNMENT: f64 = EPS_NURBS_GEOMETRY;
-const EPS_RELATIVE_TOLERANCE: f64 = EPS_NURBS_COARSE_GEOMETRY;
 
 /// The arc over `angles` on the knot `domain`, within the spans that one
 /// native carrier materializes.
@@ -275,7 +265,7 @@ impl LaneRefusals {
     pub(crate) fn push_pcurve_terminal_reading(&mut self, source_offset: usize, control: u32) {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryPcurveTerminalReadingInferred.note(format!(
-                "At source offset {source_offset}, retained the stored padded single-span pcurve with terminal control {control}; the control's geometric role remains unassigned."
+                "At source offset {source_offset}, retained the stored padded pcurve with terminal control {control}; the control's geometric role remains unassigned."
             )),
         );
     }
@@ -886,6 +876,22 @@ impl LaneRefusals {
         );
     }
 
+    /// Record the `7C08` object-graph candidates the graph scan skipped at its
+    /// walk allowance.
+    pub(crate) fn push_object_graph_scan_bounded(&mut self, bounded_candidates: usize) {
+        if bounded_candidates == 0 {
+            return;
+        }
+        self.notes.push(
+            crate::loss::CatiaLossCode::SourceObjectGraphScanBounded.note(format!(
+                "The 7C08 object-graph scan reached its bound of {} walked record bytes per \
+                 input byte; {bounded_candidates} later object-graph candidates were not read, \
+                 and the features they state are absent.",
+                crate::object_graph::MAX_GRAPH_WALK_BYTES_PER_INPUT_BYTE
+            )),
+        );
+    }
+
     /// Record the object heads that both head grammars cover in a document
     /// without a head that settles the form.
     pub(crate) fn push_object_head_form_assumed(&mut self, assumed_heads: usize) {
@@ -969,6 +975,18 @@ impl LaneRefusals {
                  read without the isolated geometry frames they reference, and those \
                  surfaces stay unresolved for them.",
                 crate::families::b5::graph::MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE
+            )),
+        );
+    }
+
+    /// Record a B5 population whose surface resolution stopped at its bound.
+    pub(crate) fn push_surface_resolution_bounded(&mut self) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyObjectStreamWorkSliceExhausted.note(format!(
+                "The surfaces of one object stream name each other in a chain that the bound \
+                 of {} passes over its records does not resolve; the surfaces after the bound \
+                 stay unresolved.",
+                crate::families::b5::graph::MAX_SURFACE_RESOLUTION_PASSES
             )),
         );
     }
@@ -1454,190 +1472,6 @@ pub(crate) fn canonical_periodic_range(range: [f64; 2]) -> Option<[f64; 2]> {
     )
 }
 
-/// Angle-parameterized degree-1 cache for an exact circular helix.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct CircularHelixCache {
-    /// Piecewise-linear curve cache on the construction's angle interval.
-    pub(crate) curve: NurbsCurve,
-    /// Maximum radial sagitta deviation in model length units.
-    pub(crate) fit_tolerance: FitTolerance,
-}
-
-/// Fit a circular helix with a bounded angle-parameterized polyline cache.
-///
-/// `None` states that the construction has no exact circular helix cache;
-/// the curve still transfers. Source interval and IR lane refusals reach the
-/// sink.
-pub(crate) fn circular_helix_cache(
-    construction: &ProceduralCurveDefinition,
-    requested_tolerance: PositiveReal,
-    refusal: &mut LaneRefusals,
-    record: &str,
-) -> Option<CircularHelixCache> {
-    let requested_tolerance = requested_tolerance.get();
-    let ProceduralCurveDefinition::Helix(helix_payload) = construction else {
-        return None;
-    };
-    let angle_range = helix_payload.angle_range();
-    if !readable_range(angle_range.get(), true, refusal, record) {
-        return None;
-    }
-    let [angle_start, angle_end] = angle_range.get();
-    if !(angle_end - angle_start).is_finite() {
-        refusal.push_range(record, angle_range.get());
-        return None;
-    }
-    let major = helix_payload.major();
-    let minor = helix_payload.minor();
-    let pitch = helix_payload.pitch();
-    let apex_factor = helix_payload.apex_factor();
-    let axis = helix_payload.axis();
-
-    let axis_norm = axis.x.hypot(axis.y).hypot(axis.z);
-    let radius = major.x.hypot(major.y).hypot(major.z);
-    let minor_radius = minor.x.hypot(minor.y).hypot(minor.z);
-    let pitch_norm = pitch.x.hypot(pitch.y).hypot(pitch.z);
-    let normalized_dot = |left: &Vector3, right: &Vector3| {
-        (left.x / left.x.hypot(left.y).hypot(left.z))
-            * (right.x / right.x.hypot(right.y).hypot(right.z))
-            + (left.y / left.x.hypot(left.y).hypot(left.z))
-                * (right.y / right.x.hypot(right.y).hypot(right.z))
-            + (left.z / left.x.hypot(left.y).hypot(left.z))
-                * (right.z / right.x.hypot(right.y).hypot(right.z))
-    };
-    if !radius.is_finite()
-        || radius <= 0.0
-        || !minor_radius.is_finite()
-        || minor_radius <= 0.0
-        || !axis_norm.is_finite()
-        || (axis_norm - 1.0).abs() > EPS_HELIX_FRAME
-        || !pitch_norm.is_finite()
-        || (radius - minor_radius).abs() > EPS_HELIX_RADIUS * radius.max(minor_radius)
-        || apex_factor.get() != 0.0
-    {
-        return None;
-    }
-    let normalized_dot_major_minor = normalized_dot(major, minor);
-    let normalized_dot_major_axis = normalized_dot(major, axis);
-    let normalized_dot_minor_axis = normalized_dot(minor, axis);
-    let normalized_dot_pitch_axis = if pitch_norm == 0.0 {
-        1.0
-    } else {
-        normalized_dot(pitch, axis)
-    };
-    if !normalized_dot_major_minor.is_finite()
-        || normalized_dot_major_minor.abs() > EPS_HELIX_ORTHO
-        || !normalized_dot_major_axis.is_finite()
-        || normalized_dot_major_axis.abs() > EPS_HELIX_ORTHO
-        || !normalized_dot_minor_axis.is_finite()
-        || normalized_dot_minor_axis.abs() > EPS_HELIX_ORTHO
-        || !normalized_dot_pitch_axis.is_finite()
-        || normalized_dot_pitch_axis.abs() < 1.0 - EPS_HELIX_PITCH_ALIGNMENT
-    {
-        return None;
-    }
-    let sweep = angle_range[1] - angle_range[0];
-    if !sweep.is_finite() || sweep <= 0.0 {
-        return None;
-    }
-    let relative_tolerance = requested_tolerance / radius;
-    // The step whose chord sagitta is the requested tolerance is
-    // `2 * acos(1 - relative_tolerance)`. The requested tolerance is positive
-    // and the refusals above state `radius > 0`, so the relative tolerance is
-    // positive and `1 - relative_tolerance` never passes `acos`'s upper bound.
-    // It passes the lower bound when the tolerance reaches the diameter, and
-    // that is a stated step rather than a value out of domain: a tolerance at
-    // or past the diameter bounds every chord of the circle, so the step it
-    // states is the whole turn. Each of the three states has its own arm here.
-    let max_step = if relative_tolerance < EPS_RELATIVE_TOLERANCE {
-        2.0 * (2.0 * relative_tolerance).sqrt()
-    } else if relative_tolerance <= 2.0 {
-        2.0 * (1.0 - relative_tolerance).acos()
-    } else {
-        2.0 * std::f64::consts::PI
-    };
-    if !max_step.is_finite() || max_step <= 0.0 {
-        return None;
-    }
-    // Both refusals above bound the quotient: `sweep` and `max_step` are each
-    // finite and positive, so the quotient is positive and ceils to at least
-    // one segment. No floor stands here.
-    let segment_count = (sweep / max_step).ceil();
-    if !segment_count.is_finite() || segment_count > crate::MAX_EXACT_ARC_SPANS {
-        return None;
-    }
-    let segment_count = truncate_f64_to_usize(segment_count)?;
-    let step = sweep / f64_from_index(segment_count)?;
-    let mut samples = Vec::new();
-
-    for index in 0..=segment_count {
-        let parameter = if index == segment_count {
-            angle_range[1]
-        } else {
-            angle_range[0] + f64_from_index(index)? * step
-        };
-        if !parameter.is_finite() {
-            return None;
-        }
-        let point = circular_helix_point(construction, parameter)?;
-        samples.push((parameter, point));
-    }
-    if !samples
-        .windows(2)
-        .all(|pair| pair[0].0.is_finite() && pair[0].0 < pair[1].0)
-    {
-        return None;
-    }
-    let sine = (step * 0.25).sin();
-    let fit_tolerance = (radius * sine) * (2.0 * sine);
-
-    let mut knots = Vec::new();
-
-    knots.push(angle_range[0]);
-    knots.extend(samples.iter().map(|(parameter, _)| *parameter));
-    knots.push(angle_range[1]);
-
-    let mut controls = Vec::new();
-
-    controls.extend(samples.into_iter().map(|(_, point)| point));
-    let curve = note_refusal(
-        cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(1, knots, controls, None, false),
-        refusal,
-        record,
-    )?;
-    FitTolerance::try_new(fit_tolerance)
-        .ok()
-        .map(|fit_tolerance| CircularHelixCache {
-            curve,
-            fit_tolerance,
-        })
-}
-
-fn circular_helix_point(construction: &ProceduralCurveDefinition, angle: f64) -> Option<Point3> {
-    let ProceduralCurveDefinition::Helix(helix_payload) = construction else {
-        return None;
-    };
-    let angle_range = helix_payload.angle_range();
-    let center = helix_payload.center().as_raw();
-    let major = helix_payload.major();
-    let minor = helix_payload.minor();
-    let pitch = helix_payload.pitch();
-
-    if !angle.is_finite() || angle_range[0] >= angle_range[1] {
-        return None;
-    }
-    let revolution_fraction = angle / std::f64::consts::TAU;
-    if !revolution_fraction.is_finite() {
-        return None;
-    }
-    let point = Point3::new(
-        center.x + major.x * angle.cos() + minor.x * angle.sin() + pitch.x * revolution_fraction,
-        center.y + major.y * angle.cos() + minor.y * angle.sin() + pitch.y * revolution_fraction,
-        center.z + major.z * angle.cos() + minor.z * angle.sin() + pitch.z * revolution_fraction,
-    );
-    point.is_finite().then_some(point)
-}
-
 /// Convert degree-5 position/first/second-derivative knot jets into an exact
 /// piecewise Bézier B-spline control net, in any point dimension.
 pub(crate) fn quintic_jet_bspline<const N: usize>(
@@ -1780,12 +1614,10 @@ mod tests {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_ir::scalar::PositiveReal;
 
     use super::{
-        canonical_model_curve_range, circular_helix_cache, circular_helix_point,
-        quintic_jet_bspline, reverse_curve_geometry, reverse_helix_definition,
-        reverse_pcurve_geometry, LaneRefusals,
+        canonical_model_curve_range, quintic_jet_bspline, reverse_curve_geometry,
+        reverse_helix_definition, reverse_pcurve_geometry, LaneRefusals,
     };
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 
@@ -2178,181 +2010,6 @@ mod tests {
         .is_none());
     }
 
-    /// A circular helix of radius one and unit pitch about the z axis.
-    fn unit_circle_helix(range: [f64; 2]) -> ProceduralCurveDefinition {
-        ProceduralCurveDefinition::Helix(
-            cadmpeg_ir::geometry::helix::HelixCurveConstruction::try_new(
-                range,
-                cadmpeg_ir::geometry::helix::HelixFrame {
-                    center: Point3::new(0.0, 0.0, 0.0),
-                    major: Vector3::new(1.0, 0.0, 0.0),
-                    minor: Vector3::new(0.0, 1.0, 0.0),
-                    pitch: Vector3::new(0.0, 0.0, 1.0),
-                    axis: Vector3::new(0.0, 0.0, 1.0),
-                },
-                0.0,
-                None,
-            )
-            .expect("valid HelixCurveConstruction fixture"),
-        )
-    }
-
-    #[test]
-    fn circular_helix_cache_preserves_exact_interval_endpoints() {
-        let range = [0.125, 1.570_797_917_999_999_6];
-        let definition = unit_circle_helix(range);
-
-        let cache = circular_helix_cache(
-            &definition,
-            PositiveReal::new(1.0e-4).expect("positive fixture tolerance"),
-            &mut crate::nurbs::LaneRefusals::new(),
-            "test record",
-        )
-        .expect("valid helix");
-        assert_eq!(cache.curve.knots()[1], range[0]);
-        assert_eq!(cache.curve.knots()[cache.curve.knots().len() - 2], range[1]);
-        assert!(cache.fit_tolerance.get() > 0.0);
-    }
-
-    /// A tolerance at or past the diameter bounds every chord, so the step it
-    /// states is the whole turn.
-    ///
-    /// The three arms are value-identical to the clamp they replaced on every
-    /// input this route admits, so no test separates the shapes. What proves
-    /// the clamp is gone is the census: no clamp remains in this file.
-    /// This test states the value the whole-turn arm answers.
-    #[test]
-    fn a_relative_tolerance_at_or_past_the_diameter_states_the_whole_turn() {
-        // The sweep is longer than a half turn and shorter than a whole one,
-        // so a step of the whole turn states one segment and any shorter step
-        // states more than one.
-        let range = [0.0, 4.0];
-        let definition = unit_circle_helix(range);
-        // The major axis is a unit vector, so the radius is one and the
-        // requested tolerance is the relative tolerance.
-        let cache = |tolerance| {
-            circular_helix_cache(
-                &definition,
-                PositiveReal::new(tolerance).expect("positive fixture tolerance"),
-                &mut crate::nurbs::LaneRefusals::new(),
-                "test record",
-            )
-            .expect("a stated step")
-        };
-        let fine = cache(1.0e-4);
-        let diameter = cache(2.0);
-        let past = cache(2.5);
-        assert_eq!(past.curve.knots(), diameter.curve.knots());
-        assert_eq!(
-            past.curve.control_points(),
-            diameter.curve.control_points(),
-            "the diameter and every tolerance past it state one step"
-        );
-        assert!(fine.curve.control_points().len() > past.curve.control_points().len());
-    }
-
-    #[test]
-    fn circular_helix_frame_validation_is_scale_independent() {
-        const SMALL_ADMITTED_HELIX_RADIUS: f64 = 1.0e-10;
-        let radius = SMALL_ADMITTED_HELIX_RADIUS;
-        let definition = |minor| {
-            ProceduralCurveDefinition::Helix(
-                cadmpeg_ir::geometry::helix::HelixCurveConstruction::try_new(
-                    [0.0, 1.0],
-                    cadmpeg_ir::geometry::helix::HelixFrame {
-                        center: Point3::new(0.0, 0.0, 0.0),
-                        major: Vector3::new(radius, 0.0, 0.0),
-                        minor,
-                        pitch: Vector3::new(0.0, 0.0, 1.0),
-                        axis: Vector3::new(0.0, 0.0, 1.0),
-                    },
-                    0.0,
-                    None,
-                )
-                .expect("valid HelixCurveConstruction fixture"),
-            )
-        };
-
-        assert!(circular_helix_cache(
-            &definition(Vector3::new(0.0, radius, 0.0)),
-            PositiveReal::new(1.0e-4).expect("positive fixture tolerance"),
-            &mut crate::nurbs::LaneRefusals::new(),
-            "test record"
-        )
-        .is_some());
-        assert!(circular_helix_cache(
-            &definition(Vector3::new(0.0, 2.0 * radius, 0.0)),
-            PositiveReal::new(1.0e-4).expect("positive fixture tolerance"),
-            &mut crate::nurbs::LaneRefusals::new(),
-            "test record"
-        )
-        .is_none());
-        assert!(circular_helix_cache(
-            &definition(Vector3::new(radius, 0.0, 0.0)),
-            PositiveReal::new(1.0e-4).expect("positive fixture tolerance"),
-            &mut crate::nurbs::LaneRefusals::new(),
-            "test record"
-        )
-        .is_none());
-    }
-
-    #[test]
-    fn circular_helix_cache_rejects_invalid_frame_and_output() {
-        let definition = unit_circle_helix([0.0, 1.0]);
-        let mut non_axial_pitch = definition.clone();
-        if let ProceduralCurveDefinition::Helix(helix_payload) = &mut non_axial_pitch {
-            let angle_range = *helix_payload.angle_range();
-            let center = *helix_payload.center().as_raw();
-            let major = *helix_payload.major();
-            let minor = *helix_payload.minor();
-            let apex_factor = helix_payload.apex_factor();
-            let axis = *helix_payload.axis();
-            *helix_payload = cadmpeg_ir::geometry::helix::HelixCurveConstruction::try_new(
-                angle_range.get(),
-                cadmpeg_ir::geometry::helix::HelixFrame {
-                    center,
-                    major: major.get(),
-                    minor: minor.get(),
-                    pitch: Vector3::new(1.0, 0.0, 0.0),
-                    axis: axis.get(),
-                },
-                apex_factor.get(),
-                None,
-            )
-            .expect("valid HelixCurveConstruction fixture");
-        }
-        assert!(circular_helix_cache(
-            &non_axial_pitch,
-            PositiveReal::new(1.0e-4).expect("positive fixture tolerance"),
-            &mut crate::nurbs::LaneRefusals::new(),
-            "test record"
-        )
-        .is_none());
-
-        let overflowing_points = ProceduralCurveDefinition::Helix(
-            cadmpeg_ir::geometry::helix::HelixCurveConstruction::try_new(
-                [0.0, 1.0],
-                cadmpeg_ir::geometry::helix::HelixFrame {
-                    center: Point3::new(f64::MAX, 0.0, 0.0),
-                    major: Vector3::new(f64::MAX, 0.0, 0.0),
-                    minor: Vector3::new(0.0, f64::MAX, 0.0),
-                    pitch: Vector3::new(0.0, 0.0, 0.0),
-                    axis: Vector3::new(0.0, 0.0, 1.0),
-                },
-                0.0,
-                None,
-            )
-            .expect("valid HelixCurveConstruction fixture"),
-        );
-        assert!(circular_helix_cache(
-            &overflowing_points,
-            PositiveReal::new(f64::MAX).expect("positive fixture tolerance"),
-            &mut crate::nurbs::LaneRefusals::new(),
-            "test record"
-        )
-        .is_none());
-    }
-
     #[test]
     fn quintic_jet_rejects_nonfinite_control_net() {
         assert!(quintic_jet_bspline(
@@ -2649,19 +2306,6 @@ mod tests {
     }
 
     #[test]
-    fn circular_helix_cache_builds_a_unit_pitch_helix() {
-        let definition = unit_circle_helix([0.0, 1.0]);
-        let tolerance = PositiveReal::new(2.0).expect("positive fixture tolerance");
-        assert!(circular_helix_cache(
-            &definition,
-            tolerance,
-            &mut LaneRefusals::new(),
-            "test record"
-        )
-        .is_some());
-    }
-
-    #[test]
     fn annotation_collision_states_one_note_with_its_message() {
         let collision = cadmpeg_ir::annotations::AnnotationIdentityCollision {
             id: "catia:test:curve#duplicate".to_string(),
@@ -2680,14 +2324,6 @@ mod tests {
         let notes = refusal.take_notes();
         assert_eq!(notes.len(), 1);
         assert!(notes[0].message.contains("a5 record jet does not close"));
-    }
-
-    #[test]
-    fn a_circular_helix_counts_its_pitch_from_angle_zero() {
-        let helix = unit_circle_helix([std::f64::consts::PI, std::f64::consts::TAU]);
-        let point = circular_helix_point(&helix, std::f64::consts::PI).expect("finite helix point");
-        assert!((point.x + 1.0).abs() < DOMAIN_ROUNDING);
-        assert!((point.z - 0.5).abs() < DOMAIN_ROUNDING);
     }
 
     #[test]

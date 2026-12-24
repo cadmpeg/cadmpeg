@@ -35,6 +35,7 @@ use crate::xt::topology::{Graph, Node};
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::analytic_surface_parameters;
+use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
@@ -636,16 +637,11 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                 edge.end().and_then(|vertex| vertex_points.get(vertex)),
             ) {
                 (Some(start), Some(end)) => {
-                    let forward = Point3::distance(*start, endpoints[0].get())
-                        <= endpoint_tolerance
-                        && Point3::distance(*end, endpoints[1].get()) <= endpoint_tolerance;
-                    let reversed = Point3::distance(*start, endpoints[1].get())
-                        <= endpoint_tolerance
-                        && Point3::distance(*end, endpoints[0].get()) <= endpoint_tolerance;
-                    match (forward, reversed) {
-                        (true, false) => false,
-                        (false, true) => true,
-                        (true, true) if edge.start() == edge.end() => false,
+                    let images = [endpoints[0].get(), endpoints[1].get()];
+                    match EndMisses::new(images, [*start, *end]).within(endpoint_tolerance) {
+                        Some(EndOrder::Along) => false,
+                        Some(EndOrder::Against) => true,
+                        Some(EndOrder::Either) if edge.start() == edge.end() => false,
                         _ => continue,
                     }
                 }
@@ -942,14 +938,10 @@ fn orient_tolerant_intersection_pcurve_with_index_and_budget(
     let (Some(first), Some(second)) = (evaluate(range[0])?, evaluate(range[1])?) else {
         return Ok(None);
     };
-    let forward = Point3::distance(first, endpoints[0]) <= tolerance
-        && Point3::distance(second, endpoints[1]) <= tolerance;
-    let reversed = Point3::distance(first, endpoints[1]) <= tolerance
-        && Point3::distance(second, endpoints[0]) <= tolerance;
-    match (forward, reversed) {
-        (true, false) => Ok(Some(pcurve.clone())),
-        (false, true) => Ok(reversed_over_range(pcurve, range)),
-        (true, true) => {
+    match EndMisses::new([first, second], endpoints).within(tolerance) {
+        Some(EndOrder::Along) => Ok(Some(pcurve.clone())),
+        Some(EndOrder::Against) => Ok(reversed_over_range(pcurve, range)),
+        Some(EndOrder::Either) => {
             let Some(reversed) = reversed_over_range(pcurve, range) else {
                 return Ok(None);
             };
@@ -5318,10 +5310,9 @@ pub(super) fn pcurve_matches_edge_endpoint_contract(
         .into_iter()
         .flatten()
         .fold(0.0_f64, f64::max);
-    (Point3::distance(coincident_surface[0], edge_endpoints[0]) <= allowance
-        && Point3::distance(coincident_surface[1], edge_endpoints[1]) <= allowance)
-        || (Point3::distance(coincident_surface[0], edge_endpoints[1]) <= allowance
-            && Point3::distance(coincident_surface[1], edge_endpoints[0]) <= allowance)
+    EndMisses::new(coincident_surface, edge_endpoints)
+        .within(allowance)
+        .is_some()
 }
 
 /// The result of evaluating a pcurve's ends through its support surface

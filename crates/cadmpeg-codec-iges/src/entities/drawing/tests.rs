@@ -38,9 +38,10 @@ use cadmpeg_ir::transform::Transform;
 use super::view_frame;
 use super::{
     clipping_plane_valid, depth_clipping_valid, display_flag_valid, drawing_directory_valid,
-    drawing_property_value, has_in_plane_component, standard_color_valid, standard_line_font_valid,
-    view_directory_valid, views_visible_directory_valid, DrawingPropertyValue,
+    has_in_plane_component, standard_color_valid, standard_line_font_valid, view_directory_valid,
+    views_visible_directory_valid,
 };
+use crate::entities::properties::{property_value, PropertyValue};
 use crate::parameter::{ParameterRecord, Token, TokenValue};
 
 fn directory_entry(entity_type: i64, form: i64) -> DirectoryEntry {
@@ -197,8 +198,8 @@ fn drawing_size_accepts_finite_zero_extents() {
     );
 
     assert_eq!(
-        drawing_property_value(16, &record),
-        Some(DrawingPropertyValue::Size(
+        property_value(16, &record),
+        Some(PropertyValue::Size(
             cadmpeg_ir::units::FiniteVector::new([0.0, 0.0]).expect("finite size")
         ))
     );

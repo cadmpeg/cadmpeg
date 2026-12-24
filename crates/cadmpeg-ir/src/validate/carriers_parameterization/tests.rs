@@ -402,59 +402,6 @@ fn pcurve_requires_bounded_domain_preserves_session_depth_refusals() {
 }
 
 #[test]
-fn carrier_law_walk_preserves_first_later_and_active_session_refusals() {
-    use crate::geometry::laws::LawExpression;
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-    use cadmpeg_core::CodecError;
-    let expression: LawExpression = LawExpression::Algebraic {
-        operator: "outer".into(),
-        operands: vec![LawExpression::Algebraic {
-            operator: "inner".into(),
-            operands: vec![LawExpression::Null {}],
-        }],
-    };
-    for (dimension, cap, active) in [
-        (ResourceDimension::RecursionDepth, 0, false),
-        (ResourceDimension::RecursionDepth, 2, false),
-        (ResourceDimension::RecursionDepth, 2, true),
-    ] {
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        match dimension {
-            ResourceDimension::RecursionDepth => policy.limits.max_recursion_depth = cap,
-            _ => panic!("test dimension"),
-        }
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let mut index = super::BorrowedIdentities::new();
-        let caller = if active {
-            Some(ctx.enter_nested("carrier law caller").unwrap())
-        } else {
-            None
-        };
-        let Err(CodecError::ResourceLimit(limit)) =
-            super::collect_law_curves(&expression, &mut index, &ctx)
-        else {
-            panic!("law walk must refuse");
-        };
-        assert_eq!(limit.dimension, dimension);
-        assert_eq!(
-            limit.operation,
-            if dimension == ResourceDimension::RecursionDepth {
-                "carrier law nesting"
-            } else {
-                "carrier law visit"
-            }
-        );
-        assert!(index.identities().next().is_none());
-        drop(caller);
-        drop(index);
-        assert!(
-            matches!(ctx.finish_session(), Err(CodecError::ResourceLimit(original)) if original == limit)
-        );
-    }
-}
-
-#[test]
 fn carrier_reachability_follows_composite_segments_through_cycles_and_repeats() {
     use crate::geometry::{CompositeCurveSegment, CompositeCurveTransition};
     let mut ir = unit_cube().unwrap();
@@ -488,6 +435,45 @@ fn carrier_reachability_follows_composite_segments_through_cycles_and_repeats() 
         self_intersect: None,
     });
     ir.geometry.curves.extend([first, second]);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut findings = Vec::new();
+    super::check_carrier_reachability(
+        &ctx,
+        crate::native::view::NativeView::new(&ir, None),
+        &ir.geometry,
+        &mut findings,
+    )
+    .unwrap();
+    assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
+fn a_placed_composite_reaches_its_segments_under_every_placement() {
+    use crate::geometry::{
+        CompositeCurveSegment, CompositeCurveTransition, PlacedCurve, MAX_GEOMETRY_NESTING,
+    };
+    let mut ir = unit_cube().unwrap();
+    let mut segment = ir.geometry.curves[0].clone();
+    segment.id = "test:model:curve#segment".try_into().unwrap();
+    segment.source_object = None;
+    let mut placed = SolvedCurveGeometry::Composite {
+        segments: vec![CompositeCurveSegment {
+            curve: segment.id.clone(),
+            same_sense: true,
+            transition: CompositeCurveTransition::Discontinuous,
+        }]
+        .try_into()
+        .unwrap(),
+        self_intersect: None,
+    };
+    for _ in 0..MAX_GEOMETRY_NESTING {
+        placed = SolvedCurveGeometry::Transformed(
+            PlacedCurve::try_new(Box::new(placed), crate::transform::Transform::identity())
+                .unwrap(),
+        );
+    }
+    ir.geometry.curves[0].geometry = CurveGeometry::Solved(placed);
+    ir.geometry.curves.push(segment);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut findings = Vec::new();
     super::check_carrier_reachability(

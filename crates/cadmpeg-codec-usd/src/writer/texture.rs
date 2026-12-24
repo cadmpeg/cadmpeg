@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 
+use cadmpeg_core::decode::CompanionError;
 use cadmpeg_ir::appearance::{Appearance, TextureAssetId, TextureRef};
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -156,10 +157,17 @@ impl<'ir> Writer<'ir, '_> {
         match &asset.content {
             AssetContent::External { uri } => {
                 if self.package.is_none() {
+                    if !crate::layers::is_absolute(uri.as_str()) {
+                        self.unwritten.external_files.insert(uri.to_string());
+                    }
                     return Some(uri.to_string());
                 }
                 let opened = self.assets.map_or_else(
-                    || Err("no asset source was given".to_owned()),
+                    || {
+                        Err(CompanionError::Unread(
+                            "no asset source was given".to_owned(),
+                        ))
+                    },
                     |assets| assets.open(None, uri.as_str(), usdz::MAX_MEMBER),
                 );
                 match opened {
@@ -168,13 +176,13 @@ impl<'ir> Writer<'ir, '_> {
                     }
                     Ok(_) => {
                         self.unwritten
-                            .external_textures
+                            .external_files
                             .insert(format!("{stated} (empty)"));
                         Some(uri.to_string())
                     }
                     Err(reason) => {
                         self.unwritten
-                            .external_textures
+                            .external_files
                             .insert(format!("{stated} ({reason})"));
                         Some(uri.to_string())
                     }
@@ -183,7 +191,7 @@ impl<'ir> Writer<'ir, '_> {
             AssetContent::Embedded { data } => {
                 if self.package.is_none() {
                     let path = texture.paths.first()?.clone();
-                    self.unwritten.external_textures.insert(path.clone());
+                    self.unwritten.external_files.insert(path.clone());
                     return Some(path);
                 }
                 self.member(named.unwrap_or("texture"), data.as_bytes().to_vec())

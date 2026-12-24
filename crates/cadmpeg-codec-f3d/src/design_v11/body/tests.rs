@@ -1520,7 +1520,9 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
             .unwrap();
         document.records.design_parameter_scopes[0].output_bodies = vec![sheet.id.clone()];
         document.ir.geometry.bodies.push(sheet);
-        assert_eq!(sweep(document.stated()).output.body, Some(BodyForm::Sheet));
+        let sheet = sweep(document.stated());
+        assert_eq!(sheet.output.body, Some(BodyForm::Sheet));
+        assert_eq!(sheet.output.boolean, Some(Boolean::NewBody));
     }
 }
 

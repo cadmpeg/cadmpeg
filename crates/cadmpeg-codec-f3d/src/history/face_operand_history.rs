@@ -24,6 +24,7 @@ use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_core::parallelism::Schedule;
 use std::collections::HashMap;
 
 fn is_profile_operand(
@@ -106,7 +107,7 @@ impl OwnNameFace {
         held.iter()
             .filter(|own| selected.get(own.operand.as_str()) == Some(&&[own.face][..]))
             .map(|own| crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
-                "Face operand {} binds no complete counted boundary and selects preceding face {}, the one that the first prefix operand of its recipe names.",
+                "Face operand {} selects preceding face {}, the one that the first prefix operand of its recipe names: the recipe binds no complete counted boundary, or that of a face that its names or its operation contradict.",
                 own.operand, own.face
             )))
             .collect()
@@ -657,18 +658,10 @@ where
         Some((history_index, previous_index, scope, state_index))
     };
     let workers = cadmpeg_core::parallelism();
-    let resolved_jobs: Vec<_> = if workers > 1 && operands.len() >= 64 {
-        let chunk_size = (operands.len() / workers).clamp(16, 128);
-        let chunks: Vec<_> = operands.chunks(chunk_size).collect();
-        crate::scoped::ordered(chunks.len(), |ci| {
-            chunks[ci].iter().map(resolve_job).collect::<Vec<_>>()
-        })
-        .into_iter()
-        .flatten()
-        .collect()
-    } else {
-        operands.iter().map(resolve_job).collect()
-    };
+    let chunk = (operands.len() / workers).clamp(16, 128);
+    let resolved_jobs = Schedule::at_once(workers)
+        .when(operands.len() >= 64)
+        .map_chunks(operands, chunk, resolve_job);
     let mut jobs = Vec::new();
     for (position, (operand, resolved)) in operands.iter_mut().zip(resolved_jobs).enumerate() {
         if let Some((history_index, previous_index, scope, state_index)) = resolved {
@@ -1080,7 +1073,15 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             {
                 select_recipe_face(operand, face, reading, withdrawals);
             } else {
-                withdrawals.kept_readings.insert(operand.id.clone());
+                let recipe_index =
+                    face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+                let named = own_name_face(operand, topology, recipe_index, withdrawals)
+                    .filter(|own| deleted.as_ref().is_some_and(|faces| faces.contains(own)));
+                if let Some(named) = named {
+                    select_own_face(operand, named, withdrawals);
+                } else {
+                    withdrawals.kept_readings.insert(operand.id.clone());
+                }
             }
             keep_deleted_face(operand, deleted.as_ref(), withdrawals);
             return Ok(());

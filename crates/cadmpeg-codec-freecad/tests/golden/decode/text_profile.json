@@ -4910,6 +4910,10 @@
                 "value": "Attacher::AttachEnginePlane"
               }
             },
+            "fcstd:AttachmentSupport": {
+              "kind": "list",
+              "value": []
+            },
             "fcstd:FontFile": {
               "kind": "text",
               "value": {
@@ -5116,6 +5120,10 @@
                 "value": "Attacher::AttachEnginePlane"
               }
             },
+            "fcstd:AttachmentSupport": {
+              "kind": "list",
+              "value": []
+            },
             "fcstd:FontFile": {
               "kind": "text",
               "value": {
@@ -5321,6 +5329,10 @@
                 "kind": "literal",
                 "value": "Attacher::AttachEnginePlane"
               }
+            },
+            "fcstd:AttachmentSupport": {
+              "kind": "list",
+              "value": []
             },
             "fcstd:FontFile": {
               "kind": "text",
@@ -5534,8 +5546,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                3.141592653589793
+                3.141592653589793,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#AboutHBody:Shape:AboutHBody.Shape.brp:6%3A2%3A1"
             }
@@ -5550,8 +5562,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.082142857142857
+                1.082142857142857,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#AboutHBody:Shape:AboutHBody.Shape.brp:7%3A2%3A1"
             }
@@ -5646,8 +5658,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                8.0
+                8.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#AboutVBody:Shape:AboutVBody.Shape.brp:11%3A2%3A1"
             }
@@ -5694,8 +5706,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                3.141592653589793
+                3.141592653589793,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#AboutVBody:Shape:AboutVBody.Shape.brp:3%3A2%3A1"
             }
@@ -5790,8 +5802,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:6%3A2%3A1"
             }
@@ -5806,8 +5818,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:7%3A2%3A1"
             }
@@ -5854,8 +5866,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:90%3A3%3A1"
             }
@@ -5870,8 +5882,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:98%3A2%3A1"
             }
@@ -5918,8 +5930,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:97%3A3%3A1"
             }
@@ -5934,8 +5946,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:105%3A2%3A1"
             }
@@ -5982,8 +5994,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:104%3A3%3A1"
             }
@@ -5998,8 +6010,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:109%3A2%3A1"
             }
@@ -6526,8 +6538,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:3%3A3%3A1"
             }
@@ -6542,8 +6554,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:14%3A2%3A1"
             }
@@ -6750,8 +6762,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:13%3A3%3A1"
             }
@@ -6766,8 +6778,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:21%3A2%3A1"
             }
@@ -6814,8 +6826,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:20%3A3%3A1"
             }
@@ -6830,8 +6842,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:28%3A2%3A1"
             }
@@ -6878,8 +6890,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:27%3A3%3A1"
             }
@@ -6894,8 +6906,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:35%3A2%3A1"
             }
@@ -6942,8 +6954,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:34%3A3%3A1"
             }
@@ -6958,8 +6970,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:42%3A2%3A1"
             }
@@ -7006,8 +7018,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:41%3A3%3A1"
             }
@@ -7022,8 +7034,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:49%3A2%3A1"
             }
@@ -7070,8 +7082,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:48%3A3%3A1"
             }
@@ -7086,8 +7098,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:53%3A2%3A1"
             }
@@ -7134,8 +7146,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:62%3A2%3A1"
             }
@@ -7150,8 +7162,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:63%3A2%3A1"
             }
@@ -7198,8 +7210,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:59%3A3%3A1"
             }
@@ -7214,8 +7226,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:70%3A2%3A1"
             }
@@ -7262,8 +7274,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:69%3A3%3A1"
             }
@@ -7278,8 +7290,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:77%3A2%3A1"
             }
@@ -7326,8 +7338,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:76%3A3%3A1"
             }
@@ -7342,8 +7354,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:84%3A2%3A1"
             }
@@ -7390,8 +7402,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:83%3A3%3A1"
             }
@@ -7406,8 +7418,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PadBody:Shape:PadBody.Shape.brp:91%3A2%3A1"
             }
@@ -19193,9 +19205,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:1:construction"
             }
           },
           "id": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:1",
@@ -19207,9 +19219,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:10:construction"
             }
           },
           "id": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:10",
@@ -19221,9 +19233,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:11:construction"
             }
           },
           "id": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:11",
@@ -19235,9 +19247,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:12:construction"
             }
           },
           "id": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:12",
@@ -19249,9 +19261,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:13:construction"
             }
           },
           "id": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:13",
@@ -19263,9 +19275,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:14:construction"
             }
           },
           "id": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:14",
@@ -19277,9 +19289,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:15:construction"
             }
           },
           "id": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:15",
@@ -19291,9 +19303,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:16:construction"
             }
           },
           "id": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:16",
@@ -19496,9 +19508,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:2:construction"
             }
           },
           "id": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:2",
@@ -19956,9 +19968,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:3:construction"
             }
           },
           "id": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:3",
@@ -20051,9 +20063,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:4:construction"
             }
           },
           "id": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:4",
@@ -20065,9 +20077,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:5:construction"
             }
           },
           "id": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:5",
@@ -20079,9 +20091,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:6:construction"
             }
           },
           "id": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:6",
@@ -20093,9 +20105,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:7:construction"
             }
           },
           "id": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:7",
@@ -20107,9 +20119,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:8:construction"
             }
           },
           "id": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:8",
@@ -20121,9 +20133,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:9:construction"
             }
           },
           "id": "fcstd:model:surface#PadBody:Shape:PadBody.Shape.brp:9",
@@ -22134,21 +22146,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22164,21 +22176,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22193,21 +22205,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22223,21 +22235,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22252,21 +22264,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22282,21 +22294,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22311,21 +22323,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22341,21 +22353,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22370,21 +22382,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22400,21 +22412,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22429,21 +22441,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22459,21 +22471,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
+                  0.0,
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
+                  1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   -1.1102230246251565e-16,
-                  0.9999999999999999,
-                  2.220446049250313e-16,
+                  1.0,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22488,21 +22500,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
+                  1.0,
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22518,21 +22530,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
+                  1.0,
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22547,21 +22559,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
+                  1.0,
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22577,21 +22589,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
+                  1.0,
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22606,21 +22618,21 @@
             {
               "effective_frame": [
                 [
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
+                  1.0,
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22636,21 +22648,21 @@
               "offset": null,
               "placement": [
                 [
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   -1.1102230246251565e-16,
                   0.0
                 ],
                 [
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
-                  -0.9999999999999999,
+                  0.0,
+                  -1.0,
                   0.0
                 ],
                 [
-                  0.9999999999999999,
+                  1.0,
                   1.1102230246251565e-16,
-                  2.220446049250313e-16,
+                  0.0,
                   0.0
                 ],
                 [
@@ -22775,6 +22787,42 @@
           }
         },
         "message": "text fcstd:native:object#ShapeString002 is stated as the curves of its stored outline and is not editable as text; its stored values are native options of the sketch",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.native-value-omitted",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "feature fcstd:design:feature#ShapeString: Proxy, ShapeMaterial are not stated in the design operation.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.native-value-omitted",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "feature fcstd:design:feature#ShapeString001: Proxy, ShapeMaterial are not stated in the design operation.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.native-value-omitted",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "feature fcstd:design:feature#ShapeString002: Proxy, ShapeMaterial are not stated in the design operation.",
         "severity": "warning"
       }
     ],

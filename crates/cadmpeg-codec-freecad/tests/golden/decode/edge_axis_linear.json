@@ -659,8 +659,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          15.0
+                          15.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#LinearPatternForwardEdge:Shape:LinearPatternForwardEdge.Shape.brp:3%3A3%3A1"
                       }
@@ -675,8 +675,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          20.0
+                          20.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#LinearPatternForwardEdge:Shape:LinearPatternForwardEdge.Shape.brp:5%3A3%3A1"
                       }
@@ -755,8 +755,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          20.0
+                          20.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#LinearPatternForwardEdge:Shape:LinearPatternForwardEdge.Shape.brp:22%3A3%3A1"
                       }
@@ -771,8 +771,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          15.0
+                          15.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#LinearPatternForwardEdge:Shape:LinearPatternForwardEdge.Shape.brp:21%3A3%3A1"
                       }

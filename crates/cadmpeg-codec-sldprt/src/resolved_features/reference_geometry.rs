@@ -3,7 +3,8 @@
 use super::compact_reference_planes::principal_sketch_frame;
 use super::curves::SketchPlaneUAxisSource;
 use super::datums::{
-    plane_distance, AxesFrame, Axis, Plane, PlaneDataForm, PlaneFace, PlaneFaceIdentity, PlaneFrame,
+    parallel_plane_offset, plane_distance, AxesFrame, Axis, Plane, PlaneDataForm, PlaneFace,
+    PlaneFaceIdentity, PlaneFrame,
 };
 use super::scalars::FeatureObjects;
 use super::selections::{
@@ -22,6 +23,7 @@ use crate::records::{
 use cadmpeg_core::decode::{unique_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
+use cadmpeg_ir::geometry::section::plane_plane;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
@@ -51,12 +53,17 @@ use crate::records::ObjectId;
 use crate::sole::unanimous;
 use cadmpeg_core::decode::u64_from_index;
 
+const EPS_PARALLEL_PLANES_SINE: f64 = 1e-9;
 const EPS_REFERENCE_GEOMETRY_RECONCILE_REFERENCE_PLANE_FRAME_WITH_SOURCE_E9: f64 = 1e-9;
 const EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_TWO_POINT_FRAME_E9: f64 = 1e-9;
 const EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E12: f64 = 1e-12;
 const EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E9: f64 = 1e-9;
-const EPS_REFERENCE_GEOMETRY_OFFSET_PLANE_REFERENCE_FRAME_MATCHES_E9: f64 = 1e-9;
-const EPS_REFERENCE_GEOMETRY_OFFSET_PLANE_REFERENCE_FRAME_MATCHES_E8: f64 = 1e-8;
+/// The sine of the angle whose cosine is `1 - 1e-9`: the normals of an offset
+/// plane and its reference.
+const OFFSET_REFERENCE_NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
+/// How far, in millimetres, an offset plane can lie from its place on the
+/// normal of its reference.
+const EPS_OFFSET_REFERENCE_POSITION: f64 = 1e-8;
 const EPS_REFERENCE_GEOMETRY_COMPLETE_REFERENCE_AXIS_TRIAD_E12: f64 = 1e-12;
 const EPS_REFERENCE_GEOMETRY_EXPLICIT_REFERENCE_AXIS_FRAME_E12: f64 = 1e-12;
 const EPS_REFERENCE_GEOMETRY_CONSTRAINT_MIDPLANE_FRAME_E9: f64 = 1e-9;
@@ -1531,30 +1538,22 @@ fn coordinate_system_frame_key(
     ]
 }
 
+/// Whether the frame `offset` lies on the normal through the origin of
+/// `reference`, parallel to it, at `distance` on either side.
 fn offset_plane_reference_frame_matches(
-    reference: (Point3, Vector3, Vector3),
-    offset: (Point3, Vector3, Vector3),
+    reference: PlaneFrame,
+    offset: PlaneFrame,
     distance: f64,
 ) -> bool {
-    let (reference_origin, reference_normal, _) = reference;
-    let (offset_origin, offset_normal, _) = offset;
-    let delta = Vector3::new(
-        offset_origin.x - reference_origin.x,
-        offset_origin.y - reference_origin.y,
-        offset_origin.z - reference_origin.z,
-    );
-    let axial = delta.dot(reference_normal);
-    let tangential = Vector3::new(
-        delta.x - axial * reference_normal.x,
-        delta.y - axial * reference_normal.y,
-        delta.z - axial * reference_normal.z,
-    );
-    let tangential_length = tangential.norm();
-    (reference_normal.dot(offset_normal).abs() - 1.0).abs()
-        <= EPS_REFERENCE_GEOMETRY_OFFSET_PLANE_REFERENCE_FRAME_MATCHES_E9
-        && tangential_length <= EPS_REFERENCE_GEOMETRY_OFFSET_PLANE_REFERENCE_FRAME_MATCHES_E8
-        && (axial.abs() - distance.abs()).abs()
-            <= EPS_REFERENCE_GEOMETRY_OFFSET_PLANE_REFERENCE_FRAME_MATCHES_E8
+    parallel_plane_offset(
+        (reference.0, reference.1),
+        (offset.0, offset.1),
+        OFFSET_REFERENCE_NORMAL_SINE,
+    )
+    .is_some_and(|(axial, tangential)| {
+        tangential <= EPS_OFFSET_REFERENCE_POSITION
+            && (axial.abs() - distance.abs()).abs() <= EPS_OFFSET_REFERENCE_POSITION
+    })
 }
 
 /// Resolve sketch-block definition ownership and placement from typed object records.
@@ -2054,12 +2053,14 @@ fn sketch_block_compact_local_id(
 }
 
 /// What the object of each reference axis stores, by the id of its record.
-/// `planes` holds the frame of each plane by the source id of its record: the
-/// axis of two planes is their intersection.
+/// `planes` holds the frame of each plane by the index of its history and the
+/// source id of its record: the axis of two planes is the intersection of the
+/// planes that its own history has with these ids. It has no plane without a
+/// frame, and none whose id more than one record of the history states.
 pub(super) fn reference_axes(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
-    planes: &HashMap<u32, PlaneFrame>,
+    planes: &HashMap<(usize, u32), PlaneFrame>,
 ) -> HashMap<String, Axis> {
     let mut axes = HashMap::<String, Axis>::new();
     let mut known_sources = HashSet::new();
@@ -2149,14 +2150,23 @@ pub(super) fn reference_axes(
             axis.planes = axis.planes.or(Some(*planes));
         }
     }
-    for axis in axes.values_mut() {
+    for ((history, _), record) in crate::records::indexed_features(histories) {
+        let Some(axis) = axes.get_mut(&record.id) else {
+            continue;
+        };
         let (None, Some([first, second])) = (axis.line, axis.planes) else {
             continue;
         };
         axis.line = planes
-            .get(&first)
-            .zip(planes.get(&second))
-            .and_then(|(first, second)| plane_intersection_axis_frame(*first, *second));
+            .get(&(history, first))
+            .zip(planes.get(&(history, second)))
+            .and_then(|(first, second)| {
+                let plane = |(origin, normal, _): &PlaneFrame| {
+                    Some((*origin, UnitVector3::normalized(*normal)?))
+                };
+                plane_plane(plane(first)?, plane(second)?, EPS_PARALLEL_PLANES_SINE)
+            })
+            .map(|line| (line.origin().get(), *line.direction().as_raw()));
     }
     let completions = triads
         .iter()
@@ -2430,49 +2440,6 @@ fn legacy_reference_axis_triads(features: &[crate::records::Feature]) -> Vec<Ref
         ));
     }
     triads
-}
-
-fn plane_intersection_axis_frame(
-    first: (Point3, Vector3, Vector3),
-    second: (Point3, Vector3, Vector3),
-) -> Option<(Point3, Vector3)> {
-    let (first_origin, first_normal, _) = first;
-    let (second_origin, second_normal, _) = second;
-    let direction = first_normal.cross(second_normal);
-    let squared_length = direction.dot(direction);
-    if !squared_length.is_finite() || squared_length <= 1.0e-18 {
-        return None;
-    }
-    let first_distance = first_normal.x * first_origin.x
-        + first_normal.y * first_origin.y
-        + first_normal.z * first_origin.z;
-    let second_distance = second_normal.x * second_origin.x
-        + second_normal.y * second_origin.y
-        + second_normal.z * second_origin.z;
-    let first_term = second_normal.cross(direction);
-    let second_term = direction.cross(first_normal);
-    let origin = Point3::new(
-        (first_distance * first_term.x + second_distance * second_term.x) / squared_length,
-        (first_distance * first_term.y + second_distance * second_term.y) / squared_length,
-        (first_distance * first_term.z + second_distance * second_term.z) / squared_length,
-    );
-    let length = squared_length.sqrt();
-    let direction = Vector3::new(
-        direction.x / length,
-        direction.y / length,
-        direction.z / length,
-    );
-    [
-        origin.x,
-        origin.y,
-        origin.z,
-        direction.x,
-        direction.y,
-        direction.z,
-    ]
-    .into_iter()
-    .all(f64::is_finite)
-    .then_some((origin, direction))
 }
 
 fn plane_intersection_axis_sources(

@@ -9,6 +9,7 @@ use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::regions::Arrangement;
+use cadmpeg_ir::math::planar::ray_crosses;
 use cadmpeg_ir::math::point_grid::PointGrid;
 
 use super::intersection::ROUNDOFF_FACTOR;
@@ -1296,17 +1297,10 @@ fn walk_boundary(
                 && (gap[0] * along[1] - gap[1] * along[0]).abs() / length <= roundoff
         })
     };
-    let inside = |[x, y]: [f64; 2]| {
-        let mut inside = false;
-        for &(from, to) in &boundary {
-            if (from[1] > y) != (to[1] > y) {
-                let crossing = from[0] + (y - from[1]) * (to[0] - from[0]) / (to[1] - from[1]);
-                if crossing > x {
-                    inside = !inside;
-                }
-            }
-        }
-        inside
+    let inside = |point: [f64; 2]| {
+        boundary.iter().fold(false, |inside, &(from, to)| {
+            inside ^ ray_crosses(point.into(), from.into(), to.into())
+        })
     };
     let mut curves = Vec::new();
     for entity in solved.all_entities().filter(|e| !e.construction) {

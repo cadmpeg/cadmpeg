@@ -4,8 +4,9 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::kept_source::read_back;
 use cadmpeg_ir::codec::write::value_unwritable;
 use cadmpeg_ir::design::configuration::PartNumber;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
@@ -17,13 +18,12 @@ use cadmpeg_ir::CadIr;
 use super::columns::Columns;
 use super::{Destinations, Written};
 use crate::design::configurations::{root_document, CellValue, Configuration};
-use crate::design_v11::configurations::agree;
+use crate::design_v11::configurations::{agree, chain};
 use crate::design_v11::parameters::formula::Vocabulary;
 use crate::ids::{neutral_configuration_id, neutral_parameter_id_parts};
 use crate::loss::F3dLossCode;
 use crate::records::configuration::table::{test_row_differences, TestRowTarget};
 use crate::records::configuration::{DesignConfiguration, DesignConfigurationActiveRow};
-use crate::writer::generate::design::root_scope;
 
 struct ParameterPlacement {
     id: ParameterId,
@@ -226,44 +226,35 @@ impl<'a> Destination<'a> {
         let corrupted = crate::integration_tests::configuration_wire::read_back::corrupted(archive);
         #[cfg(test)]
         let archive = corrupted.as_deref().unwrap_or(archive);
-        let arena = DecodeArena::new();
-        let back =
-            DecodeContext::from_root_bytes(archive, &arena, policy).and_then(|(local, root)| {
-                let losses = if self.rows.is_empty() {
-                    let scan = crate::container::scan_configurations(&local, root)?;
-                    let decoded = crate::design::configurations::decode_configurations(
-                        &local,
-                        &scan,
-                        &mut Vec::new(),
-                    )?;
-                    self.compare_wire(&decoded.documents).losses
-                } else {
-                    let scan = crate::container::scan_for_write(&local, root)?;
-                    let decoded = crate::f3z::decode_scanned(&local, token, &scan)?;
-                    let read = decoded.ir;
-                    let documents = read
-                        .native
-                        .own(token)
-                        .map(|namespace| {
-                            namespace.arena_as_for_decode(&local, "design_configurations")
-                        })
-                        .transpose()?
-                        .unwrap_or_default();
-                    let NativeComparison {
-                        mut losses,
-                        matches_plan,
-                    } = self.compare_wire(&documents);
-                    if matches_plan {
-                        self.compare_parameters(target, &read, &mut losses);
-                        self.compare_v11(target, &read, &mut losses);
-                    }
-                    losses
-                };
-                local
-                    .resource_refusal()
-                    .map_or(Ok(losses), |limit| Err(limit.into()))
-            });
-        match back {
+        let read = read_back(archive, policy.limits, |ctx, root| {
+            if self.rows.is_empty() {
+                let scan = crate::container::scan_configurations(ctx, root)?;
+                let decoded = crate::design::configurations::decode_configurations(
+                    ctx,
+                    &scan,
+                    &mut Vec::new(),
+                )?;
+                return Ok(self.compare_wire(&decoded.documents).losses);
+            }
+            let scan = crate::container::scan_for_write(ctx, root)?;
+            let read = crate::f3z::decode_scanned(ctx, token, &scan)?.ir;
+            let documents = read
+                .native
+                .own(token)
+                .map(|namespace| namespace.arena_as_for_decode(ctx, "design_configurations"))
+                .transpose()?
+                .unwrap_or_default();
+            let NativeComparison {
+                mut losses,
+                matches_plan,
+            } = self.compare_wire(&documents);
+            if matches_plan {
+                self.compare_parameters(target, &read, &mut losses);
+                self.compare_v11(target, &read, &mut losses);
+            }
+            Ok(losses)
+        });
+        match read {
             Ok(notes) => losses.extend(notes),
             Err(error) => {
                 let mut ids: Vec<_> = self.documents.iter().map(DesignConfiguration::id).collect();
@@ -532,7 +523,9 @@ impl<'a> Destination<'a> {
                 continue;
             };
             let scope = if self.generated
-                && root_scope(target).is_some_and(|root| root.definition == authored_row.scope)
+                && target
+                    .root_scope()
+                    .is_some_and(|root| root.definition == authored_row.scope)
             {
                 crate::tree::file_root_id()
             } else {
@@ -554,17 +547,10 @@ impl<'a> Destination<'a> {
             if (active.get(&actual.scope) == Some(&&actual.id)) != expected.active {
                 missing.push(format!("{path}: expected active state {}", expected.active));
             }
-            let mut ancestor = Some(*authored_row);
-            let mut seen = BTreeSet::new();
-            let mut description = false;
-            while let Some(row) =
-                ancestor.filter(|row| row.scope == authored_row.scope && seen.insert(&row.id))
-            {
-                if let Some(fields) = row.overrides.definitions.get(&authored_row.scope) {
-                    description |= fields.description.is_some();
-                }
-                ancestor = row.parent.as_ref().and_then(|id| authored.get(id).copied());
-            }
+            let description = chain(authored_row, &authored)
+                .iter()
+                .filter_map(|level| level.overrides.definitions.get(&authored_row.scope))
+                .any(|fields| fields.description.is_some());
             if !expected.active {
                 let mut vocabulary = Vocabulary::default();
                 for parameter in target
