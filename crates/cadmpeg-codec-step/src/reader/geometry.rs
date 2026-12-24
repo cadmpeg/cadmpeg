@@ -1997,9 +1997,7 @@ pub(super) fn decode(
                 defer_geometry_dependency(&mut surface_waiting_on, support_step, id);
                 continue;
             };
-            let Some(solved_geometry) = geometry.solved() else {
-                continue;
-            };
+            let solved_geometry = geometry.solved();
             let Some(parameter_scales) = procedural_surface_parameter_scales(
                 &mut SurfaceScaleLookup {
                     ir,
@@ -2025,7 +2023,7 @@ pub(super) fn decode(
             for ((range, sense), domain) in parameter_ranges
                 .iter_mut()
                 .zip([u_sense, v_sense])
-                .zip(surface_periodic_domains(solved_geometry))
+                .zip(solved_geometry.map_or([None, None], surface_periodic_domains))
             {
                 if let Some(domain) = domain {
                     if sense && range[1] < range[0] {
@@ -2086,7 +2084,7 @@ pub(super) fn decode(
             };
             ir.geometry.surfaces.push(Surface {
                 id: surface.clone(),
-                geometry: SurfaceGeometry::Solved(solved_geometry.clone()),
+                geometry: SurfaceGeometry::Solved(copied_surface(solved_geometry)),
                 source_object: None,
             });
             let _attached =
@@ -2133,17 +2131,11 @@ pub(super) fn decode(
                 boundary_pcurves.push(pcurve);
             }
             let implicit_outer = parameters.get(3).and_then(Value::logical);
-            let Some((boundaries, implicit_outer, geometry)) = ir
-                .geometry
-                .surfaces
-                .get(support_index.0)
-                .and_then(|surface| surface.geometry.solved())
-                .zip(boundaries)
-                .zip(implicit_outer)
-                .map(|((geometry, boundaries), implicit_outer)| {
-                    (boundaries, implicit_outer, geometry)
-                })
-                .filter(|(boundaries, _, _)| {
+            let Some(support_surface) = ir.geometry.surfaces.get(support_index.0) else {
+                continue;
+            };
+            let Some((boundaries, implicit_outer)) =
+                boundaries.zip(implicit_outer).filter(|(boundaries, _)| {
                     !boundaries.is_empty()
                         && boundaries.iter().all(|curve| {
                             step_instance_id(curve.as_str())
@@ -2154,10 +2146,11 @@ pub(super) fn decode(
                 continue;
             };
             let surface_index = SurfaceIndex(ir.geometry.surfaces.len());
-            let copied_geometry = geometry.clone();
+            let geometry =
+                SurfaceGeometry::Solved(copied_surface(support_surface.geometry.solved()));
             ir.geometry.surfaces.push(Surface {
                 id: surface.clone(),
-                geometry: SurfaceGeometry::Solved(copied_geometry),
+                geometry,
                 source_object: None,
             });
             let _attached = procedural_admission.add_surface(
@@ -2241,25 +2234,25 @@ pub(super) fn decode(
             let Some(transform) = transformation_operators.get(&operator_step).copied() else {
                 continue;
             };
-            let Some(basis) = ir
-                .geometry
-                .surfaces
-                .get(parent_index.0)
-                .and_then(|surface| surface.geometry.solved())
-            else {
+            let Some(parent) = ir.geometry.surfaces.get(parent_index.0) else {
                 continue;
             };
-            let basis = basis.clone();
-            let Ok(placed) =
-                cadmpeg_ir::geometry::PlacedSurface::try_new(Box::new(basis), transform)
-            else {
-                losses.push(StepLossCode::DecodeWarning.note(format!(
-                    "SURFACE_REPLICA #{id} nests past the admitted inline basis depth"
-                )));
-                past_nesting.insert(id);
-                continue;
+            let geometry = match parent.geometry.solved() {
+                Some(basis) => {
+                    let Ok(placed) = cadmpeg_ir::geometry::PlacedSurface::try_new(
+                        Box::new(basis.clone()),
+                        transform,
+                    ) else {
+                        losses.push(StepLossCode::DecodeWarning.note(format!(
+                            "SURFACE_REPLICA #{id} nests past the admitted inline basis depth"
+                        )));
+                        past_nesting.insert(id);
+                        continue;
+                    };
+                    SolvedSurfaceGeometry::Transformed(placed)
+                }
+                None => SolvedSurfaceGeometry::Unknown { record: None },
             };
-            let geometry = SolvedSurfaceGeometry::Transformed(placed);
             let surface = SurfaceId::from(ids::data(kind!("surface"), id));
             let surface_index = SurfaceIndex(ir.geometry.surfaces.len());
             ir.geometry.surfaces.push(Surface {
@@ -5635,13 +5628,10 @@ fn procedural_surface_parameter_scales(
         let key = surface_id.as_str().to_string();
         let key = geometry_or_none!(SurfaceId::mint(key).ok());
         active.insert(key);
-        let Some(solved) = geometry.solved() else {
-            return Ok(None);
-        };
         match surface_geometry_parameter_scales(
             lookup,
             surface_id,
-            solved,
+            geometry.solved(),
             length_scale,
             angle_scale,
             source_curve_parameter_scales,
@@ -5664,6 +5654,14 @@ fn procedural_surface_parameter_scales(
     }
 }
 
+/// The geometry a surface on `support` states before its construction is
+/// attached: that of its support, where the support states one.
+fn copied_surface(support: Option<&SolvedSurfaceGeometry>) -> SolvedSurfaceGeometry {
+    support
+        .cloned()
+        .unwrap_or(SolvedSurfaceGeometry::Unknown { record: None })
+}
+
 enum SurfaceScaleStep<'a> {
     Value(Option<[f64; 2]>),
     Support(&'a SurfaceId),
@@ -5672,25 +5670,24 @@ enum SurfaceScaleStep<'a> {
 fn surface_geometry_parameter_scales<'a>(
     lookup: &mut SurfaceScaleLookup<'a>,
     surface_id: &SurfaceId,
-    geometry: &SolvedSurfaceGeometry,
+    geometry: Option<&SolvedSurfaceGeometry>,
     length_scale: f64,
     angle_scale: f64,
     source_curve_parameter_scales: &BTreeMap<u64, FiniteReal>,
     ctx: &DecodeContext<'_>,
 ) -> Result<SurfaceScaleStep<'a>, CodecError> {
     let _depth = ctx.enter_nested("step_surface_geometry_scale_walk")?;
-    let geometry = geometry.unplaced();
+    let geometry = geometry.map(SolvedSurfaceGeometry::unplaced);
     let scales = match geometry {
-        SolvedSurfaceGeometry::Plane(_) => Some([length_scale, length_scale]),
-        SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => {
+        Some(SolvedSurfaceGeometry::Plane(_)) => Some([length_scale, length_scale]),
+        Some(SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_)) => {
             Some([angle_scale, length_scale])
         }
-        SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_) => {
+        Some(SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_)) => {
             Some([angle_scale, angle_scale])
         }
-        SolvedSurfaceGeometry::Nurbs(_) => Some([1.0, 1.0]),
-        SolvedSurfaceGeometry::Transformed(_) => None,
-        SolvedSurfaceGeometry::Unknown { .. } => {
+        Some(SolvedSurfaceGeometry::Nurbs(_)) => Some([1.0, 1.0]),
+        None | Some(SolvedSurfaceGeometry::Unknown { .. }) => {
             lookup.index.extend(lookup.ir);
             let Some(procedural) = lookup
                 .index
@@ -5712,7 +5709,7 @@ fn surface_geometry_parameter_scales<'a>(
             )
             .map(SurfaceScaleStep::Value);
         }
-        SolvedSurfaceGeometry::Polygonal(_) => None,
+        Some(SolvedSurfaceGeometry::Transformed(_) | SolvedSurfaceGeometry::Polygonal(_)) => None,
     };
     Ok(SurfaceScaleStep::Value(scales))
 }

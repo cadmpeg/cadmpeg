@@ -4968,7 +4968,9 @@ impl<'a> Builder<'a> {
                     helix_surface_nurbs(h, tolerance)
                 });
             self.helix_curves
-                .fit_tail(workers, region_helix_curves, |h| helix_nurbs(h, tolerance));
+                .fit_tail(workers, region_helix_curves, |h| {
+                    helix_nurbs(h, tolerance).map(|fit| fit.curve)
+                });
         }
         self.approximations
             .fit_requests_ahead_with_workers(&walker.requests, workers);
@@ -5153,7 +5155,7 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
             builder
                 .helix_curves
                 .fit(id, helix, cadmpeg_core::parallelism(), |h| {
-                    helix_nurbs(h, tolerance)
+                    helix_nurbs(h, tolerance).map(|fit| fit.curve)
                 })
         })
     }

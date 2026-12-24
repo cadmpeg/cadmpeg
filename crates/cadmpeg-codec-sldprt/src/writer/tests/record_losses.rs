@@ -186,7 +186,7 @@ fn derived_degenerate_sphere_seam_curve_has_counted_export_loss() {
 }
 
 #[test]
-fn a_body_on_an_opaque_carrier_without_a_retained_partition_is_omitted() {
+fn an_edge_on_an_opaque_curve_without_a_retained_partition_is_written_without_it() {
     let mut ir = cube();
     ir.geometry.curves[0].geometry =
         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
@@ -201,10 +201,16 @@ fn a_body_on_an_opaque_carrier_without_a_retained_partition_is_omitted() {
         .as_str()
         .to_owned();
     let plan = SldprtCodec.plan(EncodeInput::new(&ir, None)).unwrap();
-    assert!(plan.report().losses.iter().any(|loss| {
-        loss.code.local_code() == "writer.bodies-omitted"
-            && loss.message.contains(&format!("edge {edge}"))
+    let losses = &plan.report().losses;
+    assert!(losses.iter().any(|loss| {
+        loss.code.local_code() == "writer.edge-curves-omitted" && loss.message.contains(&edge)
     }));
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "writer.bodies-omitted"),
+        "{losses:#?}"
+    );
 }
 
 #[test]

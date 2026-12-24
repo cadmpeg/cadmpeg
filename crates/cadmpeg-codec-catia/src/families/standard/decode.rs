@@ -2840,38 +2840,14 @@ fn try_decode_standard_population<'a>(
                                 "procedural-support-definition"
                             ),
                             support_object_id, ProceduralSurfaceId::mint));
-                        let attached = if let Some(surface) =
-                            surfaces.iter_mut().find(|surface| surface.id == support_id)
+                        let procedural =
+                            ProceduralSurface::new(construction, definition, Some(record_bounds));
+                        if surfaces.iter_mut()
+                            .find(|surface| surface.id == support_id)
+                            .is_some_and(|surface| surface.attach(&procedural).is_ok())
                         {
-                            let cache = std::mem::replace(
-                                &mut surface.geometry,
-                                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                                    record: None,
-                                }),
-                            );
-                            match cache {
-                                SurfaceGeometry::Solved(cache) => {
-                                    surface.geometry = SurfaceGeometry::Procedural {
-                                        construction: construction.clone(),
-                                        cache: Some(cache),
-                                    };
-                                    true
-                                }
-                                cache @ SurfaceGeometry::Procedural { .. } => {
-                                    surface.geometry = cache;
-                                    false
-                                }
-                            }
-                        } else {
-                            false
-                        };
-                        if attached {
                             admitted!(admission.charge());
-                            ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-                                construction,
-                                definition,
-                                Some(record_bounds),
-                            ));
+                            ir.geometry.procedural_surfaces.push(procedural);
                         }
                         procedural_supports.insert(support_object_id, support_id.clone());
                         support_id
@@ -2925,45 +2901,23 @@ fn try_decode_standard_population<'a>(
                 )
             }
         };
-        let cacheless = matches!(&definition, ProceduralSurfaceDefinition::RollingBallJet(_));
-        let attached = if let Some(surface_record) = surfaces.iter_mut()
-            .find(|candidate| candidate.id == surface) {
-            if cacheless {
-                surface_record.geometry = SurfaceGeometry::Procedural {
-                    construction: procedural_id.clone(),
-                    cache: None,
-                };
-                true
-            } else if matches!(surface_record.geometry, SurfaceGeometry::Solved(_)) {
-                let construction = procedural_id.clone();
-                let cache = std::mem::replace(
-                    &mut surface_record.geometry,
-                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                );
-                if let SurfaceGeometry::Solved(cache) = cache {
-                    surface_record.geometry = SurfaceGeometry::Procedural {
-                        construction,
-                        cache: Some(cache),
-                    };
-                    true
-                } else {
-                    surface_record.geometry = cache;
-                    false
+        let procedural = ProceduralSurface::new(procedural_id, definition, record_bounds);
+        let attached = surfaces
+            .iter_mut()
+            .find(|candidate| candidate.id == surface)
+            .is_some_and(|carrier| {
+                // A rolling-ball jet states its whole surface; the geometry
+                // decoded beside it is not that surface's cache.
+                if matches!(procedural.definition(), ProceduralSurfaceDefinition::RollingBallJet(_)) {
+                    carrier.geometry =
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
                 }
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        admitted!(annotate(&mut annotations, &procedural_id, source, None, format_args!("face_object_id:{tag:08x}:result_carrier:{carrier:08x}"), exactness));
+                carrier.attach(&procedural).is_ok()
+            });
+        admitted!(annotate(&mut annotations, &procedural.id, source, None, format_args!("face_object_id:{tag:08x}:result_carrier:{carrier:08x}"), exactness));
         if attached {
             admitted!(admission.charge());
-            ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-                procedural_id,
-                definition,
-                record_bounds,
-            ));
+            ir.geometry.procedural_surfaces.push(procedural);
         }
     }
     ir.geometry.surfaces = surfaces;

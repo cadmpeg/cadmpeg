@@ -39,6 +39,10 @@ mod sketch;
 mod split;
 mod stored;
 
+fn zip_error(error: &zip::result::ZipError) -> CodecError {
+    CodecError::malformed(format_args!("SolidCraft container: {error}"))
+}
+
 /// The identity of the retained source image record.
 pub(crate) fn source_image_id() -> UnknownId {
     UnknownId::compose(

@@ -2124,36 +2124,22 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                 return None;
             }
             let reference = reference?;
-            let chart = match definition {
-                ProceduralSurfaceDefinition::ParallelOffset(payload) => {
-                    s.surface_chart(payload.support().as_str())
-                }
-                ProceduralSurfaceDefinition::Offset(payload) => {
-                    s.surface_chart(payload.support().as_str())
-                }
-                ProceduralSurfaceDefinition::Subset(_) => None,
-                ProceduralSurfaceDefinition::Replica { source, .. } => {
-                    s.surface_chart(source.as_str())
-                }
-                ProceduralSurfaceDefinition::DegenerateTorus { .. } => {
-                    solved.and_then(|solved| solved.unsigned().1)
-                }
-                _ => None,
+            // An offset and a replica take the chart and the normal of the
+            // surface they are written over.
+            let written_over = match definition {
+                ProceduralSurfaceDefinition::Replica { source, .. } => Some(source),
+                _ => definition.uniform_offset().map(|(support, _)| support),
             };
-            let reversed_normal = match definition {
-                ProceduralSurfaceDefinition::ParallelOffset(payload) => {
-                    s.surface_normal_reversed(payload.support().as_str())
+            let (chart, reversed_normal) = match (written_over, definition) {
+                (Some(source), _) => (
+                    s.surface_chart(source.as_str()),
+                    s.surface_normal_reversed(source.as_str()),
+                ),
+                (None, ProceduralSurfaceDefinition::DegenerateTorus { .. }) => {
+                    let chart = solved.and_then(|solved| solved.unsigned().1);
+                    (chart, chart.is_some_and(UnsignedChart::reverses_normal))
                 }
-                ProceduralSurfaceDefinition::Offset(payload) => {
-                    s.surface_normal_reversed(payload.support().as_str())
-                }
-                ProceduralSurfaceDefinition::Replica { source, .. } => {
-                    s.surface_normal_reversed(source.as_str())
-                }
-                ProceduralSurfaceDefinition::DegenerateTorus { .. } => {
-                    chart.is_some_and(UnsignedChart::reverses_normal)
-                }
-                _ => false,
+                (None, _) => (None, false),
             };
             Some((id, reference, chart, reversed_normal))
         });

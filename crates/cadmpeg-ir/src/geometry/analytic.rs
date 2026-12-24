@@ -1751,5 +1751,6 @@ mod tests;
 
 mod identity_rewrite;
 mod nearest;
+mod offset;
 pub(crate) use nearest::Nappe;
 pub mod unsigned;

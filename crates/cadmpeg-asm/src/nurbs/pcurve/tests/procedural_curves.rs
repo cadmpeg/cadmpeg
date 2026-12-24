@@ -15,6 +15,7 @@ use crate::nurbs::proc_curve::helix_patch_layout;
 use crate::nurbs::proc_curve::subset_patch_layout;
 use crate::nurbs::proc_curve::vector_offset_patch_layout;
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
+use crate::nurbs::reader::NUBS_MARKER;
 use crate::nurbs::toks::lex_test_span;
 use crate::nurbs::toks::SubtypeTable;
 use crate::test_support::carrier::put_int;
@@ -433,4 +434,75 @@ fn a_helix_axis_below_the_unit_threshold_is_stored_and_refused() {
     };
     assert!(!helix.stores_zero_axis());
     assert!(helix.into_definition().is_err());
+}
+
+/// A form-2 `par_int_cur` over the block of [`surface_block`], restricted to the
+/// line from `first` to `second` in its parameter plane.
+fn form_two_par_int_cur(int_width: RefWidth, first: [f64; 2], second: [f64; 2]) -> Vec<u8> {
+    let mut bytes = vec![0x0f];
+    push_ident(&mut bytes, "par_int_cur");
+    put_int(&mut bytes, int_width, 0x04, 1);
+    put_int(&mut bytes, int_width, 0x15, 2);
+    for bound in [0.0, 1.0] {
+        bytes.push(0x0a);
+        push_f64(&mut bytes, bound);
+    }
+    put_int(&mut bytes, int_width, 0x15, 0);
+    push_ident(&mut bytes, "spline");
+    bytes.extend_from_slice(&[0x0b, 0x0f]);
+    push_ident(&mut bytes, "exact_spl_sur");
+    bytes.extend_from_slice(&surface_block(int_width));
+    bytes.push(0x10);
+    bytes.extend_from_slice(&[0x0b; 4]);
+    push_ident(&mut bytes, "null_surface");
+    bytes.extend_from_slice(NUBS_MARKER);
+    put_int(&mut bytes, int_width, 0x04, 1);
+    put_int(&mut bytes, int_width, 0x15, 0);
+    put_int(&mut bytes, int_width, 0x04, 2);
+    for knot in [0.0, 1.0] {
+        push_f64(&mut bytes, knot);
+        put_int(&mut bytes, int_width, 0x04, 1);
+    }
+    for component in [first, second].concat() {
+        push_f64(&mut bytes, component);
+    }
+    push_ident(&mut bytes, "nullbs");
+    put_int(&mut bytes, int_width, 0x04, 0);
+    bytes.push(0x10);
+    bytes
+}
+
+#[test]
+fn a_form_two_par_int_cur_decodes_as_its_support_isoline() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .expect("test decode context");
+    for int_width in [RefWidth::Four, RefWidth::Eight] {
+        let isoline = |first, second| {
+            let bytes = form_two_par_int_cur(int_width, first, second);
+            let tokens = lex_test_span(&bytes, int_width).expect("framed parametric curve");
+            crate::nurbs::proc_curve::par_int_cur_isoline(&ctx, &tokens, None)
+                .transpose()
+                .expect("decode the support isoline")
+        };
+        // The poles of the support lie at x = 0, 1 in the first row and at
+        // x = 2, 3 in the second, in centimetres.
+        let curve = isoline([1.0, 0.0], [1.0, 1.0]).expect("form-2 isoline");
+        assert_eq!(curve.degree(), 1);
+        assert_eq!(curve.knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(
+            curve.control_points(),
+            [Point3::new(10.0, 0.0, 0.0), Point3::new(30.0, 0.0, 0.0)]
+        );
+
+        // A pcurve that crosses the support holds neither parameter fixed, so no
+        // NURBS curve reproduces it and the form is refused.
+        assert!(isoline([0.0, 0.0], [1.0, 1.0]).is_none());
+        // A pcurve running only part of the support's domain would need a trim.
+        assert!(isoline([1.0, 0.0], [1.0, 0.5]).is_none());
+    }
 }

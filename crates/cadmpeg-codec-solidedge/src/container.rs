@@ -312,15 +312,21 @@ impl<'s, 'a> DocStreams<'s, 'a> {
     }
 }
 
+/// One loss for each deviation of the compound file.
+pub(crate) fn deviation_losses<'s>(
+    snapshot: &'s CompoundSnapshot<'_>,
+) -> impl Iterator<Item = LossNote> + 's {
+    snapshot
+        .deviation_notes(|_| false)
+        .map(|note| SolidEdgeLossCode::ContainerNoncanonical.note(note))
+}
+
 pub(crate) fn summary(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
     let snapshot = open(ctx, root)?;
-    let losses = snapshot
-        .deviations()
-        .map(|deviation| SolidEdgeLossCode::ContainerNoncanonical.note(deviation.description()))
-        .collect();
+    let losses = deviation_losses(&snapshot).collect();
     Ok(ContainerSummary::classified(
         dialect::layers(),
         ContainerKind::Cfb,

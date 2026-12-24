@@ -25,6 +25,7 @@ use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::{Annotations, Exactness};
+use cadmpeg_parasolid::xt::encode::{NoConeRecord, OpaqueOmission};
 
 use crate::design_read::configurations::Configuration;
 use crate::loss::SldprtLossCode;
@@ -662,9 +663,10 @@ pub(super) fn invalid_records(ir: &CadIr, validation: &ValidationReport) -> Vec<
 /// encoded, and is not written either. `generated` states that the writer
 /// generates the partition, which holds only the compact analytic records:
 /// circular cones with an acute positive half-angle, spheres of positive
-/// radius and tori with major > minor > 0, and no `Unknown` carrier. A body
-/// with a face or edge on another carrier is then not written. A retained or
-/// patched partition holds each carrier as the source stores it.
+/// radius and tori with major > minor > 0. A body with a face on another cone
+/// is then not written. A carrier of unknown geometry costs only its faces and
+/// edge curves, which [`opaque_carriers`] names. A retained or patched
+/// partition holds each carrier as the source stores it.
 pub(super) fn unwritable_carriers(
     ir: &mut CadIr,
     generated: bool,
@@ -676,21 +678,8 @@ pub(super) fn unwritable_carriers(
         .filter(|_| generated)
         .filter_map(|surface| Some((surface.id.as_str(), unwritable_surface(&surface.geometry)?)))
         .collect::<HashMap<_, _>>();
-    let curves = ir
-        .geometry
-        .curves
-        .iter()
-        .filter(|curve| {
-            generated
-                && matches!(
-                    curve.geometry,
-                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
-                )
-        })
-        .map(|curve| curve.id.as_str())
-        .collect::<std::collections::HashSet<_>>();
     let dangling = dangling_references(&ir.geometry);
-    if surfaces.is_empty() && curves.is_empty() && dangling.is_empty() {
+    if surfaces.is_empty() && dangling.is_empty() {
         return Ok(Vec::new());
     }
     let shell_bodies = ir
@@ -703,22 +692,6 @@ pub(super) fn unwritable_carriers(
                 .map(move |shell| (shell.as_str(), region.body.as_str()))
         })
         .collect::<HashMap<_, _>>();
-    let loop_faces = ir
-        .geometry
-        .faces
-        .iter()
-        .flat_map(|face| face.loops.stated().map(move |loop_| (loop_.as_str(), face)))
-        .collect::<HashMap<_, _>>();
-    let edges = ir
-        .geometry
-        .edges
-        .iter()
-        .filter(|edge| {
-            edge.curve()
-                .is_some_and(|curve| curves.contains(curve.as_str()))
-        })
-        .map(|edge| edge.id.as_str())
-        .collect::<std::collections::HashSet<_>>();
     let mut reasons = std::collections::BTreeMap::<String, Vec<String>>::new();
     let faces = ir
         .geometry
@@ -748,20 +721,6 @@ pub(super) fn unwritable_carriers(
                 .push(format!("face {} ({reason})", face.id.as_str()));
         }
     }
-    for coedge in &ir.geometry.coedges {
-        if !edges.contains(coedge.edge.as_str()) {
-            continue;
-        }
-        let Some(face) = loop_faces.get(coedge.owner_loop.as_str()) else {
-            continue;
-        };
-        if let Some(body) = shell_bodies.get(face.shell.as_str()) {
-            reasons.entry((*body).to_owned()).or_default().push(format!(
-                "edge {} (a curve the writer has no record for)",
-                coedge.edge.as_str()
-            ));
-        }
-    }
     let kept = ir
         .geometry
         .bodies
@@ -780,12 +739,38 @@ pub(super) fn unwritable_carriers(
         .collect::<Vec<_>>();
     Ok(note(
         SldprtLossCode::WriterBodiesOmitted,
-        "body or bodies have a face or edge on a carrier the SLDPRT writer has no record for, \
-         and are not written",
+        "body or bodies have a face on a carrier the SLDPRT writer has no record for, and are \
+         not written",
         &entries,
     )
     .into_iter()
     .collect())
+}
+
+/// The faces and the edge curves of one partition that no record states. A
+/// solid body that loses a face is written as a sheet body.
+pub(super) fn opaque_carriers(opaque: &OpaqueOmission) -> impl Iterator<Item = LossNote> {
+    let faces = opaque
+        .faces
+        .iter()
+        .map(|face| format!("{} ({})", face.face, face.kind))
+        .collect::<Vec<_>>();
+    [
+        note(
+            SldprtLossCode::WriterFacesOmitted,
+            "face or faces have a surface the SLDPRT writer has no record for, and are not \
+             written; a solid body that loses a face is written as a sheet body",
+            &faces,
+        ),
+        note(
+            SldprtLossCode::WriterEdgeCurvesOmitted,
+            "edge or edges have a curve the SLDPRT writer has no record for, and are written \
+             without it",
+            &opaque.edge_curves,
+        ),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// Faces whose topology names a record the document does not hold, and the
@@ -890,23 +875,13 @@ fn dangling_references(geometry: &cadmpeg_ir::document::Topology) -> Vec<(&str, 
 }
 
 fn unwritable_surface(geometry: &SurfaceGeometry) -> Option<String> {
-    match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
-            let ratio = cone.ratio().get();
-            let half_angle = cone.half_angle().get();
-            if ratio != 1.0 {
-                Some(format!("elliptical cone ratio {ratio}"))
-            } else if !(half_angle > 0.0 && half_angle < std::f64::consts::FRAC_PI_2) {
-                Some(format!("cone half-angle {half_angle}"))
-            } else {
-                None
-            }
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => {
-            Some("a surface the writer has no record for".to_owned())
-        }
-        _ => None,
-    }
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) = geometry else {
+        return None;
+    };
+    Some(match NoConeRecord::of(cone)? {
+        NoConeRecord::Elliptical => format!("elliptical cone ratio {}", cone.ratio().get()),
+        NoConeRecord::HalfAngle => format!("cone half-angle {}", cone.half_angle().get()),
+    })
 }
 
 #[cfg(test)]

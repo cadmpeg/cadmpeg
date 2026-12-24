@@ -760,7 +760,10 @@ fn studio_in(
                     ctx,
                     bundle,
                     &step_path,
-                    (archive::cause_of(&error), OnshapeLossCode::StepUnreadable),
+                    (
+                        Cause::Unreadable.of(&error),
+                        OnshapeLossCode::StepUnreadable,
+                    ),
                     format!("{error}; final geometry is missing"),
                 )?;
                 None
