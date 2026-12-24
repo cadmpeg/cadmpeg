@@ -3,6 +3,8 @@ use super::super::*;
 use super::b2_frame;
 use crate::families::spline_record::space_spline;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::Point2;
 
 #[test]
 fn bitmask_plane_decodes_canonical_and_omitted_origin_layouts() {
