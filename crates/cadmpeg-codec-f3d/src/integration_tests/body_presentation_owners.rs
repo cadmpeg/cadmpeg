@@ -284,7 +284,7 @@ fn an_owner_of_a_snapshot_pair_without_its_assets_charges_a_loss_for_each() {
 }
 
 #[test]
-fn an_owner_of_a_history_only_pair_is_reported_as_outside_the_model_at_each_depth() {
+fn an_owner_of_a_history_only_pair_binds_nothing_and_is_not_unresolved() {
     use cadmpeg_core::decode::DecodeDepth;
 
     // One pair of two, and the only pair.
@@ -310,17 +310,13 @@ fn an_owner_of_a_history_only_pair_is_reported_as_outside_the_model_at_each_dept
             assert_eq!(result.ir().geometry.bodies.len(), bodies, "{depth:?}");
             assert_binds_nothing(&result);
             assert_eq!(owner_losses(&result), 0, "{depth:?}");
-            let named = result
+            let omitted = result
                 .report()
                 .losses
                 .iter()
-                .filter(|loss| {
-                    loss.code == F3dLossCode::HistoryOnlyBodyOmitted.kind()
-                        && loss.message.contains("Body-presentation owner")
-                        && loss.message.contains("ASM body key 42")
-                })
+                .filter(|loss| loss.code == F3dLossCode::HistoryOnlyBodyOmitted.kind())
                 .count();
-            assert_eq!(named, 1, "{depth:?} {:#?}", result.report().losses);
+            assert_eq!(omitted, usize::from(depth == DecodeDepth::Design));
         }
     }
 }

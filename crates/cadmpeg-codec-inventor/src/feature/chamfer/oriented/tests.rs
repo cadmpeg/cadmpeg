@@ -9,6 +9,7 @@ use crate::feature::{
     tests::{test_feature, test_property},
     PmDcFeatureEnumFamily, PmDcFeaturePropertyKind,
 };
+use crate::test_support::context;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -24,15 +25,6 @@ const EDGE_FACES: [i64; 2] = [21, 22];
 
 fn point(x: f64) -> cadmpeg_ir::units::FinitePoint3 {
     cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("point")
-}
-
-fn context() -> DecodeContext<'static> {
-    // The arena outlives every test context.
-    let arena: &'static cadmpeg_core::decode::DecodeArena =
-        Box::leak(Box::new(cadmpeg_core::decode::DecodeArena::new()));
-    DecodeContext::from_root_bytes(&[], arena, &cadmpeg_core::decode::DecodePolicy::service())
-        .expect("context")
-        .0
 }
 
 fn token(inventory: &FeatureInventory) -> String {

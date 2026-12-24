@@ -18,11 +18,13 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use zip::CompressionMethod;
 
 use crate::loss::F3dLossCode;
+use crate::test_support::body_map_fixture::resolved_body_binding;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::native_fixture::{
     f3d_native, f3d_native_mut, update_f3d_native, TestEncode,
 };
 use crate::test_support::protein_fixture::generated_instance_properties_for;
+use crate::test_support::round_trip::{decode_full_smbh, rewrite_and_decode_full};
 use crate::test_support::smbh_geometry_fixture::{
     synthetic_geometry_smbh, synthetic_geometry_with_attribute_smbh,
     synthetic_geometry_with_sketch_link_smbh, synthetic_mixed_smbh, SketchLinkForm,
@@ -63,36 +65,6 @@ pub(super) fn raw_body_map_pair(
         asm_key_offset,
         entity_suffix,
     }
-}
-
-pub(super) fn resolved_body_binding(
-    stream: &str,
-    asm_key_offset: u64,
-    entity_suffix: u64,
-    blob_name: &str,
-    body: &str,
-) -> crate::records::bodies::DesignBodyBinding {
-    crate::records::bodies::DesignBodyBinding::try_from(
-        crate::records::bodies::DesignBodyBindingWire {
-            component_owner: None,
-            component_owner_unresolved: false,
-            history_only: false,
-            selector_ordinal: false,
-            consumers: Vec::new(),
-            id: crate::ids::native_design_body_binding_id(stream, asm_key_offset),
-            stream: stream.into(),
-            pair_count: 1,
-            pair_ordinal: 0,
-            asm_body_key: 7,
-            asm_body_key_offset: asm_key_offset,
-            entity_suffix,
-            entity_suffix_offset: asm_key_offset + 8,
-            blob_name: blob_name.into(),
-            blob_name_offset: asm_key_offset + 32,
-            body: Some(cadmpeg_ir::ids::BodyId::mint(body).expect("identity grammar")),
-        },
-    )
-    .unwrap()
 }
 
 /// `InstanceProperties.bin` with three appearance records: two of `KnownSchema`
@@ -1156,8 +1128,7 @@ fn decode_binds_revision_suffixed_protein_visual_guid() {
 
 #[test]
 fn decode_transfers_generated_custom_attribute() {
-    let f3d = f3d_with_smbh(&synthetic_geometry_with_attribute_smbh());
-    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    let result = decode_full_smbh(&synthetic_geometry_with_attribute_smbh());
 
     assert_eq!(result.ir().model.attributes.len(), 2);
     let attribute = result
@@ -1296,8 +1267,7 @@ fn source_less_tolerant_vertex_retains_custom_attribute_ownership() {
 
 #[test]
 fn generated_f3d_rewrites_creation_timestamp() {
-    let source = f3d_with_smbh(&synthetic_geometry_with_attribute_smbh());
-    let decoded = crate::test_support::native_fixture::decode_full(&source);
+    let decoded = decode_full_smbh(&synthetic_geometry_with_attribute_smbh());
     let (mut edited, _, fidelity) = decoded.into_parts();
     let expected = 1_704_067_200_000_009.0;
     update_f3d_native(&mut edited, |native| {
@@ -1306,10 +1276,7 @@ fn generated_f3d_rewrites_creation_timestamp() {
             cadmpeg_ir::scalar::FiniteReal::new(expected).unwrap();
     });
 
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
-        .expect("timestamp regeneration");
-    let round_trip = crate::test_support::native_fixture::decode_full(&regenerated);
+    let round_trip = rewrite_and_decode_full(&edited, &fidelity, "timestamp regeneration");
     assert_eq!(
         f3d_native(round_trip.ir()).creation_timestamps[0]
             .unix_microseconds
@@ -1345,8 +1312,7 @@ fn decode_transfers_generated_sketch_curve_link() {
 fn decoded_sketch_link(
     form: SketchLinkForm<'_>,
 ) -> Option<crate::records::sketch_links::SketchCurveLink> {
-    let f3d = f3d_with_smbh(&synthetic_geometry_with_sketch_link_smbh(form));
-    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    let result = decode_full_smbh(&synthetic_geometry_with_sketch_link_smbh(form));
     f3d_native(result.ir()).sketch_curve_links.first().cloned()
 }
 
@@ -1793,28 +1759,34 @@ mod appearance_assignments;
 
 mod bulkstream;
 
+/// A generic appearance whose diffuse color is opaque and whose transparency
+/// is `transparency`.
+fn transparent_generic_record(transparency: f64) -> cadmpeg_protein::DecodedRecord {
+    use cadmpeg_protein::property::{DecodedProperty, PropertyContent, PropertyValue};
+    appearance_record(
+        "GenericSchema",
+        std::collections::BTreeMap::from([
+            color_property("generic_diffuse", [0.125, 0.25, 0.375, 1.0]),
+            (
+                "generic_transparency".to_owned(),
+                DecodedProperty {
+                    value_offset: 0,
+                    content: PropertyContent::Value {
+                        value: PropertyValue::Float(
+                            cadmpeg_ir::scalar::FiniteReal::new(transparency).unwrap(),
+                        ),
+                        connections: Vec::new(),
+                    },
+                },
+            ),
+        ]),
+    )
+}
+
 #[test]
 fn generic_transparency_sets_opacity_without_changing_rgb() {
-    use cadmpeg_protein::property::{DecodedProperty, PropertyContent, PropertyValue};
     for transparency in [0.0, 0.25, 0.75, 1.0] {
-        let record = appearance_record(
-            "GenericSchema",
-            std::collections::BTreeMap::from([
-                color_property("generic_diffuse", [0.125, 0.25, 0.375, 1.0]),
-                (
-                    "generic_transparency".to_owned(),
-                    DecodedProperty {
-                        value_offset: 0,
-                        content: PropertyContent::Value {
-                            value: PropertyValue::Float(
-                                cadmpeg_ir::scalar::FiniteReal::new(transparency).unwrap(),
-                            ),
-                            connections: Vec::new(),
-                        },
-                    },
-                ),
-            ]),
-        );
+        let record = transparent_generic_record(transparency);
         let (appearances, _) = schema_appearances(&[record]).unwrap();
         let color = appearances[0].base_color.unwrap();
         assert_eq!([color.r(), color.g(), color.b()], [0.125, 0.25, 0.375]);
@@ -1824,26 +1796,8 @@ fn generic_transparency_sets_opacity_without_changing_rgb() {
 
 #[test]
 fn generic_transparency_refuses_values_outside_the_unit_interval() {
-    use cadmpeg_protein::property::{DecodedProperty, PropertyContent, PropertyValue};
     for transparency in [-0.25, 1.25] {
-        let record = appearance_record(
-            "GenericSchema",
-            std::collections::BTreeMap::from([
-                color_property("generic_diffuse", [0.125, 0.25, 0.375, 1.0]),
-                (
-                    "generic_transparency".to_owned(),
-                    DecodedProperty {
-                        value_offset: 0,
-                        content: PropertyContent::Value {
-                            value: PropertyValue::Float(
-                                cadmpeg_ir::scalar::FiniteReal::new(transparency).unwrap(),
-                            ),
-                            connections: Vec::new(),
-                        },
-                    },
-                ),
-            ]),
-        );
+        let record = transparent_generic_record(transparency);
         let error = schema_appearances(&[record]).unwrap_err();
         assert!(error.to_string().contains("generic_transparency"));
     }

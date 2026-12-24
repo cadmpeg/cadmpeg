@@ -4,6 +4,22 @@ use super::smbh_curves_fixture::synthetic_geometry_with_procedural_curve_smbh;
 use super::tokens_fixture::{
     push_native_enum, t_dbl, t_end, t_ident, t_long, t_pos, t_ref, t_subident, t_vec,
 };
+use crate::test_support::smbh_records::solved_records;
+
+/// The construction of the variable blend that is the first procedural surface
+/// of `ir`.
+#[track_caller]
+pub(crate) fn variable_blend_construction(
+    ir: &cadmpeg_ir::CadIr,
+) -> cadmpeg_ir::geometry::variable_blends::VariableBlendConstruction {
+    let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::VariableBlend(
+        definition_payload,
+    ) = ir.geometry.procedural_surfaces[0].definition()
+    else {
+        panic!("expected variable blend")
+    };
+    definition_payload.construction().to_raw()
+}
 
 pub(crate) fn revolution_intersection(
     name: &str,
@@ -12,15 +28,7 @@ pub(crate) fn revolution_intersection(
     has_pcurve: bool,
 ) -> Vec<u8> {
     let mut bytes = synthetic_geometry_with_procedural_curve_smbh();
-    let start = cadmpeg_asm::asm_header::record_stream_start(&bytes).unwrap();
-    let limit = cadmpeg_asm::asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let records = solved_records(&bytes);
     let old = records
         .iter()
         .find(|record| record.head() == "intcurve")

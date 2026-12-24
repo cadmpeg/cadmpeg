@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component-path world poses applied to expanded nested occurrences.
 
+mod superseded;
+
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
@@ -103,18 +105,7 @@ fn project(
     components: &BTreeMap<String, StreamComponents>,
     paths: &[DesignComponentPath],
 ) -> super::super::LocalComponentProjection {
-    let empty = BTreeSet::new();
-    super::super::project_local_components(&super::super::LocalComponentSources {
-        hidden_bodies: None,
-        scopes: &[],
-        occurrences: carriers,
-        paths,
-        components,
-        body_bindings: &[],
-        bodies: Some(&empty),
-        limits: cadmpeg_core::decode::ResourceLimits::default(),
-    })
-    .unwrap()
+    project_with_scopes(carriers, components, paths, &[])
 }
 
 fn by_record(carriers: &[DesignComponentOccurrence], record: u32) -> &DesignComponentOccurrence {
@@ -991,18 +982,18 @@ fn closing_paths_support_the_identity_placement() {
 #[test]
 fn closing_paths_bound_counts_and_require_local_references() {
     let (path, count_at) = closing_frame(bare(900, 200, pose(EYE, [2.0, 3.0, 4.0])), &[100, 200]);
-    assert!(super::super::closing_occurrence_path(&path).is_some());
+    assert!(super::super::closing_references(&path).is_some());
     let mut excessive = path.clone();
     let mut bytes = excessive.frame_bytes.as_ref().to_vec();
     bytes[count_at..count_at + size_of::<u32>()].copy_from_slice(&u32::MAX.to_le_bytes());
     excessive.frame_bytes = bytes.into();
-    assert!(super::super::closing_occurrence_path(&excessive).is_none());
+    assert!(super::super::closing_references(&excessive).is_none());
     let mut foreign = path;
     let mut bytes = foreign.frame_bytes.as_ref().to_vec();
     let flags = count_at + size_of::<u32>() + size_of::<u8>() + size_of::<u64>();
     bytes[flags] = 1;
     foreign.frame_bytes = bytes.into();
-    assert!(super::super::closing_occurrence_path(&foreign).is_none());
+    assert!(super::super::closing_references(&foreign).is_none());
 }
 
 #[test]
@@ -1020,23 +1011,13 @@ fn closing_paths_read_typed_local_references_of_known_types_only() {
         changed
     };
     let typed = retyped("CE2913AA-CFE0-4F04-9102-24424ED3BCFA");
-    let closing = super::super::closing_occurrence_path(&typed).expect("typed chain");
-    assert_eq!(closing.count, 2);
-    let plain = super::super::closing_occurrence_path(&path).expect("untyped chain");
-    assert_eq!(closing.count, plain.count);
-    let mut references = closing.references;
-    assert_eq!(
-        super::super::local_path_reference(&mut references),
-        Some(100)
+    for path in [&typed, &path] {
+        assert_eq!(super::super::closing_references(path), Some(vec![100, 200]));
+    }
+    assert!(
+        super::super::closing_references(&retyped("2ad641b3-9ea3-4e5f-a4da-926c3faeccae"))
+            .is_none()
     );
-    assert_eq!(
-        super::super::local_path_reference(&mut references),
-        Some(200)
-    );
-    assert!(super::super::closing_occurrence_path(&retyped(
-        "2ad641b3-9ea3-4e5f-a4da-926c3faeccae"
-    ))
-    .is_none());
 }
 
 #[test]
@@ -1057,6 +1038,7 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
         carrier_record_index: 900,
         frame_bytes: Vec::new().into(),
         transform: Some(saved.try_into().unwrap()),
+        superseded: false,
     });
     let operand = |ordinal: u32| {
         let path = DesignAssemblyOperandPath::try_new(
@@ -1544,6 +1526,7 @@ fn a_current_pose_path_naming_an_unplaced_carrier_removes_the_assumption() {
         carrier_record_index: 903,
         frame_bytes: Vec::new().into(),
         transform: Some(pose(EYE, [1.0, 0.0, 0.0]).try_into().unwrap()),
+        superseded: false,
     });
     let unbound_path = path(
         903,
@@ -1612,6 +1595,7 @@ fn an_object_snapshot_with_a_resolved_world_path_uses_the_path_pose() {
         carrier_record_index: 900,
         frame_bytes: Vec::new().into(),
         transform: Some(saved.try_into().unwrap()),
+        superseded: false,
     });
     let projection = project(&carriers, &components, &[]);
     assert_close(

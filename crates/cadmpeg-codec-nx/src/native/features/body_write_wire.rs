@@ -180,6 +180,10 @@ impl TryFrom<BodyWriteWire> for FeatureOperationBodyWrite {
 mod tests {
     use super::super::FeatureOperationBodyWrite;
     use super::BodyWriteWire;
+    use crate::test_support::test_wire::assert_canonical_wire;
+    use crate::test_support::test_wire::assert_rejects_edit;
+    use crate::test_support::test_wire::with_member;
+    use crate::test_support::test_wire::{assert_borrowed_wire, assert_wire_native_limit};
     use cadmpeg_core::serde_erase::json;
 
     const WIRE: &str = r#"{"id":"write","operation_record":"record","ordinal":0,"body_identity":255,"group_node":0,"raw_group_node":"a00000","group_node_source_offset":103,"endpoint_class_index":21,"body_image_object_index":0,"body_image_data_block":"block","raw_body_image_object_index":"f10000","body_image_object_index_source_offset":111,"byte_len":15,"source_offset":100}"#;
@@ -187,22 +191,13 @@ mod tests {
     #[test]
     fn body_write_borrowed_wire_matches_owned_bytes() {
         let json = WIRE.replace("\"id\":\"write\"", "\"id\":\"nx:feature:body-write#0\"");
-        let record: FeatureOperationBodyWrite = serde_json::from_str(&json).unwrap();
-        assert_eq!(json::to_vec(&record).unwrap(), json.as_bytes());
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&BodyWriteWire::from(record.clone())).unwrap()
-        );
+        assert_borrowed_wire::<FeatureOperationBodyWrite, BodyWriteWire>(&json);
     }
 
     #[test]
     fn body_write_retained_limit_refuses_before_token_clone() {
         let json = WIRE.replace("\"id\":\"write\"", "\"id\":\"nx:feature:body-write#0\"");
-        let record: FeatureOperationBodyWrite = serde_json::from_str(&json).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(&json).unwrap(),
-        );
+        assert_wire_native_limit::<FeatureOperationBodyWrite>(&json);
     }
 
     #[test]
@@ -223,16 +218,18 @@ mod tests {
             ("byte_len", 23),
             ("source_offset", u64::MAX),
         ] {
-            let mut invalid = wire.clone();
-            invalid[field] = cadmpeg_core::json!(value);
-            assert!(json::from_value::<FeatureOperationBodyWrite>(invalid).is_err());
+            assert!(json::from_value::<FeatureOperationBodyWrite>(with_member(
+                &wire,
+                field,
+                cadmpeg_core::json!(value)
+            ))
+            .is_err());
         }
     }
 
     #[test]
     fn body_write_wire_preserves_alias_tokens_and_checks_derived_fields() {
-        let write: FeatureOperationBodyWrite = serde_json::from_str(WIRE).unwrap();
-        assert_eq!(json::to_string(&write).unwrap(), WIRE);
+        assert_canonical_wire::<FeatureOperationBodyWrite>(WIRE);
         for index in [1, 17, 20, 255] {
             let mut wire: serde_json::Value = serde_json::from_str(WIRE).unwrap();
             wire["endpoint_class_index"] = cadmpeg_core::json!(index);
@@ -253,12 +250,12 @@ mod tests {
             ("byte_len", cadmpeg_core::json!(14)),
             ("source_offset", cadmpeg_core::json!(u64::MAX)),
         ] {
-            let mut invalid: serde_json::Value = serde_json::from_str(WIRE).unwrap();
-            invalid[field] = value;
-            assert!(json::from_value::<FeatureOperationBodyWrite>(invalid)
-                .unwrap_err()
-                .to_string()
-                .contains(field));
+            assert_rejects_edit::<FeatureOperationBodyWrite>(
+                WIRE,
+                &format!("/{field}"),
+                value,
+                field,
+            );
         }
     }
 }

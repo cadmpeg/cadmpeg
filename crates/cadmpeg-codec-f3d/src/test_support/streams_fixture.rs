@@ -1181,32 +1181,43 @@ pub(crate) fn generated_design_base_flange_bulkstream() -> (Vec<u8>, Vec<(u64, u
     (out, records)
 }
 
+/// The head of the class-268 parameter scope `scope_record`.
+fn scope_head(scope_record: u32) -> Vec<u8> {
+    let mut scope = Vec::new();
+    scope.extend_from_slice(&3_u32.to_le_bytes());
+    scope.extend_from_slice(b"268");
+    scope.extend_from_slice(&scope_record.to_le_bytes());
+    scope.extend_from_slice(&[0; 10]);
+    scope
+}
+
+/// End the parameter scope `scope_record`, which is `scope_len` bytes with its
+/// `label`, and append the head of its class-261 paired record.
+fn close_scope(scope: &mut Vec<u8>, label: &str, scope_len: usize, scope_record: u32) {
+    scope.extend_from_slice(&0_u32.to_le_bytes());
+    lp_utf16(scope, label);
+    scope.extend_from_slice(&1_u32.to_le_bytes());
+    scope.extend_from_slice(&[0; 78]);
+    assert_eq!(scope.len(), scope_len);
+    scope.extend_from_slice(&3_u32.to_le_bytes());
+    scope.extend_from_slice(b"261");
+    scope.extend_from_slice(&scope_record.to_le_bytes());
+}
+
 /// Add the self-contained 267-byte result-body form of a `Base Feature`
 /// parameter scope to the generated Design stream.
 pub(crate) fn generated_design_base_feature_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     let (mut out, mut records) = generated_design_bulkstream();
     let scope_record = 1_400_u32;
-    let scope_class_tag = 268_u32;
     let scope_offset = u64::try_from(out.len()).expect("synthetic Base Feature scope offset");
 
-    let mut scope = Vec::new();
-    scope.extend_from_slice(&3_u32.to_le_bytes());
-    scope.extend_from_slice(scope_class_tag.to_string().as_bytes());
-    scope.extend_from_slice(&scope_record.to_le_bytes());
-    scope.extend_from_slice(&[0; 10]);
+    let mut scope = scope_head(scope_record);
     scope.resize(138, 0);
     scope.extend_from_slice(&1_u32.to_le_bytes());
     scope.push(1);
     scope.extend_from_slice(&985_u32.to_le_bytes());
     scope.extend_from_slice(&[0; 6]);
-    scope.extend_from_slice(&0_u32.to_le_bytes());
-    lp_utf16(&mut scope, "Base Feature");
-    scope.extend_from_slice(&1_u32.to_le_bytes());
-    scope.extend_from_slice(&[0; 78]);
-    assert_eq!(scope.len(), 267);
-    scope.extend_from_slice(&3_u32.to_le_bytes());
-    scope.extend_from_slice(b"261");
-    scope.extend_from_slice(&scope_record.to_le_bytes());
+    close_scope(&mut scope, "Base Feature", 267, scope_record);
     out.extend_from_slice(&scope);
     records.push((u64::from(scope_record), scope_offset));
 
@@ -1221,25 +1232,14 @@ pub(super) fn generated_design_remove_body_bulkstream() -> (Vec<u8>, Vec<(u64, u
     let group_record = 1_500_u32;
     let scope_offset = u64::try_from(out.len()).expect("synthetic RemoveBody scope offset");
 
-    let mut scope = Vec::new();
-    scope.extend_from_slice(&3_u32.to_le_bytes());
-    scope.extend_from_slice(b"268");
-    scope.extend_from_slice(&scope_record.to_le_bytes());
-    scope.extend_from_slice(&[0; 10]);
+    let mut scope = scope_head(scope_record);
     scope.extend_from_slice(&2_u32.to_le_bytes());
     for reference in [u64::from(group_record), 1600] {
         scope.push(1);
         scope.extend_from_slice(&reference.to_le_bytes());
         scope.extend_from_slice(&[0, 0]);
     }
-    scope.extend_from_slice(&0_u32.to_le_bytes());
-    lp_utf16(&mut scope, "RemoveBody");
-    scope.extend_from_slice(&1_u32.to_le_bytes());
-    scope.extend_from_slice(&[0; 78]);
-    assert_eq!(scope.len(), 157);
-    scope.extend_from_slice(&3_u32.to_le_bytes());
-    scope.extend_from_slice(b"261");
-    scope.extend_from_slice(&scope_record.to_le_bytes());
+    close_scope(&mut scope, "RemoveBody", 157, scope_record);
     out.extend_from_slice(&scope);
     records.push((u64::from(scope_record), scope_offset));
 

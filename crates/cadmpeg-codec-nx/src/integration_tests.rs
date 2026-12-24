@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end contracts over synthesized NX PRT byte images.
 
+use crate::test_support::assert_valid_ir;
+use crate::test_support::decode_prt;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -12,7 +14,6 @@ use crate::test_support::test_cfb::legacy_cfb_with_partial_ug_part;
 use crate::test_support::test_cfb::legacy_cfb_with_two_streams;
 use crate::test_support::test_cfb::legacy_cfb_with_ug_part;
 use crate::test_support::test_cfb::legacy_cfb_with_ug_payload;
-use crate::test_support::test_deltas::bspline_partition_stream;
 use crate::test_support::test_deltas::circle_topology_partition_stream;
 use crate::test_support::test_deltas::cone_topology_partition_stream;
 use crate::test_support::test_deltas::cylinder_topology_partition_stream;
@@ -38,21 +39,22 @@ use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_prt::prt_with_partition;
 use crate::test_support::test_prt::prt_with_streams;
 use crate::test_support::test_prt::single_part_prt;
-use crate::test_support::test_streams::blend_surface_topology_partition_stream;
-use crate::test_support::test_streams::charted_intersection_curve_topology_partition_stream;
 use crate::test_support::test_streams::display_jt_basic_stream;
 use crate::test_support::test_streams::display_jt_scene_graph_stream;
 use crate::test_support::test_streams::display_jt_shape_lod_stream;
 use crate::test_support::test_streams::display_jt_string_property_stream;
 use crate::test_support::test_streams::external_reference_stream;
-use crate::test_support::test_streams::offset_surface_topology_partition_stream;
 use crate::test_support::test_streams::partition_stream;
 use crate::test_support::test_streams::pcurve_topology_partition_stream;
-use crate::test_support::test_streams::topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::blend_surface_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::bspline_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::charted_intersection_curve_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::offset_surface_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::InspectOptions;
-use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, Confidence};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -81,16 +83,21 @@ mod symbolic_thread;
 mod topology;
 
 fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
-    EditableDecodeResult::from(
-        NxCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("synthesized NX part should decode"),
-    )
+    EditableDecodeResult::from(decode_prt(bytes))
+}
+
+/// Decode a part whose feature history holds one operation with `record`.
+#[track_caller]
+fn decode_single_operation(label: &str, record: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
+    let part = crate::test_support::test_om::composed_feature_history_payload(
+        &[(&[0xff; 4], label, record)],
+        &[],
+    );
+    crate::test_support::decode_prt(crate::test_support::test_prt::ug_part_prt(part))
 }
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{validation:#?}");
+    assert_valid_ir(result.ir());
     assert!(result.ir().native.namespace_any("nx").is_some());
 }
 

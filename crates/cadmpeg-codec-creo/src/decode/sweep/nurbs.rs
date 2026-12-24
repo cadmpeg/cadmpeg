@@ -1329,34 +1329,29 @@ mod tests {
         }
     }
 
+    /// The sketch geometry of `spline` with the refusals its conversion states.
+    fn spline_geometry_and_records(
+        spline: &crate::feature::definitions::FeatureSavedSpline,
+    ) -> (Option<SectionGeometry>, Vec<String>) {
+        let mut refusal = crate::lane_refusal::LaneRefusals::new();
+        let geometry = crate::decode::with_service_context(|ctx| {
+            super::saved_spline_sketch_geometry(ctx, spline, &mut refusal)
+        })
+        .expect("test spline allocation");
+        (geometry, refusal.take_records())
+    }
+
     #[test]
     fn a_planar_saved_spline_is_sketch_geometry_and_states_no_refusal() {
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        assert!(
-            crate::decode::with_service_context(|ctx| super::saved_spline_sketch_geometry(
-                ctx,
-                &planar_or_offset_spline(0.0),
-                &mut refusal
-            ))
-            .expect("test spline allocation")
-            .is_some()
-        );
-        assert!(refusal.take_records().is_empty());
+        let (geometry, records) = spline_geometry_and_records(&planar_or_offset_spline(0.0));
+        assert!(geometry.is_some());
+        assert!(records.is_empty());
     }
 
     #[test]
     fn a_non_planar_saved_spline_states_the_interpolation_point_that_left_the_sketch_plane() {
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        assert!(
-            crate::decode::with_service_context(|ctx| super::saved_spline_sketch_geometry(
-                ctx,
-                &planar_or_offset_spline(2.0),
-                &mut refusal
-            ))
-            .expect("test spline allocation")
-            .is_none()
-        );
-        let records = refusal.take_records();
+        let (geometry, records) = spline_geometry_and_records(&planar_or_offset_spline(2.0));
+        assert!(geometry.is_none());
         assert_eq!(records.len(), 1);
         // The fixture states `z = 2` at interpolation point 1, and the note
         // names that point and that number: both are bytes of the record.
@@ -1376,17 +1371,8 @@ mod tests {
             .expect("endpoint tangents")
             .value[1] = [1.0, 0.0, 3.0];
 
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        assert!(
-            crate::decode::with_service_context(|ctx| super::saved_spline_sketch_geometry(
-                ctx,
-                &spline,
-                &mut refusal
-            ))
-            .expect("test spline allocation")
-            .is_none()
-        );
-        let records = refusal.take_records();
+        let (geometry, records) = spline_geometry_and_records(&spline);
+        assert!(geometry.is_none());
         assert_eq!(records.len(), 1);
         assert_eq!(
             records[0],

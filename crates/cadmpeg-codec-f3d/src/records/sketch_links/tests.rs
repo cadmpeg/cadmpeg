@@ -29,7 +29,6 @@ fn persistent_design_link_native_retained_limit_refuses_before_record_clone() {
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &record,
         "persistent_design_links",
-        || PERSISTENT_DESIGN_LINK_CLONE_COUNT.with(|count| count.set(0)),
-        || PERSISTENT_DESIGN_LINK_CLONE_COUNT.with(std::cell::Cell::get),
+        &PERSISTENT_DESIGN_LINK_CLONE_COUNT,
     );
 }

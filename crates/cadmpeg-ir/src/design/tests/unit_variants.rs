@@ -13,9 +13,7 @@ use cadmpeg_core::json;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
-use syn::{Fields, Item};
 
-use super::read_desktop;
 use crate::design::configuration::{ArrangementKind, PartNumber};
 use crate::design::construction::Relation;
 use crate::design::container::Rollback;
@@ -33,6 +31,8 @@ use crate::design::selection::{
     Anchor, Continuity, Ordered, PickTarget, Picks, Propagation, SelectionRule,
 };
 use crate::design::units::ValueKind;
+use crate::test_support::round_trip::read_desktop;
+use crate::test_support::sweep::{adjacent_unit_variants, rust_files};
 
 pub(in crate::design) type Reader = fn(&Value) -> Result<Value, String>;
 
@@ -79,78 +79,6 @@ fn readers() -> BTreeMap<&'static str, Reader> {
     BTreeMap::from(readers)
 }
 
-fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            if path
-                .file_name()
-                .is_some_and(|name| name != "tests" && name != "ops")
-            {
-                sources(&path, out);
-            }
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            out.push(path);
-        }
-    }
-}
-
-fn serde_args(attrs: &[syn::Attribute]) -> String {
-    attrs
-        .iter()
-        .filter(|attr| attr.path().is_ident("serde"))
-        .filter_map(|attr| attr.meta.require_list().ok())
-        .map(|list| list.tokens.to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// The wire name of a variant under `rename_all = "snake_case"`.
-fn snake_case(ident: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in ident.chars().enumerate() {
-        if c.is_uppercase() && i > 0 {
-            out.push('_');
-        }
-        out.extend(c.to_lowercase());
-    }
-    out
-}
-
-fn adjacent_unit_variants(items: &[Item], out: &mut BTreeMap<String, Vec<String>>) {
-    for item in items {
-        match item {
-            Item::Enum(item) => {
-                let args = serde_args(&item.attrs);
-                if !args.contains("content = \"value\"") {
-                    continue;
-                }
-                assert!(
-                    args.contains("rename_all = \"snake_case\""),
-                    "{} names its variants in snake case",
-                    item.ident
-                );
-                let units: Vec<String> = item
-                    .variants
-                    .iter()
-                    .filter(|variant| matches!(variant.fields, Fields::Unit))
-                    .map(|variant| snake_case(&variant.ident.to_string()))
-                    .collect();
-                if !units.is_empty() {
-                    out.insert(item.ident.to_string(), units);
-                }
-            }
-            Item::Mod(module) => {
-                let test_only = module.attrs.iter().any(|attr| attr.path().is_ident("cfg"));
-                if let (Some((_, items)), false) = (&module.content, test_only) {
-                    adjacent_unit_variants(items, out);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
 /// Finds every adjacently tagged enum with a unit variant in `files`,
 /// requires a reader in `readers` for each and for nothing else, and requires
 /// each unit variant to read as its kind alone and refuse a stated `value`.
@@ -158,12 +86,7 @@ pub(in crate::design) fn assert_units_refuse_value(
     files: &[PathBuf],
     readers: &BTreeMap<&'static str, Reader>,
 ) {
-    let mut found = BTreeMap::new();
-    for file in files {
-        let text = std::fs::read_to_string(file).unwrap();
-        let parsed = syn::parse_file(&text).unwrap_or_else(|error| panic!("{file:?}: {error}"));
-        adjacent_unit_variants(&parsed.items, &mut found);
-    }
+    let found = adjacent_unit_variants(files);
     assert_eq!(
         found.keys().map(String::as_str).collect::<Vec<_>>(),
         readers.keys().copied().collect::<Vec<_>>(),
@@ -190,6 +113,6 @@ pub(in crate::design) fn assert_units_refuse_value(
 fn every_adjacent_unit_variant_refuses_a_stated_value() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/design");
     let mut files = Vec::new();
-    sources(&root, &mut files);
+    rust_files(&root, &["tests", "ops"], &mut files);
     assert_units_refuse_value(&files, &readers());
 }

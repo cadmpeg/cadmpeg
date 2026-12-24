@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::ComponentProperties;
-use crate::test_support::indexed_header;
+use crate::test_support::{indexed_header, lp_ascii};
 
 const TYPE_GUID: &str = "8EF00D65-F18D-4179-A644-FE0CA39943D6";
 
@@ -14,11 +14,6 @@ fn text(bytes: &mut Vec<u8>, value: &str) {
 /// Read `frame` as an aggregate of a type version without a head text.
 fn component_properties(frame: &[u8]) -> Option<ComponentProperties> {
     super::component_properties(frame, 23)
-}
-
-fn ascii(bytes: &mut Vec<u8>, value: &str) {
-    bytes.extend_from_slice(&u32::try_from(value.len()).unwrap().to_le_bytes());
-    bytes.extend_from_slice(value.as_bytes());
 }
 
 /// The head up to its property block.
@@ -51,8 +46,8 @@ fn aggregate_with_property(kind: &str, value: &[u8]) -> Vec<u8> {
     let mut bytes = start();
     bytes.push(1);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
-    ascii(&mut bytes, "Sectionable");
-    ascii(&mut bytes, kind);
+    lp_ascii(&mut bytes, "Sectionable");
+    lp_ascii(&mut bytes, kind);
     bytes.extend_from_slice(value);
     end_head(&mut bytes);
     slots(&mut bytes, false);
@@ -189,13 +184,13 @@ fn each_property_type_of_the_block_is_passed_at_its_width() {
     let mut text_value = Vec::new();
     text(&mut text_value, "wide");
     let mut byte_text = Vec::new();
-    ascii(&mut byte_text, "{\"a\": \"\u{e9}\"}");
+    lp_ascii(&mut byte_text, "{\"a\": \"\u{e9}\"}");
     let mut reference = vec![1];
     reference.extend_from_slice(&40_u64.to_le_bytes());
     reference.extend_from_slice(&[0, 0]);
     let mut typed_reference = vec![1];
     typed_reference.extend_from_slice(&40_u64.to_le_bytes());
-    ascii(&mut typed_reference, TYPE_GUID);
+    lp_ascii(&mut typed_reference, TYPE_GUID);
     typed_reference.extend_from_slice(&[0, 0]);
     for (kind, value) in [
         ("IntrinsicMetaTypebool", vec![0]),

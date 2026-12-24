@@ -28,3 +28,29 @@ pub(super) fn native_face_targets(operation: &Operation) -> usize {
         |term| matches!(term, Termination::ToPlane(target) if target.source == PlaneSource::FaceSurface),
     )
 }
+
+/// Asserts that `feature` extrudes one side from its profile plane to the
+/// native face of `face`, which `source` selects.
+#[track_caller]
+pub(super) fn assert_native_face_termination(
+    feature: &Operation,
+    face: &PmDcFeatureProperty,
+    source: crate::feature::operation::FaceSelection,
+) {
+    let (extent, start) = extrude_definition(feature);
+    assert!(matches!(start, ExtrudeOrigin::ProfilePlane));
+    let Extent::One(side) = extent else {
+        panic!("one-sided extrusion")
+    };
+    let Termination::ToFace {
+        native,
+        source: selected,
+    } = &side.termination
+    else {
+        panic!("native face termination")
+    };
+    assert_eq!(*native, face.id());
+    assert_eq!(*selected, source);
+    assert_eq!(native_selected_face_targets(feature), 1);
+    assert_eq!(native_face_targets(feature), 0);
+}

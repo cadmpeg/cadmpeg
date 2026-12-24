@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::loss::F3dLossCode;
 use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::rgba_owner_fixture::{
+    synthetic_rgba_f3d, synthetic_rgba_protein_zip, RgbaOwnerSpec,
+};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
 use cadmpeg_core::serde_erase::json;
@@ -307,4 +311,49 @@ fn decode_transfers_generated_protein_appearance() {
         crate::validate::validate_native(ctx, result.ir()).expect("validate the native namespace")
     })
     .is_empty());
+}
+
+/// The report names a history-only body once, with its presentation.
+#[test]
+fn the_owner_of_a_history_only_pair_charges_no_unresolved_owner() {
+    let vis = "11111111-2222-3333-4444-555555555511";
+    let phys = "22222222-2222-3333-4444-555555555511";
+    let aspect = "33333333-2222-3333-4444-555555555511";
+    let protein = synthetic_rgba_protein_zip(
+        &[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])],
+        &[(phys, "PrismMaterial-018", "Tool Steel", aspect, 7850.0)],
+    );
+    let f3d = synthetic_rgba_f3d(
+        &[(999, 985)],
+        &[RgbaOwnerSpec {
+            entity: 985,
+            rgba: [0.2, 0.4, 0.6, 1.0],
+            phys_guid: phys,
+            phys_token: "PrismMaterial-018",
+            body_name: "GhostPlate",
+            visual_guid: vis,
+        }],
+        &protein,
+    );
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    let mut bindings = f3d_native(result.ir()).design_body_bindings.clone();
+    let [binding] = bindings.as_slice() else {
+        panic!("one body-map pair")
+    };
+    assert_eq!(binding.body, None);
+    let unresolved = |bindings: &[crate::records::bodies::DesignBodyBinding]| {
+        crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            let materials =
+                crate::materials::decode_with_body_bindings(&ctx, scan, bindings).unwrap();
+            assert!(materials.bindings.is_empty());
+            assert!(materials.physical_materials.is_empty());
+            let code = F3dLossCode::BodyPresentationOwnerUnresolved.kind();
+            let losses = materials.losses.iter();
+            losses.filter(|loss| loss.code == code).count()
+        })
+    };
+    assert_eq!(unresolved(&bindings), 1);
+    bindings[0].history_only = true;
+    assert_eq!(unresolved(&bindings), 0);
 }

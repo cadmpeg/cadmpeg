@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Diff: entity deltas, source metadata, and per-input reader selection.
 
-use assert_cmd::Command;
 use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::{predicate, PredicateBooleanExt};
 use tempfile::tempdir;
 
+use crate::binary_support::{assert_refused, cadmpeg};
 #[cfg(feature = "rhino")]
 use crate::support::minimal_rhino_archive;
-use crate::support::{cube_with_source, fixture};
+use crate::support::{cube_fixture, cube_with_source, fixture};
 
 mod design;
 mod geometry;
@@ -36,14 +36,12 @@ fn diff_reports_modified_entities_and_uses_diff_exit_codes() {
     let a = fixture(dir.path(), "a.json", &left);
     let b = fixture(dir.path(), "b.json", &right);
 
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args(["diff", a.to_str().unwrap(), a.to_str().unwrap()])
         .assert()
         .success()
         .stdout(predicate::str::contains("identical"));
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args(["diff", a.to_str().unwrap(), b.to_str().unwrap()])
         .assert()
         .code(1)
@@ -63,8 +61,7 @@ fn diff_names_omitted_products_even_without_records() {
     ir.omitted_mut()
         .insert(cadmpeg_core::decode::Product::ModelingHistory);
     let partial = fixture(dir.path(), "partial.json", &ir);
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .arg("diff")
         .arg(full)
         .arg(partial)
@@ -82,8 +79,7 @@ fn diff_reports_a_scope_change_and_notes_the_sub_full_scope() {
     let a = fixture(dir.path(), "a.json", &left);
     let b = fixture(dir.path(), "b.json", &right);
 
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args(["diff", a.to_str().unwrap(), b.to_str().unwrap()])
         .assert()
         .code(1)
@@ -94,8 +90,7 @@ fn diff_reports_a_scope_change_and_notes_the_sub_full_scope() {
             "note: {}: the document's scope excludes design, process",
             b.display()
         )));
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args(["diff", "--json", a.to_str().unwrap(), b.to_str().unwrap()])
         .assert()
         .code(1)
@@ -116,8 +111,7 @@ fn diff_reports_a_source_attribute_change_and_exits_one() {
         &cube_with_source(&[("program_version", "1.1"), ("object_count", "3")]),
     );
 
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args(["diff", a.to_str().unwrap(), b.to_str().unwrap()])
         .assert()
         .code(1)
@@ -154,8 +148,7 @@ fn diff_reports_dialect_admission_and_declaration_changes() {
     let a = fixture(dir.path(), "a.json", &left);
     let b = fixture(dir.path(), "b.json", &right);
 
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args(["diff", a.to_str().unwrap(), b.to_str().unwrap()])
         .assert()
         .code(1)
@@ -182,8 +175,7 @@ fn diff_handles_absent_source_metadata() {
     );
 
     for (left, right) in [(&a, &b), (&b, &a)] {
-        Command::cargo_bin("cadmpeg")
-            .unwrap()
+        cadmpeg()
             .args(["diff", left.to_str().unwrap(), right.to_str().unwrap()])
             .assert()
             .code(1)
@@ -199,15 +191,13 @@ fn diff_summarizes_the_source_fidelity_sidecar_for_native_inputs() {
     let a = minimal_rhino_archive(dir.path(), "a.3dm", "50");
     let b = minimal_rhino_archive(dir.path(), "b.3dm", "50");
 
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args(["diff", a.to_str().unwrap(), b.to_str().unwrap()])
         .assert()
         .success()
         .stdout(predicate::str::contains("source fidelity: identical"));
 
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args(["diff", "--json", a.to_str().unwrap(), b.to_str().unwrap()])
         .assert()
         .success()
@@ -219,38 +209,26 @@ fn diff_summarizes_the_source_fidelity_sidecar_for_native_inputs() {
 
 #[test]
 fn diff_rejects_input_format_override() {
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
-        .args(["diff", "a", "b", "--input-format", "cadir"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("unexpected argument"));
+    assert_refused(
+        &["diff", "a", "b", "--input-format", "cadir"],
+        &["unexpected argument"],
+    );
 }
 
 #[test]
 fn diff_input_format_forces_the_reader_per_input() {
     let dir = tempdir().unwrap();
-    let a = fixture(
-        dir.path(),
-        "a.cadir.json",
-        &unit_cube().expect("unit cube fixture is admitted"),
-    );
-    let b = fixture(
-        dir.path(),
-        "b.cadir.json",
-        &unit_cube().expect("unit cube fixture is admitted"),
-    );
+    let a = cube_fixture(dir.path(), "a.cadir.json");
+    let b = cube_fixture(dir.path(), "b.cadir.json");
 
     // Two identical CADIR documents compare equal.
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args(["diff", a.to_str().unwrap(), b.to_str().unwrap()])
         .assert()
         .success()
         .stdout(predicate::str::contains("identical"));
 
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "diff",
             a.to_str().unwrap(),
@@ -262,8 +240,7 @@ fn diff_input_format_forces_the_reader_per_input() {
         .code(2);
 
     // The second-input flag targets its input independently.
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "diff",
             a.to_str().unwrap(),

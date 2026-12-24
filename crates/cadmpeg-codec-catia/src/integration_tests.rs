@@ -18,11 +18,15 @@ use crate::test_support::test_a5a8::{a8_catpart, inner_no_directory_a8_catpart};
 use crate::test_support::test_annotations::assert_source_annotations;
 use crate::test_support::test_container::{
     fbb_only_catpart, fbb_only_quad_catpart, fbb_only_quad_unmatched_edge_catpart,
-    standard_catpart, tetrahedron_topology_catpart, zero_entity_catpart,
-    zero_entity_cylinder_catpart, zero_entity_cylinder_parametric_support_catpart,
+    standard_catpart, standard_catpart_from_streams, tetrahedron_topology_catpart,
+    zero_entity_catpart, zero_entity_cylinder_catpart,
+    zero_entity_cylinder_parametric_support_catpart,
 };
-use crate::test_support::test_e5::e5_catpart;
-use crate::test_support::test_topology::fbb_only_quad_unmatched_edge_topology_stream;
+use crate::test_support::test_e5::{e5_catpart, with_e5_preamble};
+use crate::test_support::test_topology::{
+    fbb_only_quad_point_entries, fbb_only_quad_surface_stream, fbb_only_quad_topology_stream,
+    fbb_only_quad_unmatched_edge_topology_stream, visualization_point_table,
+};
 use crate::variant::Variant;
 use crate::CatiaCodec;
 
@@ -30,6 +34,7 @@ mod chart_domains;
 mod geometry_depth;
 mod give_ups;
 mod owned_sheet;
+mod presentation;
 
 fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     EditableDecodeResult::from(
@@ -40,8 +45,7 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
 }
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    crate::test_support::assert_neutral_valid(result.ir());
     assert_source_annotations(&result.source_fidelity().annotations);
     assert!(result.ir().native.namespace_any("catia").is_some());
 }
@@ -83,6 +87,21 @@ fn standard_nested_pipeline_aligns_detection_inspection_and_decode() {
     assert_valid(&result);
 }
 
+/// One standard topology is attached, no loss blocks the shape, and the model
+/// validates.
+#[track_caller]
+fn assert_attached_valid_topology(result: &EditableDecodeResult) {
+    assert_eq!(
+        wire::coverage_count(
+            result.report(),
+            crate::coverage::ATTACHED_STANDARD_TOPOLOGY_COUNT.as_str()
+        ),
+        1
+    );
+    assert!(!crate::test_support::blocks_shape_transfer(result.report()));
+    assert_valid(result);
+}
+
 #[test]
 fn standard_nested_pipeline_builds_a_valid_radial_topology_graph() {
     let result = decode(tetrahedron_topology_catpart());
@@ -98,30 +117,13 @@ fn standard_nested_pipeline_builds_a_valid_radial_topology_graph() {
         ),
         1
     );
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::ATTACHED_STANDARD_TOPOLOGY_COUNT.as_str()
-        ),
-        1
-    );
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.severity == Severity::Blocking
-            && matches!(
-                loss.code.category(),
-                LossCategory::Geometry | LossCategory::Topology
-            )
-    }));
-    assert_valid(&result);
+    assert_attached_valid_topology(&result);
 }
 
 #[test]
 fn fbb_only_pipeline_transfers_carriers_without_inventing_topology() {
     let bytes = fbb_only_catpart();
-    let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, bytes.clone())
-    })
-    .expect("scan the container");
+    let scan = crate::test_support::scan_service(bytes.clone());
     assert_eq!(scan.variant, Variant::FbbOnly);
     assert!(scan.census.fbb_runs > 0);
     assert_eq!(scan.census.edge_delimiters, 0);
@@ -139,10 +141,7 @@ fn fbb_only_pipeline_transfers_carriers_without_inventing_topology() {
 #[test]
 fn fbb_only_pipeline_attaches_complete_boundary_topology() {
     let bytes = fbb_only_quad_catpart();
-    let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, bytes.clone())
-    })
-    .expect("scan the container");
+    let scan = crate::test_support::scan_service(bytes.clone());
     assert_eq!(scan.variant, Variant::FbbOnly);
     assert_eq!(scan.census.edge_delimiters, 0);
 
@@ -154,105 +153,31 @@ fn fbb_only_pipeline_attaches_complete_boundary_topology() {
     assert_eq!(result.ir().geometry.loops.len(), 1);
     assert_eq!(result.ir().geometry.edges.len(), 4);
     assert_eq!(result.ir().geometry.coedges.len(), 4);
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::ATTACHED_STANDARD_TOPOLOGY_COUNT.as_str()
-        ),
-        1
-    );
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.severity == Severity::Blocking
-            && matches!(
-                loss.code.category(),
-                LossCategory::Geometry | LossCategory::Topology
-            )
-    }));
-    assert_valid(&result);
+    assert_attached_valid_topology(&result);
 }
 
 #[test]
-fn fbb_only_pipeline_solves_an_unmatched_complete_run_with_mesh_incidence() {
-    let topology = fbb_only_quad_unmatched_edge_topology_stream();
-    assert!(crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::topology::parse_fbb(ctx, &topology)
-    })
-    .expect("parse the FBB topology")
-    .is_none());
-
+fn fbb_only_pipeline_places_a_row_with_separate_handles_through_the_point_table() {
     let result = decode(fbb_only_quad_unmatched_edge_catpart());
     assert!(result.report().geometry_transferred());
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert_eq!(result.ir().geometry.edges.len(), 4);
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::ATTACHED_STANDARD_TOPOLOGY_COUNT.as_str()
-        ),
-        1
+    assert_attached_valid_topology(&result);
+}
+
+/// A population without a point table drops its faces as undecoded records,
+/// each named by one give-up, and a pinned decode admits them.
+#[test]
+fn a_pinned_decode_admits_faces_dropped_without_a_point_table() {
+    let bytes = standard_catpart_from_streams(
+        &fbb_only_quad_topology_stream(),
+        &fbb_only_quad_surface_stream(),
     );
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.severity == Severity::Blocking
-            && matches!(
-                loss.code.category(),
-                LossCategory::Geometry | LossCategory::Topology
-            )
-    }));
-    assert_valid(&result);
-}
-
-/// Under every allowance up to the one it needs, the standard mesh search
-/// either finds the topology it finds under the production allowance or skips
-/// it with a loss; it never refuses the decode. Each candidate solve also
-/// asserts in test builds that its allowance paid for all of its work.
-#[test]
-fn fbb_only_mesh_incidence_stays_within_every_topology_allowance() {
-    let bytes = fbb_only_quad_unmatched_edge_catpart();
-    let attached = |result: &EditableDecodeResult| {
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::ATTACHED_STANDARD_TOPOLOGY_COUNT.as_str(),
-        ) == 1
-    };
-    let production = decode(bytes.clone());
-    assert!(attached(&production));
-
-    let mut limit = 0;
-    let smallest = loop {
-        let result =
-            crate::test_support::with_standard_topology_limit(limit, || decode(bytes.clone()));
-        if attached(&result) {
-            break result;
-        }
-        assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.message.contains("exhausted its operation")),
-            "allowance {limit}: {:?}",
-            result.report().losses
-        );
-        limit += 1;
-        assert!(limit < 10_000, "the fixture needs a small allowance");
-    };
-    assert!(limit > 0);
-    assert_eq!(smallest.ir(), production.ir());
-    assert_valid(&smallest);
-}
-
-/// A topology search cut short at its allowance drops the population's faces
-/// as undecoded records, each named by one give-up, and a pinned decode
-/// admits them.
-#[test]
-fn a_pinned_decode_admits_faces_dropped_at_the_topology_allowance() {
-    let bytes = fbb_only_quad_unmatched_edge_catpart();
     let mut options = DecodeOptions::default();
     options.strictness.pinned = true;
-    let decoded = crate::test_support::with_standard_topology_limit(0, || {
-        CatiaCodec.decode(&mut Cursor::new(bytes), &options)
-    })
-    .expect("a pinned decode admits the dropped faces");
+    let decoded = CatiaCodec
+        .decode(&mut Cursor::new(bytes), &options)
+        .expect("a pinned decode admits the dropped faces");
     let given_up = decoded
         .report()
         .losses
@@ -272,28 +197,16 @@ fn a_pinned_decode_admits_faces_dropped_at_the_topology_allowance() {
             "{}",
             loss.message
         );
-        assert!(
-            loss.message.contains("exhausted its operation"),
-            "{}",
-            loss.message
-        );
     }
 }
 
 #[test]
 fn zero_entity_pipeline_binds_parametric_support_without_a_cached_curve() {
     let bytes = zero_entity_cylinder_parametric_support_catpart();
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| crate::container::scan_bytes(
-            ctx,
-            bytes.clone()
-        ))
-        .expect("scan the container")
-        .variant,
-        Variant::ZeroEntity
-    );
-
-    let result = decode(bytes);
+    let result = EditableDecodeResult::from(crate::test_support::decode_catpart_as(
+        bytes,
+        Variant::ZeroEntity,
+    ));
     assert!(result.report().geometry_transferred());
     assert!(result.ir().geometry.surfaces.iter().any(|surface| {
         matches!(
@@ -320,12 +233,9 @@ fn zero_entity_pipeline_binds_parametric_support_without_a_cached_curve() {
 #[test]
 fn e5_pipeline_uses_the_coherent_record_stream_over_the_nested_spine() {
     let bytes = e5_catpart();
-    let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, bytes.clone())
-    })
-    .expect("scan the container");
+    let scan = crate::test_support::scan_service(bytes.clone());
     assert_eq!(scan.variant, Variant::E5Stream);
-    assert!(scan.e5_record_range.is_some());
+    assert!(scan.e5_records.is_some());
 
     let result = decode(bytes);
     assert!(result.report().geometry_transferred());
@@ -340,12 +250,78 @@ fn e5_pipeline_uses_the_coherent_record_stream_over_the_nested_spine() {
 }
 
 #[test]
-fn float_packed_pipeline_recovers_the_external_a8_control_grid() {
-    let bytes = a8_catpart();
+fn e5_unclosed_result_transfers_the_nested_fbb_spine() {
+    let bytes = with_e5_preamble(fbb_only_quad_catpart());
     let scan = crate::test_support::with_service_context(|ctx| {
         crate::container::scan_bytes(ctx, bytes.clone())
     })
     .expect("scan the container");
+    assert_eq!(scan.variant, Variant::E5Stream);
+
+    let result = decode(bytes);
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    assert_eq!(result.ir().geometry.points.len(), 4);
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::CatiaLossCode::TopologyE5NestedSpineFallback.kind()
+    }));
+    assert_valid(&result);
+}
+
+#[test]
+fn a_nested_spine_with_an_open_boundary_graph_leaves_the_e5_route_in_place() {
+    // Two FBB populations. The point table ends before the handles of one edge
+    // row of the second one.
+    let mut main = fbb_only_quad_topology_stream();
+    main.extend(fbb_only_quad_unmatched_edge_topology_stream());
+    main.extend(visualization_point_table(
+        &fbb_only_quad_point_entries()[..18],
+    ));
+    let surfaces = fbb_only_quad_surface_stream();
+    let nested_part =
+        standard_catpart_from_streams(&main, &[surfaces.as_slice(), &surfaces].concat());
+    let nested = decode(nested_part.clone());
+    assert!(!nested.ir().geometry.faces.is_empty());
+    let boundary_open = crate::loss::CatiaLossCode::TopologyBoundaryGraphNotEmitted.kind();
+    let losses = &nested.report().losses;
+    assert!(
+        losses.iter().any(|loss| loss.code == boundary_open),
+        "{losses:?}"
+    );
+
+    let result = decode(with_e5_preamble(nested_part));
+    let charged = |code: crate::loss::CatiaLossCode| {
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == code.kind())
+            .count()
+    };
+    assert!(result.ir().geometry.faces.is_empty());
+    assert_eq!(
+        charged(crate::loss::CatiaLossCode::TopologyE5NestedSpineWithheld),
+        1
+    );
+    assert_eq!(
+        charged(crate::loss::CatiaLossCode::TopologyE5NestedSpineFallback),
+        0
+    );
+    assert_eq!(
+        charged(crate::loss::CatiaLossCode::TopologyBoundaryGraphNotEmitted),
+        0
+    );
+    assert!(result
+        .ir()
+        .source
+        .as_ref()
+        .is_some_and(|source| format!("{source:?}").contains("e5")));
+    assert_valid(&result);
+}
+
+#[test]
+fn float_packed_pipeline_recovers_the_external_a8_control_grid() {
+    let bytes = a8_catpart();
+    let scan = crate::test_support::scan_service(bytes.clone());
     assert_eq!(scan.variant, Variant::FloatPackedInnerNoFbb);
 
     let result = decode(bytes);
@@ -428,13 +404,10 @@ fn container_only_raw_payload_refuses_entity_before_copy() {
 #[test]
 fn container_only_raw_payload_refuses_retained_bytes_before_copy() {
     let bytes = standard_catpart();
-    let retained_len = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, bytes.clone())
-    })
-    .expect("scan the container")
-    .brep
-    .expect("standard B-rep")
-    .len();
+    let retained_len = crate::test_support::scan_service(bytes.clone())
+        .brep
+        .expect("standard B-rep")
+        .len();
     let mut cap = u64::try_from(retained_len - 1).expect("small fixture");
     let mut reached = false;
     for _ in 0..512 {
@@ -482,13 +455,10 @@ fn full_route_raw_payload_refuses_entity_before_copy() {
 #[test]
 fn full_route_raw_payload_refuses_retained_bytes_before_copy() {
     let bytes = standard_catpart();
-    let retained_len = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, bytes.clone())
-    })
-    .expect("scan the container")
-    .brep
-    .expect("standard B-rep")
-    .len();
+    let retained_len = crate::test_support::scan_service(bytes.clone())
+        .brep
+        .expect("standard B-rep")
+        .len();
     let mut options = DecodeOptions::default();
     options.policy.limits.max_retained_bytes =
         u64::try_from(retained_len - 1).expect("small fixture");
@@ -627,7 +597,7 @@ fn sketch_geometry_without_construction_state_stays_native() {
 fn operation_schema_buckets_stay_native_without_feature_ownership() {
     use crate::test_support::test_container::outer_container_catpart;
     use crate::test_support::test_object_graph::{
-        catalog_stream, entity_backed_object_graph, object_graph_record, SeparatorField,
+        catalog_stream, entity_backed_object_graph, object_graph_record,
     };
     for label in [
         "EdgeFillet",
@@ -640,11 +610,13 @@ fn operation_schema_buckets_stay_native_without_feature_ownership() {
     ] {
         let mut stream = entity_backed_object_graph(
             &[
-                SeparatorField::new(0x54, 0xa4, 2, 4, Some(3)).with_payload(&[0xfe]),
-                object_graph_record(&[0x12, 0x82, 0x85], &[0xfe]).into(),
-                SeparatorField::new(0x14, 0xa6, 1, 6, None).with_payload(&[0xfe]),
-                SeparatorField::new(0x14, 0xa7, 1, 7, None)
-                    .with_payload(&[0xf5, 0x83, 0x81, 0x84, 0x81, 0x83, 0x81, 0xfe]),
+                object_graph_record(&[0x54, 0x01, 0x85, 0x83, 0x84], &[0xfe]),
+                object_graph_record(&[0x12, 0x86, 0x83], &[0xfe]),
+                object_graph_record(&[0x14, 0x01, 0x87, 0x82], &[0xfe]),
+                object_graph_record(
+                    &[0x14, 0x01, 0x88, 0x82],
+                    &[0xf5, 0x83, 0x81, 0x83, 0x81, 0x82, 0x81, 0xfe],
+                ),
             ],
             &[1, 2, 3, 4],
         );
@@ -695,84 +667,10 @@ fn operation_schema_buckets_stay_native_without_feature_ownership() {
                 .iter()
                 .map(crate::native::CatiaObjectRecordReference::entity_id)
                 .collect::<Vec<_>>(),
-            vec![3, 2]
+            vec![2, 1]
         );
         assert_valid(&result);
     }
-}
-
-#[test]
-fn scoped_standalone_definition_chains_stay_native() {
-    use crate::test_support::test_container::outer_container_catpart;
-    use crate::test_support::test_object_graph::{
-        catalog_stream, entity_table_record, object_graph_record, paired_object_graph,
-        SeparatorField,
-    };
-    let mut definition = vec![0, 0, 0x32];
-    definition.extend(7_u32.to_le_bytes());
-    definition.push(0x32);
-    definition.extend(8_u32.to_le_bytes());
-    let sketch = SeparatorField::new(0x54, 0xa4, 2, 4, Some(3));
-    let end_limit = SeparatorField::new(0x14, 0xa6, 1, 6, None).defined_by(&definition);
-    let mut parameter = end_limit.entity_record(3, &[0xfe]);
-    parameter[6] = 2;
-    parameter.extend([0x84, 0x88, 0x82, 0x32]);
-    parameter.extend(7_u32.to_le_bytes());
-    parameter.push(0xe6);
-    parameter.extend(3.25_f64.to_le_bytes());
-    parameter.extend([0x81, 0x4a]);
-    let length = u32::try_from(parameter.len()).expect("fixture record length");
-    parameter[2..6].copy_from_slice(&length.to_le_bytes());
-    let mut stream = paired_object_graph(
-        [
-            sketch.entity_record(1, &[]),
-            entity_table_record(2),
-            parameter,
-        ],
-        &[
-            sketch.object_record(&[0xfe]),
-            object_graph_record(&[0x12, 0x82, 0x85], &[0xfe]),
-            end_limit.object_record(&[0xfe]),
-        ],
-    );
-    stream.extend(catalog_stream(&[
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "PRTSketch",
-        "CurrentFeature",
-        "EndLimit",
-        "Real",
-    ]));
-    let result = decode(outer_container_catpart(&stream).0);
-    assert_eq!(result.ir().design.sketches.len(), 1);
-    assert_eq!(result.ir().design.features.len(), 1);
-    assert!(result.ir().design.parameters.is_empty());
-    let namespace = result
-        .ir()
-        .native
-        .namespace_any("catia")
-        .expect("native namespace");
-    let entities: Vec<crate::native::entity_record::CatiaEntityRecord> = namespace
-        .arena_as("entity_records")
-        .expect("native entities");
-    let entity = entities
-        .iter()
-        .find(|entity| entity.entity_id == 3)
-        .expect("native definition-chain entity");
-    assert!(entity.definition_chain_value().is_some());
-    let retained = crate::loss::CatiaLossCode::HistoryDefinitionChainsRetained.kind();
-    assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == retained)
-            .count(),
-        1
-    );
-    assert_valid(&result);
 }
 
 #[test]

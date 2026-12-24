@@ -14,6 +14,7 @@ use cadmpeg_ir::CadIr;
 use crate::feature::operation::Operation;
 use crate::loss::InventorLossCode;
 
+mod bend_controls;
 mod body;
 mod recorded;
 pub(super) mod selections;
@@ -99,6 +100,12 @@ pub(super) fn project(
                 super::AXES_REFUSED
             )));
         }
+        if unstated_seam(recorded, &operation) {
+            losses.push(InventorLossCode::FeatureCornerSeamNative.note(format!(
+                "Feature {} retains its corner seam as a native sheet-metal operation: its two edges have no design selection.",
+                node.id
+            )));
+        }
         let mut definition = FeatureDefinition {
             operation,
             assembly: None,
@@ -106,6 +113,17 @@ pub(super) fn project(
             fuzzy_tolerance: None,
         };
         if let Some(record) = records.get(&node.record).and_then(Option::as_ref) {
+            let named = |reference: crate::pmdc::PmDcReference| {
+                let ordinal = reference.record_ordinal()?;
+                let parameter = parameters
+                    .get(&(record.identity.segment_token.as_str(), ordinal))?
+                    .as_ref()?;
+                values
+                    .get(parameter.id().as_str())?
+                    .as_ref()
+                    .copied()
+                    .cloned()
+            };
             let binding = |slot: usize| {
                 if slot == 6
                     && matches!(recorded, Operation::OffsetFaces { .. })
@@ -151,15 +169,7 @@ pub(super) fn project(
                 } else {
                     *record.properties.references().get(slot)?
                 };
-                let ordinal = reference.record_ordinal()?;
-                let parameter = parameters
-                    .get(&(record.identity.segment_token.as_str(), ordinal))?
-                    .as_ref()?;
-                values
-                    .get(parameter.id().as_str())?
-                    .as_ref()
-                    .copied()
-                    .cloned()
+                named(reference)
             };
             if let FeatureOperation::Extrude(extrude) = &mut definition.operation {
                 if matches!(
@@ -211,6 +221,7 @@ pub(super) fn project(
             }
             if matches!(recorded, Operation::CornerSeam { .. }) {
                 if let FeatureOperation::SheetMetal(sheet) = &mut definition.operation {
+                    bind_corner_seam(&mut sheet.kind, &binding);
                     for (key, slot) in [
                         (cadmpeg_ir::codec_name!("inventor:gap"), 3),
                         (cadmpeg_ir::codec_name!("inventor:thickness"), 2),
@@ -237,6 +248,25 @@ pub(super) fn project(
                 }
             }
             bind_operands(&mut definition.operation, recorded, &binding);
+            if matches!(
+                recorded,
+                Operation::Bend(_) | Operation::BendWithUnreadLine { .. }
+            ) {
+                bend_controls::bind(
+                    &mut definition.operation,
+                    record,
+                    |reference| {
+                        properties
+                            .get(&(
+                                record.identity.segment_token.as_str(),
+                                reference.record_ordinal()?,
+                            ))
+                            .copied()
+                            .flatten()
+                    },
+                    named,
+                );
+            }
             if let (Operation::Shell { overrides, .. }, FeatureOperation::Shell(shell)) =
                 (recorded, &mut definition.operation)
             {
@@ -409,6 +439,44 @@ fn withhold_planes(operation: &mut FeatureOperation, tolerances: &Tolerances) ->
     withheld
 }
 
+/// Whether a seam reading has a native design operation.
+fn unstated_seam(recorded: &Operation, operation: &FeatureOperation) -> bool {
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+    matches!(recorded, Operation::CornerSeam { seam: Some(_), .. })
+        && !matches!(operation, FeatureOperation::SheetMetal(sheet)
+            if matches!(sheet.kind, SheetMetalKind::CornerSeam { .. }))
+}
+
+/// Replace the literal seam gap and relief size by their parameters.
+fn bind_corner_seam(
+    kind: &mut cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind,
+    binding: &impl Fn(usize) -> Option<cadmpeg_ir::design::ids::ParameterId>,
+) {
+    use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm, SheetMetalKind};
+
+    let SheetMetalKind::CornerSeam { seam, relief, .. } = kind else {
+        return;
+    };
+    if let CornerSeamForm::Butt { gap: Some(gap) }
+    | CornerSeamForm::Overlap { gap: Some(gap), .. } = seam
+    {
+        if let Some(id) = binding(3) {
+            *gap = Dimension::Parameter(id);
+        }
+    }
+    if let Some(
+        CornerRelief::Round {
+            diameter: Some(size),
+        }
+        | CornerRelief::Square { width: Some(size) },
+    ) = relief
+    {
+        if let Some(id) = binding(12) {
+            *size = Dimension::Parameter(id);
+        }
+    }
+}
+
 fn bind_operands(
     operation: &mut FeatureOperation,
     recorded: &Operation,
@@ -551,11 +619,15 @@ fn bind_operands(
         (
             Operation::Bend(_) | Operation::BendWithUnreadLine { .. },
             FeatureOperation::SheetMetal(sheet),
-        ) => {
-            if let SheetMetalKind::Bend { radius, .. } = &mut sheet.kind {
-                set(radius, binding(1));
+        ) => match &mut sheet.kind {
+            SheetMetalKind::Bend { radius, .. } => set(radius, binding(1)),
+            SheetMetalKind::AttachedBend { inside_radius, .. } => {
+                if let Some(id) = binding(1) {
+                    *inside_radius = Dimension::Parameter(id);
+                }
             }
-        }
+            _ => {}
+        },
         _ => {}
     }
 }

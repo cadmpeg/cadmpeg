@@ -8,6 +8,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, WeightedPole2,
 };
+use cadmpeg_ir::geometry::placement::compose_2d;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point2;
@@ -167,21 +168,6 @@ pub(super) fn lower_placed_conic(
         Some(PcurveGeometry::Nurbs { nurbs })
     })();
     lowered.map_or_else(|| Cow::Borrowed(geometry), Cow::Owned)
-}
-
-/// `outer * inner` for column-vector application.
-fn compose_2d(outer: Transform2, inner: Transform2) -> Option<Transform2> {
-    let left = outer.rows();
-    let right = inner.rows();
-    let entry = |row: usize, column: usize| {
-        (0..3)
-            .map(|inner| left[row][inner] * right[inner][column])
-            .sum::<f64>()
-    };
-    Transform2::affine([
-        [entry(0, 0), entry(0, 1), entry(0, 2)],
-        [entry(1, 0), entry(1, 1), entry(1, 2)],
-    ])
 }
 
 /// `SURFACE_CURVE` inherits the 3D curve's parameterization, so a spline

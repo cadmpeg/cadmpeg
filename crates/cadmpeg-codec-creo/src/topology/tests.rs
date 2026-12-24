@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::test_support::build_prt;
-use crate::test_support::push_generated_plane_row;
-use crate::test_support::push_generated_topology_row;
+use crate::test_support::closed_plane_visibgeom;
+use crate::test_support::scan_visibgeom;
 use crate::test_support::visibgeom_payload;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
@@ -365,7 +365,7 @@ fn scan_groups_connected_nonzero_face_references() {
     payload.extend_from_slice(
         b"topol_ref_data\0\x07\x08\x04\x01\xf6\x0a\x0b\x07\x07\0\0\xe3\xe1\xe3\x08\x08\x04\x01\xf6\x0b\x0c\x08\x08\0\0\xe3\xe1\xe3",
     );
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.topology.face_components.len(), 1);
     assert_eq!(
@@ -393,7 +393,7 @@ fn scan_builds_topological_vertex_orbits_and_incidence() {
         b"topol_ref_data\0\x07\x08\x04\x01\xf6\x0a\x0b\x08\x08\0\0\xe3\xe1\xe3\
           \x08\x08\x04\x01\xf6\x0a\x0b\x07\x07\0\0\xe3\xe1\xe3",
     );
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.topology.vertices.len(), 2);
     assert_eq!(
@@ -429,57 +429,12 @@ fn scan_builds_topological_vertex_orbits_and_incidence() {
 }
 
 fn closed_plane_intersection_data(geomlists: Option<&[u8]>) -> Vec<u8> {
-    let mut payload = b"srf_array\0\xf8\x04".to_vec();
-    push_generated_plane_row(
-        &mut payload,
-        1,
-        true,
-        [0.0, 1.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [0.0, 0.0, 0.0],
-    );
-    push_generated_plane_row(
-        &mut payload,
-        2,
-        false,
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        [0.0, 0.0, 0.0],
-    );
-    push_generated_plane_row(
-        &mut payload,
-        3,
-        false,
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0],
-    );
-    push_generated_plane_row(
-        &mut payload,
-        4,
-        false,
-        [-2.0, -1.0, 2.0],
-        [2.0, -2.0, 1.0],
-        [1.0, 0.0, 0.0],
-    );
-    payload.extend_from_slice(b"crv_array\0\xf3\xf8\x06topol_ref_data\0");
-    for (curve, faces, next) in [
-        (10, [1, 2], [12, 13]),
-        (11, [1, 3], [10, 15]),
-        (12, [1, 4], [11, 14]),
-        (13, [2, 3], [14, 11]),
-        (14, [2, 4], [10, 15]),
-        (15, [3, 4], [13, 12]),
-    ] {
-        push_generated_topology_row(&mut payload, curve, faces, next);
-    }
-
     let allfeatur = b"\x04\xeb\x04\x00\x10\x01\x00\xe5\xe3\xf6\x83\x91\xe1\
         \xe0\x21geoms_affected\0\xf8\x01\x63\
         \xe0\x21edgs_affected\0\xf8\x02\x0a\x0b"
         .to_vec();
     let mut sections = vec![
-        ("VisibGeom", payload),
+        ("VisibGeom", closed_plane_visibgeom()),
         ("AllFeatur", allfeatur),
         ("MdlStatus", b"Round id 4\0".to_vec()),
     ];
@@ -506,9 +461,7 @@ fn decode_transfers_closed_plane_intersection_brep() {
     );
     assert_eq!(scan.topology.loops.len(), 4);
     assert_eq!(scan.topology.vertices.len(), 4);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
 
     let geometry = &result.ir().geometry;
     let namespace = result.ir().native.namespace_any("creo").unwrap();
@@ -663,9 +616,7 @@ fn decode_withholds_native_brep_when_declared_body_count_disagrees() {
     assert_eq!(scan.framing.declared_body_count, Some(2));
     assert_eq!(scan.topology.face_components.len(), 1);
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.points.len(), 4);
     assert!(geometry.vertices.is_empty());
@@ -680,12 +631,7 @@ fn decode_withholds_native_brep_when_declared_body_count_disagrees() {
 
 #[test]
 fn faces_withheld_by_the_component_gate_are_given_up() {
-    let admitted = CreoCodec
-        .decode(
-            &mut Cursor::new(closed_plane_intersection_data(None)),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let admitted = crate::test_support::decode_prt(&closed_plane_intersection_data(None));
     let faces: BTreeSet<String> = admitted
         .ir()
         .geometry

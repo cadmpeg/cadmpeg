@@ -1,39 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::presentation_frame;
 use super::{
     parameter_record, parse_design_parameter_record, Point2, SketchConstraintDefinition,
     SketchEntity, SketchEntityId, SketchGeometry, SketchId,
 };
 use crate::design::dimensions::{frame_readings, governing_presentation_definition};
-use crate::records::dimensions::{
-    DesignDimensionPresentationFrame, DesignDimensionPresentationOperand,
-};
+use crate::records::dimensions::DesignDimensionPresentationFrame;
 
 fn frame(id: &str, operands: [u32; 2]) -> DesignDimensionPresentationFrame {
     DesignDimensionPresentationFrame {
-        id: format!("stream:presentation#{id}"),
-        byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("289".to_owned()).unwrap(),
-        record_index: 0,
-        frame_length: 0,
-        operands: operands
-            .into_iter()
-            .map(|record_index| DesignDimensionPresentationOperand {
-                geometry_record_index: std::num::NonZeroU32::new(record_index).unwrap(),
-                geometry_reference_offset: 0,
-                role: 0,
-                role_offset: 0,
-            })
-            .collect(),
-        presentation_bytes: Vec::new().into(),
-        presentation_byte_offset: 0,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("291".to_owned())
-            .unwrap(),
-        paired_byte_offset: 0,
-        owner_reference: 0,
-        owner_reference_offset: 0,
         governing_owner_record_index: 7,
-        governing_parameter_record_index: 0,
-        governing_companion_record_index: 0,
+        ..presentation_frame(format!("stream:presentation#{id}"), operands)
     }
 }
 

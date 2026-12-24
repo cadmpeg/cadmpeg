@@ -2,32 +2,14 @@
 
 use super::*;
 use crate::resolved_features::scalars::FeatureObjectNames;
+use crate::test_support::history::history;
+use crate::test_support::records::history_feature;
 
 fn sweep_history() -> FeatureHistory {
-    FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![Feature {
-            id: "native-sweep".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(41),
-            ordinal: 0,
-            name: "Sweep".into(),
-            kind: "Sweep".into(),
-            input_class: Some("moSweep_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }
+    history(vec![Feature {
+        source_id: FeatureSource::from_value(41),
+        ..history_feature("native-sweep", "Sweep", "Sweep", Some("moSweep_c"))
+    }])
 }
 
 fn sweep_lane(code: u32) -> FeatureInputLane {

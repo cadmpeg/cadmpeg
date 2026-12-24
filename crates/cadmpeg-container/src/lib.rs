@@ -15,4 +15,6 @@ pub mod compression;
 mod layout;
 pub mod scan;
 
-pub use archive::{ArchiveSnapshot, EntryRecord, PhysicalSpan, ZipCompression, ZipSpanRole};
+pub use archive::{
+    ArchiveSnapshot, EntryRecord, LeadingMember, PhysicalSpan, ZipCompression, ZipSpanRole,
+};

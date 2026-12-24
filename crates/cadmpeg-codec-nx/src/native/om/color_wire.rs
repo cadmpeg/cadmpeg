@@ -224,27 +224,23 @@ mod tests {
     use super::super::PartColorDefinition;
     use super::super::PartColorTable;
     use super::{PartColorDefinitionWire, PartColorTableWire};
+    use crate::test_support::test_wire::assert_borrowed_matches_owned;
+    use crate::test_support::test_wire::assert_canonical_wire;
+    use crate::test_support::test_wire::assert_rejects_edit;
+    use crate::test_support::test_wire::with_member;
+    use crate::test_support::test_wire::{assert_borrowed_wire, assert_wire_native_limit};
     use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn palette_definition_borrowed_wire_matches_owned_bytes() {
         let json = r#"{"id":"nx:om:color#0","color_table":"table","color_index":128,"name":"test","rgb":[0.0,1.0,0.5],"raw_color_index":"807f","raw_components":["00","01","3000000000000000"],"source_offset":10,"component_source_offsets":[20,30,40]}"#;
-        let record: PartColorDefinition = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_vec(&record).unwrap(), json.as_bytes());
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&PartColorDefinitionWire::from(record.clone())).unwrap()
-        );
+        assert_borrowed_wire::<PartColorDefinition, PartColorDefinitionWire>(json);
     }
 
     #[test]
     fn palette_definition_retained_limit_refuses_before_atom_clones() {
         let json = r#"{"id":"nx:om:color#0","color_table":"table","color_index":128,"name":"test","rgb":[0.0,1.0,0.5],"raw_color_index":"807f","raw_components":["00","01","3000000000000000"],"source_offset":10,"component_source_offsets":[20,30,40]}"#;
-        let record: PartColorDefinition = serde_json::from_str(json).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(json).unwrap(),
-        );
+        assert_wire_native_limit::<PartColorDefinition>(json);
     }
 
     fn table() -> PartColorTable {
@@ -261,10 +257,7 @@ mod tests {
     #[test]
     fn palette_table_borrowed_wire_matches_owned_bytes() {
         let record = table();
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&PartColorTableWire::from(record.clone())).unwrap()
-        );
+        assert_borrowed_matches_owned::<_, PartColorTableWire>(&record);
     }
 
     #[test]
@@ -277,18 +270,14 @@ mod tests {
     #[test]
     fn palette_definition_keeps_wire_and_rejects_derived_field_mismatches() {
         let json = r#"{"id":"color","color_table":"table","color_index":128,"name":"test","rgb":[0.0,1.0,0.5],"raw_color_index":"807f","raw_components":["00","01","3000000000000000"],"source_offset":10,"component_source_offsets":[20,30,40]}"#;
-        let definition: PartColorDefinition = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&definition).unwrap(), json);
+        assert_canonical_wire::<PartColorDefinition>(json);
         for (field, invalid) in [
             ("rgb", cadmpeg_core::json!([0.0, 1.0, 0.25])),
             ("raw_color_index", cadmpeg_core::json!("8080")),
             ("color_index", cadmpeg_core::json!(0)),
             ("raw_components", cadmpeg_core::json!(["00", "01", "02"])),
         ] {
-            let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-            wire[field] = invalid;
-            let error = json::from_value::<PartColorDefinition>(wire).unwrap_err();
-            assert!(error.to_string().contains(field), "{error}");
+            assert_rejects_edit::<PartColorDefinition>(json, &format!("/{field}"), invalid, field);
         }
     }
 
@@ -312,9 +301,8 @@ mod tests {
             ("background_name", cadmpeg_core::json!("background")),
             ("background_rgb", cadmpeg_core::json!([0.0, 1.0, 1.0])),
         ] {
-            let mut invalid_wire = wire.clone();
-            invalid_wire[field] = invalid;
-            let error = json::from_value::<PartColorTable>(invalid_wire).unwrap_err();
+            let error =
+                json::from_value::<PartColorTable>(with_member(&wire, field, invalid)).unwrap_err();
             assert!(error.to_string().contains(field), "{error}");
         }
     }

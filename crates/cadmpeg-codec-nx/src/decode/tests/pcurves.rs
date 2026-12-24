@@ -511,13 +511,21 @@ fn boundary_pcurve_requires_an_affine_carrier_witness() {
     });
 }
 
-#[test]
-fn boundary_plane_pcurve_keeps_wide_finite_parameterization() {
+/// A degree-one boundary curve over the full finite parameter range keeps that
+/// range in its pcurve, which runs from the surface origin to `uv_end`.
+#[track_caller]
+fn assert_wide_boundary_pcurve(
+    curve_name: &str,
+    surface_name: &str,
+    geometry: SurfaceGeometry,
+    endpoints: [Point3; 2],
+    uv_end: Point2,
+) {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = CadIr::empty();
-        let curve = CurveId::mint("test:model:entity#nx:test:wide-boundary-curve")
+        let curve = CurveId::mint(format!("test:model:entity#nx:test:wide-{curve_name}"))
             .expect("identity grammar");
-        let surface = SurfaceId::mint("test:model:entity#nx:test:wide-boundary-plane")
+        let surface = SurfaceId::mint(format!("test:model:entity#nx:test:wide-{surface_name}"))
             .expect("identity grammar");
         ir.geometry.curves.push(Curve {
             parameter_range: None,
@@ -526,7 +534,7 @@ fn boundary_plane_pcurve_keeps_wide_finite_parameterization() {
                 NurbsCurve::from_lanes(
                     1,
                     vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+                    endpoints.to_vec(),
                     None,
                     false,
                 )
@@ -536,14 +544,7 @@ fn boundary_plane_pcurve_keeps_wide_finite_parameterization() {
         });
         ir.geometry.surfaces.push(Surface {
             id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("finite plane"),
-            )),
+            geometry,
             source_object: None,
         });
 
@@ -552,7 +553,7 @@ fn boundary_plane_pcurve_keeps_wide_finite_parameterization() {
             &ir,
             &curve,
             &surface,
-            [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            endpoints,
             [-f64::MAX, f64::MAX],
             NonNegativeReal::new(EPS_BOUNDARY_FIT).expect("nonnegative tolerance"),
         )
@@ -563,70 +564,45 @@ fn boundary_plane_pcurve_keeps_wide_finite_parameterization() {
             nurbs.knots().as_slice(),
             [-f64::MAX, -f64::MAX, f64::MAX, f64::MAX]
         );
-        assert_eq!(
-            nurbs.control_points(),
-            vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)]
-        );
+        assert_eq!(nurbs.control_points(), vec![Point2::new(0.0, 0.0), uv_end]);
     });
 }
 
 #[test]
+fn boundary_plane_pcurve_keeps_wide_finite_parameterization() {
+    assert_wide_boundary_pcurve(
+        "boundary-curve",
+        "boundary-plane",
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("finite plane"),
+        )),
+        [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+        Point2::new(1.0, 0.0),
+    );
+}
+
+#[test]
 fn boundary_cylinder_generator_keeps_wide_finite_parameterization() {
-    crate::test_support::with_decode_context(|geometry_ctx| {
-        let mut ir = CadIr::empty();
-        let curve = CurveId::mint("test:model:entity#nx:test:wide-generator-curve")
-            .expect("identity grammar");
-        let surface = SurfaceId::mint("test:model:entity#nx:test:wide-generator-cylinder")
-            .expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                NurbsCurve::from_lanes(
-                    1,
-                    vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
-                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 0.0, 1.0)],
-                    None,
-                    false,
-                )
-                .expect("finite wide generator"),
-            )),
-            source_object: None,
-        });
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    1.0,
-                )
-                .expect("finite cylinder"),
-            )),
-            source_object: None,
-        });
-        let Some(PcurveGeometry::Nurbs { nurbs }) = exact_boundary_pcurve(
-            geometry_ctx,
-            &ir,
-            &curve,
-            &surface,
-            [Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 0.0, 1.0)],
-            [-f64::MAX, f64::MAX],
-            NonNegativeReal::new(EPS_BOUNDARY_FIT).expect("nonnegative tolerance"),
-        )
-        .expect("evaluation stays within session limits") else {
-            panic!("finite generator pcurve");
-        };
-        assert_eq!(
-            nurbs.knots().as_slice(),
-            [-f64::MAX, -f64::MAX, f64::MAX, f64::MAX]
-        );
-        assert_eq!(
-            nurbs.control_points(),
-            vec![Point2::new(0.0, 0.0), Point2::new(0.0, 1.0)]
-        );
-    });
+    assert_wide_boundary_pcurve(
+        "generator-curve",
+        "generator-cylinder",
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+            )
+            .expect("finite cylinder"),
+        )),
+        [Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 0.0, 1.0)],
+        Point2::new(0.0, 1.0),
+    );
 }
 
 #[test]
@@ -724,53 +700,13 @@ fn boundary_pcurve_accepts_a_certified_affine_nurbs_boundary() {
 
 #[test]
 fn boundary_nurbs_surface_keeps_wide_finite_affine_pcurve() {
-    crate::test_support::with_decode_context(|geometry_ctx| {
-        let mut ir = CadIr::empty();
-        let curve = CurveId::mint("test:model:entity#nx:test:wide-nurbs-boundary-curve")
-            .expect("identity grammar");
-        let surface = SurfaceId::mint("test:model:entity#nx:test:wide-nurbs-boundary-surface")
-            .expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                NurbsCurve::from_lanes(
-                    1,
-                    vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(3.0, 0.0, 0.0)],
-                    None,
-                    false,
-                )
-                .expect("finite wide boundary curve"),
-            )),
-            source_object: None,
-        });
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: affine_nurbs_surface(0.0),
-            source_object: None,
-        });
-        let Some(PcurveGeometry::Nurbs { nurbs }) = exact_boundary_pcurve(
-            geometry_ctx,
-            &ir,
-            &curve,
-            &surface,
-            [Point3::new(0.0, 0.0, 0.0), Point3::new(3.0, 0.0, 0.0)],
-            [-f64::MAX, f64::MAX],
-            NonNegativeReal::new(EPS_BOUNDARY_FIT).expect("nonnegative tolerance"),
-        )
-        .expect("evaluation stays within session limits") else {
-            panic!("finite wide NURBS boundary pcurve");
-        };
-        assert_eq!(
-            nurbs.control_points(),
-            vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)]
-        );
-        assert_eq!(
-            nurbs.knots().as_slice(),
-            [-f64::MAX, -f64::MAX, f64::MAX, f64::MAX]
-        );
-    });
+    assert_wide_boundary_pcurve(
+        "nurbs-boundary-curve",
+        "nurbs-boundary-surface",
+        affine_nurbs_surface(0.0),
+        [Point3::new(0.0, 0.0, 0.0), Point3::new(3.0, 0.0, 0.0)],
+        Point2::new(1.0, 0.0),
+    );
 }
 
 fn affine_nurbs_surface(z: f64) -> SurfaceGeometry {
@@ -791,80 +727,69 @@ fn affine_nurbs_surface(z: f64) -> SurfaceGeometry {
     ))
 }
 
-fn quadratic_translation_surface(z: f64) -> SurfaceGeometry {
+/// A single-patch biquadratic surface over the unit parameter square.
+fn biquadratic_surface(poles: Vec<Vec<Point3>>, weights: Option<Vec<Vec<f64>>>) -> SurfaceGeometry {
+    let axis = || NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false);
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
         NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
-            NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
-            NurbsSurfaceLanes::new(
-                [0.0, 1.0, 3.0]
-                    .into_iter()
-                    .map(|x| {
-                        [0.0, 2.0, 5.0]
-                            .into_iter()
-                            .map(|y| Point3::new(x, y, z))
-                            .collect()
-                    })
-                    .collect(),
-                Some(vec![2.0; 9])
-                    .map(|values| values.chunks(3_usize).map(<[_]>::to_vec).collect()),
-            ),
+            axis(),
+            axis(),
+            NurbsSurfaceLanes::new(poles, weights),
             false,
         )
         .unwrap(),
     ))
 }
 
-fn degree_elevated_affine_surface(z: f64) -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-        NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
-            NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
-            NurbsSurfaceLanes::new(
-                [0.0, 1.5, 3.0]
+fn quadratic_translation_surface(z: f64) -> SurfaceGeometry {
+    biquadratic_surface(
+        [0.0, 1.0, 3.0]
+            .into_iter()
+            .map(|x| {
+                [0.0, 2.0, 5.0]
                     .into_iter()
-                    .map(|x| {
-                        [0.0, 1.0, 2.0]
-                            .into_iter()
-                            .map(|y| Point3::new(x, y, z))
-                            .collect()
-                    })
-                    .collect(),
-                None,
-            ),
-            false,
-        )
-        .unwrap(),
-    ))
+                    .map(|y| Point3::new(x, y, z))
+                    .collect()
+            })
+            .collect(),
+        Some(vec![2.0; 9]).map(|values| values.chunks(3_usize).map(<[_]>::to_vec).collect()),
+    )
+}
+
+fn degree_elevated_affine_surface(z: f64) -> SurfaceGeometry {
+    biquadratic_surface(
+        [0.0, 1.5, 3.0]
+            .into_iter()
+            .map(|x| {
+                [0.0, 1.0, 2.0]
+                    .into_iter()
+                    .map(|y| Point3::new(x, y, z))
+                    .collect()
+            })
+            .collect(),
+        None,
+    )
 }
 
 fn quadratic_paraboloid_surface() -> SurfaceGeometry {
     let coordinates = [0.0, 0.5, 1.0];
     let square_controls = [0.0, 0.0, 1.0];
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-        NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
-            NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
-            NurbsSurfaceLanes::new(
+    biquadratic_surface(
+        (0..3)
+            .map(|u| {
                 (0..3)
-                    .map(|u| {
-                        (0..3)
-                            .map(|v| {
-                                Point3::new(
-                                    coordinates[u],
-                                    coordinates[v],
-                                    square_controls[u] + square_controls[v],
-                                )
-                            })
-                            .collect()
+                    .map(|v| {
+                        Point3::new(
+                            coordinates[u],
+                            coordinates[v],
+                            square_controls[u] + square_controls[v],
+                        )
                     })
-                    .collect(),
-                None,
-            ),
-            false,
-        )
-        .unwrap(),
-    ))
+                    .collect()
+            })
+            .collect(),
+        None,
+    )
 }
 
 #[test]
@@ -876,19 +801,11 @@ fn planar_offset_cache_fit_is_certified_over_the_control_net() {
         else {
             panic!("unexpected branch");
         };
-        candidate
-            .try_map_control_points(|index, pole| {
-                let mut pole = pole.get();
-                if index == 2 {
-                    pole.z += 0.000_5;
-                }
-                cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
-                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                        "control_points contains a non-finite point".into(),
-                    )
-                })
-            })
-            .unwrap();
+        move_poles(candidate, |index, pole| {
+            if index == 2 {
+                pole.z += 0.000_5;
+            }
+        });
 
         let fit = certified_offset_cache_fit(
             geometry_ctx,
@@ -1179,76 +1096,67 @@ fn curved_offset_cache_fit_uses_span_local_derivative_bounds() {
     });
 }
 
-#[test]
-fn offset_cache_fit_decouples_distant_knot_span_scale() {
-    crate::test_support::with_decode_context(|geometry_ctx| {
-        let x = [0.0, 0.25, 0.5, 1.0e9 + 0.5];
-        let z = [0.0, 0.0, 0.1, 0.2];
-        let support = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-            NurbsSurface::from_lanes(
-                NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0], false),
-                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-                NurbsSurfaceLanes::new(
-                    (0..4)
-                        .flat_map(|u| (0..2).map(move |v| Point3::new(x[u], f64::from(v), z[u])))
-                        .collect::<Vec<_>>()
-                        .chunks(2_usize)
-                        .map(<[_]>::to_vec)
-                        .collect(),
-                    None,
-                ),
-                false,
-            )
-            .unwrap(),
-        ));
+/// A surface linear in `v` over `[0, 1]`, with one `(x, z)` pole pair per `u`.
+fn ruled_strip_surface(u_degree: u32, u_knots: Vec<f64>, x: &[f64], z: &[f64]) -> SurfaceGeometry {
+    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(u_degree, u_knots, false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceLanes::new(
+                x.iter()
+                    .zip(z)
+                    .map(|(&x, &z)| (0..2).map(|v| Point3::new(x, f64::from(v), z)).collect())
+                    .collect(),
+                None,
+            ),
+            false,
+        )
+        .unwrap(),
+    ))
+}
 
-        let bound = certified_offset_cache_fit(
+#[track_caller]
+fn assert_offset_cache_fit_within_bounds(support: &SurfaceGeometry, expectation: &str) {
+    let bound = crate::test_support::with_decode_context(|geometry_ctx| {
+        certified_offset_cache_fit(
             geometry_ctx,
-            &support,
-            &support,
+            support,
+            support,
             0.01,
             NonNegativeLength::new(0.02).expect("nonnegative tolerance"),
         )
         .expect("evaluation stays within session limits")
-        .expect("each regular knot span certifies independently");
-        assert!((0.01..=0.02).contains(&bound));
-    });
+    })
+    .expect(expectation);
+    assert!((0.01..=0.02).contains(&bound), "{bound}");
+}
+
+#[test]
+fn offset_cache_fit_decouples_distant_knot_span_scale() {
+    let support = ruled_strip_surface(
+        2,
+        vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
+        &[0.0, 0.25, 0.5, 1.0e9 + 0.5],
+        &[0.0, 0.0, 0.1, 0.2],
+    );
+    assert_offset_cache_fit_within_bounds(
+        &support,
+        "each regular knot span certifies independently",
+    );
 }
 
 #[test]
 fn offset_cache_fit_certifies_regular_c0_knot_spans() {
-    crate::test_support::with_decode_context(|geometry_ctx| {
-        let x = [0.0, 0.25, 0.5, 1.0, 1.5];
-        let z = [0.0, 0.0, 0.1, 0.1, 0.2];
-        let support = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-            NurbsSurface::from_lanes(
-                NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0], false),
-                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-                NurbsSurfaceLanes::new(
-                    (0..5)
-                        .flat_map(|u| (0..2).map(move |v| Point3::new(x[u], f64::from(v), z[u])))
-                        .collect::<Vec<_>>()
-                        .chunks(2_usize)
-                        .map(<[_]>::to_vec)
-                        .collect(),
-                    None,
-                ),
-                false,
-            )
-            .unwrap(),
-        ));
-
-        let bound = certified_offset_cache_fit(
-            geometry_ctx,
-            &support,
-            &support,
-            0.01,
-            NonNegativeLength::new(0.02).expect("nonnegative tolerance"),
-        )
-        .expect("evaluation stays within session limits")
-        .expect("regular spans certify across the C0 knot break");
-        assert!((0.01..=0.02).contains(&bound));
-    });
+    let support = ruled_strip_surface(
+        2,
+        vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+        &[0.0, 0.25, 0.5, 1.0, 1.5],
+        &[0.0, 0.0, 0.1, 0.1, 0.2],
+    );
+    assert_offset_cache_fit_within_bounds(
+        &support,
+        "regular spans certify across the C0 knot break",
+    );
 }
 
 #[test]
@@ -1261,19 +1169,11 @@ fn curved_offset_cache_fit_rejects_an_uncertified_fold() {
         let replacement = (0..3)
             .map(|v| surface.control_grid()[1][v])
             .collect::<Vec<_>>();
-        surface
-            .try_map_control_points(|index, pole| {
-                let mut pole = pole.get();
-                if let Some(source) = index.checked_sub(6).and_then(|v| replacement.get(v)) {
-                    pole = source.get();
-                }
-                cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
-                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                        "control_points contains a non-finite point".into(),
-                    )
-                })
-            })
-            .unwrap();
+        move_poles(surface, |index, pole| {
+            if let Some(source) = index.checked_sub(6).and_then(|v| replacement.get(v)) {
+                *pole = source.get();
+            }
+        });
         assert!(certified_offset_cache_fit(
             geometry_ctx,
             &support,
@@ -1293,19 +1193,11 @@ fn curved_offset_cache_fit_accepts_a_regular_turning_control_net() {
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = &mut support else {
             panic!("unexpected branch");
         };
-        surface
-            .try_map_control_points(|index, pole| {
-                let mut pole = pole.get();
-                if (6..9).contains(&index) {
-                    pole.x = 0.0;
-                }
-                cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
-                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                        "control_points contains a non-finite point".into(),
-                    )
-                })
-            })
-            .unwrap();
+        move_poles(surface, |index, pole| {
+            if (6..9).contains(&index) {
+                pole.x = 0.0;
+            }
+        });
         assert_eq!(
             certified_offset_cache_fit(
                 geometry_ctx,
@@ -1324,25 +1216,12 @@ fn curved_offset_cache_fit_accepts_a_regular_turning_control_net() {
 fn curved_offset_cache_fit_certifies_deeply_localized_regularity() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let epsilon = 2.0_f64.powi(-100);
-        let x = [0.0, epsilon / 3.0, 2.0 * epsilon / 3.0, 1.0 + epsilon];
-        let z = [0.0, 0.0, 1.0 / 3.0, 1.0];
-        let support = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-            NurbsSurface::from_lanes(
-                NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
-                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-                NurbsSurfaceLanes::new(
-                    (0..4)
-                        .flat_map(|u| (0..2).map(move |v| Point3::new(x[u], f64::from(v), z[u])))
-                        .collect::<Vec<_>>()
-                        .chunks(2_usize)
-                        .map(<[_]>::to_vec)
-                        .collect(),
-                    None,
-                ),
-                false,
-            )
-            .unwrap(),
-        ));
+        let support = ruled_strip_surface(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            &[0.0, epsilon / 3.0, 2.0 * epsilon / 3.0, 1.0 + epsilon],
+            &[0.0, 0.0, 1.0 / 3.0, 1.0],
+        );
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = &support else {
             panic!("unexpected branch");
         };
@@ -1378,6 +1257,48 @@ fn offset_cache_subdivision_uses_the_remaining_divisible_axis() {
     assert_eq!(rectangles, vec![[u0, u1, 0.0, 0.5], [u0, u1, 0.5, 1.0]]);
 }
 
+/// Replace every control point of `surface` with the result of `edit`.
+fn move_poles(surface: &mut NurbsSurface, edit: impl Fn(usize, &mut Point3)) {
+    surface
+        .try_map_control_points(|index, pole| {
+            let mut pole = pole.get();
+            edit(index, &mut pole);
+            cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
+                cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
+                    "control_points contains a non-finite point".into(),
+                )
+            })
+        })
+        .unwrap();
+}
+
+/// Give a 3x3 control net positive weights that vary along both axes.
+fn apply_axis_weights(surface: &mut NurbsSurface) {
+    let axis_weights = [1.0, 1.01, 1.02];
+    let weight_grid = (0..3)
+        .map(|u| (0..3).map(|v| axis_weights[u] * axis_weights[v]).collect())
+        .collect::<Vec<Vec<f64>>>();
+    let replacement =
+        NurbsPoleGrid::from_lanes(surface.pole_grid().raw_points(), Some(weight_grid)).unwrap();
+    edit::replace(surface, |previous| {
+        NurbsSurface::new(
+            NurbsSurfaceAxis::new(
+                previous.u_degree(),
+                previous.u_knots().to_vec(),
+                previous.u_periodic(),
+            ),
+            NurbsSurfaceAxis::new(
+                previous.v_degree(),
+                previous.v_knots().to_vec(),
+                previous.v_periodic(),
+            ),
+            replacement,
+            previous.normal_reversed(),
+        )
+    })
+    .unwrap();
+}
+
 #[test]
 fn curved_offset_cache_fit_certifies_varying_positive_weights() {
     crate::test_support::with_decode_context(|geometry_ctx| {
@@ -1385,31 +1306,7 @@ fn curved_offset_cache_fit_certifies_varying_positive_weights() {
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = &mut support else {
             panic!("unexpected branch");
         };
-        let axis_weights = [1.0, 1.01, 1.02];
-        let weight_grid = (0..3)
-            .map(|u| (0..3).map(|v| axis_weights[u] * axis_weights[v]).collect())
-            .collect::<Vec<Vec<f64>>>();
-        let poles = NurbsPoleGrid::from_lanes(surface.pole_grid().raw_points(), Some(weight_grid));
-        {
-            let replacement = poles.unwrap();
-            edit::replace(surface, |previous| {
-                NurbsSurface::new(
-                    NurbsSurfaceAxis::new(
-                        previous.u_degree(),
-                        previous.u_knots().to_vec(),
-                        previous.u_periodic(),
-                    ),
-                    NurbsSurfaceAxis::new(
-                        previous.v_degree(),
-                        previous.v_knots().to_vec(),
-                        previous.v_periodic(),
-                    ),
-                    replacement,
-                    previous.normal_reversed(),
-                )
-            })
-        }
-        .unwrap();
+        apply_axis_weights(surface);
 
         assert_eq!(
             certified_offset_cache_fit(
@@ -1441,44 +1338,12 @@ fn rational_offset_cache_bounds_are_translation_invariant() {
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = &mut support else {
             panic!("unexpected branch");
         };
-        surface
-            .try_map_control_points(|_, point| {
-                let mut point = point.get();
-                point.x += 1.0e12;
-                point.y -= 2.0e12;
-                point.z += 3.0e12;
-                cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
-                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                        "control_points contains a non-finite point".into(),
-                    )
-                })
-            })
-            .unwrap();
-        let axis_weights = [1.0, 1.01, 1.02];
-        let weight_grid = (0..3)
-            .map(|u| (0..3).map(|v| axis_weights[u] * axis_weights[v]).collect())
-            .collect::<Vec<Vec<f64>>>();
-        let poles = NurbsPoleGrid::from_lanes(surface.pole_grid().raw_points(), Some(weight_grid));
-        {
-            let replacement = poles.unwrap();
-            edit::replace(surface, |previous| {
-                NurbsSurface::new(
-                    NurbsSurfaceAxis::new(
-                        previous.u_degree(),
-                        previous.u_knots().to_vec(),
-                        previous.u_periodic(),
-                    ),
-                    NurbsSurfaceAxis::new(
-                        previous.v_degree(),
-                        previous.v_knots().to_vec(),
-                        previous.v_periodic(),
-                    ),
-                    replacement,
-                    previous.normal_reversed(),
-                )
-            })
-        }
-        .unwrap();
+        move_poles(surface, |_, point| {
+            point.x += 1.0e12;
+            point.y -= 2.0e12;
+            point.z += 3.0e12;
+        });
+        apply_axis_weights(surface);
 
         let bound = certified_offset_cache_fit(
             geometry_ctx,
@@ -1890,19 +1755,11 @@ fn boundary_coincidence_is_certified_between_uniform_samples() {
         else {
             panic!("unexpected branch")
         };
-        second
-            .try_map_control_points(|index, pole| {
-                let mut pole = pole.get();
-                if index == 1 {
-                    pole.z = 1.0;
-                }
-                cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
-                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                        "control_points contains a non-finite point".into(),
-                    )
-                })
-            })
-            .unwrap();
+        move_poles(second, |index, pole| {
+            if index == 1 {
+                pole.z = 1.0;
+            }
+        });
         assert!(!coincident_pcurve_pair(
             geometry_ctx,
             &ir,

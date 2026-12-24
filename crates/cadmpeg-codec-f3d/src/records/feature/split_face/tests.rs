@@ -1,6 +1,6 @@
 use super::{DesignSplitFaceDirectionReference, DesignSplitFaceMethod, DesignSplitFaceOperation};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
-use crate::records::identity::{Located, ReferenceRun};
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use crate::test_support::split_face::split_face_scope;
 use cadmpeg_core::serde_erase::json;
 
 fn operation() -> DesignSplitFaceOperation {
@@ -8,23 +8,9 @@ fn operation() -> DesignSplitFaceOperation {
 }
 
 fn scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#1",
-        DesignFeatureKind::SplitFace,
-        1,
-    );
+    let mut scope = split_face_scope();
     scope
         .try_edit(|draft| {
-            draft.byte_offset = 0;
-            draft.frame_length = 408;
-            draft.reference_count_offset = 120;
-            draft.reference_members = ReferenceRun::located(vec![Located {
-                value: 9,
-                offset: 125,
-            }]);
-            draft.kind_offset = 143;
-            draft.feature_ordinal_offset = 330;
-            draft.paired_byte_offset = 408;
             let DesignScopePayload::SplitFace(value) = &mut draft.payload else {
                 panic!("SplitFace payload")
             };

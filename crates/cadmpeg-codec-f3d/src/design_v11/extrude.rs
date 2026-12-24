@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusions in the v11 design layer (§6.3).
 
+mod at_target;
 mod chain;
 
 use cadmpeg_ir::design::construction::{
@@ -27,7 +28,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::body::{construction, input, output, Source, MM_PER_CM};
+use super::body::{input, output, Source, MM_PER_CM};
 use super::pattern::has_role;
 use super::read::Read;
 use crate::design::decode::scopes::extrude::walls::stores_wall_block;
@@ -280,6 +281,7 @@ pub(super) fn extrude(
         }
     }
     unused(prologue, &measures, &faces, source);
+    at_target::charge(stored, span.as_ref(), source, losses);
     if let Some(Span::Between { start, end }) = &span {
         if [start, end]
             .iter()
@@ -690,7 +692,7 @@ pub(super) fn plane(
         return None;
     };
     let plane = source.read.plane(source.scope, member.value)?;
-    Some(construction(
+    Some(Construction::new(
         vec![input(
             source.members(Some(group), operand),
             Some((Subject::Whole, Relation::Coincident)),

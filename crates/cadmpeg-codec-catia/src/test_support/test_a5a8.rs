@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! a5/a6/a8-family synthetic stream and CATPart builders.
 
+use super::rename_main_data_stream;
 use crate::test_support::test_bytes::{compact_uint_bytes, le_f64};
 use crate::test_support::test_container::object_main_catpart;
 
@@ -30,14 +31,39 @@ pub(crate) fn a8_surface_stream() -> Vec<u8> {
     record
 }
 
+/// The knots 0, 1, ... for `count` sites.
+fn push_ordinal_knots(payload: &mut Vec<u8>, count: u32) {
+    for knot in 0..count {
+        payload.extend_from_slice(&le_f64(f64::from(knot)));
+    }
+}
+
+/// The jet arrays of a `count`-site pcurve and its parameter range.
+fn push_unit_pcurve_jets(payload: &mut Vec<u8>, count: u32) {
+    for array in 0..4 {
+        for _ in 0..count {
+            let value = if array == 2 { 1.0 } else { 0.0 };
+            payload.extend_from_slice(&le_f64(value));
+        }
+    }
+    payload.push(0x05);
+    for _ in 0..count {
+        payload.extend_from_slice(&le_f64(0.0));
+    }
+    for _ in 0..count {
+        payload.extend_from_slice(&le_f64(0.0));
+    }
+    payload.extend_from_slice(&le_f64(0.0));
+    payload.extend_from_slice(&le_f64(f64::from(count - 1)));
+    payload.push(0x07);
+}
+
 pub(crate) fn a8_surface_stream_with_u_count(u_count: u32) -> Vec<u8> {
     assert!(u_count >= 2);
     let mut payload = vec![0, 9, 0, 0];
     payload.extend_from_slice(&compact_uint_bytes(u_count));
     payload.push(1);
-    for knot in 0..u_count {
-        payload.extend_from_slice(&le_f64(f64::from(knot)));
-    }
+    push_ordinal_knots(&mut payload, u_count);
     for knot in 0..u_count {
         let multiplicity = if knot == 0 || knot + 1 == u_count {
             3
@@ -135,7 +161,7 @@ pub(crate) fn a8_rational_surface_stream() -> Vec<u8> {
 }
 
 pub(crate) fn a8_pcurve_stream() -> Vec<u8> {
-    let mut payload = vec![0, 0x18, 0x34, 0x12, 21, 0, 0, 9, 0x0c];
+    let mut payload = vec![0, 0x18, 0x34, 0x12, 21, 0, 0, 9, 0x01];
     for value in [0.0f64, 1.0] {
         payload.extend_from_slice(&le_f64(value));
     }
@@ -165,7 +191,7 @@ pub(crate) fn a8_pcurve_stream_with_count(count: u32) -> Vec<u8> {
     assert!(count >= 2);
     let mut payload = vec![0, 0x18, 0x34, 0x12, 21, 0, 0];
     payload.extend_from_slice(&compact_uint_bytes(count));
-    payload.push(0x0c);
+    payload.push(0x01);
     for site in 0..count {
         payload.extend_from_slice(&le_f64(f64::from(site)));
     }
@@ -175,22 +201,7 @@ pub(crate) fn a8_pcurve_stream_with_count(count: u32) -> Vec<u8> {
     }
     payload.extend_from_slice(&compact_uint_bytes(count));
     payload.push(1);
-    for array in 0..4 {
-        for _ in 0..count {
-            let value = if array == 2 { 1.0 } else { 0.0 };
-            payload.extend_from_slice(&le_f64(value));
-        }
-    }
-    payload.push(0x05);
-    for _ in 0..count {
-        payload.extend_from_slice(&le_f64(0.0));
-    }
-    for _ in 0..count {
-        payload.extend_from_slice(&le_f64(0.0));
-    }
-    payload.extend_from_slice(&le_f64(0.0));
-    payload.extend_from_slice(&le_f64(f64::from(count - 1)));
-    payload.push(0x07);
+    push_unit_pcurve_jets(&mut payload, count);
     let mut record = vec![0xa8, 0x03, 0x20];
     record.extend_from_slice(
         &(u32::try_from(payload.len()).expect("fixture value fits u32")).to_le_bytes(),
@@ -209,27 +220,10 @@ pub(crate) fn a5_pcurve_stream_with_count(count: u32) -> Vec<u8> {
     let mut payload = vec![0x08, 0x34, 0x12, 21];
     payload.extend_from_slice(&compact_uint_bytes(count));
     payload.extend_from_slice(&[0x08, 9]);
-    for site in 0..count {
-        payload.extend_from_slice(&le_f64(f64::from(site)));
-    }
+    push_ordinal_knots(&mut payload, count);
     payload.extend_from_slice(&compact_uint_bytes(count));
     payload.push(2);
-    for array in 0..4 {
-        for _ in 0..count {
-            let value = if array == 2 { 1.0 } else { 0.0 };
-            payload.extend_from_slice(&le_f64(value));
-        }
-    }
-    payload.push(0x05);
-    for _ in 0..count {
-        payload.extend_from_slice(&le_f64(0.0));
-    }
-    for _ in 0..count {
-        payload.extend_from_slice(&le_f64(0.0));
-    }
-    payload.extend_from_slice(&le_f64(0.0));
-    payload.extend_from_slice(&le_f64(f64::from(count - 1)));
-    payload.push(0x07);
+    push_unit_pcurve_jets(&mut payload, count);
     let mut record = vec![0xa5, 0x03, 0x20];
     record.extend_from_slice(
         &(u32::try_from(payload.len()).expect("fixture value fits u32")).to_le_bytes(),
@@ -239,13 +233,17 @@ pub(crate) fn a5_pcurve_stream_with_count(count: u32) -> Vec<u8> {
     record
 }
 
-pub(crate) fn a6_pcurve_stream() -> Vec<u8> {
-    let narrow = a5_pcurve_stream();
-    let mut wide = vec![0xa6, 0x03, 0x20];
+/// The `0xa6` form of an `0xa5` record, of record code `code`.
+fn widened(narrow: &[u8], code: u8) -> Vec<u8> {
+    let mut wide = vec![0xa6, 0x03, code];
     wide.extend_from_slice(&narrow[3..7]);
     wide.extend_from_slice(&[0x05, 0x00]);
     wide.extend_from_slice(&narrow[8..]);
     wide
+}
+
+pub(crate) fn a6_pcurve_stream() -> Vec<u8> {
+    widened(&a5_pcurve_stream(), 0x20)
 }
 
 pub(crate) fn a5_pcurve_stream_with_uv(u: [f64; 2], v: [f64; 2]) -> Vec<u8> {
@@ -334,12 +332,7 @@ pub(crate) fn a5_surface_stream() -> Vec<u8> {
 }
 
 pub(crate) fn a6_surface_stream() -> Vec<u8> {
-    let narrow = a5_surface_stream();
-    let mut wide = vec![0xa6, 0x03, 0x34];
-    wide.extend_from_slice(&narrow[3..7]);
-    wide.extend_from_slice(&[0x05, 0x00]);
-    wide.extend_from_slice(&narrow[8..]);
-    wide
+    widened(&a5_surface_stream(), 0x34)
 }
 
 pub(super) fn a5_surface_stream_with_poles(poles: [[f64; 3]; 4]) -> Vec<u8> {
@@ -448,9 +441,7 @@ pub(crate) fn a5_freeform_curve_stream_with_count(count: u32) -> Vec<u8> {
     payload.push(21);
     payload.extend_from_slice(&compact_uint_bytes(count));
     payload.push(0x0c);
-    for site in 0..count {
-        payload.extend_from_slice(&le_f64(f64::from(site)));
-    }
+    push_ordinal_knots(&mut payload, count);
     for block in 0..3 {
         for site in 0..count {
             let radius = if site == 0 { 1.0 } else { 2.0 };
@@ -497,12 +488,7 @@ pub(crate) fn a5_freeform_curve_stream_with_count(count: u32) -> Vec<u8> {
 }
 
 pub(crate) fn a6_freeform_curve_stream() -> Vec<u8> {
-    let narrow = a5_freeform_curve_stream();
-    let mut wide = vec![0xa6, 0x03, 0x32];
-    wide.extend_from_slice(&narrow[3..7]);
-    wide.extend_from_slice(&[0x05, 0x00]);
-    wide.extend_from_slice(&narrow[8..]);
-    wide
+    widened(&a5_freeform_curve_stream(), 0x32)
 }
 
 pub(crate) fn a5_guide_curve_stream() -> Vec<u8> {
@@ -514,9 +500,7 @@ pub(crate) fn a5_guide_curve_stream_with_count(count: u32) -> Vec<u8> {
     payload.push(21);
     payload.extend_from_slice(&compact_uint_bytes(count));
     payload.push(0x0c);
-    for site in 0..count {
-        payload.extend_from_slice(&le_f64(f64::from(site)));
-    }
+    push_ordinal_knots(&mut payload, count);
     for block in 0..3 {
         for site in 0..count {
             let values = if block == 0 {
@@ -553,9 +537,7 @@ pub(crate) fn a8_freeform_curve_stream_with_count(count: u32) -> Vec<u8> {
     payload.extend_from_slice(&[21, 0, 0]);
     payload.extend_from_slice(&compact_uint_bytes(count));
     payload.push(0x0c);
-    for site in 0..count {
-        payload.extend_from_slice(&le_f64(f64::from(site)));
-    }
+    push_ordinal_knots(&mut payload, count);
     for site in 0..count {
         let multiplicity = if site == 0 || site + 1 == count { 6 } else { 3 };
         payload.extend_from_slice(&compact_uint_bytes(multiplicity));
@@ -618,11 +600,6 @@ pub(crate) fn a8_catpart() -> Vec<u8> {
 
 pub(crate) fn inner_no_directory_a8_catpart() -> Vec<u8> {
     let mut file = a8_catpart();
-    let name = b"M\x00a\x00i\x00n\x00D\x00a\x00t\x00a\x00S\x00t\x00r\x00e\x00a\x00m\x00";
-    let pos = file
-        .windows(name.len())
-        .position(|bytes| bytes == name)
-        .expect("main stream name");
-    file[pos] = b'X';
+    rename_main_data_stream(&mut file);
     file
 }

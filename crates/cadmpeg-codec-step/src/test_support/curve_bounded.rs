@@ -8,34 +8,25 @@ use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMet
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
-    SurfaceGeometry,
+    ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralSurfaceId,
-    RegionId, ShellId, SurfaceId, VertexId,
+    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, ProceduralSurfaceId, RegionId,
+    ShellId, SurfaceId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
-    PcurveUse, Point, Region, Sense, Shell, Vertex,
+    Body, BodyKind, Coedge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Region,
+    Sense, Shell,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::model::{id, push_edge, push_vertex};
 
 /// Side length of the hole square.
 pub(crate) const HOLE_SIDE: f64 = 0.5;
 
 /// Corners of the hole, clockwise in `(u, v)` and in model `(x, y)`.
 const HOLE: [[f64; 2]; 4] = [[0.25, 0.25], [0.25, 0.75], [0.75, 0.75], [0.75, 0.25]];
-
-fn id<T>(
-    mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>,
-    kind: &str,
-    key: &str,
-) -> T {
-    mint(format!("test:model:{kind}#{key}")).expect("identity grammar")
-}
 
 /// The plane `z = 0` with `(u, v) = (x, y)`.
 pub(crate) fn unbounded_plane() -> SolvedSurfaceGeometry {
@@ -75,33 +66,26 @@ pub(crate) fn implicit_outer_sheet(support: SolvedSurfaceGeometry, sense: Sense)
     let mut ir = CadIr::empty();
     for (index, [x, y]) in HOLE.into_iter().enumerate() {
         let key = format!("hole-{index}");
-        let position = FinitePoint3::new(Point3::new(x, y, 0.0)).expect("finite position");
-        ir.geometry
-            .points
-            .push(Point::new(id(PointId::mint, "point", &key), position, None));
-        ir.geometry.vertices.push(Vertex {
-            id: id(VertexId::mint, "vertex", &key),
-            point: id(PointId::mint, "point", &key),
-            tolerance: None,
-        });
+        push_vertex(&mut ir, &key, Point3::new(x, y, 0.0));
     }
     let mut coedges = Vec::new();
     for (index, [x, y]) in HOLE.into_iter().enumerate() {
         let key = format!("hole-{index}");
         let next = HOLE[(index + 1) % HOLE.len()];
         let direction = [(next[0] - x) / HOLE_SIDE, (next[1] - y) / HOLE_SIDE];
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id(CurveId::mint, "curve", &key),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        push_edge(
+            &mut ir,
+            &key,
+            SolvedCurveGeometry::Line(
                 LineCurve::try_new(
                     Point3::new(x, y, 0.0),
                     Vector3::new(direction[0], direction[1], 0.0),
                 )
                 .expect("line"),
-            )),
-            source_object: None,
-        });
+            ),
+            [0.0, HOLE_SIDE],
+            [&key, &format!("hole-{}", (index + 1) % HOLE.len())],
+        );
         ir.geometry.pcurves.push(Pcurve {
             id: id(PcurveId::mint, "pcurve", &key),
             geometry: PcurveGeometry::Line(
@@ -109,23 +93,6 @@ pub(crate) fn implicit_outer_sheet(support: SolvedSurfaceGeometry, sense: Sense)
                     .expect("line pcurve"),
             ),
             metadata: PcurveMetadata::default(),
-        });
-        ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, "edge", &key),
-            carrier: EdgeCarrier::new(
-                Some(id(CurveId::mint, "curve", &key)),
-                Some([0.0, HOLE_SIDE]),
-            )
-            .expect("bounded line"),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                id(VertexId::mint, "vertex", &key),
-                id(
-                    VertexId::mint,
-                    "vertex",
-                    &format!("hole-{}", (index + 1) % HOLE.len()),
-                ),
-            )),
-            tolerance: None,
         });
         let (coedge_sense, range) = match sense {
             Sense::Forward => (Sense::Forward, [0.0, HOLE_SIDE]),

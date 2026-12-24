@@ -400,7 +400,7 @@ pub(crate) fn registered_recipe_selection(registrations: &Registrations<'_>, rec
 /// envelope that `header` opens, when the indexed records that follow
 /// `header` are its paired record N, then N+1, N+2, and the recipe record
 /// N+3, with no other indexed record between.
-fn recipe_envelope_end(
+pub(super) fn recipe_envelope_end(
     bytes: &[u8],
     records: &crate::metastream::IndexedRecordOffsets,
     header: &DesignRecordHeader,
@@ -498,11 +498,7 @@ pub(crate) fn stream_registrations<'a>(
     bulk_entry_name: &str,
 ) -> Registrations<'a> {
     let mut registrations = Registrations::new();
-    for design_type in types.iter().filter(|design_type| {
-        native_stream(design_type.id()).is_some_and(|scope| {
-            crate::design::decode::meta::meta_scope_matches_bulk(scope, bulk_entry_name)
-        })
-    }) {
+    for design_type in crate::design::decode::meta::bulk_stream_types(types, bulk_entry_name) {
         for &entity in design_type.entities.values() {
             registrations
                 .entry(entity)
@@ -514,8 +510,12 @@ pub(crate) fn stream_registrations<'a>(
 }
 
 /// Whether `registrations` lists `record` only as an entity selection of
-/// version 1 and its fourth record only as a tracked identity of version 0.
-pub(crate) fn registered_input_selection(registrations: &Registrations<'_>, record: u32) -> bool {
+/// version 1 and its fourth record only as `identity_type` of version 0.
+fn registered_selection(
+    registrations: &Registrations<'_>,
+    record: u32,
+    identity_type: &str,
+) -> bool {
     let registered = |record: u32, guid: &str, version: u32| {
         matches!(
             registrations.get(&u64::from(record)).map(Vec::as_slice),
@@ -529,7 +529,13 @@ pub(crate) fn registered_input_selection(registrations: &Registrations<'_>, reco
         1,
     ) && record
         .checked_add(3)
-        .is_some_and(|identity| registered(identity, TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0))
+        .is_some_and(|identity| registered(identity, identity_type, 0))
+}
+
+/// Whether `registrations` lists `record` only as an entity selection of
+/// version 1 and its fourth record only as a tracked identity of version 0.
+pub(crate) fn registered_input_selection(registrations: &Registrations<'_>, record: u32) -> bool {
+    registered_selection(registrations, record, TRACKED_ENTITY_IDENTITY_TYPE_GUID)
 }
 
 /// The selection of the record that `header` opens, when
@@ -574,20 +580,7 @@ pub(crate) fn registered_path_curve_selection(
     registrations: &Registrations<'_>,
     record: u32,
 ) -> bool {
-    let registered = |record: u32, guid: &str, version: u32| {
-        matches!(
-            registrations.get(&u64::from(record)).map(Vec::as_slice),
-            Some([(registered, registered_version)])
-                if registered.eq_ignore_ascii_case(guid) && *registered_version == version
-        )
-    };
-    registered(
-        record,
-        crate::records::feature::path_features::pipe::PERSISTENT_GUID,
-        1,
-    ) && record
-        .checked_add(3)
-        .is_some_and(|identity| registered(identity, PATH_CURVE_IDENTITY_TYPE_GUID, 0))
+    registered_selection(registrations, record, PATH_CURVE_IDENTITY_TYPE_GUID)
 }
 
 /// The persistent sketch-curve selection of the record that `header` opens,
