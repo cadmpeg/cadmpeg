@@ -242,8 +242,6 @@ fn projected_document(
         reads.push(ReadParameter {
             id: ParameterId::mint("inventor:design:parameter#kfactor").expect("id"),
             owner: None,
-            source_ordinal: 0,
-            closure_ordinal: 0,
             name: STYLE_FACTOR_NAME.into(),
             expression: "0.44".into(),
             dependencies: Vec::new(),
@@ -403,8 +401,6 @@ fn sheet_metal_projection_joins_parameter_literals_and_retains_unread_fields() {
     let parameter_read = ReadParameter {
         id: ParameterId::mint("inventor:design:parameter#thickness").expect("id"),
         owner: None,
-        source_ordinal: 0,
-        closure_ordinal: 0,
         name: "Thickness".into(),
         expression: "width / 2".into(),
         dependencies: Vec::new(),

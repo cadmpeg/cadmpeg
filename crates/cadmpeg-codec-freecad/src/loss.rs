@@ -83,6 +83,9 @@ pub(crate) enum FreecadLossCode {
     FeatureNativeKindRetained,
     /// A decoded operation operand cannot be stated in the design layer.
     FeatureOperandNotTransferred,
+    /// A draft takes its pull direction from a sketch line or an edge; it is
+    /// read as a pattern reads its axis, which no file shows for a draft.
+    FeatureAxisLineAssumed,
     /// A `Draft` array does not state its copies as occurrences of its base.
     FeatureArrayCopiesUnstated,
     /// The numbers of a `Draft` array do not state the layout of its copies.
@@ -292,6 +295,7 @@ impl FreecadLossCode {
             Self::AssemblyPlacementAliasNoncanonical => "assembly.placement-alias-noncanonical",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
+            Self::FeatureAxisLineAssumed => "feature.axis-line-assumed",
             Self::FeatureArrayCopiesUnstated => "feature.array-copies-unstated",
             Self::FeatureArrayLayoutUnstated => "feature.array-layout-unstated",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
@@ -422,6 +426,7 @@ impl FreecadLossCode {
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
+            | Self::FeatureAxisLineAssumed
             | Self::FeatureArrayCopiesUnstated
             | Self::FeatureArrayLayoutUnstated
             | Self::FeatureNativeValueOmitted
@@ -503,6 +508,7 @@ impl FreecadLossCode {
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
+            | Self::FeatureAxisLineAssumed
             | Self::FeatureArrayCopiesUnstated
             | Self::FeatureArrayLayoutUnstated
             | Self::FeatureNativeValueOmitted
@@ -632,6 +638,7 @@ mod tests {
                 "feature.cyclic-history",
                 "feature.native-kind-retained",
                 "feature.operand-not-transferred",
+                "feature.axis-line-assumed",
                 "feature.array-copies-unstated",
                 "feature.array-layout-unstated",
                 "feature.native-value-omitted",

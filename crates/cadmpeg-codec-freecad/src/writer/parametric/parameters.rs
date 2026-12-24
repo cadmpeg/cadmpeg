@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::graph::{closing_edges, dependency_order};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::parameter_flattened;
+use cadmpeg_ir::codec::write::{dependency_cycle_broken, parameter_flattened};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::{evaluate, Value};
 use cadmpeg_ir::design::expr::{
@@ -12,7 +13,7 @@ use cadmpeg_ir::design::expr::{
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
@@ -39,12 +40,14 @@ struct Cell {
     stored: bool,
 }
 
-struct Pending<'a> {
-    row: usize,
-    content: String,
+struct Entry<'a> {
+    id: &'a ParameterId,
+    text: String,
     quantity: Quantity,
     source: CellSource<'a>,
-    remaining: usize,
+    /// The entries that the formula names.
+    inputs: Vec<usize>,
+    stored: Option<FiniteReal>,
 }
 
 /// What a cell's content states.
@@ -79,31 +82,6 @@ fn literal(value: FiniteReal, quantity: Quantity) -> String {
         [unit] => format!("{number} {unit}"),
         units => format!("{number} ({})", units.join("*")),
     }
-}
-
-fn unit_type(unit: &Unit) -> Result<(f64, Quantity), CodecError> {
-    match unit.0.as_slice() {
-        [] => Ok((1.0, Quantity::REAL)),
-        [factor] if factor.power.get() == 1 => {
-            let (scale, quantity) = factor.symbol.canonical();
-            if quantity == Quantity::LENGTH || quantity == Quantity::ANGLE {
-                return Ok((scale, quantity));
-            }
-            Err(unsupported(
-                "expected length, angle or dimensionless quantity",
-            ))
-        }
-        _ => Err(unsupported("compound parameter unit")),
-    }
-}
-
-/// The quantity of a unit of any powers.
-fn unit_quantity(unit: &Unit) -> Option<Quantity> {
-    unit.0.iter().try_fold(Quantity::REAL, |held, factor| {
-        let (_, quantity) = factor.symbol.canonical();
-        let power = factor.power.get();
-        (0..power.unsigned_abs()).try_fold(held, |held, _| held.combined(quantity, power.signum()))
-    })
 }
 
 fn local(reference: &ParameterRef) -> Option<&ParameterId> {
@@ -191,17 +169,23 @@ fn render(
     row: &mut dyn FnMut(&ParameterId) -> Result<usize, CodecError>,
 ) -> Result<String, CodecError> {
     Ok(match node {
+        Node::Number { value, unit } if unit.0.is_empty() => value.get().to_string(),
         Node::Number { value, unit } => {
-            let (scale, _) = unit_type(unit)?;
+            let symbol = unit
+                .symbol()
+                .ok_or_else(|| unsupported("compound parameter unit"))?;
+            let (scale, quantity) = symbol.canonical();
+            if quantity != Quantity::LENGTH && quantity != Quantity::ANGLE {
+                return Err(unsupported(
+                    "expected length, angle or dimensionless quantity",
+                ));
+            }
             let number = value.get();
-            match unit.0.first().map(|factor| factor.symbol) {
-                None => number.to_string(),
-                Some(
-                    UnitSymbol::Grad | UnitSymbol::Arcmin | UnitSymbol::Arcsec | UnitSymbol::Rev,
-                ) => {
+            match symbol {
+                UnitSymbol::Grad | UnitSymbol::Arcmin | UnitSymbol::Arcsec | UnitSymbol::Rev => {
                     format!("{} rad", number * scale)
                 }
-                Some(symbol) => format!("{number} {}", symbol.name()),
+                symbol => format!("{number} {}", symbol.name()),
             }
         }
         Node::Reference(reference) => {
@@ -304,10 +288,8 @@ impl Parameters {
             ));
         }
         let by_id: BTreeMap<_, _> = records.iter().map(|p| (&p.id, p)).collect();
-        let rows: BTreeMap<_, _> = by_id.keys().copied().zip(1..).collect();
-        let mut pending = BTreeMap::new();
-        let mut dependents = BTreeMap::<usize, Vec<&ParameterId>>::new();
-        let mut ready = Vec::new();
+        let positions: BTreeMap<_, _> = by_id.keys().copied().zip(0..).collect();
+        let mut entries = Vec::with_capacity(by_id.len());
         let mut flattened = Vec::new();
         for (id, parameter) in by_id {
             let refuse = |reason: &str| unsupported(format!("parameter {id}: {reason}"));
@@ -323,7 +305,7 @@ impl Parameters {
             if parameter
                 .unit
                 .as_ref()
-                .is_some_and(|unit| unit_quantity(unit) != Some(quantity))
+                .is_some_and(|unit| unit.canonical().is_none_or(|(_, of)| of != quantity))
             {
                 return Err(refuse(
                     "declared unit does not match the parameter quantity",
@@ -334,43 +316,38 @@ impl Parameters {
                 ParameterDefinition::Driven => return Err(refuse("driven parameter")),
                 _ => return Err(refuse("unsupported parameter definition")),
             };
-            let mut references = Vec::new();
+            let mut inputs = Vec::new();
             let formula = formula_of(expression, &mut |target| {
-                let row = *rows.get(target).ok_or_else(|| {
+                let position = *positions.get(target).ok_or_else(|| {
                     CodecError::malformed(format_args!(
                         "parameter {id}: unresolved parameter reference to {target}"
                     ))
                 })?;
-                references.push(row);
-                Ok(row)
+                inputs.push(position);
+                Ok(position + 1)
             });
-            let (text, source) = match (formula, &parameter.value) {
+            let stored = match &parameter.value {
+                Some(ParameterValue::Number(value)) => Some(*value),
+                _ => None,
+            };
+            let (text, source) = match (formula, stored) {
                 (Ok((text, node)), _) => (text, CellSource::Formula(node)),
-                (Err(CodecError::NotImplemented(reason)), Some(ParameterValue::Number(value))) => {
+                (Err(CodecError::NotImplemented(reason)), Some(value)) => {
                     flattened.push(format!("{id} ({reason})"));
-                    references.clear();
-                    (literal(*value, quantity), CellSource::Stored(*value))
+                    inputs.clear();
+                    (literal(value, quantity), CellSource::Stored(value))
                 }
-                (Err(CodecError::NotImplemented(reason)), _) => return Err(refuse(&reason)),
+                (Err(CodecError::NotImplemented(reason)), None) => return Err(refuse(&reason)),
                 (Err(error), _) => return Err(error),
             };
-            let remaining = references.len();
-            for row in references {
-                dependents.entry(row).or_default().push(id);
-            }
-            pending.insert(
+            entries.push(Entry {
                 id,
-                Pending {
-                    row: rows[id],
-                    content: format!("={text}"),
-                    quantity,
-                    source,
-                    remaining,
-                },
-            );
-            if remaining == 0 {
-                ready.push(id);
-            }
+                text,
+                quantity,
+                source,
+                inputs,
+                stored,
+            });
         }
         losses.extend(parameter_flattened(
             "FCStd",
@@ -378,12 +355,42 @@ impl Parameters {
              their expressions",
             flattened,
         ));
+        let mut broken = Vec::new();
+        // A cycle can be cut only at a parameter that has a stored value.
+        let closing = closing_edges(
+            entries.len(),
+            |index| entries[index].inputs.iter().copied(),
+            |index| (entries[index].stored.is_none(), index),
+        );
+        for index in closing
+            .into_iter()
+            .map(|(index, _)| index)
+            .collect::<BTreeSet<_>>()
+        {
+            let entry = &mut entries[index];
+            let value = entry
+                .stored
+                .ok_or_else(|| unsupported(format!("parameter {}: cyclic reference", entry.id)))?;
+            entry.text = literal(value, entry.quantity);
+            entry.source = CellSource::Stored(value);
+            entry.inputs.clear();
+            broken.push(entry.id.to_string());
+        }
+        losses.extend(dependency_cycle_broken(
+            "FCStd",
+            "writes these parameters as their stored values, each on the edge that closes a \
+             cycle of parameter references, which a spreadsheet cannot hold",
+            broken,
+        ));
         // A formula supplies its evaluated value, never its input cache.
         let mut cells = BTreeMap::<ParameterId, Cell>::new();
-        while let Some(id) = ready.pop() {
-            let Some(entry) = pending.remove(id) else {
-                return Err(unsupported(format!("repeated parameter {id}")));
-            };
+        for index in dependency_order(
+            entries.len(),
+            |index| entries[index].inputs.iter().copied(),
+            |index| index,
+        ) {
+            let entry = &entries[index];
+            let id = entry.id;
             let (value, quantity, stored) = match entry.source {
                 CellSource::Stored(value) => (value, entry.quantity, true),
                 CellSource::Formula(node) => {
@@ -409,25 +416,13 @@ impl Parameters {
             cells.insert(
                 id.clone(),
                 Cell {
-                    row: entry.row,
-                    content: entry.content,
+                    row: index + 1,
+                    content: format!("={}", entry.text),
                     quantity,
                     canonical: value,
                     stored,
                 },
             );
-            for dependent in dependents.remove(&entry.row).into_iter().flatten() {
-                let Some(next) = pending.get_mut(dependent) else {
-                    return Err(unsupported(format!("repeated parameter {dependent}")));
-                };
-                next.remaining -= 1;
-                if next.remaining == 0 {
-                    ready.push(dependent);
-                }
-            }
-        }
-        if let Some((id, _)) = pending.first_key_value() {
-            return Err(unsupported(format!("parameter {id}: cyclic reference")));
         }
         Ok(Self(cells))
     }
@@ -520,10 +515,9 @@ mod tests {
     use super::*;
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::expr::Neutral;
-    use cadmpeg_ir::design::units::UnitFactor;
+    use cadmpeg_ir::design::units::Unit;
     use cadmpeg_ir::scalar::NonNegativeReal;
     use cadmpeg_test_support::design;
-    use std::num::NonZeroI8;
 
     fn reference(target: ParameterId) -> ParameterDefinition {
         ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Reference(
@@ -552,10 +546,7 @@ mod tests {
                 op: UnaryOp::Negate,
                 operand: Box::new(Node::Number {
                     value: NonNegativeReal::new(5.0).unwrap(),
-                    unit: Unit(vec![UnitFactor {
-                        symbol: UnitSymbol::Cm,
-                        power: NonZeroI8::new(1).unwrap(),
-                    }]),
+                    unit: Unit::from(UnitSymbol::Cm),
                 }),
             })));
         records.reverse();
@@ -586,6 +577,19 @@ mod tests {
             }
         }
         records[0].definition = reference(records[2].id.clone());
+        let mut losses = Vec::new();
+        let parameters = Parameters::lower(records, scope, &mut losses).unwrap();
+        assert!(parameters.holds_stored_value(&records[2].id));
+        assert_eq!(parameters.length(&first).unwrap().mm, 1.0);
+        let codes = losses.iter().map(|loss| loss.code.local_code());
+        assert_eq!(codes.collect::<Vec<_>>(), ["dependency.cycle-broken"]);
+        records[2].value = None;
+        let parameters = Parameters::lower(records, scope, &mut Vec::new()).unwrap();
+        assert!(parameters.holds_stored_value(&records[1].id));
+        assert_eq!(parameters.length(&first).unwrap().mm, 2.0);
+        for record in records.iter_mut() {
+            record.value = None;
+        }
         assert!(matches!(
             Parameters::lower(records, scope, &mut Vec::new()),
             Err(CodecError::NotImplemented(_))

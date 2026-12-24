@@ -9,13 +9,16 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, SlopeAngle};
 
+use crate::design_v11::body::tests::unclosed_groups::with_unclosed;
 use crate::design_v11::body::tests::{
-    entity, group, names, noted_with, picks, reference, scope, Document, Stated,
+    entity, face_at, face_operand, group, names, noted_with, picks, reference, scope, Document,
+    Stated,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::direct_face::{
     DesignDraftFlags, DesignDraftOperation, DesignDraftParting, DesignDraftTwoSided,
 };
+use crate::records::feature::input_state::DesignInputState;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::Located;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -183,6 +186,41 @@ fn two_anchor_groups_of_which_one_is_a_plane_part_the_faces() {
     assert_eq!(names(reference(&pull.inputs[0])), [101]);
 }
 
+/// One of the two anchor groups of the legacy layout does not close. A read
+/// prologue of the neutral-plane form names one anchor.
+#[test]
+fn an_anchor_beside_an_unclosed_group_is_the_neutral_plane_only_with_a_read_prologue() {
+    let flags = DesignDraftFlags {
+        flipped: false,
+        tangent_chain: false,
+        two_sided: None,
+        parting: None,
+    };
+    for (flags, unclosed, read) in [
+        (None, true, false),
+        (None, false, true),
+        (Some(flags), true, true),
+    ] {
+        let mut document = document(Some(stored(flags)));
+        let scope = &mut document.records.design_parameter_scopes[0];
+        *scope = with_unclosed(
+            scope.clone(),
+            &[100, 101, 110, 111, 112, 120],
+            if unclosed { &[120] } else { &[] },
+        );
+        let stated = document.stated();
+        let draft = draft(&stated);
+        assert_eq!(draft.parting, None);
+        assert_eq!(draft.neutral.as_ref().unwrap().resolved.is_some(), read);
+        assert_eq!(draft.pull.as_ref().unwrap().resolved.is_some(), read);
+        assert_eq!(stated.lost("the neutral plane"), !read);
+        assert_eq!(
+            stated.lost("each construction group that does not close, at the records {120}"),
+            unclosed
+        );
+    }
+}
+
 #[test]
 fn the_controls_of_a_parting_draft_are_native_options() {
     let located = |value| Located { value, offset: 0 };
@@ -330,4 +368,70 @@ fn an_angle_outside_the_slope_domain_is_not_stated() {
     assert!(stated.marked);
     assert!(stated.lost("the angle"));
     assert_eq!(angle(&stated), None);
+}
+
+/// A draft whose anchor member is the face at height 5 of the state before it.
+fn face_document(flags: Option<DesignDraftFlags>, reversed: bool) -> Document {
+    let mut document = document(Some(stored(flags)));
+    document.records.design_entity_selection_operands.clear();
+    document
+        .records
+        .design_face_operands
+        .push(face_operand(101, 7));
+    let scope = &mut document.records.design_parameter_scopes[0];
+    scope
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let mut face = face_at(7, 5.0);
+    face.reversed = reversed;
+    scope.input_states = vec![DesignInputState {
+        state_id: 4,
+        empty: false,
+        entities: vec![face],
+    }];
+    document
+}
+
+#[test]
+fn a_neutral_face_gives_its_plane_and_the_pull_out_of_the_body() {
+    for (reversed, flipped, pull_z) in [
+        (false, false, 1.0),
+        (true, false, -1.0),
+        (false, true, -1.0),
+        (true, true, 1.0),
+    ] {
+        let flags = DesignDraftFlags {
+            flipped,
+            ..DesignDraftFlags::default()
+        };
+        let stated = face_document(Some(flags), reversed).stated();
+        assert!(!stated.noted(F3dLossCode::DraftNeutralAnchorAssumed));
+        let draft = draft(&stated);
+        let plane = draft.neutral.as_ref().unwrap().resolved.as_ref().unwrap();
+        assert_eq!(plane.origin.get().z, 5.0);
+        assert_eq!(
+            Vector3::from(plane.normal).z,
+            if reversed { -1.0 } else { 1.0 }
+        );
+        assert_eq!(
+            Vector3::from(draft.pull.as_ref().unwrap().resolved.unwrap()).z,
+            pull_z
+        );
+    }
+}
+
+#[test]
+fn a_neutral_face_without_a_read_side_or_a_state_stays_assumed() {
+    let unread_side = face_document(None, false).stated();
+    let mut stateless = face_document(Some(DesignDraftFlags::default()), false);
+    stateless.records.design_parameter_scopes[0]
+        .input_states
+        .clear();
+    for stated in [unread_side, stateless.stated()] {
+        assert!(stated.noted(F3dLossCode::DraftNeutralAnchorAssumed));
+        assert_eq!(draft(&stated).neutral.as_ref().unwrap().resolved, None);
+    }
 }

@@ -15,18 +15,22 @@ use cadmpeg_ir::math::array::cross;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::json;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::sketch::{EllipseAxes, PlanarCurve};
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::UnitVector2;
 use serde_json::Value;
 
 use super::expr::{Kind, Scope};
-use super::fit;
 use super::make;
 
 /// A 3-vector.
 pub(super) type V3 = [f64; 3];
+
+/// The chord length that a repeated point of a fit spline takes.
+const CHORD_FLOOR: f64 = 1e-9;
 
 /// A sketch plane frame.
 #[derive(Debug, Clone, Copy)]
@@ -240,7 +244,7 @@ fn fit_spline(curve: &Value) -> bool {
 }
 
 /// The positions of the points that a spline record indexes.
-fn point_list(curve: &Value, points: &[Option<SketchPoint>]) -> Option<Vec<[f64; 2]>> {
+pub(super) fn point_list(curve: &Value, points: &[Option<SketchPoint>]) -> Option<Vec<[f64; 2]>> {
     curve
         .get("pts")?
         .as_array()?
@@ -296,32 +300,30 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
         }
         "ellipse" => {
             let (centre, major) = (at("c")?, at("m")?);
-            let semi_major = distance(centre, major);
-            let semi_minor = curve.get("r")?.as_f64()?;
-            let (major_radius, minor_radius, major_angle) = if semi_major >= semi_minor {
-                (semi_major, semi_minor, angle_of(centre, major))
-            } else {
-                (semi_minor, semi_major, angle_of(centre, major) + TAU / 4.0)
-            };
+            let axes = EllipseAxes {
+                angle: angle_of(centre, major),
+                radii: [distance(centre, major), curve.get("r")?.as_f64()?],
+                range: None,
+            }
+            .major_first();
             PlanarCurve::Ellipse {
                 center: make::point2(centre)?,
-                major: UnitVector2::new([major_angle.portable_cos(), major_angle.portable_sin()])?,
+                major: UnitVector2::new([axes.angle.portable_cos(), axes.angle.portable_sin()])?,
                 radii: [
-                    PositiveLength::new(major_radius)?,
-                    PositiveLength::new(minor_radius)?,
+                    PositiveLength::new(axes.radii[0])?,
+                    PositiveLength::new(axes.radii[1])?,
                 ],
                 range: None,
             }
         }
         "spline" if fit_spline(curve) => {
-            let pieces = fit::bezier_pieces(&point_list(curve, points)?)?;
-            let (knots, poles) = fit::bezier_chain(&pieces);
-            nurbs_curve(json!({
-                "degree": 3,
-                "knots": knots,
-                "periodic": false,
-                "poles": {"kind": "polynomial", "points": poles.into_iter().map(uv).collect::<Vec<_>>()},
-            }))?
+            let points = point_list(curve, points)?;
+            let chords: Vec<_> = points
+                .windows(2)
+                .map(|pair| distance(pair[0], pair[1]).max(CHORD_FLOOR))
+                .collect();
+            let points: Vec<_> = points.iter().map(|&[u, v]| Point2::new(u, v)).collect();
+            PlanarCurve::Nurbs(PcurveNurbs::natural_cubic(&points, &chords)?)
         }
         "spline"
             if curve.get("control").and_then(Value::as_bool) == Some(true)
@@ -473,6 +475,30 @@ mod tests {
         assert_eq!(radius.get(), 2.0);
         let (start, end) = (start.get(), end.get());
         assert!((start - TAU / 4.0).abs() < 1e-12 && (end - TAU).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_fit_spline_that_repeats_a_point_passes_through_its_points() {
+        let points = sketch_points(&[[0.0, 0.0], [3.0, 4.0], [3.0, 4.0], [6.0, 0.0]]);
+        let record = json!({"type": "spline", "pts": [0, 1, 2, 3]});
+        let Some(PlanarCurve::Nurbs(curve)) = curve_geometry(&record, &points) else {
+            panic!("a fit spline is a spline");
+        };
+        assert_eq!(
+            curve.knots().as_slice(),
+            [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                5.0,
+                5.0 + CHORD_FLOOR,
+                5.0 + CHORD_FLOOR + 5.0,
+                5.0 + CHORD_FLOOR + 5.0,
+                5.0 + CHORD_FLOOR + 5.0,
+                5.0 + CHORD_FLOOR + 5.0
+            ]
+        );
     }
 
     #[test]

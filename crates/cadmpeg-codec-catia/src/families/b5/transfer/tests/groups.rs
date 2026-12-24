@@ -99,6 +99,29 @@ fn a_closed_group_without_a_volume_roster_is_a_sheet() {
 }
 
 #[test]
+fn a_volume_whose_edges_have_four_uses_is_a_solid() {
+    let mut bytes = b5_closed_triangle_stream_with_native_vertex_chain();
+    let frame = object_stream_frames(&bytes)
+        .find(|frame| frame.class == 0x62)
+        .expect("loop frame");
+    let loop_payload = bytes[frame.start + 8..frame.end].to_vec();
+    for (face, loop_id) in [(501, 401), (502, 402), (503, 403)] {
+        append_b5_record(&mut bytes, 0x62, loop_id, &loop_payload);
+        append_face(&mut bytes, face, loop_id);
+    }
+    for (solid, kind) in [(true, BodyKind::Solid), (false, BodyKind::General)] {
+        let group = B5BodyGroup {
+            faces: vec![500, 501, 502, 503],
+            solid,
+            ..group(900, 500, true)
+        };
+        let (_, ir, _) = transferred_from(&bytes, &[group]);
+        assert_eq!(ir.geometry.bodies[0].kind, kind);
+        assert_eq!(ir.geometry.faces.len(), 4);
+    }
+}
+
+#[test]
 fn a_group_that_the_part_does_not_show_is_a_hidden_body() {
     let (ir, _) = transferred(&[group(900, 500, false)]);
     assert_eq!(ir.geometry.bodies[0].visible, Some(false));

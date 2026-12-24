@@ -129,7 +129,6 @@ allocation-counter = "0.8.1"
 # member: it reads the member as stored, through `by_index_raw`, and expands it with
 # `cadmpeg_container::compression::expand_zstd_member_owned`. Those call sites are:
 #
-#   crates/cadmpeg-protein/src/lib.rs                   `schemas`
 #   crates/cadmpeg-codec-f3d/src/materials.rs           `patch_protein_appearances`
 #   crates/cadmpeg-codec-f3d/src/writer/patch/mod.rs    the F3D re-write loop
 #

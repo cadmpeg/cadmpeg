@@ -5,7 +5,7 @@
 use super::super::emit::{edge_tolerance, evaluated_vertex_tolerance};
 use super::super::geometry::collect_carrier;
 use crate::nurbs::proc_curve::{
-    analytic_surface_isoline_along, exact_conic_arc_nurbs, exact_line_nurbs, CachelessCurveSupports,
+    analytic_surface_isoline_along, conic_edge_arc, exact_line_nurbs, CachelessCurveSupports,
 };
 use crate::nurbs::reader::millimetres;
 use crate::nurbs::reader::LEN_TO_MM;
@@ -724,7 +724,9 @@ fn conic_arc_from_endpoints(
             delta_neg
         }
     };
-    exact_conic_arc_nurbs(center, major, minor, theta0, theta0 + delta, span.domain)
+    conic_edge_arc([theta0, theta0 + delta], span.domain)?
+        .curve(center, major, minor)
+        .ok()
 }
 
 fn fit_from_pcurve(

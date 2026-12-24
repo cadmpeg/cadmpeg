@@ -1379,6 +1379,48 @@ fn a_transformed_group_body_reports_its_mass() {
         .any(|loss| loss.code == crate::loss::UsdLossCode::ExportPhysicsNotWritten.kind()));
 }
 
+/// Moments of inertia about scaled axes keep the rotation of the axes. Those
+/// about axes that no rotation gives are left out, and a loss names them.
+#[test]
+fn moments_about_axes_without_a_rotation_are_reported() {
+    let quarter = |z: f64| {
+        cadmpeg_ir::transform::Transform::affine([
+            [0.0, -2.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, z, 0.0],
+        ])
+        .expect("a transform")
+    };
+    let mut ir = box_with_mass();
+    let moment = cadmpeg_ir::scalar::NonNegativeReal::new(1.0).expect("a moment");
+    ir.model.mass_properties[0].inertia = Some(cadmpeg_ir::physics::PrincipalInertia {
+        moments: [moment; 3],
+        axes: Some(quarter(2.0)),
+    });
+    let not_written = |report: &cadmpeg_ir::report::export::ExportReport| {
+        cadmpeg_test_support::losses::charged_local(&report.losses, "export.physics-not-written")
+            .iter()
+            .any(|note| note.contains("test:usd:mass#box"))
+    };
+    let (text, report) = encode(&ir);
+    assert!(
+        text.contains("quatf physics:principalAxes = (0.70710677, 0, 0, 0.70710677)"),
+        "{text}"
+    );
+    assert!(!not_written(&report));
+
+    ir.model.mass_properties[0]
+        .inertia
+        .as_mut()
+        .expect("the inertia")
+        .axes = Some(quarter(-2.0));
+    let (text, report) = encode(&ir);
+    assert!(text.contains("float physics:mass = 2\n"), "{text}");
+    assert!(!text.contains("physics:diagonalInertia"), "{text}");
+    assert!(!text.contains("physics:principalAxes"), "{text}");
+    assert!(not_written(&report), "{:#?}", report.losses);
+}
+
 /// `LAYER` with its hinge replaced by a generic joint that applies
 /// `PhysicsLimitAPI` with `limits`: `(instance, low, high)` in degrees and
 /// scene units (centimetres), low above high locking the axis.

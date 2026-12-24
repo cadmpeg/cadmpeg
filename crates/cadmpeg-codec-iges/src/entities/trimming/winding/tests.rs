@@ -337,11 +337,7 @@ fn curve(
 
 /// The extremes on `axis` of the parameter curve `(geometry, range)`.
 fn extremes_of((geometry, range): &(PcurveGeometry, [f64; 2]), axis: usize) -> Extremes {
-    with_service_context(b"", |ctx| {
-        pcurve_extremes(geometry, *range, axis, ctx)
-            .expect("the extremes evaluate")
-            .expect("the curve has extremes")
-    })
+    pcurve_extremes(geometry, *range, axis).expect("the curve has extremes")
 }
 
 /// The points at eight equal steps of each side of the polyline through

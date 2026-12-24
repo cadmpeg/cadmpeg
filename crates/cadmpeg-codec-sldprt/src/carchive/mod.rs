@@ -91,6 +91,8 @@ pub(crate) struct Walk {
     pub(crate) reference_lists: Vec<references::ReferenceList>,
     /// The chamfers read.
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
+    /// Where the closing word of each combine stands, and that word.
+    pub(crate) combine_words: Vec<(usize, u32)>,
     /// The macro features that take the mesh of another feature, with the number of that feature,
     /// and those that hold a mesh of their own.
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
@@ -234,6 +236,9 @@ pub(crate) struct PatternSeeds {
     pub(crate) axis_reference: Option<usize>,
     /// What the axis reference names.
     pub(crate) axis_entity: Option<reader::WalkedEntity>,
+    /// What the direction references of a linear pattern name, first and second
+    /// direction.
+    pub(crate) directions: [Option<reader::WalkedEntity>; 2],
     /// The native values of a body pattern.
     pub(crate) body_carrier: Option<reader::PatternBodyCarrier>,
     /// The feature source id of the mirror pattern's `moCompRefPlane_c`.
@@ -269,6 +274,7 @@ fn pattern_seeds(
             axis_line: list.axis_line,
             axis_reference: list.axis_reference,
             axis_entity: list.axis_entity.clone(),
+            directions: list.directions.clone(),
             body_carrier: list.body_carrier.clone(),
             mirror_plane: list.mirror_plane.and_then(|plane| plane.feature),
             reverse: list.reverse,
@@ -467,6 +473,7 @@ fn read<'b>(
         reference_lists,
         thin_walls: r.thin_walls,
         chamfers: r.chamfers,
+        combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,
         mirrors: r.mirrors,
         starts: r.starts,

@@ -94,6 +94,18 @@ that identify the side of the travel.
 
 **Note.** A symmetric travel sweeps the same region in either sense, so it does not answer this question.
 
+## AX-01. Pull direction of a draft from a selected line
+
+**Question.** When `PullDirection` of a draft selects `AxisN` of a sketch or a straight `EdgeN`, which line does the draft use, and which way does the pull direction point along it?
+
+**Known.** Patterns, revolutions, grooves, and helices read the two selectors as [the specification](freecad_fcstd.md) states. The decoder reads the pull direction of a draft the same way and charges `fcstd/feature.axis-line-assumed` for it.
+
+**Need.** A saved document with two drafts of the same faces about the same neutral plane. One selects a sketch construction line that is not the first as `PullDirection`, the other a straight edge. The stored result shapes identify the line and the direction.
+
+**Conflict.** None.
+
+**Note.** `crates/cadmpeg-codec-freecad/src/design/dressup.rs` reads the pull direction.
+
 ## EX-01. Concurrent index and name constraint bindings
 
 **Question.** How do concurrent index and name paths select the expression of one constraint?
