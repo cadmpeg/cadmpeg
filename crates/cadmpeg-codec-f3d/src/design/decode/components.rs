@@ -185,7 +185,7 @@ pub(crate) fn decode_component_occurrences(
 }
 
 /// The `MetaStream.dat` entry paired with a Design `BulkStream.dat` entry.
-fn meta_stream_name(bulk_stream: &str) -> String {
+pub(super) fn meta_stream_name(bulk_stream: &str) -> String {
     format!(
         "{}MetaStream.dat",
         bulk_stream

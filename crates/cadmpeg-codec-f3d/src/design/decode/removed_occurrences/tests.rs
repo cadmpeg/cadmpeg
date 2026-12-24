@@ -73,8 +73,6 @@ struct Design<'a> {
     items: &'a [u32],
     /// The rows of the two base types.
     base_rows: BaseRows,
-    /// The decode states design history.
-    history: bool,
 }
 
 impl Default for Design<'_> {
@@ -104,7 +102,6 @@ impl Default for Design<'_> {
             also_registered_type: OWNER_TYPE,
             items: &[REMOVE],
             base_rows: MARKED,
-            history: true,
         }
     }
 }
@@ -199,7 +196,7 @@ impl Design<'_> {
             entry: ENTRY,
             scope: STREAM,
             stated,
-            design: self.history,
+            magic: MODERN_SERIALIZER_MAGIC,
         }
         .read(&remove_records(&meta), &mut out)
         .unwrap();
@@ -219,7 +216,7 @@ fn decoded(archive: &[u8], scopes: &[DesignParameterScope]) -> Removals {
         let timelines =
             crate::design::decode::meta::decode_feature_timelines(scan, &mut losses).unwrap();
         assert!(losses.is_empty(), "{losses:#?}");
-        decode_removals(scan, scopes, &timelines, true).unwrap()
+        decode_removals(scan, scopes, &timelines).unwrap()
     })
 }
 
@@ -234,6 +231,7 @@ fn remove(target: u32) -> AppliedRemove {
         target,
         timeline_unread: false,
         form_assumed: false,
+        prefix_assumed: false,
     }
 }
 
@@ -380,7 +378,6 @@ fn an_assumed_state_of_a_remove_that_is_not_applied_keeps_its_loss() {
         };
         let found = Design {
             remove: plain_removal(state),
-            history: false,
             ..Design::default()
         }
         .read_beside(stated);
@@ -506,6 +503,43 @@ fn the_state_before_the_relation_does_not_move_the_reading() {
     );
 }
 
+#[test]
+fn other_bytes_before_the_relation_name_the_assumption() {
+    let mut nonzero = [0; 22];
+    nonzero[21] = 1;
+    for (before, assumed) in [
+        (&[0; 22][..], false),
+        (&nonzero, true),
+        (&[0; 23], true),
+        (&[0; 21], true),
+    ] {
+        let removals = Design {
+            remove: removal(
+                before,
+                &local_reference(u64::from(RELATION)),
+                NULL_KEY,
+                KIND,
+                &item_tail(Tail::Plain78, APPLIED),
+            ),
+            ..Design::default()
+        }
+        .read();
+        assert_eq!(removals.applied[0].prefix_assumed, assumed);
+        let carriers = [carrier(CARRIER)];
+        let mut occurrences = vec![occurrence("first", &carriers[0])];
+        let losses = apply(&mut occurrences, &parents(&[]), &carriers, removals);
+        assert_eq!(suppressed(&occurrences), [Some(true)]);
+        let code = if assumed {
+            F3dLossCode::RemovedOccurrenceAssumed
+        } else {
+            F3dLossCode::RemovedOccurrenceSuppressed
+        };
+        assert_eq!(codes(&losses), [code.kind()]);
+        assert_eq!(losses[0].message.contains("22 zero bytes alone"), assumed);
+        assert_eq!(losses[0].message.contains("DR-4344"), assumed);
+    }
+}
+
 /// A stream whose `RemoveInstance` record has a nonnull occurrence key.
 fn moved() -> Design<'static> {
     Design {
@@ -556,14 +590,24 @@ fn a_nonnull_key_that_no_cut_paste_states_is_unread() {
         partial: (0..count).collect(),
         ..StreamScopes::default()
     };
-    assert_eq!(moved().read_beside(partial(1)), Removals::default());
+    // A scope that is not read can be the one of the record.
+    let paired = |found: &Removals, records: usize| {
+        assert!(found.applied.is_empty() && found.native.named.is_empty());
+        assert_eq!(found.assumed.named.len(), records);
+        for note in &found.assumed.named {
+            assert_eq!(note.code, F3dLossCode::RemovedOccurrenceAssumed.kind());
+            assert!(note.message.contains("removal half"), "{note:?}");
+            assert!(note.message.contains("DR-4344"), "{note:?}");
+        }
+    };
+    paired(&moved().read_beside(partial(1)), 1);
     // A registered paste record that is no decoded scope can state the Remove.
     let undecoded = Design {
         also_registered_type: PASTE_TYPE,
         also_registered: &[77],
         ..moved()
     };
-    assert_eq!(undecoded.read(), Removals::default());
+    paired(&undecoded.read(), 1);
     let decoded = StreamScopes {
         pasted: BTreeSet::from([77]),
         ..StreamScopes::default()
@@ -574,7 +618,7 @@ fn a_nonnull_key_that_no_cut_paste_states_is_unread() {
         ..moved()
     };
     assert_eq!(two.read_beside(partial(1)).native.named.len(), 2);
-    assert_eq!(two.read_beside(partial(2)), Removals::default());
+    paired(&two.read_beside(partial(2)), 2);
 }
 
 #[test]
@@ -665,9 +709,7 @@ fn a_remove_beside_an_undecoded_timeline_is_applied_with_the_assumption() {
             },
             MODERN_SERIALIZER_MAGIC,
         );
-        let found = with_scan(&archive, |scan| {
-            decode_removals(scan, &[], &[], true).unwrap()
-        });
+        let found = with_scan(&archive, |scan| decode_removals(scan, &[], &[]).unwrap());
         assert_eq!(found.applied.len(), 1);
         assert!(found.applied[0].timeline_unread);
         assert!(found.native.named.is_empty());
@@ -678,9 +720,7 @@ fn a_remove_beside_an_undecoded_timeline_is_applied_with_the_assumption() {
         ..Design::default()
     };
     let archive = archive(&rolled_back, MODERN_SERIALIZER_MAGIC);
-    let found = with_scan(&archive, |scan| {
-        decode_removals(scan, &[], &[], true).unwrap()
-    });
+    let found = with_scan(&archive, |scan| decode_removals(scan, &[], &[]).unwrap());
     let [note] = &found.native.named[..] else {
         panic!("one note")
     };
@@ -730,7 +770,7 @@ fn a_rolled_back_remove_before_a_built_item_is_unread() {
         (0, [Some(true), None, Some(false)], None),
         (1, [Some(false), Some(true), Some(true)], None),
         (1, [None, Some(true), Some(true)], None),
-        (1, [Some(false), None, Some(true)], unread),
+        (1, [Some(false), None, Some(true)], None),
         (1, [Some(true), Some(true), None], unread),
         (1, [None, None, Some(false)], built),
         (1, [None, Some(true), Some(false)], built),
@@ -768,7 +808,7 @@ fn the_scope_after_a_rolled_back_remove_states_whether_it_is_built() {
     };
     for (rolled_back, state, refused) in [
         (true, 0, None),
-        (true, 1, Some("for each item from it on")),
+        (true, 1, None),
         (false, 1, Some("a built item follows it")),
     ] {
         scope.tail_flags = Some(DesignScopeTailFlags {
@@ -808,7 +848,7 @@ fn the_item_tails_of_a_timeline_state_its_items_without_a_scope() {
         no_result_offset: 0,
         envelope_offset: None,
     };
-    let read = |remove: State, item: u32, design: bool| {
+    let read = |remove: State, item: u32| {
         let archive = archive(
             &Design {
                 remove: plain_removal(remove),
@@ -831,17 +871,15 @@ fn the_item_tails_of_a_timeline_state_its_items_without_a_scope() {
                             .unwrap()
                     })
                     .collect::<Vec<_>>();
-            decode_removals(scan, &[], &timelines, design).unwrap()
+            decode_removals(scan, &[], &timelines).unwrap()
         })
     };
     // The item after the rolled-back Remove is built.
-    assert_eq!(read(([0; 3], 0, 1), RELATION, true).native.named.len(), 1);
-    // The timeline item of the Remove gives the note of its no-result flag.
-    assert_eq!(read(([0; 3], 1, 0), RELATION, true).assumed.named.len(), 1);
-    let own = |design| read(([0; 3], 1, 0), REMOVE, design);
-    assert!(own(true).assumed.named.is_empty());
-    // Without design history no timeline item gives it.
-    assert_eq!(own(false).assumed.named.len(), 1);
+    assert_eq!(read(([0; 3], 0, 1), RELATION).native.named.len(), 1);
+    // The no-result flag has its note with and without a tail of the item.
+    for item in [RELATION, REMOVE] {
+        assert_eq!(read(([0; 3], 1, 0), item).assumed.named.len(), 1);
+    }
 }
 
 #[test]
@@ -1155,6 +1193,27 @@ fn an_assumed_form_of_a_remove_names_the_assumption() {
         };
         assert_eq!(codes(&losses), [code.kind()], "{tail:?}");
         assert_eq!(losses[0].message.contains("are assumed to select"), assumed);
+
+        // A Remove that is not applied has the same assumption.
+        let inactive = Design {
+            remove: removal(
+                &[0; 22],
+                &local_reference(u64::from(RELATION)),
+                NULL_KEY,
+                KIND,
+                &item_tail(tail, ([0, 1, 0], 1, 0)),
+            ),
+            base_rows,
+            ..Design::default()
+        }
+        .read();
+        assert!(inactive.applied.is_empty() && inactive.native.named.is_empty());
+        let notes = &inactive.assumed.named;
+        assert_eq!(notes.len(), usize::from(assumed), "{tail:?}");
+        for note in notes {
+            assert_eq!(note.code, F3dLossCode::RemovedOccurrenceAssumed.kind());
+            assert!(note.message.contains("is read as not applied"), "{note:?}");
+        }
     }
 }
 
@@ -1170,7 +1229,8 @@ fn the_design_streams_of_an_archive_give_the_removes() {
             stream: crate::ids::native_scope(ARCHIVE_ENTRY),
             target: CARRIER,
             timeline_unread: false,
-            form_assumed: false,
+            form_assumed: magic != MODERN_SERIALIZER_MAGIC,
+            prefix_assumed: false,
         };
         assert_eq!(
             decoded(&archive(&design, magic), &[]),

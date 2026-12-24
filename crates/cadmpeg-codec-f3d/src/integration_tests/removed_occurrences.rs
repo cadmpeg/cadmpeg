@@ -67,15 +67,15 @@ fn suppressed(ir: &CadIr) -> Vec<u32> {
 
 #[test]
 fn a_remove_suppresses_the_decoded_occurrence_of_its_carrier() {
-    for (carrier, magic, path_assumed) in [
+    for (carrier, magic, assumed) in [
         (MODULE, MODERN, false),
         (PART, MODERN, true),
-        (MODULE, MODERN - 1, false),
+        (MODULE, MODERN - 1, true),
         (PART, MODERN - 1, true),
     ] {
         let decoded = super::decode(archive(carrier, APPLIED, magic, &[], &[]));
         assert_eq!(suppressed(decoded.ir()), [carrier], "{magic}");
-        let code = if path_assumed {
+        let code = if assumed {
             F3dLossCode::RemovedOccurrenceAssumed
         } else {
             F3dLossCode::RemovedOccurrenceSuppressed
@@ -89,7 +89,12 @@ fn a_remove_suppresses_the_decoded_occurrence_of_its_carrier() {
         let [note] = notes[..] else {
             panic!("one note: {notes:?}")
         };
-        assert_eq!(note.message.contains("DR-4344"), path_assumed, "{magic}");
+        assert_eq!(note.message.contains("DR-4344"), assumed, "{magic}");
+        assert_eq!(
+            note.message.contains("The serializer generation"),
+            magic != MODERN
+        );
+        assert_eq!(note.message.contains("every placement"), carrier == PART);
         assert!(note.provenance.is_some());
     }
 }

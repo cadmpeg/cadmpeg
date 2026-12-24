@@ -10083,7 +10083,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 76 B
 
-Offsets are relative to the end of the item kind, for a tail without a custom label. A label of L code units moves each later offset by 2L.
+Offsets are relative to the end of the item kind, for a tail without a custom label. A label of L code units moves each later offset by 2L. The decoder assumes this form (DR-4344).
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs`

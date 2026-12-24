@@ -23,10 +23,11 @@ use crate::bytes::{
 };
 use crate::container::ContainerScan;
 use crate::layout::derived_instance_reference::LEN as PLAIN_REFERENCE_LEN;
-use crate::layout::remove_instance_state_run as run;
+use crate::layout::{remove_instance_prefix as prefix, remove_instance_state_run as run};
 use crate::loss::F3dLossCode;
 use crate::metastream::{
-    indexed_header_selects, primary_record_frames, MetaStream, PrimaryRecordFrame,
+    indexed_header_selects, primary_record_frames, serializer_magic, MetaStream,
+    PrimaryRecordFrame, MODERN_SERIALIZER_MAGIC,
 };
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentTypeData};
 use crate::records::feature::assembly_features::{
@@ -43,6 +44,9 @@ const REMOVE_INSTANCE_VERSIONS: [u32; 2] = [2, 3];
 const NULL_KEY: &str = "00000000-0000-0000-0000-000000000000";
 /// Zero bytes between the occurrence key and the history state.
 const KEY_ZEROS: usize = run::HISTORY_STATE - run::ZERO_RUN_7;
+/// The zero bytes between the indexed header and the source-relation
+/// reference in the known form of the record.
+const PREFIX_ZEROS: std::ops::Range<usize> = prefix::ZERO_RUN..prefix::SOURCE_RELATION_REFERENCE;
 /// Most notes of one kind that each name their record.
 // resource-cap: MAX_REMOVE_NOTES = 4
 const MAX_REMOVE_NOTES: usize = 64;
@@ -108,19 +112,25 @@ struct AppliedRemove {
     /// No decoded timeline lists the Remove, and a timeline of the stream is
     /// not decoded.
     timeline_unread: bool,
-    /// The versions of the record type and of the base types select a form
-    /// that the decoder assumes.
+    /// The serializer generation of the stream and the versions of the record
+    /// type and of the base types select a form that the decoder assumes.
     form_assumed: bool,
+    /// Other bytes than those of the known form stand before the
+    /// source-relation reference.
+    prefix_assumed: bool,
 }
 
 /// What a note says beyond its loss code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reason {
     TailAssumed,
+    InactiveFormAssumed,
+    MovedAssumed,
     Suppressed {
         path_assumed: bool,
         timeline_assumed: bool,
         form_assumed: bool,
+        prefix_assumed: bool,
         stated_before: bool,
     },
     Unread,
@@ -179,14 +189,11 @@ pub(crate) struct Removals {
     assumed: CappedNotes,
 }
 
-/// Read each standalone Remove of the Design streams. `design` tells that the
-/// decode states the timelines as design history, with the notes of their
-/// items.
+/// Read each standalone Remove of the Design streams.
 pub(crate) fn decode_removals(
     scan: &ContainerScan<'_>,
     scopes: &[DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
-    design: bool,
 ) -> Result<Removals, CodecError> {
     let mut out = Removals::default();
     let mut found = Vec::new();
@@ -200,14 +207,16 @@ pub(crate) fn decode_removals(
         };
         let removals = remove_records(&meta);
         if !removals.is_empty() {
-            found.push((entry, meta, removals));
+            let name = super::components::meta_stream_name(&entry.name);
+            let magic = serializer_magic(scan.entry_bytes(&name)?, &name)?;
+            found.push((entry, meta, magic, removals));
         }
     }
     if found.is_empty() {
         return Ok(out);
     }
     let mut stated = StreamScopes::by_stream(scopes, timelines);
-    for (entry, meta, removals) in found {
+    for (entry, meta, magic, removals) in found {
         let scope = crate::ids::native_scope(&entry.name);
         let stream = StreamRemovals {
             bytes: scan.entry_bytes(&entry.name)?,
@@ -215,7 +224,7 @@ pub(crate) fn decode_removals(
             entry: &entry.name,
             stated: stated.remove(scope.as_str()).unwrap_or_default(),
             scope: &scope,
-            design,
+            magic,
         };
         stream.read(&removals, &mut out)?;
     }
@@ -239,11 +248,11 @@ fn registered<'a>(meta: &'a MetaStream, guid: &'a str) -> impl Iterator<Item = u
 /// What the timelines tell of the items after a rolled-back item.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Following {
-    /// The flag of the item is read, and each later item is rolled back.
+    /// Each later item is rolled back.
     #[default]
     RolledBack,
-    /// No later item is known to be built, and the flag of the item or of a
-    /// later one is not read.
+    /// No later item is known to be built, and the flag of a later one is not
+    /// read.
     Unread,
     /// A later item is built.
     Built,
@@ -328,9 +337,8 @@ impl StreamScopes {
         let mut later = Following::default();
         for item in run.into_iter().rev() {
             let flag = self.rolled_back.get(&item).copied();
-            let own = flag.map_or(Following::Unread, |_| Following::RolledBack);
             let following = self.items.entry(item).or_default();
-            *following = later.max(own).max(*following);
+            *following = later.max(*following);
             later = later.max(match flag {
                 Some(false) => Following::Built,
                 Some(true) => Following::RolledBack,
@@ -351,7 +359,7 @@ impl StreamScopes {
     ) -> Option<(Reason, &'static str)> {
         let unplaced = (
             Reason::RolledBackUnplaced,
-            "the record is rolled back, and its timeline is not decoded or does not tell for each item from it on whether that item is built (open item DR-523); no occurrence is stated as suppressed for it.",
+            "the record is rolled back, and its timeline is not decoded or does not tell for each item after it whether that item is built (open item DR-523); no occurrence is stated as suppressed for it.",
         );
         match (self.items.get(&entity), rolled_back) {
             (None, true) => timeline_unread.then_some(unplaced),
@@ -377,8 +385,8 @@ struct StreamRemovals<'a> {
     /// Native scope of the stream.
     scope: &'a str,
     stated: StreamScopes,
-    /// The decode states the timelines as design history.
-    design: bool,
+    /// The serializer magic of the stream.
+    magic: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -450,6 +458,9 @@ impl StreamRemovals<'_> {
                 out.native.push(record.unread(), Reason::Unread);
                 continue;
             };
+            let form_assumed = self.magic != MODERN_SERIALIZER_MAGIC
+                || (stored.version, form) != (3, Some(ItemForm::Marked));
+            let mut prefix_assumed = false;
             let (state, target) = match removal {
                 Removal::Moved => {
                     moved.push(record);
@@ -460,7 +471,9 @@ impl StreamRemovals<'_> {
                     relation,
                     form,
                     state,
+                    other_prefix,
                 } => {
+                    prefix_assumed = other_prefix;
                     let Some(target) = carrier(&records, relation, form, stored.owner) else {
                         out.native.push(record.unread(), Reason::Unread);
                         continue;
@@ -478,14 +491,17 @@ impl StreamRemovals<'_> {
                     continue;
                 }
             }
-            // In a design decode the timeline item of a record with a decoded tail
-            // gives these notes.
-            if !self.design || !self.stated.rolled_back.contains_key(&entity) {
-                for note in state.assumption_notes(&record.to_string()) {
-                    out.assumed.push(record.placed(note), Reason::TailAssumed);
-                }
+            for note in state.assumption_notes(&record.to_string()) {
+                out.assumed.push(record.placed(note), Reason::TailAssumed);
             }
             let Some(target) = target else {
+                if form_assumed {
+                    let note = record.note(
+                        F3dLossCode::RemovedOccurrenceAssumed,
+                        format_args!("the Remove is read as not applied, and no occurrence is stated as suppressed for it.{FORM_ASSUMED}"),
+                    );
+                    out.assumed.push(note, Reason::InactiveFormAssumed);
+                }
                 continue;
             };
             out.applied.push(AppliedRemove {
@@ -493,7 +509,8 @@ impl StreamRemovals<'_> {
                 stream: self.scope.to_owned(),
                 target,
                 timeline_unread: timeline_unread && !self.stated.items.contains_key(&entity),
-                form_assumed: (stored.version, form) != (3, Some(ItemForm::Marked)),
+                form_assumed,
+                prefix_assumed,
             });
         }
         // Each CutPaste scope without a decoded removal can be the scope of one
@@ -508,6 +525,13 @@ impl StreamRemovals<'_> {
                     F3dLossCode::RemovedOccurrenceNative,
                     "its occurrence key is not null, as in the removal half of a CutPaste, and no decoded CutPaste scope of the stream states it; no occurrence is stated as suppressed for it.",
                 ), Reason::Moved);
+            }
+        } else {
+            for record in moved {
+                out.assumed.push(record.note(
+                    F3dLossCode::RemovedOccurrenceAssumed,
+                    "its occurrence key is not null, and the record is assumed to be the removal half of a CutPaste scope that the decoder does not read or reads without its removal (open item DR-4344); no occurrence is stated as suppressed for it.",
+                ), Reason::MovedAssumed);
             }
         }
         Ok(())
@@ -599,6 +623,9 @@ enum Removal {
         /// The form of the relation and of the item tail.
         form: ItemForm,
         state: DesignScopeTailFlags,
+        /// Other bytes than [`PREFIX_ZEROS`] stand between the indexed header
+        /// and the reference.
+        other_prefix: bool,
     },
 }
 
@@ -631,14 +658,15 @@ fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
         return Some(Removal::Inactive(state));
     }
     let ending_at_key = |width: usize| {
-        let mut at = key_at.checked_sub(width)?;
+        let start = key_at.checked_sub(width)?;
+        let mut at = start;
         let (relation, inline) = take_reference(record, &mut at)?.into_local()?;
         (at == key_at
             && inline
                 .is_none_or(|guid| guid.eq_ignore_ascii_case(DERIVED_INSTANCE_RELATION_TYPE_GUID)))
-        .then_some(relation)
+        .then_some((relation, start))
     };
-    let relation = ending_at_key(PLAIN_REFERENCE_LEN).or_else(|| {
+    let (relation, start) = ending_at_key(PLAIN_REFERENCE_LEN).or_else(|| {
         (form == ItemForm::Unslotted)
             .then(|| ending_at_key(TYPED_LOCAL_REFERENCE_LEN))
             .flatten()
@@ -647,7 +675,26 @@ fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
         relation,
         form,
         state,
+        other_prefix: start != PREFIX_ZEROS.end
+            || record.get(PREFIX_ZEROS)?.iter().any(|byte| *byte != 0),
     })
+}
+
+/// What the losses say of a form that the decoder assumes.
+const FORM_ASSUMED: &str = " The serializer generation of the stream and the versions of the record type and of its base types are assumed to select the forms of the item tail and of the source relation that the decoder reads (open item DR-4344).";
+
+/// The occurrences of one placement carrier that a Remove names.
+#[derive(Default)]
+struct Removed {
+    /// The carrier is a root instance of the stream.
+    root: bool,
+    /// The positions of the other occurrences.
+    positions: Vec<usize>,
+    /// How many of them stand below the root component.
+    inner: usize,
+    /// How many of them no other operation states as suppressed, until the
+    /// first Remove of the carrier takes them.
+    own: usize,
 }
 
 /// Take each occurrence that an applied Remove names out of the product, and
@@ -684,7 +731,7 @@ pub(crate) fn apply_removals(
         })
         .collect::<Vec<_>>();
     let roots = stream_roots(occurrences, components);
-    let mut placed = vec![(false, Vec::new()); paths.len()];
+    let mut placed = paths.iter().map(|_| Removed::default()).collect::<Vec<_>>();
     occurrences_of_paths(
         occurrences,
         parents_of,
@@ -694,27 +741,29 @@ pub(crate) fn apply_removals(
         components,
         |position, path| {
             if roots.contains_key(&occurrences[position].id) {
-                placed[path].0 = true;
+                placed[path].root = true;
             } else {
-                placed[path].1.push(position);
+                let removed = &mut placed[path];
+                removed.positions.push(position);
+                let occurrence = &occurrences[position];
+                removed.inner += usize::from(
+                    parents_of
+                        .get(&occurrence.id)
+                        .is_some_and(|parent| !roots.contains_key(parent)),
+                );
+                removed.own += usize::from(occurrence.suppressed != Some(true));
             }
         },
     );
-    let placed = removed.into_iter().zip(placed).collect::<BTreeMap<_, _>>();
+    let mut placed = removed.into_iter().zip(placed).collect::<BTreeMap<_, _>>();
     let mut suppressed = CappedNotes::default();
-    let mut stated = occurrences
-        .iter()
-        .enumerate()
-        .filter(|(_, occurrence)| occurrence.suppressed == Some(true))
-        .map(|(position, _)| position)
-        .collect::<BTreeSet<_>>();
     for remove in &applied {
         let target = remove.target;
-        let Some((root, positions)) = placed.get(&(remove.stream.as_str(), target)) else {
+        let Some(removed) = placed.get_mut(&(remove.stream.as_str(), target)) else {
             continue;
         };
-        if positions.is_empty() {
-            let (reason, text) = if *root {
+        if removed.positions.is_empty() {
+            let (reason, text) = if removed.root {
                 (
                     Reason::RootInstance,
                     "is a root instance of the stream, which is not stated as suppressed.",
@@ -734,18 +783,8 @@ pub(crate) fn apply_removals(
             );
             continue;
         }
-        let own = positions
-            .iter()
-            .filter(|position| stated.insert(**position))
-            .count();
-        let path_assumed = positions
-            .iter()
-            .filter(|position| {
-                parents_of
-                    .get(&occurrences[**position].id)
-                    .is_some_and(|parent| !roots.contains_key(parent))
-            })
-            .count();
+        let own = std::mem::take(&mut removed.own);
+        let path_assumed = removed.inner;
         let mut assumption = if path_assumed == 0 {
             String::new()
         } else {
@@ -757,9 +796,12 @@ pub(crate) fn apply_removals(
             assumption.push_str(" A timeline of the stream is not decoded; the Remove is read as an item that it lists.");
         }
         if remove.form_assumed {
-            assumption.push_str(" The versions of the record type and of its base types are assumed to select the forms of the item tail and of the source relation that the decoder reads (open item DR-4344).");
+            assumption.push_str(FORM_ASSUMED);
         }
-        let count = positions.len();
+        if remove.prefix_assumed {
+            assumption.push_str(" The record does not store 22 zero bytes alone between its indexed header and its source-relation reference; the reference that ends before the occurrence key is assumed to be that reference (open item DR-4344).");
+        }
+        let count = removed.positions.len();
         let effect = if own == count {
             format!("{count} occurrence record(s) of it are stated as suppressed")
         } else {
@@ -779,10 +821,11 @@ pub(crate) fn apply_removals(
             path_assumed: path_assumed != 0,
             timeline_assumed: remove.timeline_unread,
             form_assumed: remove.form_assumed,
+            prefix_assumed: remove.prefix_assumed,
             stated_before: own != count,
         });
     }
-    for position in placed.values().flat_map(|(_, positions)| positions) {
+    for position in placed.values().flat_map(|removed| &removed.positions) {
         occurrences[*position].suppressed = Some(true);
     }
     [assumed, suppressed, native]

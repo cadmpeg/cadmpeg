@@ -8897,6 +8897,10 @@ pub(crate) mod copy_paste_identity_source_prefix {
 ///
 /// Spec §3.1. Record length 135 B.
 pub(crate) mod remove_instance_prefix {
+    /// Offset of `zero_run` (`bytes[22]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `source_relation_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SOURCE_RELATION_REFERENCE: usize = 33;
     /// Offset of `zero_run_7` (`bytes[7]`). Spec §3.1.
     #[cfg(test)]
     pub(crate) const ZERO_RUN_7: usize = 120;

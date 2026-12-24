@@ -2609,7 +2609,6 @@ impl<'a> F3dDecodeSession<'a> {
                     self.scan,
                     &prereqs.design_parameter_scopes,
                     prereqs.feature_timelines().unwrap_or_default(),
-                    self.ctx.depth() >= DecodeDepth::Design,
                 )?,
                 &local_components,
             ));
