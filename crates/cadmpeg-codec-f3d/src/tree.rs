@@ -397,8 +397,8 @@ pub(crate) fn pose_below(owner: Transform, pose: Transform) -> Result<Transform,
         .try_inverse_affine()
         .and_then(|inverse| inverse.compose(pose))
         .map_err(|error| match error {
-            TransformError::Singular => OwnerPoseError::NotInvertible,
             TransformError::NonFinite => OwnerPoseError::NotFinite,
+            _ => OwnerPoseError::NotInvertible,
         })
 }
 
