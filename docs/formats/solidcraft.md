@@ -273,11 +273,23 @@ snap names a frame: `frame` (an `origin`, a `z` axis, and an `x` axis), or
 `point` (a point with an optional `z`, default +Z, and `x`). Frames of the
 other snaps (`face_center`, `circle_center`, `edge`, and the plane snaps)
 come from the model. By default the two z axes oppose, as two faces meet;
-`flip` makes them agree. `offset_xy` moves the frame of `a` along its x and
-y, `offset` moves the frame of `b` along its z, and `angle` turns it about
-z. `values` hold the current degrees of freedom (an angle for `revolute`, a
-distance for `slider`, an angle and a distance for `cylindrical`) and
-`limits` hold one range, or `null`, for each.
+`flip` makes them agree. `offset_xy`, `offset` and `angle` place the frame of
+`b` in the frame of `a`. With `A` and `B` the two frames,
+`B = A * T(x, y, offset) * Rz(angle) * F`, where `F` is the half turn about x,
+or no turn with `flip`. `values` hold the current degrees of freedom (an angle
+for `revolute`, a distance for `slider`, an angle and a distance for
+`cylindrical`). They move `b` about and along the z axis of `a`, start from
+`offset` and `angle`, and do not include them. `limits` hold one range of a
+minimum and a maximum, or `null`, for each value.
+
+CADIR decision: the offset and the limits of a joint are `offset_xy`,
+`offset`, `angle` and `limits` as stored, with or without `flip`, and the
+values are the native options `angle` and `distance`. A limit with one side
+has no record, so a joint with one is not written.
+
+CADIR decision: `identification_color_index` of a component selects the
+colour that tells the component from the others. It is an attribute of the
+product definition and no property of its bill of materials.
 
 The cache names every face of a model body in `names[k].faces`, in face
 order; the model body's `names` is the index `k`.

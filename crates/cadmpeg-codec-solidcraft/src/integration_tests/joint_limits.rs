@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The offset, the values and the limits of a joint, read and written back,
+//! and the colour index of a component.
+
+use cadmpeg_core::json;
+use cadmpeg_ir::attributes::AttributeValue;
+use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::shared::{AxisLimits, Joint, JointKind};
+use cadmpeg_ir::CadIr;
+use serde_json::Value;
+
+/// Two placements of a component that one joint of `kind` joins.
+fn pair(kind: &str, flip: bool, values: &Value, limits: &Value) -> Value {
+    let snap = json!({"type": "frame", "origin": [0.0, 0.0, 0.0], "x": [1.0, 0.0, 0.0],
+        "z": [0.0, 0.0, 1.0]});
+    json!({
+        "format": "solidcraft/87", "name": "Pair", "units": "mm", "params": [], "features": [],
+        "components": [{"id": 1, "name": "Part", "parent": 0, "identification_color_index": 3}],
+        "occurrences": [{"id": 1, "component": 1, "parent": 0}, {"id": 2, "component": 1, "parent": 0}],
+        "assembly": {"joints": [
+            {"id": 1, "name": "Joint", "kind": kind, "flip": flip, "values": values,
+             "limits": limits, "offset_xy": [1.0, 2.0], "offset": 5.0, "angle": 0.5,
+             "a": {"occurrence": 1, "snap": snap}, "b": {"occurrence": 2, "snap": snap}}
+        ]}
+    })
+}
+
+fn joint(ir: &CadIr) -> &Joint {
+    let [feature] = ir.design.features.as_slice() else {
+        panic!("one feature")
+    };
+    let FeatureOperation::Joint(joint) = &feature.definition.operation else {
+        panic!("a joint")
+    };
+    joint
+}
+
+/// The first joint record of the document that `ir` gives.
+fn written(ir: &CadIr) -> Result<Value, cadmpeg_core::CodecError> {
+    let plan = crate::test_support::encoder().plan(
+        EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+    )?;
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes)?;
+    let document: Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    Ok(document["assembly"]["joints"][0].clone())
+}
+
+#[test]
+fn a_joint_with_limits_is_written_as_it_was_read() {
+    for (kind, values, limits) in [
+        ("revolute", json!([-0.25]), json!([[-0.5, 1.0]])),
+        ("revolute", json!([0.25]), json!([null])),
+        ("slider", json!([2.0]), json!([[0.0, 10.0]])),
+        (
+            "cylindrical",
+            json!([0.25, 7.0]),
+            json!([null, [-5.0, 5.0]]),
+        ),
+        (
+            "cylindrical",
+            json!([0.25, 7.0]),
+            json!([[-0.5, 1.0], [-5.0, 8.0]]),
+        ),
+    ] {
+        for flip in [false, true] {
+            let ir = crate::test_support::design_ir(&pair(kind, flip, &values, &limits));
+            let record = written(&ir).unwrap();
+            assert_eq!(record["kind"], kind);
+            assert_eq!(record["flip"], flip);
+            assert_eq!(record["values"], values, "{kind}");
+            assert_eq!(record["limits"], limits, "{kind}");
+            assert_eq!(record["offset"], 5.0);
+            assert_eq!(record["angle"], 0.5);
+        }
+    }
+}
+
+/// `b` stands at `offset` along the z axis of `a` and turned by `angle` about
+/// it, with either sense of the two z axes.
+#[test]
+fn the_offset_of_a_joint_is_along_the_first_axis_in_both_senses() {
+    for flip in [false, true] {
+        let ir = crate::test_support::design_ir(&pair("rigid", flip, &json!([]), &json!([])));
+        let JointKind::Motion { offset, .. } = &joint(&ir).kind else {
+            panic!("a motion")
+        };
+        let Some(Dimension::Literal(z)) = &offset.z else {
+            panic!("an offset")
+        };
+        let Some(Dimension::Literal(angle)) = &offset.angle else {
+            panic!("an angle")
+        };
+        assert_eq!((z.get(), angle.get()), (5.0, 0.5), "flip {flip}");
+    }
+}
+
+#[test]
+fn a_joint_limit_with_one_side_has_no_record() {
+    let mut ir = crate::test_support::design_ir(&pair(
+        "revolute",
+        false,
+        &json!([0.0]),
+        &json!([[-0.5, 1.0]]),
+    ));
+    let FeatureOperation::Joint(joint) = &mut ir.design.features[0].definition.operation else {
+        panic!("a joint")
+    };
+    let JointKind::Motion { limits, .. } = &mut joint.kind else {
+        panic!("a motion")
+    };
+    let [AxisLimits::Rotation {
+        limits: Some(limits),
+        ..
+    }] = limits.as_mut_slice()
+    else {
+        panic!("one limit")
+    };
+    limits.max = None;
+    assert!(written(&ir).is_err());
+}
+
+#[test]
+fn the_colour_index_of_a_component_is_no_identity_of_it() {
+    let ir = crate::test_support::design_ir(&pair("rigid", true, &json!([]), &json!([])));
+    assert!(ir
+        .model
+        .product_definitions
+        .iter()
+        .all(|definition| definition.bom_properties.is_empty()));
+    let [attribute] = ir.model.attributes.as_slice() else {
+        panic!("one attribute")
+    };
+    assert_eq!(attribute.name, "identification_color_index");
+    assert_eq!(attribute.values, [Some(AttributeValue::Integer(3))]);
+}

@@ -359,7 +359,7 @@ impl super::Walk<'_, '_> {
                 component.get("name").and_then(Value::as_str),
                 component
                     .get("identification_color_index")
-                    .and_then(Value::as_u64),
+                    .and_then(Value::as_i64),
             ));
         }
         let mut seen = BTreeSet::new();
@@ -383,22 +383,25 @@ impl super::Walk<'_, '_> {
             } else {
                 Storage::Embedded
             };
-            let mut bom_properties = BTreeMap::new();
+            let key = component_id.to_string();
+            let id = make::product_id(&key);
             if let Some(color) = color {
-                bom_properties.insert(
-                    cadmpeg_core::nonblank_const!("identification_color_index"),
-                    color.to_string(),
-                );
+                self.ir.model.attributes.push(SourceAttribute {
+                    id: make::attribute_id(&key),
+                    target: AttributeTarget::ProductDefinition(id.clone()).into(),
+                    name: "identification_color_index".to_owned(),
+                    values: vec![Some(AttributeValue::Integer(color))],
+                });
             }
             self.ir.model.product_definitions.push(ProductDefinition {
-                id: make::product_id(&component_id.to_string()),
+                id,
                 kind: Some(ProductDefinitionKind::Part),
                 source_name: label.map(str::to_owned),
                 label: label.map(str::to_owned),
                 description: None,
                 part_number: None,
                 title: None,
-                bom_properties,
+                bom_properties: BTreeMap::new(),
                 generated_from: None,
                 storage,
                 bodies: bodies.get(&component_id).cloned().unwrap_or_default(),
