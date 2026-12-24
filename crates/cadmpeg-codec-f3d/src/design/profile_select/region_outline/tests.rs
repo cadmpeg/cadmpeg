@@ -74,3 +74,55 @@ fn a_hole_boundary_remains_part_of_the_membership_certificate() {
     hole_boundaries.push(vec![edge("hole", [0.0, 1.0], true)].try_into().unwrap());
     assert!(!boundaries_agree(&whole, &divided));
 }
+
+#[test]
+fn pieces_of_one_curve_join_against_its_parameter_too() {
+    let whole = [region(vec![
+        edge("arc", [2.0, 0.0], false),
+        edge("chord", [0.0, 1.0], false),
+    ])];
+    let divided = [
+        region(vec![
+            edge("arc", [2.0, 1.5], false),
+            edge("divider", [0.0, 1.0], false),
+        ]),
+        region(vec![
+            edge("divider", [0.0, 1.0], true),
+            edge("arc", [1.5, 0.0], false),
+            edge("chord", [0.0, 1.0], false),
+        ]),
+    ];
+    assert!(boundaries_agree(&whole, &divided));
+    let turned = [region(vec![
+        edge("arc", [0.0, 2.0], false),
+        edge("chord", [0.0, 1.0], false),
+    ])];
+    assert!(!boundaries_agree(&whole, &turned));
+}
+
+#[test]
+fn stored_rings_are_whole_boundaries_of_one_region() {
+    let ring = |outer| DesignProfileCurveLoop {
+        entries: Vec::new(),
+        outer,
+    };
+    let members = |names: &[&str]| -> Vec<SketchEntityUse> {
+        let use_ = |name: &&str| SketchEntityUse {
+            entity: edge(name, [0.0, 1.0], false).entity,
+            reversed: false,
+        };
+        names.iter().map(use_).collect()
+    };
+    let boundary = |names: [&str; 2]| Vec::from(names.map(|name| edge(name, [0.0, 1.0], false)));
+    let holed =
+        [SketchProfileRegion::trimmed(boundary(["a", "b"]), vec![boundary(["c", "d"])]).unwrap()];
+    let outer_then_hole = [ring(true), ring(false)];
+    let whole = [members(&["a", "b"]), members(&["d", "c"])];
+    assert!(rings_are_boundaries(&outer_then_hole, &whole, &holed));
+    let hole_then_outer = [ring(false), ring(true)];
+    assert!(!rings_are_boundaries(&hole_then_outer, &whole, &holed));
+    let partial = [members(&["a"]), members(&["d", "c"])];
+    assert!(!rings_are_boundaries(&outer_then_hole, &partial, &holed));
+    let twice = [holed[0].clone(), holed[0].clone()];
+    assert!(!rings_are_boundaries(&outer_then_hole, &whole, &twice));
+}

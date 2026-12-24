@@ -2288,6 +2288,8 @@ uses.
 The mirror plane is a `ReferencePlaneObject`, the plane about which the seed
 is mirrored. Its object stores three `f64` at offset 13, a point on the plane,
 and three `f64` at offset 37, the unit plane normal. The point is in metres.
+When the navigator lists the plane before the mirror group, the mirror states
+that datum plane as its reference beside the stored point and normal.
 
 A pattern or mirror whose seed identifier does not name a readable feature that
 the navigator lists before the group stays unresolved and reports

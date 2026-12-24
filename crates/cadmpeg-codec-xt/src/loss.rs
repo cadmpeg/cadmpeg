@@ -12,9 +12,7 @@ use cadmpeg_ir::report::{
     Severity,
 };
 use cadmpeg_parasolid::xt::driver::XtStats;
-use cadmpeg_parasolid::xt::issue::{
-    completion_bound_facts, exhausted_phases, XtLoss, XtProjectIssue,
-};
+use cadmpeg_parasolid::xt::issue::{completion_bound_facts, XtLoss, XtProjectIssue};
 use cadmpeg_parasolid::xt::transfer::assembly::{
     AssemblyIssue, AssumedCause, RootReading, UnplacedCause, TRANSFERRED_FAMILIES,
 };
@@ -71,8 +69,8 @@ pub(crate) enum XtLossCode {
     /// A text stream stops before its terminator; the later nodes are not
     /// transferred.
     SourceTextStreamStopped,
-    /// A bare-binary stream does not convert to the neutral-binary form; its
-    /// nodes are not transferred.
+    /// A bare-binary stream stops before its terminator; the later nodes are
+    /// not transferred.
     SourceBareStreamUnframed,
     /// A text token reads with an encoding that the text form does not
     /// settle.
@@ -567,40 +565,14 @@ pub(crate) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
 /// The losses for the bounded geometry phases that stopped at their limits
 /// and for the intersection lanes geometric completion left incomplete.
 pub(crate) fn completion_losses(ir: &CadIr, stats: &XtStats) -> Vec<LossNote> {
-    let completion = &stats.completion;
-    let facts = completion_bound_facts(
-        ir,
-        completion,
-        &stats.lane_attempts,
-        stats.adaptive_geometry_exhausted,
-    );
-    let mut stopped = exhausted_phases(completion, stats.adaptive_geometry_exhausted);
-    if stopped.is_empty() && facts.reports_bounded_completion() {
-        stopped.push("opposite-chart transfer lane slices");
-    }
-    let mut losses = Vec::new();
-    if !stopped.is_empty() {
-        let lanes = if facts.reports_bounded_completion() {
-            format!(
-                "; {} intersection pcurve lane(s) stopped at a work limit",
-                facts.budget_stopped_lanes
-            )
-        } else {
-            String::new()
-        };
-        losses.push(XtLossCode::GeometryCompletionBudgetExhausted.note(format!(
-            "{} stopped at the work limit before every carrier completed{lanes}",
-            stopped.join(", ")
-        )));
-    }
-    if facts.reports_unresolved_completion() {
-        losses.push(XtLossCode::GeometryPcurveCompletionUnresolved.note(format!(
-            "{} intersection pcurve lane(s) have no certified parameterization: {}",
-            facts.geometry_unresolved_count(),
-            facts.unresolved_causes()
-        )));
-    }
-    losses
+    let facts = completion_bound_facts(ir, stats);
+    let bounded = facts
+        .bounded_message()
+        .map(|message| XtLossCode::GeometryCompletionBudgetExhausted.note(message));
+    let unresolved = facts
+        .unresolved_message()
+        .map(|message| XtLossCode::GeometryPcurveCompletionUnresolved.note(message));
+    bounded.into_iter().chain(unresolved).collect()
 }
 
 #[cfg(test)]

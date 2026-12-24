@@ -109,12 +109,16 @@ mod tests {
 
     #[test]
     fn geometry_wrappers_accept_fixture() {
-        use cadmpeg_parasolid::xt::carrier;
         let stream = crate::test_support::test_streams::partition_stream();
-        let layout = super::xt_layout();
-        drop(carrier::points(layout, &stream));
-        drop(carrier::curves(layout, &stream));
-        drop(carrier::surfaces(layout, &stream));
+        let graph = cadmpeg_parasolid::xt::topology::Graph::parse(&stream, super::xt_layout());
+        for node in graph.nodes() {
+            // discarded-value: exercise the carrier readings without using their values.
+            let _ = (
+                node.point_position(),
+                node.curve_geometry(),
+                node.surface_geometry(),
+            );
+        }
     }
 
     #[test]
