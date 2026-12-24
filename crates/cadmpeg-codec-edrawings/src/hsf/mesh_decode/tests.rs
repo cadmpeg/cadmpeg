@@ -4,8 +4,8 @@
 use std::f64::consts::PI;
 
 use super::{decode_faces, decode_normals, decode_points, transform_normal};
-use crate::hsf::mesh_types::{Faces, Normals, Points, Shell};
 use crate::hsf::shape::{append_shell_data, determinant, MeshData, ShellError};
+use crate::hsf::walk::{Faces, Normals, Points, Shell};
 
 fn f32_bytes(values: &[f32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
@@ -70,14 +70,7 @@ fn points_decode_raw_and_reject_quantized_or_truncated() {
     );
     assert_eq!(decode_points(3, Points::Raw(&raw)), Err(ShellError::Points));
     assert_eq!(
-        decode_points(
-            1,
-            Points::Quantized {
-                bits: 12,
-                bounds: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                codes: &[0; 8],
-            }
-        ),
+        decode_points(1, Points::Quantized),
         Err(ShellError::QuantizedPoints)
     );
     assert!(ShellError::QuantizedPoints.text().contains("quantized"));
@@ -141,7 +134,7 @@ fn faces_decode_8_16_and_32_bit_strips_and_empty_lists() {
 #[test]
 fn faces_reject_connectivity_bad_width_alignment_bounds_and_limit() {
     assert_eq!(
-        decode_faces(3, Faces::Connectivity { stream: &[2, 0] }, 10),
+        decode_faces(3, Faces::Connectivity, 10),
         Err(ShellError::ConnectivityStream)
     );
     assert!(ShellError::ConnectivityStream

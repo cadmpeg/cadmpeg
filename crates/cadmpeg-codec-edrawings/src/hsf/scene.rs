@@ -25,7 +25,7 @@ use cadmpeg_core::convert::truncate_f64_to_u8;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::unknown::part::Cause;
 
-use super::walk::{Instance, Record, Shell, SlotKind, WalkError, Walker};
+use super::walk::{Instance, Record, Shell, WalkError, Walker};
 use crate::dialect::Grammar;
 
 /// Most tree nodes one stream may declare.
@@ -143,6 +143,19 @@ pub(super) struct Component {
     pub(super) overrides_appearance: bool,
 }
 
+/// What the object slot `q` that follows refers to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SlotKind {
+    /// A null shell placeholder.
+    Shell,
+    /// A visibility record opening a text slot.
+    Text,
+    /// A texture definition.
+    Texture,
+    /// Anything else.
+    Other,
+}
+
 /// What a segment on the stack is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Frame {
@@ -166,8 +179,9 @@ enum Frame {
     Component(usize),
     /// Any other segment.
     Other,
-    /// The scope of a side object.
-    Side,
+    /// A reopened segment (`s`), carrying its object id and whether an
+    /// annotation object inside it has already been counted.
+    Reopen { id: u32, annotation: bool },
 }
 
 /// Everything the model stream holds that the emitter needs.
@@ -204,6 +218,8 @@ pub(super) struct Scene<'a> {
     pub(super) records: usize,
     /// Geometry and image side objects: 2D annotation content.
     pub(super) annotation_objects: usize,
+    /// Trailing user-data block that could not be parsed; earlier records were kept.
+    pub(super) unparsed_trailer: Option<(usize, &'static str)>,
 }
 
 /// A channel in `0..=1` as a byte.
@@ -299,12 +315,18 @@ impl<'a> Scene<'a> {
             if matches!(record, Record::End) {
                 break;
             }
+            if let Record::UnparsedTrailer { offset, reason } = record {
+                builder.scene.unparsed_trailer = Some((offset, reason));
+                break;
+            }
             let span = Span {
                 start: walker.offset(),
                 end: walker.end(),
             };
             builder.record(record, span).map_err(|reason| WalkError {
                 offset: walker.offset(),
+                opcode: 0,
+                flag: None,
                 reason,
                 cause: Cause::Undecoded,
             })?;
@@ -319,6 +341,7 @@ struct Builder<'a> {
     scene: Scene<'a>,
     stack: Vec<Frame>,
     next_slot: u32,
+    previous_slot: SlotKind,
     /// The segment closed by the previous record, when that record was a close.
     closed: Option<Frame>,
 }
@@ -327,10 +350,11 @@ impl Default for Builder<'_> {
     fn default() -> Self {
         Self {
             body_index: BTreeMap::new(),
-            grammar: Grammar::Resaved,
+            grammar: Grammar::new(19, 10),
             scene: Scene::default(),
             stack: Vec::new(),
             next_slot: 0,
+            previous_slot: SlotKind::Other,
             closed: None,
         }
     }
@@ -563,6 +587,7 @@ impl<'a> Builder<'a> {
     fn record(&mut self, record: Record<'a>, span: Span) -> Result<(), &'static str> {
         self.scene.records += 1;
         let closed = self.closed.take();
+        let preserve_slot = matches!(record, Record::Close | Record::TagImplicit);
         match record {
             Record::Open(name) => self.open(&latin1(name), span)?,
             Record::Close => {
@@ -573,16 +598,20 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
+            Record::Reopen(id) => self.stack.push(Frame::Reopen {
+                id,
+                annotation: false,
+            }),
             Record::UserOption(text) => self.user_option(&latin1(text)),
             Record::UserOptionWide(text) => self.user_option(&utf16(text)),
-            Record::Colour(rgb) => {
+            Record::Colour { rgb } => {
                 if let Some(Frame::Body(index)) = self.top() {
                     if let Some(body) = self.scene.bodies.get_mut(index) {
                         body.colour = body.colour.or(Some(rgb));
                     }
                 }
             }
-            Record::Matrix(matrix) => {
+            Record::ModellingMatrix(matrix) => {
                 if matches!(self.top(), Some(Frame::Part | Frame::Node(_))) {
                     if let Some(node) = self
                         .enclosing_node()
@@ -592,7 +621,7 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
-            Record::Include(path) => {
+            Record::Include { path } => {
                 if self.top() == Some(Frame::Part) {
                     if let Some(node) = self
                         .enclosing_node()
@@ -602,44 +631,122 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
-            Record::Slot(kind) => {
+            Record::TagImplicit => {
                 self.closed = closed;
-                self.slot(kind)?;
+                self.slot(self.previous_slot)?;
             }
-            Record::Shell(shell) => self.object(shell.id, Object::Shell(shell), span)?,
-            Record::Instance(instance) => match u32::try_from(instance.own) {
+            Record::NullShell => {
+                self.previous_slot = SlotKind::Shell;
+            }
+            Record::Visibility => {
+                self.previous_slot = SlotKind::Text;
+            }
+            Record::Texture => {
+                self.previous_slot = SlotKind::Texture;
+            }
+            Record::Shell {
+                refinement_index: Some(id),
+                shell,
+            } => self.object(id, Object::Shell(shell), span)?,
+            Record::RepeatObject(instance) => match u32::try_from(instance.own) {
                 Ok(id) => self.object(id, Object::Instance(instance), span)?,
                 Err(_) => return Err("shell instance id exceeds 32 bits"),
             },
-            Record::SideImage | Record::SideGeometry => {
-                self.scene.annotation_objects += 1;
-                self.stack.push(Frame::Side);
-            }
-            Record::SideEmpty => self.stack.push(Frame::Side),
-            Record::SideText(id, text) => {
-                self.stack.push(Frame::Side);
-                if self.scene.objects.contains_key(&id) || self.scene.texts.contains_key(&id) {
-                    self.scene.duplicate_objects.push((id, span));
-                } else if self.scene.texts.len() < MAX_OBJECTS {
-                    self.scene.texts.insert(id, utf16(text));
-                } else {
-                    return Err("text object count exceeds the cap");
+            Record::Text { encoding, text } => {
+                if let Some(Frame::Reopen { id, .. }) = self.top() {
+                    if self.scene.objects.contains_key(&id) || self.scene.texts.contains_key(&id) {
+                        self.scene.duplicate_objects.push((id, span));
+                    } else if self.scene.texts.len() < MAX_OBJECTS {
+                        let decoded = match encoding {
+                            Some(5) => utf16(text),
+                            Some(10) => String::from_utf8_lossy(text).into_owned(),
+                            _ => latin1(text),
+                        };
+                        self.scene.texts.insert(id, decoded);
+                    } else {
+                        return Err("text object count exceeds the cap");
+                    }
                 }
             }
-            Record::Material(text) => {
+            Record::Image
+            | Record::Marker
+            | Record::Line
+            | Record::Polyline
+            | Record::Polygon
+            | Record::Circle
+            | Record::CircularArc
+            | Record::Ellipse
+            | Record::EllipticalArc
+            | Record::PolyPolyline
+            | Record::Grid => {
+                if let Some(Frame::Reopen { annotation, .. }) = self.stack.last_mut() {
+                    if !*annotation {
+                        *annotation = true;
+                        self.scene.annotation_objects += 1;
+                    }
+                }
+            }
+            Record::Material(material) => {
                 if self.grammar.solidworks_layout() {
-                    self.material(diffuse_colour(&latin1(text)));
+                    if let Some(text) = material.diffuse_text() {
+                        self.material(diffuse_colour(&latin1(text)));
+                    }
                 }
             }
-            Record::Pad => self.closed = closed,
-            Record::Header
-            | Record::Trailer
-            | Record::Camera
-            | Record::LineStyles
-            | Record::Separator
-            | Record::Ignored
-            | Record::ShellPlaceholder
+            Record::Shell {
+                refinement_index: None,
+                ..
+            }
+            | Record::UserData
+            | Record::Comment
+            | Record::FileInfo
+            | Record::Bounds
+            | Record::ViewCamera
+            | Record::Reference
+            | Record::Style
+            | Record::Condition
+            | Record::UserValue
+            | Record::UserIndex
+            | Record::UserIndexData
+            | Record::TextureMatrix
+            | Record::ColourByIndex
+            | Record::ColourMap
+            | Record::Heuristics
+            | Record::RenderingOptions
+            | Record::LineWeight
+            | Record::EdgeWeight
+            | Record::MarkerSize
+            | Record::LinePattern
+            | Record::EdgePattern
+            | Record::MarkerSymbol
+            | Record::LineStyle
+            | Record::Glyph
+            | Record::Font
+            | Record::TextFont
+            | Record::TextAlignment
+            | Record::FacePattern
+            | Record::Window
+            | Record::WindowPattern
+            | Record::ClipRegion
+            | Record::Selectability
+            | Record::Priority
+            | Record::Callback
+            | Record::Handedness
+            | Record::Pause
+            | Record::DistantLight
+            | Record::NurbsCurve
+            | Record::GeometryAttributes
+            | Record::CloseGeometryAttributes
+            | Record::UnparsedTrailer { .. }
             | Record::End => {}
+        }
+        if !preserve_slot
+            && !matches!(
+                record,
+                Record::NullShell | Record::Visibility | Record::Texture
+            )
+        {
+            self.previous_slot = SlotKind::Other;
         }
         Ok(())
     }

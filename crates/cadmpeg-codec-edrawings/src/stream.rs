@@ -50,6 +50,9 @@ const MAX_WRAPPER_RECORDS: usize = 8;
 /// The most consecutive `Z` blocks inflated for one `eModel` member.
 // resource-cap: MAX_COMPRESSED_BLOCKS = 2
 const MAX_COMPRESSED_BLOCKS: usize = 128;
+/// First stream version whose bounds and selected model records carry a
+/// leading precision byte.
+pub(crate) const PRECISION_BYTE_VERSION: (u16, u16) = (20, 90);
 /// Flag value of a six-float min/max bounding box.
 const BOUNDS_BOX_FLAG: u8 = 0;
 /// Flag value of a four-float compact bounding representation.
@@ -74,6 +77,11 @@ impl StreamVersion {
         &self.text
     }
 
+    /// Returns `(major, minor)`.
+    pub(crate) const fn pair(&self) -> (u16, u16) {
+        (self.major, self.minor)
+    }
+
     /// Whether the declared version is at least `major.minor`.
     pub(crate) const fn is_at_least(&self, major: u16, minor: u16) -> bool {
         self.major > major || (self.major == major && self.minor >= minor)
@@ -93,10 +101,6 @@ pub(crate) enum BoundsShape {
 /// The bounding record (`B` or `b`) of the wrapper.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Bounds {
-    /// Leading precision byte present on stream version 20.90 and later.
-    pub(crate) precision: Option<u8>,
-    /// Representation flag byte after the optional precision byte.
-    pub(crate) flag: u8,
     /// Decoded bounding values.
     pub(crate) shape: BoundsShape,
 }
@@ -137,7 +141,7 @@ pub(crate) fn has_comment(bytes: &[u8]) -> bool {
 }
 
 /// Reads the comment line from the front of `member`.
-pub(crate) fn read_comment(member: &mut View<'_>) -> Result<StreamVersion, CodecError> {
+fn read_comment(member: &mut View<'_>) -> Result<StreamVersion, CodecError> {
     if member.take(COMMENT_PREFIX.len()) != Some(COMMENT_PREFIX) {
         return Err(CodecError::WrongFormat(
             "the eModel member does not open with the HSF comment".into(),
@@ -186,17 +190,14 @@ fn read_bounds(
     version: &StreamVersion,
     tag_name: &str,
 ) -> Result<Bounds, CodecError> {
-    let precision = if version.is_at_least(20, 90) {
+    if version.is_at_least(PRECISION_BYTE_VERSION.0, PRECISION_BYTE_VERSION.1) {
         let value = cursor.req_u8().map_err(|_| truncated(tag_name))?;
         if value != 0 {
             return Err(CodecError::malformed(format_args!(
                 "eModel wrapper record {tag_name} uses unsupported precision byte {value}"
             )));
         }
-        Some(value)
-    } else {
-        None
-    };
+    }
     let flag = cursor.req_u8().map_err(|_| truncated(tag_name))?;
     let floats = |count: usize, cursor: &mut View<'_>| -> Result<Vec<f32>, CodecError> {
         let bytes = cursor
@@ -228,11 +229,7 @@ fn read_bounds(
             )));
         }
     };
-    Ok(Bounds {
-        precision,
-        flag,
-        shape,
-    })
+    Ok(Bounds { shape })
 }
 
 /// Reads the wrapper records up to and including the `Z` tag. Does not touch
@@ -405,8 +402,6 @@ mod tests {
         assert_eq!(wrapper.version.text(), "19.10");
         assert_eq!(wrapper.info, Some(4));
         let bounds = wrapper.bounds.unwrap();
-        assert_eq!(bounds.precision, None);
-        assert_eq!(bounds.flag, 0);
         assert_eq!(
             bounds.shape,
             BoundsShape::Box {
@@ -432,8 +427,13 @@ mod tests {
         assert_eq!(wrapper.version.text(), "20.90");
         assert_eq!(wrapper.info, Some(0x8004));
         let bounds = wrapper.bounds.unwrap();
-        assert_eq!(bounds.precision, Some(0));
-        assert_eq!(bounds.flag, 0);
+        assert_eq!(
+            bounds.shape,
+            BoundsShape::Box {
+                min: [DEFAULT_BOUNDS[0], DEFAULT_BOUNDS[1], DEFAULT_BOUNDS[2]],
+                max: [DEFAULT_BOUNDS[3], DEFAULT_BOUNDS[4], DEFAULT_BOUNDS[5]],
+            }
+        );
         assert_eq!(wrapper.body_offset, 48);
         let (body, tail) = parsed(&member, &DecodePolicy::default()).unwrap();
         assert_eq!(body, b"body");

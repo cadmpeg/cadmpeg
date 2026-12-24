@@ -626,7 +626,11 @@ fn broken_streams_give_up_the_model_member_with_offsets() {
         cadmpeg_ir::unknown::part::record_unreadable_kind()
     );
     assert_eq!(note.severity, Severity::Error);
-    assert!(note.message.contains("24 byte trailer"), "{}", note.message);
+    assert!(
+        note.message.contains("bytes follow the end record"),
+        "{}",
+        note.message
+    );
     assert!(result.ir().geometry.bodies.is_empty());
     assert!(!result.report().geometry_transferred());
 
@@ -1013,16 +1017,11 @@ fn without_a_default_state_only_the_default_visibility_applies() {
 }
 
 #[test]
-fn a_stream_of_the_other_grammar_under_the_solidworks_version_is_malformed() {
+fn a_stream_uses_general_rules_across_versions() {
     let package = assembly_package_of(SOLIDWORKS_VERSION, &assembly().stream());
     let result = decode(&package);
-    let note = result.report().losses.first().unwrap();
-    assert_eq!(
-        note.code,
-        cadmpeg_ir::unknown::part::record_unreadable_kind()
-    );
-    assert!(note.message.contains("at byte 0"), "{}", note.message);
-    assert!(!result.report().geometry_transferred());
+    assert!(result.report().geometry_transferred());
+    assert!(!result.ir().geometry.bodies.is_empty());
 }
 
 #[test]
@@ -1207,4 +1206,63 @@ fn an_instance_whose_bodies_all_failed_charges_its_placement() {
         .occurrences
         .iter()
         .any(|o| o.name.as_deref() == Some("Box-1")));
+}
+
+#[test]
+fn an_unknown_header_revision_still_decodes_the_body() {
+    let base = cube_part().stream();
+    let tail_start = crate::header::parse(cadmpeg_core::decode::View::over_retained(&base))
+        .unwrap()
+        .consumed;
+    let mut payload = vec![0xbe];
+    for text in [b"2010-01.00".as_slice(), b"SWeModels-18.0", b"", b""] {
+        payload.push(u8::try_from(text.len()).unwrap());
+        payload.extend_from_slice(text);
+    }
+    payload.push(0);
+    payload.extend_from_slice(&[0_u8; 64]);
+    payload.extend_from_slice(&26_u32.to_le_bytes());
+    payload.extend_from_slice(&[0_u8; 12]);
+    let mut stream = vec![b'['];
+    stream.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
+    stream.extend_from_slice(&payload);
+    stream.push(b']');
+    stream.extend_from_slice(&base[tail_start..]);
+
+    let result = decode(&part_package(&stream));
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+    assert_eq!(
+        ir.source
+            .as_ref()
+            .unwrap()
+            .attributes
+            .get("hsf_revision")
+            .map(String::as_str),
+        Some("26")
+    );
+}
+
+#[test]
+fn an_unusual_trailer_still_decodes_the_body() {
+    let base = cube_part().stream();
+    let trailer_at = base
+        .windows(6)
+        .rposition(|window| window == b"[\x09\x00\x00\x00\xbe")
+        .unwrap();
+    let mut stream = base[..trailer_at].to_vec();
+    // Declared length 9 with a non-zero reserved word fails the bitmap trailer check.
+    stream.extend_from_slice(b"[\x09\x00\x00\x00\xbe\x33\x00\x00\x00\x01\x00\x00\x00\x00]z");
+
+    let result = decode(&part_package(&stream));
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+    let note = note_of(&result, EdrawingsLossCode::StreamTrailingBytes);
+    assert!(
+        note.message.contains("trailing user-data block"),
+        "{}",
+        note.message
+    );
 }

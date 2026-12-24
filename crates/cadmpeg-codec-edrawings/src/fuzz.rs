@@ -44,9 +44,10 @@ pub fn stream<'a>(ctx: &DecodeContext<'a>, member: View<'a>) -> Result<(), Codec
 /// emitter over raw inflated stream bytes, once under each grammar.
 pub fn model<'a>(ctx: &DecodeContext<'a>, body: View<'a>) -> Result<(), CodecError> {
     for grammar in [
-        Grammar::Resaved,
-        Grammar::SolidWorks,
-        Grammar::SolidWorksLate,
+        Grammar::new(18, 0),
+        Grammar::new(19, 0),
+        Grammar::new(19, 10),
+        Grammar::new(20, 90),
     ] {
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         let mut losses = Vec::new();

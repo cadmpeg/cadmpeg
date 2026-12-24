@@ -60,7 +60,7 @@ Records follow in file order. Each starts with a tag byte, then the fields of th
 
 ### 2.2 Stream version
 
-The comment line states the HSF stream version. The codec maps the text `19.10` to the dialect `edrawings:hsf-19-10`, the text `18.00` to the dialect `edrawings:hsf-18-00`, the text `19.00` to the dialect `edrawings:hsf-19-00`, and the text `20.90` to the dialect `edrawings:hsf-20-90`. Every other version text is `edrawings:unknown`, and its stream is read with the rules of `edrawings:hsf-19-10`.
+The comment line states the HSF stream version. The codec maps the text `19.10` to the dialect `edrawings:hsf-19-10`, the text `18.00` to the dialect `edrawings:hsf-18-00`, the text `19.00` to the dialect `edrawings:hsf-19-00`, and the text `20.90` to the dialect `edrawings:hsf-20-90`. Every other version text is `edrawings:unknown`, and the record walker reads it with its declared `(major, minor)` version pair (defaulting to `19.10` if absent).
 
 ### 2.3 Zlib stream and tail
 
@@ -72,73 +72,91 @@ The codec inflates under the session decompression caps. An inflated size above 
 
 ## 3. The model stream
 
-The model stream is the inflated body of the `eModel` member. It is a sequence of records. Each record starts with an opcode byte. Every opcode has its own rule for the length of the record, so the reader never searches for the next record.  The walk from the first byte to the end record leaves no byte over.
+The model stream is the inflated body of the `eModel` member. It is a sequence of HOOPS Stream Format records. Each record starts with an opcode byte. Every opcode has its own rule for the length of the record, driven by its flags and by the stream version pair `(major, minor)`, so the reader never searches for the next record. The walk from the first byte to the end record leaves no byte over.
 
 ### 3.1 Conventions
 
 - All integers and floats are little-endian.
-- A `pstr` is a `u8` length and that many bytes of Latin-1 text.
+- A `pstr` is a `u8` length and that many bytes of text.
 - A matrix is twelve `f32`: nine values for the three rows of a 3x3 block, then three values for the translation.
 - A length is in metres. The codec multiplies by 1000 to give millimetres.
+- In streams of version `20.90` and later, one precision byte (`0x00` for single precision) follows the opcode of `B`, `b`, `}`, `>`, `%`, `X`, `l`, `L`, `G`, `C`, `c`, `T`, `x`, `0x10`, `O`, `i`, and `S`. A non-zero precision byte stops the walk.
 
 ### 3.2 Stream layout
 
 | Part | Content |
 | ---- | ------- |
-| Header block | `[`, a `u32` L, the application payload ending with `]`. When the payload starts with `0xbe`, it holds four `pstr` fields (writer release, build string, and two auxiliary strings), one flag byte (`0` or `1`), 16 `f32` matrix values, a `u32` revision integer, one flag byte (`0` or `1`), 16 opaque bytes, an include path `pstr`, two opaque `pstr` blobs (16 or 24 bytes, then 16 bytes), the active configuration `pstr`, two flag bytes, a semicolon-terminated revision history `pstr` ending in the revision integer, and (for revisions after 17) one flag byte, a third opaque `pstr` blob (16 or 24 bytes), and a fixed tail (4 bytes for revision 22, 12 bytes for revision 26, 48 bytes for revision 33 and later). The closing `]` sits at offset `L + 6` when the include path is non-empty, `L + 7` when it is empty (or three bytes further when `flag_0` is 1 with a non-empty include path; open item EDR-11). The decoder writes writer release, build string, and revision integer into source attributes (`hsf_writer`, `hsf_build`, `hsf_revision`) when present. |
-| Camera | `}`, one byte, eleven `f32`, a `pstr`. |
-| User options | `U` records. |
-| Line styles | One optional `h` record. |
-| Segment tree | Segments that hold the document, the sheets, and the instance tree (§3.5). |
-| Separator | One byte `0x01`. |
-| Object store | One segment with shells and shell instances in any order (§3.6). |
-| Separator | One byte `0x01`. |
-| Side objects | `s` records, each closed by `)` (§3.9). |
-| Separators | Two bytes `0x01`. |
-| Trailer | `[`, 22 bytes that end with `]`, then the end record. |
+| Application header | `[`, declared `u32`, marker `0xbe`, structured header fields, `]` (§3.4). The decoder writes writer release, build string, and revision integer into source attributes (`hsf_writer`, `hsf_build`, `hsf_revision`) when present. |
+| Camera / view | `}` (named view) or `>` (camera). |
+| Attributes and tree | User options, line styles, segments, and references (§3.5). |
+| Pause | One byte `0x01`. |
+| Object store | Shells, repeat objects, and reopened segments (`s`) (§3.6–§3.9). |
+| Application trailer | `[`, `u32` `9`, marker `0xbe`, `u32` revision, zero tail or DIB bitmaps, `]`, and `z` (§3.4). |
 
-The reader checks the header with its length. It accepts a bracket record at any other offset only when it is the trailer: the bytes from `[` through `]` and the final `z` are 24 bytes and end the stream. The decoder does not need the order of the parts. It takes the records as they come.
+The reader accepts an application-data block `[` at offset 0 as the header and at a later offset as the trailer. The decoder does not depend on the order of the parts.
 
 ### 3.3 Records
 
-| Opcode | Name | Bytes after the opcode |
-| ------ | ---- | ---------------------- |
-| `[` | Header or trailer | See §3.2. |
-| `}` | Camera | 45 bytes, then a `pstr`. |
-| `U` | User option | A `u16` n, then n bytes of Latin-1 text. |
-| `0x16` | Wide user option | A `u16` n, then n UTF-16LE characters (2n bytes). It has the role of `U`. |
-| `h` | Line styles | One version byte (1). Then, while the next byte is `J`: that byte, a `pstr`, a `u16` n, and n bytes. |
+| Opcode | Name | Operands after the opcode |
+| ------ | ---- | ------------------------- |
+| `[` | Application data | Header at offset 0, trailer at a later offset (§3.4). |
+| `;` | Comment | Bytes through `0x0a`. |
+| `I` | File info | `u32`. |
+| `B`, `b` | Bounds | Optional precision byte, `u8` kind (`0` for 24 bytes, `1` for 16 bytes), bounds bytes. |
+| `}` / `>` | View / camera | Optional precision byte, `u8` projection bits (`0x1c` selects up to 3 extra `f32`), `11 + popcount(projection & 0x1c)` `f32`, plus a `pstr` name for `}`. |
 | `(` | Open segment | A `pstr` name. |
-| `)` | Close | None. It closes a segment or a side object. |
-| `<` | Include | A `pstr` path. |
-| `{` | Style | A `pstr` path. If the byte after `{` is 0: that byte, a `pstr` path, and a `pstr` condition. |
-| `?` | Condition | A `pstr`. |
-| `%` | Modelling matrix | A matrix. |
-| `$` | Texture matrix | A matrix. |
-| `~` | Colour | One or more mask bytes, then red, green, blue. A mask byte with the top bit set (0x80) is followed by another mask byte. |
-| `"` | Material | Two flag bytes and a `pstr`. If bit 3 (`0x08`) of the second flag byte is set, seven more bytes follow the `pstr`. In `edrawings:hsf-18-00` and `edrawings:hsf-19-00` the colour of a body comes from it (§3.11). |
-| `0` | Tag | A `u32`. |
-| `=` | Line weight | An `f32`. The record is the first of the chain `=`, optional `-`, `0x0e`, optional `0x0d`, `~`. |
-| `0x0e` | Edge weight | An `f32`. |
-| `-` | Line pattern | The byte `0xff`, then a `pstr` that names a line style. |
-| `0x0d` | Edge pattern | The byte `0xff`, then a `pstr` that names a line style. |
-| `@` | Hole marker symbol | One byte, the symbol code. |
-| `H`, `R`, `V` | Attributes | See §3.4. |
-| `q` | Object slot | None. |
-| `S` | Shell or shell placeholder | See §3.6. |
-| `&` | Shell instance | See §3.7. |
-| `s` | Side object | See §3.9. |
-| `0x01` | Separator | None. |
-| `0x00` | Pad | None. The reader accepts a zero byte between records. |
-| `z` | End | None. No byte follows it. |
+| `)` | Close | None. Closes a segment or reopened segment. |
+| `s` | Reopen segment | `u32` object id; opens a scope closed by `)`. |
+| `r` | Reference | `u32`. |
+| `<`, `{` | Include, style | Before `20.90`: `u8` length and path; if the first byte is `0` and version is at least `11.50`, a `pstr` path and a `pstr` condition. From `20.90`: `0x00` and a `pstr` path. |
+| `?` | Condition | Version at least `11.50`; length byte (`254` for `u16`, `255` for non-negative `u32`) and bytes. |
+| `q` | Tag implicit | None. Assigns the next object slot id. |
+| `U`, `0x16` | User option, wide | `u16` count (`0xffff` for non-negative `u32`), then `count` bytes (`U`) or `count` UTF-16LE code units (`0x16`). |
+| `v` | User value | `u32`. |
+| `n` | User index | Non-negative `u32` count, `count` `i32` indices, then `count` `i32` values. |
+| `m` | User index data | Non-negative `u32` count, then `count` interleaved `(i32 index, u32 size, bytes[size])` entries. |
+| `%` | Modelling matrix | Optional precision byte, twelve `f32`. |
+| `$` | Texture matrix | Twelve `f32`. |
+| `~` | Colour RGB | Colour mask (1 to 4 bytes; bit 7 chains), then RGB8. |
+| `8`, `9` | Colour by index | Colour mask, then `u8` (`8`) or `u16` (`9`) index. |
+| `0x0c` | Colour map | Format byte `0`, non-negative `u32` count (at most `65536`), `3 * count` RGB8 bytes. |
+| `"` | Material | Colour mask, 1- or 2-byte channel mask (bit 7 chains; bits `0..=6`, `8`, `9`), then channel operands in bit order. Bits `0..=4` hold a length (`255` extends bit `0` to `u32`); length `0` precedes RGB8, non-zero precedes text. Bits `5` and `6` hold `f32`; bits `8` and `9` hold a `pstr`. |
+| `V` | Visibility | Interleaved mask and value bytes: 1 byte each, plus `u16` each if mask bit 7 is set, plus 1 byte each (version at least `13.05`) if mask bit 23 is set. Bit 26 (`0x04000000`) is framed with no extra operand (EDR-03). |
+| `H` | Heuristics | One or two `u16` mask words (bit 15 chains), matching `u16` value words, then enabled operands (`related_limit`, `internal_shell_limit`, `details`, `culling`, `ordered_weights`, `internal_polyline_limit`, `selection_level`, `culling_vector`, `culling_tolerance`). |
+| `R` | Rendering options | One to three `u32` mask words (bit 31 chains), matching `u32` value words, then enabled operands (`hsr`, `technology_quantization`, `face_displacement`, `locks`, `fog_limits`, `debug`, `stereo_separation`, `stereo_distance`, `buffer_options`, `hidden_line`, `lod_options`, `transparency`, `depth_range`, `mask_transform`, `image_scale`, `simple_shadow`, `simple_reflection`, `image_tint`, `general_displacement`, `join_cutoff_angle`, `screen_range`, `display_list_level`). |
+| `+`, `=`, `0x0e` | Marker size, line weight, edge weight | One `f32`; if negative, one unit byte (`0..=4`). |
+| `-`, `0x0d`, `@` | Line pattern, edge pattern, marker symbol | `0xff` and a `pstr` name (version at least `11.60`), or an index (`u16` for `-`/`0x0d`, `u8` for `@`). |
+| `J`, `j` | Line style, glyph | `pstr` name, `u16` definition length, definition bytes. |
+| `f` | Font | Format `0`, `pstr` name, `u8` encoding, `pstr` lookup, non-negative `u32` data length, data bytes. |
+| `F` | Text font | One, two, or four interleaved mask/value bytes, then enabled text-font operands. |
+| `*`, `P`, `p` | Text alignment, face pattern, window pattern | One byte (`P` stops at `255`). |
+| `W` | Window | Four `f32` (before `20.90`). |
+| `O` | Clip region | Optional precision byte, `u8` options (`0`, `1`, or `5` from `18.00`), non-negative `u32` point count, `12 * count` bytes. |
+| `!` | Selectability | One- or two-byte mask (bit 7 chains), then 5 bytes (10 when extended). |
+| `0` | Priority | One `i32`. |
+| `0x07` | Callback | `u16` length and bytes. |
+| `h` | Handedness | One byte (`0` left, `1` right). |
+| `t` | Texture | Extended `pstr` name and image name (`255` extends to `u32`), 1 or 2 `u16` flag words (bit 15 chains), then flag-selected operands. |
+| `i` | Image | Optional precision byte, `3 f32` position, format word (`u8` before `19.00`, `u32` from `19.00`), `pstr` name, `u32` width and height, `u8` compression (`0` raw RGB/RGBA, `2` JPEG), payload, and for JPEG RGBA an alpha compression byte (`0` constant byte, `1` length-prefixed RLE). |
+| `d` | Distant light | Three `f32`, plus one options byte from `11.70`. |
+| `N` | NURBS curve | `u8` options, `u8` degree, non-negative `u32` count, control points, optional weights (bit 0), knots (bit 1, `count + degree + 1`), and start/end parameters (bits 2, 3). |
+| `X`, `l`, `L`, `G`, `C`, `c`, `T`, `x` | Primitives | Optional precision byte, points (`X`/`T`/`x`: 1, `l`: 2, `L`/`G`: counted, `C`/`c`: 3 plus optional center from `12.15` when flag bit 0 is set); `T`/`x` add optional encoding (`x`), length-prefixed text (`254` for `u16`, `255` for `u32`), and from `10.02` an options byte (`1` adds a text region of 0–4 points). |
+| `E`, `e` | Ellipse, elliptical arc | Three `f32` points (before `20.90`), plus two `f32` limits for `e`. |
+| `0x10` | Poly-polyline | Optional precision byte, `u16` flags (bit 0 quantized, bit 1 explicit count, bits `8..14` axis modes), point count, primitive lengths (each at least 2), points, and restricted-axis values. |
+| `M` | Grid mesh | `u8` flags (bit 0 quantized, bit 3 attributes), `u32` rows and columns (each at least 2), raw or quantized points, and optional attribute list (`3`, `17`, `27`, terminated by `0`). |
+| `S` | Shell or null shell | See §3.6. |
+| `&` | Repeat object | `u64` source id, `u64` own id, `u8` flag, twelve `f32` matrix. |
+| `:` / `0x00` | Geometry attributes | `:` opens an attribute scope for the preceding geometry; `0x00` closes it. |
+| `0x01` | Pause | None. |
+| `z` | End | None. Depth and geometry-attribute scope must be closed, and no byte may follow it. |
 
-An opcode that is not in the table is an error. The reader never skips unknown bytes.
+An opcode or flag with no rule stops the walk with the byte offset, opcode, and flag value.
 
-### 3.4 Attribute records
+### 3.4 Application data blocks
 
-`H` and `R` start with mask words, then the same number of value words, then extra bytes. An `H` word is a `u16`, and an `R` word is a `u32`. The top bit of a mask word means that another mask word follows. The reader accepts at most four mask words. The number of extra bytes depends on the list of mask words. The reader holds a table of the admitted lists, and a list that is not in the table is an error. The table holds five `H` lists and seven `R` lists. The `R` list `0x00100000` has 16 bytes and then a run: pairs `ff 01` or single bytes `ff`. The first two bytes after the 16 bytes select the form, and the run ends at the first byte that does not continue it. The records carry no geometry, and the decoder discards them. The meaning of the bits is not known (open item EDR-07).
+The first `[` block at offset 0 carries a declared `u32` length, marker `0xbe`, four `pstr` values (writer release, build string, and two auxiliary strings), `flag0` (`0` or `1`), 64 bytes (`16` finite `f32`), and a `u32` internal revision. For revisions `44` and later, the remaining fields are `flag1` (`0` or `1`), 16 bytes, `include_path` (`pstr`), two blobs (`16` or `24`, then `16` bytes), active configuration (`pstr`), 2 bytes, a semicolon-terminated revision history string whose last entry equals the revision integer, an option byte, a third blob (`16` or `24` bytes), and a 48-byte tail (with 8 finite `f32` values at tail offsets `12..44`), closed by `]`. The end of the block follows from those fields and the closing `]`, without relying on the declared length (open item EDR-11). For revisions below `44`, the decoder keeps the writer release, build string, and revision integer and frames the block with the general bracket rule (`declared_length` bytes followed by `]`). If a field check fails (unexpected flag, blob size, non-finite float, or revision history mismatch), the decoder discards the header metadata and continues with the next record.
 
-`V` has fixed forms. The forms are three of fixed length and one texture definition: the bytes `40 00 74`, two `pstr`, and six bytes. Another form is an error. A `V` of a fixed form before a `q` marks a text slot, and a texture definition before a `q` marks a texture slot.
+A later `[` block is the terminal envelope: declared length `9`, marker `0xbe`, and the `u32` revision (`44` and later). The plain form holds `12` zero bytes followed by `]z`. From revision `45`, a non-plain envelope holds a zero `u32`, a bitmap count, that many `(96-byte DIB carrier, u32 pixel length, BGR24 pixel bytes)` entries, a zero `u32`, and `]`. If a trailing `[` block fails these checks, the walker ends the stream there, keeps every earlier record, and reports `edrawings/stream.trailing-bytes`.
 
 ### 3.5 Segment tree
 
@@ -155,136 +173,65 @@ A library body is a segment whose name holds `/shared/body` and starts with `/in
 
 ### 3.6 Object slots and shells
 
-Every `q` takes the next object id, from 0. The k-th `q` of the stream refers to object k of the stream. The ids of the shells, the shell instances, and the side objects form the range from 0 up to the number of `q`, with no gap and no repeat. A repeated id is reported, and the first object is kept. A text slot has a `q` after the `)` that closes its segment. A shell slot has the placeholder, then `q`, in its sub-segment.
+Every `q` takes the next object id, from 0. The k-th `q` of the stream refers to object k of the stream. A repeated id is reported, and the first object is kept. The scene builder assigns the slot kind from the preceding record: a null shell marks a shell slot, a visibility record marks a text slot, and a texture record marks a texture slot. A close or another `q` keeps the previous kind.
 
-A shell placeholder is the bytes `S 90 02 00 00`. A shell is stored in the object store as:
+A shell record (`S`) starts with an optional precision byte (from `20.90`), a `u8` `flags`, and when `flags & 0x80` is set a `u16` `extended_flags`.
 
-| Field | Size | Meaning |
-| ----- | ---- | ------- |
-| `S`, `0x0e` | 2 | Opcode and a constant. |
-| Id | 4 | The object id. |
-| Zero | 1 | Constant. |
-| N | 4 | The vertex count. It is at least 1 and at most 2^24, and the vertices must fit in the stream. |
-| Vertices | 12 N | `x y z` as `f32`. |
-| `0x01`, L | 5 | Face list marker and length. |
-| Face list | L | One byte for the index width (8, 16, or 32), then strips. A strip is a count and that many indices, each of the index width. A zero-byte list holds zero triangles. |
-| `01 07 0C`, M | 7 | Normals marker and length. |
-| Normals | M | Stored vertex normals. Scheme 0 stores three `f32` values for each vertex. Scheme 7 stores quantized polar `(theta, phi)` pairs packed MSB-first in little-endian `u32` words (`4 * ceil(2 * N * bits / 32)` bytes), with `theta` in `[-pi, pi]`, `phi` in `[0, pi]`, and unit normal `(sin(phi) cos(theta), cos(phi), sin(phi) sin(theta))`. Normals are optional: if a shell has an unsupported normal encoding or a malformed normal array, the decoder keeps its points and triangles, leaves its body without stored normals, and reports one loss. |
-| Range block | 0 or 24 + K | Optional (§3.6.1). |
-| Face tag | 0 or more | Optional (§3.6.1). |
-| Zero | 1 | Terminator. |
+- When `extended_flags & 0x02` is set, the record is a null shell (for example `S 90 02 00 00`): only a `u8` `lod` follows.
+- Otherwise, `refinement_index` (`u32`, used as the object id) follows when `flags & 0x10` is clear, then a `u8` `lod`.
+- When `flags & 0x40` is set, the faces are a connectivity stream (scheme `5`, length-prefixed header layout `2` with opcode, table, and point sections). When `flags & 0x01` is clear, `vertex_count` raw `f32` triples follow the stream.
+- Otherwise, the points are either quantized (when `flags & 0x01` is set: scheme `1`, count, 6 `f32` bounds, bit width `2..=31`, packed length and bytes) or raw (non-negative `u32` count and `12 * count` bytes), followed by face encoding `1`, byte length, index width (`8`, `16`, or `32`), and strip index bytes. A zero-byte face list holds zero triangles.
+- When `flags & 0x08` is set, an attribute list terminated by `0x00` follows (§3.6.1). Each attribute family occurs at most once.
 
-The width is 8 when every vertex index and every strip length is at most 255 (up to 256 vertices when no strip holds more than 255 indices), 16 when either exceeds 255 and both are at most 65535, and 32 when either exceeds 65535. A strip of n indices gives n - 2 triangles. Triangle i of a strip s is (s[i], s[i+1], s[i+2]) for even i and (s[i+1], s[i], s[i+2]) for odd i. Every triangle is counter-clockwise seen from outside, and each inner edge of a closed body is used once in each direction. A strip index outside the shell, a strip longer than the list, or another width makes the shell invalid. The decoder leaves an invalid shell out of its body and reports it.
+The index width is 8 when every vertex index and every strip length is at most 255 (up to 256 vertices when no strip holds more than 255 indices), 16 when either exceeds 255 and both are at most 65535, and 32 when either exceeds 65535. A strip of n indices gives n - 2 triangles. Triangle i of a strip s is (s[i], s[i+1], s[i+2]) for even i and (s[i+1], s[i], s[i+2]) for odd i. Every triangle is counter-clockwise seen from outside, and each inner edge of a closed body is used once in each direction. A strip index outside the shell, a strip longer than the list, or another width makes the shell invalid. The decoder leaves an invalid shell out of its body and reports it.
 
-A rectangular grid record stores `rows`, `columns` (each at least 2), and `rows * columns` `f32` positions in row-major order. It carries image textures and is not decoded as a body surface.
+A rectangular grid record (`M`) stores `rows`, `columns` (each at least 2), and `rows * columns` positions in row-major order. It carries image textures and is not decoded as a body surface.
 
 One shell is the display mesh of one surface patch. Shells do not share vertex indices, so the decoder welds points by position to rebuild the adjacency. Shells of neighbouring surface patches tessellate their common curved edge independently: a vertex of one shell can lie on an edge of the other shell instead of at one of its vertices (a T-junction). Copies of one point differ by about one single-precision step of the coordinate.
 
-### 3.6.1 Range block and face tag
+### 3.6.1 Shell attributes
 
-The byte after the normals selects the optional parts:
+When `flags & 0x08` is set, attribute entries follow the faces until a `0x00` byte:
 
-- `03` starts the range block: `03 01 02`, four `f32` `u0 v0 u1 v1`, the byte `08`, a `u32` K, and K bytes. `u0` and `u1` are 0, and K is 2N, one `u16` for each vertex. Each of the K bytes is `00` or `ff`.
-- `63` starts the face tag: `63`, a user option (`U` or `0x16` with its operands), and a zero byte. The option text has the form `swfaceid=<decimal>`.
-- Any other byte must be the zero terminator.
+| Opcode | Family | Payload |
+| ------ | ------ | ------- |
+| `1` | Compressed normals | Scheme (`1` trivial XYZ, `7` trivial polar, or `3` table codes at `7.00`), bit width (`2..=31`), packed length, packed bytes. Scheme `7` stores quantized polar `(theta, phi)` pairs packed MSB-first in little-endian `u32` words (`4 * ceil(2 * N * bits / 32)` bytes), with `theta` in `[-pi, pi]`, `phi` in `[0, pi]`, and unit normal `(sin(phi) cos(theta), cos(phi), sin(phi) sin(theta))`. |
+| `17` | Raw normals | `vertex_count` `f32` XYZ triples (decoded as scheme `0`). |
+| `3` | Quantized vertex parameters | Scheme `1`, width (`3` before `11.75`, else `u8`), `2 * width` `f32` bounds (minimum vector then maximum vector), bit width (`2..=31`), packed length, packed bytes. |
+| `27` | Float vertex parameters | `u8` width, `vertex_count * width` `f32` values. |
+| `28` | Opaque float vertex attributes | Same framing as `27` (widths `2` and `5` observed; EDR-03). |
+| `5`, `7`, `9` | Vertex colours | Face, edge, or marker colours: scheme `1`, `8` bits, packed length, packed RGB bytes. |
+| `99` | Entity metadata | Nested `U` and `0x16` user-option records (such as `swfaceid=<decimal>`) terminated by `0x00`. |
 
-The range block comes before the face tag. A block with another head, a non-zero `u`, or another K is an error.
+Vertex normals are optional: if a shell has an unsupported normal encoding or a malformed normal array, the decoder keeps its points and triangles, leaves its body without stored normals, and reports one `edrawings/model.shell-invalid` loss.
 
 ### 3.7 Shell instances
 
-An `&` record has the opcode, a `u64` source id, a `u64` own id, one byte (1), and a matrix. The source is a shell. The instance uses the strips of the source and applies the matrix to its points. The matrix is local to the body. The matrices can have a negative determinant, and then a change of the winding makes the body inconsistent. The decoder never changes the winding of an instance. The decoder resolves one level. An instance of an instance is invalid. The decoder holds object ids in 32 bits. A larger own id stops the walk with the loss `record.undecoded` (§4.1).
+An `&` record has the opcode, a `u64` source id, a `u64` own id, one byte, and a matrix. The source is a shell. The instance uses the strips of the source and applies the matrix to its points. The matrix is local to the body. The matrices can have a negative determinant, and then a change of the winding makes the body inconsistent. The decoder never changes the winding of an instance. The decoder resolves one level. An instance of an instance is invalid. The decoder holds object ids in 32 bits. A larger own id stops the walk with the loss `record.undecoded` (§4.1).
 
 ### 3.8 Matrices
 
 A matrix `%` or `&` is applied to a row vector: `p' = p * R + t`, where R is the 3x3 block and t is the translation. The rows of R are the images of the basis vectors. The matrices of `part` segments are absolute in the assembly, so the decoder does not compose them with a parent node. The decoder keeps a matrix of a sub-assembly as the transform of the sub-assembly occurrence and reports it (open item EDR-09).
 
-### 3.9 Side objects, colours, names, and display states
+### 3.9 Reopened segments, colours, names, and display states
 
-A side object is `s` and a `u32` id. It opens a scope that the next `)` closes. The next byte selects the kind:
-
-- `x` is a text object: 12 zero bytes, the byte 5, a length byte, the UTF-16LE text, and a zero byte. If the length byte is `0xfe`, a `u16` length follows. The length counts bytes.
-- `i` is an image object: 12 zero bytes, a `u32`, a `pstr`, nine bytes, a `u32` length, the image bytes, and the bytes `00 ff`.
-- `X`, `l`, `C`, `c`, or `0x10` starts a geometry object (§3.9.1).
-- Any other byte starts the next record, and the object is empty.
+A reopened segment is `s` and a `u32` id; it opens a scope that the next `)` closes. Inside it, text records (`x` with encoding `5` UTF-16LE, `10` UTF-8, or `T`) supply the stored text for `id`. Image records (`i`) and geometry primitives (`X`, `l`, `L`, `G`, `C`, `c`, `E`, `e`, `0x10`, `M`) inside a reopened segment count as annotation objects (at most one per reopened segment).
 
 The colour of a body is the `~` record directly in its library segment. The display name of an instance is the text of its `refname` slot, then the text of its `name` slot, then its `name=` option, then its segment name. The document name is the text of the `refname` slot of the `reference` segment outside every node. The decoder does not read the `path` slots, because they hold file paths of the author.
 
 The segment `displaystates` holds a `U` record with a `current=` field and one segment per display state. A display state holds one segment per node with a `U` record of `path=` and `vis=on` or `vis=off`. The decoder applies the current state to the nodes whose segment name is the last component of the path.
 
-### 3.9.1 Geometry objects
-
-A geometry object is a run of items that continues up to the byte that is no item:
-
-| Opcode | Item | Bytes after the opcode |
-| ------ | ---- | ---------------------- |
-| `X` | Point | Three `f32`. |
-| `l` | Line | Six `f32`: two points. |
-| `C` | Three-point arc | Nine `f32`, then a zero byte. |
-| `c` | Circle | Nine `f32`, then a zero byte. |
-| `0x10` | Polyline set | Two bytes, a `u32` T, `u32` point counts until their sum is T, then T `f32` of the `x` array, T `f32` of the `z` array, and one `f32` of the `y` value for each polyline. |
-
-A sum above T is an error. The object takes one object id like every side object, and the `q` after its `)` carries that id. The segments that hold hole marker symbols (`star` and `plus`) hold two `X` items, and the segments that hold axes hold one `l` item.
-
-Hole markers are 2D annotation outside every body. A hole marker segment is `(axisNN`, a `U` option, `-`, `0x0d`, `~`, `(star` or `(plus`, `@`, `)`, `q`, `)`, `q`.
-
-### 3.9.2 Text options
+### 3.9.1 Text options
 
 A user option is a list of `key=value` fields separated by commas. A value that starts with a backtick ends at the next backtick and may hold commas. The `name` field gives the name of a node, whatever other fields the option holds (for example `mbd_comp_name`, `showbits0`, and `componentdescription`). `U` and `0x16` options have the same fields.
 
 ### 3.10 Limits
 
-The reader refuses a stream that exceeds these limits: segment depth 256; 100000 tree nodes; 100000 library bodies; 8000000 object slots; 8000000 objects; 200000 display components; 2^24 vertices in a shell. The B-rep builder limits the mesh of one body to 5000000 triangles and 15000000 points. The decoder charges the entities and the retained mesh bytes to the session.
+The reader refuses a stream that exceeds these limits: segment depth 256; 100000 tree nodes; 100000 library bodies; 8000000 object slots; 8000000 objects; 200000 display components; 2^24 vertices in a shell, grid, curve, or primitive; 65536 colour map entries; 16777216 image pixels; 1000000 user-index or poly-polyline items; 64 terminal trailer bitmaps. The B-rep builder limits the mesh of one body to 5000000 triangles and 15000000 points. The decoder charges the entities and the retained mesh bytes to the session.
 
-### 3.11 Streams written by SolidWorks
-The dialect `edrawings:hsf-18-00` holds the streams that declare version `18.00`. The rules below hold for the streams that declare version `18.00` (open item EDR-10). Every rule of sections 3.1 to 3.10 that this section does not name holds unchanged: the shell record, the shell instance, the object slot, the text object, the camera, the user option, the matrix, and the end record.
+### 3.11 Scene rules for `edrawings:hsf-18-00` and `edrawings:hsf-19-00`
 
-| Record | Rule |
-| --- | --- |
-| Header block `[` | The closing `]` stands L + 7 bytes after the opcode. |
-| Trailer `[` | The 24 bytes are `09 00 00 00 be 2c`, 15 zero bytes, and `]z`. |
-| `V` text form | The 8 bytes are `ff 00 ff ff 00 00 03 00`. Forms `ff 00 ff ff 00 00 07 00` and `80 00 00 01 00 00` are not part of this dialect. The 2D form `df 56 0e 20 00 00` is unchanged. |
-| `t` | The opcode, two `pstr`, and the six bytes `01 80 02 00 01 01` define a texture. A `V` with the two bytes `40 00` follows and marks a texture slot. |
-| `"` material | The `pstr` reads `diffuse color=(r=<f> g=<f> b=<f>)`, or in the backtick form of §3.9 followed by `,diffuse texture=(thread-mod)`. The flags `01 09` come with an empty `pstr` and the seven extra bytes of §3.3. |
-| `~` | Does not occur in the body library. The colour comes from the materials. The records of the 2D annotation segments keep the form of §3.3. |
-| `R` | Mask `0x00100000` with value `0x00100000`, then 16 bytes and a run of the pair `ff 01`. |
-| `H` | Mask `0x0004` has one extra byte. Masks `0x0002` and `0x8000 0x0002` keep their extra count. |
-| Line styles | A run of `J` entries (§3.3) may stand without `h` and the version byte. An `h` record with the version byte may hold no entry. |
-| Image object `i` | One byte replaces the `u32` after the 12 zero bytes. |
-| `0`, `?`, `{ 00`, style segments | Are not part of this dialect. |
-
-An opcode, a mask list, or a `V` form that is not in the tables of this section is an error with the byte offset.
-
-### 3.12 Streams of version 19.00
-
-The dialect `edrawings:hsf-19-00` holds the streams that declare version `19.00`. The rules of §3.11 hold with these differences:
-
-| Record | Rule |
-| --- | --- |
-| Image object `i` | The `u32` of §3.9 stands after the 12 zero bytes, as in `edrawings:hsf-19-10`. |
-| Line styles | An `h` record with the version byte precedes the `J` entries. The bare run of §3.11 is also accepted. |
-| Trailer `[` | The 24 bytes are `09 00 00 00 be 2d`, 15 zero bytes, and `]z`. |
-
-The tree, the colours, and the visibility follow §3.11 and §4. The hole marker segments of §3.9.1 occur in the 2D branch.
-
-The tree has these nodes below `includes`:
-
-```
-subassemK  := ( reference  name  ( subassemJ | assempartJ )* )
-assempartK := ( reference  part  name  [H 0x0002]  [U default*=...]  [material]  [V]  [R] )
-reference  := ( (refname V q) (path V q) [(configname V q)] )
-part       := ( ( [BODYDEF] < path )+  % matrix )
-BODYDEF    := ( /include library/shared/bodyN  bodyNsub0 ... [material] )
-```
-
-A `subassem` node has no matrix and no body. An `assempart` node is one placed part: its `part` segment holds a list of includes and ends with one matrix. The library path has no `model_K_include` level. The first part that includes a body defines it in place; later parts hold only the include. A part may include many bodies, and all of them share the matrix of the part.
-
-A shell instance may name a source shell of another body: the source id is a key of the global object table.
-
-The matrix of a part is its absolute placement.
-
-The materials give colours at three levels: the last item of a library body, the last item of a sub-segment, and a direct item of a part. A part-level material comes with the option `defaultcolor=<r> <g> <b>,defaulttransmission=<t>`. A sub-segment is a group of faces with its own material. The material of the body is the default colour of the body.
-
-The visibility of a part comes from the display state that the `current=` field of `displaystates` names, or from the state that its `default=` field names when no current state is named. How a listing, `defaultvisibility=off`, and the listing of an ancestor combine is open item EDR-14.
+Record framing follows the general version-driven rules of §3.1–§3.9 for every stream version. In scene collection, `edrawings:hsf-18-00` and `edrawings:hsf-19-00` additionally take body, sub-segment, and part colours from `"` diffuse material text, honour `defaultvisibility=off` and `defaultcolor=`, and fall back to the `default=` display state when `current=` is absent.
 
 ## 4. Mapping to CADIR
 
@@ -317,9 +264,9 @@ The cause of a give-up sets its code. The charge is the one loss of the given-up
 
 | Cause | Code |
 | --- | --- |
-| The walk of the model stream stops at a form that the decoder has no reading for: an unknown opcode, `V` payload, shell variant, attribute mask, or line style table version. | `record.undecoded` |
-| A value is above a decoder bound: segment nesting above 256, an attribute mask longer than four words, a colour mask longer than four bytes, a shell vertex count above 16777216, a library body, tree node, display component, object slot, object, or text object count above its cap, or a shell instance id above 32 bits. | `record.undecoded` |
-| A shell mesh uses an unsupported encoding (quantized points, a connectivity stream, or an unsupported normal encoding), is above the mesh size caps, or a body has a coordinate too large for the weld grid or fails in the B-rep builder for a reason other than its triangles and points. | `record.undecoded` |
+| The walk of the model stream stops at a form that the decoder has no reading for: an unknown opcode, flag, attribute opcode, or stream-version rule. | `record.undecoded` |
+| A value is above a decoder bound: segment nesting above 256, a shell, grid, curve, or primitive count above 16777216, a colour map above 65536 entries, an image above 16777216 pixels, a user-index or poly-polyline count above 1000000, a terminal bitmap count above 64, a library body, tree node, display component, object slot, object, or text object count above its cap, or a shell instance id above 32 bits. | `record.undecoded` |
+| A shell mesh uses an unsupported encoding (quantized points or a connectivity stream), is above the mesh size caps, or a body has a coordinate too large for the weld grid or fails in the B-rep builder for a reason other than its triangles and points. | `record.undecoded` |
 | The zlib stream does not open, or a record of the model stream breaks its length rule or its fixed bytes. | `record.unreadable` |
 | A shell refers to an object that the store does not hold or that is not a shell, or its point array, face list, or strip indices are invalid. | `record.unreadable` |
 | A body mesh has a triangle that names a point that does not exist, or a point that is not finite. Every triangle of a body mesh repeats a point index or has three collinear stored points. A body has no triangle because a shell slot of the body names an object that the store does not hold. | `record.unreadable` |
@@ -338,7 +285,7 @@ Detection reads the byte prefix only. A bare stream that opens with a valid `;; 
 | `edrawings/source.dialect-unverified` | The stream version is none of `18.00`, `19.00`, `19.10`, and `20.90`. |
 | `edrawings/container.directory-recovered` | The ZIP central directory was unreadable. |
 | `edrawings/container.duplicate-member` | Repeated ZIP central entry names carry differing metadata or payloads; the first declaration was kept. |
-| `edrawings/stream.trailing-bytes` | Bytes other than one zero byte follow the zlib stream. |
+| `edrawings/stream.trailing-bytes` | Bytes other than one zero byte follow the zlib stream, or a trailing `[` user-data block failed framing checks and ended the walk (§3.4). |
 | `edrawings/model.no-geometry` | The model stream has no instance with a body that the decoder could build. |
 | `edrawings/model.object-invalid` | Shell slots outside every library body whose object is absent or is the source of a shell instance, or body references of instances that name no library body. The message counts them. The text of a given-up repeated object, object of a slot outside every library body, or instance node without a library body (§4.1) starts with this code. |
 | `edrawings/model.shell-invalid` | Body slots name objects that the store does not hold and their shells were left out of their body, or shells had unusable vertex normals that were discarded while keeping their points and triangles (§3.6). The text of a given-up shell that does not decode (§4.1) starts with this code. |
@@ -350,7 +297,7 @@ Detection reads the byte prefix only. A bare stream that opens with a valid `;; 
 | `edrawings/appearance.face-colour-reduced` | The materials of sub-segments differ from the material of their body. The body colour replaced them (`edrawings:hsf-18-00`, `edrawings:hsf-19-00`). |
 | `edrawings/appearance.override-dropped` | Part-level colour overrides and the colour or transparency overrides of display states were not transferred (`edrawings:hsf-18-00`, `edrawings:hsf-19-00`). |
 | `edrawings/structure.visibility-inferred` | Occurrences take their visibility from `defaultvisibility=off` or from a listed ancestor, or keep their own listing against a listed ancestor with the other value (EDR-14). |
-| `edrawings/annotation.not-transferred` | Geometry and image side objects (§3.9, §3.9.1) were read and not transferred. The message counts them. |
+| `edrawings/annotation.not-transferred` | Geometry and image records inside reopened segments (§3.9) were read and not transferred. The message counts them. |
 | `edrawings/structure.subassembly-placement-assumed` | A sub-assembly holds a matrix, and the decoder took it as the transform of the sub-assembly occurrence (§3.8, EDR-09). |
 | `edrawings/structure.display-states-dropped` | Display states other than the current state were not applied (§3.9, EDR-09). |
 | `edrawings/structure.occurrence-dropped` | An instance has no occurrence because none of its bodies was built. Its placement was not transferred. |

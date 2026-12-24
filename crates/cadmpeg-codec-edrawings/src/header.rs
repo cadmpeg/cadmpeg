@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reader for the leading `[` `0xBE` application block of an eDrawings HSF
-//! model stream (docs/formats/edrawings.md section 3.2).
+//! model stream (docs/formats/edrawings.md section 3.4).
 //!
 //! Layout of the block payload after `[` and the `u32` LE declared length:
 //! - tag byte `0xbe`;
 //! - four `pstr` values: writer release, build string, and two auxiliary
 //!   strings (empty in `SolidWorks` exports, `<none>` in add-in exports);
 //! - `flag_0` (`u8`, 0 or 1), 16 `f32` LE (64 bytes), and the revision `u32` LE;
-//! - `flag_1` (`u8`, 0 or 1), 16 opaque bytes, include path (`pstr`),
-//!   two opaque `pstr` blobs, the active configuration (`pstr`), two flag bytes,
-//!   and the semicolon-terminated revision history (`pstr`);
-//! - for revisions after 17, one flag byte, a third opaque `pstr` blob, and a
-//!   fixed tail (4 bytes for revision 22, 12 bytes for revision 26, 48 bytes
-//!   for revision 33 and later);
+//! - for revisions 44 and later: `flag_1` (`u8`, 0 or 1), 16 opaque bytes,
+//!   include path (`pstr`), two opaque `pstr` blobs (16 or 24 bytes, then 16
+//!   bytes), the active configuration (`pstr`), two flag bytes, the
+//!   semicolon-terminated revision history (`pstr`), one flag byte, a third
+//!   opaque `pstr` blob (16 or 24 bytes), and a 48-byte tail (with 8 finite
+//!   `f32` values at tail offsets `12..44`);
 //! - closing `]`.
+//!
+//! Revisions below 44 have no verified tail layout (open item EDR-11). Their
+//! writer, build, and revision fields are kept when readable, and the block is
+//! framed with the general bracket rule (`declared_length` bytes then `]`).
+//! When a field check fails (unexpected flag, blob size, non-finite float, or
+//! revision history mismatch), the header metadata is dropped without losing
+//! the stream.
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::attribute_text_checked;
@@ -24,6 +31,8 @@ const BLOCK_OPEN: u8 = b'[';
 const BLOCK_CLOSE: u8 = b']';
 /// Private tag byte identifying an eDrawings application block.
 const APP_TAG: u8 = 0xbe;
+/// Size of the `[` opcode plus the `u32` declared length.
+const BLOCK_PREFIX_BYTES: usize = 5;
 /// Upper bound accepted for the declared block length.
 // resource-cap: MAX_DECLARED_LEN = 2
 const MAX_DECLARED_LEN: u32 = 4090;
@@ -33,6 +42,10 @@ const MATRIX_BYTES: usize = 64;
 const OPAQUE_WORDS_BYTES: usize = 16;
 /// Size of the two flag bytes before the revision history string.
 const HISTORY_FLAG_BYTES: usize = 2;
+/// Lowest revision with the verified 48-byte tail layout.
+const MIN_TAIL_REVISION: u32 = 44;
+/// Size of the fixed tail in revisions 44 and later.
+const REVISION_TAIL_BYTES: usize = 48;
 /// Placeholder emitted by add-in writers for an unset text field.
 const UNSET_TEXT: &str = "<none>";
 
@@ -49,88 +62,235 @@ pub(crate) struct ApplicationHeader {
     pub(crate) configuration: Option<String>,
 }
 
-/// Reads the leading `[` `0xBE` application block at the start of `stream`.
-/// Returns `None` when the stream does not begin with a well-formed eDrawings
-/// application block.
-pub(crate) fn read(stream: View<'_>) -> Option<ApplicationHeader> {
+/// A parsed leading `[` application block and its framing span.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParsedHeader<'a> {
+    /// Extracted metadata, or `None` when the block is not a verified `0xbe`
+    /// application header or failed a field check.
+    pub(crate) header: Option<ApplicationHeader>,
+    /// Integer revision carried in the block (`0` when not read).
+    pub(crate) revision: u32,
+    pub(crate) include_path: &'a [u8],
+    pub(crate) declared_length: u32,
+    pub(crate) payload: &'a [u8],
+    /// Total bytes consumed from `[` through the closing `]`, inclusive.
+    pub(crate) consumed: usize,
+}
+
+/// Why the leading `[` application block could not be framed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeaderError {
+    Undecoded {
+        flag: u32,
+        reason: &'static str,
+    },
+    Malformed {
+        flag: Option<u32>,
+        reason: &'static str,
+    },
+}
+
+fn malformed(reason: &'static str) -> HeaderError {
+    HeaderError::Malformed { flag: None, reason }
+}
+
+fn malformed_flag(flag: u32, reason: &'static str) -> HeaderError {
+    HeaderError::Malformed {
+        flag: Some(flag),
+        reason,
+    }
+}
+
+fn undecoded_flag(flag: u32, reason: &'static str) -> HeaderError {
+    HeaderError::Undecoded { flag, reason }
+}
+
+/// Parses the leading `[` application block at the front of `stream`.
+pub(crate) fn parse(stream: View<'_>) -> Result<ParsedHeader<'_>, HeaderError> {
     let mut cursor = stream;
-    if cursor.req_u8().ok()? != BLOCK_OPEN {
-        return None;
+    let open = cursor
+        .req_u8()
+        .map_err(|_| malformed("user data header is truncated"))?;
+    if open != BLOCK_OPEN {
+        return Err(malformed("user data header is missing opening bracket"));
     }
-    let declared_len = cursor.req_u32_le().ok()?;
-    if declared_len > MAX_DECLARED_LEN {
-        return None;
+    let declared_length = cursor
+        .req_u32_le()
+        .map_err(|_| malformed("user data header length is truncated"))?;
+    if declared_length > MAX_DECLARED_LEN {
+        return Err(undecoded_flag(
+            declared_length,
+            "user data header length exceeds cap",
+        ));
     }
-    if cursor.req_u8().ok()? != APP_TAG {
-        return None;
+    let marker = cursor
+        .req_u8()
+        .map_err(|_| malformed("user data header marker is truncated"))?;
+    if marker != APP_TAG {
+        return frame_general_bracket(stream, declared_length, None, 0)
+            .map_err(|_| undecoded_flag(u32::from(marker), "unsupported user data header marker"));
     }
-    let writer_raw = read_pstr(&mut cursor)?;
-    let build_raw = read_pstr(&mut cursor)?;
-    let _aux_a = read_pstr(&mut cursor)?;
-    let _aux_b = read_pstr(&mut cursor)?;
-    let flag_0 = cursor.req_u8().ok()?;
+    let mut valid = true;
+    let Ok(writer_raw) = read_pstr(&mut cursor) else {
+        return frame_general_bracket(stream, declared_length, None, 0);
+    };
+    let Ok(build_raw) = read_pstr(&mut cursor) else {
+        return frame_general_bracket(stream, declared_length, None, 0);
+    };
+    if read_pstr(&mut cursor).is_err() || read_pstr(&mut cursor).is_err() {
+        return frame_general_bracket(stream, declared_length, None, 0);
+    }
+    let Ok(flag_0) = cursor.req_u8() else {
+        return frame_general_bracket(stream, declared_length, None, 0);
+    };
     if flag_0 > 1 {
-        return None;
+        valid = false;
     }
-    let matrix = cursor.req_take(MATRIX_BYTES).ok()?;
+    let Ok(matrix) = cursor.req_take(MATRIX_BYTES) else {
+        return frame_general_bracket(stream, declared_length, None, 0);
+    };
     if !all_finite_f32(matrix) {
-        return None;
+        valid = false;
     }
-    let revision = cursor.req_u32_le().ok()?;
-    let tail_layout = tail_bytes_for_revision(revision)?;
-    let flag_1 = cursor.req_u8().ok()?;
-    if flag_1 > 1 {
-        return None;
-    }
-    cursor.req_take(OPAQUE_WORDS_BYTES).ok()?;
-    let include_path = read_pstr(&mut cursor)?;
-    let blob_0 = read_pstr(&mut cursor)?;
-    let blob_1 = read_pstr(&mut cursor)?;
-    if !matches!((blob_0.len(), blob_1.len()), (16 | 24, 16)) {
-        return None;
-    }
-    let config_raw = read_pstr(&mut cursor)?;
-    cursor.req_take(HISTORY_FLAG_BYTES).ok()?;
-    let history = read_pstr(&mut cursor)?;
-    if !revision_history_matches(history, revision) {
-        return None;
-    }
-    let has_tail = matches!(tail_layout, RevisionTail::Bytes(_));
-    if let RevisionTail::Bytes(tail_len) = tail_layout {
-        cursor.req_u8().ok()?;
-        let blob_2 = read_pstr(&mut cursor)?;
-        if !matches!(blob_2.len(), 16 | 24) {
-            return None;
-        }
-        let tail = cursor.req_take(tail_len).ok()?;
-        if tail_len == 48 {
-            let floats = tail.get(12..44)?;
-            if !all_finite_f32(floats) {
-                return None;
-            }
-        }
-    }
-    let payload_len = u32::try_from(cursor.position().checked_sub(stream.start() + 5)?).ok()?;
-    let deficit = u32::from(has_tail) + u32::from(include_path.is_empty());
-    let short_by = payload_len.checked_sub(declared_len)?;
-    let alt_deficit = (has_tail && flag_0 == 1 && !include_path.is_empty()).then_some(deficit + 3);
-    if short_by != deficit && alt_deficit != Some(short_by) {
-        return None;
-    }
-    if cursor.req_u8().ok()? != BLOCK_CLOSE {
-        return None;
-    }
-    Some(ApplicationHeader {
-        writer: decode_field(writer_raw),
-        build: decode_field(build_raw),
+    let Ok(revision) = cursor.req_u32_le() else {
+        return frame_general_bracket(stream, declared_length, None, 0);
+    };
+    let writer = decode_field(writer_raw);
+    let build = decode_field(build_raw);
+    let partial = valid.then(|| ApplicationHeader {
+        writer: writer.clone(),
+        build: build.clone(),
         revision,
-        configuration: decode_field(config_raw),
+        configuration: None,
+    });
+    if revision < MIN_TAIL_REVISION {
+        return frame_general_bracket(stream, declared_length, partial, revision);
+    }
+    match parse_tail(
+        stream,
+        cursor,
+        declared_length,
+        revision,
+        writer,
+        build,
+        valid,
+    ) {
+        Ok(parsed) => Ok(parsed),
+        Err(()) => frame_general_bracket(stream, declared_length, partial, revision),
+    }
+}
+
+/// Parses the revision-44+ fields through the closing `]`. Any unexpected flag,
+/// blob size, non-finite float, or history mismatch drops header metadata
+/// while still framing the block if its closing `]` matches.
+fn parse_tail<'a>(
+    stream: View<'a>,
+    mut cursor: View<'a>,
+    declared_length: u32,
+    revision: u32,
+    writer: Option<String>,
+    build: Option<String>,
+    mut valid: bool,
+) -> Result<ParsedHeader<'a>, ()> {
+    let flag_1 = cursor.req_u8().map_err(|_| ())?;
+    if flag_1 > 1 {
+        valid = false;
+    }
+    cursor.req_take(OPAQUE_WORDS_BYTES).map_err(|_| ())?;
+    let include_path = read_pstr(&mut cursor).map_err(|_| ())?;
+    let blob_0 = read_pstr(&mut cursor).map_err(|_| ())?;
+    if !matches!(blob_0.len(), 16 | 24) {
+        valid = false;
+    }
+    let blob_1 = read_pstr(&mut cursor).map_err(|_| ())?;
+    if blob_1.len() != 16 {
+        valid = false;
+    }
+    let config_raw = read_pstr(&mut cursor).map_err(|_| ())?;
+    cursor.req_take(HISTORY_FLAG_BYTES).map_err(|_| ())?;
+    let history = read_pstr(&mut cursor).map_err(|_| ())?;
+    if !revision_history_matches(history, revision) {
+        valid = false;
+    }
+    cursor.req_u8().map_err(|_| ())?;
+    let blob_2 = read_pstr(&mut cursor).map_err(|_| ())?;
+    if !matches!(blob_2.len(), 16 | 24) {
+        valid = false;
+    }
+    let tail = cursor.req_take(REVISION_TAIL_BYTES).map_err(|_| ())?;
+    let floats = tail.get(12..44).ok_or(())?;
+    if !all_finite_f32(floats) {
+        valid = false;
+    }
+    let payload_end = cursor.read_len();
+    if cursor.req_u8().map_err(|_| ())? != BLOCK_CLOSE {
+        return Err(());
+    }
+    let payload = stream
+        .unread()
+        .get(BLOCK_PREFIX_BYTES..payload_end)
+        .ok_or(())?;
+    Ok(ParsedHeader {
+        header: valid.then(|| ApplicationHeader {
+            writer,
+            build,
+            revision,
+            configuration: decode_field(config_raw),
+        }),
+        revision,
+        include_path: if valid { include_path } else { &[] },
+        declared_length,
+        payload,
+        consumed: cursor.read_len(),
     })
 }
 
-fn read_pstr<'a>(cursor: &mut View<'a>) -> Option<&'a [u8]> {
-    let len = usize::from(cursor.req_u8().ok()?);
-    cursor.req_take(len).ok()
+/// Frames an application block using the general bracket rule
+/// (`declared_length` payload bytes followed by `]`), keeping `header` when
+/// its fields were readable.
+fn frame_general_bracket(
+    stream: View<'_>,
+    declared_length: u32,
+    header: Option<ApplicationHeader>,
+    revision: u32,
+) -> Result<ParsedHeader<'_>, HeaderError> {
+    let payload_len = usize::try_from(declared_length)
+        .map_err(|_| malformed_flag(declared_length, "user data header length overflows"))?;
+    let payload_end = BLOCK_PREFIX_BYTES
+        .checked_add(payload_len)
+        .ok_or_else(|| malformed_flag(declared_length, "user data header length overflows"))?;
+    let consumed = payload_end
+        .checked_add(1)
+        .ok_or_else(|| malformed_flag(declared_length, "user data header length overflows"))?;
+    let bytes = stream.unread();
+    if bytes.get(payload_end) != Some(&BLOCK_CLOSE) {
+        return Err(undecoded_flag(
+            revision,
+            "unsupported user data header revision",
+        ));
+    }
+    let payload = bytes
+        .get(BLOCK_PREFIX_BYTES..payload_end)
+        .ok_or_else(|| malformed("user data header payload lies outside the stream"))?;
+    Ok(ParsedHeader {
+        header,
+        revision,
+        include_path: &[],
+        declared_length,
+        payload,
+        consumed,
+    })
+}
+
+fn read_pstr<'a>(cursor: &mut View<'a>) -> Result<&'a [u8], HeaderError> {
+    let len = usize::from(
+        cursor
+            .req_u8()
+            .map_err(|_| malformed("user data header string length is truncated"))?,
+    );
+    cursor
+        .req_take(len)
+        .map_err(|_| malformed("user data header string is truncated"))
 }
 
 fn all_finite_f32(bytes: &[u8]) -> bool {
@@ -140,21 +300,6 @@ fn all_finite_f32(bytes: &[u8]) -> bool {
     (0..bytes.len())
         .step_by(4)
         .all(|offset| View::f32_le_at(bytes, offset).is_some_and(f32::is_finite))
-}
-
-enum RevisionTail {
-    Absent,
-    Bytes(usize),
-}
-
-fn tail_bytes_for_revision(revision: u32) -> Option<RevisionTail> {
-    match revision {
-        17 => Some(RevisionTail::Absent),
-        22 => Some(RevisionTail::Bytes(4)),
-        26 => Some(RevisionTail::Bytes(12)),
-        rev if rev >= 33 => Some(RevisionTail::Bytes(48)),
-        _ => None,
-    }
 }
 
 fn revision_history_matches(text: &[u8], revision: u32) -> bool {
@@ -196,7 +341,7 @@ fn decode_field(bytes: &[u8]) -> Option<String> {
 mod tests {
     use cadmpeg_core::decode::View;
 
-    use super::{read, ApplicationHeader};
+    use super::{parse, ApplicationHeader, HeaderError};
 
     fn push_pstr(out: &mut Vec<u8>, bytes: &[u8]) {
         out.push(u8::try_from(bytes.len()).unwrap());
@@ -214,8 +359,7 @@ mod tests {
         blob_2_len: usize,
         config: &'a [u8],
         history: &'a [u8],
-        tail_len: Option<usize>,
-        extra_deficit: u32,
+        declared_delta: i32,
     }
 
     fn build_block(spec: &BlockSpec<'_>) -> Vec<u8> {
@@ -235,15 +379,11 @@ mod tests {
         push_pstr(&mut payload, spec.config);
         payload.extend_from_slice(&[1, 0]);
         push_pstr(&mut payload, spec.history);
-        if let Some(tail_len) = spec.tail_len {
-            payload.push(0);
-            push_pstr(&mut payload, &vec![0x33_u8; spec.blob_2_len]);
-            payload.extend(std::iter::repeat_n(0_u8, tail_len));
-        }
-        let deficit = u32::from(spec.tail_len.is_some())
-            + u32::from(spec.include_path.is_empty())
-            + spec.extra_deficit;
-        let declared = u32::try_from(payload.len()).unwrap() - deficit;
+        payload.push(0);
+        push_pstr(&mut payload, &vec![0x33_u8; spec.blob_2_len]);
+        payload.extend(std::iter::repeat_n(0_u8, 48));
+        let len = i32::try_from(payload.len()).unwrap() + spec.declared_delta;
+        let declared = u32::try_from(len).unwrap();
         let mut out = vec![b'['];
         out.extend_from_slice(&declared.to_le_bytes());
         out.extend_from_slice(&payload);
@@ -255,7 +395,7 @@ mod tests {
     fn reads_empty_include_header_block() {
         let block = build_block(&BlockSpec {
             writer: b"2026-01.00",
-            build: b"SWeModels-34.1.1.0011-2026013",
+            build: b"SWeModels-34.1.0.0001-2026001",
             aux: b"",
             flag_0: 1,
             revision: 51,
@@ -263,39 +403,41 @@ mod tests {
             blob_0_len: 16,
             blob_2_len: 24,
             config: b"Config-0",
-            history: b"51;",
-            tail_len: Some(48),
-            extra_deficit: 0,
+            history: b"46;50;51;",
+            declared_delta: -2,
         });
+        let parsed = parse(View::over_retained(&block)).unwrap();
         assert_eq!(
-            read(View::over_retained(&block)),
+            parsed.header,
             Some(ApplicationHeader {
                 writer: Some("2026-01.00".to_owned()),
-                build: Some("SWeModels-34.1.1.0011-2026013".to_owned()),
+                build: Some("SWeModels-34.1.0.0001-2026001".to_owned()),
                 revision: 51,
                 configuration: Some("Config-0".to_owned()),
             })
         );
+        assert_eq!(parsed.include_path, b"");
+        assert_eq!(parsed.consumed, block.len());
     }
 
     #[test]
-    fn reads_include_header_block_with_unset_writer_and_reversed_blobs() {
+    fn reads_unset_writer_and_ignores_declared_length_deficit() {
         let block = build_block(&BlockSpec {
             writer: b"<none>",
             build: b"Synthetic Importer (1.0)",
             aux: b"<none>",
-            flag_0: 1,
+            flag_0: 0,
             revision: 51,
             include_path: b"/include library/model_0_include",
             blob_0_len: 24,
-            blob_2_len: 16,
-            config: b"<none>",
+            blob_2_len: 24,
+            config: b"",
             history: b"<none>51;",
-            tail_len: Some(48),
-            extra_deficit: 0,
+            declared_delta: -1,
         });
+        let parsed = parse(View::over_retained(&block)).unwrap();
         assert_eq!(
-            read(View::over_retained(&block)),
+            parsed.header,
             Some(ApplicationHeader {
                 writer: None,
                 build: Some("Synthetic Importer (1.0)".to_owned()),
@@ -303,10 +445,9 @@ mod tests {
                 configuration: None,
             })
         );
-    }
+        assert_eq!(parsed.include_path, b"/include library/model_0_include");
+        assert_eq!(parsed.consumed, block.len());
 
-    #[test]
-    fn reads_flagged_extra_deficit_and_early_revisions() {
         let flagged = build_block(&BlockSpec {
             writer: b"2020-01.00",
             build: b"SWeModels-28.0.0.0001-2020001",
@@ -318,44 +459,53 @@ mod tests {
             blob_2_len: 24,
             config: b"Default",
             history: b"45;",
-            tail_len: Some(48),
-            extra_deficit: 3,
+            declared_delta: -4,
         });
-        assert_eq!(read(View::over_retained(&flagged)).unwrap().revision, 45);
-
-        for (revision, history, tail_len) in [
-            (17, b"17;".as_slice(), None),
-            (22, b"15;22;".as_slice(), Some(4)),
-            (26, b"26;".as_slice(), Some(12)),
-        ] {
-            let block = build_block(&BlockSpec {
-                writer: b"2004-01.00",
-                build: b"SWeModels-12.0",
-                aux: b"",
-                flag_0: 0,
-                revision,
-                include_path: b"",
-                blob_0_len: 16,
-                blob_2_len: 24,
-                config: b"Default",
-                history,
-                tail_len,
-                extra_deficit: 0,
-            });
-            let parsed = read(View::over_retained(&block)).unwrap();
-            assert_eq!(parsed.revision, revision);
-            assert_eq!(parsed.configuration.as_deref(), Some("Default"));
-        }
+        let parsed_flagged = parse(View::over_retained(&flagged)).unwrap();
+        assert_eq!(parsed_flagged.revision, 45);
+        assert_eq!(parsed_flagged.consumed, flagged.len());
     }
 
     #[test]
-    fn rejects_non_application_or_malformed_blocks() {
-        assert_eq!(read(View::over_retained(b"")), None);
+    fn falls_back_to_general_bracket_rule_for_unverified_revision() {
+        let mut payload = vec![0xbe];
+        push_pstr(&mut payload, b"2010-01.00");
+        push_pstr(&mut payload, b"SWeModels-18.0");
+        push_pstr(&mut payload, b"");
+        push_pstr(&mut payload, b"");
+        payload.push(0);
+        payload.extend_from_slice(&[0_u8; 64]);
+        payload.extend_from_slice(&26_u32.to_le_bytes());
+        payload.extend_from_slice(&[0_u8; 12]);
+        let declared = u32::try_from(payload.len()).unwrap();
+        let mut block = vec![b'['];
+        block.extend_from_slice(&declared.to_le_bytes());
+        block.extend_from_slice(&payload);
+        block.push(b']');
+
+        let parsed = parse(View::over_retained(&block)).unwrap();
         assert_eq!(
-            read(View::over_retained(b"[\x03\x00\x00\x00\x00\x00\x00]")),
-            None
+            parsed.header,
+            Some(ApplicationHeader {
+                writer: Some("2010-01.00".to_owned()),
+                build: Some("SWeModels-18.0".to_owned()),
+                revision: 26,
+                configuration: None,
+            })
         );
-        let mut bad_rev = build_block(&BlockSpec {
+        assert_eq!(parsed.consumed, block.len());
+
+        let mut broken = block;
+        *broken.last_mut().unwrap() = b'x';
+        assert!(matches!(
+            parse(View::over_retained(&broken)),
+            Err(HeaderError::Undecoded { flag: 26, .. })
+        ));
+    }
+
+    #[test]
+    fn field_mismatch_drops_header_metadata_without_losing_stream() {
+        let bad_rev_history = build_block(&BlockSpec {
             writer: b"2026-01.00",
             build: b"SWeModels-34.1",
             aux: b"",
@@ -366,11 +516,37 @@ mod tests {
             blob_2_len: 24,
             config: b"Config-0",
             history: b"50;",
-            tail_len: Some(48),
-            extra_deficit: 0,
+            declared_delta: -2,
         });
-        assert_eq!(read(View::over_retained(&bad_rev)), None);
-        bad_rev.truncate(20);
-        assert_eq!(read(View::over_retained(&bad_rev)), None);
+        let parsed = parse(View::over_retained(&bad_rev_history)).unwrap();
+        assert!(parsed.header.is_none());
+        assert_eq!(parsed.consumed, bad_rev_history.len());
+
+        let bad_blob = build_block(&BlockSpec {
+            writer: b"2026-01.00",
+            build: b"SWeModels-34.1",
+            aux: b"",
+            flag_0: 0,
+            revision: 52,
+            include_path: b"",
+            blob_0_len: 20,
+            blob_2_len: 12,
+            config: b"Config-0",
+            history: b"52;",
+            declared_delta: -2,
+        });
+        let parsed_blob = parse(View::over_retained(&bad_blob)).unwrap();
+        assert!(parsed_blob.header.is_none());
+        assert_eq!(parsed_blob.consumed, bad_blob.len());
+
+        // Non-0xbe block framed by general bracket rule succeeds with no header.
+        let other = parse(View::over_retained(b"[\x03\x00\x00\x00\x00\x00\x00]")).unwrap();
+        assert!(other.header.is_none());
+        assert_eq!(other.consumed, 9);
+
+        assert!(parse(View::over_retained(b"")).is_err());
+        let mut truncated = bad_rev_history;
+        truncated.truncate(20);
+        assert!(parse(View::over_retained(&truncated)).is_err());
     }
 }

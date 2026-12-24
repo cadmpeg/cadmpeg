@@ -13,7 +13,6 @@
 use cadmpeg_ir::unknown::part::Cause;
 
 use super::mesh_decode::{decode_faces, decode_normals, decode_points, transform_normal};
-use super::mesh_types::{Faces, Points, Shell as DecodedShell};
 use super::scene::{Object, Scene};
 use super::walk::Shell;
 
@@ -49,12 +48,10 @@ pub(super) enum ShellError {
     /// The point array length does not match the vertex count.
     Points,
     /// Quantized point encoding is not supported.
-    #[cfg(test)]
     QuantizedPoints,
     /// The face list is malformed.
     FaceList,
     /// Connectivity-compressed face streams are not supported.
-    #[cfg(test)]
     ConnectivityStream,
     /// A strip index lies outside the shell.
     Index,
@@ -73,10 +70,8 @@ impl ShellError {
             Self::Missing => "object is missing from the store",
             Self::NotShell => "object is not a shell",
             Self::Points => "point array is malformed",
-            #[cfg(test)]
             Self::QuantizedPoints => "quantized points are not supported",
             Self::FaceList => "face list is malformed",
-            #[cfg(test)]
             Self::ConnectivityStream => "connectivity stream is not supported",
             Self::Index => "strip index lies outside the shell",
             Self::Normals => "vertex normal array is malformed",
@@ -88,9 +83,10 @@ impl ShellError {
     /// How the shell record is charged when it is given up.
     pub(super) const fn cause(self) -> Cause {
         match self {
-            Self::TooLarge | Self::UnsupportedNormals => Cause::Undecoded,
-            #[cfg(test)]
-            Self::QuantizedPoints | Self::ConnectivityStream => Cause::Undecoded,
+            Self::TooLarge
+            | Self::UnsupportedNormals
+            | Self::QuantizedPoints
+            | Self::ConnectivityStream => Cause::Undecoded,
             Self::Missing
             | Self::NotShell
             | Self::Points
@@ -219,7 +215,7 @@ fn append_decoded(
 /// Appends a decoded `shell` record to `mesh`. `world` is applied after the
 /// instance `affine`. Triangles and normals flip when `world` mirrors.
 pub(super) fn append_shell_data(
-    shell: &DecodedShell<'_>,
+    shell: &Shell<'_>,
     affine: Option<&[f32; 12]>,
     world: Option<&[f32; 12]>,
     limits: (usize, usize),
@@ -257,18 +253,7 @@ pub(super) fn append_shell(
     mesh: &mut MeshData,
 ) -> Result<(), ShellError> {
     let (shell, affine) = resolve(scene, id)?;
-    let Some((&width, values)) = shell.facelist.split_first() else {
-        return Err(ShellError::FaceList);
-    };
-    let vertex_count = u32::try_from(shell.points.len() / 12).map_err(|_| ShellError::TooLarge)?;
-    let trimmed_points = &shell.points[..(shell.points.len() / 12) * 12];
-    let decoded = DecodedShell {
-        vertex_count,
-        points: Points::Raw(trimmed_points),
-        faces: Faces::List { width, values },
-        normals: None,
-    };
-    append_shell_data(&decoded, affine.as_ref(), world, limits, mesh)
+    append_shell_data(&shell, affine.as_ref(), world, limits, mesh)
 }
 
 #[cfg(test)]

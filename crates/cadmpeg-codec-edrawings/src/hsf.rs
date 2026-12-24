@@ -9,7 +9,6 @@
 
 mod emit;
 mod mesh_decode;
-mod mesh_types;
 mod scene;
 mod shape;
 mod walk;
@@ -129,6 +128,12 @@ pub(crate) fn decode_body(
             "{} geometry and image side objects, the 2D annotation of the model, were read and not \
              transferred (EDR-18)",
             scene.annotation_objects
+        )));
+    }
+    if let Some((offset, reason)) = scene.unparsed_trailer {
+        losses.push(EdrawingsLossCode::StreamTrailingBytes.note(format!(
+            "the trailing user-data block at byte {offset} was not parsed ({reason}); earlier \
+             records were kept"
         )));
     }
     let transferred = emit::emit(ctx, &scene, ir, losses, given_up)?;

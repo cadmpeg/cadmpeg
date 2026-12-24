@@ -102,7 +102,7 @@ fn inspect_reports_a_model_member_whose_wrapper_does_not_read() {
 
 #[test]
 fn decode_classifies_the_package_and_gives_up_a_stream_with_an_unknown_opcode() {
-    let package = part_package(b"synthetic model stream");
+    let package = part_package(b"synth\x7ftic model stream");
     let result = decode(&package).unwrap();
 
     let source = result.ir().source.as_ref().unwrap();
@@ -129,7 +129,8 @@ fn decode_classifies_the_package_and_gives_up_a_stream_with_an_unknown_opcode() 
     );
     let note = result.report().losses.first().unwrap();
     assert!(
-        note.message.contains("unknown opcode at byte 5"),
+        note.message
+            .contains("unknown opcode (opcode 0x7f) at byte 5"),
         "{}",
         note.message
     );

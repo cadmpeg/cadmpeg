@@ -7,8 +7,9 @@
 //! registry row per known version. A version outside the table, and an
 //! `eModel` member whose comment line does not read, is `edrawings:unknown`,
 //! admitted on the residual path and charged
-//! [`EdrawingsLossCode::SourceDialectUnverified`]. The residual path walks the
-//! stream with the rules of `edrawings:hsf-19-10` (open item EDR-04).
+//! [`EdrawingsLossCode::SourceDialectUnverified`]. The record walker reads
+//! every stream from its `(major, minor)` version pair; an unreadable version
+//! defaults to `19.10`.
 
 use cadmpeg_core::dialect::DialectMatch;
 use cadmpeg_ir::report::loss::LossNote;
@@ -35,30 +36,40 @@ const VERSION_19_00: &str = "19.00";
 /// The version of `edrawings:hsf-20-90`.
 const VERSION_20_90: &str = "20.90";
 
-/// The record rules a stream is walked with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Grammar {
-    /// Streams re-saved by the eDrawings viewer (`edrawings:hsf-19-10`).
-    Resaved,
-    /// Streams written directly by `SolidWorks` (`edrawings:hsf-18-00`). The
-    /// version, and not the writer, selects the rules (open item EDR-10).
-    SolidWorks,
-    /// Streams written by `SolidWorks` with version 19.00
-    /// (`edrawings:hsf-19-00`): the layout and tree of `SolidWorks`, the
-    /// image object header of `Resaved`.
-    SolidWorksLate,
+/// The stream version pair that drives record rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Grammar {
+    pub(crate) major: u16,
+    pub(crate) minor: u16,
 }
 
 impl Grammar {
-    /// Whether the header block, the `V` forms, the texture record `t`, and
-    /// the bare line style run follow the `SolidWorks` layout.
-    pub(crate) const fn solidworks_layout(self) -> bool {
-        matches!(self, Self::SolidWorks | Self::SolidWorksLate)
+    /// Constructs a stream version pair.
+    pub(crate) const fn new(major: u16, minor: u16) -> Self {
+        Self { major, minor }
     }
 
-    /// Whether an image object has the one byte header.
-    pub(crate) const fn short_image_header(self) -> bool {
-        matches!(self, Self::SolidWorks)
+    /// Extracts `(major, minor)` from the wrapper's parsed version, falling
+    /// back to `19.10` when absent.
+    pub(crate) fn from_version(version: Option<&StreamVersion>) -> Self {
+        match version {
+            Some(version) => {
+                let (major, minor) = version.pair();
+                Self::new(major, minor)
+            }
+            None => Self::new(19, 10),
+        }
+    }
+
+    /// Returns `(major, minor)`.
+    pub(crate) const fn version(self) -> (u16, u16) {
+        (self.major, self.minor)
+    }
+
+    /// Whether scene collection uses the `SolidWorks` material, default
+    /// visibility, and default display-state rules.
+    pub(crate) const fn solidworks_layout(self) -> bool {
+        matches!(self.version(), (18 | 19, 0))
     }
 }
 
@@ -76,6 +87,7 @@ enum State {
 /// the comment line read. The single construction path for a
 /// [`DialectMatch`] in this codec.
 pub(crate) fn classify(version: Option<&StreamVersion>) -> DialectClassification {
+    let grammar = Grammar::from_version(version);
     match version {
         Some(version) if version.text() == VERSION_19_10 => DialectClassification(
             State::Admitted(
@@ -84,7 +96,7 @@ pub(crate) fn classify(version: Option<&StreamVersion>) -> DialectClassification
                     version.text(),
                 ),
             ),
-            Grammar::Resaved,
+            grammar,
         ),
         Some(version) if version.text() == VERSION_18_00 => DialectClassification(
             State::Admitted(
@@ -93,7 +105,7 @@ pub(crate) fn classify(version: Option<&StreamVersion>) -> DialectClassification
                     version.text(),
                 ),
             ),
-            Grammar::SolidWorks,
+            grammar,
         ),
         Some(version) if version.text() == VERSION_19_00 => DialectClassification(
             State::Admitted(
@@ -102,7 +114,7 @@ pub(crate) fn classify(version: Option<&StreamVersion>) -> DialectClassification
                     version.text(),
                 ),
             ),
-            Grammar::SolidWorksLate,
+            grammar,
         ),
         Some(version) if version.text() == VERSION_20_90 => DialectClassification(
             State::Admitted(
@@ -111,7 +123,7 @@ pub(crate) fn classify(version: Option<&StreamVersion>) -> DialectClassification
                     version.text(),
                 ),
             ),
-            Grammar::Resaved,
+            grammar,
         ),
         Some(version) => DialectClassification(
             State::Residual(
@@ -120,11 +132,11 @@ pub(crate) fn classify(version: Option<&StreamVersion>) -> DialectClassification
                     version.text(),
                 ),
             ),
-            Grammar::Resaved,
+            grammar,
         ),
         None => DialectClassification(
             State::Residual(DialectMatch::residual(EDRAWINGS_UNKNOWN)),
-            Grammar::Resaved,
+            grammar,
         ),
     }
 }
@@ -195,25 +207,29 @@ mod tests {
     #[test]
     fn the_solidworks_version_is_admitted_with_its_grammar() {
         let grammar = admitted("18.00", &EDRAWINGS_HSF_18_00);
-        assert_eq!(grammar, Grammar::SolidWorks);
+        assert_eq!(grammar, Grammar::new(18, 0));
     }
 
     #[test]
     fn the_late_solidworks_version_is_admitted_with_its_grammar() {
         let grammar = admitted("19.00", &EDRAWINGS_HSF_19_00);
-        assert_eq!(grammar, Grammar::SolidWorksLate);
+        assert_eq!(grammar, Grammar::new(19, 0));
     }
 
     #[test]
     fn version_20_90_is_admitted() {
         let grammar = admitted("20.90", &EDRAWINGS_HSF_20_90);
-        assert_eq!(grammar, Grammar::Resaved);
+        assert_eq!(grammar, Grammar::new(20, 90));
     }
 
     #[test]
     fn another_version_or_no_version_is_residual_and_charged() {
-        let other = version("20.00");
-        for classification in [classify(Some(&other)), classify(None)] {
+        let other = version("21.00");
+        let unknown = classify(Some(&other));
+        assert_eq!(unknown.grammar(), Grammar::new(21, 0));
+        let missing = classify(None);
+        assert_eq!(missing.grammar(), Grammar::new(19, 10));
+        for classification in [unknown, missing] {
             assert_eq!(
                 classification.loss().map(|loss| loss.code),
                 Some(EdrawingsLossCode::SourceDialectUnverified.kind())

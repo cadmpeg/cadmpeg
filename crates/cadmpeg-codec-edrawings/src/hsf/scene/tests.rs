@@ -66,7 +66,7 @@ fn option_strings_split_on_unquoted_commas() {
 #[test]
 fn the_tree_bodies_names_and_slots_are_collected() {
     let bytes = spec().stream();
-    let scene = Scene::collect(View::over_retained(&bytes), Grammar::Resaved).unwrap();
+    let scene = Scene::collect(View::over_retained(&bytes), Grammar::new(19, 10)).unwrap();
     assert_eq!(scene.bodies.len(), 2);
     assert_eq!(scene.bodies.first().unwrap().colour, Some([10, 20, 30]));
     assert_eq!(
@@ -127,7 +127,7 @@ fn shared_bodies_are_defined_once() {
         part("assempart1", "b", 0, false),
     ];
     let bytes = s.stream();
-    let scene = Scene::collect(View::over_retained(&bytes), Grammar::Resaved).unwrap();
+    let scene = Scene::collect(View::over_retained(&bytes), Grammar::new(19, 10)).unwrap();
     assert_eq!(scene.bodies.len(), 1);
     assert_eq!(scene.bodies.first().unwrap().slots.len(), 6);
     assert_eq!(
@@ -147,7 +147,7 @@ fn slots_outside_a_body_and_repeated_ids_are_listed() {
     s.shell(0, &[[0.0; 3]; 3], &[vec![0, 1, 2]]);
     s.shell(0, &[[0.0; 3]; 3], &[vec![0, 1, 2]]);
     s.raw(b"z");
-    let scene = Scene::collect(View::over_retained(s.bytes()), Grammar::Resaved).unwrap();
+    let scene = Scene::collect(View::over_retained(s.bytes()), Grammar::new(19, 10)).unwrap();
     assert_eq!(scene.orphan_slots, [0]);
     let [(id, later)] = scene.duplicate_objects.as_slice() else {
         panic!("one repeated object: {:?}", scene.duplicate_objects);
@@ -163,7 +163,7 @@ fn slots_outside_a_body_and_repeated_ids_are_listed() {
 fn walk_failures_carry_the_offset() {
     let mut s = Stream::new();
     s.open("a").raw(&[0x99]);
-    let error = Scene::collect(View::over_retained(s.bytes()), Grammar::Resaved).unwrap_err();
+    let error = Scene::collect(View::over_retained(s.bytes()), Grammar::new(19, 10)).unwrap_err();
     assert_eq!(error.offset, 3);
 }
 
@@ -171,7 +171,7 @@ fn walk_failures_carry_the_offset() {
 fn instance_ids_beyond_32_bits_stop_the_collection() {
     let mut s = Stream::new();
     s.instance(0, u64::MAX, &[0.0; 12]).raw(b"z");
-    let error = Scene::collect(View::over_retained(s.bytes()), Grammar::Resaved).unwrap_err();
+    let error = Scene::collect(View::over_retained(s.bytes()), Grammar::new(19, 10)).unwrap_err();
     assert_eq!(error.reason, "shell instance id exceeds 32 bits");
 }
 
@@ -192,7 +192,7 @@ fn an_unused_item_type_still_walks() {
         state: None,
     }
     .stream();
-    assert!(Scene::collect(View::over_retained(&bytes), Grammar::Resaved).is_ok());
+    assert!(Scene::collect(View::over_retained(&bytes), Grammar::new(19, 10)).is_ok());
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn material_colours_read_in_both_forms() {
 #[test]
 fn a_solidworks_scene_collects_materials_bodies_and_states() {
     let bytes = solidworks_assembly().stream();
-    let scene = Scene::collect(View::over_retained(&bytes), Grammar::SolidWorks).unwrap();
+    let scene = Scene::collect(View::over_retained(&bytes), Grammar::new(18, 0)).unwrap();
     assert_eq!(scene.bodies.len(), 3);
     let [r, g, b] = SW_DEFAULT_COLOUR;
     let byte = |v: f32| truncate_f64_to_u8((f64::from(v) * 255.0).round()).unwrap();
@@ -262,14 +262,14 @@ fn a_solidworks_stream_without_a_default_state_has_no_current_state() {
     let mut model = solidworks_assembly();
     model.default_state = None;
     let bytes = model.stream();
-    let scene = Scene::collect(View::over_retained(&bytes), Grammar::SolidWorks).unwrap();
+    let scene = Scene::collect(View::over_retained(&bytes), Grammar::new(18, 0)).unwrap();
     assert_eq!(scene.current_state, None);
 }
 
 #[test]
 fn a_cross_body_instance_resolves_through_the_global_object_table() {
     let bytes = solidworks_assembly().stream();
-    let scene = Scene::collect(View::over_retained(&bytes), Grammar::SolidWorks).unwrap();
+    let scene = Scene::collect(View::over_retained(&bytes), Grammar::new(18, 0)).unwrap();
     let source_body = scene.bodies.first().unwrap();
     let instancing = scene.bodies.get(1).unwrap();
     let Some(super::Object::Instance(instance)) = instancing
@@ -296,7 +296,7 @@ fn the_re_saved_grammar_ignores_materials_and_default_states() {
         .material("diffuse color=(r=1.0 g=0.0 b=0.0)")
         .close();
     s.raw(b"z");
-    let scene = Scene::collect(View::over_retained(s.bytes()), Grammar::Resaved).unwrap();
+    let scene = Scene::collect(View::over_retained(s.bytes()), Grammar::new(19, 10)).unwrap();
     assert_eq!(scene.bodies.first().unwrap().colour, None);
     assert_eq!(scene.current_state, None);
 }
@@ -319,7 +319,8 @@ fn a_wide_and_a_narrow_option_name_a_node_alike() {
         .close()
         .raw(b"z");
     let name = |stream: &Stream| {
-        let scene = Scene::collect(View::over_retained(stream.bytes()), Grammar::Resaved).unwrap();
+        let scene =
+            Scene::collect(View::over_retained(stream.bytes()), Grammar::new(19, 10)).unwrap();
         scene.nodes.first().unwrap().user_name.clone()
     };
     assert_eq!(name(&narrow).as_deref(), Some("part,one"));
@@ -351,7 +352,7 @@ fn geometry_side_objects_take_one_object_id_each() {
         .close()
         .close()
         .raw(b"z");
-    let scene = Scene::collect(View::over_retained(s.bytes()), Grammar::Resaved).unwrap();
+    let scene = Scene::collect(View::over_retained(s.bytes()), Grammar::new(19, 10)).unwrap();
     assert_eq!(scene.texts.get(&1).map(String::as_str), Some("after"));
     assert!(scene.duplicate_objects.is_empty());
     assert!(scene.orphan_slots.is_empty());
@@ -360,8 +361,8 @@ fn geometry_side_objects_take_one_object_id_each() {
 #[test]
 fn the_late_solidworks_grammar_keeps_the_solidworks_tree_rules() {
     let bytes = solidworks_assembly().stream();
-    let early = Scene::collect(View::over_retained(&bytes), Grammar::SolidWorks).unwrap();
-    let late = Scene::collect(View::over_retained(&bytes), Grammar::SolidWorksLate).unwrap();
+    let early = Scene::collect(View::over_retained(&bytes), Grammar::new(18, 0)).unwrap();
+    let late = Scene::collect(View::over_retained(&bytes), Grammar::new(19, 0)).unwrap();
     assert_eq!(early.nodes.len(), late.nodes.len());
     assert_eq!(early.bodies.len(), late.bodies.len());
     assert_eq!(early.current_state, late.current_state);
@@ -388,7 +389,7 @@ fn relative_library_paths_define_bodies_and_a_part_keeps_every_include() {
             .include(path);
     }
     s.close().close().raw(b"z");
-    let scene = Scene::collect(View::over_retained(s.bytes()), Grammar::Resaved).unwrap();
+    let scene = Scene::collect(View::over_retained(s.bytes()), Grammar::new(19, 10)).unwrap();
     assert!(scene.orphan_slots.is_empty());
     assert_eq!(scene.bodies.len(), 2);
     assert_eq!(scene.bodies.first().map(|b| b.slots.len()), Some(1));

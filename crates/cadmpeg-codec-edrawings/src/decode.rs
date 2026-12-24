@@ -71,7 +71,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                     cadmpeg_core::nonblank_const!(ATTRIBUTE_BODY_BYTES),
                     model.body.window().len().to_string(),
                 );
-                if let Some(header) = crate::header::read(model.body) {
+                if let Some(header) = crate::header::parse(model.body).ok().and_then(|p| p.header) {
                     if let Some(writer) = header.writer {
                         attributes
                             .insert(cadmpeg_core::nonblank_const!(ATTRIBUTE_HSF_WRITER), writer);
