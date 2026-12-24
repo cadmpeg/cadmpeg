@@ -8,6 +8,7 @@
 use crate::word::{
     self, word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN,
 };
+use super::surface_words::CLOSED_CLASSES;
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -1101,6 +1102,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) favflag: Option<usize>,
     pub(crate) open: Vec<(Arc<str>, usize)>,
     pub(crate) checkpoints: Vec<Checkpoint>,
+    /// Where each profile-family object and each object of [`CLOSED_CLASSES`] ends, by its tag
+    /// position.
     pub(crate) ends: LayeredMap<usize, usize>,
     pub(crate) profile_bodies: Vec<ProfileBody>,
     pub(crate) sketch_planes: Vec<SketchPlanePointer>,
@@ -2605,7 +2608,10 @@ impl<'b> Reader<'b> {
         self.depth -= 1;
         self.check_depth_stop()?;
         let value = value?;
-        if PROFILE_FAMILY.contains(&&*class) || &*class == SPLIT_PROJECTION_CLASS {
+        if PROFILE_FAMILY.contains(&&*class)
+            || CLOSED_CLASSES.contains(&&*class)
+            || &*class == SPLIT_PROJECTION_CLASS
+        {
             self.ends.insert(at, self.p);
         }
         self.note_nested(&class, at);

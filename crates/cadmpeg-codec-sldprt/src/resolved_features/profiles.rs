@@ -134,6 +134,8 @@ pub(crate) struct ExactProfiles {
     pub(crate) config_walks: HashMap<String, Option<Walk>>,
     /// What the walk of the stream of each lane reads.
     pub(crate) walks: HashMap<String, Walk>,
+    /// What the walk of each lane read of the surface features.
+    surfaces: HashMap<String, crate::carchive::surface_words::WalkedSurfaces>,
     /// The parameters of `Contents/Config-N` outside the feature objects, each with its length.
     pub(crate) loose_parameters: Vec<(String, f64)>,
     pub(crate) measured_lengths: HashMap<String, Vec<super::setbacks::MeasuredLength>>,
@@ -239,6 +241,41 @@ impl ExactProfiles {
     ) -> &[crate::carchive::references::ReferenceList] {
         let lists = self.slice(lane, |walk| &walk.reference_lists);
         in_span(lists, span, |list, at| list.at < at)
+    }
+
+    /// Keep what the walk of the lane `lane` read of the surface features.
+    pub(crate) fn insert_surfaces(
+        &mut self,
+        lane: &str,
+        surfaces: crate::carchive::surface_words::WalkedSurfaces,
+    ) {
+        self.surfaces.insert(lane.to_owned(), surfaces);
+    }
+
+    /// The closing words of the one surface feature in `span` of the lane
+    /// `lane`.
+    pub(crate) fn surface_words(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<crate::carchive::surface_words::SurfaceWords> {
+        let words = self.surfaces.get(lane)?.words.iter();
+        let mut words = words.filter(|(end, _)| span.start < *end && *end <= span.end);
+        let (_, first) = words.next()?;
+        words.next().is_none().then_some(*first)
+    }
+
+    /// The boxes of pieces in `span` of the lane `lane`, in stream order.
+    pub(crate) fn piece_boxes(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::surface_words::PieceBox] {
+        let surfaces = self.surfaces.get(lane);
+        let boxes = surfaces.map_or(&[][..], |surfaces| surfaces.boxes.as_slice());
+        let first = boxes.partition_point(|piece| piece.at < span.start);
+        let last = boxes.partition_point(|piece| piece.at < span.end);
+        boxes.get(first..last).unwrap_or_default()
     }
 
     pub(crate) fn thin_wall(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
