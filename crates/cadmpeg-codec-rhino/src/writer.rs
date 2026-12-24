@@ -11,7 +11,6 @@ mod convert;
 mod exact;
 mod materials;
 mod model;
-mod ordered;
 mod product;
 mod subd;
 pub(crate) mod target;
@@ -21,7 +20,7 @@ use model::{
 };
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::parallelism::{Ordered, Schedule};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::edge_ranges::{
     edges_with_directed_uses, unstated_edge_ranges, EdgeRangePlan,
@@ -31,6 +30,7 @@ use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::tessellation::MeshProperty;
@@ -133,11 +133,6 @@ const DEFAULT_RELATIVE_TOLERANCE: f64 = 0.01;
 /// The angular tolerance openNURBS states by default, written where the
 /// document states one above pi.
 const DEFAULT_ANGULAR_TOLERANCE: f64 = std::f64::consts::PI / 180.0;
-
-fn is_support(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> bool {
-    source
-        .is_some_and(|source| source.geometry_role == Some(cadmpeg_ir::SourceGeometryRole::Support))
-}
 
 /// Meshes for which the writer has no display-data form.
 fn withheld_display_meshes(ir: &CadIr) -> std::collections::BTreeSet<&str> {
@@ -442,13 +437,11 @@ fn brep_scopes(
                 .map(|(identity, region, shell, faces)| (identity, body, region, shell, faces)),
         );
     }
-    let build = |at: usize| {
+    let scopes = schedule.map(planned.len(), |at| {
         let (identity, body, region, shell, faces) = &planned[at];
         brep_scope(ir, &index, identity.clone(), body, region, shell, faces)
-    };
-    let Ordered { serial, parallel } =
-        schedule.ordered(planned.len(), &build, || Some(()), |(), at| build(at));
-    (serial.into_iter().chain(parallel).collect(), splits)
+    });
+    (scopes, splits)
 }
 
 /// The Brep scope of `faces`, which `shell` of `region` of `body` holds.
@@ -1424,6 +1417,23 @@ fn prepare_write(
     let compounds = convert::CompoundIndex::new(ir);
     let components = compounds.components(topology_curves.iter().copied().collect::<Vec<_>>());
     topology_curves.extend(components);
+    // The curve of a coedge has no field in a 3DM Brep and is no object of
+    // its own; a loss names the coedge.
+    topology_curves.extend(
+        (geometry.coedges.iter())
+            .filter_map(|coedge| Some(coedge.use_curve.as_ref()?.curve.as_str())),
+    );
+    // The point of a loop at one vertex belongs to the face, as the curves of
+    // its edges do, also where the face is left out with a loss.
+    let loop_vertices = (breps.iter())
+        .flat_map(|scope| &scope.ir.geometry.loops)
+        .flat_map(Loop::vertices)
+        .collect::<BTreeSet<_>>();
+    topology_points.extend(
+        (geometry.vertices.iter())
+            .filter(|vertex| loop_vertices.contains(&vertex.id))
+            .map(|vertex| vertex.point.as_str()),
+    );
     let mut materials = materials::MaterialPlan::prepare(ir)?;
     let mut point_bodies = point_scopes(ir);
     // One point object has one material.
@@ -1437,6 +1447,15 @@ fn prepare_write(
         held.extend(scope.held.iter().copied());
         topology_points.extend(scope.vertices.iter().map(|vertex| vertex.point.as_str()));
     }
+    let in_an_object = |carrier: CarrierRef<'_>| match carrier {
+        CarrierRef::Curve(id) => topology_curves.contains(id.as_str()),
+        CarrierRef::Surface(id) => topology_surfaces.contains(id.as_str()),
+        CarrierRef::Point(id) => topology_points.contains(id.as_str()),
+    };
+    // Topology with no Brep or point object is written as its carriers.
+    let used = UsedCarriers::of(geometry, WireCarriers::OfTheBody);
+    let loose =
+        LooseCarriers::beside_left_out(ctx, geometry, &used, |carrier| !in_an_object(carrier))?;
 
     let mut product_plan = product::ProductPlan::prepare(ir);
     let mut records = Records {
@@ -1459,9 +1478,8 @@ fn prepare_write(
     }
     let brep_inputs = breps.iter().zip(&brep_styles).collect::<Vec<_>>();
     let model = ModelIndex::new_model_only(ir);
-    let scope_writes = ordered::map_until_error(
+    let scope_writes = ctx.try_map_ordered_with(
         schedule,
-        ctx,
         &brep_inputs,
         |ctx, (scope, (style, face_styles))| {
             scope_write(
@@ -1474,13 +1492,13 @@ fn prepare_write(
                 face_styles,
             )
         },
-    );
+    )?;
     for (scope, write) in breps.iter().zip(scope_writes) {
         let ScopeWrite {
             pieces,
             findings: scope_findings,
             ranges,
-        } = write?;
+        } = write;
         records.omitted.extend(scope_findings.dropped);
         let mut unjoined_edges = std::collections::BTreeMap::<_, Vec<&str>>::new();
         for (reason, edge) in &scope_findings.unjoined {
@@ -1633,9 +1651,9 @@ fn prepare_write(
                 .map(String::as_str),
         );
     }
-    for point in geometry.points.iter().filter(|point| {
-        !topology_points.contains(point.id.as_str()) && !is_support(point.source_object.as_ref())
-    }) {
+    for point in
+        (geometry.points.iter()).filter(|point| loose.contains(CarrierRef::Point(&point.id)))
+    {
         let style = materials.object_style(&point.id, None, None);
         let built = point_record(point.position().get(), point.id.as_str(), None, style);
         if let Some(record) = records.admit(point.id.as_str(), built)? {
@@ -1690,38 +1708,26 @@ fn prepare_write(
             cut_names.push(body.id.as_str().to_owned());
         }
     }
-    let free = geometry
-        .curves
-        .iter()
+    let joined = (geometry.curves.iter())
         .filter(|curve| {
-            !topology_curves.contains(curve.id.as_str())
-                && !is_support(curve.source_object.as_ref())
+            loose.contains(CarrierRef::Curve(&curve.id)) && compounds.is_joined(curve.id.as_str())
         })
         .collect::<Vec<_>>();
-    let joined = free
-        .iter()
-        .map(|curve| curve.id.as_str())
-        .filter(|id| compounds.is_joined(id))
-        .collect::<Vec<_>>();
-    let nested = compounds.components(joined.iter().copied());
-    let free_by_id = free
-        .iter()
-        .map(|curve| (curve.id.as_str(), *curve))
-        .collect::<std::collections::HashMap<_, _>>();
+    let nested = compounds.components(joined.iter().map(|curve| curve.id.as_str()));
     let mut pending = joined
         .iter()
         .rev()
         .copied()
-        .filter(|id| !nested.contains(id))
+        .filter(|curve| !nested.contains(curve.id.as_str()))
         .collect::<Vec<_>>();
+    // The joined curves that are done, and the curves inside the written ones.
     let mut covered = BTreeSet::new();
-    while let Some(id) = pending.pop() {
+    let mut pieces = BTreeSet::new();
+    while let Some(curve) = pending.pop() {
+        let id = curve.id.as_str();
         if !covered.insert(id) {
             continue;
         }
-        let Some(curve) = free_by_id.get(id).copied() else {
-            continue;
-        };
         let style = materials.object_style(&curve.id, None, None);
         match joined_curve_record(ctx, &compounds, curve, style) {
             Ok(record) => {
@@ -1734,16 +1740,22 @@ fn prepare_write(
                 losses.push(RhinoLossCode::WriterCurveSplit.note(format!(
                     "{id} is written as a curve object for each of its pieces: {error}"
                 )));
-                pending.extend(compounds.joined_components(id).into_iter().rev());
+                for piece in compounds.direct_components(id).into_iter().rev() {
+                    if compounds.is_joined(piece.id.as_str()) {
+                        pending.push(piece);
+                    } else {
+                        pieces.insert(piece.id.as_str());
+                    }
+                }
             }
         }
     }
     let mut deflected = Vec::new();
-    for curve in free
-        .iter()
-        .copied()
-        .filter(|curve| !covered.contains(curve.id.as_str()))
-    {
+    for curve in geometry.curves.iter().filter(|curve| {
+        let id = curve.id.as_str();
+        !covered.contains(id)
+            && (pieces.contains(id) || loose.contains(CarrierRef::Curve(&curve.id)))
+    }) {
         let style = materials.object_style(&curve.id, None, None);
         let built = WritableObjectCurve::try_new(curve)
             .and_then(|writable| writable.payload())
@@ -1764,10 +1776,8 @@ fn prepare_write(
             }
         }
     }
-    for surface in geometry
-        .surfaces
-        .iter()
-        .filter(|surface| !topology_surfaces.contains(surface.id.as_str()))
+    for surface in (geometry.surfaces.iter())
+        .filter(|surface| loose.contains(CarrierRef::Surface(&surface.id)))
     {
         let style = materials.object_style(&surface.id, None, None);
         let built = WritableFaceSurface::try_new(surface)
@@ -1787,6 +1797,27 @@ fn prepare_write(
             written_carriers.insert(surface.id.as_str());
         }
     }
+    let mut withheld_supports = [0_usize; 3];
+    let mut associations = geometry
+        .subds
+        .iter()
+        .filter(|cage| cage.source_object.is_some())
+        .count();
+    for (carrier, source) in CarrierRef::all(geometry) {
+        let (kind, in_a_joint) = match carrier {
+            CarrierRef::Point(_) => (0, false),
+            CarrierRef::Curve(id) => {
+                let id = id.as_str();
+                (1, covered.contains(id) || pieces.contains(id))
+            }
+            CarrierRef::Surface(_) => (2, false),
+        };
+        if in_an_object(carrier) || loose.contains(carrier) || in_a_joint {
+            associations += usize::from(source.is_some());
+        } else {
+            withheld_supports[kind] += 1;
+        }
+    }
     let withheld = withheld_display_meshes(ir);
     for mesh in ir
         .model
@@ -1794,6 +1825,7 @@ fn prepare_write(
         .iter()
         .filter(|mesh| !withheld.contains(mesh.id.as_str()))
     {
+        associations += usize::from(mesh.source_object.is_some());
         let (own_name, own_visible) = match &mesh.of {
             cadmpeg_ir::tessellation::Meshed::Definition { name, visible, .. } => (
                 name.as_ref()
@@ -2068,6 +2100,28 @@ fn prepare_write(
          knot vector",
         periodic_flags_changed(ir, &written_carriers),
     ));
+    losses.extend(
+        RhinoLossCode::WriterValueOmitted.listed(
+            "writes these coedges on the curve of their edge, without the curve of their own",
+            (geometry.coedges.iter())
+                .filter(|coedge| coedge.use_curve.is_some() && held.contains(coedge.id.as_str()))
+                .map(|coedge| coedge.id.as_str()),
+        ),
+    );
+    if associations != 0 {
+        losses.push(RhinoLossCode::WriterSourceAssociationOmitted.note(format!(
+            "{associations} source-object association(s) were not written; a 3DM object holds \
+             no source-format object identity"
+        )));
+    }
+    if withheld_supports != [0; 3] {
+        let [points, curves, surfaces] = withheld_supports;
+        losses.push(RhinoLossCode::WriterSupportGeometryWithheld.note(format!(
+            "{points} support point record(s), {curves} support curve record(s) and {surfaces} \
+             support surface record(s) were withheld; Rhino cannot encode dependent standalone \
+             geometry"
+        )));
+    }
     Ok(WritePlan {
         materials: material_records,
         instance_definitions,

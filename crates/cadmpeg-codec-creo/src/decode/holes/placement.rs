@@ -113,26 +113,19 @@ pub(in crate::decode) fn plane_envelope_corners(
     ])
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(in crate::decode) struct CapOutline {
-    pub(in crate::decode) surface_id: u32,
-    pub(in crate::decode) origin: [f64; 3],
-    pub(in crate::decode) normal: [f64; 3],
-    pub(in crate::decode) corners: [[f64; 3]; 2],
-}
-
 /// The model axis a direction is aligned with, when it is aligned with one.
-pub(super) fn axis_aligned_with(direction: [f64; 3], component_tolerance: f64) -> Option<Axis> {
+pub(in crate::decode) fn axis_aligned_with(direction: [f64; 3]) -> Option<Axis> {
     Axis::ALL.into_iter().find(|axis| {
         direction[axis.index()].abs() > 1.0 - EPS_AXIS_ALIGNMENT
             && axis
                 .complement()
                 .iter()
-                .all(|other| direction[other.index()].abs() < component_tolerance)
+                .all(|other| direction[other.index()].abs() < EPS_AXIS_COMPONENT)
     })
 }
 
-pub(super) fn cap_square_center_radius(
+/// The center and the radius of the circle that fills a square cap outline.
+pub(in crate::decode) fn cap_square_center_radius(
     corners: [[f64; 3]; 2],
     axis: Axis,
 ) -> Option<([f64; 3], f64)> {
@@ -159,54 +152,35 @@ pub(super) fn cap_square_center_radius(
     ))
 }
 
-pub(in crate::decode) fn cylinder_from_single_cap_outline(
-    cap: CapOutline,
+/// The cylinder along `axis` whose caps have these centers and radii, when all
+/// caps have one center line and one radius. The first cap gives the origin.
+pub(in crate::decode) fn cylinder_from_cap_circles(
+    axis: [f64; 3],
+    aligned_axis: Axis,
+    caps: impl IntoIterator<Item = ([f64; 3], f64)>,
 ) -> Option<CylinderSurface> {
-    let axis = normalize(cap.normal)?;
-    let aligned_axis = axis_aligned_with(axis, EPS_AXIS_COMPONENT)?;
-    let (center, radius) = cap_square_center_radius(cap.corners, aligned_axis)?;
+    let radial = aligned_axis.complement().map(Axis::index);
+    let mut caps = caps.into_iter();
+    let (center, radius) = caps.next()?;
+    let agrees = |(other_center, other_radius): ([f64; 3], f64)| {
+        let scale = center
+            .into_iter()
+            .chain(other_center)
+            .chain([radius, other_radius])
+            .map(f64::abs)
+            .fold(1.0, f64::max);
+        radial.iter().all(|index| {
+            (center[*index] - other_center[*index]).abs() <= EPS_CENTER_AGREEMENT * scale
+        }) && (radius - other_radius).abs() <= EPS_RADIUS_AGREEMENT * scale
+    };
+    caps.all(agrees).then_some(())?;
     let mut ref_direction = [0.0; 3];
-    ref_direction[aligned_axis.complement()[0].index()] = 1.0;
+    ref_direction[radial[0]] = 1.0;
     CylinderSurface::try_new(
         Point3::from(center),
         Vector3::from(axis),
         Vector3::from(ref_direction),
         radius,
-    )
-    .ok()
-}
-
-pub(in crate::decode) fn hole_cylinder_from_cap_outlines(
-    caps: [CapOutline; 2],
-) -> Option<CylinderSurface> {
-    let placement = hole_placement(caps.map(|cap| (cap.surface_id, cap.origin, cap.normal)))?;
-    let axis = placement.1;
-    let aligned_axis = axis_aligned_with(axis, EPS_AXIS_COMPONENT)?;
-    let radial = aligned_axis.complement().map(Axis::index);
-    let (first_center, first_radius) = cap_square_center_radius(caps[0].corners, aligned_axis)?;
-    let (second_center, second_radius) = cap_square_center_radius(caps[1].corners, aligned_axis)?;
-    let centers = [first_center, second_center];
-    let radii = [first_radius, second_radius];
-    let scale = centers
-        .iter()
-        .flatten()
-        .chain(&radii)
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    if radial
-        .iter()
-        .any(|index| (centers[0][*index] - centers[1][*index]).abs() > EPS_CENTER_AGREEMENT * scale)
-        || (radii[0] - radii[1]).abs() > EPS_RADIUS_AGREEMENT * scale
-    {
-        return None;
-    }
-    let mut ref_direction = [0.0; 3];
-    ref_direction[radial[0]] = 1.0;
-    CylinderSurface::try_new(
-        Point3::from(centers[0]),
-        Vector3::from(axis),
-        Vector3::from(ref_direction),
-        radii[0],
     )
     .ok()
 }
@@ -220,7 +194,7 @@ pub(in crate::decode) fn cylinder_from_complementary_outline_bounds(
     };
     let origin = plane_surface.origin().get();
     let axis = unit_length(*plane_surface.frame().axis());
-    let aligned_axis = axis_aligned_with(axis, EPS_AXIS_COMPONENT)?;
+    let aligned_axis = axis_aligned_with(axis)?;
     let radial = aligned_axis.complement().map(Axis::index);
     let scale = bounds
         .iter()

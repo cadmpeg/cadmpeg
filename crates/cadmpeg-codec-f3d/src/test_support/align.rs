@@ -91,7 +91,7 @@ pub(crate) fn align_archive(
     }
     bytes.extend_from_slice(&constructor);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     super::manifest_fixture::write_synthetic_manifests(&mut zip, options);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", options)
         .unwrap();

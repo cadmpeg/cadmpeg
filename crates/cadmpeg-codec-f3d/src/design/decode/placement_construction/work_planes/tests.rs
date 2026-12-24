@@ -329,7 +329,7 @@ fn build_work_plane_test_archive(
     use std::io::{Cursor, Write};
     use zip::CompressionMethod;
 
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
 
@@ -746,7 +746,7 @@ fn work_plane_bind_feature_names_reports_undecoded_loss_on_corrupt_entry() {
     use zip::CompressionMethod;
 
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file(stream, stored).unwrap();

@@ -707,7 +707,7 @@ pub(super) fn project(
             continue;
         };
         if scope.enters_empty_state() {
-            first_solid(&mut operation);
+            first_body(&mut operation);
         }
         if marked {
             feature.unstated = Some(Unstated::Members);
@@ -722,25 +722,25 @@ pub(super) fn project(
     })
 }
 
-/// A join of a solid with the empty state makes a new body.
-fn first_solid(operation: &mut FeatureOperation) {
-    let Some(SolidOutput {
-        body: Some(BodyForm::Solid),
-        boolean: Some(boolean),
-    }) = operation.solid_output_mut()
-    else {
-        return;
+/// A join with the empty state makes a new body.
+fn first_body(operation: &mut FeatureOperation) {
+    let boolean = match operation {
+        FeatureOperation::BoundaryFill(fill) => &mut fill.boolean,
+        _ => match operation.solid_output_mut() {
+            Some(output) => &mut output.boolean,
+            None => return,
+        },
     };
     if !matches!(
         boolean,
-        Boolean::Apply {
+        Some(Boolean::Apply {
             op: BooleanOp::Join,
             ..
-        }
+        })
     ) {
         return;
     }
-    *boolean = Boolean::NewBody;
+    *boolean = Some(Boolean::NewBody);
     if let Some(settings) = operation.source_settings_mut() {
         settings.insert(
             cadmpeg_ir::codec_name!("f3d:operation"),
@@ -1563,14 +1563,14 @@ fn delete_faces(heal: Heal, source: &mut Source<'_>) -> FeatureOperation {
     }))
 }
 
-/// The cornered form lists its body and removed-face groups, their members and
-/// its walls. The shell is read from them although the reference table names other records.
-fn assume_cornered_table(
+/// The reference table of a shell lists its body and removed-face groups, their
+/// members and its walls. The shell is read from them although the table
+/// differs.
+fn assume_table(
     stored: &crate::records::feature::direct_face::DesignShellOperation,
-    slots: &crate::records::feature::direct_face::DesignShellWallSlots,
     source: &mut Source<'_>,
 ) {
-    let outside = slots
+    let outside = stored
         .outside
         .as_ref()
         .map(|wall| wall.thickness_record_index);
@@ -1588,45 +1588,15 @@ fn assume_cornered_table(
         .chain([stored.thickness_record_index])
         .chain(outside)
         .collect::<BTreeSet<_>>();
-    let others = source
-        .scope
-        .reference_members()
-        .values()
-        .copied()
-        .filter(|record| !listed.contains(record))
-        .collect::<BTreeSet<_>>();
-    if !others.is_empty() {
+    let table = source.scope.reference_members().values();
+    let table = table.copied().collect::<BTreeSet<_>>();
+    if table != listed {
+        let others = table.difference(&listed).collect::<BTreeSet<_>>();
+        let missing = listed.difference(&table).collect::<BTreeSet<_>>();
         source.assume(
             F3dLossCode::FeatureShellTableMembersAssumed,
             format_args!(
-                "the shell is read from its body and removed-face groups and its walls although the reference table also names the records {others:?} (DR-330)"
-            ),
-        );
-    }
-}
-
-/// A shell reads one group although the reference table of its scope differs
-/// from the members of that group.
-fn assume_table(
-    stored: &crate::records::feature::direct_face::DesignShellOperation,
-    group: Option<&DesignConstructionOperandGroup>,
-    source: &mut Source<'_>,
-) {
-    let Some(group) = group else {
-        return;
-    };
-    let table = source
-        .scope
-        .reference_members()
-        .values()
-        .copied()
-        .filter(|record| ![group.record_index, stored.thickness_record_index].contains(record));
-    if !table.eq(group.members().iter().map(|member| member.value)) {
-        source.assume(
-            F3dLossCode::FeatureShellTableMembersAssumed,
-            format_args!(
-                "the shell is read from group {} although the reference table differs from its members",
-                group.record_index
+                "the shell is read from its body and removed-face groups and its walls although the reference table also names the records {others:?} and leaves out {missing:?} (DR-330)"
             ),
         );
     }
@@ -1637,8 +1607,7 @@ fn shell(
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
     let mm = stored.thickness.get() * MM_PER_CM;
-    let slots = stored.wall_slots.as_ref();
-    let thickness = match slots.and_then(|slots| slots.outside.as_ref()) {
+    let thickness = match stored.outside.as_ref() {
         None => Thickness::OneSide {
             value: Some(source.owned(
                 PositiveLength::new(mm)?,
@@ -1674,10 +1643,7 @@ fn shell(
     let removed = source.group(DesignOperandRole::ROLE_0X10);
     let mut native_options = NativeOptions::new();
     let bodies = body_group.map(|group| source.members(Some(group), "the shelled bodies"));
-    match slots {
-        Some(slots) => assume_cornered_table(stored, slots, source),
-        None => assume_table(stored, removed.or(body_group), source),
-    }
+    assume_table(stored, source);
     if body_group.is_some() && removed.is_some() {
         source.assume(
             F3dLossCode::FeatureShellGroupRolesAssumed,
@@ -1708,10 +1674,7 @@ fn shell(
                 "the removed faces"
             };
             let removed = source.members(removed, operand);
-            match slots {
-                Some(slots) => expanded(removed, slots.tangent_chain, &mut native_options),
-                None => removed,
-            }
+            expanded(removed, stored.tangent_chain, &mut native_options)
         }
     };
     Some(FeatureOperation::Shell(Box::new(ShellFeature {
@@ -1719,7 +1682,7 @@ fn shell(
         removed,
         thickness: Some(thickness),
         faces: Vec::new(),
-        join: slots.map(|slots| offset_join(slots.rounded_corners)),
+        join: stored.rounded_corners.map(offset_join),
         face_meeting: None,
         native_options,
         source_settings: NativeOptions::new(),

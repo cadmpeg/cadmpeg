@@ -7,6 +7,7 @@
 use crate::history::BindingBudget;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{AtomicWorkPool, DecodeContext, ForkOptions, WorkBudget};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::Asset;
 use cadmpeg_ir::geometry::Surface;
@@ -1020,6 +1021,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_record_headers,
         &design.design_placement_constructions,
     )?;
+    crate::design::decode::placement_construction::joint_origins::bind(
+        &mut design.design_parameter_scopes,
+        &design.design_placement_constructions,
+    );
     if placements.unparsed != 0 {
         push_loss_vec(
             &mut losses,
@@ -2482,13 +2487,12 @@ fn extend_related_design_records(
             &chamfer_set_conflicts,
         ),
     );
-    let fillet_set_conflicts =
-        crate::design::decode::scopes::fillet_set::retain_consistent_fillet_sets(
-            &mut design.design_parameter_scopes,
-            &decoded_groups,
-            &design.design_fillet_radius_groups,
-            &prereqs.design_parameter_owners,
-        );
+    let fillet_set_conflicts = crate::design::decode::scopes::fillet_set::settle_fillet_sets(
+        &mut design.design_parameter_scopes,
+        &decoded_groups,
+        &mut design.design_fillet_radius_groups,
+        &prereqs.design_parameter_owners,
+    );
     profile_losses.extend(
         crate::design::decode::scopes::fillet_set::fillet_set_conflict_loss(&fillet_set_conflicts),
     );
@@ -2633,7 +2637,7 @@ fn extend_related_design_records(
     );
     if cadmpeg_core::parallelism() > 1 && design.asm_histories.len() > 1 {
         let histories = &design.asm_histories;
-        crate::scoped::ordered(histories.len(), |index| {
+        Schedule::at_once(cadmpeg_core::parallelism()).map(histories.len(), |index| {
             drop(histories[index].states_oldest_first());
         });
     }
@@ -2911,6 +2915,7 @@ fn extend_related_design_records(
         datum_inputs,
         timelines,
         &design.asm_histories,
+        &scope_histories,
     )?;
     crate::history::selection::bind_mirror_selection_planes(
         &mut design.design_parameter_scopes,

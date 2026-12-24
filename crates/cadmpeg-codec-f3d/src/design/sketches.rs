@@ -11,6 +11,8 @@ use cadmpeg_ir::design::ids::{
 };
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::design::regions::ArrangedEntity;
+use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
+use cadmpeg_ir::design::stated_relation::{SketchLocus, StoredOperand};
 use cadmpeg_ir::geometry::nurbs::{BsplineSurface, NurbsCurve};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -84,6 +86,21 @@ pub(crate) enum SketchGeometry {
 }
 
 impl SketchGeometry {
+    /// The line between the two ends of a line.
+    pub(crate) fn straight(&self) -> Option<Straight> {
+        match self.point_or_line()? {
+            Shape::Line(line) => Some(line),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn point_or_line(&self) -> Option<Shape> {
+        match self.curve()? {
+            curve @ (PlanarCurve::Point(_) | PlanarCurve::Line { .. }) => Shape::of_planar(curve),
+            _ => None,
+        }
+    }
+
     pub(crate) fn curve(&self) -> Option<&PlanarCurve> {
         match self {
             Self::Curve(curve) => Some(curve),
@@ -201,24 +218,6 @@ pub(crate) struct SketchConstraint {
     /// Whether a dimension drives the sketch, where its records say so.
     pub(crate) driving: Option<bool>,
     pub(crate) native_ref: Option<String>,
-}
-
-/// A point of a sketch: an entity, or a point of one.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum SketchLocus {
-    Entity(SketchEntityId),
-    Start(SketchEntityId),
-    End(SketchEntityId),
-    Center(SketchEntityId),
-}
-
-impl SketchLocus {
-    /// The entity that the point lies on.
-    pub(crate) fn entity(&self) -> &SketchEntityId {
-        match self {
-            Self::Entity(id) | Self::Start(id) | Self::End(id) | Self::Center(id) => id,
-        }
-    }
 }
 
 /// An axis of the plane of a sketch.
@@ -384,6 +383,19 @@ pub(crate) struct SketchNativeOperand {
     pub(crate) field: Option<NativeOperandField>,
     pub(crate) object_index: Option<u32>,
     pub(crate) native_ref: Option<String>,
+}
+
+impl<'a> From<&'a SketchNativeOperand> for StoredOperand<'a> {
+    fn from(operand: &'a SketchNativeOperand) -> Self {
+        let field = operand.field.as_ref();
+        Self {
+            kind: &operand.native_kind,
+            field: field.map(|field| &field.name),
+            role: field.and_then(|field| field.role),
+            index: operand.object_index,
+            record: operand.native_ref.as_deref(),
+        }
+    }
 }
 
 /// A relation or a dimension, of its operands.
@@ -719,6 +731,26 @@ pub(crate) enum SpatialSketchGeometry {
 }
 
 impl SpatialSketchGeometry {
+    /// The line between the two ends of a line.
+    pub(crate) fn straight(&self) -> Option<Straight> {
+        match self.point_or_line()? {
+            Shape::Line(line) => Some(line),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn point_or_line(&self) -> Option<Shape> {
+        let at = |point: &FinitePoint3| {
+            let point = point.get();
+            Vector3::new(point.x, point.y, point.z)
+        };
+        match self {
+            Self::Point { position } => Some(Shape::Point(at(position))),
+            Self::Line { start, end } => Straight::segment(at(start), at(end)).map(Shape::Line),
+            _ => None,
+        }
+    }
+
     pub(crate) fn point(position: Point3) -> Option<Self> {
         Some(Self::Point {
             position: FinitePoint3::new(position)?,

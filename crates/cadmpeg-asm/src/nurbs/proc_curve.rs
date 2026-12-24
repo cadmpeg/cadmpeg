@@ -3,13 +3,10 @@
 
 use crate::analytic;
 use crate::kernel_header::RefWidth;
-use crate::nurbs::blend::{
-    decode_optional_rolling_ball_surface, decode_rolling_ball_side, optional_rolling_ball_surface,
-    surface_ranges,
-};
+use crate::nurbs::blend::{optional_rolling_ball_surface, surface_ranges};
 use crate::nurbs::core::{
     curve_block, owned_curve_cache_resolving_refs, owned_surface_cache_resolving_refs,
-    solved_curve_block, surface_block, take_curve_block, take_surface_block,
+    solved_curve_block, surface_block, take_curve_block,
 };
 use crate::nurbs::pcurve::{pcurve_block_with_end, take_pcurve_block};
 use crate::nurbs::proc_surface::{
@@ -18,8 +15,7 @@ use crate::nurbs::proc_surface::{
 };
 use crate::nurbs::reader::{
     decode_nullable, normalized, take_bool, take_double_payload, take_float_array_payloads,
-    take_native_ident, take_native_string, take_native_vec3, take_range_value, take_tagged_int,
-    Nullable, LEN_TO_MM,
+    take_native_ident, take_native_vec3, take_tagged_int, Nullable, LEN_TO_MM,
 };
 use crate::nurbs::subtypes::{
     find_owned_intcurve_subtype, find_owned_subtype_marker, subtype_span,
@@ -1503,12 +1499,6 @@ pub fn spring_patch_layout(bytes: &[u8], int_width: RefWidth) -> Option<SpringPa
     })
 }
 
-/// Writable radius-law payloads in a rolling-ball blend surface subtype.
-pub struct RollingBallPatchLayout {
-    /// Byte offsets of the two radius-law doubles.
-    pub radii: [usize; 2],
-}
-
 /// Writable leading fields in a translational-extrusion surface subtype.
 pub struct ExtrusionPatchLayout {
     /// Byte offsets of the two parameter-interval doubles.
@@ -1656,57 +1646,6 @@ pub fn extrusion_patch_layout(bytes: &[u8], int_width: RefWidth) -> Option<Extru
         direction,
         native_position,
     })
-}
-
-/// Locate the rolling-ball radius pair by walking both supports and the slice curve.
-pub fn rolling_ball_patch_layout(
-    bytes: &[u8],
-    int_width: RefWidth,
-) -> Option<Result<RollingBallPatchLayout, cadmpeg_core::decode::ResourceLimit>> {
-    let names: [&[u8]; 6] = [
-        b"rb_blend_spl_sur",
-        b"rbblnsur",
-        b"pipe_spl_sur",
-        b"pipesur",
-        b"sss_blend_spl_sur",
-        b"sssblndsur",
-    ];
-    let (start, name_len) = find_owned_subtype_marker(bytes, &names, int_width)
-        .map(|(start, name)| (start, name.len()))?;
-    let span = subtype_span(bytes, start, int_width)?.bytes();
-    let payload_start = name_len + 3;
-    let radii = (|| {
-        let mut position = payload_start;
-        take_tagged_int(span, &mut position, 0x04, int_width)?;
-        for _ in 0..2 {
-            match decode_rolling_ball_side(span, &mut position, int_width)? {
-                Ok(_) => {}
-                Err(limit) => return Some(Err(limit)),
-            }
-        }
-        take_curve_block(span, &mut position, int_width)?;
-        Some(Ok([
-            start + take_double_payload(span, &mut position)?,
-            start + take_double_payload(span, &mut position)?,
-        ]))
-    })()
-    .or_else(|| {
-        let mut position = payload_start;
-        for _ in 0..2 {
-            take_native_string(span, &mut position, int_width)?;
-            let support_kind = take_native_ident(span, &mut position)?;
-            if !matches!(support_kind.as_str(), "plane" | "sphere" | "cone" | "torus") {
-                return None;
-            }
-            take_surface_block(span, &mut position, int_width)?;
-        }
-        take_curve_block(span, &mut position, int_width)?;
-        Some(Ok([
-            start + take_double_payload(span, &mut position)?,
-            start + take_double_payload(span, &mut position)?,
-        ]))
-    })?;
-    Some(radii.map(|radii| RollingBallPatchLayout { radii }))
 }
 
 /// Embedded cache-first base curve: a direct NURBS block, an analytic
@@ -2071,7 +2010,7 @@ fn embedded_surface_curve(
         .or_else(|| cache_first_surface_curve(ctx, toks, position, family, table))
 }
 
-/// Decode a form-2 `par_int_cur` scope into the curve it denotes.
+/// Decode a form-1 or form-2 `par_int_cur` scope into the curve it denotes.
 ///
 /// Form 2 replaces the solved cache and its fit tolerance with a bool-gated
 /// curve interval and a closed-form enum; the members from the supports onward
@@ -2079,59 +2018,11 @@ fn embedded_surface_curve(
 /// occupied support surface restricted to the parameter curve in the matching
 /// slot.
 ///
-/// Only a pcurve that holds one surface parameter constant across the support's
-/// whole domain in the other is decoded: that restriction is exactly a NURBS
-/// curve of the support's degree over the support's knot vector. Any other
-/// pcurve denotes a curve a NURBS cache can only approximate, so it is refused.
-pub fn decode_par_int_cur_isoline(
-    scope: &[u8],
-    int_width: RefWidth,
-) -> Option<Result<NurbsCurve, cadmpeg_core::decode::ResourceLimit>> {
-    let names: [&[u8]; 2] = [b"par_int_cur", b"parcur"];
-    let (start, name) = find_owned_subtype_marker(scope, &names, int_width)?;
-    let mut position = start + name.len() + 3;
-    (take_tagged_int(scope, &mut position, 0x04, int_width)? > 0).then_some(())?;
-    (take_tagged_int(scope, &mut position, 0x15, int_width)? == 2).then_some(())?;
-    take_range_value(scope, &mut position)?;
-    take_range_value(scope, &mut position)?;
-    take_tagged_int(scope, &mut position, 0x15, int_width)?;
-    let supports = [
-        decode_optional_rolling_ball_surface(scope, &mut position, int_width)?
-            .value()
-            .map(|support| support.surface),
-        decode_optional_rolling_ball_surface(scope, &mut position, int_width)?
-            .value()
-            .map(|support| support.surface),
-    ];
-    let pcurves = [
-        decode_nullable_embedded_pcurve(scope, &mut position, int_width)?.value(),
-        decode_nullable_embedded_pcurve(scope, &mut position, int_width)?.value(),
-    ];
-    // The support-slot selector puts the parametric support and its parameter
-    // curve in the same slot and nulls the other; a support without its pcurve,
-    // or two occupied slots, is not this construction.
-    let occupied: Vec<usize> = (0..2)
-        .filter(|slot| supports[*slot].is_some() || pcurves[*slot].is_some())
-        .collect();
-    let [slot] = occupied.as_slice() else {
-        return None;
-    };
-    let (Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(support))), Some(pcurve)) =
-        (&supports[*slot], &pcurves[*slot])
-    else {
-        return None;
-    };
-    surface_isoline_along(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        support,
-        pcurve,
-    )
-    .transpose()
-}
-
-/// Decode a form-1 or form-2 `par_int_cur` scope into the curve it denotes.
-/// Token-space counterpart of [`decode_par_int_cur_isoline`], extended with
-/// analytic support isolines and planar linear pcurves.
+/// Only a pcurve that holds one surface parameter constant is decoded, over the
+/// whole domain of a spline support in the other parameter: that restriction is
+/// exactly a NURBS curve of the support's degree over the support's knot vector.
+/// Any other pcurve denotes a curve a NURBS cache can only approximate, so it is
+/// refused. A linear pcurve on a plane is exact too.
 pub(crate) fn par_int_cur_isoline(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scope: &[Token],
@@ -3186,7 +3077,7 @@ fn decode_embedded_surface(
     position: &mut usize,
     int_width: RefWidth,
 ) -> Option<SurfaceGeometry> {
-    decode_embedded_surface_fields(bytes, position, int_width, false).map(|support| support.surface)
+    crate::nurbs::toks::read_payload(bytes, position, int_width, embedded_surface)
 }
 
 /// Decode one embedded analytic or spline support surface.
@@ -3313,30 +3204,6 @@ fn embedded_surface_fields(cur: &mut Cur<'_>, preserve_ranges: bool) -> Option<E
         surface,
         chart,
         ranges,
-    })
-}
-
-/// [`embedded_surface_with_ranges`] over the bytes at `position`, advanced
-/// past the support.
-pub(super) fn decode_embedded_surface_with_ranges(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-) -> Option<(SurfaceGeometry, [[Option<f64>; 2]; 2])> {
-    decode_embedded_surface_fields(bytes, position, int_width, true)
-        .map(|support| (support.surface, support.ranges))
-}
-
-/// [`embedded_surface_fields`] over the bytes at `position`, advanced past the
-/// support.
-fn decode_embedded_surface_fields(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-    preserve_ranges: bool,
-) -> Option<EmbeddedSupport> {
-    crate::nurbs::toks::read_payload(bytes, position, int_width, |cur| {
-        embedded_surface_fields(cur, preserve_ranges)
     })
 }
 

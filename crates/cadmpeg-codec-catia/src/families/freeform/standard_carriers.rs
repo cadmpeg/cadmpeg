@@ -400,15 +400,10 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
                     cadmpeg_ir::Exactness::Derived,
                 )?;
                 ctx.charge_entities(1, "admit CATIA journal procedural offset")?;
-                ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-                    construction.clone(),
-                    definition,
-                    None,
-                ));
-                surface.geometry = SurfaceGeometry::Procedural {
-                    construction,
-                    cache: Some(solved),
-                };
+                let procedural = ProceduralSurface::new(construction, definition, None);
+                surface.geometry = SurfaceGeometry::Solved(solved);
+                surface.attach(&procedural).map_err(CodecError::malformed)?;
+                ir.geometry.procedural_surfaces.push(procedural);
                 annotations.derived(&surface.id, "geometry")?;
             }
             ResolvedJournalSurface::Extrusion {
@@ -496,15 +491,10 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
                     },
                 )?;
                 ctx.charge_entities(1, "admit CATIA journal procedural extrusion")?;
-                ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-                    construction.clone(),
-                    definition,
-                    record_bounds,
-                ));
-                surface.geometry = SurfaceGeometry::Procedural {
-                    construction,
-                    cache: Some(SolvedSurfaceGeometry::Nurbs(solved)),
-                };
+                let procedural = ProceduralSurface::new(construction, definition, record_bounds);
+                surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(solved));
+                surface.attach(&procedural).map_err(CodecError::malformed)?;
+                ir.geometry.procedural_surfaces.push(procedural);
                 annotations.derived(&surface.id, "geometry")?;
             }
         }
@@ -1032,7 +1022,7 @@ impl<'a> CarrierResolver<'a> {
                 .get(&carrier.byte_offset())
                 .and_then(|cone| match b2_cone_geometry(cone) {
                     SurfaceGeometry::Solved(solved) => {
-                        Some((solved, ConsolidatedCarrierChart::cone(cone)))
+                        Some((solved, ConsolidatedCarrierChart::Cone { cone }))
                     }
                     SurfaceGeometry::Procedural { .. } => None,
                 })),
@@ -1188,24 +1178,16 @@ impl<'a> CarrierResolver<'a> {
                 )
             }
             other => {
-                let Some(shifted) = offset_analytic_surface(other, distance) else {
-                    return Ok(None);
-                };
-                let chart = match (base_chart, other) {
-                    (
-                        ConsolidatedCarrierChart::Cone { cone, axial_shift },
-                        SolvedSurfaceGeometry::Cone(base),
-                    ) => {
-                        // The offset moves the apex, and a point moves along its normal.
-                        let (sine, cosine) = base.half_angle().get().sin_cos();
-                        ConsolidatedCarrierChart::Cone {
-                            cone,
-                            axial_shift: axial_shift + distance * cosine * cosine / sine,
-                        }
+                let offset = match other.analytic_offset(distance) {
+                    Some(offset) => offset,
+                    // An elliptical cone, or an offset through the apex of a
+                    // cone, has only the construction to state the offset.
+                    None if matches!(other, SolvedSurfaceGeometry::Cone(_)) => {
+                        SolvedSurfaceGeometry::Unknown { record: None }
                     }
-                    (chart, _) => chart,
+                    None => return Ok(None),
                 };
-                (shifted, None, chart)
+                (offset, None, base_chart)
             }
         };
         Ok(Some((
@@ -2261,88 +2243,6 @@ fn decode_u32_jet_pcurve_payload(
         "u32le consolidated quintic UV jet",
     )?;
     Some((support_ref, pcurve, range))
-}
-
-/// Offset an analytic surface along its unit normal by signed `distance`.
-pub(in crate::families) fn offset_analytic_surface(
-    base: &SolvedSurfaceGeometry,
-    distance: f64,
-) -> Option<SolvedSurfaceGeometry> {
-    if !distance.is_finite() {
-        return None;
-    }
-    match base {
-        SolvedSurfaceGeometry::Plane(plane) => {
-            let axis = *plane.frame().axis().as_raw();
-            let origin = FinitePoint3::new(plane.origin().get().translated(axis, distance))?;
-            Some(SolvedSurfaceGeometry::Plane(PlaneSurface::new(
-                origin,
-                *plane.frame(),
-            )))
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            let radius =
-                cadmpeg_ir::scalar::PositiveLength::new(cylinder.radius().get() + distance)?;
-            Some(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::new(
-                    cylinder.origin(),
-                    *cylinder.frame(),
-                    radius,
-                ),
-            ))
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => {
-            if sphere.radius().get() <= 0.0 {
-                return None;
-            }
-            let radius = cadmpeg_ir::scalar::PositiveLength::new(sphere.radius().get() + distance)?;
-            Some(SolvedSurfaceGeometry::Sphere(
-                cadmpeg_ir::geometry::analytic::SphereSurface::new(
-                    sphere.center(),
-                    *sphere.frame(),
-                    cadmpeg_ir::scalar::NonZeroLength::from(radius),
-                ),
-            ))
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            if torus.minor_radius().get() <= 0.0 {
-                return None;
-            }
-            let minor =
-                cadmpeg_ir::scalar::PositiveLength::new(torus.minor_radius().get() + distance)?;
-            Some(SolvedSurfaceGeometry::Torus(
-                cadmpeg_ir::geometry::analytic::TorusSurface::new(
-                    torus.center(),
-                    *torus.frame(),
-                    torus.major_radius(),
-                    cadmpeg_ir::scalar::NonZeroLength::from(minor),
-                ),
-            ))
-        }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            const CONE_OFFSET_EXACT_TOLERANCE: f64 = 1.0e-12;
-            if (cone.ratio().get() - 1.0).abs() > CONE_OFFSET_EXACT_TOLERANCE {
-                return None;
-            }
-            let sin_half = cone.half_angle().get().sin();
-            if !sin_half.is_finite() || sin_half.abs() <= CONE_OFFSET_EXACT_TOLERANCE {
-                return None;
-            }
-            let shift = -distance / sin_half;
-            let axis = *cone.frame().axis().as_raw();
-            let origin = FinitePoint3::new(cone.origin().get().translated(axis, shift))?;
-            Some(SolvedSurfaceGeometry::Cone(
-                cadmpeg_ir::geometry::analytic::ConeSurface::new(
-                    origin,
-                    *cone.frame(),
-                    cone.radius(),
-                    cone.ratio(),
-                    cone.half_angle(),
-                ),
-            ))
-        }
-        _ => None,
-    }
 }
 
 #[inline(never)]

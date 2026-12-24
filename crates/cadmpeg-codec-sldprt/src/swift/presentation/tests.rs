@@ -862,16 +862,54 @@ fn transferred(projected: &[PmiAnnotation]) -> (Vec<String>, Vec<String>) {
     )
 }
 
+/// The tolerances that state that they have datums which do not read.
+fn marked(projected: &[PmiAnnotation]) -> Vec<&str> {
+    projected
+        .iter()
+        .filter(|annotation| annotation.unstated.is_some())
+        .filter_map(|annotation| annotation.id.as_str().strip_prefix("sldprt:model:pmi#"))
+        .collect()
+}
+
 #[test]
-fn a_modified_datum_label_withholds_the_display_datum_systems() {
+fn a_row_with_a_modified_or_common_datum_marks_its_tolerance() {
+    let rows: [&[&str]; 4] = [
+        &["D", "<MOD-MMC>", "G", "H"],
+        &["D-G", "H"],
+        &["D-K", "H"],
+        &["", "", "", "D", "G", "", "", "", "", "", ""],
+    ];
+    for upper in rows {
+        let projected = composite_transfer(
+            &[
+                ("<GTOL-SPROF>", "2", upper),
+                ("<GTOL-SPROF>", "0.2", &["D"]),
+            ],
+            composite_projected(),
+        );
+        assert_eq!(
+            transferred(&projected),
+            (vec![], vec!["D".to_owned()]),
+            "{upper:?}"
+        );
+        assert_eq!(marked(&projected), ["A1"], "{upper:?}");
+    }
+}
+
+#[test]
+fn a_compartment_with_a_number_names_no_datum() {
     let projected = composite_transfer(
         &[
-            ("<GTOL-SPROF>", "2", &["D", "<MOD-MMC>", "G", "H"]),
+            ("<GTOL-SPROF>", "2", &["D", "G", "1.5-2"]),
             ("<GTOL-SPROF>", "0.2", &["D"]),
         ],
         composite_projected(),
     );
-    assert_eq!(transferred(&projected), (vec![], vec![]));
+    assert_eq!(
+        transferred(&projected),
+        (vec!["D".to_owned(), "G".to_owned()], vec!["D".to_owned()])
+    );
+    assert!(marked(&projected).is_empty());
 }
 
 #[test]
@@ -888,12 +926,7 @@ fn a_drawn_datum_that_does_not_transfer_leaves_its_tolerance_marked() {
     projected.retain(|annotation| annotation.id != pmi("G"));
     let projected = composite_transfer_in(&root, COMPOSITE_ROWS, projected);
     assert_eq!(transferred(&projected), (vec![], vec!["D".to_owned()]));
-    let marked: Vec<_> = projected
-        .iter()
-        .filter(|annotation| annotation.unstated.is_some())
-        .map(|annotation| annotation.id.as_str())
-        .collect();
-    assert_eq!(marked, ["sldprt:model:pmi#A1"]);
+    assert_eq!(marked(&projected), ["A1"]);
 }
 
 #[test]
@@ -921,11 +954,12 @@ fn a_drawn_row_states_the_datums_that_the_stored_references_do_not() {
 }
 
 #[test]
-fn an_ambiguous_datum_label_withholds_the_display_datum_systems() {
+fn an_ambiguous_datum_label_marks_each_tolerance_that_names_it() {
     let mut projected = composite_projected();
     projected.push(datum("D2", "D"));
     let projected = composite_transfer(COMPOSITE_ROWS, projected);
     assert_eq!(transferred(&projected), (vec![], vec![]));
+    assert_eq!(marked(&projected), ["A1", "A1:lower-tier"]);
 }
 
 #[test]
@@ -958,6 +992,7 @@ fn a_disagreeing_datum_system_withholds_the_display_datum_systems() {
     });
     let projected = composite_transfer(COMPOSITE_ROWS, projected);
     assert_eq!(transferred(&projected), (vec!["G".to_owned()], vec![]));
+    assert_eq!(marked(&projected), ["A1:lower-tier"]);
 }
 
 #[test]
@@ -970,6 +1005,7 @@ fn tier_literals_whose_ratio_differs_from_the_magnitudes_withhold_the_tier_datum
         composite_projected(),
     );
     assert_eq!(transferred(&projected), (vec![], vec![]));
+    assert_eq!(marked(&projected), ["A1", "A1:lower-tier"]);
 }
 
 /// The loss codes of a decode whose two flatness displays select faces, the

@@ -43,9 +43,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimit, WorkBudget};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
-use crate::annotations::{AnnotationBuilder, AnnotationKey, Annotations, FieldName, Qualifier};
+use crate::annotations::{
+    AnnotationBuilder, AnnotationKey, Annotations, ExactnessNote, FieldName, Qualifier,
+};
 use crate::codec::loss::DecodeLossCode;
 use crate::document::Topology;
 use crate::eval::admission::ModelEvaluationPass;
@@ -867,7 +870,7 @@ const CONVERTED: [&str; 7] = [
 /// Whether the annotations mark the record computed rather than read: the
 /// record is not byte-exact, or a field other than its `tolerance` is not,
 /// other than a [`CONVERTED`] field that is derived.
-fn note_is_computed(note: &crate::annotations::ExactnessNote) -> bool {
+fn note_is_computed(note: &ExactnessNote) -> bool {
     note.entity() != Exactness::ByteExact
         || note
             .fields()
@@ -879,61 +882,30 @@ fn note_is_computed(note: &crate::annotations::ExactnessNote) -> bool {
             })
 }
 
-fn build_computed_keys(
-    annotations: &Annotations,
+fn build_computed_keys<'a>(
+    annotations: &'a Annotations,
     workers: usize,
-) -> HashSet<&str, FastBuildHasher> {
+) -> HashSet<&'a str, FastBuildHasher> {
+    let computed = |(key, note): (&'a AnnotationKey, &ExactnessNote)| {
+        note_is_computed(note).then_some(key.as_str())
+    };
     let exactness = annotations.exactness();
-    if exactness.is_empty() {
-        return HashSet::with_hasher(FastBuildHasher::default());
+    if workers <= 1 || exactness.len() < 1024 {
+        return exactness.iter().filter_map(computed).collect();
     }
-    if workers > 1 && exactness.len() >= 1024 {
-        let entries: Vec<(&str, &crate::annotations::ExactnessNote)> =
-            exactness.iter().map(|(k, v)| (k.as_str(), v)).collect();
-        let chunks: Vec<&[(&str, &crate::annotations::ExactnessNote)]> = entries
-            .chunks(entries.len().div_ceil(workers).max(256))
-            .collect();
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let collected = std::sync::Mutex::new(Vec::new());
-        let worker = || {
-            let mut local = Vec::new();
-            loop {
-                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(chunk) = chunks.get(idx) else {
-                    break;
-                };
-                for &(key, note) in *chunk {
-                    if note_is_computed(note) {
-                        local.push(key);
-                    }
-                }
-            }
-            if !local.is_empty() {
-                collected
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(local);
-            }
-        };
-        let helpers = workers.min(chunks.len()) - 1;
-        cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
-        let parts = collected
-            .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let total: usize = parts.iter().map(Vec::len).sum();
-        let mut set = HashSet::with_capacity_and_hasher(total, FastBuildHasher::default());
-        for part in parts {
-            set.extend(part);
-        }
-        return set;
-    }
-    let mut set = HashSet::with_hasher(FastBuildHasher::default());
-    for (key, note) in exactness {
-        if note_is_computed(note) {
-            set.insert(key.as_str());
-        }
-    }
-    set
+    let entries: Vec<_> = exactness.iter().collect();
+    let chunks: Vec<_> = entries
+        .chunks(entries.len().div_ceil(workers).max(256))
+        .collect();
+    let parts: Vec<Vec<&str>> = Schedule::at_once(workers).map(chunks.len(), |at| {
+        chunks[at].iter().copied().filter_map(computed).collect()
+    });
+    let mut keys = HashSet::with_capacity_and_hasher(
+        parts.iter().map(Vec::len).sum(),
+        FastBuildHasher::default(),
+    );
+    keys.extend(parts.into_iter().flatten());
+    keys
 }
 
 /// The distance of each vertex from each carrier it was measured from, by the
@@ -1111,55 +1083,25 @@ fn build_vertex_positions<'ir>(
     workers: usize,
 ) -> HashMap<&'ir str, Point3, FastBuildHasher> {
     let vertices = &ir.geometry.vertices;
-    if workers > 1 && !cfg!(target_arch = "wasm32") && vertices.len() >= 1024 {
-        let kept: Vec<&'ir str> = vertices
-            .iter()
-            .filter(|vertex| read(vertex.id.as_str()) && read(vertex.point.as_str()))
-            .map(|vertex| vertex.id.as_str())
-            .collect();
-        let chunks: Vec<&[&'ir str]> = kept.chunks(kept.len().div_ceil(workers).max(256)).collect();
-        if chunks.len() > 1 {
-            let results: Vec<std::sync::Mutex<Vec<(&'ir str, Point3)>>> = (0..chunks.len())
-                .map(|_| std::sync::Mutex::new(Vec::new()))
-                .collect();
-            let next = std::sync::atomic::AtomicUsize::new(0);
-            let run = || loop {
-                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(chunk) = chunks.get(idx) else {
-                    break;
-                };
-                let local: Vec<(&'ir str, Point3)> = chunk
-                    .iter()
-                    .filter_map(|&id| {
-                        let (position, _) = index.vertex_position(id)?;
-                        Some((id, *position))
-                    })
-                    .collect();
-                *results[idx]
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = local;
-            };
-            let helpers = workers.min(chunks.len()) - 1;
-            cadmpeg_core::parallelism::join_pool(helpers, &run, run);
-            let mut map = HashMap::with_capacity_and_hasher(kept.len(), FastBuildHasher::default());
-            for part in results {
-                map.extend(
-                    part.into_inner()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner),
-                );
-            }
-            return map;
-        }
-    }
+    let kept = vertices
+        .iter()
+        .filter(|vertex| read(vertex.id.as_str()) && read(vertex.point.as_str()))
+        .map(|vertex| vertex.id.as_str());
+    let position = |id: &'ir str| {
+        let (position, _) = index.vertex_position(id)?;
+        Some((id, *position))
+    };
     let mut map = HashMap::with_capacity_and_hasher(vertices.len(), FastBuildHasher::default());
+    if workers <= 1 || vertices.len() < 1024 {
+        map.extend(kept.filter_map(position));
+        return map;
+    }
+    let kept: Vec<&'ir str> = kept.collect();
+    let chunk = kept.len().div_ceil(workers).max(256);
     map.extend(
-        vertices
-            .iter()
-            .filter(|vertex| read(vertex.id.as_str()) && read(vertex.point.as_str()))
-            .filter_map(|vertex| {
-                let (position, _) = index.vertex_position(vertex.id.as_str())?;
-                Some((vertex.id.as_str(), *position))
-            }),
+        Schedule::at_once(workers)
+            .map_chunks(&kept, chunk, |id| position(id))
+            .flatten(),
     );
     map
 }
@@ -1175,18 +1117,16 @@ fn surface_distance(
     let Some(solved) = surface.solved() else {
         return Ok(None);
     };
-    let parameters = match solved {
-        SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            crate::eval::nurbs_surface_closest_parameter_with_budget(
-                ctx,
-                nurbs,
-                point,
-                None,
-                &WorkBudget::new(SURFACE_PROJECTION_WORK),
-            )?
-        }
-        _ => crate::eval::analytic_surface_parameters_solved(solved, point),
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = solved else {
+        return Ok(solved.signed_distance(point).map(f64::abs));
     };
+    let parameters = crate::eval::nurbs_surface_closest_parameter_with_budget(
+        ctx,
+        nurbs,
+        point,
+        None,
+        &WorkBudget::new(SURFACE_PROJECTION_WORK),
+    )?;
     let Some(parameters) = parameters else {
         return Ok(None);
     };

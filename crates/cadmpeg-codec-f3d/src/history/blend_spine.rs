@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edge that a constant-radius blend face replaces.
 
+use super::topology_rows::unique_rows;
 use crate::history_records::AsmHistoricalTopology;
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -105,9 +106,12 @@ impl CylinderAxis {
 /// The axis line of each surface with one cylinder row whose origin is
 /// finite and whose direction is finite and nonzero.
 pub(super) fn cylinder_axes(result: &AsmHistoricalTopology) -> FastMap<i64, CylinderAxis> {
-    unique_rows(&result.surface_cylinders, |row| {
-        (row.surface, (row.origin, row.axis, row.radius))
-    })
+    unique_rows(
+        result
+            .surface_cylinders
+            .iter()
+            .map(|row| (row.surface, (row.origin, row.axis, row.radius))),
+    )
     .into_iter()
     .filter_map(|(surface, row)| {
         let (origin, axis, radius) = row?;
@@ -127,21 +131,39 @@ pub(super) fn cylinder_axes(result: &AsmHistoricalTopology) -> FastMap<i64, Cyli
 /// The interior point of each sampled edge, or `None` for an edge with two
 /// samples or a non-finite point.
 pub(super) fn edge_points(topology: &AsmHistoricalTopology) -> FastMap<i64, Option<Point3>> {
-    unique_rows(&topology.edge_samples, |row| (row.edge, row.interior))
-        .into_iter()
-        .map(|(edge, point)| (edge, point.filter(|point| finite(*point))))
-        .collect()
+    unique_rows(
+        topology
+            .edge_samples
+            .iter()
+            .map(|row| (row.edge, row.interior)),
+    )
+    .into_iter()
+    .map(|(edge, point)| (edge, point.filter(|point| finite(*point))))
+    .collect()
 }
 
 /// The start and end points of each edge with a vertex row, or `None` for an
 /// edge with two vertex rows, a vertex without one point row, or a point
 /// without one finite position.
 pub(super) fn edge_ends(topology: &AsmHistoricalTopology) -> FastMap<i64, Option<[Point3; 2]>> {
-    let vertices = unique_rows(&topology.edge_vertices, |row| {
-        (row.edge, [row.start_vertex, row.end_vertex])
-    });
-    let points = unique_rows(&topology.vertex_points, |row| (row.entity, row.carrier));
-    let positions = unique_rows(&topology.point_positions, |row| (row.point, row.position));
+    let vertices = unique_rows(
+        topology
+            .edge_vertices
+            .iter()
+            .map(|row| (row.edge, [row.start_vertex, row.end_vertex])),
+    );
+    let points = unique_rows(
+        topology
+            .vertex_points
+            .iter()
+            .map(|row| (row.entity, row.carrier)),
+    );
+    let positions = unique_rows(
+        topology
+            .point_positions
+            .iter()
+            .map(|row| (row.point, row.position)),
+    );
     let position = |vertex| {
         unique(&points, vertex)
             .and_then(|point| unique(&positions, point))
@@ -168,9 +190,12 @@ pub(super) fn plane_rows(
         .chain(topology.surface_axes.iter().map(|row| row.surface))
         .chain(topology.surface_radii.iter().map(|row| row.surface))
         .collect::<FastSet<_>>();
-    let mut planes = unique_rows(&topology.surface_planes, |row| {
-        (row.surface, (row.origin, row.normal))
-    });
+    let mut planes = unique_rows(
+        topology
+            .surface_planes
+            .iter()
+            .map(|row| (row.surface, (row.origin, row.normal))),
+    );
     for (surface, plane) in &mut planes {
         if curved.contains(surface) {
             *plane = None;
@@ -183,25 +208,6 @@ fn finite(point: Point3) -> bool {
     point.x.is_finite() && point.y.is_finite() && point.z.is_finite()
 }
 
-/// Rows of one state, keyed by slot. A slot with two rows maps to `None`.
-pub(super) fn unique_rows<'a, R, V>(
-    rows: impl IntoIterator<Item = &'a R>,
-    row: impl Fn(&'a R) -> (i64, V),
-) -> FastMap<i64, Option<V>>
-where
-    R: 'a,
-{
-    let mut unique = FastMap::default();
-    for entry in rows {
-        let (slot, value) = row(entry);
-        unique
-            .entry(slot)
-            .and_modify(|found| *found = None)
-            .or_insert(Some(value));
-    }
-    unique
-}
-
 fn unique<V: Copy>(rows: &FastMap<i64, Option<V>>, slot: i64) -> Option<V> {
     rows.get(&slot).copied().flatten()
 }
@@ -210,11 +216,24 @@ fn unique<V: Copy>(rows: &FastMap<i64, Option<V>>, slot: i64) -> Option<V> {
 /// row is a cylinder. A carrier with an axis and a radius and without a
 /// cylinder row is a torus. Other carriers have no spine.
 pub(super) fn blend_spines(result: &AsmHistoricalTopology) -> FastMap<i64, BlendSpine> {
-    let cylinders = unique_rows(&result.surface_cylinders, |row| (row.surface, row.axis));
-    let axes = unique_rows(&result.surface_axes, |row| {
-        (row.surface, (row.origin, row.direction))
-    });
-    let radii = unique_rows(&result.surface_radii, |row| (row.surface, row.radius));
+    let cylinders = unique_rows(
+        result
+            .surface_cylinders
+            .iter()
+            .map(|row| (row.surface, row.axis)),
+    );
+    let axes = unique_rows(
+        result
+            .surface_axes
+            .iter()
+            .map(|row| (row.surface, (row.origin, row.direction))),
+    );
+    let radii = unique_rows(
+        result
+            .surface_radii
+            .iter()
+            .map(|row| (row.surface, row.radius)),
+    );
     let mut spines = FastMap::default();
     for &surface in &result.surfaces {
         let spine = match (cylinders.get(&surface), unique(&axes, surface)) {
@@ -234,11 +253,24 @@ pub(super) fn blend_spines(result: &AsmHistoricalTopology) -> FastMap<i64, Blend
 
 /// The axis row and midpoint tangent of each edge in a preceding state.
 pub(super) fn edge_geometry(preceding: &AsmHistoricalTopology) -> FastMap<i64, EdgeGeometry> {
-    let curves = unique_rows(&preceding.edge_curves, |row| (row.entity, row.carrier));
-    let axes = unique_rows(&preceding.curve_axes, |row| {
-        (row.curve, (row.origin, row.direction))
-    });
-    let tangents = unique_rows(&preceding.edge_samples, |row| (row.edge, row.tangent));
+    let curves = unique_rows(
+        preceding
+            .edge_curves
+            .iter()
+            .map(|row| (row.entity, row.carrier)),
+    );
+    let axes = unique_rows(
+        preceding
+            .curve_axes
+            .iter()
+            .map(|row| (row.curve, (row.origin, row.direction))),
+    );
+    let tangents = unique_rows(
+        preceding
+            .edge_samples
+            .iter()
+            .map(|row| (row.edge, row.tangent)),
+    );
     let mut geometry = FastMap::default();
     for &edge in &preceding.edges {
         let axis = unique(&curves, edge)
@@ -373,9 +405,12 @@ pub(super) struct SurfaceIndex {
 impl SurfaceIndex {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
         let planes = plane_rows(topology);
-        let mut cylinders = unique_rows(&topology.surface_cylinders, |row| {
-            (row.surface, (row.origin, row.axis, row.radius))
-        });
+        let mut cylinders = unique_rows(
+            topology
+                .surface_cylinders
+                .iter()
+                .map(|row| (row.surface, (row.origin, row.axis, row.radius))),
+        );
         cylinders.retain(|id, _| !planes.contains_key(id));
         Self { planes, cylinders }
     }

@@ -139,8 +139,8 @@ impl<'a> AlibreContainer<'a> {
     /// One loss per noncanonical encoding the compound reader admitted.
     pub(crate) fn deviation_losses(&self) -> Vec<LossNote> {
         self.snapshot
-            .deviations()
-            .map(|deviation| AlibreLossCode::ContainerNoncanonical.note(deviation.description()))
+            .deviation_notes(|_| false)
+            .map(|note| AlibreLossCode::ContainerNoncanonical.note(note))
             .collect()
     }
 

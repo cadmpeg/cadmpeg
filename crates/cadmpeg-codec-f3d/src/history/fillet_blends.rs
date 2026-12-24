@@ -6,6 +6,8 @@ use super::blend_spine::{
     blend_spines, cylinder_axes, edge_ends, edge_geometry, edge_points, plane_rows, BlendSpine,
     CylinderAxis, EdgeGeometry, SurfaceIndex,
 };
+use super::topology_rows::unique_rows;
+use super::treatment_candidates::shared_support_edges;
 use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
@@ -437,13 +439,12 @@ fn transition_blends(
         supports,
     } = treatment_faces(transition, input, output)?;
     let spines = blend_spines(output);
-    let mut radii = FastMap::<i64, Option<f64>>::default();
-    for row in &output.surface_radii {
-        radii
-            .entry(row.surface)
-            .and_modify(|radius| *radius = None)
-            .or_insert(Some(row.radius));
-    }
+    let radii = unique_rows(
+        output
+            .surface_radii
+            .iter()
+            .map(|row| (row.surface, row.radius)),
+    );
     let rows = BlendRows::new(
         transition,
         (input, output),
@@ -464,20 +465,13 @@ fn transition_blends(
             .flatten()
             .filter(|radius| radius.is_finite() && *radius > 0.0)?;
         let mut candidates = BTreeSet::new();
-        for (ordinal, left) in supports.iter().enumerate() {
-            let left_edges = input_boundaries.get(left)?;
-            for right in &supports[ordinal + 1..] {
-                let right_edges = input_boundaries.get(right)?;
-                let intersection = left_edges.intersection(right_edges);
-                for edge in intersection {
-                    let geometry = rows.edges.get(edge).copied().unwrap_or_default();
-                    if !geometry.is_classified() {
-                        return None;
-                    }
-                    if spine.admits(geometry) {
-                        candidates.insert(*edge);
-                    }
-                }
+        for (_, edge) in shared_support_edges(&supports, &input_boundaries) {
+            let geometry = rows.edges.get(&edge).copied().unwrap_or_default();
+            if !geometry.is_classified() {
+                return None;
+            }
+            if spine.admits(geometry) {
+                candidates.insert(edge);
             }
         }
         let axis = || {

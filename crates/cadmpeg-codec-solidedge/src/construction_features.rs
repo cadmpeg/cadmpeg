@@ -13,7 +13,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::sketches::stated_sketch;
+use crate::sketches::profiles_selection;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -112,12 +112,20 @@ fn read_extrude(
     let depth = construction_extrude_slots::DEPTH;
     let span = finite_span(cluster, types, object, end, depth, both)?;
     let profile = slot(object, end, construction_extrude_slots::PROFILE)?;
-    let sketch = stated_sketch(ir, &feature_id(object.id), profile, "surface")?;
+    let selection = profiles_selection(
+        ir,
+        cluster,
+        types,
+        &feature_id(object.id),
+        &[profile],
+        false,
+        "surface",
+    )?;
     let output = SolidOutput {
         body: Some(BodyForm::Sheet),
         boolean: Some(Boolean::NewBody),
     };
-    extrusion(&[sketch], span, against, output)
+    Ok(extrusion(selection, span, against, output))
 }
 
 /// The selection of the result of the feature whose faces the proxy named at
@@ -346,7 +354,8 @@ mod tests {
     fn read(objects: &[Stored]) -> Result<FeatureOperation, String> {
         let (bytes, map) = cluster_and_map(objects);
         let map = SpaceMap::parse(&map).unwrap();
-        let cluster = Cluster::parse(&bytes, &map).unwrap();
+        let maps = [(0, map)];
+        let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
         let types = TypeTable::parse(&type_table(
             &[
                 "CLSID_JMConstruction",

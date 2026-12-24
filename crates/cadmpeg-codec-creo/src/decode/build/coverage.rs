@@ -319,7 +319,7 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                     ),
                     (
                         key::TRANSFERRED_NATIVE_FILLET_EDGE_SELECTION_FEATURE_COUNT,
-                        matches!(round.edges, Operand::Native(_) | Operand::Partial { .. }),
+                        round.edges.is_native(),
                     ),
                     (
                         key::TRANSFERRED_UNRESOLVED_FILLET_RADIUS_FEATURE_COUNT,
@@ -346,7 +346,7 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                 ),
                 (
                     key::TRANSFERRED_NATIVE_CHAMFER_EDGE_SELECTION_FEATURE_COUNT,
-                    matches!(chamfer.edges, Operand::Native(_) | Operand::Partial { .. }),
+                    chamfer.edges.is_native(),
                 ),
                 (
                     key::TRANSFERRED_UNRESOLVED_CHAMFER_SPEC_FEATURE_COUNT,
@@ -401,7 +401,7 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                 ),
                 (
                     key::TRANSFERRED_NATIVE_KNIT_SURFACE_FACES_FEATURE_COUNT,
-                    matches!(faces, Operand::Native(_)),
+                    faces.is_native(),
                 ),
             ],
         ),
@@ -411,7 +411,7 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
             &[
                 (
                     key::TRANSFERRED_UNRESOLVED_THICKEN_FACES_FEATURE_COUNT,
-                    matches!(thicken.faces, Operand::Unread | Operand::Native(_)),
+                    thicken.faces == Operand::Unread || thicken.faces.is_native(),
                 ),
                 (
                     key::TRANSFERRED_UNRESOLVED_THICKEN_THICKNESS_FEATURE_COUNT,

@@ -350,30 +350,31 @@ fn a_declared_reference_anchors_the_flag_word() {
         .at(340, &block(2, 8, [1.0, 0.0, 0.0]))
         .directions();
     assert_eq!(directions, [lined(UnitVector3::X_AXIS, Some(true))]);
-    // Where no flag word precedes the declaration, the line block gives no
-    // direction, though the interval holds a reference head.
+    // Where no flag word precedes the declaration, the sense stays unread,
+    // though the interval holds a reference head.
     let directions = Part::new("moLPattern_c")
         .at(260, &declared_head(1, 1))
         .declared(270)
         .at(300, &head(1, 0))
         .at(360, &block(3, 20, [0.0, 1.0, 0.0]))
         .directions();
-    assert!(directions.is_empty());
+    assert_eq!(directions, [lined(UnitVector3::Y_AXIS, None)]);
 }
 
 #[test]
-fn a_line_block_gives_a_direction_only_after_one_reference_head() {
+fn a_line_block_without_one_reference_head_gives_a_line_of_unread_sense() {
+    let line = [lined(UnitVector3::Y_AXIS, None)];
     let directions = Part::new("moLPattern_c")
         .at(260, &head(1, 0))
         .at(320, &head(0, 0))
         .at(390, &block(3, 20, [0.0, 1.0, 0.0]))
         .directions();
-    assert!(directions.is_empty());
+    assert_eq!(directions, line);
     let directions = Part::new("moLPattern_c")
         .at(260, &head(1, 0))
         .at(680, &block(3, 20, [0.0, 1.0, 0.0]))
         .directions();
-    assert!(directions.is_empty());
+    assert_eq!(directions, line);
     let mut unequal = head(1, 0);
     let last = unequal.len() - 1;
     unequal[last] = 8;
@@ -382,45 +383,47 @@ fn a_line_block_gives_a_direction_only_after_one_reference_head() {
             .at(260, &bytes)
             .at(340, &block(3, 20, [0.0, 1.0, 0.0]))
             .directions();
-        assert!(directions.is_empty());
+        assert_eq!(directions, line);
     }
 }
 
-/// A line block of version `0` whose zero byte four zero bytes and an
-/// instance token follow, which the compact line-reference reader also reads.
-fn compact_block(direction: [f64; 3]) -> Vec<u8> {
-    let mut bytes = block(2, 8, direction);
-    bytes[12..16].fill(0);
-    bytes.extend([0, 0, 0, 0x05, 0x80]);
-    bytes
-}
-
 #[test]
-fn more_than_two_line_blocks_leave_the_directions_to_the_other_readers() {
-    let directions = Part::new("moLPattern_c")
-        .at(340, &compact_block([1.0, 0.0, 0.0]))
-        .at(440, &compact_block([1.0, 0.0, 0.0]))
-        .at(540, &compact_block([0.0, 1.0, 0.0]))
-        .directions();
+fn more_than_two_line_blocks_give_at_most_two_lines() {
+    let blocks = |lines: [[f64; 3]; 3]| {
+        let [first, second, third] = lines.map(|line| block(2, 8, line));
+        Part::new("moLPattern_c")
+            .at(340, &first)
+            .at(440, &second)
+            .at(540, &third)
+            .directions()
+    };
+    let (x, y, z) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
     assert_eq!(
-        directions,
+        blocks([x, x, y]),
         [
-            direction(UnitVector3::X_AXIS, None),
-            direction(UnitVector3::Y_AXIS, None)
+            lined(UnitVector3::X_AXIS, None),
+            lined(UnitVector3::Y_AXIS, None)
         ]
     );
+    assert!(blocks([x, y, z]).is_empty());
 }
 
+/// The frame of a plane has the handle words and the version number of a line
+/// block, then four bounds, an origin and a unit normal.
 #[test]
-fn a_line_block_before_the_reference_head_leaves_the_directions_to_the_framed_readers() {
-    // A handle run, zero bytes and a unit tail before the flag word and with
-    // no reference head of its own.
+fn a_plane_frame_gives_no_direction() {
+    let mut plane = HANDLE.repeat(2);
+    plane.extend(0_u32.to_le_bytes());
+    plane.extend(9000_u32.to_le_bytes());
+    plane.extend([0; 8]);
+    for value in [0.12, -0.12, 0.02, -0.02, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        plane.extend(f64::to_le_bytes(value));
+    }
     let directions = Part::new("moLPattern_c")
-        .at(260, &block(3, 20, [0.0, 1.0, 0.0]))
-        .at(360, &head(1, 0))
-        .at(440, &compact_block([1.0, 0.0, 0.0]))
+        .at(260, &head(1, 0))
+        .at(340, &plane)
         .directions();
-    assert_eq!(directions, [direction(UnitVector3::X_AXIS, None)]);
+    assert!(directions.is_empty());
 }
 
 #[test]

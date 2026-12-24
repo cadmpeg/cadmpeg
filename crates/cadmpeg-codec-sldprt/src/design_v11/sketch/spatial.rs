@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The spatial sketches of a part.
 
+use std::collections::HashMap;
+
+use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::design::ids::SpatialSketchEntityId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::sketch::{
     BoundedCurve, DistanceAxis, EntityDefinition, EntityForm, Operand, SketchConstraint,
-    SketchEntity, SketchRelation, SketchSolve, Spatial, SpatialCurve, SpatialSketch,
+    SketchEntity, SketchSolve, Spatial, SpatialCurve, SpatialSketch,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::stated_relation::{
+    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
+};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::InlineCurve;
@@ -20,7 +26,7 @@ use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::records::{self, only, Records};
-use super::relations::{native_name, native_operands, operand_options, Value};
+use super::relations::{native_name, native_operands, operand_options};
 use super::{Context, Sketches};
 use crate::design_read::spatial_sketches::{
     self as record, SpatialSketchConstraintDefinitionInput as Kind,
@@ -43,7 +49,7 @@ pub(in crate::design_v11) struct Restated {
     /// The entities whose point record is no position of a hole
     /// ([`crate::design_read::sketches::Helper::no_position`]).
     pub(in crate::design_v11) helper_points:
-        std::collections::HashMap<SpatialSketchEntityId, crate::design_read::sketches::Helper>,
+        HashMap<SpatialSketchEntityId, crate::design_read::sketches::Helper>,
 }
 
 impl Restated {
@@ -102,7 +108,7 @@ pub(super) fn restate(
         native_entities: Vec::new(),
         native_relations: Vec::new(),
         unbound: Vec::new(),
-        helper_points: std::collections::HashMap::new(),
+        helper_points: HashMap::new(),
     };
     for entity in &stated.entities {
         if let Some(helper) = entity.helper.filter(|helper| helper.no_position()) {
@@ -131,6 +137,13 @@ pub(super) fn restate(
             native_ref: entity.native_ref.clone().and_then(native_record_id),
         });
     }
+    let mut places = Places(
+        stated
+            .entities
+            .iter()
+            .map(|entity| (entity.id(), &entity.geometry))
+            .collect(),
+    );
     for constraint in &stated.constraints {
         let id = constraint.id.clone();
         let kind = constraint.definition.kind();
@@ -142,53 +155,57 @@ pub(super) fn restate(
             restated.unbound.push(id.clone());
         }
         let value = dimension.and_then(|(parameter, quantity)| match bound {
-            Some(_) => Some(Value::Bound(parameter)),
-            None => context
-                .records
-                .parameter(parameter)
-                .and_then(|source| source.stored(quantity))
-                .map(Value::Stored),
-        });
-        let relation = relation(kind, value).unwrap_or_else(|| {
-            restated.native_relations.push(id.clone());
-            let value =
-                dimension.and_then(|(_, quantity)| value.and_then(|value| value.scalar(quantity)));
-            let (name, operands) = match kind {
-                Kind::PointLineDistance { point, line, .. } => (
-                    "point_line_distance",
-                    [point, line].map(|id| Operand::Entity(id.clone())).into(),
-                ),
-                Kind::Native {
-                    native_kind,
-                    operands,
-                    ..
-                } => (
-                    native_kind.as_str(),
-                    native_operands(operands, at, |operand| {
-                        let native = operand.native_ref.as_deref()?;
-                        carried.get(native).map(|id| (*id).clone())
-                    }),
-                ),
-            };
-            SketchRelation::Native {
-                kind: native_name(name),
-                operands,
-                values: value.into_iter().collect(),
+            Some(_) => ScalarDimension::bound(parameter.clone(), quantity),
+            None => {
+                let source = context.records.parameter(parameter)?;
+                ScalarDimension::literal(source.stored(quantity)?, quantity)
             }
         });
-        restated.constraints.push(SketchConstraint {
-            id,
-            sketch: read.id.clone(),
-            relation,
-            name: None,
-            active: None,
-            native_options: match kind {
-                Kind::Native { operands, .. } => operand_options(operands),
-                Kind::PointLineDistance { .. } => NativeOptions::new(),
-            },
-            source_settings: NativeOptions::new(),
-            native_ref: constraint.native_ref.clone().and_then(native_record_id),
-        });
+        let (name, stated, stored, native_options) = match kind {
+            Kind::PointLineDistance { point, line, .. } => (
+                "point_line_distance",
+                StatedRelation::Distance {
+                    between: [(point, None), (line, None)],
+                    along: DistanceAxis::Aligned,
+                    doubled: false,
+                },
+                Vec::new(),
+                NativeOptions::new(),
+            ),
+            Kind::Native {
+                native_kind,
+                operands,
+                ..
+            } => (
+                native_kind.as_str(),
+                StatedRelation::Other(Vec::new()),
+                native_operands(operands, at, |operand| {
+                    let native = operand.native_ref.as_deref()?;
+                    carried.get(native).map(|id| (*id).clone())
+                }),
+                operand_options(operands),
+            ),
+        };
+        let statement = stated
+            .typed(&mut places, value.as_ref(), false)
+            .unwrap_or_else(|| {
+                restated.native_relations.push(id.clone());
+                let values = value.into_iter().collect();
+                let native = stated.native(native_name(name), stored, &mut places, values);
+                Statement::Relations(native, Vec::new())
+            });
+        restated.constraints.extend(
+            statement.constraints(
+                id,
+                &read.id,
+                native_options,
+                constraint
+                    .native_ref
+                    .clone()
+                    .and_then(native_record_id)
+                    .as_ref(),
+            ),
+        );
     }
     out.spatial.push(restated);
 }
@@ -219,16 +236,27 @@ fn dimension<'k>(kind: &'k Kind, records: &Records<'_>) -> Option<(&'k Parameter
     }
 }
 
-/// The distance that `kind` states of `value`.
-fn relation(kind: &Kind, value: Option<Value<'_>>) -> Option<SketchRelation<Spatial>> {
-    let Kind::PointLineDistance { point, line, .. } = kind else {
-        return None;
-    };
-    Some(SketchRelation::Distance {
-        a: Operand::Entity(point.clone()),
-        b: Operand::Entity(line.clone()),
-        along: Some(DistanceAxis::Aligned),
-        doubled: None,
-        value: value?.length()?,
-    })
+/// The entities of one spatial sketch. Its relations name no point of a
+/// curve.
+struct Places<'a>(HashMap<&'a SpatialSketchEntityId, &'a record::SpatialSketchGeometry>);
+
+impl SketchPlaces<Spatial> for Places<'_> {
+    fn entity(&self, entity: &SpatialSketchEntityId) -> Operand<Spatial> {
+        Operand::Entity(entity.clone())
+    }
+
+    fn point(&mut self, _: &SpatialSketchEntityId, _: CurvePoint) -> Option<Operand<Spatial>> {
+        None
+    }
+
+    fn position(&mut self, _: Place<'_, SpatialSketchEntityId>) -> Option<[f64; 2]> {
+        None
+    }
+
+    fn class(&self, entity: &SpatialSketchEntityId) -> Option<EntityClass> {
+        Some(match self.0.get(entity)?.definition() {
+            Geometry::Point { .. } => EntityClass::Point,
+            Geometry::Line { .. } => EntityClass::Line,
+        })
+    }
 }

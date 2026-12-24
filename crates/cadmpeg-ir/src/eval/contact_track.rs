@@ -2,10 +2,9 @@
 //! The contact tracks of variable-blend sides on their supports.
 
 use super::{
-    admission, admit_derivative, model_surface_first_order_by_id,
-    model_surface_second_partials_by_id, pcurve_point_and_tangent, refusal_of,
+    admission, admit_derivative, model_surface_jet, pcurve_point_and_tangent, refusal_of,
     unit_cross_direction, unit_direction, unit_vector_with_derivative, vector_sum,
-    EvaluationFailure, SurfaceFirstOrder,
+    EvaluationFailure, SurfaceFirstOrder, SurfaceOrder,
 };
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::math::{Point3, Vector3};
@@ -103,7 +102,11 @@ pub(super) fn variable_blend_contact_track(
             return Err(EvaluationFailure::ResourceLimit(limit))
         }
     };
-    let support = model_surface_first_order_by_id(admission, index, surface, uv.u, uv.v)
+    let support_order = match order {
+        TrackOrder::Point | TrackOrder::Tangent => SurfaceOrder::First,
+        TrackOrder::NormalDerivative => SurfaceOrder::Second,
+    };
+    let support = model_surface_jet(admission, index, surface, uv.u, uv.v, support_order, None)
         .map_err(|failure| failure.map(|_| ()))?;
     if let Some(refusal) = refusal_of(&uv_tangent) {
         return Err(refusal.into());
@@ -112,15 +115,8 @@ pub(super) fn variable_blend_contact_track(
         if !matches!(order, TrackOrder::NormalDerivative) {
             return Err(no_value);
         }
-        let support = model_surface_second_partials_by_id(admission, index, surface, uv.u, uv.v)
-            .map_err(|failure| failure.map(|_| ()))?;
-        let [du, dv, duu, duv, dvv] = FiniteVector3::raw_array([
-            support.du,
-            support.dv,
-            support.duu,
-            support.duv,
-            support.dvv,
-        ]);
+        let [du, dv] = FiniteVector3::raw_array(support.first?);
+        let [duu, duv, dvv] = FiniteVector3::raw_array(support.second?);
         let du_along = vector_sum(&[(uv_tangent.u, duu), (uv_tangent.v, duv)]);
         let dv_along = vector_sum(&[(uv_tangent.u, duv), (uv_tangent.v, dvv)]);
         let normal = admit_derivative(du.cross(dv))?;
@@ -133,7 +129,7 @@ pub(super) fn variable_blend_contact_track(
         return Err(refusal.into());
     }
     Ok(ContactTrack {
-        support,
+        support: support.first_order(),
         uv_tangent,
         normal_derivative,
     })

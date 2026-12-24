@@ -7,12 +7,13 @@
 //! streams or zlib-compressed streams inside a transmit wrapper. Stream
 //! descriptions identify partition, deltas, and feature-profile payloads.
 
-use cadmpeg_container::compression::inflate_zlib_member;
-use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View, WorkBudget};
+use cadmpeg_container::compression::{inflate_zlib_member, inflate_zlib_member_owned};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View, WorkBudget};
 use cadmpeg_core::CodecError;
-use flate2::{Decompress, FlushDecompress, Status};
+use cadmpeg_parasolid::xt::stream::{description_kind, mesh_file_after, DescriptionKind};
 use std::ops::Range;
 
+use crate::container::contains_ascii_case_insensitive;
 use crate::layout::{
     parasolid_chain_frame_header as chain_frame_hdr,
     parasolid_chain_section_header as chain_section_hdr, zlb_wrapper_header as zlb_hdr,
@@ -465,65 +466,22 @@ fn as_usize(value: u32) -> Option<usize> {
     usize::try_from(value).ok()
 }
 
+/// The bytes of a frame whose one zlib `member` inflates to its `declared` size. A frame that
+/// declares more than the frame ceiling is not extracted; the block keeps its other stream
+/// candidates.
 fn inflate_zlib_frame(
     ctx: &DecodeContext<'_>,
     member: &[u8],
-    expected: usize,
+    declared: usize,
 ) -> Result<Option<Vec<u8>>, CodecError> {
-    if expected == 0 {
+    if declared > MAX_WRAPPED_FRAME_UNCOMPRESSED {
         return Ok(None);
     }
-    let declared = u64::try_from(expected)
-        .map_err(|_| CodecError::NotImplemented("Parasolid frame length exceeds u64".into()))?;
-    // A frame that declares more than the frame ceiling is not extracted; the
-    // block keeps its other stream candidates.
-    if expected > MAX_WRAPPED_FRAME_UNCOMPRESSED {
-        return Ok(None);
-    }
-    let mut output = ctx.begin_expand(ExpandSpec::Exact(declared))?;
-    let mut decoder = Decompress::new(true);
-    let mut input_at = 0usize;
-    let mut chunk = [0_u8; 8192];
-    loop {
-        let before_input = decoder.total_in();
-        let before_output = decoder.total_out();
-        let Some(input) = member.get(input_at..) else {
-            return Ok(None);
-        };
-        let Ok(status) = decoder.decompress(input, &mut chunk, FlushDecompress::None) else {
-            return Ok(None);
-        };
-        let Some(consumed) = usize::try_from(decoder.total_in() - before_input).ok() else {
-            return Ok(None);
-        };
-        let Some(produced) = usize::try_from(decoder.total_out() - before_output).ok() else {
-            return Ok(None);
-        };
-        let Some(next_input_at) = input_at.checked_add(consumed) else {
-            return Ok(None);
-        };
-        input_at = next_input_at;
-        let Some(remaining) = u64::try_from(expected)
-            .ok()
-            .and_then(|expected| expected.checked_sub(output.written()))
-        else {
-            return Ok(None);
-        };
-        let produced_u64 = u64::try_from(produced)
-            .map_err(|_| CodecError::NotImplemented("Parasolid frame output exceeds u64".into()))?;
-        if input_at > member.len() || produced_u64 > remaining {
-            return Ok(None);
-        }
-        output.write(&chunk[..produced])?;
-        if status == Status::StreamEnd {
-            if input_at != member.len() || output.written() != declared {
-                return Ok(None);
-            }
-            return output.finalize_owned().map(Some);
-        }
-        if consumed == 0 && produced == 0 {
-            return Ok(None);
-        }
+    let size = ExpandSpec::Exact(u64_from_index(declared));
+    match inflate_zlib_member_owned(ctx, View::over_retained(member), size) {
+        Ok((bytes, consumed)) => Ok((consumed == member.len()).then_some(bytes)),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(_) => Ok(None),
     }
 }
 
@@ -620,46 +578,35 @@ pub(crate) fn header_body<'a>(
     })
 }
 
-/// Whether the transmit description names a deltas stream.
-pub(crate) fn is_deltas_stream(header: &StreamHeader) -> bool {
-    header
-        .description
-        .as_bytes()
-        .windows(b"deltas".len())
-        .any(|window| window.eq_ignore_ascii_case(b"deltas"))
+/// The body form the transmit description names: one of the forms of `parasolid.md` §1, else the
+/// one whose word the description holds.
+pub(crate) fn stream_kind(header: &StreamHeader) -> DescriptionKind {
+    let kind = description_kind(header.description.as_bytes());
+    if kind != DescriptionKind::Unresolved {
+        kind
+    } else if contains_ascii_case_insensitive(&header.description, "deltas") {
+        DescriptionKind::Deltas
+    } else if contains_ascii_case_insensitive(&header.description, "partition") {
+        DescriptionKind::Partition
+    } else {
+        DescriptionKind::Unresolved
+    }
 }
 
 /// Test whether the description identifies a partition or deltas body stream.
 pub(crate) fn is_body_stream(header: &StreamHeader) -> bool {
-    let bytes = header.description.as_bytes();
-    bytes
-        .windows(9)
-        .any(|part| part.eq_ignore_ascii_case(b"partition"))
-        || bytes
-            .windows(6)
-            .any(|part| part.eq_ignore_ascii_case(b"deltas"))
-}
-
-/// Test whether the description identifies a Parasolid `: MESH FILE` stream.
-pub(crate) fn is_mesh_file_stream(header: &StreamHeader) -> bool {
     matches!(
-        cadmpeg_parasolid::xt::stream::description_kind(header.description.as_bytes()),
-        cadmpeg_parasolid::xt::stream::DescriptionKind::Mesh
+        stream_kind(header),
+        DescriptionKind::Partition | DescriptionKind::Deltas
     )
 }
 
-/// Return the `: MESH FILE` stream payload immediately following the body stream
-/// at `offset` within `streams`, stopping before the next body stream.
+/// The payload of the `: MESH FILE` stream whose meshes the stream at `offset` within `streams`
+/// receives.
 pub(crate) fn following_mesh_file(streams: &[ExtractedStream], offset: usize) -> Option<&[u8]> {
-    for stream in streams.iter().filter(|stream| stream.offset > offset) {
-        if is_mesh_file_stream(&stream.header) {
-            return Some(stream.payload.as_slice());
-        }
-        if is_body_stream(&stream.header) {
-            break;
-        }
-    }
-    None
+    let following = || streams.iter().filter(|stream| stream.offset > offset);
+    let position = mesh_file_after(following().map(|stream| stream_kind(&stream.header)))?;
+    Some(following().nth(position)?.payload.as_slice())
 }
 
 pub(crate) mod control_vertices;

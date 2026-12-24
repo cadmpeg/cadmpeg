@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
+use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, HelixNurbsError};
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, TorusSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
@@ -771,9 +772,8 @@ pub(super) fn cylinder_helix(
     endpoint_parameters: [f64; 2],
     edge_start: [f64; 3],
     edge_end: [f64; 3],
-    refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<HelixPlan>, cadmpeg_core::CodecError> {
-    const FIT_TOLERANCE: PositiveReal = match PositiveReal::new(1e-4) {
+    const FIT_TOLERANCE: PositiveLength = match PositiveLength::new(1e-4) {
         Some(tolerance) => tolerance,
         None => panic!("the helix cache fit tolerance must be positive and finite"),
     };
@@ -803,7 +803,7 @@ pub(super) fn cylinder_helix(
     let Some(second) = evaluate_pcurve(ctx, pcurve, endpoint_parameters[1])? else {
         return Ok(None);
     };
-    let Some((definition, sweep)) = (|| -> Option<_> {
+    let Some((helix, sweep)) = (|| -> Option<_> {
         let endpoints = [first, second];
         let lifted = endpoints
             .map(|uv| cylinder_point(origin, reference_x, axis, radius, angular_scale.get(), uv));
@@ -824,56 +824,36 @@ pub(super) fn cylinder_helix(
         );
         let tangent = Vector3::from(axis).cross(Vector3::from(radial)).into();
         let sweep = delta_angle.abs();
-        let definition = ProceduralCurveDefinition::Helix(
-            cadmpeg_ir::geometry::helix::HelixCurveConstruction::try_new(
-                [0.0, sweep],
-                cadmpeg_ir::geometry::helix::HelixFrame {
-                    center: point3(add(origin, scale(axis, endpoints[0][1]))),
-                    major: vector(scale(radial, radius)),
-                    minor: vector(scale(tangent, radius * delta_angle.signum())),
-                    pitch: vector(scale(
-                        axis,
-                        delta_height / sweep * 2.0 * std::f64::consts::PI,
-                    )),
-                    axis: vector(axis),
-                },
-                0.0,
-                None,
-            )
-            .ok()?,
-        );
-        Some((definition, sweep))
+        let helix = cadmpeg_ir::geometry::helix::HelixCurveConstruction::try_new(
+            [0.0, sweep],
+            cadmpeg_ir::geometry::helix::HelixFrame {
+                center: point3(add(origin, scale(axis, endpoints[0][1]))),
+                major: vector(scale(radial, radius)),
+                minor: vector(scale(tangent, radius * delta_angle.signum())),
+                pitch: vector(scale(
+                    axis,
+                    delta_height / sweep * 2.0 * std::f64::consts::PI,
+                )),
+                axis: vector(axis),
+            },
+            0.0,
+            None,
+        )
+        .ok()?;
+        Some((helix, sweep))
     })() else {
         return Ok(None);
     };
-    let Some(cache) = crate::nurbs::circular_helix_cache(
-        &definition,
-        FIT_TOLERANCE,
-        refusal,
-        "b5 helix edge construction",
-    ) else {
-        return Ok(None);
+    let fit = match helix_nurbs(&helix, FIT_TOLERANCE) {
+        Ok(fit) => fit,
+        Err(HelixNurbsError::Refused(limit)) => return Err(limit.into()),
+        Err(HelixNurbsError::NotFinite | HelixNurbsError::ToleranceNotMet) => return Ok(None),
     };
-    let poles = cache.curve.pole_rows();
-    let Some(cache_start) = poles.point_at(0) else {
-        return Ok(None);
-    };
-    let Some(last) = poles.count().checked_sub(1) else {
-        return Ok(None);
-    };
-    let Some(cache_end) = poles.point_at(last) else {
-        return Ok(None);
-    };
-    if distance([cache_start.x, cache_start.y, cache_start.z], edge_start) > POINT_TOLERANCE
-        || distance([cache_end.x, cache_end.y, cache_end.z], edge_end) > POINT_TOLERANCE
-    {
-        return Ok(None);
-    }
     Ok(Some(HelixPlan {
-        definition,
-        cache: cache.curve,
+        definition: ProceduralCurveDefinition::Helix(helix),
+        cache: fit.curve,
         parameter_range: [0.0, sweep],
-        fit_tolerance: cache.fit_tolerance,
+        fit_tolerance: fit.error,
     }))
 }
 

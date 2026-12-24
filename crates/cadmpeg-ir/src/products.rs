@@ -22,6 +22,9 @@ crate::ids::id_type!(
     JointId, compose
 );
 
+mod placements;
+pub use placements::{sole, Placements};
+
 mod general_tolerance;
 pub use general_tolerance::{AngularGeneral, GeneralTolerance, LinearGeneral, LinearGeneralClass};
 
@@ -256,17 +259,24 @@ pub fn stated_definitions(
         .filter(|definition| !definition.is_document_root())
 }
 
+/// The definitions that an occurrence of `model` places.
+pub(crate) fn placed_definitions(
+    model: &crate::document::Model,
+) -> std::collections::BTreeSet<&ProductDefinitionId> {
+    model
+        .occurrences
+        .iter()
+        .map(|occurrence| &occurrence.prototype)
+        .collect()
+}
+
 /// The definitions other than the root that no occurrence of `model`
 /// places and that the document stores: each is a top-level definition of
 /// its output (§3.4, Encode sets).
 pub(crate) fn unplaced_definitions(
     model: &crate::document::Model,
 ) -> impl Iterator<Item = &ProductDefinition> {
-    let placed: std::collections::BTreeSet<&ProductDefinitionId> = model
-        .occurrences
-        .iter()
-        .map(|occurrence| &occurrence.prototype)
-        .collect();
+    let placed = placed_definitions(model);
     model.product_definitions.iter().filter(move |definition| {
         !definition.is_root()
             && !matches!(definition.storage, Storage::External(_))
@@ -486,14 +496,9 @@ impl Occurrence {
 }
 
 impl crate::document::CadIr {
-    /// States the root definition (§8.1) and returns it: the first
-    /// definition stored in the root file, or else a new one with `id` and
-    /// the identities `document` the root file records about itself. The
-    /// root then owns every body that no definition owns or shows for an
-    /// instance: what the file holds at its top. A new root is charged
-    /// to `ctx` as one entity, so a decoder that admits its entity total calls
-    /// this after its last admission. A container decode holds no model
-    /// records, so it states none and returns `None`.
+    /// The root definition of a document that holds a model (§8.1), stated
+    /// here where it is absent: [`Self::root_definition`]. A container decode
+    /// holds no model records, so it states none and returns `None`.
     pub fn state_root_definition(
         &mut self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -503,6 +508,22 @@ impl crate::document::CadIr {
         if ctx.container_only() {
             return Ok(None);
         }
+        self.root_definition(ctx, id, document).map(Some)
+    }
+
+    /// States the root definition (§8.1) and returns it: the first
+    /// definition stored in the root file, or else a new one with `id` and
+    /// the identities `document` the root file records about itself. The
+    /// root then owns every body that no definition owns or shows for an
+    /// instance: what the file holds at its top. A later call gives it the
+    /// bodies added since. A new root is charged to `ctx` as one entity, so a
+    /// decoder that then admits its entity total counts it as admitted.
+    pub fn root_definition(
+        &mut self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        id: ProductDefinitionId,
+        document: ExternalDocument,
+    ) -> Result<&mut ProductDefinition, cadmpeg_core::CodecError> {
         let definitions = &self.model.product_definitions;
         let held: std::collections::BTreeSet<&str> = definitions
             .iter()
@@ -535,7 +556,7 @@ impl crate::document::CadIr {
         };
         let root = &mut self.model.product_definitions[index];
         root.bodies.extend(bodies);
-        Ok(Some(root))
+        Ok(root)
     }
 
     /// States each tessellation whose role is `Unresolved` as a display of
@@ -553,6 +574,7 @@ impl crate::document::CadIr {
 }
 
 /// The definition that lists `occurrence` among the occurrences it owns.
+/// [`Placements`] answers this for many occurrences.
 pub fn owner<'ir>(
     definitions: &'ir [ProductDefinition],
     occurrence: &OccurrenceId,
@@ -560,19 +582,6 @@ pub fn owner<'ir>(
     definitions
         .iter()
         .find(|definition| definition.occurrences.contains(occurrence))
-}
-
-/// The one occurrence that places `definition`, or `None` where no
-/// occurrence or more than one places it.
-pub fn sole_placement<'ir>(
-    occurrences: &'ir [Occurrence],
-    definition: &ProductDefinitionId,
-) -> Option<&'ir Occurrence> {
-    let mut placements = occurrences
-        .iter()
-        .filter(|occurrence| &occurrence.prototype == definition);
-    let placement = placements.next()?;
-    placements.next().is_none().then_some(placement)
 }
 
 /// The bodies an instance at a path shows in place of its prototype's
@@ -589,6 +598,7 @@ pub struct InstanceBodies {
 
 #[cfg(test)]
 mod tests {
+    mod placements;
     mod root;
     mod wire;
 }

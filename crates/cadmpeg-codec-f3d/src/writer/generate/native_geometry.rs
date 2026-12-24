@@ -5835,10 +5835,7 @@ pub(super) fn native_cacheless_procedural_curve(
     let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(helix_payload) =
         procedural.definition()
     else {
-        return Err(CodecError::NotImplemented(format!(
-            "source-less F3D cannot serialize cacheless procedural curve {}",
-            procedural.id
-        )));
+        return Ok(false);
     };
     let angle_range = helix_payload.angle_range();
     let center = helix_payload.center().as_raw();
