@@ -1484,6 +1484,8 @@ fn prepare_write(
         (geometry.coedges.iter())
             .filter_map(|coedge| Some(coedge.use_curve.as_ref()?.curve.as_str())),
     );
+    // The point of a loop at one vertex belongs to the face, as the curves of
+    // its edges do, also where the face is left out with a loss.
     let loop_vertices = (breps.iter())
         .flat_map(|scope| &scope.ir.geometry.loops)
         .flat_map(Loop::vertices)
