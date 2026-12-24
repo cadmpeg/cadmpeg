@@ -225,3 +225,21 @@ fn scan_zip64_preserves_a_wide_size_equal_to_the_narrow_sentinel() {
     let entries = zip.entries().expect("declared size");
     assert_eq!(entries[0].declared_size, u64::from(u32::MAX));
 }
+
+#[test]
+fn scan_zip_reports_a_directory_larger_than_the_archive_as_damage_and_not_as_a_limit() {
+    use crate::layout::end_record;
+    let mut source = fixture();
+    let tail = source.len() - end_record::LEN;
+    cadmpeg_test_support::bytes::put_u32(
+        &mut source,
+        tail + end_record::DIRECTORY_SIZE,
+        u32::MAX - 1,
+    );
+    let clock = ManualClock::default();
+    let budget = ScanBudget::new(ScanLimits::default(), &clock);
+    assert!(matches!(
+        ScanZip::new(View::over_retained(&source), &budget, true),
+        Err(StopReason::Malformed(_))
+    ));
+}

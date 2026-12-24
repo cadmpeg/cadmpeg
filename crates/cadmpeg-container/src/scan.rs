@@ -235,6 +235,10 @@ impl Directory {
         budget: &ScanBudget<'_>,
         claim: &DirectoryClaim,
     ) -> Result<Self, StopReason> {
+        let start = claim
+            .end
+            .checked_sub(claim.size)
+            .ok_or_else(|| malformed("ZIP directory extent"))?;
         let storage = usize::try_from(claim.size)
             .ok()
             .and_then(|size| bounded_len(claim.entries, central_header::LEN, size))
@@ -244,7 +248,7 @@ impl Directory {
             })
             .ok_or_else(|| malformed("ZIP directory count exceeds its extent"))?;
         budget.retain(storage)?;
-        let directory = Self::read_admitted(bytes, budget, claim);
+        let directory = Self::read_admitted(bytes, budget, claim, start);
         if directory.is_err() {
             budget.release_retained(storage);
         }
@@ -255,8 +259,9 @@ impl Directory {
         bytes: &mut ScanBytes<'_, '_>,
         budget: &ScanBudget<'_>,
         claim: &DirectoryClaim,
+        start: u64,
     ) -> Result<Self, StopReason> {
-        let (start, end) = Self::extent(bytes, claim)?;
+        let (start, end) = Self::extent(bytes, claim, start)?;
         let archive_offset = start
             .checked_sub(claim.position)
             .ok_or_else(|| malformed("ZIP directory position"))?;
@@ -291,18 +296,16 @@ impl Directory {
         })
     }
 
-    /// The start and the end of the entries of `claim`.
+    /// The start and the end of the entries of `claim`, which start at `start`
+    /// unless a signature follows them.
     fn extent(
         bytes: &mut ScanBytes<'_, '_>,
         claim: &DirectoryClaim,
+        start: u64,
     ) -> Result<(u64, u64), StopReason> {
         let starts_entry = |bytes: &mut ScanBytes<'_, '_>, start: u64| {
             Ok::<_, StopReason>(claim.entries == 0 || bytes.take(start, 4)? == b"PK\x01\x02")
         };
-        let start = claim
-            .end
-            .checked_sub(claim.size)
-            .ok_or_else(|| malformed("ZIP directory extent"))?;
         if starts_entry(bytes, start)? {
             return Ok((start, claim.end));
         }
