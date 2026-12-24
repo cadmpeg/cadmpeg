@@ -37,6 +37,8 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `occurrence_ground_first_off.f3d` | `isGroundToParent` of `A:1` turned off; neither occurrence is grounded |
 | `occurrence_ground_second_on.f3d` | `isGroundToParent` of `B:1` turned on; both occurrences are grounded to their parent |
 | `occurrence_ground_pinned.f3d` | `isGrounded` of `A:1` turned on, which adds the timeline item `Pin1`; `isGroundToParent` as in `occurrence_ground_default.f3d` |
+| `occurrence_ground_pin_suppressed.f3d` | `isGroundToParent` of both occurrences turned off, `isGrounded` of `B:1` turned on, and its timeline item `Pin1` suppressed; the API reads `isGrounded` false |
+| `occurrence_ground_pin_nested.f3d` | `A:1`, and component `S` with `S:1` at `(0, 60, 0) mm` that holds `P:1` and `Q:1`. `A:1` and `P:1` are pinned, `Q:1` is grounded to its parent, and a rigid as-built joint connects `P:1` to `Q:1`. A rigid joint that needs `S:1` to move by `30 mm` fails with a conflict |
 
 ### Rigid as-built joint and rigid group
 
@@ -266,6 +268,16 @@ Built through the Fusion API in Fusion `2706.1.17` for the curve list of a `Rib`
 | --- | --- | ---: | ---: | ---: |
 | `rib_two_lines.f3d` | two connected lines, one chain; `isFlipped = True` | `4` | `11250` | 12 |
 | `web_two_chains.f3d` | two separate chains of two connected lines; `isFlipped = False`, `isExtended = True` | `2` | `11040` | 23 |
+
+### Surface trims
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Each design has a surface `S1` over `x = 0..40 mm`, `z = 0..20 mm` at `y = 0`.
+
+| File | Tool | Removed piece | Remaining area (mm²) |
+| --- | --- | --- | ---: |
+| `trim_plane_upper.f3d` | Construction plane `8 mm` above `XY`, on `S1` | the part of `S1` at `z > 8 mm` | `320` |
+| `trim_circle_inside.f3d` | Sketch circle of radius `5 mm` at `(20, 0, 10) mm`, on `S1` | the disc inside the circle | `721.4602` |
+| `trim_circle_then_plane.f3d` | Sketch circle of radius `12 mm` at `(20, 0, 10) mm`, then construction plane `10 mm` above `XY`, on `S1` | the part of `S1` at `x < 8 mm` and outside the circle, then the part of the rest at `z > 10 mm` | `304.0942` |
 
 ### Folds
 
