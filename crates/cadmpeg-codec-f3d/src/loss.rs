@@ -452,8 +452,6 @@ pub(crate) enum F3dLossCode {
     /// unset because the flip word's Aligned vs Opposed sense is unsettled.
     AssemblyGeometricAlignmentNative,
     AssemblyAdditionalOwnerMotionAssumed,
-    AssemblyExtendedTailAssumed,
-    AssemblyExtendedTypedTailAssumed,
     /// A registered `Assemble` scope with a reference in its tail slot that the
     /// version-three grammar does not read; the decoder keeps the scope
     /// without the reference.
@@ -1240,8 +1238,9 @@ pub(crate) enum F3dLossCode {
     FeatureProfileCutRegionsAssumed,
     /// A stored transition certifies regions with stale curve identities.
     FeatureProfileRegionIdentitiesStale,
-    /// A profile selection within a Sketch resolves to no region of the Sketch
-    /// curves and stays a native pick. The message names the reason.
+    /// A profile stays a native pick: its selection within a Sketch resolves to
+    /// no region of the Sketch curves, or the members of its profile group
+    /// outside a Sketch give no profile. The message names the reason.
     FeatureProfileRegionUnresolved,
     /// The status record of a typed profile member lists a
     /// `PROFILE_REFERENCE_LOST` record. The member contributes a region only
@@ -1472,13 +1471,12 @@ pub(crate) enum F3dLossCode {
     FeatureLoftEndConditionAssumed,
     /// A `Loft` section stays native because its selection is ambiguous across multiple loops or branches in its input state.
     FeatureLoftSectionAmbiguous,
-    /// A `Loft` section stays native because its operand does not resolve in its input state.
+    /// A `Loft` section stays native because its operand does not resolve in its input state, or because the document does not store that state.
     FeatureLoftSectionUnresolved,
     /// A `Loft` terminal point section stays native or has no resolved position in its input state.
     FeatureLoftPointUnresolved,
     /// A `SurfaceExtend` scope projects with an unresolved extension method.
     FeatureSurfaceExtendMethodUnresolved,
-    FeatureSplitToolExtensionAssumed,
     FeatureSplitToolExtensionUnresolved,
     FeatureSplitBodyFaceToolGroupAssumed,
     /// A Split tool stays native when its face or WorkPlane selection is unresolved.
@@ -2085,8 +2083,6 @@ impl F3dLossCode {
             Self::AssemblyAdditionalOwnerMotionAssumed => {
                 "assembly.additional-owner-motion-assumed"
             }
-            Self::AssemblyExtendedTailAssumed => "assembly.extended-tail-assumed",
-            Self::AssemblyExtendedTypedTailAssumed => "assembly.extended-typed-tail-assumed",
             Self::AssemblyTailSlotUnverified => "assembly.tail-slot-unverified",
             Self::AssemblyScopeGrammarUnread => "assembly.scope-grammar-unread",
             Self::AssemblyOperandNestedPathRetained => "assembly.operand-nested-path-retained",
@@ -2790,7 +2786,6 @@ impl F3dLossCode {
             Self::FeatureSplitSketchNormalAssumed => "feature.split-sketch-normal-assumed",
             Self::FeatureSelectionSketchOrBodyAssumed => "feature.selection-sketch-or-body-assumed",
             Self::FeatureSplitToolFaceUnresolved => "feature.split-tool-face-unresolved",
-            Self::FeatureSplitToolExtensionAssumed => "feature.split-tool-extension-assumed",
             Self::FeatureSplitToolExtensionUnresolved => "feature.split-tool-extension-unresolved",
             Self::FeatureSurfaceExtendMethodUnresolved => {
                 "feature.surface-extend-method-unresolved"
@@ -3290,8 +3285,6 @@ impl F3dLossCode {
             | Self::AssemblyGeometricAlignmentNative
             | Self::AssemblyMotionBindingAssumed
             | Self::AssemblyAdditionalOwnerMotionAssumed
-            | Self::AssemblyExtendedTailAssumed
-            | Self::AssemblyExtendedTypedTailAssumed
             | Self::AssemblyTailSlotUnverified
             | Self::AssemblyScopeGrammarUnread
             | Self::AssemblyOperandNestedPathRetained
@@ -3709,7 +3702,6 @@ impl F3dLossCode {
             | Self::FeatureLoftSectionUnresolved
             | Self::FeatureLoftPointUnresolved
             | Self::FeatureSurfaceExtendMethodUnresolved
-            | Self::FeatureSplitToolExtensionAssumed
             | Self::FeatureSplitToolExtensionUnresolved
             | Self::FeatureSplitBodyFaceToolGroupAssumed
             | Self::FeatureSplitToolFaceUnresolved
@@ -4442,7 +4434,6 @@ impl F3dLossCode {
             | Self::FeatureLoftSectionUnresolved
             | Self::FeatureLoftPointUnresolved
             | Self::FeatureSurfaceExtendMethodUnresolved
-            | Self::FeatureSplitToolExtensionAssumed
             | Self::FeatureSplitToolExtensionUnresolved
             | Self::FeatureSplitBodyFaceToolGroupAssumed
             | Self::FeatureSplitToolFaceUnresolved
@@ -4511,8 +4502,6 @@ impl F3dLossCode {
             | Self::AssemblyGeometricAlignmentNative
             | Self::AssemblyMotionBindingAssumed
             | Self::AssemblyAdditionalOwnerMotionAssumed
-            | Self::AssemblyExtendedTailAssumed
-            | Self::AssemblyExtendedTypedTailAssumed
             | Self::AssemblyTailSlotUnverified
             | Self::AssemblyScopeGrammarUnread
             | Self::AssemblyOperandNestedPathRetained
@@ -4930,8 +4919,6 @@ mod tests {
                 "assembly.geometric-linear-assumed",
                 "assembly.geometric-alignment-native",
                 "assembly.additional-owner-motion-assumed",
-                "assembly.extended-tail-assumed",
-                "assembly.extended-typed-tail-assumed",
                 "assembly.tail-slot-unverified",
                 "assembly.scope-grammar-unread",
                 "assembly.operand-nested-path-retained",
@@ -5397,7 +5384,6 @@ mod tests {
                 "feature.loft-section-unresolved",
                 "feature.loft-point-unresolved",
                 "feature.surface-extend-method-unresolved",
-                "feature.split-tool-extension-assumed",
                 "feature.split-tool-extension-unresolved",
                 "feature.split-body-face-tool-group-assumed",
                 "feature.split-tool-face-unresolved",

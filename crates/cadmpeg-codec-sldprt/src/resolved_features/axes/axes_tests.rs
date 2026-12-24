@@ -1592,6 +1592,35 @@ fn unread_line_reference_records_with_different_tails_give_no_axis() {
     assert!(note.message.ends_with("DI-86): revolution."));
 }
 
+/// Two references to different sketch lines state different axes. The first line is the axis, and
+/// the input tells that another one stands beside it.
+#[test]
+fn the_first_of_several_walked_lines_is_the_axis() {
+    let (histories, lane) = revolution_with_tail_records(&[
+        (300, [0.0, length(9), 0.0], [0.0, 0.0, -1.0]),
+        (420, [0.0, length(9), 0.0], [0.0, 1.0, 0.0]),
+    ]);
+    let line = |at, held| crate::carchive::reader::WalkedLine {
+        at,
+        sketch: 23,
+        slot: 0,
+        held,
+    };
+    let first = [0.01, 0.0, length(9), 0.0, 0.0, 0.0, -1.0];
+    let other = [0.01, 0.0, length(9), 0.0, 0.0, 1.0, 0.0];
+    for (second, several) in [(first, false), (other, true)] {
+        let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+        exact.insert_lines("lane", vec![line(300, first), line(420, second)]);
+        let lanes = std::slice::from_ref(&lane);
+        let mut revolutions = super::revolution_inputs(&histories, lanes, None);
+        revolutions.add_walked_axes(&histories, lanes, &exact);
+        let input = &revolutions.inputs["revolution"];
+        assert_eq!(input.first_of_several, several);
+        let axis = input.axis.as_ref().expect("the first line");
+        assert_eq!(Vector3::from(axis.direction), Vector3::new(0.0, 0.0, -1.0));
+    }
+}
+
 #[test]
 fn temporary_axis_handles_are_not_read_as_a_line_reference_tail() {
     let mut declaration = vec![0; 340];

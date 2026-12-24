@@ -34,13 +34,10 @@ fn split_tool_extension_decodes_both_boolean_values() {
             }
             assert_eq!(
                 read_extension(&bytes, u64_from_index(start), u64_from_index(bytes.len())),
-                Some((
-                    Located {
-                        value: extend,
-                        offset: u64_from_index(start + offset),
-                    },
-                    property_block_present,
-                )),
+                Some(Located {
+                    value: extend,
+                    offset: u64_from_index(start + offset),
+                }),
             );
         }
     }
@@ -54,13 +51,10 @@ fn a_split_reads_its_tool_extension_beside_a_property() {
     let offset = offset + extended.len() - plain.len();
     assert_eq!(
         read_extension(&extended, 0, u64_from_index(extended.len())),
-        Some((
-            Located {
-                value: true,
-                offset: u64_from_index(offset),
-            },
-            true,
-        )),
+        Some(Located {
+            value: true,
+            offset: u64_from_index(offset),
+        }),
     );
 }
 
@@ -93,7 +87,7 @@ fn split_tool_extension_refuses_invalid_or_out_of_bounds_lanes() {
 }
 
 #[test]
-fn split_tool_extension_preserves_absent_block_value_with_a_loss() {
+fn a_split_without_a_property_block_states_its_tool_extension() {
     let (mut bytes, offset) = extension_fixture(false, 0);
     bytes.push(0);
     let mut scope = DesignParameterScope::empty(
@@ -117,11 +111,7 @@ fn split_tool_extension_preserves_absent_block_value_with_a_loss() {
         value["split_tool_extension"],
         cadmpeg_core::json!({"value": false, "offset": offset})
     );
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::FeatureSplitToolExtensionAssumed.kind()
-    );
+    assert_eq!(losses, []);
     let decoded: DesignParameterScope = json::from_value(value.clone()).unwrap();
     assert_eq!(decoded, scope);
 
@@ -130,7 +120,6 @@ fn split_tool_extension_preserves_absent_block_value_with_a_loss() {
     assert!(json::from_value::<DesignParameterScope>(wrong_offset).is_err());
 
     bytes[offset] = 2;
-    losses.clear();
     decode_split_tool_extension(&bytes, &mut scope, &mut losses);
     assert_eq!(losses.len(), 1);
     assert_eq!(

@@ -211,6 +211,30 @@ that identify the side of the travel.
 
 **Need.** Saved parametric documents containing sketches and features whose output bodies trigger `fcstd/feature.output-not-stated`, identifying whether those shapes represent standalone intermediate results, tip aliases, or non-body helpers.
 
+## PT-01. The extent that a pattern in Spacing mode stores
+
+**Question.** Does `Length` or `Angle` of a pattern in Spacing mode follow from `Offset` and
+`Occurrences`, or does it keep the value last set?
+
+**Known.** In Extent mode the stored `Offset` follows from `Length` and `Occurrences`
+(`freecad_fcstd.md` §10, `PartDesign::MultiTransform`). No committed file holds a pattern in Spacing mode. The decoder states the
+stored extent as a parameter with its stored value, and the layout does not name it.
+
+**Need.** A saved linear pattern and a saved polar pattern in Spacing mode whose `Length` and
+`Angle` were not set by hand, one of them with uneven `Spacings`.
+
+## PT-02. A MultiTransform stage with originals of its own
+
+**Question.** Does an object that a MultiTransform lists in `Transformations`, and that also has a
+nonempty `Originals`, make a shape of its own in the Body?
+
+**Known.** In recipes `0.21.2-F05a` and `1.0.2-F05b` each listed stage has an empty `Originals`. The
+Body's `Group` lists the stages, and its `Tip` is the MultiTransform. The decoder states each listed
+object as a stage only and not as a feature.
+
+**Need.** A saved Body with a pattern that has its own `Originals` and that a MultiTransform also
+lists.
+
 ## SM-01. Lengths, bend positions, and reliefs of a sheet-metal wall with no stored example
 
 **Question.** Which line do the `LengthSpec` values `Leg` and `Tangential` measure from, where do `BendType` `Thickness Outside` and `Offset` start the bend, and what outline does a cut `Round` relief have?

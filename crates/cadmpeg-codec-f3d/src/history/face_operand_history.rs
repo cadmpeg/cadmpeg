@@ -877,6 +877,7 @@ impl FaceOperandPlan<'_> {
                 ) {
                     batch.withdrawals.losses.push(loss);
                 }
+                drop_unmoved_face(operand, &transition, &mut caches.topology_queries);
                 bind_offset_face_motion(operand, &transition, self.operand_groups);
             }
         }
@@ -982,6 +983,34 @@ pub(crate) fn bind_face_operand_history_candidates(
     )?;
     losses.extend(OwnNameFace::charge(&own_names, operands));
     Ok(losses)
+}
+
+/// Drop the recipe face of a `MoveFace` or `OffsetFaces` operand where the
+/// operation changes other faces and leaves this one as it is.
+fn drop_unmoved_face<'a>(
+    operand: &mut crate::records::topology::face::DesignFaceOperand,
+    transition: &FaceOperandTransition<'a>,
+    topology_queries: &mut TopologyQueryCache<'a>,
+) {
+    use crate::records::feature::scope::DesignFeatureKind;
+    if !matches!(
+        transition.scope.kind(),
+        DesignFeatureKind::MoveFace | DesignFeatureKind::OffsetFaces
+    ) {
+        return;
+    }
+    operand.resolved_face_slots.retain(|&face| {
+        !super::face_boundaries::leaves_face_unchanged(
+            (
+                transition.history,
+                transition.state,
+                transition.previous.state_id,
+            ),
+            transition.topology,
+            topology_queries,
+            face,
+        )
+    });
 }
 
 fn bind_offset_face_motion(

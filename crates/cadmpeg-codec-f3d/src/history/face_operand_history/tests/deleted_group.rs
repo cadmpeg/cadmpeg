@@ -6,7 +6,10 @@ use super::own_name::change_boundary;
 use super::prior_feature::{deletion_topologies, grouped_prefix, without_face};
 use crate::history::binding_histories::BindingHistories;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
-use crate::history_records::{AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology};
+use crate::history_records::{
+    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPersistentSubentityTag,
+    AsmHistoricalTopology,
+};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::face::DesignFaceOperand;
@@ -47,9 +50,32 @@ fn bind_between(
     previous: AsmHistoricalTopology,
     result: AsmHistoricalTopology,
 ) -> (Vec<i64>, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    bind_operation(
+        DesignFeatureKind::DeleteFace,
+        operand,
+        (previous, result),
+        &[],
+    )
+}
+
+/// [`bind_between`] for an operation of `kind` that also gives each entity of
+/// `updated` another record.
+fn bind_operation(
+    kind: DesignFeatureKind,
+    operand: DesignFaceOperand,
+    (previous, result): (AsmHistoricalTopology, AsmHistoricalTopology),
+    updated: &[i64],
+) -> (Vec<i64>, Vec<cadmpeg_ir::report::loss::LossKind>) {
     let state = |state_id, link, topology| {
         let mut state = crate::test_support::history::linked_state(state_id, link);
         state.1 = Some(topology);
+        state.2 = updated
+            .iter()
+            .map(|&entity_ref| AsmEntityVersion {
+                entity_ref,
+                record_ref: state_id,
+            })
+            .collect();
         state
     };
     let history = crate::test_support::history::history(
@@ -61,7 +87,7 @@ fn bind_between(
     );
     let scope = crate::test_support::history::history_scope(
         "f3d:test:scope#10",
-        DesignFeatureKind::DeleteFace,
+        kind,
         10,
         Some(2),
         Some(1),
@@ -227,4 +253,49 @@ fn a_member_whose_boundary_binds_a_deleted_copy_keeps_that_face() {
     let (operand, previous) = copied_body();
     let result = without_face(&previous, 104);
     assert_eq!(bind_between(operand, previous, result), (vec![104], vec![]));
+}
+
+#[test]
+fn a_move_selects_no_bound_face_that_it_leaves_unchanged() {
+    let (operand, mut topology) = copied_body();
+    topology.surfaces.push(50);
+    topology.face_surfaces.push(AsmHistoricalCarrierBinding {
+        entity: 104,
+        carrier: 50,
+    });
+    for kind in [DesignFeatureKind::MoveFace, DesignFeatureKind::OffsetFaces] {
+        let bind = |updated: &[i64]| {
+            bind_operation(
+                kind.clone(),
+                operand.clone(),
+                (topology.clone(), topology.clone()),
+                updated,
+            )
+        };
+        assert_eq!(bind(&[100]), (vec![], vec![]), "{kind:?}");
+        // The operation changes the bound face, its edge 20 or its surface.
+        for updated in [&[104][..], &[20, 100], &[50, 100]] {
+            assert_eq!(bind(updated), (vec![104], vec![]), "{kind:?} {updated:?}");
+        }
+        // No face changes, so the state change states nothing.
+        assert_eq!(bind(&[]), (vec![104], vec![]), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_recipe_with_the_ordinal_tag_one_binds_its_face() {
+    let mut operand = four_face_bounded_operand();
+    for node in &mut operand.recipe_nodes {
+        // The tags after the root and the first prelude word.
+        node.program[4] = 1;
+        node.program[6] = 1;
+        node.recipe_structure = crate::test_support::with_decode_context(|ctx| {
+            crate::design::decode::operands::recipe_structure::face_recipe_structure(
+                ctx,
+                &node.program[3..],
+            )
+            .unwrap()
+        });
+    }
+    assert_eq!(bind(operand, 100), (vec![100], vec![]));
 }

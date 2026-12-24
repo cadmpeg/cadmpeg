@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
+use crate::records::entity_header::SegmentType;
 use crate::records::feature::scope::DesignSplitScope;
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::test_support::origin_types::{component_row, origin_design_types};
@@ -215,6 +217,61 @@ fn a_number_of_a_curve_and_an_edge_is_read_as_the_curve_under_a_loss() {
             pick.witness.as_ref().and_then(|witness| witness.point),
             witness
         );
+    }
+}
+
+/// The type rows that register the identity record of the first selection of
+/// `document` as a tracked entity identity of each of `versions`.
+fn identity_types(document: &Document, versions: &[u32]) -> Vec<SegmentType> {
+    let identity = document.records.design_entity_selection_operands[0].identity_record_index();
+    versions
+        .iter()
+        .map(|version| {
+            crate::test_support::design_type_row(
+                TRACKED_ENTITY_IDENTITY_TYPE_GUID,
+                *version,
+                "Fusion",
+                &[identity],
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_tracked_identity_number_names_the_design_object_alone() {
+    let interior = FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0)).unwrap();
+    // Another version, or two registrations, leave the number open.
+    for (versions, tracked) in [(&[0][..], true), (&[1], false), (&[0, 0], false)] {
+        for mut document in [
+            after_edge(curve_doc(true, false), interior),
+            after_edge(origin_plane_doc(), interior),
+        ] {
+            document.records.design_entity_selection_operands[0].resolved_edge_slot = Some(31);
+            let types = identity_types(&document, versions);
+            document.records.design_types.extend(types);
+            let stated = document.stated();
+            assert_eq!(
+                stated.noted(F3dLossCode::FeatureSelectionSketchOrBodyAssumed),
+                !tracked,
+                "{versions:?}"
+            );
+            let FeatureOperation::Split(split) = stated.operation else {
+                panic!("expected split");
+            };
+            let SplitMode::ByTools { tools, .. } = &split.mode else {
+                panic!("expected a split by tools");
+            };
+            let [pick] = (match tools {
+                SplitTool::Geometry { tools, .. } => picks(tools),
+                SplitTool::Plane(tool) => picks(reference(&tool.inputs[0])),
+                SplitTool::Silhouette(_) => panic!("expected a curve or a plane tool"),
+            }) else {
+                panic!("expected one tool")
+            };
+            let curve = matches!(pick.target, PickTarget::SketchEntity(_));
+            assert!(curve || matches!(pick.target, PickTarget::Principal { .. }));
+            assert_eq!(pick.witness.is_some(), curve && !tracked, "{versions:?}");
+        }
     }
 }
 
