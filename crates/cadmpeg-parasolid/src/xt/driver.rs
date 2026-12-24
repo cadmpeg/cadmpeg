@@ -140,7 +140,8 @@ pub struct XtStats {
     pub completion: CompletionBudgetStatus,
     /// Adaptive geometry certification stopped at its work bound.
     pub adaptive_geometry_exhausted: bool,
-    /// Where the last completion attempt of each intersection lane stopped.
+    /// Where the last completion attempt of each intersection lane that the
+    /// decode leaves open stopped.
     pub lane_attempts: LaneAttemptLog,
 }
 
@@ -187,8 +188,9 @@ pub trait XtHostHooks {
     /// Build the source metadata of the decoded document.
     fn source_meta(&mut self, parsed: &ParsedStreams<'_>) -> Result<SourceMeta, CodecError>;
 
-    /// Charge the emitted entity count against the host resource budget.
-    fn admit_entities(&mut self, ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<(), CodecError>;
+    /// The entity count that the host has charged for this document, and the
+    /// operation that a refusal of the emitted entities names.
+    fn admitted_entities(&mut self) -> (&mut u64, &'static str);
 
     /// Extract the host native object model from the streams.
     fn extract_native(
@@ -3572,7 +3574,11 @@ fn finish_decode(
         serialized_support_uv_geometry_budget,
         completion_ledger,
     } = budgets;
-    let lane_attempts = completion_ledger.into_attempts();
+    let derives_lanes = host.hooks.derive_intersection_lanes()
+        && !host
+            .hooks
+            .skip_lane_completion_for_bodies(&ir.geometry.bodies);
+    let lane_attempts = completion_ledger.into_attempts(&ir, derives_lanes);
 
     if counts.points == 0
         && counts.surfaces() == 0
@@ -3600,7 +3606,12 @@ fn finish_decode(
     )?;
 
     ir.source = Some(host.hooks.source_meta(parsed)?);
-    host.hooks.admit_entities(ctx, &ir)?;
+    let (admitted, operation) = host.hooks.admitted_entities();
+    ctx.admit_entities(
+        cadmpeg_core::decode::u64_from_index(ir.entity_count()),
+        admitted,
+        operation,
+    )?;
     host.hooks.extract_native(ctx, parsed)?;
     host.hooks.apply_body_selection(&mut ir)?;
     native_facts.extend(state_held_body_tolerances(&mut ir, &stored_resolutions));
@@ -4413,7 +4424,7 @@ fn support_uv_validation_memo_key(
     fit_tolerance: f64,
     linear_tolerance: f64,
 ) -> Option<crate::xt::emitted::replay_solves::CompactInputKey> {
-    use crate::xt::emitted::replay_solves::CompactInputKey;
+    use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink};
     let mut key = CompactInputKey::default();
     key.numbers(&[fit_tolerance, linear_tolerance])?;
     for support_xmt in [

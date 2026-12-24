@@ -61,11 +61,11 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::test_support::appearance::{bare_appearance, bare_binding};
 use crate::test_support::exchange::{decode_inline, export};
 use crate::test_support::exchange::{decode_source, written_step};
 use crate::test_support::{assert_carrier_reachable, assert_valid, reports_loss, retains_record};
 use crate::{StepSchema, StepWriteOptions};
+use cadmpeg_test_support::appearance::{bare_appearance, bare_binding, shown_color};
 
 #[test]
 fn presentation_layer_expands_all_product_definition_views() {
@@ -594,7 +594,7 @@ fn independent_same_rgb_styles_choose_lower_alpha_for_scalar_color() {
         .iter()
         .find(|face| face.id.as_str() == "step:data:face#29")
         .expect("styled face");
-    let color = face.color.expect("same-RGB scalar face color");
+    let color = shown_color(result.ir(), &face.id).expect("same-RGB face color");
     assert!((color.a() - 0.25).abs() < EPS_ALPHA);
     assert!(!result
         .report()
@@ -1196,8 +1196,8 @@ fn surface_style_usage_permutations_keep_positive_side_scalar_color() {
             .find(|face| face.id.as_str() == "step:data:face#29")
             .expect("styled face");
         assert_eq!(
-            face.color,
-            Some(cadmpeg_ir::topology::Color::new(0.0, 1.0, 0.0, 1.0).expect("valid color"))
+            shown_color(result.ir(), &face.id),
+            cadmpeg_ir::topology::Color::new(0.0, 1.0, 0.0, 1.0)
         );
         assert!(result.report().losses.is_empty());
         assert_valid(result.ir());

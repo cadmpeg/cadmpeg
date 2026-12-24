@@ -1488,8 +1488,9 @@ fn a_circular_pattern_reads_its_count_and_angle_from_the_dimensions_its_record_n
     let PatternLayout::Circular(layout) = &pattern.layout else {
         panic!("circular")
     };
-    let Spacing::Fit {
+    let Spacing::Span {
         count: Some(Dimension::Parameter(id)),
+        ..
     } = &layout.angular.spacing
     else {
         panic!("spacing: {:?}", layout.angular.spacing)

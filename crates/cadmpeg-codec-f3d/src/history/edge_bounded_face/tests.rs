@@ -229,10 +229,10 @@ fn bound_start(
                 entity_kind: kind,
                 entity_ref: slot,
                 selector: reference.selector,
-                token: reference.token.clone(),
+                token: reference.token.as_str().into(),
                 token_integer: 0,
                 discriminator: 0,
-                design_references: vec![reference.design_reference],
+                design_references: vec![reference.design_reference].into(),
                 ordinal: 0,
             });
     }

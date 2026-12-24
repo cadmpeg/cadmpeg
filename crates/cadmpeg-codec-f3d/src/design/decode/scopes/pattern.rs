@@ -27,7 +27,6 @@ use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::{bounded_len, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
-use std::collections::HashMap;
 
 const EPS_SCOPES_EXACT_RECTANGULAR_PATTERN_INSTANCES_E8: f64 = 1.0e-8;
 
@@ -41,7 +40,7 @@ pub(super) fn exact_rectangular_pattern_construction(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameter_owners: &[DesignParameterOwner],
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Result<Option<DesignRectangularPatternConstruction>, CodecError> {
     let parsed = (|| {
         if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::RectangularPattern) {
@@ -196,7 +195,7 @@ fn exact_rectangular_pattern_directions(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Vec<patterns::DesignRectangularPatternDirection> {
     let mut directions = Vec::new();
     for (record_index, selection_record_index) in scope
@@ -233,7 +232,7 @@ fn exact_rectangular_pattern_directions(
 fn selection_identity(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     record: u32,
 ) -> Option<Located<u64>> {
     if stream_types.get(&u64::from(record)) != Some(&(DIRECTION_SELECTION_TYPE_GUID, 1))
@@ -305,6 +304,12 @@ fn exact_pattern_direction_frame(
             1
         }
         (spacing::LEN, 7 | 8 | 10) if bytes.get(start + spacing::SPACING_FLAG) == Some(&0) => 1,
+        (
+            spacing::LEN,
+            patterns::AXIS_OF_FACE
+            | patterns::AXIS_OF_CIRCULAR_EDGE
+            | patterns::AXIS_OF_CIRCULAR_SKETCH_CURVE,
+        ) if circular_axis && bytes.get(start + spacing::SPACING_FLAG) == Some(&0) => 1,
         (compact::LEN, 7 | 8)
         | (compact_extent::LEN, 8 | 10)
         | (linked::LEN, 7)
@@ -430,7 +435,8 @@ fn exact_pattern_direction_frame(
         displacement_offset: u64::try_from(start.checked_add(frame::DISPLACEMENT)?).ok()?,
         selection_identity: None,
     };
-    direction.direction().is_some().then_some(direction)
+    // `direction` admits the entity kinds of a linear direction.
+    (circular_axis || direction.direction().is_some()).then_some(direction)
 }
 
 /// Spelling of a rectangular-pattern payload.
@@ -687,7 +693,7 @@ fn exact_rectangular_pattern_distribution(
     scope: &DesignParameterScope,
     construction: &DesignRectangularPatternConstruction,
     directions: &[patterns::DesignRectangularPatternDirection],
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<patterns::DesignRectangularPatternDistribution> {
     use crate::layout::rectangular_pattern_payload_distribution as block;
     use crate::layout::rectangular_pattern_payload_prefix as prefix;
@@ -1215,7 +1221,7 @@ pub(super) fn exact_circular_pattern_construction_with_owners(
                 && owner.local_ordinal() == 1)
                 .then_some(())?;
             Some((
-                cadmpeg_ir::scalar::PositiveAngle::new(owner.evaluated_value().get())?,
+                cadmpeg_ir::scalar::NonZeroAngle::new(owner.evaluated_value().get())?,
                 owner.record_index(),
                 owner.evaluated_value_offset(),
             ))
@@ -1232,7 +1238,7 @@ pub(super) fn exact_circular_pattern_construction_with_owners(
                 if scalar.owner_record_index != Some(scope.record_index) || scalar.ordinal != 1 {
                     continue;
                 }
-                let Some(angle) = cadmpeg_ir::scalar::PositiveAngle::new(scalar.value.get()) else {
+                let Some(angle) = cadmpeg_ir::scalar::NonZeroAngle::new(scalar.value.get()) else {
                     continue;
                 };
 
@@ -1597,6 +1603,8 @@ fn exact_circular_pattern_axis(
         u64::try_from(start.checked_add(25)?).ok()?,
         displacement,
         u64::try_from(start.checked_add(49)?).ok()?,
+        View::u32_le_at(bytes, start + 89),
+        u32::try_from(paired_at.checked_sub(start)?).ok(),
     )
 }
 
@@ -1634,6 +1642,8 @@ fn exact_extended_circular_pattern_axis(
         record.origin_offset,
         record.displacement.map(FiniteReal::get),
         record.displacement_offset,
+        Some(record.entity_kind),
+        u32::try_from(paired_at.checked_sub(start)?).ok(),
     )
 }
 

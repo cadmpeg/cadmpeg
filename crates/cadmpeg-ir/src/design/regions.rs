@@ -25,6 +25,7 @@ use crate::units::FinitePoint2;
 
 pub mod chains;
 mod faces;
+pub mod linear_form;
 pub mod nesting;
 
 pub use faces::{Face, FaceUse, Faces, WholeLoop};
