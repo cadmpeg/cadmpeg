@@ -117,7 +117,7 @@ pub(super) fn extrude(
     let prologue = stored.extrude_prologue?;
     let measures = measures(stored, source);
     let groups = source.read.groups(source.scope).iter().copied();
-    let faces = LimitGroups::read(prologue, groups);
+    let faces = LimitGroups::read(source.scope, prologue, groups);
     let mut native_options = NativeOptions::new();
     if crate::design::decode::scopes::extrude::is_tapered_through_all(prologue) {
         native_options.insert(
@@ -836,6 +836,7 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
 /// so starts at the offset profile plane (DR-322).
 fn absent_start_group(prologue: DesignExtrudePrologue, faces: &LimitGroups<'_>) -> bool {
     faces.start.is_empty()
+        && !faces.start_unclosed
         && matches!(faces.ends[..], [end] if end.extrude_face_role().is_some())
         && prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
 }

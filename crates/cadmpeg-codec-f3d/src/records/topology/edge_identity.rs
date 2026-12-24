@@ -486,9 +486,10 @@ pub(crate) struct DesignEdgeOperand {
     pub(crate) recipe_structure: Option<DesignEdgeRecipeStructure>,
     /// Decode-only diagnostic, omitted from the wire representation.
     pub(crate) recipe_search_exhausted: bool,
-    /// Edges that the owning transition deletes and that the endpoint clauses
-    /// of the recipe bind, for a treatment operand. Decode-only, omitted from
-    /// the wire representation.
+    /// Edges that the endpoint clauses of the recipe bind: for a treatment
+    /// operand, among the edges that the owning transition deletes, and for an
+    /// edge-flange or hem operand, the one edge among those that it deletes or
+    /// updates. Decode-only, omitted from the wire representation.
     pub(crate) clause_edge_slots: Vec<i64>,
     /// The edge that the two-clause tail of a `SurfaceExtend` recipe selects,
     /// when the reading of the operand assumes the rule of the tail.
