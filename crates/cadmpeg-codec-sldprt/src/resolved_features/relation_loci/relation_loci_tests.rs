@@ -432,14 +432,14 @@ fn dynamic_point_line_relation_uses_unique_geometry_after_solver_alias() {
             &parameter,
             &sketch,
             &[
-                point.clone(),
+                point,
                 stale_line,
                 intended_line.clone(),
-                boundary_line
+                boundary_line.clone()
             ]
         ),
         Some(SketchConstraintDefinitionInput::DistanceLoci {
-            first: SketchLocus::Entity(point.id().clone()),
+            first: SketchLocus::Start(boundary_line.id().clone()),
             second: SketchLocus::Entity(intended_line.id().clone()),
             parameter: parameter.id,
         })
