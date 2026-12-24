@@ -38,6 +38,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point_solved;
 use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+use cadmpeg_ir::geometry::placement::{curve_in_model, surface_in_model};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -536,6 +537,7 @@ impl<'a> Reduction<'a> {
     /// again after each fallback.
     pub(super) fn prepare(&mut self) -> Result<(), CodecError> {
         self.omit_partial_bodies()?;
+        self.omit_stored_sketch_shapes()?;
         self.drop_unwritten_native();
         self.drop_rolled_back_native_design();
         self.write_sketches_beside_empty_native();
@@ -552,6 +554,7 @@ impl<'a> Reduction<'a> {
         }
         self.drop_unwritten_arenas();
         self.strip_carrier_metadata();
+        self.place_carriers();
         self.complete_vertex_free_edges()?;
         self.drop_pole_loops();
         self.write_point_edges_curveless();
@@ -740,6 +743,40 @@ impl<'a> Reduction<'a> {
             "the source-less F3D generator writes neither without its native tolerant record; the target uses the model tolerance",
             tolerances,
         ));
+    }
+
+    /// Write each placed carrier in model coordinates: the B-rep stream has no
+    /// form for a basis with a placement. The parameters stay the same.
+    fn place_carriers(&mut self) {
+        let geometry = &self.ir.geometry;
+        let surfaces = geometry
+            .surfaces
+            .iter()
+            .enumerate()
+            .filter_map(|(at, row)| Some((at, surface_in_model(row.geometry.solved()?)?)))
+            .collect::<Vec<_>>();
+        let curves = geometry
+            .curves
+            .iter()
+            .enumerate()
+            .filter_map(|(at, row)| Some((at, curve_in_model(row.geometry.solved()?)?)))
+            .collect::<Vec<_>>();
+        if surfaces.is_empty() && curves.is_empty() {
+            return;
+        }
+        let geometry = &mut self.ir.to_mut().geometry;
+        for (at, written) in surfaces {
+            match &mut geometry.surfaces[at].geometry {
+                SurfaceGeometry::Solved(solved) => *solved = written,
+                SurfaceGeometry::Procedural { cache, .. } => *cache = Some(written),
+            }
+        }
+        for (at, written) in curves {
+            match &mut geometry.curves[at].geometry {
+                CurveGeometry::Solved(solved) => *solved = written,
+                CurveGeometry::Procedural { cache, .. } => *cache = Some(written),
+            }
+        }
     }
 
     fn tolerant_use_curve_coedges(&self) -> HashSet<String> {
@@ -1024,6 +1061,36 @@ impl<'a> Reduction<'a> {
             "their bodies do not state every region, shell, face, or loop",
         );
         Ok(())
+    }
+
+    /// Omit each stored shape of a sketch that the design writes, beside
+    /// another body: Fusion shows the curves of the `Sketch` item, and a body
+    /// that no timeline item makes freezes the timeline.
+    fn omit_stored_sketch_shapes(&mut self) -> Result<(), CodecError> {
+        if !self.writes_neutral_design() {
+            return Ok(());
+        }
+        let shapes = stored_sketch_shapes(&self.ir);
+        let bodies = self
+            .ir
+            .geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.to_string())
+            .collect::<Vec<_>>();
+        if shapes.is_empty() || shapes.len() == bodies.len() {
+            return Ok(());
+        }
+        let kept = bodies
+            .iter()
+            .filter(|body| !shapes.contains(body))
+            .map(String::as_str)
+            .collect();
+        self.retain_reporting_bodies(
+            &kept,
+            &shapes,
+            "it is the stored shape of a sketch, and the Sketch item holds its curves",
+        )
     }
 
     /// A loop that is one vertex at a surface singularity has no ASM record:
@@ -2359,6 +2426,67 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
     }
     unwritable.retain(|body, _| written.contains(body.as_str()));
     unwritable
+}
+
+/// The wire bodies that no feature of the root scope produces and whose
+/// every curve the source reads from one written sketch.
+fn stored_sketch_shapes(ir: &CadIr) -> Vec<String> {
+    let Some(scope) = super::design::root_scope(ir) else {
+        return Vec::new();
+    };
+    let geometry = &ir.geometry;
+    let wires = geometry
+        .bodies
+        .iter()
+        .filter(|body| body.kind == BodyKind::Wire && scope.unproduced.contains(&body.id))
+        .map(|body| &body.id)
+        .collect::<Vec<_>>();
+    if wires.is_empty() {
+        return Vec::new();
+    }
+    let sketches = super::design::written_sketch_records(ir);
+    let sources = geometry
+        .curves
+        .iter()
+        .filter_map(|curve| {
+            let source = curve.source_object.as_ref()?;
+            source
+                .instance_path
+                .is_empty()
+                .then_some((&curve.id, source.object_id.as_str()))
+        })
+        .collect::<HashMap<_, _>>();
+    let sources = geometry
+        .edges
+        .iter()
+        .filter_map(|edge| Some((&edge.id, *sources.get(edge.curve()?)?)))
+        .collect::<HashMap<_, _>>();
+    let regions = geometry
+        .regions
+        .iter()
+        .map(|region| (&region.id, &region.body))
+        .collect::<HashMap<_, _>>();
+    let mut read = HashMap::<_, BTreeSet<Option<&str>>>::new();
+    for shell in &geometry.shells {
+        if let Some(body) = regions.get(&shell.region) {
+            read.entry(*body)
+                .or_default()
+                .extend(shell.wire_edges().map(|edge| sources.get(edge).copied()));
+        }
+    }
+    wires
+        .into_iter()
+        .filter(|body| {
+            read.get(body)
+                .and_then(|sources| {
+                    let mut sources = sources.iter();
+                    let source = (*sources.next()?)?;
+                    sources.next().is_none().then_some(source)
+                })
+                .is_some_and(|source| sketches.contains(source))
+        })
+        .map(ToString::to_string)
+        .collect()
 }
 
 /// Split each of `shells` into the face sets that share no edge or vertex.

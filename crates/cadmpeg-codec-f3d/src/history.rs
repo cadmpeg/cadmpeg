@@ -452,12 +452,12 @@ fn decode_state_children(
     read_states(ctx, bytes, stream, width, &framing, Some(stream)).map(Some)
 }
 
-/// The BREP stream that holds the ASM history `history_id`.
-pub(crate) fn history_stream(history_id: &str) -> Option<&str> {
-    history_id
-        .strip_prefix(crate::ids::SCHEME_PREFIX)
-        .and_then(|id| id.rsplit_once(":asm-history#"))
-        .map(|(stream, _)| stream)
+/// The archive name of the BREP stream that holds the ASM history `history_id`.
+pub(crate) fn history_stream(history_id: &str) -> Option<String> {
+    let (stream, _) = history_id
+        .strip_prefix(crate::ids::SCHEME_PREFIX)?
+        .rsplit_once(":asm-history#")?;
+    crate::ids::decode_identity_key_component(stream)
 }
 
 /// Fill the bulletin boards and history records of each history of
@@ -476,8 +476,8 @@ pub(crate) fn restore_state_children(
             continue;
         };
         let Some(children) =
-            scan.try_with_entry_bytes(stream, |bytes| {
-                match decode_state_children(ctx, bytes, stream) {
+            scan.try_with_entry_bytes(&stream, |bytes| {
+                match decode_state_children(ctx, bytes, &stream) {
                     Ok(children) => Ok(children),
                     Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => Err(error),
                     Err(_) => Ok(None),

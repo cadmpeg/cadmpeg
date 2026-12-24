@@ -2137,9 +2137,13 @@ fn native_cacheless_procedural_surface_definition(
     };
     if let ProceduralSurfaceDefinition::Extrusion(definition_payload) = procedural.definition() {
         let directrix = definition_payload.directrix();
-        let parameter_interval = definition_payload.parameter_interval();
+        let (Some(parameter_interval), Some(native_position)) = (
+            definition_payload.parameter_interval(),
+            definition_payload.native_position(),
+        ) else {
+            return Ok(false);
+        };
         let direction = definition_payload.direction();
-        let native_position = definition_payload.native_position();
         let revision_form = definition_payload
             .revision_form()
             .map(cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm::to_raw);
@@ -2149,21 +2153,9 @@ fn native_cacheless_procedural_surface_definition(
             procedural,
             crate::writer::generate::native_geometry::ExtrusionSurfaceRecord {
                 directrix,
-                parameter_interval: parameter_interval
-                    .ok_or_else(|| {
-                        CodecError::Malformed(
-                            "source-less F3D extrusion lacks its native interval".into(),
-                        )
-                    })?
-                    .get(),
+                parameter_interval: parameter_interval.get(),
                 direction: direction.get(),
-                native_position: native_position
-                    .ok_or_else(|| {
-                        CodecError::Malformed(
-                            "source-less F3D extrusion lacks its native position".into(),
-                        )
-                    })?
-                    .get(),
+                native_position: native_position.get(),
                 revision_form: revision_form.as_ref(),
                 solved_cache: None,
             },

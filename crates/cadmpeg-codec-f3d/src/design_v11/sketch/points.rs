@@ -62,7 +62,9 @@ impl CurvePoint {
             (PlanarCurve::Line { start, .. }, Self::Start) => Some(*start),
             (PlanarCurve::Line { end, .. }, Self::End) => Some(*end),
             (
-                PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. },
+                PlanarCurve::Circle { center, .. }
+                | PlanarCurve::Arc { center, .. }
+                | PlanarCurve::Ellipse { center, .. },
                 Self::Center,
             ) => Some(*center),
             (

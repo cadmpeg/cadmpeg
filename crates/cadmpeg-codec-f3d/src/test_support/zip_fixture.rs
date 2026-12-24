@@ -194,6 +194,36 @@ pub(crate) fn with_member(
     zip.finish().unwrap().into_inner()
 }
 
+/// `archive`, which holds the synthetic manifests, with its Design asset in
+/// the folder of the base name `base`. The other members are copied as stored.
+pub(crate) fn with_design_asset_base(archive: &[u8], base: &str) -> Vec<u8> {
+    use crate::manifest;
+
+    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let folder = format!("{base}[Active]");
+    let asset_manifest = format!("{folder}/Manifest.dat");
+    for index in 0..source.len() {
+        let entry = source.by_index_raw(index).unwrap();
+        let name = entry
+            .name()
+            .unwrap()
+            .replace(manifest::GENERATED_DESIGN_ASSET_FOLDER, &folder);
+        let payload = if name == "Manifest.dat" {
+            manifest::encode_top_level(manifest::GENERATED_ASSET_FOLDER_GUID, &[base])
+        } else if name == asset_manifest {
+            manifest::encode_design_asset(base, manifest::GENERATED_ASSET_FOLDER_GUID)
+        } else {
+            zip.raw_copy_file_rename(entry, name).unwrap();
+            continue;
+        };
+        zip.start_file(name, stored).unwrap();
+        zip.write_all(&payload.unwrap()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
 pub(crate) fn f3d_with_deflated_smbh(smbh: &[u8]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let stored = crate::zip_write::file_options(CompressionMethod::Stored);
