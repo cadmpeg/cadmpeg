@@ -14,14 +14,10 @@ use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignCopyPasteComponentOperation,
     DesignDerivedInstanceConstruction, DesignPlacedOccurrences,
 };
-use crate::records::feature::occurrence_transfer::{
-    DesignOccurrenceTransfer, DesignOccurrenceTransferSource,
-};
 use crate::records::feature::patterns::{
     DesignRectangularPatternConstruction, DesignRectangularPatternInstances,
 };
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::xref::XrefReference;
 
 /// The records and projected occurrences that the joins read.
@@ -59,10 +55,7 @@ pub(crate) fn read(
             DesignScopePayload::CopyPaste(Some(operation)) => {
                 copied(scope, operation, sources, &mut losses)
             }
-            DesignScopePayload::CopyPaste(None) => scope
-                .occurrence_transfer
-                .as_ref()
-                .and_then(|transfer| transferred(scope, transfer, sources)),
+            DesignScopePayload::CopyPaste(None) => pasted(scope, sources),
             DesignScopePayload::RPattern(Some(stored))
             | DesignScopePayload::RectangularPattern(Some(stored)) => {
                 patterned(scope, stored, sources)
@@ -186,48 +179,45 @@ fn copied(
     occurrence.map(DesignPlacedOccurrences::joined)
 }
 
-/// The occurrence of a paste whose record is the copy of an earlier first
-/// occurrence of one component, at the placement that the paste stores.
-fn transferred(
-    scope: &DesignParameterScope,
-    transfer: &DesignOccurrenceTransfer,
-    sources: &Sources<'_>,
-) -> Option<DesignPlacedOccurrences> {
-    let DesignOccurrenceTransferSource::Copy { .. } = &transfer.source else {
-        return None;
-    };
+/// The copy that the relation of a paste names: a local occurrence, or the
+/// placement of another document.
+fn pasted(scope: &DesignParameterScope, sources: &Sources<'_>) -> Option<DesignPlacedOccurrences> {
+    let intent = scope.occurrence_transfer_intent.as_ref()?;
     let stream = crate::ids::native_stream(&scope.id)?;
-    let mut carriers = sources
+    let record = intent.occurrence_record_index?;
+    let local = sources
         .carriers
         .iter()
-        .filter(|carrier| crate::ids::native_stream(&carrier.id) == Some(stream));
-    let mut named = carriers
-        .clone()
-        .filter(|carrier| carrier.record_index == transfer.occurrence_record_index);
-    let (Some(copied), None) = (named.next(), named.next()) else {
-        return None;
-    };
-    let mut projected = sources.occurrences.iter().filter(|occurrence| {
-        occurrence
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-            == Some(copied.id.as_str())
+        .filter(|carrier| {
+            crate::ids::native_stream(&carrier.id) == Some(stream)
+                && carrier.record_index == record
+                && intent
+                    .component_record_index
+                    .is_none_or(|component| component == carrier.component_record_index)
+        })
+        .map(|carrier| carrier.id.as_str());
+    let external = sources
+        .references
+        .iter()
+        .filter(|reference| {
+            reference.placement_source.as_ref().is_some_and(|source| {
+                source.stream == stream && source.carrier_record_index == u64::from(record)
+            })
+        })
+        .map(|reference| reference.id.as_str());
+    let mut joined = local.chain(external).flat_map(|native| {
+        sources.occurrences.iter().filter(move |occurrence| {
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(native)
+        })
     });
-    let (Some(output), None) = (projected.next(), projected.next()) else {
+    let (Some(occurrence), None) = (joined.next(), joined.next()) else {
         return None;
     };
-    let placement = copied
-        .transform()
-        .map_or(SketchPlacementMatrix::IDENTITY, |frame| frame.value);
-    (placement == transfer.target_transform
-        && copied.component_record_index == transfer.component_record_index
-        && carriers.any(|source| {
-            source.byte_offset() < copied.byte_offset()
-                && source.occurrence_ordinal() == 1
-                && source.component_record_index == copied.component_record_index
-        }))
-    .then(|| DesignPlacedOccurrences::joined(output.id.clone()))
+    Some(DesignPlacedOccurrences::joined(occurrence.id.clone()))
 }
 
 /// The seed and then the generated instances of a component pattern.

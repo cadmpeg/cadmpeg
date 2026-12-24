@@ -167,6 +167,101 @@ fn a_strict_copy_with_intent_joins_its_occurrence() {
     );
 }
 
+/// The occurrences that `scope` places among `carriers` and `references`.
+fn joined(
+    scope: DesignParameterScope,
+    references: &[crate::records::xref::XrefReference],
+    carriers: &[DesignComponentOccurrence],
+    occurrences: &[Occurrence],
+) -> Option<Vec<cadmpeg_ir::ids::OccurrenceId>> {
+    use crate::design::components::paths::LocalOccurrencePaths;
+    use crate::design::components::placed::{read, Sources};
+    let mut scopes = [scope];
+    let timeline = scopes.iter().map(|scope| scope.id.clone()).collect();
+    let losses = read(
+        &mut scopes,
+        &timeline,
+        &Sources {
+            references,
+            paths: &LocalOccurrencePaths::default(),
+            carriers,
+            occurrences,
+        },
+    );
+    assert!(losses.is_empty());
+    let [scope] = scopes;
+    scope.placed_occurrences.map(|placed| {
+        assert!(placed.complete());
+        placed.occurrences
+    })
+}
+
+#[test]
+fn a_copy_joins_the_occurrence_of_its_relation_alone() {
+    let carriers = [copy()];
+    let occurrence = product_occurrence(&carriers[0]);
+    let copied = Some(vec![occurrence.id.clone()]);
+    let occurrences = std::slice::from_ref(&occurrence);
+
+    // The copy moved after the paste, and no earlier carrier of its component
+    // exists.
+    let scope = copy_scope(translated(1.0));
+    assert_eq!(joined(scope.clone(), &[], &carriers, occurrences), copied);
+
+    // Placements that do not read leave the relation as it is.
+    let mut unplaced = scope.clone();
+    let intent = unplaced.occurrence_transfer_intent.as_mut().unwrap();
+    intent.source_transform = None;
+    intent.target_transform = None;
+    assert_eq!(joined(unplaced, &[], &carriers, occurrences), copied);
+
+    let mut unrelated = scope.clone();
+    let intent = unrelated.occurrence_transfer_intent.as_mut().unwrap();
+    intent.occurrence_record_index = None;
+    intent.component_record_index = None;
+    assert_eq!(joined(unrelated, &[], &carriers, occurrences), None);
+
+    let mut other_component = scope.clone();
+    let intent = other_component.occurrence_transfer_intent.as_mut().unwrap();
+    intent.component_record_index = Some(160);
+    assert_eq!(joined(other_component, &[], &carriers, occurrences), None);
+
+    let mut repeated = occurrence.clone();
+    repeated.id = crate::record_ids::neutral_component_occurrence_id(
+        &crate::records::mesh::DesignOccurrenceKey::try_from(
+            "00000000-0000-4000-8000-000000000999".to_owned(),
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        joined(scope, &[], &carriers, &[occurrence.clone(), repeated]),
+        None
+    );
+}
+
+#[test]
+fn a_copy_of_an_external_component_joins_the_placement_of_its_document() {
+    let mut occurrence = product_occurrence(&copy());
+    let reference = |stream: &str| crate::test_support::placed_xref_reference(0, stream, 345);
+    let external = reference(STREAM);
+    occurrence.native_ref = cadmpeg_ir::native::native_record_id(external.id.clone());
+    let occurrences = std::slice::from_ref(&occurrence);
+    let scope = copy_scope(translated(6.0));
+    assert_eq!(
+        joined(scope.clone(), &[external], &[], occurrences),
+        Some(vec![occurrence.id.clone()])
+    );
+    assert_eq!(
+        joined(
+            scope,
+            &[reference("f3d:Other/BulkStream.dat")],
+            &[],
+            occurrences
+        ),
+        None
+    );
+}
+
 #[test]
 fn a_copy_transfer_keeps_placement_without_a_joined_occurrence() {
     let scope = round_trip(&copy_scope(translated(6.0)));

@@ -269,6 +269,20 @@ fn occurrence_transfer_intent_keeps_copy_placement_when_owner_join_fails() {
 }
 
 #[test]
+fn a_copy_whose_prefix_does_not_read_names_its_copied_occurrence() {
+    let (mut bytes, scope) = fixture(false, false, 4);
+    bytes[usize::try_from(scope.byte_offset()).unwrap() + 20] = 1;
+    let records = IndexedRecordOffsets::build(&bytes);
+    let scope = parse(&bytes, scope.byte_offset(), false).unwrap();
+    assert!(exact_occurrence_transfer(&bytes, &records, &scope, &types()).is_none());
+    let intent = occurrence_transfer_intent(&bytes, &records, &scope, &types()).unwrap();
+    assert_eq!(intent.mode, DesignOccurrenceTransferMode::Copy);
+    assert_eq!(intent.relation_record_index, Some(14));
+    assert_eq!(intent.occurrence_record_index, Some(10));
+    assert_eq!(intent.component_record_index, Some(11));
+}
+
+#[test]
 fn occurrence_transfer_intent_keeps_cut_mode_and_target_after_source_owner_loss() {
     let (bytes, scope) = fixture(true, false, 0);
     let records = IndexedRecordOffsets::build(&bytes);
