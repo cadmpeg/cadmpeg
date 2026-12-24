@@ -40,6 +40,9 @@ fn relief(
     types: &StreamTypes<'_>,
     record: u32,
 ) -> Option<DesignCornerRelief> {
+    if !typed(types, record, CORNER_GUID, 1) {
+        return None;
+    }
     let (start, end) = records.frames(record).next()?;
     let mut view = View::over_retained(bytes).child(start, end)?;
     view.skip(INDEXED_HEADER)?;
@@ -78,10 +81,11 @@ fn operation(
     if !closes(view)? {
         return None;
     }
-    let mut reliefs = scope
-        .reference_members()
-        .values()
-        .filter(|record| typed(types, **record, CORNER_GUID, 1));
+    let mut reliefs = scope.reference_members().values().filter(|record| {
+        types
+            .get(&u64::from(**record))
+            .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(CORNER_GUID))
+    });
     let relief = match (reliefs.next(), reliefs.next()) {
         (None, _) => None,
         (Some(record), None) => Some(relief(bytes, records, scope, types, *record)?),
