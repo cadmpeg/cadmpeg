@@ -2240,11 +2240,23 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Note.** The decoder reads the flag in the discriminated form, keeps it unprojected, and reports `parameter.header-flag-uninterpreted` for each Design stream with a decoded parameter that sets it and that no rule record names.
 
+### DR-4772. Tag after an operand ordinal of a face recipe
+
+**Question.** What does the tag after a prefix-operand ordinal of a face-recipe node select, and does it restrict the faces that the operand names?
+
+**Known.** `f3d.md` §3.1 "One tag follows each prefix-operand ordinal that names a face in a face node" gives the positions of the tag and its values `-1`, `0`, and `1`. In one recipe, each use of an operand has the same tag. An operand with the tag `0` or `1` has a name with a negative Design reference.
+
+**Need.** Saves of one face pick, before and after a feature that splits, trims or copies the picked face and each neighbour face, with the tag of each operand and the face tags of the input state.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the same operand faces for each tag.
+
 ### DR-222. `MoveFace` and `OffsetFaces` member recipes that resolve no face
 
 **Question.** Which face does a `MoveFace` or `OffsetFaces` bounded-face member select when the `DeleteFace` bounded-face rule resolves no unique face for its recipe?
 
-**Known.** A member selects the face that its bounded-face recipe resolves in the input state (`f3d.md`, "The members of a `MoveFace` or `OffsetFaces` group also state the selection"). The rule resolves nothing for a member with a node whose structure matches no recipe-structure form, a positive program header that differs from the node count, or node ordinals beyond the prefix operands.
+**Known.** A member selects the face that its bounded-face recipe resolves in the input state (`f3d.md`, "The members of a `MoveFace` or `OffsetFaces` group also state the selection"). A face that the operation leaves unchanged while it changes other faces is not the selection. The rule resolves nothing for a member with a node whose structure matches no recipe-structure form, a positive program header that differs from the node count, or node ordinals beyond the prefix operands.
 
 **Need.** The grammar of these node forms.
 
