@@ -5,6 +5,7 @@
 use std::io::{Cursor, Read, Write};
 
 use cadmpeg_core::decode::{DecodeDemand, NativeDemand, Product};
+use cadmpeg_ir::annotations::AnnotationKey;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::selection::{PickContext, Picks};
 use cadmpeg_ir::products::Storage;
@@ -305,7 +306,7 @@ fn the_two_derive_records_of_one_source_version_link_one_external_document() {
                 !shared
             );
             let annotations = &result.source_fidelity().annotations;
-            let marked = annotations.exactness().keys().map(|key| key.owner());
+            let marked = annotations.exactness().keys().map(AnnotationKey::owner);
             let marked = marked.filter(|id| id.contains("derive:document#"));
             assert_eq!(marked.count(), usize::from(!shared));
         }

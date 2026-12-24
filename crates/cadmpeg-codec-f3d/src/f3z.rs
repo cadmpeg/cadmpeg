@@ -108,7 +108,7 @@ fn link_derives(
     if !removed.is_empty() {
         let removed = removed
             .iter()
-            .map(|id| id.as_str())
+            .map(cadmpeg_ir::ids::ProductDefinitionId::as_str)
             .collect::<std::collections::BTreeSet<_>>();
         let annotations = &mut decoded.source_fidelity.annotations;
         annotations.retain_entities(|id| !removed.contains(id));
