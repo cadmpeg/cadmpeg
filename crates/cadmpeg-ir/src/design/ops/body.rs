@@ -4,9 +4,9 @@
 //! A [`Pattern`] repeats seeds along a layout, and a mirror is a pattern whose
 //! layout is one reflection. A [`TemplateInstance`] is a group of features
 //! created from a template. The body operations combine, split, delete,
-//! extract, move, and copy bodies, edit faces directly, graft a sheet onto a
-//! body, and flex bodies: [`Combine`], [`Split`], [`DeleteBodies`],
-//! [`Extract`], [`TransformBodies`], [`MoveFaces`], [`DeleteFaces`],
+//! reverse, extract, move, and copy bodies, edit faces directly, graft a sheet
+//! onto a body, and flex bodies: [`Combine`], [`Split`], [`DeleteBodies`],
+//! [`ReverseBodies`], [`Extract`], [`TransformBodies`], [`MoveFaces`], [`DeleteFaces`],
 //! [`ReplaceFaces`], [`Graft`], and [`Flex`].
 
 use std::collections::BTreeMap;
@@ -658,6 +658,24 @@ pub enum Retention {
     /// Every other body of the anchored state, which at a current state's
     /// position is that state's extent.
     KeepSelected,
+}
+
+/// A reversal of surface bodies in place: every face normal of each picked body
+/// changes direction. The bodies keep their identity, and no copy is made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
+pub struct ReverseBodies {
+    /// The picked surface bodies.
+    pub bodies: SetSelection,
+    /// Source options whose meaning is not established, and the values of
+    /// typed facts whose carrier is unread.
+    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+    pub native_options: NativeOptions,
+    /// Source options with no design meaning.
+    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+    pub source_settings: NativeOptions,
 }
 
 /// New geometry that copies the picked entities: bodies as bodies, faces as
