@@ -190,3 +190,34 @@ fn the_option_of_a_target_that_is_no_face_is_kept() {
         keeps(document, i64::from(word));
     }
 }
+
+#[test]
+fn the_option_of_a_target_group_with_two_faces_is_kept() {
+    for word in [1, 2] {
+        let mut document = with_word(over_face(to(ONE_SIDED), UP, false), word);
+        document
+            .records
+            .design_face_operands
+            .push(face_operand(122, 7));
+        let mut both = group(1, 120, &[121, 122], DesignOperandRole::FACES);
+        both.operand_role = end(1, 120, 121).operand_role;
+        keeps(document.groups([both]), i64::from(word));
+    }
+}
+
+#[test]
+fn the_option_of_a_target_group_that_selects_a_face_set_is_kept() {
+    for word in [1, 2] {
+        let mut target = end(1, 120, 121);
+        target.selected = Some(DesignGroupSelection {
+            entity: DesignGroupEntity::Face,
+            state_id: 4,
+            member_slots: vec![None],
+            slots: vec![7],
+            inferred: false,
+            member_evidence: Vec::new(),
+        });
+        let document = with_word(over_face(to(ONE_SIDED), UP, false), word);
+        keeps(document.groups([target]), i64::from(word));
+    }
+}

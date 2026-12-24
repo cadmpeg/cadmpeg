@@ -3,12 +3,12 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::selection::{Picks, Propagation, RuleTerm, SelectionRule};
+use cadmpeg_ir::design::selection::{Picks, Propagation};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::Exactness;
 
-use super::super::body::Source;
+use super::super::body::{propagated, Source};
 use super::Group;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudePrologue};
@@ -33,7 +33,8 @@ impl FaceExtend {
 }
 
 /// State the option `word` of a one-sided extrusion on the end of `span`,
-/// where `target` selects one face. Return whether the end states it.
+/// where the one member of `target` is a face operand and the group selects no
+/// face set of its own. Return whether the end states it.
 pub(super) fn state(
     prologue: DesignExtrudePrologue,
     word: u32,
@@ -56,10 +57,7 @@ pub(super) fn state(
     let Limit::ToGeometry { target, extend, .. } = &mut **end else {
         return false;
     };
-    let Picks::Named(seeds) = &target.picks else {
-        return false;
-    };
-    if !selects_a_face {
+    if !selects_a_face || !matches!(target.picks, Picks::Named(_)) {
         return false;
     }
     let faces = match option {
@@ -69,19 +67,14 @@ pub(super) fn state(
             "the selected face alone, extended past its bounds"
         }
         FaceExtend::AdjoiningFaces => {
-            target.picks = Picks::Rule {
-                terms: vec![RuleTerm {
-                    rule: SelectionRule::Explicit,
-                    seeds: seeds.clone(),
-                    propagation: Some(Propagation::Connected {
-                        continuity: None,
-                        angle: None,
-                        gap: None,
-                    }),
-                }],
-                excluded: Vec::new(),
-                resolved: None,
-            };
+            *target = propagated(
+                target.clone(),
+                Propagation::Connected {
+                    continuity: None,
+                    angle: None,
+                    gap: None,
+                },
+            );
             source.mark("value.span.end.value.target.picks", Exactness::Inferred);
             "the selected face and the faces that adjoin it"
         }

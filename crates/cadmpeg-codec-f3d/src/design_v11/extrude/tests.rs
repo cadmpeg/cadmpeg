@@ -576,8 +576,17 @@ fn a_body_target_names_the_operand_and_the_faces_that_it_selects() {
 /// where the operand selects no slot.
 #[test]
 fn start_and_target_faces_carry_the_witness_of_their_input_face() {
-    let surface =
-        |faces: &SetSelection| picks(faces)[0].witness.as_ref().map(|w| w.surface.clone());
+    let surface = |faces: &SetSelection| {
+        let picks = match &faces.picks {
+            Picks::Rule { terms, .. } => &terms[0].seeds,
+            Picks::Named(picks) => picks,
+            Picks::Unread => panic!("expected picks"),
+        };
+        picks.as_slice()[0]
+            .witness
+            .as_ref()
+            .map(|w| w.surface.clone())
+    };
     let plane = Some(Some(InlineSurface::Plane(
         PlaneSurface::try_new(Point3::new(0.0, 0.0, 8.0), UP, Vector3::new(0.0, 1.0, 0.0)).unwrap(),
     )));
