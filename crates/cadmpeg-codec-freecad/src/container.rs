@@ -250,7 +250,7 @@ pub(crate) fn scan<'a>(
         unreadable.push(UnreadableEntry { name, part, error });
         Ok(())
     };
-    open_members(ctx, root, &archive, &mut accept)?;
+    open_members(ctx, &archive, &mut accept)?;
     Ok(Scan {
         losses,
         entries: archive.container_entries(classify),
@@ -269,7 +269,6 @@ pub(crate) fn scan<'a>(
 /// the ZIP reader owns the exact refusal and part recovery.
 fn open_members<'a>(
     ctx: &DecodeContext<'a>,
-    root: View<'a>,
     archive: &ArchiveSnapshot<'a>,
     mut accept: impl FnMut(&cadmpeg_container::EntryRecord, Option<Vec<u8>>) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {

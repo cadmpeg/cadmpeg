@@ -447,6 +447,7 @@ mod tests {
         inflate_zlib_member, inflate_zlib_member_owned,
     };
 
+    mod chunks;
     mod explode;
     mod zstd;
 

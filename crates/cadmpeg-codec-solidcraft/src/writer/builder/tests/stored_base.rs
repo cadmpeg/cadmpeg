@@ -162,7 +162,7 @@ fn strip_cache(bytes: &[u8]) -> Vec<u8> {
         }
         out.start_file(
             name,
-            SimpleFileOptions::default().compression_method(file.compression()),
+            zip::write::SimpleFileOptions::default().compression_method(file.compression()),
         )
         .unwrap();
         std::io::copy(&mut file, &mut out).unwrap();

@@ -98,7 +98,6 @@ pub(crate) fn payload_of(id: &str, is_payload: impl Fn(&str) -> bool) -> Option<
 mod tests {
 
     use super::{model_id, native_child_id, native_id};
-    use cadmpeg_container::MemberPath;
     use cadmpeg_core::serde_erase::json;
 
     #[test]

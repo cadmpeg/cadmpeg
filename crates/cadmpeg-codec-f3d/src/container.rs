@@ -40,6 +40,7 @@ use crate::manifest;
 
 // resource-cap: MAX_ARCHIVE_BYTES = N
 pub(crate) const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+#[cfg(test)]
 use crate::zip_write::MAX_INFLATED_ENTRY_BYTES;
 
 /// Top-level container entry holding the external-reference table.

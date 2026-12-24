@@ -172,7 +172,9 @@ fn empty_zip_ledger_covers_its_end_record() {
 fn descriptor_crc_equal_to_optional_signature_keeps_unsigned_layout() {
     let signature = *b"PK\x07\x08";
     let mut bytes = vec![0_u8; 42];
+    bytes[..4].copy_from_slice(&super::records::LocalHeader::SIGNATURE);
     bytes[30..34].copy_from_slice(&signature);
+    let header = super::records::LocalHeader::read(&bytes).expect("local header");
     let entry = EntryRecord {
         name: "empty".to_owned(),
         compression: ZipCompression::Stored,
@@ -193,7 +195,7 @@ fn descriptor_crc_equal_to_optional_signature_keeps_unsigned_layout() {
         unreadable_range: None,
     };
     assert_eq!(
-        super::parse_data_descriptor(&bytes, &entry, 42)
+        super::parse_data_descriptor(&bytes, &entry, &header, 42)
             .expect("unsigned descriptor matches its central record"),
         42
     );
@@ -201,7 +203,7 @@ fn descriptor_crc_equal_to_optional_signature_keeps_unsigned_layout() {
     bytes.extend_from_slice(&[0; 4]);
     bytes[34..38].copy_from_slice(&signature);
     assert_eq!(
-        super::parse_data_descriptor(&bytes, &entry, 46)
+        super::parse_data_descriptor(&bytes, &entry, &header, 46)
             .expect("signed descriptor matches its central record"),
         46
     );

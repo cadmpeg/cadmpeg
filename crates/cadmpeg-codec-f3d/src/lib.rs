@@ -134,8 +134,6 @@ use cadmpeg_ir::ContainerSummary;
 #[cfg(test)]
 use crate::loss::F3dLossCode;
 
-/// The ZIP local-file-header magic.
-
 /// The Autodesk Fusion `.f3d` container codec.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct F3dCodec;
