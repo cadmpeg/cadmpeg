@@ -27,6 +27,8 @@ serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+cadmpeg-core = { workspace = true, features = ["test-support"] }
+cadmpeg-test-features.workspace = true
 serde_json.workspace = true
 
 [lints]

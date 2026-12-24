@@ -57,7 +57,7 @@ pub(crate) struct CatiaConsolidatedClass5b5cRecord {
 
 impl CatiaConsolidatedClass5b5cRecord {
     fn byte_len(&self) -> u64 {
-        4 + u64::from(u8::from(self.frame.width())) + u64_from_index(self.frame.payload.len())
+        4 + u64_from_index(self.frame.token_len()) + u64_from_index(self.frame.payload.len())
     }
 }
 

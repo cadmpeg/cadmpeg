@@ -757,7 +757,7 @@ pub(crate) struct RelatedHistoryOutputs {
     >,
     pub(crate) vertex_operands: Result<(), cadmpeg_core::CodecError>,
     pub(crate) face_losses:
-        Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError>,
+        Result<super::face_operand_history::FaceOperandLosses, cadmpeg_core::CodecError>,
 }
 
 /// Run edge-identity, edge-operand, treatment-vertex, and face-operand
@@ -962,7 +962,7 @@ pub(crate) fn bind_related_history_sweep(
             histories,
             scope_histories,
         ),
-        None => Ok(Vec::new()),
+        None => Ok(super::face_operand_history::FaceOperandLosses::default()),
     };
 
     RelatedHistoryOutputs {
