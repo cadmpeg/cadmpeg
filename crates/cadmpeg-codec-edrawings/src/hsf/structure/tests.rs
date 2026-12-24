@@ -459,3 +459,72 @@ fn display_state_fallback_and_duplicate_segment_paths_resolve() {
     assert_eq!(structure.nodes[1].includes_path, "subassem0/assempart0");
     assert_eq!(structure.nodes[3].includes_path, "subassem1/assempart0");
 }
+
+#[test]
+fn node_and_part_matrices_compose_in_row_vector_order() {
+    use crate::test_support::hsf::matrix;
+    // Rotate +90° around Z on `part` (x' = -y, y' = x), translate (1, 2, 3) on
+    // `part`, then rotate +90° around Z and translate (10, 0, 0) on the node.
+    let node_mat = matrix(
+        [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        [10.0, 0.0, 0.0],
+    );
+    let part_mat = matrix(
+        [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        [1.0, 2.0, 3.0],
+    );
+    let mut s = Stream::new();
+    s.open("assempart0")
+        .modelling_matrix(&node_mat)
+        .open("part")
+        .modelling_matrix(&part_mat)
+        .close()
+        .close()
+        .raw(b"z");
+    let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
+    let got = structure.nodes[0].matrix.unwrap();
+    // Row-vector composition: (p * part_mat) * node_mat gives 180° around Z and
+    // translation (1, 2, 3) * R_node + (10, 0, 0) = (8, 1, 3).
+    let expected = matrix(
+        [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]],
+        [8.0, 1.0, 3.0],
+    );
+    for (g, e) in got.iter().zip(expected) {
+        assert!((g - e).abs() < 1e-5, "{got:?} != {expected:?}");
+    }
+    assert_eq!(structure.ignored_matrices, 0);
+}
+
+#[test]
+fn unsupported_repeated_matrices_duplicate_bodies_and_stray_includes_are_recorded() {
+    let shift = translation([0.005, 0.0, 0.0]);
+    let body = "/include library/model_0_include/shared/body0";
+    let mut s = Stream::new();
+    s.open("assempart0")
+        .modelling_matrix(&shift)
+        .modelling_matrix(&shift)
+        .open("mid")
+        .modelling_matrix(&shift)
+        .include(body)
+        .close()
+        .open("part")
+        .open(body)
+        .modelling_matrix(&shift)
+        .open("sub0")
+        .modelling_matrix(&shift)
+        .close()
+        .close()
+        .open(body)
+        .close()
+        .close()
+        .close()
+        .raw(b"z");
+    let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
+    assert_eq!(structure.ignored_matrices, 4);
+    assert!(structure.ignored_matrix_segments.contains("assempart0"));
+    assert!(structure.ignored_matrix_segments.contains("mid"));
+    assert!(structure.ignored_matrix_segments.contains(body));
+    assert!(structure.ignored_matrix_segments.contains("sub0"));
+    assert_eq!(structure.duplicate_bodies, [body]);
+    assert_eq!(structure.ignored_includes, 1);
+}

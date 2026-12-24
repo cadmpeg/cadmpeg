@@ -77,6 +77,9 @@ pub(crate) enum EdrawingsLossCode {
     /// Multiple configurations had no unique visibility marker selecting the
     /// active configuration.
     StructureConfigurationAmbiguous,
+    /// A non-identity modelling matrix on an unsupported segment or a repeated
+    /// matrix in one segment was not applied.
+    StructurePlacementIgnored,
 }
 }
 
@@ -107,6 +110,7 @@ impl EdrawingsLossCode {
             Self::StructureUnitsAssumed => "structure.units-assumed",
             Self::StructureConfigurationsReduced => "structure.configurations-reduced",
             Self::StructureConfigurationAmbiguous => "structure.configuration-ambiguous",
+            Self::StructurePlacementIgnored => "structure.placement-ignored",
         }
     }
 
@@ -135,7 +139,8 @@ impl EdrawingsLossCode {
             | Self::StructureOccurrenceDropped
             | Self::StructureUnitsAssumed
             | Self::StructureConfigurationsReduced
-            | Self::StructureConfigurationAmbiguous => Severity::Warning,
+            | Self::StructureConfigurationAmbiguous
+            | Self::StructurePlacementIgnored => Severity::Warning,
         }
     }
 
@@ -157,7 +162,8 @@ impl EdrawingsLossCode {
             | Self::GeometryBodyReversed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::StructurePlacementInvalid
             | Self::StructureSubassemblyPlacementAssumed
-            | Self::StructureOccurrenceDropped => LossTaxonomy::AssemblyPlacementsNotTransferred,
+            | Self::StructureOccurrenceDropped
+            | Self::StructurePlacementIgnored => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::AnnotationNotTransferred => LossTaxonomy::ObjectRecordsUntransferred,
             Self::StructureDisplayStatesDropped | Self::StructureConfigurationsReduced => {
                 LossTaxonomy::AttributesNotTransferred
@@ -228,6 +234,7 @@ mod tests {
                 "structure.units-assumed",
                 "structure.configurations-reduced",
                 "structure.configuration-ambiguous",
+                "structure.placement-ignored",
             ]
         );
     }

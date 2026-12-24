@@ -131,3 +131,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Known.** `edrawings.md` §3.6 defines raw `f32` points, unsigned 8-, 16-, and 32-bit triangle-strip face lists, raw `f32` normals (scheme 0), and quantized polar normals (scheme 7). The decoder refuses quantized points and connectivity streams with `record.undecoded` errors that name the form. When a shell has an unsupported normal encoding or a malformed normal array, the decoder keeps its points and triangles, discards stored normals for the body, and reports a loss.
 
 **Need.** Save a part or assembly with a writer that emits one of those encodings, and inspect the shell header flags, point compression fields, face-list encoding, and normal attribute header.
+
+### EDR-5500. Parent-node and repeated modelling matrices
+
+**Question.** When a sub-assembly node (or an instance node with child nodes) carries a modelling matrix `%` and a child `part` segment also carries a matrix `%`, is the child matrix absolute in the assembly or local to the parent? When one segment carries more than one matrix `%`, does the later matrix replace or multiply the earlier one?
+
+**Known.** `edrawings.md` §3.8 composes a matrix on a node segment with a matrix on its own `part` child in row-vector order (`p' = (p * M_part) * M_node`), keeps a matrix on a parent group node as the transform of the group occurrence with `edrawings/structure.subassembly-placement-assumed`, and keeps only the first matrix within a single segment while reporting later non-identity matrices as `edrawings/structure.placement-ignored`. Non-identity matrices on a library body, inside a library body, or on a non-`part` segment below a node are also reported as `edrawings/structure.placement-ignored`.
+
+**Need.** Save an assembly whose sub-assembly segment carries a non-identity matrix `%` while its child `assempart/part` segments also carry matrices, and compare the stored `B` bounds and rendered view against both composed and absolute placement. Save a stream with repeated `%` records in one segment to settle overwrite versus multiplication.

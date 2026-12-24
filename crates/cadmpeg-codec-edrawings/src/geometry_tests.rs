@@ -1576,3 +1576,194 @@ fn an_unusual_trailer_still_decodes_the_body() {
         note.message
     );
 }
+
+#[test]
+fn node_and_part_matrices_compose_in_emitted_placement() {
+    let node_mat = matrix(
+        [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        [0.01, 0.0, 0.0],
+    );
+    let part_mat = matrix(
+        [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        [0.001, 0.002, 0.003],
+    );
+    let body = "/include library/model_0_include/shared/body0";
+    let mut s = Stream::new();
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .open("assempart0")
+        .modelling_matrix(&node_mat)
+        .open("part")
+        .modelling_matrix(&part_mat)
+        .open(body)
+        .open("sub0");
+    let cube = box_shells([0.01; 3]);
+    let mut store = Vec::new();
+    for (id, item) in cube.into_iter().enumerate() {
+        let id = u32::try_from(id).unwrap();
+        s.shell_placeholder().slot();
+        if let Item::Shell { points, strips } = item {
+            let mut obj = Stream::new();
+            obj.shell(id, &points, &strips);
+            store.push((id, obj.into_bytes()));
+        }
+    }
+    s.close()
+        .close()
+        .include(body)
+        .close()
+        .close()
+        .open("assempart1")
+        .open("part")
+        .include(body)
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close();
+    let stream = s.close_with_references(store);
+    let result = decode(&assembly_package(&stream));
+    let ir = result.ir();
+    let occ = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|o| o.name.as_deref() == Some("assempart0"))
+        .unwrap();
+    let rows = occ.transform.unwrap().affine_rows();
+    // (1, 2, 3) rotated +90 deg about Z is (-2, 1, 3); plus (10, 0, 0) gives (8, 1, 3).
+    let expected = [
+        [-1.0, 0.0, 0.0, 8.0],
+        [0.0, -1.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0, 3.0],
+    ];
+    for (row, want) in rows.iter().zip(expected) {
+        for (got, want) in row.iter().zip(want) {
+            assert!(near(*got, want), "{rows:?} != {expected:?}");
+        }
+    }
+    assert_valid(ir);
+}
+
+#[test]
+fn placed_instance_with_child_nodes_keeps_its_group_and_transform() {
+    let parent_mat = translation([0.02, 0.0, 0.0]);
+    let child_mat = translation([0.0, 0.005, 0.0]);
+    let body = "/include library/model_0_include/shared/body0";
+    let mut s = Stream::new();
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .open("assempart0")
+        .modelling_matrix(&parent_mat)
+        .open("part")
+        .open(body)
+        .open("sub0");
+    let mut store = Vec::new();
+    for (id, item) in box_shells([0.01; 3]).into_iter().enumerate() {
+        let id = u32::try_from(id).unwrap();
+        s.shell_placeholder().slot();
+        if let Item::Shell { points, strips } = item {
+            let mut obj = Stream::new();
+            obj.shell(id, &points, &strips);
+            store.push((id, obj.into_bytes()));
+        }
+    }
+    s.close()
+        .close()
+        .include(body)
+        .close()
+        .open("assempart1")
+        .open("part")
+        .modelling_matrix(&child_mat)
+        .include(body)
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close();
+    let stream = s.close_with_references(store);
+    let result = decode(&assembly_package(&stream));
+    let ir = result.ir();
+    assert!(
+        codes(&result).contains(&EdrawingsLossCode::StructureSubassemblyPlacementAssumed.kind())
+    );
+    let child = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|o| o.name.as_deref() == Some("assempart1"))
+        .unwrap();
+    let parent = parent_placement(ir, child).unwrap();
+    assert_eq!(parent.name.as_deref(), Some("assempart0"));
+    let world = parent
+        .transform
+        .unwrap()
+        .compose(child.transform.unwrap())
+        .unwrap();
+    let origin = world
+        .apply_point(Point3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        })
+        .unwrap()
+        .get();
+    assert!(
+        near(origin.x, 20.0) && near(origin.y, 5.0) && near(origin.z, 0.0),
+        "{origin:?}"
+    );
+    assert_valid(ir);
+}
+
+#[test]
+fn ignored_matrices_and_duplicate_bodies_emit_losses() {
+    let shift = translation([0.01, 0.0, 0.0]);
+    let body = "/include library/model_0_include/shared/body0";
+    let mut s = Stream::new();
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .open("instance0")
+        .open(body)
+        .modelling_matrix(&shift)
+        .open("sub0");
+    let mut store = Vec::new();
+    for (id, item) in box_shells([0.01; 3]).into_iter().enumerate() {
+        let id = u32::try_from(id).unwrap();
+        s.shell_placeholder().slot();
+        if let Item::Shell { points, strips } = item {
+            let mut obj = Stream::new();
+            obj.shell(id, &points, &strips);
+            store.push((id, obj.into_bytes()));
+        }
+    }
+    s.close()
+        .close()
+        .open(body)
+        .close()
+        .include(body)
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close();
+    let stream = s.close_with_references(store);
+    let result = decode(&part_package(&stream));
+    assert!(codes(&result).contains(&EdrawingsLossCode::StructurePlacementIgnored.kind()));
+    assert!(codes(&result).contains(&EdrawingsLossCode::ModelObjectInvalid.kind()));
+    assert_valid(result.ir());
+}

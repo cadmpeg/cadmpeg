@@ -534,6 +534,28 @@ fn structure_losses(structure: &Structure, losses: &mut Vec<LossNote>) {
         )),
         );
     }
+    if structure.ignored_matrices > 0 {
+        let names: Vec<String> = structure.ignored_matrix_segments.iter().cloned().collect();
+        losses.push(EdrawingsLossCode::StructurePlacementIgnored.note(format!(
+            "{} non-identity modelling matrices on unsupported or repeated segments were not \
+             applied: {}",
+            structure.ignored_matrices,
+            lead(&names)
+        )));
+    }
+    if !structure.duplicate_bodies.is_empty() {
+        losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
+            "{} library body definitions repeated an existing canonical path and were merged: {}",
+            structure.duplicate_bodies.len(),
+            lead(&structure.duplicate_bodies)
+        )));
+    }
+    if structure.ignored_includes > 0 {
+        losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
+            "{} include records lie outside node and part segments and were not applied",
+            structure.ignored_includes
+        )));
+    }
 }
 
 /// Emits the [`DesignScope`], all [`DesignConfiguration`] records, and (for
@@ -1062,9 +1084,10 @@ pub(super) fn emit(
         units: unit_system,
         ..ProductDefinition::root(root_id.clone(), ExternalDocument::default())
     });
+    let has_children: HashSet<usize> = structure.nodes.iter().filter_map(|n| n.parent).collect();
     let mut assembly_definition: HashMap<usize, usize> = HashMap::new();
     for (index, node) in structure.nodes.iter().enumerate() {
-        if node.is_instance {
+        if node.is_instance && !has_children.contains(&index) {
             continue;
         }
         let definition = ir.model.product_definitions.len();
@@ -1084,15 +1107,17 @@ pub(super) fn emit(
     let mut invalid_placements = Vec::new();
     let mut inferred_visibility = Vec::new();
     let mut dropped_occurrences = Vec::new();
+    let mut next_self_occurrence = structure.nodes.len();
     let mut emitted_occurrences: HashMap<usize, OccurrenceId> =
         HashMap::with_capacity(structure.nodes.len());
     for (index, node) in structure.nodes.iter().enumerate() {
-        let definition = if node.is_instance {
+        let is_group = assembly_definition.contains_key(&index);
+        let definition = if is_group {
+            assembly_definition.get(&index)
+        } else {
             sets.of_instance
                 .get(&index)
                 .and_then(|set| part_definition.get(set))
-        } else {
-            assembly_definition.get(&index)
         };
         let Some(&definition) = definition else {
             if let Some(&set) = sets.of_instance.get(&index) {
@@ -1108,23 +1133,51 @@ pub(super) fn emit(
             invalid_placements.push(display_name(tree, structure, index));
             Transform::identity()
         });
+        let name = display_name(tree, structure, index);
         let occ_id = crate::ids::occurrence(index);
         let mut occurrence = Occurrence::new(
             occ_id.clone(),
             crate::ids::definition(definition),
             Some(transform),
         );
-        occurrence.name = Some(display_name(tree, structure, index));
+        occurrence.name = Some(name.clone());
         let (visible, inferred) = visibility(structure, &listed, index);
         occurrence.visible = visible;
         if inferred {
-            inferred_visibility.push(display_name(tree, structure, index));
+            inferred_visibility.push(name.clone());
         }
         ir.model.product_definitions[owner]
             .occurrences
             .push(occurrence.id.clone());
         ir.model.occurrences.push(occurrence);
         emitted_occurrences.insert(index, occ_id);
+        if node.is_instance && is_group {
+            match sets
+                .of_instance
+                .get(&index)
+                .and_then(|set| part_definition.get(set))
+            {
+                Some(&part_def) => {
+                    let self_id = crate::ids::occurrence(next_self_occurrence);
+                    next_self_occurrence += 1;
+                    let mut self_occ = Occurrence::new(
+                        self_id.clone(),
+                        crate::ids::definition(part_def),
+                        Some(Transform::identity()),
+                    );
+                    self_occ.name = Some(name);
+                    ir.model.product_definitions[definition]
+                        .occurrences
+                        .push(self_id);
+                    ir.model.occurrences.push(self_occ);
+                }
+                None => {
+                    if let Some(&set) = sets.of_instance.get(&index) {
+                        dropped_occurrences.push((index, set));
+                    }
+                }
+            }
+        }
     }
     if !invalid_placements.is_empty() {
         losses.push(EdrawingsLossCode::StructurePlacementInvalid.note(format!(
@@ -1160,7 +1213,9 @@ pub(super) fn emit(
         .nodes
         .iter()
         .enumerate()
-        .filter(|(_, node)| !node.is_instance && node.matrix.is_some())
+        .filter(|(index, node)| {
+            (!node.is_instance || has_children.contains(index)) && node.matrix.is_some()
+        })
         .map(|(index, _)| display_name(tree, structure, index))
         .collect();
     if !matrixed.is_empty() {
