@@ -67,7 +67,8 @@ fn cycles_agree_with_reachability_on_random_graphs() {
         state ^= state << 13;
         state ^= state >> 7;
         state ^= state << 17;
-        usize::try_from(state % limit as u64).expect("a value below a usize")
+        let limit = u64::try_from(limit).expect("a small limit");
+        usize::try_from(state % limit).expect("a value below a usize")
     };
     for _ in 0..2_000 {
         let count = 1 + below(9);

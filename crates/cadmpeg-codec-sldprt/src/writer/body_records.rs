@@ -95,7 +95,7 @@ impl<'a> BodyRecords<'a> {
                 let Some(edge) = edges.get(edge_id) else {
                     continue;
                 };
-                records.extend(edge.curve().map(|curve| curve.as_str()));
+                records.extend(edge.curve().map(cadmpeg_ir::ids::CurveId::as_str));
                 vertex_ids.extend(edge.vertices());
             }
             for vertex_id in vertex_ids {
