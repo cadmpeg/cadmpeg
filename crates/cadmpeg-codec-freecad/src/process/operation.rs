@@ -340,7 +340,7 @@ fn geometry(
             let object = target
                 .as_ref()
                 .filter(|target| target.document().is_none())
-                .and_then(|target| graph.object(target.object()?));
+                .and_then(|target| graph.names.object(target.object()?));
             let (Some(target), Some(object)) = (target, object) else {
                 lost = true;
                 continue;
@@ -421,7 +421,7 @@ fn geometry(
             .iter()
             .map(|name| {
                 let (object, sub) = name.rsplit_once('.')?;
-                selection::entry(graph, workpieces, graph.named(object)?, sub)
+                selection::entry(graph, workpieces, graph.names.named(object)?, sub)
             })
             .collect::<Option<Vec<_>>>();
         let stated = entries.and_then(selection::source);
@@ -552,7 +552,7 @@ fn deburr(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
     let angle = graph
         .link(fields.object, "ToolController")
         .and_then(|controller| graph.link(controller, "Tool"))
-        .and_then(|bit| graph.property(bit, "CuttingEdgeAngle"))
+        .and_then(|bit| graph.names.property(bit, "CuttingEdgeAngle"))
         .and_then(source::number);
     if angle.is_some_and(|angle| angle > 0.0 && angle < 180.0) {
         let width = fields.dimension("Width", nonnegative);

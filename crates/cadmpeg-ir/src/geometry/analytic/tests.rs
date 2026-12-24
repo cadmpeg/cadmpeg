@@ -5,7 +5,7 @@ use crate::{
             CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve,
             HyperbolaCurve, LineCurve, ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
         },
-        CurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+        CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
     },
     math::{Point3, Vector3},
 };
@@ -396,6 +396,52 @@ fn ellipse_ordering_is_enforced_through_raw_and_checked_construction() {
         ordered
     );
     assert!(HyperbolaCurve::try_new(center, axis, reference, 2.0, 4.0).is_ok());
+}
+
+#[test]
+fn an_ellipse_from_semiaxes_keeps_each_point_at_the_shifted_parameter() {
+    let center = Point3::new(1.0, -2.0, 0.5);
+    let axis = Vector3::new(0.0, 0.6, 0.8);
+    let first = Vector3::new(1.0, 0.0, 0.0);
+    let second = axis.cross(first);
+    for (radii, major) in [
+        ([2.0, 5.0], second),
+        ([5.0, 2.0], first),
+        ([3.0, 3.0], first),
+    ] {
+        let (ellipse, shift) = EllipseCurve::try_from_semiaxes(center, axis, first, radii).unwrap();
+        assert_eq!(ellipse.major_radius().get(), radii[0].max(radii[1]));
+        assert_eq!(ellipse.minor_radius().get(), radii[0].min(radii[1]));
+        assert!((*ellipse.frame().reference().as_raw() - major).norm() < 1e-14);
+        let curve = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse));
+        for parameter in [0.0, 0.7, 2.0, 4.5] {
+            let expected = center
+                + first.scale(radii[0] * f64::cos(parameter))
+                + second.scale(radii[1] * f64::sin(parameter));
+            let actual = crate::eval::decode::curve_point(
+                crate::eval::admission::EvaluationAdmission::Standard,
+                &curve,
+                parameter + shift,
+            )
+            .unwrap();
+            assert!(actual.get().vector_from(expected).norm() < 1e-13);
+        }
+    }
+    for (radii, refusal) in [
+        (
+            [0.0, 1.0],
+            "EllipseCurve.minor_radius must be positive and finite",
+        ),
+        (
+            [0.0, -1.0],
+            "EllipseCurve.major_radius must be positive and finite",
+        ),
+    ] {
+        assert_eq!(
+            EllipseCurve::try_from_semiaxes(center, axis, first, radii).unwrap_err(),
+            refusal
+        );
+    }
 }
 
 #[test]

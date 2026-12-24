@@ -520,18 +520,13 @@ fn decode_stream(
         let usual = words.iter().all(|entry| {
             entry.word == UNDRIVEN_WORD && entry.maximum.is_none() && entry.expression.is_none()
         });
-        let lanes = freedom_lanes(
-            bytes,
-            joint_start,
-            record_end(joint_start),
-            joint_index,
-            &freedoms,
-        );
+        let joint = JointRecord::read(bytes, joint_start, record_end(joint_start), joint_index);
+        let lanes = joint.freedom_lanes(&freedoms);
         // Only a freedom has limits.
         let limits = if freedoms.is_empty() {
             None
         } else {
-            joint_limits(bytes, joint_start, record_end(joint_start), joint_index)
+            joint.first_limits()
         };
         out.push(DesignJointMotion {
             id: crate::ids::native_scoped_id(entry_name, "design-joint-motion", motion_start),
@@ -582,12 +577,8 @@ fn decode_stream(
         let Some(&joint_start) = records.offsets(joint_index).first() else {
             continue;
         };
-        let joint_end = record_end(joint_start);
-        let Some((lanes, lanes_malformed)) =
-            joint_lanes(bytes, joint_start, joint_end, joint_index)
-        else {
-            continue;
-        };
+        let joint = JointRecord::read(bytes, joint_start, record_end(joint_start), joint_index);
+        let (lanes, lanes_malformed) = joint.lanes();
         if lanes.is_empty() && !lanes_malformed {
             continue;
         }
@@ -606,7 +597,7 @@ fn decode_stream(
             entry_words: Vec::new(),
             lanes_malformed,
             instances: Vec::new(),
-            limits: joint_limits(bytes, joint_start, joint_end, joint_index),
+            limits: joint.first_limits(),
             activation: None,
         });
     }
@@ -808,91 +799,99 @@ struct JointLane {
     limits: DesignJointLimitLanes,
 }
 
-/// The freedom lanes of a joint record, in record order: each lane is u32 `1`,
-/// the marked self-reference, the three limit and rest flags eleven bytes
-/// after it, the maximum, minimum and rest values twenty-three bytes after
-/// it, and the u32 freedom code forty-seven bytes after it. In a record where
-/// a self-reference opens a lane, a self-reference that does not open a
-/// complete, valid lane is skipped and marks the record malformed; the lanes
-/// that read are kept. `None` when the record is out of bounds.
-fn joint_lanes(
-    bytes: &[u8],
-    joint_start: usize,
-    joint_end: usize,
-    joint_index: u32,
-) -> Option<(Vec<JointLane>, bool)> {
-    let bytes = bytes.get(..joint_end)?;
-    let window = bytes.get(joint_start + 11..)?;
-    let mut needle = [0u8; 5];
-    needle[0] = 1;
-    needle[1..].copy_from_slice(&joint_index.to_le_bytes());
-    let mut lanes = Vec::new();
-    let (mut opened, mut malformed) = (false, false);
-    for (at, typed) in memchr::memmem::find_iter(window, &needle)
-        .filter_map(|at| Some((at, self_reference(window, at, joint_index)?)))
-    {
-        let marker = joint_start + 11 + at;
-        let opens = marker
-            .checked_sub(4)
-            .and_then(|at| View::u32_le_at(bytes, at))
-            .is_some_and(|word| word == 1);
-        opened |= opens;
-        match joint_lane(bytes, marker + typed).filter(|_| opens) {
-            Some(lane) => lanes.push(lane),
-            None => malformed = true,
-        }
-    }
-    // A record none of whose self-references opens a lane states no lanes.
-    Some((lanes, opened && malformed))
+/// A marked reference of a joint record to itself.
+struct SelfReference {
+    /// Eleven bytes before the first byte after the reference, where the lane
+    /// fields start.
+    marker: usize,
+    /// Whether u32 `1` precedes the reference: only such a reference opens a
+    /// freedom lane.
+    opens: bool,
 }
 
-/// The lane of the joint record that states the limits of each of `freedoms`,
-/// matched by its code: the one self-reference after u32 `1` whose code is
-/// that of the freedom. `None` where no such lane reads or its limit flags or
-/// values are refused. Empty when no self-reference opens a lane.
-fn freedom_lanes(
-    bytes: &[u8],
-    joint_start: usize,
-    joint_end: usize,
-    joint_index: u32,
-    freedoms: &[Located<u32>],
-) -> Vec<Option<DesignJointLimitLanes>> {
-    let first = joint_start + 11;
-    let Some((bytes, window)) = bytes
-        .get(..joint_end)
-        .and_then(|bytes| Some((bytes, bytes.get(first..)?)))
-    else {
-        return Vec::new();
-    };
-    let mut needle = [0u8; 5];
-    needle[0] = 1;
-    needle[1..].copy_from_slice(&joint_index.to_le_bytes());
-    let opened = memchr::memmem::find_iter(window, &needle)
-        .filter_map(|at| Some((first + at, self_reference(window, at, joint_index)?)))
-        .filter(|(marker, _)| View::u32_le_at(bytes, marker - 4) == Some(1))
-        .map(|(marker, typed)| {
-            let marker = marker + typed;
-            (
-                View::u32_le_at(bytes, marker + LANE_CODE_AFTER_SELF_REFERENCE),
-                marker,
-            )
-        })
-        .collect::<Vec<_>>();
-    if opened.is_empty() {
-        return Vec::new();
+/// A joint record and its self-references, in record order. A lane is u32 `1`,
+/// the marked self-reference, the three limit and rest flags eleven bytes
+/// after it, the maximum, minimum and rest values twenty-three bytes after
+/// it, and the u32 freedom code forty-seven bytes after it.
+struct JointRecord<'a> {
+    /// The stream up to the end of the record.
+    bytes: &'a [u8],
+    references: Vec<SelfReference>,
+}
+
+impl<'a> JointRecord<'a> {
+    /// The record `index` in `start..end`. A record out of bounds has no
+    /// self-reference.
+    fn read(stream: &'a [u8], start: usize, end: usize, index: u32) -> Self {
+        let first = start + 11;
+        let bytes = stream.get(..end).unwrap_or_default();
+        let window = bytes.get(first..).unwrap_or_default();
+        let mut needle = [0u8; 5];
+        needle[0] = 1;
+        needle[1..].copy_from_slice(&index.to_le_bytes());
+        let references = memchr::memmem::find_iter(window, &needle)
+            .filter_map(|at| {
+                Some(SelfReference {
+                    marker: first + at + self_reference(window, at, index)?,
+                    opens: View::u32_le_at(bytes, first + at - 4) == Some(1),
+                })
+            })
+            .collect();
+        Self { bytes, references }
     }
-    freedoms
-        .iter()
-        .map(|freedom| {
-            let mut stored = opened
-                .iter()
-                .filter(|(code, _)| *code == Some(freedom.value));
-            match (stored.next(), stored.next()) {
-                (Some((_, marker)), None) => limits_at(bytes, *marker),
-                _ => None,
-            }
-        })
-        .collect()
+
+    /// The freedom lanes. In a record where a self-reference opens a lane, a
+    /// self-reference that does not open a complete, valid lane is skipped and
+    /// marks the record malformed; the lanes that read are kept. A record none
+    /// of whose self-references opens a lane states no lanes.
+    fn lanes(&self) -> (Vec<JointLane>, bool) {
+        let lanes = self
+            .references
+            .iter()
+            .filter(|reference| reference.opens)
+            .filter_map(|reference| joint_lane(self.bytes, reference.marker))
+            .collect::<Vec<_>>();
+        let opened = self.references.iter().any(|reference| reference.opens);
+        let malformed = opened && lanes.len() < self.references.len();
+        (lanes, malformed)
+    }
+
+    /// The lane that states the limits of each of `freedoms`, matched by its
+    /// code: the one lane whose code is that of the freedom. `None` where no
+    /// such lane reads or its limit flags or values are refused. Empty when no
+    /// self-reference opens a lane.
+    fn freedom_lanes(&self, freedoms: &[Located<u32>]) -> Vec<Option<DesignJointLimitLanes>> {
+        if !self.references.iter().any(|reference| reference.opens) {
+            return Vec::new();
+        }
+        freedoms
+            .iter()
+            .map(|freedom| {
+                let mut stored = self.references.iter().filter(|reference| {
+                    reference.opens
+                        && View::u32_le_at(
+                            self.bytes,
+                            reference.marker + LANE_CODE_AFTER_SELF_REFERENCE,
+                        ) == Some(freedom.value)
+                });
+                match (stored.next(), stored.next()) {
+                    (Some(reference), None) => limits_at(self.bytes, reference.marker),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    /// The limits after the first self-reference that opens a lane, or after
+    /// the first self-reference of a record that opens none.
+    fn first_limits(&self) -> Option<DesignJointLimitLanes> {
+        let reference = self
+            .references
+            .iter()
+            .find(|reference| reference.opens)
+            .or(self.references.first())?;
+        limits_at(self.bytes, reference.marker)
+    }
 }
 
 /// The lane whose self-reference ends eleven bytes after `marker`, when its flags are
@@ -1056,23 +1055,6 @@ fn partner_of(
                 && marked_record_reference(record, at - 2 * REFERENCE_LEN) == Some(scope)
         })
     })
-}
-
-/// The limit lanes after the joint record's first self-reference.
-fn joint_limits(
-    bytes: &[u8],
-    joint_start: usize,
-    joint_end: usize,
-    joint_index: u32,
-) -> Option<DesignJointLimitLanes> {
-    let bytes = bytes.get(..joint_end)?;
-    let window = bytes.get(joint_start + 11..)?;
-    let mut needle = [0u8; 5];
-    needle[0] = 1;
-    needle[1..].copy_from_slice(&joint_index.to_le_bytes());
-    let marker = memchr::memmem::find_iter(window, &needle)
-        .find_map(|at| Some(at + self_reference(window, at, joint_index)?))?;
-    limits_at(bytes, joint_start + 11 + marker)
 }
 
 /// The bytes that the reference to `joint_index` at `at` is longer than the

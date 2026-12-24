@@ -6,7 +6,9 @@
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    drop(std::hint::black_box(cadmpeg_asm::acis_header::parse(data)));
-    std::hint::black_box(cadmpeg_asm::acis_header::record_stream_start(data));
-    std::hint::black_box(cadmpeg_asm::acis_header::solved_record_limit(data));
+    let Some(header) = cadmpeg_asm::acis_header::parse(data) else {
+        return;
+    };
+    std::hint::black_box(header.record_stream_start(data));
+    std::hint::black_box(header.solved_record_limit(data));
 });

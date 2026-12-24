@@ -187,12 +187,12 @@ fn projected_within(
             STORED,
         )
     };
-    let fixed = JointForm::Fixed {
-        angle: finite(0.0),
-        offset: [finite(0.0); 3],
+    let form = JointForm::Motion(ScopeMotion {
+        kind: motion.kind(),
         limits,
-    };
-    let joint = joint("slots", SCOPE, fixed, [origin("a"), origin("b")]);
+        ..ScopeMotion::RIGID
+    });
+    let joint = joint("slots", SCOPE, form, [origin("a"), origin("b")]);
     let mut features = [unresolved("slots", &joint)];
     let losses = restate(
         &mut features,
@@ -657,9 +657,9 @@ fn a_ball_joint_with_ranges_charges_that_they_stay_native() {
 }
 
 /// The scope after the joint record binds the motion, and a slide along x
-/// turns the connector frames so that x becomes z.
+/// leaves the connector frames as stored.
 #[test]
-fn a_slide_along_x_binds_to_its_scope_and_turns_its_connector_frames() {
+fn a_slide_along_x_binds_to_its_scope_and_keeps_its_connector_frames() {
     use crate::records::feature::assembly::{
         DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyAxialOperandTarget,
         DesignAssemblyOperandFrame, DesignAssemblyOperandQualifier,
@@ -715,17 +715,16 @@ fn a_slide_along_x_binds_to_its_scope_and_turns_its_connector_frames() {
     let [joint] = projection.joints.as_slice() else {
         panic!("one joint: {:?}", projection.joints)
     };
-    assert!(
-        matches!(joint.form, JointForm::Slider { .. }),
-        "{:?}",
-        joint.form
+    assert_eq!(
+        joint.motion().kind,
+        JointMotion::Slider { axis: FrameAxis::X }
     );
-    let turned = frame([
-        [0.0, 0.0, 1.0, 10.0],
-        [1.0, 0.0, 0.0, 20.0],
-        [0.0, 1.0, 0.0, 30.0],
+    let stored = frame([
+        [1.0, 0.0, 0.0, 10.0],
+        [0.0, 1.0, 0.0, 20.0],
+        [0.0, 0.0, 1.0, 30.0],
     ]);
     for connector in &joint.connectors {
-        assert_eq!(connector.frame, turned);
+        assert_eq!(connector.frame, stored);
     }
 }

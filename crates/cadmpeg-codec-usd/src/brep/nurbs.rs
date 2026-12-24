@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NURBS curve operations the B-rep writer needs: reversal, extraction of a
 //! parameter segment, and the exact rational form of a harmonic arc.
-use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
+use cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan;
+use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
 
 /// Ternary-search steps that refine a nearest-point parameter.
 const NEAREST_ITERATIONS: usize = 80;
@@ -595,7 +597,7 @@ pub(crate) fn point_at<const N: usize>(
 }
 
 /// The distance between two homogeneous rows.
-fn row_distance(a: &[f64], b: &[f64]) -> f64 {
+fn row_distance(a: &[f64; 4], b: &[f64; 4]) -> f64 {
     a.iter()
         .zip(b)
         .map(|(x, y)| (x - y).powi(2))
@@ -604,8 +606,8 @@ fn row_distance(a: &[f64], b: &[f64]) -> f64 {
 }
 
 /// `a · x + b · y` of two homogeneous rows.
-fn combined(a: f64, x: &[f64], b: f64, y: &[f64]) -> Vec<f64> {
-    x.iter().zip(y).map(|(x, y)| a * x + b * y).collect()
+fn combined(a: f64, x: &[f64; 4], b: f64, y: &[f64; 4]) -> [f64; 4] {
+    std::array::from_fn(|lane| a * x[lane] + b * y[lane])
 }
 
 /// Removes the knot at index `last` (its last occurrence, of multiplicity
@@ -615,7 +617,7 @@ fn combined(a: f64, x: &[f64], b: f64, y: &[f64]) -> Vec<f64> {
 fn remove_knot(
     degree: usize,
     knots: &mut Vec<f64>,
-    rows: &mut Vec<Vec<f64>>,
+    rows: &mut Vec<[f64; 4]>,
     last: usize,
     multiplicity: usize,
     tolerance: f64,
@@ -630,10 +632,7 @@ fn remove_knot(
     let mut removed = 0;
     while removed < multiplicity {
         let offset = first - 1;
-        let width = end + 2 - offset;
-        let mut temp: Vec<Vec<f64>> = (0..width).map(|_| Vec::new()).collect();
-        temp[0].clone_from(&rows[offset]);
-        temp[width - 1].clone_from(&rows[end + 1]);
+        let mut temp = rows[offset..=end + 1].to_vec();
         let (mut i, mut j) = (first, end);
         let (mut ii, mut jj) = (1, end - offset);
         while j > i + removed {
@@ -673,8 +672,8 @@ fn remove_knot(
         }
         let (mut i, mut j) = (first, end);
         while j > i + removed {
-            rows[i].clone_from(&temp[i - offset]);
-            rows[j].clone_from(&temp[j - offset]);
+            rows[i] = temp[i - offset];
+            rows[j] = temp[j - offset];
             i += 1;
             j -= 1;
         }
@@ -742,31 +741,32 @@ impl<const N: usize> Nurbs<N> {
         })
     }
 
-    fn homogeneous(&self) -> Vec<Vec<f64>> {
+    /// The rows `[x w, y w, z w, w]` of the control points, zero in each
+    /// coordinate past `N`.
+    fn homogeneous(&self) -> Vec<[f64; 4]> {
+        const { assert!(N <= 3) };
         self.points
             .iter()
             .zip(&self.weights)
             .map(|(point, weight)| {
-                let mut row: Vec<f64> = point.iter().map(|value| value * weight).collect();
-                row.push(*weight);
+                let mut row = [0.0, 0.0, 0.0, *weight];
+                for (lane, value) in row.iter_mut().zip(point) {
+                    *lane = value * weight;
+                }
                 row
             })
             .collect()
     }
 
-    fn from_homogeneous(degree: usize, knots: Vec<f64>, rows: &[Vec<f64>]) -> Option<Self> {
+    fn from_homogeneous(degree: usize, knots: Vec<f64>, rows: &[[f64; 4]]) -> Option<Self> {
         let mut points = Vec::new();
         let mut weights = Vec::new();
         for row in rows {
-            let weight = *row.get(N)?;
+            let weight = row[3];
             if weight == 0.0 || !weight.is_finite() {
                 return None;
             }
-            let mut point = [0.0; N];
-            for (axis, value) in point.iter_mut().enumerate() {
-                *value = row[axis] / weight;
-            }
-            points.push(point);
+            points.push(std::array::from_fn(|axis| row[axis] / weight));
             weights.push(weight);
         }
         Some(Self {
@@ -775,48 +775,6 @@ impl<const N: usize> Nurbs<N> {
             points,
             weights,
         })
-    }
-
-    /// Inserts knot `value` until its multiplicity is the degree, each time
-    /// in the last span `[knots[s], knots[s + 1]]` with a control point `s`
-    /// that holds `value`.
-    fn saturate(degree: usize, knots: &mut Vec<f64>, rows: &mut Vec<Vec<f64>>, value: f64) {
-        let multiplicity = knots.iter().filter(|knot| **knot == value).count();
-        for _ in multiplicity..degree {
-            let Some(span) = knots
-                .windows(2)
-                .enumerate()
-                .take(rows.len())
-                .rev()
-                .find(|(_, pair)| pair[0] <= value && value <= pair[1])
-                .map(|(index, _)| index)
-            else {
-                return;
-            };
-            let mut inserted = Vec::new();
-            for index in 0..=rows.len() {
-                let row = if index + degree <= span {
-                    rows[index].clone()
-                } else if index > span {
-                    rows[index - 1].clone()
-                } else {
-                    let denominator = knots[index + degree] - knots[index];
-                    let alpha = if denominator == 0.0 {
-                        0.0
-                    } else {
-                        (value - knots[index]) / denominator
-                    };
-                    rows[index]
-                        .iter()
-                        .zip(&rows[index - 1])
-                        .map(|(current, previous)| alpha * current + (1.0 - alpha) * previous)
-                        .collect()
-                };
-                inserted.push(row);
-            }
-            *rows = inserted;
-            knots.insert(span + 1, value);
-        }
     }
 
     /// The same curve with each interior knot removed as often as the curve
@@ -889,33 +847,29 @@ impl<const N: usize> Nurbs<N> {
         Some(reduced)
     }
 
+    fn restricted(&self, range: [f64; 2]) -> Option<HomogeneousSpline> {
+        let [low, high] = self.domain()?;
+        if !(low <= range[0] && range[1] <= high) {
+            return None;
+        }
+        let degree = u32::try_from(self.degree).ok()?;
+        HomogeneousSpline::new(degree, self.knots.clone(), self.homogeneous(), true)
+            .ok()?
+            .restricted(range, 0.0)
+            .ok()
+    }
+
     /// The part of the curve on `[start, end]`, `start < end`, clamped at
     /// both ends.
     pub(crate) fn segment(&self, start: f64, end: f64) -> Option<Self> {
-        let [low, high] = self.domain()?;
-        if !(low <= start && start < end && end <= high) {
-            return None;
-        }
-        let degree = self.degree;
-        let mut knots = self.knots.clone();
-        let mut rows = self.homogeneous();
-        Self::saturate(degree, &mut knots, &mut rows, start);
-        Self::saturate(degree, &mut knots, &mut rows, end);
-        // With a knot of multiplicity `degree` at indices `r..` the curve
-        // passes through control point `r - 1` there.
-        let last_start = knots.iter().rposition(|knot| *knot == start)?;
-        let first_end = knots.iter().position(|knot| *knot == end)?;
-        let point_start = last_start.checked_sub(degree)?;
-        let point_end = first_end.checked_sub(1)?;
-        if point_end < point_start {
-            return None;
-        }
-        let mut segment_knots: Vec<f64> = std::iter::repeat_n(start, degree + 1).collect();
-        segment_knots.extend_from_slice(knots.get(last_start + 1..first_end)?);
-        segment_knots.extend(std::iter::repeat_n(end, degree + 1));
-        let segment_rows = rows.get(point_start..=point_end)?;
-        let curve = Self::from_homogeneous(degree, segment_knots, segment_rows)?;
-        (curve.knots.len() == curve.points.len() + degree + 1).then_some(curve)
+        let part = self.restricted([start, end])?;
+        Self::from_homogeneous(self.degree, part.knots().to_vec(), part.poles())
+    }
+
+    /// The Bezier polygon of each knot span of the part on `[start, end]`,
+    /// `start < end`.
+    pub(crate) fn bezier_spans(&self, start: f64, end: f64) -> Option<Vec<HomogeneousBezierSpan>> {
+        self.restricted([start, end])?.bezier_spans()
     }
 
     /// The point at parameter `t` of the domain, by de Boor's algorithm.
@@ -1020,42 +974,16 @@ pub(crate) fn harmonic_arc<const N: usize>(
     start: f64,
     end: f64,
 ) -> Option<Nurbs<N>> {
-    let sweep = end - start;
-    if sweep == 0.0 || !sweep.is_finite() {
-        return None;
-    }
-    let pieces = (sweep.abs() / std::f64::consts::FRAC_PI_2).ceil().max(1.0);
-    let count = cadmpeg_core::convert::truncate_f64_to_usize(pieces)?;
-    let step = sweep / pieces;
-    let at = |angle: f64, scale: f64| {
-        let mut point = center;
-        for axis in 0..N {
-            point[axis] +=
-                scale * (angle.portable_cos() * a[axis] + angle.portable_sin() * b[axis]);
-        }
-        point
-    };
-    let half = step / 2.0;
-    let middle_weight = half.portable_cos();
-    let mut points = vec![at(start, 1.0)];
-    let mut weights = vec![1.0];
-    let mut knots = vec![0.0, 0.0, 0.0];
-    for piece in 0..count {
-        let from = start + step * cadmpeg_core::convert::f64_from_index(piece)?;
-        points.push(at(from + half, 1.0 / middle_weight));
-        weights.push(middle_weight);
-        points.push(at(from + step, 1.0));
-        weights.push(1.0);
-        let knot = cadmpeg_core::convert::f64_from_index(piece + 1)?;
-        knots.push(knot);
-        knots.push(knot);
-    }
-    if let Some(last) = knots.last().copied() {
-        knots.push(last);
-    }
+    let arc = RationalArc::circular([start, end], [0.0, 1.0])
+        .filter(|arc| arc.spans() <= super::convert::MAX_ARC_SPANS)?;
+    let arc = arc.over([0.0, f64::from(arc.spans())])?;
+    let (points, weights) = arc
+        .poles()
+        .map(|pole| (pole.on(center, a, b), pole.weight.get()))
+        .unzip();
     Some(Nurbs {
         degree: 2,
-        knots,
+        knots: arc.knots(),
         points,
         weights,
     })
