@@ -93,9 +93,11 @@ fn each_mark_names_a_field_of_the_serialized_feature() {
     let mut dangling = Vec::new();
     for (kind, value, count) in [
         (
+            // The bodies that a paste copies are named by entity suffix, and no
+            // table of these is given here, so its source gets no mark.
             "extract",
             cadmpeg_core::json!({
-                "source": picks(FACE),
+                "source": picks(BODY),
                 "native_options": {
                     "f3d:one": {"kind": "selection", "value": picks(FACE)},
                     "f3d:list": {"kind": "list", "value": [
@@ -106,7 +108,7 @@ fn each_mark_names_a_field_of_the_serialized_feature() {
                     ]}
                 }
             }),
-            4,
+            3,
         ),
         (
             "implicit_sweep",

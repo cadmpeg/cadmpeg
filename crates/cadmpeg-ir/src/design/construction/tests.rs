@@ -32,7 +32,7 @@ impl ConstructionKind for CountedKind {
     const KIND: Kind = Kind::Point;
 
     fn view(_: &Construction<Self>) -> ConstructionView<'_> {
-        unreachable!("the test only serializes a construction of this kind")
+        panic!("the test only serializes a construction of this kind")
     }
 }
 
