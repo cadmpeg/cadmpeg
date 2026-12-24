@@ -165,6 +165,7 @@ mod dispositions;
 use degrade::{named, naming, Unwritten};
 mod exact;
 mod placement;
+mod pole_edges;
 mod rational_support;
 mod shell_groups;
 mod source_global;
@@ -724,9 +725,10 @@ fn synthesize(
     }
     let subset_bounded = subset_carriers::bound_subset_carriers(lowering.ir.as_ref());
     let resolved = placement::resolve_placed_surfaces(subset_bounded.as_ref());
-    let brep = has_brep_topology(resolved.as_ref());
+    let (poles, pole_losses) = pole_edges::pole_edges_as_vertex_uses(resolved.as_ref());
+    let brep = has_brep_topology(poles.as_ref());
     let (bounded, unbounded_losses) =
-        unbounded_uses::bound_or_omit_uses(ctx, resolved.as_ref(), brep)?;
+        unbounded_uses::bound_or_omit_uses(ctx, poles.as_ref(), brep)?;
     let covered = covered_uses::covered_pcurve_uses(bounded.as_ref());
     let (covered, undrawn) =
         with_redrawn_pcurves(EvaluationAdmission::Write(ctx), covered).map_err(CodecError::from)?;
@@ -769,6 +771,7 @@ fn synthesize(
             .map(|message| IgesLossCode::WriterPcurveOmitted.note(message)),
     );
     losses.extend(omitted_pcurves);
+    losses.extend(pole_losses);
     losses.extend(unbounded_losses);
     losses.extend(placement_losses);
     losses.extend(unbounded_analytic);
