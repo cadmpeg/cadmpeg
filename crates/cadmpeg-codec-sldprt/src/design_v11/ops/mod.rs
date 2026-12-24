@@ -66,6 +66,10 @@ pub(super) struct Out {
     sweep_paths: Vec<FeatureId>,
     sweep_laws: Vec<FeatureId>,
     sweep_walls: Vec<FeatureId>,
+    /// The surface features whose closing words or boxes are read.
+    surface_words: Vec<FeatureId>,
+    /// The surface offsets whose side rests on their reversal flag.
+    offset_sides: Vec<FeatureId>,
     draft_roles: Vec<FeatureId>,
     /// The drafts whose pull runs along the normal of its reference.
     draft_pulls: Vec<FeatureId>,
@@ -393,6 +397,27 @@ impl Out {
                 NamedCount::of(features)
             )),
             );
+        }
+        if !self.offset_sides.is_empty() {
+            let features = self.offset_sides.iter();
+            notes.push(SldprtLossCode::DesignOffsetSideAssumed.note(format!(
+                "{} surface offsets are taken along the normals of their faces, or against them \
+                 where the last word of the object is 1; the normal that this word refers to is \
+                 not established (DI-126): {}",
+                self.offset_sides.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.surface_words.is_empty() {
+            let features = self.surface_words.iter();
+            notes.push(SldprtLossCode::DesignSurfaceWordsAssumed.note(format!(
+                "the closing words of a surface feature are read as its solid, its merge or its \
+                 closed gap, and the boxes of a trim as the pieces that it \
+                 keeps, because the features that follow agree with this reading; {} features \
+                 rest on it: {}",
+                self.surface_words.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
         }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(

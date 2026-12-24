@@ -8,32 +8,79 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{NameKind, NativeName, TopoName};
 use cadmpeg_ir::design::ops::body::{
-    Combine, DeleteBodies, DeleteFaces, Flex, FlexKind, Kept, MoveFaces, PieceForm, ReplaceFaces,
-    Retention, ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, TransformBodies,
-    TransformMode, TransformStep, Transformation,
+    Combine, DeleteBodies, DeleteFaces, Flex, FlexKind, Heal, Kept, MoveFaces, PieceForm,
+    ReplaceFaces, Retention, ScaleFactors, Split, SplitMethod, SplitMode, SplitTool,
+    TransformBodies, TransformMode, TransformStep, Transformation,
 };
 use cadmpeg_ir::design::ops::shared::Locus;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
 use cadmpeg_ir::design::options::{BooleanOp, NativeOption, NativeOptions, ProjectionDirection};
 use cadmpeg_ir::design::selection::{
-    MemberOrder, Members, NativeOwner, PickTarget, Picked, Picks, PrincipalEntity, Selection,
-    SetSelection,
+    MemberOrder, Members, NativeOwner, PickDomain, PickTarget, Picked, Picks, PrincipalEntity,
+    Selection, SetSelection,
 };
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroReal};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::super::names::body_copies;
 use super::super::operation::principal;
-use super::picks::{coincident, named, text};
+use super::picks::{coincident, named, text, NATIVE_TO_IR};
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::carchive::reader::{ScaleCenter, WalkedEntity, WalkedSplitForm};
 use crate::carchive::references::ReferenceList;
+use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::modify::body_retention_mode;
 use crate::records::{self, BodyRetention, FeatureInputBodySelection};
 
 impl Reader<'_> {
+    /// The tools that `picks` name: a sole reference plane, or geometry.
+    fn split_tool(&mut self, picks: Vec<Picked>) -> Option<SplitTool> {
+        let plane = matches!(
+            picks.as_slice(),
+            [pick] if matches!(pick.target, PickTarget::Datum { .. } | PickTarget::Principal { .. })
+        );
+        if plane {
+            let picks = named(picks.into_iter().map(Some))?;
+            let plane = coincident(self.selection(picks));
+            return Some(SplitTool::Plane(Box::new(plane)));
+        }
+        let picks = named(picks.into_iter().map(Some))?;
+        Some(SplitTool::Geometry {
+            tools: self.selection(picks),
+            extend: None,
+        })
+    }
+
+    /// The pieces of `targets` that the feature keeps, each by the body that
+    /// its box numbers and by the center of the box.
+    fn piece_boxes<S>(&mut self, targets: &[Picked]) -> Option<Kept<S>> {
+        let boxes = self.context.read.kept_pieces(self.record);
+        let pieces = boxes.iter().map(|piece| {
+            // A sole body is that of each piece; the number then counts the pieces.
+            let target = match targets {
+                [target] => target,
+                _ => targets.get(usize::try_from(piece.body).ok()?.checked_sub(1)?)?,
+            };
+            let [x, y, z] = piece.center_m.map(|value| value * NATIVE_TO_IR);
+            Some(Picked {
+                domain: Some(PickDomain::Containing(FinitePoint3::new(Point3::new(
+                    x, y, z,
+                ))?)),
+                ..target.clone()
+            })
+        });
+        let pieces = named(pieces)?;
+        let keep = self.selection(pieces);
+        self.out.surface_words.push(self.feature.id.clone());
+        Some(Kept::Pieces {
+            keep: Some(Box::new(keep)),
+            remove: None,
+        })
+    }
+
     fn body<O: MemberOrder>(&mut self, path: &str) -> Option<Selection<O>> {
         let resolved = crate::resolved_features::terminations::combine_path(
             path,
@@ -170,6 +217,19 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// A trim whose object holds one list: its members trim each other.
+fn mutual_trim(reader: &mut Reader<'_>) -> SplitMode {
+    reader.unread("the kept side of a trim or a cut");
+    let elements = match reader.walked_list() {
+        Some(elements) => elements,
+        None => reader.unread_picks("the elements of a mutual trim"),
+    };
+    SplitMode::Mutual {
+        elements,
+        kept: None,
+    }
+}
+
 struct BodySplit<'a> {
     tools: &'a [Option<WalkedEntity>],
     targets: &'a [Option<WalkedEntity>],
@@ -301,24 +361,12 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
                     picks.collect::<Option<Vec<_>>>()
                 })
             });
-            let plane = walked
-                .as_ref()
-                .is_some_and(|walked| matches!(walked.tools, [Some(WalkedEntity::Datum(_))]));
-            let tools = match tools {
-                Some(tools) if plane => named(tools.into_iter().map(Some))
-                    .map(|picks| SplitTool::Plane(Box::new(coincident(reader.selection(picks))))),
-                Some(tools) => {
-                    named(tools.into_iter().map(Some)).map(|picks| SplitTool::Geometry {
-                        tools: reader.selection(picks),
-                        extend: None,
-                    })
-                }
-                None => None,
-            };
-            let tools = tools.unwrap_or_else(|| SplitTool::Geometry {
-                tools: reader.unread_picks("the tools of a body split"),
-                extend: None,
-            });
+            let tools = tools
+                .and_then(|tools| reader.split_tool(tools))
+                .unwrap_or_else(|| SplitTool::Geometry {
+                    tools: reader.unread_picks("the tools of a body split"),
+                    extend: None,
+                });
             let targets = targets.and_then(|targets| named(targets.into_iter().map(Some)));
             let targets = match targets {
                 Some(picks) => reader.selection(picks),
@@ -376,17 +424,35 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
                 kept: None,
             }
         }
+        _ if read.reference_lists(reader.record).len() == 1 => mutual_trim(&mut reader),
         _ => {
-            let tools = reader.stored_faces("the tools of a trim");
-            reader.unread("the kept side of a trim or a cut");
-            SplitMode::ByTools {
-                targets: Some(reader.unread_picks("the trimmed or cut bodies")),
-                tools: SplitTool::Geometry {
-                    tools,
+            let [tools, targets] = match read.reference_lists(reader.record) {
+                [tools, targets] => [tools, targets]
+                    .map(|list| list.items.as_deref().and_then(|items| reader.listed(items))),
+                _ => [None, None],
+            };
+            let kept = targets
+                .as_deref()
+                .and_then(|targets| reader.piece_boxes(targets));
+            if kept.is_none() {
+                reader.unread("the kept side of a trim or a cut");
+            }
+            let tools = tools
+                .and_then(|tools| reader.split_tool(tools))
+                .unwrap_or_else(|| SplitTool::Geometry {
+                    tools: reader.stored_faces("the tools of a trim"),
                     extend: None,
-                },
+                });
+            let targets = targets.and_then(|targets| named(targets.into_iter().map(Some)));
+            let targets = match targets {
+                Some(picks) => reader.selection(picks),
+                None => reader.unread_picks("the trimmed or cut bodies"),
+            };
+            SplitMode::ByTools {
+                targets: Some(targets),
+                tools,
                 method: None,
-                kept: None,
+                kept,
             }
         }
     };
@@ -438,10 +504,19 @@ fn deleted_faces(reader: &mut Reader<'_>) -> SetSelection {
 }
 
 pub(super) fn delete_faces(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("how a face deletion closes the gap");
+    let heal = match reader.context.read.surface_words(reader.record) {
+        Some(SurfaceWords::Deletion { closes }) => {
+            reader.out.surface_words.push(reader.feature.id.clone());
+            Some(if closes { Heal::Extend } else { Heal::Open })
+        }
+        _ => {
+            reader.unread("how a face deletion closes the gap");
+            None
+        }
+    };
     FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
         faces: deleted_faces(&mut reader),
-        heal: None,
+        heal,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))

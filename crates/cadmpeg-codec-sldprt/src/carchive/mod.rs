@@ -29,6 +29,7 @@ pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
 pub(crate) mod word;
+pub(crate) mod surface_words;
 
 use layered_map::LayeredMap;
 
@@ -101,6 +102,8 @@ pub(crate) struct Walk {
     pub(crate) turn_faces: Vec<(usize, Option<reader::WalkedEntity>)>,
     pub(crate) surface_turns: Vec<(usize, u32)>,
     pub(crate) reference_lists: Vec<references::ReferenceList>,
+    /// What the walk read of the surface features.
+    pub(crate) surfaces: surface_words::WalkedSurfaces,
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
@@ -426,6 +429,7 @@ fn finish(
     let made_bodies = made_bodies
         .filter_map(|(at, ids)| Some((r.names.get(at)?.clone(), ids.clone())))
         .collect();
+    let surfaces = surface_words::surfaces(&r);
     let known_tags = r
         .known
         .iter()
@@ -475,6 +479,7 @@ fn finish(
         lines: r.lines,
         thread_values: r.thread_values,
         reference_lists,
+        surfaces,
         thin_walls: r.thin_walls,
         body_moves: r.body_moves,
         turn_ends: r.turn_ends,
