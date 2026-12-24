@@ -135,7 +135,43 @@ fn an_undefined_arrangement_keeps_the_faces_that_its_unread_part_cannot_reach() 
 }
 
 #[test]
-fn an_undefined_arrangement_has_no_face_that_its_unread_part_can_reach() {
+fn an_undefined_arrangement_has_no_face_that_another_curve_bounds() {
+    let (sketch, mut entities) = with_splines((200.0, -1.0));
+    let corner = Point2::new;
+    for (name, start, end) in [
+        ("next-top", corner(10.0, 10.0), corner(20.0, 10.0)),
+        ("next-right", corner(20.0, 10.0), corner(20.0, 0.0)),
+    ] {
+        entities.push(SketchEntity::new(
+            entity_id(name),
+            sketch.id.clone(),
+            SketchGeometry::line(start, end).unwrap(),
+        ));
+    }
+    let focus = entities[..4]
+        .iter()
+        .map(|side| side.id().clone())
+        .collect::<std::collections::HashSet<_>>();
+    let faces = crate::test_support::with_decode_context(|ctx| {
+        super::super::super::local_arrangement_faces(
+            &sketch,
+            &entities,
+            &focus,
+            PROFILE_PROGRAM_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+            super::super::super::ArrangementMode::CrossingRuns,
+        )
+    })
+    .unwrap()
+    .expect("the arrangement near the square")
+    .faces;
+    assert_eq!(faces.len(), 1);
+    assert_eq!(selects_the_square(&sketch, &entities), [true; 2]);
+}
+
+#[test]
+fn an_undefined_arrangement_has_no_face_that_its_that_its_unread_part_can_reach() {
     let (sketch, entities) = with_splines((5.0, 1.0));
     assert_eq!(selects_the_square(&sketch, &entities), [false; 2]);
 }

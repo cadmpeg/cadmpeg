@@ -2324,8 +2324,8 @@ fn focused_arrangement_faces<'a>(
 /// The arrangement of the units that hold a `focus` curve and of each unit
 /// whose box meets, within `tolerance`, the box of a face that only `focus`
 /// curves bound. No other unit changes such a face, and a face of the whole
-/// arrangement that only these curves bound is one here. Every other face is
-/// not selectable. `None` when a curve has no box, no focus curve is in the
+/// arrangement that only these curves bound is one here. No other face is
+/// returned. `None` when a curve has no box, no focus curve is in the
 /// sketch, or these units have no defined arrangement either.
 fn local_arrangement_faces<'a>(
     sketch: &crate::design::sketches::Sketch,
@@ -2350,17 +2350,13 @@ fn local_arrangement_faces<'a>(
         let mut faces = geometric!(curve_arrangement_faces_with_mode(
             &sketch, &entities, tolerance, work, ctx, mode
         )?);
+        faces.retain(bounded_by_focus);
         let mut grew = false;
-        for face in &mut faces {
-            if !bounded_by_focus(face) {
-                face.excluded_island = ExcludedIsland::Present;
-                continue;
-            }
-            for (keep, unit) in kept.iter_mut().zip(&arranged.units) {
-                if !*keep && bounds_meet(unit.1, face.bounds, tolerance) {
-                    *keep = true;
-                    grew = true;
-                }
+        for (keep, unit) in kept.iter_mut().zip(&arranged.units) {
+            let near = |face: &SketchArrangementFace| bounds_meet(unit.1, face.bounds, tolerance);
+            if !*keep && faces.iter().any(near) {
+                *keep = true;
+                grew = true;
             }
         }
         if !grew {
