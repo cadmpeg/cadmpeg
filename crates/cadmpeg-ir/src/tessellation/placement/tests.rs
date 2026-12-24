@@ -83,12 +83,18 @@ fn a_mirrored_mesh_keeps_its_triangles_on_the_side_of_its_normals() {
         strips: Strips::new(vec![strip]).expect("strips"),
     };
     for mesh in [quad(), strips] {
-        let placed = tessellation(mesh)
+        let source = tessellation(mesh);
+        let turned = source
+            .triangles()
+            .into_iter()
+            .map(|[first, second, third]| [first, third, second])
+            .collect::<Vec<_>>();
+        let placed = source
             .placed(mirror(), WindingFrame::Mesh)
             .expect("a finite placement");
         assert_eq!(placed.vertices()[1].get(), Point3::new(8.0, 0.0, 0.0));
         assert_eq!(placed.vertex_count(), 4);
-        assert_eq!(placed.triangles(), [[0, 2, 1], [2, 3, 1]]);
+        assert_eq!(placed.triangles(), turned);
         assert_eq!(facings(&placed), [up(), up()]);
         assert_eq!(
             placed.vertex_normals(),
