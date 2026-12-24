@@ -17,6 +17,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::presentation::carriers::CarrierRef;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
@@ -1814,6 +1815,15 @@ impl SourceSequences {
     /// The Directory sequence this point is the neutral form of.
     pub(crate) fn point(&self, id: &PointId) -> Option<u32> {
         self.points.get(id).copied()
+    }
+
+    /// The Directory sequence that `carrier` was decoded from.
+    pub(super) fn carrier(&self, carrier: CarrierRef<'_>) -> Option<u32> {
+        match carrier {
+            CarrierRef::Curve(id) => self.curve(id),
+            CarrierRef::Surface(id) => self.surface(id),
+            CarrierRef::Point(id) => self.point(id),
+        }
     }
 
     /// The points recorded from any of `sequences`.

@@ -50,24 +50,14 @@ pub(super) fn state(
         resolved_in: BTreeMap::new(),
     };
     let span = match &read.extent {
-        ReadRevolveExtent::OneSided(angular) => Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(limit(angular, stating, "Angle")),
-        },
-        ReadRevolveExtent::TwoSided { first, second } => Span::Between {
-            start: Box::new(limit(second, stating, "Angle2")),
-            end: Box::new(limit(first, stating, "Angle")),
-        },
+        ReadRevolveExtent::OneSided(angular) => Span::one_side(limit(angular, stating, "Angle")),
+        ReadRevolveExtent::TwoSided { first, second } => Span::between(
+            limit(second, stating, "Angle2"),
+            limit(first, stating, "Angle"),
+        ),
         ReadRevolveExtent::Symmetric(angular) => match limit(angular, stating, "Angle") {
-            Limit::Amount(amount) => Span::Symmetric {
-                amount: Some(amount),
-                measure: Some(SymmetricMeasure::Total),
-                limit: None,
-            },
-            limit => Span::Between {
-                start: Box::new(limit.clone()),
-                end: Box::new(limit),
-            },
+            Limit::Amount(amount) => Span::symmetric(amount, SymmetricMeasure::Total),
+            limit => Span::between(limit.clone(), limit),
         },
     };
     let mut native_options = BTreeMap::new();
@@ -128,11 +118,14 @@ fn limit(angular: &ReadAngular, stating: &Stating<'_>, name: &str) -> Limit<Angl
         ReadAngular::ThroughAll => Limit::ThroughAll,
         ReadAngular::ToFirst => Limit::Next,
         ReadAngular::ToLast => Limit::Last,
-        ReadAngular::ToFace(selection) => Limit::ToGeometry {
-            target: stating.ordered_selection(selection),
-            offset: None,
-            extend: None,
-            far: None,
+        ReadAngular::ToFace(selection) => match stating.end_plane(selection) {
+            Some(plane) => Limit::ToPlane(plane),
+            None => Limit::ToGeometry {
+                target: stating.ordered_selection(selection),
+                offset: None,
+                extend: None,
+                far: None,
+            },
         },
     }
 }

@@ -4,7 +4,7 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::parameter::{Deviations, ParameterValue, Tolerance};
+use cadmpeg_ir::design::parameter::{DeviationPair, ParameterValue, Tolerance};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::value::ValueType;
@@ -62,16 +62,14 @@ pub(super) fn tolerance(properties: &Properties<'_>, value_type: ValueType) -> T
             return ToleranceReading::default();
         }
         if value_type.is_quantity() {
-            if let (Some(lower), Some(upper)) = (
-                canonical_real(value_type, *first),
-                canonical_real(value_type, *second),
-            ) {
-                if lower.get() < upper.get() {
-                    return ToleranceReading {
-                        tolerance: Some(Tolerance::Deviations(Deviations { lower, upper })),
-                        option: None,
-                    };
-                }
+            let pair = canonical_real(value_type, *first).zip(canonical_real(value_type, *second));
+            if let Some(DeviationPair::Ordered(deviations)) =
+                pair.map(|(lower, upper)| DeviationPair::new(lower, upper))
+            {
+                return ToleranceReading {
+                    tolerance: Some(Tolerance::Deviations(deviations)),
+                    option: None,
+                };
             }
         }
     }

@@ -200,7 +200,10 @@ A `revolve` turns the profiles of its `sketch` about its `axis` (a
 a construction axis) by `angle`, with `angle2` on the other side or split
 evenly when `symmetric`. The sweep leaves the profile toward the sketch
 normal: the rotation axis is the axis or its reverse, whichever turns the
-profile's centre toward the normal.
+profile's centre toward the normal. Only the curves that bound the chosen
+profiles count for this centre. The decoder keeps the axis where the centre
+lies on it. A negative `angle` without `angle2` turns the profile against the
+normal.
 
 A `box` has a `corner`, a `length`, a `width`, and a `height` along x, y,
 and z, centred on the corner when `centred`. A `cylinder` and a `cone`
@@ -258,7 +261,9 @@ and a `parent`, and is authored in its own frame. A feature, a sketch, and a
 model body belong to the component named by their `component` (0 when it is
 absent). An `occurrence` places a component inside the component its
 `parent` names: its `transform` is a column-major 4×4 matrix `m[column][row]`
-with the translation in `m[3]`, and its geometry stays in the component's
+with the translation in `m[3]`. The last entry of each column is 0, 0, 0,
+and 1. An occurrence whose `transform` is absent or has another form states
+no placement. The geometry of an occurrence stays in the component's
 frame, so two occurrences of one component share its bodies. A `grounded`
 occurrence does not move. The `assembly` section holds the `joints`, the
 `links` between them, and the motion `studies`.

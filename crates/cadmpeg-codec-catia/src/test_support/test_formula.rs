@@ -462,6 +462,8 @@ pub(crate) fn standard_catpart_with_alternative_formulas(active: [bool; 2]) -> V
 pub(crate) enum FormulaChainCase {
     Linear,
     Cyclic,
+    /// `Cyclic`, and the length `Reader` with a formula of `Intermediate`.
+    ReadCycle,
     DuplicateTerminal,
     DuplicateIntermediate,
     IncompatibleDownstream,
@@ -475,7 +477,7 @@ pub(crate) fn standard_catpart_with_formula_chain(case: FormulaChainCase) -> Vec
     const INTERMEDIATE: u8 = 4;
     const FINAL: u8 = 7;
 
-    let cyclic = case == FormulaChainCase::Cyclic;
+    let cyclic = matches!(case, FormulaChainCase::Cyclic | FormulaChainCase::ReadCycle);
     let duplicate_terminal = case == FormulaChainCase::DuplicateTerminal;
     let incompatible = case == FormulaChainCase::IncompatibleDownstream;
     let mut stream = FormulaStream::new();
@@ -494,7 +496,7 @@ pub(crate) fn standard_catpart_with_formula_chain(case: FormulaChainCase) -> Vec
         stream.relation(6, &[INTERMEDIATE], FINAL);
     }
     match case {
-        FormulaChainCase::Cyclic => stream.expression("#1_ ", TYPED),
+        _ if cyclic => stream.expression("#1_ ", TYPED),
         FormulaChainCase::IncompatibleDownstream => {
             stream.expression("#1_ +1", "(#1_ : #In Real) : Real");
         }
@@ -506,6 +508,11 @@ pub(crate) fn standard_catpart_with_formula_chain(case: FormulaChainCase) -> Vec
         Some(3.0),
         &[0xfe],
     );
+    if case == FormulaChainCase::ReadCycle {
+        stream.relation(9, &[INTERMEDIATE], 10);
+        stream.expression("#1_ +1mm", TYPED);
+        stream.parameter("LENGTH", "Reader", Some(4.0), &[0xfe]);
+    }
     if case == FormulaChainCase::DuplicateIntermediate {
         stream.relation(9, &[INPUT], INTERMEDIATE);
         stream.expression("#1_ +1mm", TYPED);

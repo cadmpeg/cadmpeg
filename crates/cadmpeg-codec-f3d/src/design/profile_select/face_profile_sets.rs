@@ -444,7 +444,7 @@ fn bind_one(
 
 /// Whether the prologue of the scope at `scope` states that the profile normal
 /// of a face profile is the outward normal of the face.
-fn side_is_stated(prologue: Option<DesignExtrudePrologue>, scope: u64) -> bool {
+pub(crate) fn side_is_stated(prologue: Option<DesignExtrudePrologue>, scope: u64) -> bool {
     prologue.is_some_and(|prologue| {
         !prologue.direction_reversed()
             && prologue.solid_operation()

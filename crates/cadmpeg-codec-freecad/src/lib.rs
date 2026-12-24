@@ -1130,7 +1130,7 @@ impl CodecBackend for FcstdCodec {
             };
             if ctx.wants(Product::ModelingHistory) {
                 let design::Transfer {
-                    cycle_affected,
+                    in_cycle,
                     losses: design_losses,
                     sketches,
                     parameters: stated,
@@ -1160,7 +1160,7 @@ impl CodecBackend for FcstdCodec {
                     &mut read_features,
                     &graph.properties,
                     &topology_occurrences,
-                    &cycle_affected,
+                    &in_cycle,
                     &intermediate
                         .iter()
                         .map(|intermediate| crate::native::id_key(&intermediate.payload.id))
@@ -1311,7 +1311,7 @@ impl CodecBackend for FcstdCodec {
                 process_beyond_depth = true;
             }
             if ctx.depth() >= DecodeDepth::Design {
-                let unheld = design::v11::project(
+                let projection = design::v11::project(
                     ctx,
                     &mut ir,
                     product::document_definition_id()?,
@@ -1328,6 +1328,11 @@ impl CodecBackend for FcstdCodec {
                     &stored_sketches,
                     &mut transfer_losses,
                 )?;
+                design_native_losses.retain(|loss| {
+                    loss.feature
+                        .as_ref()
+                        .is_none_or(|feature| !projection.texts.contains(feature))
+                });
                 let read = process::project(
                     &mut ir,
                     &graph.objects,
@@ -1336,7 +1341,8 @@ impl CodecBackend for FcstdCodec {
                     &mut transfer_losses,
                 )?;
                 transfer_losses.extend(
-                    unheld
+                    projection
+                        .unheld
                         .into_iter()
                         .filter(|(object, _)| !read.contains(object))
                         .map(|(_, note)| note),
@@ -1558,7 +1564,7 @@ impl CodecBackend for FcstdCodec {
         let mut losses = if ctx.container_only() {
             Vec::new()
         } else {
-            gui_losses.extend(design_native_losses);
+            gui_losses.extend(design_native_losses.into_iter().map(|loss| loss.note));
             gui_losses
         };
         // Charged on both decode branches: a schema outside the declared rows

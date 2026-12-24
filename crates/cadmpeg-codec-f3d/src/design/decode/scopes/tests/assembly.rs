@@ -623,7 +623,7 @@ fn legacy_class_383_258_assembly_uses_its_interleaved_operand_grammar() {
         [1.25, -2.5]
     );
     let paths = alignment.operand_paths().expect("legacy operand paths");
-    assert!(paths.iter().all(|path| path.class_tag().as_str() == "386"));
+    assert!(paths.iter().all(|path| path.class_tag().as_str() == "359"));
     assert_eq!(
         paths
             .each_ref()

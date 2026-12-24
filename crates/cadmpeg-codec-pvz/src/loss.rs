@@ -45,14 +45,12 @@ pub(crate) enum PvzLossCode {
     StructureBoundsNotTransferred,
     /// Bytes after a typed property's value (PVZ-09) were not transferred.
     StructurePropertyAttributes,
-    /// A property with a blank or repeated name was not transferred.
-    StructurePropertyKeyDropped,
     /// The definitions do not have exactly one root.
     StructureRootAmbiguous,
     /// A placement basis is not a uniformly scaled rotation; the placement
     /// was kept as a general affine transform.
     StructurePlacementNotSimilarity,
-    /// A placement with non-finite values was replaced by the identity.
+    /// A placement holds non-finite values, so its occurrence states none.
     StructurePlacementInvalid,
     /// A geometry element names a member that the package does not hold.
     GeometryMemberMissing,
@@ -131,7 +129,6 @@ impl PvzLossCode {
             Self::StructureOccurrenceUndecoded => "structure.occurrence-undecoded",
             Self::StructureBoundsNotTransferred => "structure.bounds-not-transferred",
             Self::StructurePropertyAttributes => "structure.property-attributes-undecoded",
-            Self::StructurePropertyKeyDropped => "structure.property-key-dropped",
             Self::StructureRootAmbiguous => "structure.root-ambiguous",
             Self::StructurePlacementNotSimilarity => "structure.placement-not-similarity",
             Self::StructurePlacementInvalid => "structure.placement-invalid",
@@ -181,7 +178,6 @@ impl PvzLossCode {
             | Self::ContainerDirectoryRecovered
             | Self::StructureStreamUndecoded
             | Self::StructureOccurrenceUndecoded
-            | Self::StructurePropertyKeyDropped
             | Self::StructureRootAmbiguous
             | Self::StructurePlacementNotSimilarity
             | Self::StructurePlacementInvalid
@@ -223,9 +219,7 @@ impl PvzLossCode {
             | Self::GeometryPreambleUndecoded
             | Self::TessellationPatchFields
             | Self::TessellationRecordsUndecoded => LossTaxonomy::RecordNotTyped,
-            Self::StructureBoundsNotTransferred | Self::StructurePropertyKeyDropped => {
-                LossTaxonomy::MetadataNotTransferred
-            }
+            Self::StructureBoundsNotTransferred => LossTaxonomy::MetadataNotTransferred,
             Self::StructureOccurrenceUndecoded
             | Self::StructureRootAmbiguous
             | Self::StructurePlacementInvalid => LossTaxonomy::AssemblyPlacementsNotTransferred,
@@ -356,7 +350,6 @@ mod tests {
                 "structure.occurrence-undecoded",
                 "structure.bounds-not-transferred",
                 "structure.property-attributes-undecoded",
-                "structure.property-key-dropped",
                 "structure.root-ambiguous",
                 "structure.placement-not-similarity",
                 "structure.placement-invalid",
