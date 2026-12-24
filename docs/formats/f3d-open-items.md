@@ -4343,7 +4343,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** The transition travels along `+Z` and agrees with direction reversal `0`. The decoder source property `extrude_to_distance = 7.5` equals the start-plane offset in this transition. The design layer reads an offset from one plane face along the outward normal of that face, and charges `feature.extrude-target-offset-assumed`. An offset from one construction plane moves the plane along its normal, and charges the same code where that normal is not the profile normal. Where the target is neither one plane face parallel to the profile plane nor one construction plane, the offset is the native option `f3d:Side1Offset` or `f3d:Side2Offset`.
 
-### DR-4687A. Extrude caps against the z axis of the Sketch
+### DR-4697. Extrude caps against the z axis of the Sketch
 
 **Question.** Which stored field states that an `Extrude` with a positive `AlongDistance` runs against the z axis of the stored Sketch placement?
 
@@ -4353,7 +4353,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** The decoder takes the direction of a one-sided distance from the caps and reports `feature.extrude-direction-by-caps-assumed` where they lie against the signed distance. Other extents, a start at a face, and a distance whose caps decide no side keep the z axis of the Sketch and report `feature.extrude-opposed-normal-assumed`. A start offset runs along the z axis of the Sketch in both cases. The search for the profile regions uses the direction along the z axis of the Sketch.
+**Note.** The decoder takes the direction of a one-sided distance from the caps and reports `feature.extrude-direction-by-caps-assumed` where they lie against the signed distance. Other extents, a start at a face, a distance whose caps decide no side, and a Sketch that is not known to belong to the component of the `Extrude` keep the z axis of the Sketch and report `feature.extrude-opposed-normal-assumed`, where the direction changes the result. A start offset runs along the z axis of the Sketch in both cases. The search for the profile regions uses the direction along the z axis of the Sketch.
 
 ### DR-465. Matrix Scale prologue word
 

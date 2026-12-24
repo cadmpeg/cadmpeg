@@ -9,6 +9,7 @@ use crate::records::feature::extrude::opposed_normal::{
     DesignExtrudeCapSide, DesignExtrudeOpposedNormal,
 };
 use crate::records::feature::owner::DesignScopeOwner;
+use crate::records::recipes::DesignComponentNamingSpace;
 
 const BY_CAPS: F3dLossCode = F3dLossCode::FeatureExtrudeDirectionByCapsAssumed;
 const OPPOSED: F3dLossCode = F3dLossCode::FeatureExtrudeOpposedNormalAssumed;
@@ -56,6 +57,9 @@ fn an_undecided_side_keeps_the_sketch_normal_and_is_charged() {
     for extent in [
         DesignExtrudeExtent::SymmetricThroughAll,
         DesignExtrudeExtent::TwoSidedThroughAll,
+        DesignExtrudeExtent::TwoSidedToTargetsOptionZero,
+        DesignExtrudeExtent::TwoSidedToTargetsOptionTwo,
+        DesignExtrudeExtent::TwoSidedToFaces,
     ] {
         assert!(!opposed(document(to(extent)), None).stated().noted(OPPOSED));
     }
@@ -80,20 +84,57 @@ fn an_offset_start_keeps_its_place_when_the_caps_turn_the_direction() {
     );
 }
 
-#[test]
-fn a_sketch_of_another_component_says_nothing_about_the_stored_normal() {
-    let document = over_face(DISTANCE, UP, false);
+/// An extrusion of 8 mm whose caps lie against its sketch, with the owner
+/// `extrude`, and the sketch scope 50 with the owner `sketch`.
+fn owned(extrude: Option<DesignScopeOwner>, sketch: Option<DesignScopeOwner>) -> Document {
     let mut document = opposed(
-        length(document, "AlongDistance", 8.0),
+        length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0),
         Some(DesignExtrudeCapSide::AgainstSketch),
     );
-    assert!(document.stated().noted(BY_CAPS));
-    let mut sketch = scope_at(DesignScopePayload::Sketch(None), 50);
-    let owner = ProductDefinitionId::mint("f3d:model:component#other").unwrap();
-    sketch.product_owner = Some(DesignScopeOwner::Component(owner));
-    document.records.design_parameter_scopes.push(sketch);
+    let mut scope = scope_at(DesignScopePayload::Sketch(None), 50);
+    scope.product_owner = sketch;
+    document.records.design_parameter_scopes[0].product_owner = extrude;
+    document.records.design_parameter_scopes.push(scope);
     document.records.design_sketch_placements[0].scope_record_index = Some(50);
-    let stated = document.stated();
-    assert_eq!(reversed(&stated), Some(false));
-    assert!(!stated.noted(BY_CAPS) && !stated.noted(OPPOSED));
+    document
+}
+
+fn component(name: &str) -> Option<DesignScopeOwner> {
+    let id = ProductDefinitionId::mint(format!("f3d:model:component#{name}")).unwrap();
+    Some(DesignScopeOwner::Component(id))
+}
+
+#[test]
+fn caps_turn_the_direction_only_in_the_known_component_of_the_sketch() {
+    let turned = |document: Document| {
+        let stated = document.stated();
+        let turned = reversed(&stated) == Some(true);
+        assert_eq!(stated.noted(BY_CAPS), turned);
+        assert_eq!(stated.noted(OPPOSED), !turned);
+        turned
+    };
+    assert!(turned(owned(component("a"), component("a"))));
+    assert!(!turned(owned(component("a"), component("b"))));
+    // One component holds both scopes without an owner.
+    for owner in [None, component("a")] {
+        assert!(turned(owned(owner.clone(), None)));
+        let mut several = owned(owner, None);
+        several.records.design_component_naming_spaces = [4, 9].map(naming_space).to_vec();
+        assert!(!turned(several));
+    }
+}
+
+fn naming_space(component: u64) -> DesignComponentNamingSpace {
+    DesignComponentNamingSpace {
+        id: format!("{STREAM}:design-component-naming-space#{component}"),
+        byte_offset: 0,
+        component_record_index: component,
+        context_uuid: format!("aaaaaaaa-bbbb-4ccc-8ddd-00000000000{component}")
+            .try_into()
+            .unwrap(),
+        context_uuid_offset: 0,
+        name: None,
+        name_offset: None,
+        body_context: None,
+    }
 }
