@@ -1445,6 +1445,7 @@ fn append_operation_parameters(
         "Occurrences",
         "Occurrences2",
         "Factor",
+        "MapPathParameter",
     ];
     let owner = feature_id(object)?;
     let class_names = sheet_metal::parameter_names(properties);
@@ -1513,6 +1514,13 @@ fn append_operation_parameters(
         {
             continue;
         }
+        // Every attached object stores it, and only one mode reads it.
+        if property.name == "MapPathParameter"
+            && self::property(properties, "MapMode").and_then(crate::attachment::map_mode_name)
+                != Some("NormalToEdge")
+        {
+            continue;
+        }
         if known.contains(&property.name) {
             continue;
         }
@@ -1532,6 +1540,7 @@ fn append_operation_parameters(
         } else if (property.name == "Factor" && is_pattern(&object.type_name))
             || (property.name == sheet_metal::NEUTRAL_FACTOR
                 && class_names.contains(&sheet_metal::NEUTRAL_FACTOR))
+            || property.name == "MapPathParameter"
         {
             parameter.value = Some(StoredValue::Real(value));
         }

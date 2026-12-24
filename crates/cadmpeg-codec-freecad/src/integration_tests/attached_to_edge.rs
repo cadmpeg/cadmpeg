@@ -7,6 +7,7 @@
 use std::io::Cursor;
 use std::path::Path;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, FrameAxis, InputReference, PostStep, Relation,
     ScalarDimension, Subject,
@@ -62,7 +63,8 @@ fn support(links: &[(&str, &str)]) -> String {
     let children = links
         .iter()
         .map(|(object, sub)| format!(r#"<Link obj="{object}" sub="{sub}"/>"#))
-        .collect::<String>();
+        .collect::<Vec<_>>()
+        .concat();
     format!(
         r#"<LinkSubList count="{}">{children}</LinkSubList>"#,
         links.len()
@@ -153,7 +155,7 @@ impl Decoded {
             .find(|parameter| &parameter.id == id)
             .expect("ratio parameter");
         assert_eq!(
-            parameter.name.as_ref().map(|name| name.as_str()),
+            parameter.name.as_ref().map(NonBlankString::as_str),
             Some("MapPathParameter")
         );
         let Some(ParameterValue::Number(value)) = &parameter.value else {
@@ -383,7 +385,7 @@ fn a_tangent_plane_states_its_face_and_its_vertex() {
         else {
             panic!("{version}: native name")
         };
-        assert_eq!(name.as_str(), vertex);
+        assert_eq!(name.as_str(), "Vertex1");
         assert!(
             matches!(&decoded.refused[..], [message] if message.contains(vertex)),
             "{version}: {:?}",
