@@ -92,7 +92,7 @@ pub(crate) enum Content {
 }
 
 /// The framing kind of a saved kernel body stream.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// A `.P_B` partition stream.
     Partition,
@@ -115,7 +115,8 @@ pub(crate) fn classify(path: &str) -> Option<Stream<'_>> {
         return None;
     }
     let split = name.len().checked_sub(4)?;
-    let (stem, ext) = name.split_at(split);
+    let stem = name.get(..split)?;
+    let ext = name.get(split..)?;
     let kind = if ext.eq_ignore_ascii_case(".P_B") {
         Kind::Partition
     } else if ext.eq_ignore_ascii_case(".X_B") {
@@ -254,6 +255,7 @@ mod tests {
             "PARASOLID/CNSTRCT0.X_B",
             "PARASOLID/CNSTRCT0.D_B",
             "PARASOLID/SKETCH.P_B",
+            "PARASOLID/a\u{00e9}bxy",
         ] {
             assert_eq!(content(path), None, "{path}");
         }

@@ -132,11 +132,10 @@ pub(crate) fn decode(
             let Some(path) = member.relative(entry.path()) else {
                 continue;
             };
-            if partition::content(path).is_none() && partition::is_other(path) {
+            if partition::is_other(path) {
                 other_partitions.push(path);
             }
         }
-        other_partitions.extend(duplicate_streams);
         for selected in selected_streams {
             let SelectedStream {
                 ordinal,
@@ -144,10 +143,7 @@ pub(crate) fn decode(
                 stream,
             } = selected;
             let primary = stream.content == partition::Content::Primary;
-            let has_delta = stream.kind == partition::Kind::Partition
-                || member
-                    .stream(&format!("PARASOLID/STREAM{}.D_B", stream.index))
-                    .is_some();
+            let has_delta = has_delta_partner(&member, &stream);
             found = true;
             let source = Source {
                 snapshot: &snapshot,
@@ -155,6 +151,7 @@ pub(crate) fn decode(
                 ordinal,
                 displays: &displays,
                 primary,
+                kind: stream.kind,
                 has_delta,
                 embedded: false,
             };
@@ -184,12 +181,7 @@ pub(crate) fn decode(
                 select_body_streams(&snapshot, &embedded.streams);
             if !embedded_dups.is_empty() {
                 body.losses
-                    .push(SolidEdgeLossCode::PartitionOtherUnread.note(format!(
-                        "{} embedded kernel stream(s) duplicate a partition stream and their \
-                         geometry is not transferred: {}",
-                        embedded_dups.len(),
-                        embedded_dups.join(", ")
-                    )));
+                    .push(duplicate_stream_loss(true, &embedded_dups));
             }
             for selected in embedded_streams {
                 let SelectedStream {
@@ -201,17 +193,14 @@ pub(crate) fn decode(
                     continue;
                 }
                 all_design_bodies_read = false;
-                let has_delta = stream.kind == partition::Kind::Partition
-                    || embedded
-                        .streams
-                        .stream(&format!("PARASOLID/STREAM{}.D_B", stream.index))
-                        .is_some();
+                let has_delta = has_delta_partner(&embedded.streams, &stream);
                 let source = Source {
                     snapshot: &snapshot,
                     entry,
                     ordinal,
                     displays: &std::collections::BTreeMap::new(),
                     primary: true,
+                    kind: stream.kind,
                     has_delta,
                     embedded: true,
                 };
@@ -232,6 +221,10 @@ pub(crate) fn decode(
                     other_partitions.len(),
                     other_partitions.join(", ")
                 )));
+        }
+        if !duplicate_streams.is_empty() {
+            body.losses
+                .push(duplicate_stream_loss(false, &duplicate_streams));
         }
         // The bodies of an assembly are in the documents of its occurrences.
         let places_occurrences = ir
@@ -394,6 +387,30 @@ fn select_body_streams<'s, 'a>(
     (selected, skipped)
 }
 
+fn has_delta_partner(
+    member: &container::DocStreams<'_, '_>,
+    stream: &partition::Stream<'_>,
+) -> bool {
+    stream.kind == partition::Kind::Partition
+        || member
+            .stream(&format!("PARASOLID/STREAM{}.D_B", stream.index))
+            .is_some()
+}
+
+fn duplicate_stream_loss(embedded: bool, duplicates: &[&str]) -> LossNote {
+    let scope = if embedded {
+        "embedded kernel"
+    } else {
+        "kernel"
+    };
+    SolidEdgeLossCode::PartitionOtherUnread.note(format!(
+        "{} {scope} stream(s) duplicate a selected body stream and their geometry is not \
+         transferred: {}",
+        duplicates.len(),
+        duplicates.join(", ")
+    ))
+}
+
 /// One partition or transmit stream to admit.
 struct Source<'s, 'a> {
     snapshot: &'s CompoundSnapshot<'a>,
@@ -405,6 +422,8 @@ struct Source<'s, 'a> {
     /// Whether the stream holds the body state of its document, and not
     /// construction bodies only.
     primary: bool,
+    /// Whether the stream is a `.P_B` partition or a `.X_B` transmit stream.
+    kind: partition::Kind,
     /// Whether delta selection applies to the stream.
     has_delta: bool,
     /// Whether an assembly embeds the document that holds the stream.
@@ -455,6 +474,7 @@ impl Partitions {
             ordinal,
             displays,
             primary,
+            kind,
             has_delta,
             embedded,
         } = *source;
@@ -462,9 +482,13 @@ impl Partitions {
         // to describe, so they join the report only with the partition.
         let mut partition_losses = Vec::new();
         if primary && has_delta {
-            partition_losses.push(SolidEdgeLossCode::PrimaryStateAssumed.note(
-                "primary partition supplies the saved body state; delta selection is unresolved",
-            ));
+            let label = match kind {
+                partition::Kind::Partition => "partition",
+                partition::Kind::Transmit => "transmit stream",
+            };
+            partition_losses.push(SolidEdgeLossCode::PrimaryStateAssumed.note(format!(
+                "primary {label} supplies the saved body state; delta selection is unresolved"
+            )));
         }
         let source = match ctx.run_part(|| snapshot.open(ctx, entry))? {
             Ok(source) => source,

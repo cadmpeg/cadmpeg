@@ -1453,7 +1453,17 @@ fn a_plain_transmit_supplies_body_role_name_and_display_state_without_delta_loss
         ("PARASOLID/STREAM0.D_B", Vec::new()),
     ]));
     assert_eq!(with_delta.ir().geometry.bodies.len(), 1);
-    assert!(charged(&with_delta, PrimaryStateAssumed));
+    let delta_note = with_delta
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == PrimaryStateAssumed.note("").code)
+        .expect("delta loss");
+    assert!(
+        delta_note.message.contains("primary transmit stream"),
+        "{}",
+        delta_note.message
+    );
 }
 
 #[test]
@@ -1471,6 +1481,7 @@ fn duplicate_transmit_for_an_index_with_a_partition_is_reported_unread() {
         .iter()
         .find(|loss| loss.code == PartitionOtherUnread.note("").code)
         .expect("duplicate transmit loss");
+    assert!(note.message.contains("duplicate"), "{}", note.message);
     assert!(note.message.contains("STREAM0.X_B"), "{}", note.message);
     assert_geometry_valid(result.ir());
 }
