@@ -40,6 +40,7 @@ use super::direct_face::move_transform_prefix_losses;
 use super::direct_face::move_transform_references_loss;
 use super::draft::exact_draft_operation_with_owners;
 use super::emboss::exact_emboss_construction;
+use super::extrude::place_words::exact_extrude_target_words;
 use super::extrude::side_controls::exact_extrude_side_controls;
 use super::extrude::walls::{exact_extrude_walls, stores_wall_block};
 use super::extrude::{
@@ -476,6 +477,13 @@ fn read_streams(
             &mut out[stream_scope_start..],
         )?;
         super::contour::bind(
+            bytes,
+            &records,
+            &stream_types,
+            sources,
+            &mut out[stream_scope_start..],
+        );
+        super::convert::bind(
             bytes,
             &records,
             &stream_types,
@@ -1491,6 +1499,7 @@ fn decode_header_chunk(
                 *slot = link;
             }
         }
+        scope.item_name = super::item_name::read(bytes, records, &scope, stream_types);
         out.scopes.push(scope);
     }
     Ok(out)
@@ -2924,6 +2933,9 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         let extrude_side_controls = extrude_prologue.and_then(|prologue| {
             exact_extrude_side_controls(bytes, prologue, typed_references, reference_members)
         });
+        let extrude_target_words = extrude_prologue.and_then(|prologue| {
+            exact_extrude_target_words(bytes, prologue, typed_references, reference_members)
+        });
         let coil_discriminators = if family == Some(DesignFeatureFamily::Coil) {
             exact_coil_discriminators(bytes, start, paired_at, &kind, reference_members)
         } else {
@@ -3068,6 +3080,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                 let construction = Some(scope::DesignExtrudeScope {
                     extrude_prologue: Some(prologue),
                     extrude_side_controls,
+                    extrude_target_words,
                     extrude_walls,
                     ..scope::DesignExtrudeScope::default()
                 });
@@ -3461,7 +3474,7 @@ fn named_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<NamedScopeR
 /// The custom label of a scope tail: after a nonzero ordinal and a zero
 /// word, an LP-UTF16 string of 1 to 256 code units without control
 /// characters. Returns the label and the tail-relative end of its text.
-fn tail_label(bytes: &[u8], kind_end: usize) -> Option<(String, usize)> {
+pub(super) fn tail_label(bytes: &[u8], kind_end: usize) -> Option<(String, usize)> {
     if View::u32_le_at(bytes, kind_end)? == 0
         || bytes.get(
             kind_end.checked_add(named_tail::ZERO_WORD)?

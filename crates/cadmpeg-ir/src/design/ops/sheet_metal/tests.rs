@@ -802,6 +802,7 @@ fn bend_position_samples() -> Vec<BendPosition> {
         BendPosition::MaterialOutside,
         BendPosition::AtEdge,
         BendPosition::TangentToSide,
+        BendPosition::OuterRadiusInside,
     ]
 }
 
