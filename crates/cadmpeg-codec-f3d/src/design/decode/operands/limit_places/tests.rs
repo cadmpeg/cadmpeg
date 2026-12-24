@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{Reader, PATH_WRAPPER_TYPE_GUID};
+use super::{LimitPlaces, Reader, PATH_WRAPPER_TYPE_GUID};
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 use crate::records::feature::geometric_relationship::{LOCATOR_TYPE, SELECTION_TYPE};
@@ -151,5 +151,29 @@ fn a_recipe_selection_of_each_version_names_its_context() {
         lp_utf16(&mut bytes, COMPONENT);
         let context = reader(&bytes).member_context(110).expect("a context");
         assert_eq!(context.as_str(), COMPONENT);
+    }
+}
+
+#[test]
+fn two_occurrences_of_one_component_are_two_places() {
+    let place = |context: &str, key: &str| {
+        let mut found = reader(&locator(5, None, &[key]))
+            .place(SCOPE, 100)
+            .expect("a component");
+        found.context = context.to_owned().try_into().unwrap();
+        found
+    };
+    let own = || place(COMPONENT, KEYS[0]);
+    for (target, same_component, apart) in [
+        (own(), true, false),
+        (place(COMPONENT, KEYS[1]), true, true),
+        (place(ROOT, KEYS[1]), false, true),
+    ] {
+        let places = LimitPlaces { own: own(), target };
+        assert_eq!(
+            (places.same_component(), places.apart()),
+            (same_component, apart),
+            "{places:?}"
+        );
     }
 }

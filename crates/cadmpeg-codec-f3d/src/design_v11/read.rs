@@ -296,7 +296,8 @@ pub(super) struct Read<'a> {
 
 /// How a feature reaches the component of its limit face.
 pub(super) struct LimitReach {
-    /// `None` where the component is that of the feature.
+    /// `None` where the face lies in the occurrence of the feature, or in its
+    /// component where the stored component of the Extrude is another.
     pub(super) context: Option<PickContext>,
     /// The current placement of the component in the one that the Extrude
     /// works in, in millimetres, where it is finite.
@@ -1626,7 +1627,8 @@ impl<'a> Read<'a> {
             .and_then(|(own, target)| own.try_inverse_affine().ok()?.compose(target).ok());
         let home = component.unwrap_or(definition);
         let own_confirmed = own.definition == home;
-        let context = if target.definition == home {
+        let same_place = !own_confirmed || own.path == target.path;
+        let context = if target.definition == home && same_place {
             None
         } else {
             let own = if own_confirmed {
