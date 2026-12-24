@@ -78,6 +78,13 @@ pub(crate) struct ParsedHeader<'a> {
     pub(crate) payload: &'a [u8],
     /// Total bytes consumed from `[` through the closing `]`, inclusive.
     pub(crate) consumed: usize,
+    /// True when a header text field fell back from invalid UTF-8 to Latin-1.
+    pub(crate) encoding_assumed: bool,
+    /// Number of control characters stripped from header text fields.
+    pub(crate) removed_control_chars: usize,
+    /// True when a revision `>= 44` block fell back after tail framing failed
+    /// and kept only writer, build, and revision metadata.
+    pub(crate) tail_unverified: bool,
 }
 
 /// Why the leading `[` application block could not be framed.
@@ -130,36 +137,38 @@ pub(crate) fn parse(stream: View<'_>) -> Result<ParsedHeader<'_>, HeaderError> {
         .req_u8()
         .map_err(|_| malformed("user data header marker is truncated"))?;
     if marker != APP_TAG {
-        return frame_general_bracket(stream, declared_length, None, 0)
+        return frame_general_bracket(stream, declared_length, None, 0, false, 0, false)
             .map_err(|_| undecoded_flag(u32::from(marker), "unsupported user data header marker"));
     }
     let mut valid = true;
     let Ok(writer_raw) = read_pstr(&mut cursor) else {
-        return frame_general_bracket(stream, declared_length, None, 0);
+        return frame_general_bracket(stream, declared_length, None, 0, false, 0, false);
     };
     let Ok(build_raw) = read_pstr(&mut cursor) else {
-        return frame_general_bracket(stream, declared_length, None, 0);
+        return frame_general_bracket(stream, declared_length, None, 0, false, 0, false);
     };
     if read_pstr(&mut cursor).is_err() || read_pstr(&mut cursor).is_err() {
-        return frame_general_bracket(stream, declared_length, None, 0);
+        return frame_general_bracket(stream, declared_length, None, 0, false, 0, false);
     }
     let Ok(flag_0) = cursor.req_u8() else {
-        return frame_general_bracket(stream, declared_length, None, 0);
+        return frame_general_bracket(stream, declared_length, None, 0, false, 0, false);
     };
     if flag_0 > 1 {
         valid = false;
     }
     let Ok(matrix) = cursor.req_take(MATRIX_BYTES) else {
-        return frame_general_bracket(stream, declared_length, None, 0);
+        return frame_general_bracket(stream, declared_length, None, 0, false, 0, false);
     };
     if !all_finite_f32(matrix) {
         valid = false;
     }
     let Ok(revision) = cursor.req_u32_le() else {
-        return frame_general_bracket(stream, declared_length, None, 0);
+        return frame_general_bracket(stream, declared_length, None, 0, false, 0, false);
     };
-    let writer = decode_field(writer_raw);
-    let build = decode_field(build_raw);
+    let (writer, w_assumed, w_removed) = decode_field(writer_raw);
+    let (build, b_assumed, b_removed) = decode_field(build_raw);
+    let encoding_assumed = valid && (w_assumed || b_assumed);
+    let removed_control_chars = if valid { w_removed + b_removed } else { 0 };
     let partial = valid.then(|| ApplicationHeader {
         writer: writer.clone(),
         build: build.clone(),
@@ -167,7 +176,15 @@ pub(crate) fn parse(stream: View<'_>) -> Result<ParsedHeader<'_>, HeaderError> {
         configuration: None,
     });
     if revision < MIN_TAIL_REVISION {
-        return frame_general_bracket(stream, declared_length, partial, revision);
+        return frame_general_bracket(
+            stream,
+            declared_length,
+            partial,
+            revision,
+            encoding_assumed,
+            removed_control_chars,
+            false,
+        );
     }
     match parse_tail(
         stream,
@@ -178,8 +195,22 @@ pub(crate) fn parse(stream: View<'_>) -> Result<ParsedHeader<'_>, HeaderError> {
         build,
         valid,
     ) {
-        Ok(parsed) => Ok(parsed),
-        Err(()) => frame_general_bracket(stream, declared_length, partial, revision),
+        Ok(mut parsed) => {
+            if parsed.header.is_some() {
+                parsed.encoding_assumed |= encoding_assumed;
+                parsed.removed_control_chars += removed_control_chars;
+            }
+            Ok(parsed)
+        }
+        Err(()) => frame_general_bracket(
+            stream,
+            declared_length,
+            partial,
+            revision,
+            encoding_assumed,
+            removed_control_chars,
+            valid,
+        ),
     }
 }
 
@@ -233,18 +264,22 @@ fn parse_tail<'a>(
         .unread()
         .get(BLOCK_PREFIX_BYTES..payload_end)
         .ok_or(())?;
+    let (configuration, c_assumed, c_removed) = decode_field(config_raw);
     Ok(ParsedHeader {
-        header: valid.then(|| ApplicationHeader {
+        header: valid.then_some(ApplicationHeader {
             writer,
             build,
             revision,
-            configuration: decode_field(config_raw),
+            configuration,
         }),
         revision,
         include_path: if valid { include_path } else { &[] },
         declared_length,
         payload,
         consumed: cursor.read_len(),
+        encoding_assumed: valid && c_assumed,
+        removed_control_chars: if valid { c_removed } else { 0 },
+        tail_unverified: false,
     })
 }
 
@@ -257,6 +292,9 @@ fn frame_general_bracket(
     declared_length: u32,
     header: Option<ApplicationHeader>,
     revision: u32,
+    encoding_assumed: bool,
+    removed_control_chars: usize,
+    tail_unverified: bool,
 ) -> Result<ParsedHeader<'_>, HeaderError> {
     let payload_len = usize::try_from(declared_length)
         .map_err(|_| malformed_flag(declared_length, "user data header length overflows"))?;
@@ -301,6 +339,9 @@ fn frame_general_bracket(
         declared_length,
         payload,
         consumed,
+        encoding_assumed,
+        removed_control_chars,
+        tail_unverified,
     })
 }
 
@@ -347,16 +388,25 @@ fn revision_history_matches(text: &[u8], revision: u32) -> bool {
     last == Some(revision)
 }
 
-fn decode_field(bytes: &[u8]) -> Option<String> {
+fn decode_field(bytes: &[u8]) -> (Option<String>, bool, usize) {
     if bytes.is_empty() || bytes == UNSET_TEXT.as_bytes() {
-        return None;
+        return (None, false, 0);
     }
-    let raw = match std::str::from_utf8(bytes) {
-        Ok(text) => text.to_owned(),
-        Err(_) => bytes.iter().map(|&byte| char::from(byte)).collect(),
+    let (raw, assumed) = match std::str::from_utf8(bytes) {
+        Ok(text) => (text.to_owned(), false),
+        Err(_) => (bytes.iter().map(|&byte| char::from(byte)).collect(), true),
     };
-    let (cleaned, _removed) = attribute_text_checked(&raw);
-    cleaned.filter(|text| text != UNSET_TEXT)
+    let (cleaned, removed) = attribute_text_checked(&raw);
+    let removed_count = if removed {
+        raw.chars().filter(|c| c.is_control()).count()
+    } else {
+        0
+    };
+    (
+        cleaned.filter(|text| text != UNSET_TEXT),
+        assumed,
+        removed_count,
+    )
 }
 
 #[cfg(test)]
@@ -595,6 +645,9 @@ mod tests {
         let parsed = parse(View::over_retained(&stream)).unwrap();
         assert_eq!(parsed.revision, 99);
         assert_eq!(parsed.consumed, header_end);
+        assert!(parsed.tail_unverified);
+        assert!(!parsed.encoding_assumed);
+        assert_eq!(parsed.removed_control_chars, 0);
         assert_eq!(
             parsed.header,
             Some(ApplicationHeader {
@@ -604,6 +657,26 @@ mod tests {
                 configuration: None,
             })
         );
+
+        // Non-UTF-8 writer bytes and control characters set loss flags.
+        let mut latin = build_block(&BlockSpec {
+            writer: b"2026-\xe9\x07.00",
+            build: b"SWeModels-34.1",
+            aux: b"",
+            flag_0: 0,
+            revision: 51,
+            include_path: b"",
+            blob_0_len: 16,
+            blob_2_len: 16,
+            config: b"Config-0",
+            history: b"51;",
+            declared_delta: -2,
+        });
+        latin.push(b';');
+        let parsed_latin = parse(View::over_retained(&latin)).unwrap();
+        assert!(parsed_latin.encoding_assumed);
+        assert_eq!(parsed_latin.removed_control_chars, 1);
+        assert!(!parsed_latin.tail_unverified);
 
         // A bracket at a positive delta followed by an unknown opcode is rejected.
         let mut bad_follower = stream;

@@ -26,14 +26,17 @@ pub fn package<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<(), CodecE
 pub fn stream<'a>(ctx: &DecodeContext<'a>, member: View<'a>) -> Result<(), CodecError> {
     let wrapper = crate::stream::read_wrapper(member)?;
     let grammar = crate::dialect::classify(Some(&wrapper.version)).grammar();
-    let model = crate::stream::parse(ctx, member)?;
+    let model = crate::stream::parse_with_wrapper(ctx, member, &wrapper)?;
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut losses = Vec::new();
     crate::hsf::decode_body(
         ctx,
-        model.body,
-        None,
-        grammar,
+        crate::hsf::ModelInput {
+            body: model.body,
+            materials_xml: None,
+            parsed_header: None,
+            grammar,
+        },
         &mut ir,
         &mut losses,
         &mut Vec::new(),
@@ -54,9 +57,12 @@ pub fn model<'a>(ctx: &DecodeContext<'a>, body: View<'a>) -> Result<(), CodecErr
         let mut losses = Vec::new();
         crate::hsf::decode_body(
             ctx,
-            body,
-            None,
-            grammar,
+            crate::hsf::ModelInput {
+                body,
+                materials_xml: None,
+                parsed_header: None,
+                grammar,
+            },
             &mut ir,
             &mut losses,
             &mut Vec::new(),

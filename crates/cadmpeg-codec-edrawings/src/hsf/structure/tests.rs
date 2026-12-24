@@ -11,11 +11,14 @@ use crate::test_support::models::{
     solidworks_assembly, SW_DEEP_SEGMENT, SW_DEFAULT_HIDDEN_SEGMENT, SW_HIDDEN_SUB_SEGMENT,
 };
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
 fn collect(bytes: &[u8], grammar: Grammar) -> (SegmentTree<'_>, Structure) {
-    let tree = SegmentTree::collect(View::over_retained(bytes), grammar);
-    let structure = Structure::from_tree(&tree);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(&ctx, View::over_retained(bytes), grammar).unwrap();
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
     (tree, structure)
 }
 
@@ -94,7 +97,14 @@ fn the_tree_bodies_names_and_slots_are_collected() {
     );
     assert!(structure.nodes.get(1).unwrap().matrix.is_some());
     assert_eq!(
-        structure.nodes.get(1).unwrap().body_paths,
+        structure
+            .nodes
+            .get(1)
+            .unwrap()
+            .body_path_ids
+            .iter()
+            .map(|&id| structure.body_path(id))
+            .collect::<Vec<_>>(),
         ["/include library/model_1_include/shared/body1"]
     );
     assert_eq!(structure.current_state.as_deref(), Some("disp0"));
@@ -119,7 +129,7 @@ fn shared_bodies_are_defined_once() {
         structure
             .nodes
             .iter()
-            .filter(|n| !n.body_paths.is_empty())
+            .filter(|n| !n.body_path_ids.is_empty())
             .count(),
         2
     );
@@ -152,8 +162,12 @@ fn an_unused_item_type_still_walks() {
         state: None,
     }
     .stream();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     assert!(
-        SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10))
+        SegmentTree::collect(&ctx, View::over_retained(&bytes), Grammar::new(19, 10))
+            .unwrap()
             .stop
             .is_none()
     );
@@ -174,7 +188,11 @@ fn a_solidworks_scene_collects_bodies_and_states() {
             .unwrap()
     };
     assert_eq!(
-        node(SW_DEFAULT_HIDDEN_SEGMENT).body_paths,
+        node(SW_DEFAULT_HIDDEN_SEGMENT)
+            .body_path_ids
+            .iter()
+            .map(|&id| structure.body_path(id))
+            .collect::<Vec<_>>(),
         [
             "/include library/shared/body0",
             "/include library/shared/body2"
@@ -219,7 +237,7 @@ fn a_cross_body_instance_resolves_through_the_global_object_table() {
     let Some(Object::Instance(instance)) = instancing
         .slots
         .iter()
-        .filter_map(|id| tree.object(*id))
+        .filter_map(|id| tree.objects.get(id))
         .map(|stored| stored.object)
         .find(|object| matches!(object, Object::Instance(_)))
     else {
@@ -228,7 +246,7 @@ fn a_cross_body_instance_resolves_through_the_global_object_table() {
     let source = u32::try_from(instance.source).unwrap();
     assert!(source_body.slots.contains(&source));
     assert!(matches!(
-        tree.object(source).map(|stored| stored.object),
+        tree.objects.get(&source).map(|stored| stored.object),
         Some(Object::Shell(_))
     ));
 }
@@ -310,7 +328,14 @@ fn relative_library_paths_define_bodies_and_a_part_keeps_every_include() {
     assert_eq!(structure.bodies.len(), 2);
     assert_eq!(structure.bodies.first().map(|b| b.slots.len()), Some(1));
     assert_eq!(
-        structure.nodes.first().unwrap().body_paths,
+        structure
+            .nodes
+            .first()
+            .unwrap()
+            .body_path_ids
+            .iter()
+            .map(|&id| structure.body_path(id))
+            .collect::<Vec<_>>(),
         [
             "/include library/model_4_include/shared/body3",
             "/include library/model_4_include/shared/body4"
@@ -383,11 +408,15 @@ fn names_precedence_preserves_utf8_index_commas_and_mbd_leaf() {
     assert_eq!(structure.nodes[2].mbd_name.as_deref(), Some("Bracket"));
     assert!(structure.nodes[3].is_instance);
     assert_eq!(
-        structure.bodies[0].path,
+        structure.body_path(structure.bodies[0].path_id),
         "/include library/model_0_include/shared/body0/sub0"
     );
     assert_eq!(
-        structure.nodes[3].body_paths,
+        structure.nodes[3]
+            .body_path_ids
+            .iter()
+            .map(|&id| structure.body_path(id))
+            .collect::<Vec<_>>(),
         ["/include library/model_0_include/shared/body0/sub0"]
     );
 }
@@ -426,8 +455,14 @@ fn display_state_fallback_and_duplicate_segment_paths_resolve() {
     let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
     assert_eq!(structure.current_state.as_deref(), Some("disp1"));
     assert_eq!(structure.states[0].name.as_deref(), Some("Saved State"));
-    assert_eq!(structure.nodes[1].includes_path, "subassem0/assempart0");
-    assert_eq!(structure.nodes[3].includes_path, "subassem1/assempart0");
+    assert_eq!(
+        structure.includes_path(&structure.nodes[1]),
+        "subassem0/assempart0"
+    );
+    assert_eq!(
+        structure.includes_path(&structure.nodes[3]),
+        "subassem1/assempart0"
+    );
 }
 
 #[test]
@@ -545,4 +580,113 @@ fn drawing_view_2dmodel_detaildata_and_3dmodel_matrices_are_not_ignored() {
     assert!(!structure.ignored_matrix_segments.contains("2dmodel"));
     assert!(!structure.ignored_matrix_segments.contains("3dmodel"));
     assert!(!structure.ignored_matrix_segments.contains("detaildata"));
+}
+
+#[test]
+fn non_numbered_node_prefix_is_not_treated_as_a_node() {
+    let mut s = Stream::new();
+    s.open("instance_meta")
+        .close()
+        .open("assempart_extra")
+        .close()
+        .open("subassem00")
+        .close()
+        .raw(b"z");
+    let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
+    assert!(
+        structure.nodes.is_empty(),
+        "unexpected nodes: {:?}",
+        structure
+            .nodes
+            .iter()
+            .map(|n| &n.segment)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn nested_reference_outside_root_does_not_name_document() {
+    let mut s = Stream::new();
+    s.open("sheet0")
+        .open("reference")
+        .open("refname")
+        .raw(&[b'V', 0, 0])
+        .close()
+        .slot()
+        .close()
+        .close()
+        .side_text(0, "not-document")
+        .raw(b"z");
+    let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
+    assert_eq!(structure.document_slot, None);
+}
+
+#[test]
+fn duplicate_configs_and_display_states_emit_distinct_ids() {
+    let mut s = Stream::new();
+    s.open("config0")
+        .user_option("config name=First")
+        .close()
+        .open("config0")
+        .user_option("config name=Second")
+        .close()
+        .open("displaystates")
+        .user_option("current=disp0")
+        .open("disp0")
+        .user_option("name=One")
+        .close()
+        .open("disp0")
+        .user_option("name=Two")
+        .close()
+        .close()
+        .open("includes")
+        .open("assempart0")
+        .open("part")
+        .open("/include library/m/shared/body0")
+        .shell_placeholder()
+        .slot()
+        .close()
+        .include("/include library/m/shared/body0")
+        .close()
+        .close()
+        .open("assempart1")
+        .open("part")
+        .include("/include library/m/shared/body0")
+        .close()
+        .close()
+        .close()
+        .raw(b"\x01")
+        .shell(
+            0,
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            &[vec![0, 1, 2]],
+        )
+        .raw(b"z");
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, view) = DecodeContext::from_root_bytes(s.bytes(), &arena, &policy).unwrap();
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    let mut given_up = Vec::new();
+    crate::hsf::decode_body(
+        &ctx,
+        crate::hsf::ModelInput {
+            body: view,
+            materials_xml: None,
+            parsed_header: None,
+            grammar: Grammar::new(19, 10),
+        },
+        &mut ir,
+        &mut losses,
+        &mut given_up,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(ir.design.configurations.len(), 2);
+    assert_ne!(
+        ir.design.configurations[0].id,
+        ir.design.configurations[1].id
+    );
+    assert_eq!(ir.design.arrangements.len(), 2);
+    assert_ne!(ir.design.arrangements[0].id, ir.design.arrangements[1].id);
 }

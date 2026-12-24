@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shell decoding contracts.
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
 use crate::dialect::Grammar;
 
@@ -9,6 +9,13 @@ use super::{append_shell, apply, determinant, strip_triangles, MeshData, ShellEr
 use crate::hsf::shape::MILLIMETRES_PER_METRE;
 use crate::hsf::tree::{Object, SegmentTree, StoredObject};
 use crate::test_support::hsf::{matrix, translation, Item, ModelSpec, IDENTITY};
+
+fn collect_tree(bytes: &[u8]) -> SegmentTree<'_> {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
+    SegmentTree::collect(&ctx, View::over_retained(bytes), Grammar::new(19, 10)).unwrap()
+}
 
 const LIMITS: (usize, usize) = (1 << 20, 1 << 20);
 
@@ -55,7 +62,7 @@ fn the_row_vector_matrix_maps_basis_rows() {
 #[test]
 fn a_shell_decodes_to_millimetres() {
     let bytes = one_body(vec![quad(0.002)]);
-    let tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10));
+    let tree = collect_tree(&bytes);
     let mut mesh = MeshData::default();
     append_shell(&tree, 4, None, MILLIMETRES_PER_METRE, LIMITS, &mut mesh).unwrap();
     assert_eq!(mesh.triangles, [[0, 1, 3], [3, 1, 2]]);
@@ -77,7 +84,7 @@ fn an_instance_applies_its_affine_to_the_source_points() {
             matrix: m,
         },
     ]);
-    let tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10));
+    let tree = collect_tree(&bytes);
     let mut mesh = MeshData::default();
     // Object ids 0 to 3 are the document and part names and paths; shells follow.
     append_shell(&tree, 5, None, MILLIMETRES_PER_METRE, LIMITS, &mut mesh).unwrap();
@@ -90,7 +97,7 @@ fn an_instance_applies_its_affine_to_the_source_points() {
 #[test]
 fn a_mirroring_world_matrix_flips_the_winding() {
     let bytes = one_body(vec![quad(0.0)]);
-    let tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10));
+    let tree = collect_tree(&bytes);
     let mirror = matrix(
         [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]],
         [0.0; 3],
@@ -128,7 +135,7 @@ fn wide_face_lists_use_sixteen_bit_indices() {
         strips: vec![vec![0, 1, 299]],
     };
     let bytes = one_body(vec![item]);
-    let tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10));
+    let tree = collect_tree(&bytes);
     let mut mesh = MeshData::default();
     append_shell(&tree, 4, None, MILLIMETRES_PER_METRE, LIMITS, &mut mesh).unwrap();
     assert_eq!(mesh.triangles, [[0, 1, 299]]);
@@ -152,7 +159,7 @@ fn bad_shells_report_their_reason() {
             matrix: IDENTITY,
         },
     ]);
-    let mut tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10));
+    let mut tree = collect_tree(&bytes);
     let mut mesh = MeshData::default();
     assert_eq!(
         append_shell(&tree, 4, None, MILLIMETRES_PER_METRE, LIMITS, &mut mesh),
@@ -192,7 +199,7 @@ fn bad_shells_report_their_reason() {
 #[test]
 fn box_shells_decode_to_outward_triangles() {
     let bytes = one_body(crate::test_support::hsf::box_shells([0.01; 3]));
-    let tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10));
+    let tree = collect_tree(&bytes);
     let mut mesh = MeshData::default();
     for id in 4..10 {
         append_shell(&tree, id, None, MILLIMETRES_PER_METRE, LIMITS, &mut mesh).unwrap();

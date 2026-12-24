@@ -111,7 +111,8 @@ pub(super) struct AppearanceContext<'a> {
     xml: MaterialsXml,
     index: TreeIndex<'a>,
     active_state_entries: BTreeMap<String, (Option<[f64; 3]>, Option<f64>)>,
-    body_by_path: BTreeMap<String, usize>,
+    active_state_by_id: BTreeMap<u32, (Option<[f64; 3]>, Option<f64>)>,
+    body_by_path: BTreeMap<u32, usize>,
     body_resolved: BTreeMap<usize, ResolvedAppearance>,
     body_has_diff_subs: BTreeMap<usize, bool>,
     emitter: Emitter,
@@ -268,17 +269,23 @@ impl<'a> AppearanceContext<'a> {
                 .into_iter()
                 .map(|(k, v)| (k.to_owned(), v))
                 .collect();
-        let body_by_path: BTreeMap<String, usize> = structure
+        let active_state_by_id: BTreeMap<u32, (Option<[f64; 3]>, Option<f64>)> =
+            active_state_entries
+                .iter()
+                .filter_map(|(k, &v)| structure.paths.resolve_path(k).map(|id| (id, v)))
+                .collect();
+        let body_by_path: BTreeMap<u32, usize> = structure
             .bodies
             .iter()
             .enumerate()
-            .map(|(i, b)| (b.path.clone(), i))
+            .map(|(i, b)| (b.path_id, i))
             .collect();
         let dropped_overrides = index.texscale_overrides;
         Ok(Self {
             xml,
             index,
             active_state_entries,
+            active_state_by_id,
             body_by_path,
             body_resolved: BTreeMap::new(),
             body_has_diff_subs: BTreeMap::new(),
@@ -333,7 +340,8 @@ impl<'a> AppearanceContext<'a> {
             .copied()
             .flatten();
         let body_app_rec = body_seg.and_then(|seg| self.index.seg_app.get(seg.0));
-        let body_xml = self.xml.body(&library.path);
+        let body_path = structure.paths.format_path(library.path_id, true);
+        let body_xml = self.xml.body(&body_path);
         let body_tex = resolve_segment_textures(
             ctx,
             &self.index,
@@ -347,7 +355,12 @@ impl<'a> AppearanceContext<'a> {
             body: body_app_rec,
             body_xml,
             display_state: if single_part {
-                single_node_display_state(&self.index, structure, &self.active_state_entries)
+                single_node_display_state(
+                    &self.index,
+                    structure,
+                    &self.active_state_entries,
+                    &self.active_state_by_id,
+                )
             } else {
                 None
             },
@@ -385,7 +398,7 @@ impl<'a> AppearanceContext<'a> {
                 continue;
             }
             let sub_app = self.index.seg_app.get(sub.segment.0);
-            let sub_xml = self.xml.sub(&library.path, &sub.name);
+            let sub_xml = self.xml.sub(&body_path, &sub.name);
             let sub_tex = resolve_segment_textures(
                 ctx,
                 &self.index,
@@ -561,8 +574,8 @@ impl<'a> AppearanceContext<'a> {
                 .get(node.seg_id.0)
                 .and_then(|path| self.xml.node(path));
             let display_state = self
-                .active_state_entries
-                .get(node.includes_path.as_str())
+                .active_state_by_id
+                .get(&node.includes_path_id)
                 .or_else(|| self.active_state_entries.get(node.segment.as_str()))
                 .copied()
                 .filter(|(rgb, tr)| rgb.is_some() || tr.is_some());
@@ -580,9 +593,9 @@ impl<'a> AppearanceContext<'a> {
                 continue;
             }
             let occ_body_indices: Vec<usize> = node
-                .body_paths
+                .body_path_ids
                 .iter()
-                .filter_map(|path| self.body_by_path.get(path.as_str()).copied())
+                .filter_map(|id| self.body_by_path.get(id).copied())
                 .collect();
             let fallback_rgb = occ_body_indices
                 .iter()
@@ -845,10 +858,16 @@ fn index_tree<'a>(tree: &'a SegmentTree<'a>, structure: &Structure) -> TreeIndex
         images: BTreeMap::new(),
         texscale_overrides: 0,
     };
-    let mut body_by_path: BTreeMap<&str, usize> = BTreeMap::new();
-    for (i, body) in structure.bodies.iter().enumerate() {
-        body_by_path.entry(body.path.as_str()).or_insert(i);
-    }
+    let body_by_path_owned: BTreeMap<String, usize> = structure
+        .bodies
+        .iter()
+        .enumerate()
+        .map(|(i, body)| (structure.paths.format_path(body.path_id, true), i))
+        .collect();
+    let body_by_path: BTreeMap<&str, usize> = body_by_path_owned
+        .iter()
+        .map(|(path, &i)| (path.as_str(), i))
+        .collect();
     let mut visit = VisitState {
         tree,
         header_include_path: structure.header_include_path.as_deref(),
@@ -992,12 +1011,14 @@ fn visit_index(
 
     for record in &segment.records {
         match record.kind {
-            RecordKind::ColourMap { count, colours, .. } => {
-                visit.palette.clear();
-                let mut view = View::over_retained(colours);
-                for _ in 0..count {
-                    if let (Some(r), Some(g), Some(b)) = (view.u8(), view.u8(), view.u8()) {
-                        visit.palette.push([r, g, b]);
+            RecordKind::ColourMap(span) => {
+                if let Some(Record::ColourMap { count, colours, .. }) = tree.parse_record(span) {
+                    visit.palette.clear();
+                    let mut view = View::over_retained(colours);
+                    for _ in 0..count {
+                        if let (Some(r), Some(g), Some(b)) = (view.u8(), view.u8(), view.u8()) {
+                            visit.palette.push([r, g, b]);
+                        }
                     }
                 }
             }
@@ -1017,21 +1038,27 @@ fn visit_index(
                     }
                 }
             }
-            RecordKind::Material(mat) => {
-                if let Some(app) = visit.index.seg_app.get_mut(seg_id.0) {
-                    apply_material_record(&mat, app);
-                }
-            }
-            RecordKind::RenderingOptions(ro) => {
-                if rendering_locks_face_colour(&ro) {
+            RecordKind::Material(span) => {
+                if let Some(Record::Material(mat)) = tree.parse_record(span) {
                     if let Some(app) = visit.index.seg_app.get_mut(seg_id.0) {
-                        app.face_colour_locked = true;
+                        apply_material_record(&mat, app);
                     }
                 }
             }
-            RecordKind::TextureMatrix(m) => {
-                if let Some(app) = visit.index.seg_app.get_mut(seg_id.0) {
-                    app.texture_matrix = app.texture_matrix.or(Some(m));
+            RecordKind::RenderingOptions(span) => {
+                if let Some(Record::RenderingOptions(ro)) = tree.parse_record(span) {
+                    if rendering_locks_face_colour(&ro) {
+                        if let Some(app) = visit.index.seg_app.get_mut(seg_id.0) {
+                            app.face_colour_locked = true;
+                        }
+                    }
+                }
+            }
+            RecordKind::TextureMatrix(span) => {
+                if let Some(Record::TextureMatrix(m)) = tree.parse_record(span) {
+                    if let Some(app) = visit.index.seg_app.get_mut(seg_id.0) {
+                        app.texture_matrix = app.texture_matrix.or(Some(m));
+                    }
                 }
             }
             RecordKind::Texture(span) => {
@@ -1351,9 +1378,10 @@ fn single_node_display_state(
     index: &TreeIndex<'_>,
     structure: &Structure,
     active_state: &BTreeMap<String, (Option<[f64; 3]>, Option<f64>)>,
+    active_state_by_id: &BTreeMap<u32, (Option<[f64; 3]>, Option<f64>)>,
 ) -> Option<(Option<[f64; 3]>, Option<f64>)> {
     let node = structure.nodes.first()?;
-    if let Some(&entry) = active_state.get(node.includes_path.as_str()) {
+    if let Some(&entry) = active_state_by_id.get(&node.includes_path_id) {
         return Some(entry);
     }
     let path = index.full_paths.get(node.seg_id.0)?;

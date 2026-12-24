@@ -93,9 +93,9 @@ fn run_annotations(
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    let tree = SegmentTree::collect(view, Grammar::new(19, 10));
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
     assert!(tree.stop.is_none(), "unexpected walk stop: {:?}", tree.stop);
-    let structure = Structure::from_tree(&tree);
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
     let mut ir = CadIr::empty();
     if with_root_def {
         let mut root =
@@ -520,9 +520,9 @@ fn uses_structure_node_numbering_and_active_config_over_prefix_order() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    let tree = SegmentTree::collect(view, Grammar::new(19, 10));
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
     assert!(tree.stop.is_none(), "unexpected walk stop: {:?}", tree.stop);
-    let structure = Structure::from_tree(&tree);
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
     assert_eq!(structure.nodes.len(), 1);
     assert_eq!(structure.nodes[0].segment, "instance1");
 
@@ -588,9 +588,9 @@ fn does_not_attach_dropped_assembly_node_properties_to_root() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    let tree = SegmentTree::collect(view, Grammar::new(19, 10));
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
     assert!(tree.stop.is_none(), "unexpected walk stop: {:?}", tree.stop);
-    let structure = Structure::from_tree(&tree);
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
     let mut ir = CadIr::empty();
     let mut root = ProductDefinition::root(crate::ids::definition(0), ExternalDocument::default());
     root.kind = Some(ProductDefinitionKind::Group);

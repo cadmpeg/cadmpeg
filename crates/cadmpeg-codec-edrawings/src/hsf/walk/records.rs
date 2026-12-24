@@ -113,7 +113,6 @@ impl<'a> Walker<'a> {
                 revision: parsed.revision,
                 include_path: parsed.include_path,
             },
-            payload: parsed.payload,
         }))
     }
 
@@ -134,7 +133,6 @@ impl<'a> Walker<'a> {
 
     fn parse_last_user_data(&mut self) -> Result<Record<'a>, WalkError> {
         let declared_length = self.u32()?;
-        let payload_start = self.view.read_len();
         let marker = self.u8()?;
         if marker != USER_DATA_MARKER {
             return self.undecoded_flag(u32::from(marker), "unsupported user data trailer marker");
@@ -153,13 +151,11 @@ impl<'a> Walker<'a> {
             && rest.get(..zeros).is_some_and(|t| t.iter().all(|&b| b == 0))
         {
             self.skip(zeros)?;
-            let payload = self.slice_from(payload_start);
             if self.u8()? != b']' {
                 return self.fail("user data trailer is missing closing bracket");
             }
             return Ok(Record::UserData(UserData {
                 kind: UserDataKind::Trailer,
-                payload,
             }));
         }
         if revision < 45 {
@@ -223,13 +219,11 @@ impl<'a> Walker<'a> {
         if trailing != 0 {
             return self.undecoded_flag(trailing, "unsupported user data bitmap suffix");
         }
-        let payload = self.slice_from(payload_start);
         if self.u8()? != b']' {
             return self.fail("user data bitmap trailer is missing closing bracket");
         }
         Ok(Record::UserData(UserData {
             kind: UserDataKind::Trailer,
-            payload,
         }))
     }
 

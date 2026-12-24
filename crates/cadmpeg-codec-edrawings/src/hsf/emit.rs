@@ -167,19 +167,20 @@ fn normalize_component_path(raw: &str) -> &str {
 /// Lookup table mapping display-state component paths to active-config nodes
 /// without collapsing duplicate segment names across sub-assemblies.
 struct NodeMatcher<'a> {
-    by_includes_path: HashMap<&'a str, usize>,
+    structure: &'a Structure,
+    by_includes_path_id: HashMap<u32, usize>,
     unique_segment: HashMap<&'a str, Option<usize>>,
 }
 
 impl<'a> NodeMatcher<'a> {
     fn new(structure: &'a Structure) -> Self {
-        let mut by_includes_path: HashMap<&'a str, usize> =
+        let mut by_includes_path_id: HashMap<u32, usize> =
             HashMap::with_capacity(structure.nodes.len());
         let mut unique_segment: HashMap<&'a str, Option<usize>> =
             HashMap::with_capacity(structure.nodes.len());
         for (index, node) in structure.nodes.iter().enumerate() {
-            by_includes_path
-                .entry(node.includes_path.as_str())
+            by_includes_path_id
+                .entry(node.includes_path_id)
                 .or_insert(index);
             unique_segment
                 .entry(node.segment.as_str())
@@ -187,7 +188,8 @@ impl<'a> NodeMatcher<'a> {
                 .or_insert(Some(index));
         }
         Self {
-            by_includes_path,
+            structure,
+            by_includes_path_id,
             unique_segment,
         }
     }
@@ -197,13 +199,17 @@ impl<'a> NodeMatcher<'a> {
         if norm.is_empty() {
             return None;
         }
-        if let Some(&index) = self.by_includes_path.get(norm) {
-            return Some(index);
+        if let Some(id) = self.structure.paths.resolve_path(norm) {
+            if let Some(&index) = self.by_includes_path_id.get(&id) {
+                return Some(index);
+            }
         }
         let mut cursor = norm;
         while let Some((_, suffix)) = cursor.split_once('/') {
-            if let Some(&index) = self.by_includes_path.get(suffix) {
-                return Some(index);
+            if let Some(id) = self.structure.paths.resolve_path(suffix) {
+                if let Some(&index) = self.by_includes_path_id.get(&id) {
+                    return Some(index);
+                }
             }
             cursor = suffix;
         }
@@ -214,10 +220,7 @@ impl<'a> NodeMatcher<'a> {
 /// First active display-state listing per node.
 fn listings<'a>(structure: &'a Structure, matcher: &NodeMatcher<'_>) -> Vec<Option<&'a Component>> {
     let mut out = vec![None; structure.nodes.len()];
-    let Some(current) = structure.current_state.as_deref() else {
-        return out;
-    };
-    let Some(current_idx) = structure.states.iter().position(|s| s.segment == current) else {
+    let Some(current_idx) = structure.current_state_idx else {
         return out;
     };
     for component in &structure.components {
@@ -299,24 +302,6 @@ fn placement(matrix: Option<&[f32; 12]>, unit_scale: f64) -> Option<Transform> {
     ])
 }
 
-/// The body name extracted from a canonical library body path. Strips a
-/// trailing `/sub<digits>` component when preceded by a `body*` segment.
-fn body_name(path: &str) -> &str {
-    let mut parts = path.rsplit('/');
-    let last = parts.next().unwrap_or(path);
-    if last
-        .strip_prefix("sub")
-        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
-    {
-        if let Some(prev) = parts.next() {
-            if prev.starts_with("body") {
-                return prev;
-            }
-        }
-    }
-    last
-}
-
 fn lead(items: &[String]) -> String {
     let shown: Vec<&str> = items.iter().take(MAX_LISTED).map(String::as_str).collect();
     let more = items.len() - shown.len();
@@ -342,9 +327,9 @@ struct BodySets {
 }
 
 fn body_sets(structure: &Structure, instances: &[usize]) -> BodySets {
-    let mut by_path: HashMap<&str, usize> = HashMap::with_capacity(structure.bodies.len());
+    let mut by_path_id: HashMap<u32, usize> = HashMap::with_capacity(structure.bodies.len());
     for (index, body) in structure.bodies.iter().enumerate() {
-        by_path.entry(body.path.as_str()).or_insert(index);
+        by_path_id.entry(body.path_id).or_insert(index);
     }
     let mut result = BodySets {
         sets: Vec::new(),
@@ -358,11 +343,11 @@ fn body_sets(structure: &Structure, instances: &[usize]) -> BodySets {
         let Some(node) = structure.nodes.get(index) else {
             continue;
         };
-        let mut set: Vec<usize> = Vec::with_capacity(node.body_paths.len());
+        let mut set: Vec<usize> = Vec::with_capacity(node.body_path_ids.len());
         seen.clear();
         let mut missing = 0_usize;
-        for path in &node.body_paths {
-            match by_path.get(path.as_str()) {
+        for &path_id in &node.body_path_ids {
+            match by_path_id.get(&path_id) {
                 Some(&body) => {
                     if seen.insert(body) {
                         set.push(body);
@@ -502,11 +487,21 @@ fn structure_losses(structure: &Structure, losses: &mut Vec<LossNote>) {
             lead(&names)
         )));
     }
-    if !structure.duplicate_bodies.is_empty() {
-        losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
-            "{} library body definitions repeated an existing canonical path and were merged: {}",
-            structure.duplicate_bodies.len(),
+    if structure.duplicate_body_count > 0 {
+        let extra = if structure.duplicate_body_count > structure.duplicate_bodies.len() {
+            structure.duplicate_body_count - structure.duplicate_bodies.len()
+        } else {
+            0
+        };
+        let suffix = if extra > 0 {
+            format!("{} and {extra} more", structure.duplicate_bodies.join(", "))
+        } else {
             lead(&structure.duplicate_bodies)
+        };
+        losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
+            "{} library body definitions repeated an existing canonical path and were merged: \
+             {suffix}",
+            structure.duplicate_body_count
         )));
     }
     if structure.ignored_includes > 0 {
@@ -514,6 +509,32 @@ fn structure_losses(structure: &Structure, losses: &mut Vec<LossNote>) {
             "{} include records lie outside node and part segments and were not applied",
             structure.ignored_includes
         )));
+    }
+    if structure.assumed_option_encodings > 0 {
+        losses.push(EdrawingsLossCode::PropertyEncodingAssumed.note(format!(
+            "{} narrow user option strings contain non-ASCII bytes without a stated code page; \
+             Latin-1 decoding was assumed",
+            structure.assumed_option_encodings
+        )));
+    }
+    if let Some(reason) = structure.cap_stop {
+        losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
+            "structural extraction stopped early because {reason}"
+        )));
+    }
+}
+
+fn unique_segment_key(used: &mut BTreeSet<String>, base: &str) -> (String, bool) {
+    if used.insert(base.to_owned()) {
+        return (base.to_owned(), false);
+    }
+    let mut suffix = 2_usize;
+    loop {
+        let candidate = format!("{base}-{suffix}");
+        if used.insert(candidate.clone()) {
+            return (candidate, true);
+        }
+        suffix += 1;
     }
 }
 
@@ -551,8 +572,14 @@ fn emit_design(
     }
 
     let mut active_config_id: Option<ConfigurationId> = None;
+    let mut used_config_keys: BTreeSet<String> = BTreeSet::new();
+    let mut dup_config_keys = 0_usize;
     for (position, config) in structure.configurations.iter().enumerate() {
-        let id = crate::ids::configuration(&config.segment);
+        let (key, collided) = unique_segment_key(&mut used_config_keys, &config.segment);
+        if collided {
+            dup_config_keys += 1;
+        }
+        let id = crate::ids::configuration(&key);
         if config.active {
             active_config_id = Some(id.clone());
         }
@@ -576,14 +603,21 @@ fn emit_design(
             native_ref: None,
         });
     }
+    if dup_config_keys > 0 {
+        losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
+            "{dup_config_keys} repeated configuration segment names were disambiguated"
+        )));
+    }
 
     let mut active_arrangements = BTreeSet::new();
     let mut untransferred_states: Vec<String> = Vec::new();
+    let mut dup_state_keys = 0_usize;
     if let (Some(matcher), Some(emitted)) = (matcher, emitted_occurrences) {
         let mut by_state: HashMap<usize, Vec<&Component>> = HashMap::new();
         for component in &structure.components {
             by_state.entry(component.state).or_default().push(component);
         }
+        let mut used_state_keys: BTreeSet<String> = BTreeSet::new();
         for (state_idx, state) in structure.states.iter().enumerate() {
             let mut overrides = Overrides::default();
             if let Some(components) = by_state.get(&state_idx) {
@@ -603,8 +637,12 @@ fn emit_design(
                         });
                 }
             }
-            let arrangement_id = crate::ids::arrangement(&state.segment)?;
-            if structure.current_state.as_deref() == Some(state.segment.as_str()) {
+            let (state_key, collided) = unique_segment_key(&mut used_state_keys, &state.segment);
+            if collided {
+                dup_state_keys += 1;
+            }
+            let arrangement_id = crate::ids::arrangement(&state_key)?;
+            if structure.current_state_idx == Some(state_idx) {
                 active_arrangements.insert(arrangement_id.clone());
             }
             let label = state.name.clone().unwrap_or_else(|| state.segment.clone());
@@ -667,6 +705,11 @@ fn emit_design(
         unstated: None,
     });
 
+    if dup_state_keys > 0 {
+        losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
+            "{dup_state_keys} repeated display-state segment names were disambiguated"
+        )));
+    }
     let inactive_states: usize = structure
         .configurations
         .iter()
@@ -789,7 +832,7 @@ pub(super) fn emit(
         };
         let name = match single_node {
             Some(node) if lone_set => display_name(tree, structure, node),
-            _ => body_name(&library.path).to_owned(),
+            _ => structure.paths.body_name(library.path_id).to_owned(),
         };
         let prepared: PreparedBody =
             appearance.prepare_body(ctx, structure, *body_index, single_part, ir, claimed)?;
@@ -1121,7 +1164,10 @@ pub(super) fn emit(
         };
         let (source_name, label) = match (single, only) {
             (true, _) => (label, None),
-            (false, Some(library)) => (Some(body_name(&library.path).to_owned()), label),
+            (false, Some(library)) => (
+                Some(structure.paths.body_name(library.path_id).to_owned()),
+                label,
+            ),
             (false, None) => (None, label),
         };
         let index = ir.model.product_definitions.len();

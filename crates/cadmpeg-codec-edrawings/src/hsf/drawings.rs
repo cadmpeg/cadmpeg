@@ -35,8 +35,8 @@ use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 
 use super::structure::Structure;
 use super::tree::{
-    apply_text_font, decode_text, for_each_option, image_media_type, latin1, ClaimedSide,
-    DecodedFont, RecordKind, SegmentId, SegmentTree, Span,
+    apply_text_font, decode_text, for_each_option, image_media_type, latin1, slot_segment,
+    ClaimedSide, DecodedFont, RecordKind, SegmentId, SegmentTree, Span,
 };
 use super::walk::{Image, Record};
 use crate::loss::EdrawingsLossCode;
@@ -153,14 +153,14 @@ fn segment_display_name(
     }
     for record in &segment.records {
         if let RecordKind::Slot {
-            id,
-            closed_segment: Some(closed),
-            ..
+            id, closed_segment, ..
         } = record.kind
         {
-            if tree.segment(closed).is_some_and(|s| s.name == SEG_NAME) {
-                if let Some(text) = tree.text(id).map(str::trim).filter(|t| !t.is_empty()) {
-                    return (Some(text.to_owned()), Some(id));
+            if let Some(closed) = slot_segment(closed_segment) {
+                if tree.segment(closed).is_some_and(|s| s.name == SEG_NAME) {
+                    if let Some(text) = tree.text(id).map(str::trim).filter(|t| !t.is_empty()) {
+                        return (Some(text.to_owned()), Some(id));
+                    }
                 }
             }
         }
@@ -254,18 +254,26 @@ struct StyleState {
 
 /// Applies a style record (`~`, `0x0c`, `0x08`/`0x09`, `=`, `-`, `0x0d`, `F`,
 /// `*`) to `style`. Returns `true` when `kind` was handled as a style record.
-fn apply_style(kind: RecordKind<'_>, version: (u16, u16), style: &mut StyleState) -> bool {
+fn apply_style(
+    tree: &SegmentTree<'_>,
+    kind: RecordKind<'_>,
+    version: (u16, u16),
+    style: &mut StyleState,
+) -> bool {
     match kind {
         RecordKind::Colour { mask, rgb } => {
             apply_colour(mask, rgb, &mut style.line_rgb, &mut style.text_rgb);
         }
-        RecordKind::ColourMap {
-            format,
-            count,
-            colours,
-        } => {
-            if let Some(table) = decode_colour_map(format, count, colours) {
-                style.colour_map = Some(Rc::from(table));
+        RecordKind::ColourMap(span) => {
+            if let Some(Record::ColourMap {
+                format,
+                count,
+                colours,
+            }) = tree.parse_record(span)
+            {
+                if let Some(table) = decode_colour_map(format, count, colours) {
+                    style.colour_map = Some(Rc::from(table));
+                }
             }
         }
         RecordKind::ColourByIndex { mask, index } => {
@@ -278,14 +286,20 @@ fn apply_style(kind: RecordKind<'_>, version: (u16, u16), style: &mut StyleState
         RecordKind::LineWeight { value, .. } if value.is_finite() => {
             style.line_weight = Some(f64::from(value));
         }
-        RecordKind::LinePattern(pat) => {
-            style.line_pattern = Some(format_named_style(pat));
+        RecordKind::LinePattern(span) => {
+            if let Some(Record::LinePattern(pat)) = tree.parse_record(span) {
+                style.line_pattern = Some(format_named_style(pat));
+            }
         }
-        RecordKind::EdgePattern(pat) => {
-            style.edge_pattern = Some(format_named_style(pat));
+        RecordKind::EdgePattern(span) => {
+            if let Some(Record::EdgePattern(pat)) = tree.parse_record(span) {
+                style.edge_pattern = Some(format_named_style(pat));
+            }
         }
-        RecordKind::TextFont(font) => {
-            apply_text_font(&font, version, &mut style.text_font);
+        RecordKind::TextFont(span) => {
+            if let Some(Record::TextFont(font)) = tree.parse_record(span) {
+                apply_text_font(&font, version, &mut style.text_font);
+            }
         }
         RecordKind::TextAlignment(byte) => {
             style.text_align = decode_alignment(byte);
@@ -479,8 +493,10 @@ impl<'a, 't> Collector<'a, 't> {
             return;
         };
         for record in &segment.records {
-            if let RecordKind::LineStyle { name, definition } = record.kind {
-                self.line_styles.push((latin1(name), latin1(definition)));
+            if let RecordKind::LineStyle(span) = record.kind {
+                if let Some(Record::LineStyle { name, definition }) = self.tree.parse_record(span) {
+                    self.line_styles.push((latin1(name), latin1(definition)));
+                }
             }
         }
         for &child in &segment.children {
@@ -503,7 +519,7 @@ impl<'a, 't> Collector<'a, 't> {
             let has_placeholder = seg
                 .records
                 .iter()
-                .any(|r| matches!(r.kind, RecordKind::Texture(_) | RecordKind::Grid { .. }));
+                .any(|r| matches!(r.kind, RecordKind::Texture(_) | RecordKind::Grid));
             if has_placeholder {
                 self.missing_bitmaps += 1;
             }
@@ -529,7 +545,10 @@ impl<'a, 't> Collector<'a, 't> {
         let mut clip = None;
         for record in &seg.records {
             match record.kind {
-                RecordKind::ModellingMatrix(m) => {
+                RecordKind::ModellingMatrix(span) => {
+                    let Some(Record::ModellingMatrix(m)) = self.tree.parse_record(span) else {
+                        continue;
+                    };
                     let f = m.map(f64::from);
                     let x = [f[0], f[3], f[6]];
                     let z = [f[2], f[5], f[8]];
@@ -605,23 +624,25 @@ impl<'a, 't> Collector<'a, 't> {
             }) {
                 continue;
             }
-            if apply_style(record.kind, version, &mut style) {
+            if apply_style(self.tree, record.kind, version, &mut style) {
                 continue;
             }
             match record.kind {
-                RecordKind::ModellingMatrix(m) => {
+                RecordKind::ModellingMatrix(span) => {
                     if !is_2d_root || apply_root_matrix {
-                        if let Some(local) = Affine2D::from_hsf(&m) {
-                            style.transform = local.then(style.transform);
+                        if let Some(Record::ModellingMatrix(m)) = self.tree.parse_record(span) {
+                            if let Some(local) = Affine2D::from_hsf(&m) {
+                                style.transform = local.then(style.transform);
+                            }
                         }
                     }
                 }
                 RecordKind::Slot {
-                    id,
-                    closed_segment: Some(closed),
-                    ..
+                    id, closed_segment, ..
                 } => {
-                    active_reopen.push((id, closed));
+                    if let Some(closed) = slot_segment(closed_segment) {
+                        active_reopen.push((id, closed));
+                    }
                 }
                 other => {
                     self.consume_content_record(
@@ -656,11 +677,11 @@ impl<'a, 't> Collector<'a, 't> {
             let mut saw_geo_or_image = false;
             let mut saw_text = false;
             for record in &reopened.records {
-                if apply_style(record.kind, version, &mut obj_style) {
+                if apply_style(self.tree, record.kind, version, &mut obj_style) {
                     continue;
                 }
                 match record.kind {
-                    RecordKind::Text { .. } => saw_text = true,
+                    RecordKind::Text(_) => saw_text = true,
                     RecordKind::Image(_)
                     | RecordKind::Marker(_)
                     | RecordKind::Line { .. }
@@ -669,9 +690,9 @@ impl<'a, 't> Collector<'a, 't> {
                     | RecordKind::Circle { .. }
                     | RecordKind::CircularArc { .. }
                     | RecordKind::Ellipse { .. }
-                    | RecordKind::EllipticalArc { .. }
+                    | RecordKind::EllipticalArc(_)
                     | RecordKind::PolyPolyline(_)
-                    | RecordKind::Grid { .. }
+                    | RecordKind::Grid
                     | RecordKind::NurbsCurve(_) => saw_geo_or_image = true,
                     _ => {}
                 }
@@ -761,8 +782,13 @@ impl<'a, 't> Collector<'a, 't> {
                 Some(geom) => curves.push((make_curve(geom, vis, src), key, layer)),
                 None => self.dropped_items += 1,
             },
-            RecordKind::EllipticalArc { points, limits } => {
-                match decode_ellipse(points, Some(limits), tf) {
+            RecordKind::EllipticalArc(span) => {
+                match self.tree.parse_record(span).and_then(|r| match r {
+                    Record::EllipticalArc { points, limits } => {
+                        decode_ellipse(points, Some(limits), tf)
+                    }
+                    _ => None,
+                }) {
                     Some(geom) => curves.push((make_curve(geom, vis, src), key, layer)),
                     None => self.dropped_items += 1,
                 }
@@ -774,12 +800,17 @@ impl<'a, 't> Collector<'a, 't> {
             RecordKind::Marker(_) => {
                 self.dropped_items += 1;
             }
-            RecordKind::Text {
-                encoding,
-                anchor,
-                text,
-                region,
-            } => {
+            RecordKind::Text(span) => {
+                let Some(Record::Text {
+                    encoding,
+                    anchor,
+                    text,
+                    region,
+                }) = self.tree.parse_record(span)
+                else {
+                    self.dropped_items += 1;
+                    return;
+                };
                 let Some(decoded) = decode_text(encoding, text) else {
                     self.dropped_items += 1;
                     return;
@@ -1008,10 +1039,12 @@ fn view_2d_placement(
         return (None, None, None);
     };
     for record in &segment.records {
-        if let RecordKind::ModellingMatrix(m) = record.kind {
-            if let Some(a) = Affine2D::from_hsf(&m) {
-                if let Some((scale, rot, pos)) = a.decompose_view() {
-                    return (Some(scale), rot, Some(pos));
+        if let RecordKind::ModellingMatrix(span) = record.kind {
+            if let Some(Record::ModellingMatrix(m)) = tree.parse_record(span) {
+                if let Some(a) = Affine2D::from_hsf(&m) {
+                    if let Some((scale, rot, pos)) = a.decompose_view() {
+                        return (Some(scale), rot, Some(pos));
+                    }
                 }
             }
         }

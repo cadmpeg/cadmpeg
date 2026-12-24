@@ -3,7 +3,7 @@
 //! archive prefix), member roles, repeated central names, and bare HSF model
 //! streams.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord};
 use cadmpeg_core::container::ContainerRole;
@@ -107,6 +107,8 @@ fn is_attachment_preview(name: &str) -> bool {
         .or_else(|| name.strip_prefix(ATTACHMENT_PREVIEW_PREFIX_POSIX));
     rest.is_some_and(|file| {
         !file.is_empty()
+            && !file.contains('/')
+            && !file.contains('\\')
             && file.rsplit_once('.').is_some_and(|(_, ext)| {
                 ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("png")
             })
@@ -285,34 +287,54 @@ impl<'a> Package<'a> {
 
 fn differing_duplicate_names(root: &[u8], entries: &[EntryRecord]) -> Vec<String> {
     let mut first: BTreeMap<&str, &EntryRecord> = BTreeMap::new();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut differing: Vec<String> = Vec::new();
     for entry in entries {
         let Some(earlier) = first.insert(entry.name.as_str(), entry) else {
             continue;
         };
-        if !entries_match(root, earlier, entry) && !differing.iter().any(|n| n == &entry.name) {
+        if !entries_match(root, earlier, entry) && seen.insert(entry.name.as_str()) {
             differing.push(entry.name.clone());
         }
     }
     differing
 }
 
+fn entry_flags(root: &[u8], entry: &EntryRecord) -> Option<u16> {
+    const LOCAL_HEADER_FLAGS_OFFSET: u64 = 6;
+    const CENTRAL_HEADER_FLAGS_OFFSET: u64 = 8;
+    let delta = if entry.is_recovered() {
+        LOCAL_HEADER_FLAGS_OFFSET
+    } else {
+        CENTRAL_HEADER_FLAGS_OFFSET
+    };
+    let offset = usize::try_from(entry.declaration_range().start.checked_add(delta)?).ok()?;
+    let bytes = root.get(offset..offset.checked_add(2)?)?;
+    Some(u16::from_le_bytes([bytes[0], bytes[1]]))
+}
+
 fn entries_match(root: &[u8], left: &EntryRecord, right: &EntryRecord) -> bool {
     if left.compression != right.compression
         || left.encrypted != right.encrypted
+        || entry_flags(root, left) != entry_flags(root, right)
         || left.crc32 != right.crc32
         || left.compressed_size != right.compressed_size
         || left.uncompressed_size != right.uncompressed_size
     {
         return false;
     }
-    let stored = |entry: &EntryRecord| -> Option<&[u8]> {
-        let range = entry.stored_range().ok()?;
+    let (Ok(left_range), Ok(right_range)) = (left.stored_range(), right.stored_range()) else {
+        return false;
+    };
+    if left_range == right_range {
+        return true;
+    }
+    let stored = |range: cadmpeg_core::decode::ByteRange| -> Option<&[u8]> {
         let start = usize::try_from(range.start).ok()?;
         let end = usize::try_from(range.end).ok()?;
         root.get(start..end)
     };
-    matches!((stored(left), stored(right)), (Some(a), Some(b)) if a == b)
+    matches!((stored(left_range), stored(right_range)), (Some(a), Some(b)) if a == b)
 }
 
 #[cfg(test)]
@@ -422,6 +444,33 @@ mod tests {
         let (ctx, root) = DecodeContext::from_root_bytes(&differing, &arena, &policy).unwrap();
         let package = Package::open(&ctx, root).unwrap();
         assert_eq!(package.member_count(), 3);
+        assert!(package.duplicate_loss().is_some());
+    }
+
+    #[test]
+    fn nested_attachment_preview_paths_are_other() {
+        assert_eq!(
+            MemberRole::of("AttachmentPreviews/sub/item.jpg"),
+            MemberRole::Other
+        );
+        assert_eq!(
+            MemberRole::of("AttachmentPreviews\\sub\\item.png"),
+            MemberRole::Other
+        );
+    }
+
+    #[test]
+    fn duplicate_members_with_differing_general_flags_charge_loss() {
+        let model = emodel(b"body");
+        let zip = archive(&[
+            RawEntry::stored("eModel", &model),
+            RawEntry::stored("allreviews.markup", b"same").with_flags(0),
+            RawEntry::stored("allreviews.markup", b"same").with_flags(0x0800),
+        ]);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&zip, &arena, &policy).unwrap();
+        let package = Package::open(&ctx, root).unwrap();
         assert!(package.duplicate_loss().is_some());
     }
 

@@ -239,6 +239,7 @@ pub(crate) fn read_wrapper(member: View<'_>) -> Result<Wrapper, CodecError> {
     let version = read_comment(&mut cursor)?;
     let mut info = None;
     let mut bounds = None;
+    let mut long_bounds = false;
     let mut short_bounds = false;
     for _ in 0..MAX_WRAPPER_RECORDS {
         let tag_offset = cursor.position();
@@ -256,14 +257,16 @@ pub(crate) fn read_wrapper(member: View<'_>) -> Result<Wrapper, CodecError> {
                 let name = if tag == TAG_BOUNDS { "B" } else { "b" };
                 let parsed = read_bounds(&mut cursor, &version, name)?;
                 if tag == TAG_BOUNDS {
-                    if bounds.replace(parsed).is_some() {
+                    if long_bounds {
                         return Err(repeated("B", tag_offset));
                     }
+                    long_bounds = true;
+                    bounds = Some(parsed);
                 } else if short_bounds {
                     return Err(repeated("b", tag_offset));
                 } else {
                     short_bounds = true;
-                    if bounds.is_none() {
+                    if !long_bounds {
                         bounds = Some(parsed);
                     }
                 }
@@ -298,13 +301,13 @@ fn repeated(tag: &str, offset: usize) -> CodecError {
     ))
 }
 
-/// Reads the wrapper and expands one or more consecutive `Z` zlib blocks of an
-/// `eModel` member.
-pub(crate) fn parse<'a>(
+/// Expands one or more consecutive `Z` zlib blocks of an `eModel` member
+/// starting from an already parsed wrapper.
+pub(crate) fn parse_with_wrapper<'a>(
     ctx: &DecodeContext<'a>,
     member: View<'a>,
+    wrapper: &Wrapper,
 ) -> Result<EModel<'a>, CodecError> {
-    let wrapper = read_wrapper(member)?;
     let rest = member
         .child(wrapper.body_offset, member.end())
         .ok_or_else(|| CodecError::Malformed("eModel body lies outside the member".into()))?;
@@ -384,14 +387,15 @@ mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
     use cadmpeg_core::CodecError;
 
-    use super::{parse, read_wrapper, BoundsShape};
+    use super::{parse_with_wrapper, read_wrapper, BoundsShape};
     use crate::test_support::{emodel, emodel_with, zlib_stored, DEFAULT_BOUNDS};
 
     /// Parses `member` as the root of a fresh session.
     fn parsed(member: &[u8], policy: &DecodePolicy) -> Result<(Vec<u8>, Vec<u8>), CodecError> {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(member, &arena, policy).unwrap();
-        let model = parse(&ctx, root)?;
+        let wrapper = read_wrapper(root)?;
+        let model = parse_with_wrapper(&ctx, root, &wrapper)?;
         Ok((model.body.window().to_vec(), model.tail.to_vec()))
     }
 
@@ -459,6 +463,27 @@ mod tests {
         assert_eq!(
             wrapper.bounds.unwrap().shape,
             BoundsShape::Compact([1.0, 2.0, 3.0, 4.0])
+        );
+    }
+
+    #[test]
+    fn lowercase_bounds_followed_by_uppercase_bounds_parses_and_prefers_uppercase() {
+        let mut records = vec![b'b', 1];
+        for value in [1.0_f32, 2.0, 3.0, 4.0] {
+            records.extend_from_slice(&value.to_le_bytes());
+        }
+        records.extend_from_slice(&[b'B', 0]);
+        for value in DEFAULT_BOUNDS {
+            records.extend_from_slice(&value.to_le_bytes());
+        }
+        let member = emodel_with("19.10", &records, &zlib_stored(b"x"), &[0]);
+        let wrapper = read_wrapper(View::over_retained(&member)).unwrap();
+        assert_eq!(
+            wrapper.bounds.unwrap().shape,
+            BoundsShape::Box {
+                min: [DEFAULT_BOUNDS[0], DEFAULT_BOUNDS[1], DEFAULT_BOUNDS[2]],
+                max: [DEFAULT_BOUNDS[3], DEFAULT_BOUNDS[4], DEFAULT_BOUNDS[5]],
+            }
         );
     }
 

@@ -217,7 +217,6 @@ pub(super) enum UserDataKind<'a> {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct UserData<'a> {
     pub(super) kind: UserDataKind<'a>,
-    pub(super) payload: &'a [u8],
 }
 
 /// One typed record from the model stream.

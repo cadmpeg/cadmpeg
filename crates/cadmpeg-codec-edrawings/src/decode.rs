@@ -56,9 +56,10 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         ),
     ]);
     let mut model_body = None;
+    let mut parsed_header = None;
     let mut given_up = Vec::new();
     if !ctx.container_only() {
-        match stream::parse(ctx, member) {
+        match stream::parse_with_wrapper(ctx, member, &wrapper) {
             Ok(model) => {
                 if !model.tail_is_observed() {
                     losses.push(EdrawingsLossCode::StreamTrailingBytes.note(format!(
@@ -71,19 +72,45 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                     cadmpeg_core::nonblank_const!(ATTRIBUTE_BODY_BYTES),
                     model.body.window().len().to_string(),
                 );
-                if let Some(header) = crate::header::parse(model.body).ok().and_then(|p| p.header) {
-                    if let Some(writer) = header.writer {
-                        attributes
-                            .insert(cadmpeg_core::nonblank_const!(ATTRIBUTE_HSF_WRITER), writer);
+                if let Ok(parsed) = crate::header::parse(model.body) {
+                    if parsed.encoding_assumed {
+                        losses.push(EdrawingsLossCode::PropertyEncodingAssumed.note(
+                            "application header text contains non-UTF-8 bytes without a stated \
+                             code page; Latin-1 decoding was assumed",
+                        ));
                     }
-                    if let Some(build) = header.build {
-                        attributes
-                            .insert(cadmpeg_core::nonblank_const!(ATTRIBUTE_HSF_BUILD), build);
+                    if parsed.removed_control_chars > 0 {
+                        losses.push(EdrawingsLossCode::StreamTrailingBytes.note(format!(
+                            "{} control characters were stripped from application header text",
+                            parsed.removed_control_chars
+                        )));
                     }
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!(ATTRIBUTE_HSF_REVISION),
-                        header.revision.to_string(),
-                    );
+                    if parsed.tail_unverified {
+                        losses.push(EdrawingsLossCode::StreamTrailingBytes.note(format!(
+                            "application header revision {} tail layout failed validation; kept \
+                             writer, build, and revision only",
+                            parsed.revision
+                        )));
+                    }
+                    if let Some(header) = parsed.header {
+                        if let Some(writer) = &header.writer {
+                            attributes.insert(
+                                cadmpeg_core::nonblank_const!(ATTRIBUTE_HSF_WRITER),
+                                writer.clone(),
+                            );
+                        }
+                        if let Some(build) = &header.build {
+                            attributes.insert(
+                                cadmpeg_core::nonblank_const!(ATTRIBUTE_HSF_BUILD),
+                                build.clone(),
+                            );
+                        }
+                        attributes.insert(
+                            cadmpeg_core::nonblank_const!(ATTRIBUTE_HSF_REVISION),
+                            header.revision.to_string(),
+                        );
+                        parsed_header = Some(header);
+                    }
                 }
                 model_body = Some(model.body);
             }
@@ -107,9 +134,12 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         let materials_xml = package.materials(ctx)?;
         match crate::hsf::decode_body(
             ctx,
-            body,
-            materials_xml,
-            grammar,
+            crate::hsf::ModelInput {
+                body,
+                materials_xml,
+                parsed_header: parsed_header.as_ref(),
+                grammar,
+            },
             &mut ir,
             &mut losses,
             &mut given_up,

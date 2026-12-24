@@ -65,31 +65,38 @@ fn give_up_span(
     ctx.give_up_part(part, cause, error)
 }
 
-/// Decodes the inflated model stream `body` into `ir`. Returns whether any
+/// Inputs for decoding one inflated model stream.
+#[derive(Clone, Copy)]
+pub(crate) struct ModelInput<'a> {
+    pub(crate) body: View<'a>,
+    pub(crate) materials_xml: Option<View<'a>>,
+    pub(crate) parsed_header: Option<&'a crate::header::ApplicationHeader>,
+    pub(crate) grammar: Grammar,
+}
+
+/// Decodes the inflated model stream in `input` into `ir`. Returns whether any
 /// geometry was transferred, or the cause and the record rule that stopped
 /// the walk, for the caller to give the model member up. Entities are
 /// charged through `ctx`, and the records that are not transferred go to
 /// `given_up`.
 pub(crate) fn decode_body(
     ctx: &DecodeContext<'_>,
-    body: View<'_>,
-    materials_xml: Option<View<'_>>,
-    grammar: Grammar,
+    input: ModelInput<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Result<bool, (Cause, CodecError)>, CodecError> {
-    let tree = SegmentTree::collect(body, grammar);
-    let parsed_header = crate::header::parse(body)
-        .ok()
-        .and_then(|parsed| parsed.header);
-    let header_configuration = parsed_header
-        .as_ref()
-        .and_then(|header| header.configuration.as_deref());
-    let header_build = parsed_header
-        .as_ref()
-        .and_then(|header| header.build.as_deref());
-    let structure = Structure::from_tree_with_header(&tree, header_configuration, header_build);
+    let ModelInput {
+        body,
+        materials_xml,
+        parsed_header,
+        grammar,
+    } = input;
+    let tree = SegmentTree::collect(ctx, body, grammar)?;
+    let header_configuration = parsed_header.and_then(|header| header.configuration.as_deref());
+    let header_build = parsed_header.and_then(|header| header.build.as_deref());
+    let structure =
+        Structure::from_tree_with_header(ctx, &tree, header_configuration, header_build)?;
     let saved_losses = losses.len();
     let saved_given_up = given_up.len();
     let code = EdrawingsLossCode::ModelObjectInvalid.kind();
@@ -138,6 +145,12 @@ pub(crate) fn decode_body(
                 "{code}: an earlier object has the id {id}, and the decode keeps the earlier object"
             )),
         )?);
+    }
+    if tree.duplicate_object_overflow > 0 {
+        losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
+            "{} additional repeated objects exceeded the individual report cap and were skipped",
+            tree.duplicate_object_overflow
+        )));
     }
     if let Some((offset, reason)) = tree.unparsed_trailer {
         losses.push(EdrawingsLossCode::StreamTrailingBytes.note(format!(

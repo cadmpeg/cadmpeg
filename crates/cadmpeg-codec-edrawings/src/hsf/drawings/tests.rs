@@ -136,9 +136,9 @@ fn decode_synthetic(bytes: &[u8]) -> (CadIr, Vec<LossNote>, bool) {
     let arena = DecodeArena::new();
     let (ctx, view) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default())
         .expect("decode context");
-    let tree = SegmentTree::collect(view, grammar);
+    let tree = SegmentTree::collect(&ctx, view, grammar).unwrap();
     assert!(tree.stop.is_none(), "valid synthetic HSF: {:?}", tree.stop);
-    let structure = Structure::from_tree(&tree);
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
     let classification = crate::dialect::classify(None);
     let mut ir = CadIr::decoded(SourceMeta::classified(
         DialectLayers::of(classification.into_matched()),

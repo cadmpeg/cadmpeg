@@ -52,8 +52,8 @@ use cadmpeg_ir::units::{FinitePoint3, NonzeroVector};
 use super::shape::MILLIMETRES_PER_METRE;
 use super::structure::{is_numbered, unit_to_mm, Structure};
 use super::tree::{
-    apply_text_font, decode_text, for_each_option, image_media_type, latin1, ClaimedSide,
-    DecodedFont, RecordKind, SegmentId, SegmentTree, SlotKind,
+    apply_text_font, decode_text, for_each_option, image_media_type, latin1, slot_segment,
+    ClaimedSide, DecodedFont, RecordKind, SegmentId, SegmentTree, SlotKind,
 };
 use super::walk::{Image, Record, Walker};
 use crate::loss::EdrawingsLossCode;
@@ -284,7 +284,7 @@ impl Projector<'_, '_> {
                     kind: SlotKind::Text,
                     closed_segment,
                 } => {
-                    let closed_name = closed_segment
+                    let closed_name = slot_segment(closed_segment)
                         .and_then(|cid| tree.segment(cid))
                         .map(|s| s.name.as_str());
                     match closed_name {
@@ -374,12 +374,12 @@ impl Projector<'_, '_> {
                 let mut axis_line_slots: BTreeMap<SegmentId, u32> = BTreeMap::new();
                 for record in &segment.records {
                     if let RecordKind::Slot {
-                        id,
-                        closed_segment: Some(closed),
-                        ..
+                        id, closed_segment, ..
                     } = record.kind
                     {
-                        axis_line_slots.entry(closed).or_insert(id);
+                        if let Some(closed) = slot_segment(closed_segment) {
+                            axis_line_slots.entry(closed).or_insert(id);
+                        }
                     }
                 }
                 for &child in &segment.children {
@@ -938,8 +938,10 @@ impl Projector<'_, '_> {
         };
         let mut matrix: Option<[f32; 12]> = None;
         for record in &segment.records {
-            if let RecordKind::ModellingMatrix(m) = record.kind {
-                matrix = Some(m);
+            if let RecordKind::ModellingMatrix(span) = record.kind {
+                if let Some(Record::ModellingMatrix(m)) = tree.parse_record(span) {
+                    matrix = Some(m);
+                }
             }
         }
         let image_name = find_texture_image_name(tree, seg_id);
@@ -1126,8 +1128,10 @@ fn animation_has_explode(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
             RecordKind::Slot {
                 id,
                 kind: SlotKind::Text,
-                closed_segment: Some(closed),
-            } if closed == child => tree.text(id).is_some_and(|t| !t.trim().is_empty()),
+                closed_segment,
+            } if slot_segment(closed_segment) == Some(child) => {
+                tree.text(id).is_some_and(|t| !t.trim().is_empty())
+            }
             _ => false,
         }) {
             return true;
@@ -1168,7 +1172,10 @@ fn collect_dim_subtree(
     for &child in &segment.children {
         if let Some(child_seg) = tree.segment(child) {
             if let Some(m) = child_seg.records.iter().find_map(|r| match r.kind {
-                RecordKind::ModellingMatrix(m) => Some(m),
+                RecordKind::ModellingMatrix(span) => match tree.parse_record(span) {
+                    Some(Record::ModellingMatrix(m)) => Some(m),
+                    _ => None,
+                },
                 _ => None,
             }) {
                 child_matrices.insert(child, m);
@@ -1187,23 +1194,28 @@ fn collect_dim_subtree(
             continue;
         }
         match record.kind {
-            RecordKind::ModellingMatrix(m) => {
-                local_matrix = Some(m);
-                if name.starts_with("textseg") && out.fallback_rotation.is_none() {
-                    out.fallback_rotation = Some(matrix_linear(m));
+            RecordKind::ModellingMatrix(span) => {
+                if let Some(Record::ModellingMatrix(m)) = tree.parse_record(span) {
+                    local_matrix = Some(m);
+                    if name.starts_with("textseg") && out.fallback_rotation.is_none() {
+                        out.fallback_rotation = Some(matrix_linear(m));
+                    }
                 }
             }
-            RecordKind::TextFont(font) => {
-                apply_text_font(&font, version, &mut out.text_font);
+            RecordKind::TextFont(span) => {
+                if let Some(Record::TextFont(font)) = tree.parse_record(span) {
+                    apply_text_font(&font, version, &mut out.text_font);
+                }
             }
             RecordKind::Slot {
                 id, closed_segment, ..
             } => {
-                let closed_is_text = closed_segment
+                let closed = slot_segment(closed_segment);
+                let closed_is_text = closed
                     .and_then(|cid| tree.segment(cid))
                     .is_some_and(|s| s.name.starts_with("textseg"));
                 if closed_is_text || name.starts_with("textseg") || name.starts_with("text") {
-                    let mat = closed_segment
+                    let mat = closed
                         .and_then(|cid| child_matrices.get(&cid).copied())
                         .or(local_matrix);
                     if let Some(entry) = read_text_slot(tree, id, mat) {
@@ -1223,13 +1235,16 @@ fn collect_dim_subtree(
 fn read_text_slot(tree: &SegmentTree<'_>, id: u32, matrix: Option<[f32; 12]>) -> Option<DimText> {
     if let Some(reopened) = tree.reopened_object(id) {
         for record in &reopened.records {
-            if let RecordKind::Text {
-                encoding,
-                anchor,
-                text,
-                ..
-            } = record.kind
-            {
+            if let RecordKind::Text(span) = record.kind {
+                let Some(Record::Text {
+                    encoding,
+                    anchor,
+                    text,
+                    ..
+                }) = tree.parse_record(span)
+                else {
+                    continue;
+                };
                 let anchor_mm = finite_point_mm(anchor);
                 return Some(DimText {
                     text: decode_text(encoding, text)?,
