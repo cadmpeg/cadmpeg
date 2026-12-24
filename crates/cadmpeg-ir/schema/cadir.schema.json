@@ -18987,6 +18987,24 @@
           "additionalProperties": false
         },
         {
+          "description": "A reversal of surface bodies (§6.5).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reverse_bodies"
+            },
+            "value": {
+              "$ref": "#/$defs/ReverseBodies"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "An extraction (§6.5).",
           "type": "object",
           "properties": {
@@ -35644,6 +35662,11 @@
           "const": "delete_bodies"
         },
         {
+          "description": "A reversal of surface bodies.",
+          "type": "string",
+          "const": "reverse_bodies"
+        },
+        {
           "description": "An extraction.",
           "type": "string",
           "const": "extract"
@@ -50044,6 +50067,42 @@
           ],
           "additionalProperties": false
         }
+      ]
+    },
+    "ReverseBodies": {
+      "description": "A reversal of surface bodies in place: every face normal of each picked body\nchanges direction. The bodies keep their identity, and no copy is made.",
+      "type": "object",
+      "properties": {
+        "bodies": {
+          "description": "The picked surface bodies.",
+          "$ref": "#/$defs/UnorderedSelection"
+        },
+        "native_options": {
+          "description": "Source options whose meaning is not established, and the values of\ntyped facts whose carrier is unread.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        },
+        "source_settings": {
+          "description": "Source options with no design meaning.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bodies",
+        "native_options",
+        "source_settings"
       ]
     },
     "RevisionCacheForm_CacheFirstCurveParameterization": {
