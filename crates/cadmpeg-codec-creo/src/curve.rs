@@ -8112,6 +8112,8 @@ fn two_chart_scalar_frames<'a>(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<TwoChartScalarFrame<'a>> {
     let mut canonical_counts = BTreeMap::<(usize, u32, u8), BTreeSet<u32>>::new();
+    // A row without an explicit count reuses the last counted array width in section order.
+    let mut remembered_counts = BTreeMap::<usize, u32>::new();
     let mut rows = Vec::new();
     for row in framed {
         let bytes = &payload[row.start..row.end];
@@ -8119,6 +8121,7 @@ fn two_chart_scalar_frames<'a>(
             continue;
         };
         let body = &bytes[prefix.end..row.suffix_start];
+        let mut remembered = None;
         let counted = if body.first() == Some(&0xfc) {
             if is_fc05_cap_circle_body(body) {
                 continue;
@@ -8131,49 +8134,62 @@ fn two_chart_scalar_frames<'a>(
                 })
             };
             let decoded = parse(body).or_else(|| two_chart_frame_body(body).and_then(parse));
-            if prefix.feature_id != 0 && decoded.is_some() {
-                canonical_counts
-                    .entry((row.namespace_start, prefix.feature_id, prefix.type_byte))
-                    .or_default()
-                    .insert(count);
+            if decoded.is_some() {
+                remembered_counts.insert(row.namespace_start, count);
+                if prefix.feature_id != 0 {
+                    canonical_counts
+                        .entry((row.namespace_start, prefix.feature_id, prefix.type_byte))
+                        .or_default()
+                        .insert(count);
+                }
             }
             Some(decoded)
         } else {
+            remembered = remembered_counts.get(&row.namespace_start).copied();
             None
         };
         if !row.bare_matrix_body {
-            rows.push((row, prefix, body, counted));
+            rows.push((row, prefix, body, counted, remembered));
         }
     }
     let mut result = Vec::new();
-    for (row, prefix, body, counted) in rows {
+    for (row, prefix, body, counted, remembered) in rows {
         let decoded = if let Some(decoded) = counted {
             decoded
         } else {
-            let Some(counts) =
-                canonical_counts.get(&(row.namespace_start, prefix.feature_id, prefix.type_byte))
-            else {
-                continue;
+            let parse_with = |count: u32| {
+                let parse = |candidate: &'_ [u8]| {
+                    two_chart_sample_count(candidate, 0, count, cache)
+                        .map(|count| (0, count, candidate.len()))
+                };
+                parse(body).or_else(|| two_chart_frame_body(body).and_then(parse))
             };
-            let parse = |candidate: &'_ [u8]| {
-                let mut candidates = counts
-                    .iter()
-                    .filter_map(|count| two_chart_sample_count(candidate, 0, *count, cache));
-                let first = candidates.next();
-                if candidates.next().is_some() {
-                    None
-                } else {
-                    first.map(|count| (0, count, candidate.len()))
-                }
-            };
-            parse(body).or_else(|| two_chart_frame_body(body).and_then(parse))
+            remembered.and_then(parse_with).or_else(|| {
+                let counts = canonical_counts.get(&(
+                    row.namespace_start,
+                    prefix.feature_id,
+                    prefix.type_byte,
+                ))?;
+                let parse = |candidate: &'_ [u8]| {
+                    let mut candidates = counts
+                        .iter()
+                        .filter_map(|count| two_chart_sample_count(candidate, 0, *count, cache));
+                    let first = candidates.next();
+                    if candidates.next().is_some() {
+                        None
+                    } else {
+                        first.map(|count| (0, count, candidate.len()))
+                    }
+                };
+                parse(body).or_else(|| two_chart_frame_body(body).and_then(parse))
+            })
         };
         let Some((start, (sample_count, token_count, mode), end)) = decoded else {
             if body.first() == Some(&0xfc) {
                 losses.push(crate::loss::CreoLossCode::TwoChartScalarFrameUnresolved.note(format!(
-                "Curve {} sampled pcurve at byte {} has no unique complete scalar frame; its bytes remain native",
-                prefix.id, row.start
-            )));
+                    "Curve {} sampled pcurve at byte {} has no unique complete scalar frame; its bytes remain native",
+                    prefix.id, row.start
+                )));
             }
             continue;
         };
