@@ -2,6 +2,7 @@
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
+use std::ops::Range;
 
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
@@ -17,10 +18,11 @@ use super::bindings::history_metadata_ids;
 use super::compact_reference_planes::CompactReferencePlaneIndex;
 use super::curves::lane_sketch_plane_frames;
 use super::datums::PlaneFrame;
+use super::is_class_token;
 use super::reference_geometry::explicit_reference_plane_frame;
-use super::scalars::FeatureObjectNames;
+use super::scalars::FeatureObjects;
 use super::selections::generated_surface_identities;
-use super::{is_class_token, CLASS_MARKER};
+use crate::carchive::declaration::declaration_at;
 use crate::classification::{classify, native_object_class, FeatureClass, NativeClassKind};
 use crate::design_read::nodes::Node;
 use crate::history::literals::parse_positive_dimension_length_mm;
@@ -99,31 +101,23 @@ pub(crate) fn pattern_operands<'a>(
         } else {
             &lane.generated_surface_identities
         };
-        let names = FeatureObjectNames::new(&lane.names);
+        let counted = records
+            .iter()
+            .copied()
+            .filter(|record| !metadata_ids.contains(record.id.as_str()));
+        let objects = FeatureObjects::among(counted, lane);
         let plane_index = CompactReferencePlaneIndex::new(&lane.native_payload);
         let plane_frames = OnceCell::new();
-        let mut starts = records
-            .iter()
-            .filter(|record| !metadata_ids.contains(record.id.as_str()))
-            .filter_map(|record| {
-                let offset = usize::try_from(names.of(record)?.offset).ok()?;
-                Some((offset, *record))
-            })
-            .collect::<Vec<_>>();
-        starts.sort_unstable_by_key(|(offset, _)| *offset);
-        for (index, &(start, record)) in starts.iter().enumerate() {
+        for &(_, record) in objects.in_order() {
             let class = record.input_class.as_deref().unwrap_or_default();
-            let mut following = starts[index + 1..].iter();
-            let mut next = following.next();
-            if let Some((_, thread)) = next {
-                if thread.input_class.as_deref() == Some("moDerivedCosmeticThread_c") {
-                    next = following.next();
-                }
-            }
-            let end = next.map_or(lane.native_payload.len(), |(offset, _)| *offset);
-            if start >= end {
+            let mut nearest = true;
+            let Some(Range { start, end }) = objects.span_until(record, |next| {
+                let thread = std::mem::take(&mut nearest)
+                    && next.input_class.as_deref() == Some("moDerivedCosmeticThread_c");
+                !thread
+            }) else {
                 continue;
-            }
+            };
             let object = Object {
                 record,
                 lane,
@@ -185,10 +179,11 @@ pub(crate) fn pattern_operands<'a>(
                 );
             } else if class == "moCurvePattern_c" {
                 let pattern = patterns.entry(record.id.clone()).or_default();
-                let seed = index.checked_sub(1).and_then(|index| starts.get(index));
+                let seed = objects.before(start).last();
                 extend(&mut pattern.seeds, seed.map(|(_, seed)| *seed));
-                let path = starts
-                    .get(index + 1)
+                let path = objects
+                    .after(start)
+                    .first()
                     .map(|(_, path)| *path)
                     .filter(|path| path.input_class.as_deref() == Some("moProfileFeature_c"));
                 extend(&mut pattern.paths, path);
@@ -620,17 +615,9 @@ fn reference_head(payload: &[u8], word: usize, block: usize) -> Option<[bool; 2]
         token => is_class_token(token).then_some(offset + 2),
     };
     let class = |offset: usize| {
-        if payload.get(offset..offset + CLASS_MARKER.len()) != Some(CLASS_MARKER) {
-            return None;
-        }
-        let length = usize::from(View::u16_le_at(payload, offset + CLASS_MARKER.len())?);
-        let name = offset + CLASS_MARKER.len() + 2;
-        let declared = payload.get(name..name + length)?;
-        (declared.starts_with(b"mo")
-            && declared
-                .iter()
-                .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_'))
-        .then_some(name + length)
+        declaration_at(payload, offset)
+            .filter(|declaration| declaration.schema == 1 && declaration.name.starts_with("mo"))
+            .map(|declaration| declaration.body())
     };
     let entity = token(word + reverse_flags::LEN)?;
     let instance = class(entity).or_else(|| token(entity))?;

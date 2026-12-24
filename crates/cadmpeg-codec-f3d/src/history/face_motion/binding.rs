@@ -11,17 +11,26 @@ use crate::history::{
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::transform::Turn;
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashSet};
 
 /// Millimetres between a stored surface position and the position the motion
 /// states.
 const FACE_MOTION_POSITION_TOLERANCE: f64 = 1.0e-6;
-/// Distance between two unit directions that a motion leaves unchanged.
+/// Sine of the angle between two directions that a motion leaves unchanged.
 const FACE_MOTION_DIRECTION_TOLERANCE: f64 = 1.0e-9;
 
 fn same_direction(left: Vector3, right: Vector3) -> Option<bool> {
-    Some((left.unit()? - right.unit()?).norm() <= FACE_MOTION_DIRECTION_TOLERANCE)
+    let sense = parallel::directions(
+        UnitVector3::normalized(left)?,
+        UnitVector3::normalized(right)?,
+        FACE_MOTION_DIRECTION_TOLERANCE,
+    );
+    Some(sense == Some(Sense::Forward))
 }
 
 /// Whether a surface row follows the motion. A row carries the rigid copy of
@@ -147,29 +156,11 @@ fn complete_motion(motion: &FaceMotion) -> Option<FaceMotion> {
     else {
         return Some(motion.clone());
     };
-    let (origin, axis) = (axis_origin.get(), axis_dir.get().unit()?);
-    let (sine, cosine) = angle.get().sin_cos();
-    let a = [axis.x, axis.y, axis.z];
-    let cross = [
-        [0.0, -axis.z, axis.y],
-        [axis.z, 0.0, -axis.x],
-        [-axis.y, axis.x, 0.0],
-    ];
-    let mut rows = [[0.0; 4]; 3];
-    for row in 0..3 {
-        for column in 0..3 {
-            let diagonal = if row == column { cosine } else { 0.0 };
-            rows[row][column] =
-                diagonal + (1.0 - cosine) * a[row] * a[column] + sine * cross[row][column];
-        }
-        let point = [origin.x, origin.y, origin.z];
-        rows[row][3] = point[row]
-            - (0..3)
-                .map(|column| rows[row][column] * point[column])
-                .sum::<f64>();
-    }
+    let axis = UnitVector3::normalized(axis_dir.get())?;
     Some(FaceMotion::Transform {
-        transform: cadmpeg_ir::transform::Transform::affine(rows)?,
+        transform: Turn::new(axis, angle.get())
+            .transform(axis_origin.get())?
+            .into(),
     })
 }
 
@@ -301,20 +292,21 @@ fn rows_equal(before: Carrier<'_>, after: Carrier<'_>) -> bool {
     let close = |value: f64| value.abs() <= FACE_MOTION_POSITION_TOLERANCE;
     match (before, after) {
         (Carrier::Plane(before), Carrier::Plane(after)) => {
-            let Some(normal) = before.normal.unit() else {
-                return false;
-            };
-            same_direction(before.normal, after.normal) == Some(true)
-                && close(after.origin.vector_from(before.origin).dot(normal))
+            let planes = before.point_normal().zip(after.point_normal());
+            planes
+                .and_then(|(before, after)| {
+                    parallel::planes(before, after, FACE_MOTION_DIRECTION_TOLERANCE)
+                })
+                .is_some_and(|(sense, distance)| sense == Sense::Forward && close(distance))
         }
         (Carrier::Cylinder(before), Carrier::Cylinder(after)) => {
-            let Some(axis) = before.axis.unit() else {
-                return false;
-            };
-            same_direction(before.axis, after.axis) == Some(true)
-                && close(after.radius - before.radius)
-                && after.origin.vector_from(before.origin).cross(axis).norm()
-                    <= FACE_MOTION_POSITION_TOLERANCE
+            let axes = before.axis_line().zip(after.axis_line());
+            close(after.radius - before.radius)
+                && axes
+                    .and_then(|(before, after)| {
+                        parallel::lines(before, after, FACE_MOTION_DIRECTION_TOLERANCE)
+                    })
+                    .is_some_and(|(sense, distance)| sense == Sense::Forward && close(distance))
         }
         (Carrier::Cone(before), Carrier::Cone(after)) => {
             same_direction(before.axis, after.axis) == Some(true)

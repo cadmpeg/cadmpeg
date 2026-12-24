@@ -285,6 +285,10 @@ eight-bit RGB, `opacity`, and optional physically based parameters.
 face's persistent `name`, and the `look`. The model cache's `names` records
 list each body's face names in face order.
 
+`opacity` is in `[0, 1]`. CADIR decision: a look whose `opacity` is outside
+that interval keeps its colour and is read as opaque, and
+`solidcraft/appearance.opacity-unread` names it.
+
 ### 3.9 Presentation and application data
 
 `materials` maps a body name to a material name, and `user_materials` lists

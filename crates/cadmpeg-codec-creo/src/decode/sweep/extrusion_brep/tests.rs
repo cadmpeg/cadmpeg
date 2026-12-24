@@ -167,6 +167,65 @@ fn closed_extrusion_reaches_brep_admission() {
 }
 
 #[test]
+fn concentric_saved_circles_extrude_as_a_ring() {
+    let (mut scan, mut ir, _) = admitted_extrusion_fixture();
+    scan.features.entity_tables[0] = feature_entity_table(
+        7,
+        29,
+        vec![
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(11)),
+            table_entry(34, 200, Some(12)),
+        ],
+    )
+    .with_surface_ids([31, 32, 33, 34]);
+    scan.surfaces.rows.truncate(4);
+    for row in &mut scan.surfaces.rows[2..] {
+        row.kind = crate::surface::SurfaceKind::Cylinder;
+    }
+    let sketch_id = SketchId::mint("creo:model:sketch#7").expect("sketch identity");
+    let circle = |radius| {
+        SectionGeometry::circle(
+            Point2::new(1.0, 2.0),
+            cadmpeg_ir::scalar::Length::new(radius).expect("radius"),
+        )
+        .expect("circle")
+    };
+    let geometries = [(11, circle(1.0)), (12, circle(3.0))];
+    let mut diagnostics = crate::decode::surfaces::brep::BrepTransferDiagnostics::default();
+    let count = crate::decode::with_service_context(|ctx| {
+        let chains = crate::decode::sketch::geometry::saved_profile_chains(&sketch_id, &geometries);
+        assert_eq!(chains.len(), 2);
+        let entities = geometries
+            .iter()
+            .zip(&chains)
+            .map(|((_, geometry), chain)| entity(&chain[0].entity, geometry.clone()))
+            .collect();
+        super::transfer_resolved_extrusion_breps(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            &mut diagnostics,
+            &mut carriers(section(&sketch_id, entities, chains)),
+        )
+    })
+    .expect("admitted transfer");
+    assert_eq!(count, 1);
+    assert!(diagnostics.rejected_extrusion_bodies.is_empty());
+    let mut loops = ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.loops.stated().count())
+        .collect::<Vec<_>>();
+    loops.sort_unstable();
+    assert_eq!(loops.len(), 4);
+    assert_eq!(loops[2..], [2, 2]);
+}
+
+#[test]
 fn extrusion_cap_of_an_arc_stored_with_extra_turns_traces_one_sweep() {
     // A half turn plus 30_000 full turns sweeps the same half turn as the
     // profile area and the edge curves, so the cap stays within two

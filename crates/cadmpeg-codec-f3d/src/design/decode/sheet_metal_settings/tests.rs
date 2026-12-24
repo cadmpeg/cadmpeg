@@ -21,8 +21,16 @@ fn local_references_distinguish_null_present_and_malformed_frames() {
     assert_eq!(local(&mut View::over_retained(&[2])), Err(()));
 }
 
+fn slot_count(version: u32) -> usize {
+    match version {
+        1 => 6,
+        2 => 7,
+        _ => 9,
+    }
+}
+
 fn fixture(version: u32, rule_reference_tail: &[u8]) -> (Vec<u8>, PrimaryRecordFrame) {
-    fixture_with(version == 2, version, rule_reference_tail, 4, &[])
+    fixture_with(version != 3, version, rule_reference_tail, 4, &[])
 }
 
 /// A settings frame of `version` whose mask word stands before or after its
@@ -50,7 +58,7 @@ fn fixture_with(
     if mask_first {
         bytes.extend_from_slice(&mask.to_le_bytes());
     }
-    for slot in 0..if version == 2 { 7 } else { 9 } {
+    for slot in 0..slot_count(version) {
         match present.iter().find(|(at, _)| *at == slot) {
             Some((_, index)) => reference(&mut bytes, *index),
             None => bytes.push(0),
@@ -83,8 +91,13 @@ fn fixture_with(
 #[test]
 fn settings_frames_require_exact_boundary_version_flags_and_typed_links() {
     let primary = HashSet::from([50, 51, 52, 53, 54]);
-    let types = HashMap::from([(51, (RULE_GUID, 0)), (52, (PRESENTATION_GUID, 0))]);
-    for (version, tail) in [(2, &[0; 4][..]), (3, &[1, 0, 0][..]), (3, &[0, 0][..])] {
+    for (version, tail) in [
+        (1, &[0; 4][..]),
+        (2, &[0; 4][..]),
+        (3, &[1, 0, 0][..]),
+        (3, &[0, 0][..]),
+    ] {
+        let types = HashMap::from([(51, (RULE_GUID, version - 1)), (52, (PRESENTATION_GUID, 0))]);
         let (bytes, frame) = fixture(version, tail);
         let registrations = registrations(version);
         let fields =
@@ -122,7 +135,7 @@ fn settings_frames_require_exact_boundary_version_flags_and_typed_links() {
             frame.member_end + 4,
             11,
             25,
-            25 + if version == 2 { 7 } else { 9 } + 11,
+            25 + slot_count(version) + 11,
             frame.member_end + 11,
             frame.end - 1,
         ] {
@@ -219,17 +232,19 @@ fn each_version_stores_its_mask_on_its_side_of_the_optional_references() {
     let types = HashMap::from([(51, (RULE_GUID, 0)), (52, (PRESENTATION_GUID, 0))]);
     let primary = HashSet::from([50, 51, 52, 53, 54, 60, 68]);
     let last_primary = HashSet::from([50, 51, 52, 53, 54, 60]);
-    for (version, tail, count) in [
-        (2, &[0; 4][..], 7),
-        (3, &[0, 0][..], 9),
-        (3, &[1, 0, 0][..], 9),
+    for (version, tail) in [
+        (1, &[0; 4][..]),
+        (2, &[0; 4][..]),
+        (3, &[0, 0][..]),
+        (3, &[1, 0, 0][..]),
     ] {
+        let count = slot_count(version);
         let registrations = registrations(version);
         let parse = |mask_first, mask, present: &[(usize, u64)], primary: &HashSet<u64>| {
             let (bytes, frame) = fixture_with(mask_first, version, tail, mask, present);
             parse_settings(&bytes, frame, version, primary, &types, &registrations)
         };
-        let own_order = version == 2;
+        let own_order = version != 3;
         for slot in 0..count {
             for present in [vec![(slot, 68)], vec![(slot, 68), (0, 60)]] {
                 for mask in [0, 4, 0xf0, 0x700, MASK] {
@@ -269,6 +284,35 @@ fn each_version_stores_its_mask_on_its_side_of_the_optional_references() {
             (version == 3).then_some((4, true))
         );
     }
+}
+
+#[test]
+fn version_one_references_can_carry_the_inline_type_of_their_target() {
+    let types = HashMap::from([(51, (RULE_GUID, 0)), (52, (PRESENTATION_GUID, 0))]);
+    let primary = HashSet::from([50, 51, 52, 53, 54]);
+    let read = |version: u32, guid: &str| {
+        let (mut bytes, mut frame) = fixture(version, &[0; 4]);
+        let after_rule_target = 25 + slot_count(version) + 9;
+        let mut inline = 36u32.to_le_bytes().to_vec();
+        inline.extend_from_slice(guid.as_bytes());
+        frame.member_end += inline.len();
+        frame.end += inline.len();
+        bytes.splice(after_rule_target..after_rule_target, inline);
+        let registrations = registrations(version);
+        parse_settings(&bytes, frame, version, &primary, &types, &registrations)
+    };
+    let fields = read(1, RULE_GUID).unwrap();
+    assert_eq!(
+        fields.inputs,
+        DesignSheetMetalSettingsInputs::V1 {
+            slots: [None; 6],
+            inline_types: 1,
+        }
+    );
+    assert_eq!(fields.inputs.inline_type_width(), 40);
+    assert_eq!((fields.rule, fields.presentation), (51, 52));
+    assert!(read(1, PRESENTATION_GUID).is_none());
+    assert!(read(2, RULE_GUID).is_none());
 }
 
 #[test]

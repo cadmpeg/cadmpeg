@@ -17,12 +17,13 @@ use crate::families::b5::tests::test_loop_members;
 use crate::families::b5::tests::test_loop_metadata;
 use crate::families::b5::transfer::edges::b5_supports_agree;
 use crate::families::b5::transfer::{transfer, SurfacePlan};
+use crate::test_support::test_geometry::assert_pcurve_uses_follow_their_coedges;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::ids::{SurfaceId, UnknownId};
+use cadmpeg_ir::ids::{CoedgeId, SurfaceId, UnknownId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::AnnotationBuilder;
@@ -196,6 +197,13 @@ fn occurrence_interval_orders_and_bounds_native_stations() {
         Some(crate::test_support::test_b5::finite_pair([8.0, 2.0]))
     );
 
+    // Distinct stations that clamp to one end of the domain.
+    assert!(bounded_occurrence_range(
+        crate::test_support::test_b5::finite_pair([10.0 + 1.0e-11, 10.0 + 2.0e-11]),
+        crate::test_support::test_b5::finite_pair([0.0, 10.0])
+    )
+    .is_none());
+
     let tiny = 1e-200_f64;
     assert_eq!(
         bounded_occurrence_range(
@@ -338,8 +346,9 @@ fn incomplete_graph_does_not_publish_a_partial_face_body() {
     assert_eq!(ir, CadIr::empty());
 }
 
-#[test]
-fn repeated_source_pcurve_retains_occurrence_ranges_and_directions() {
+/// A closed walk of the edges 30, 31, 32 along the line pcurve 20: to the
+/// middle, on to the end, and back to the start.
+fn walk_along_one_pcurve() -> B5Graph {
     let mut graph = B5Graph {
         complete: true,
         faces: vec![B5Face {
@@ -461,22 +470,37 @@ fn repeated_source_pcurve_retains_occurrence_ranges_and_directions() {
         vertex_gaps: BTreeMap::new(),
         profiles: BTreeMap::new(),
     };
-    graph.loops.get_mut(&2).expect("required loop").members[1].controls[2] = -1;
-    let mut ir = CadIr::empty();
+    graph.loops.get_mut(&2).expect("required loop").members[2].controls[2] = -1;
+    graph
+}
 
+fn transferred(graph: &B5Graph) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let mut ir = CadIr::empty();
+    let mut refusal = crate::nurbs::LaneRefusals::new();
     crate::test_support::with_service_context(|ctx| {
         let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
         assert!(transfer(
             &mut ir,
             &mut AnnotationBuilder::new(),
-            &graph,
+            graph,
             &UnknownId::mint("catia:test:unknown#catia:test-payload".to_string())
                 .expect("identity grammar"),
-            &mut crate::nurbs::LaneRefusals::new(),
+            &mut refusal,
             &mut admission,
         )
         .expect("transfer the B5 topology"));
     });
+    (ir, refusal.take_notes())
+}
+
+#[test]
+fn repeated_source_pcurve_retains_occurrence_ranges_and_directions() {
+    let (ir, notes) = transferred(&walk_along_one_pcurve());
+    assert!(notes.is_empty());
+    assert_eq!(
+        assert_pcurve_uses_follow_their_coedges(&ir.geometry, 1.0e-9),
+        3
+    );
     assert_eq!(ir.geometry.pcurves.len(), 3);
     assert_eq!(ir.geometry.coedges.len(), 3);
     assert_eq!(
@@ -524,33 +548,58 @@ fn repeated_source_pcurve_retains_occurrence_ranges_and_directions() {
                 .parameter_range
                 .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints))
             .collect::<Vec<_>>(),
-        [None, Some([1.0, 0.5]), None]
+        [Some([0.0, 0.5]), Some([0.5, 1.0]), Some([1.0, 0.0])]
     );
     assert_eq!(ir.geometry.loops.len(), 1);
     assert_eq!(
         ir.geometry.loops[0]
-            .anchored_vertex_uses()
+            .coedges()
             .iter()
-            .map(|use_| use_.vertex.as_str())
+            .map(CoedgeId::as_str)
             .collect::<Vec<_>>(),
         [
-            "catia:b5:vertex#1",
-            "catia:b5:vertex#2",
-            "catia:b5:vertex#0"
+            "catia:b5:coedge#2-0",
+            "catia:b5:coedge#2-1",
+            "catia:b5:coedge#2-2"
         ]
+    );
+    assert!(ir.geometry.loops[0].anchored_vertex_uses().is_empty());
+}
+
+#[test]
+fn a_pcurve_without_a_span_loses_only_its_own_use() {
+    let mut graph = walk_along_one_pcurve();
+    let mut unspanned = graph.pcurves[&20].clone();
+    unspanned.object_id = 21;
+    // Both ends pass the last knot and clamp to it.
+    unspanned.parameter_range = Some(crate::test_support::test_b5::finite_pair([
+        1.0 + 1.0e-12,
+        1.0 + 2.0e-12,
+    ]));
+    graph.pcurves.insert(21, unspanned);
+    graph.loops.get_mut(&2).expect("required loop").members[1].pcurve = 21;
+
+    let (ir, notes) = transferred(&graph);
+    assert_eq!(
+        ir.geometry
+            .coedges
+            .iter()
+            .map(|coedge| coedge.pcurves.len())
+            .collect::<Vec<_>>(),
+        [1, 0, 1]
     );
     assert_eq!(
-        ir.geometry.loops[0]
-            .anchored_vertex_uses()
-            .iter()
-            .map(|use_| Some(use_.after.as_str()))
-            .collect::<Vec<_>>(),
-        [
-            Some("catia:b5:coedge#2-0"),
-            Some("catia:b5:coedge#2-1"),
-            Some("catia:b5:coedge#2-2")
-        ]
+        assert_pcurve_uses_follow_their_coedges(&ir.geometry, 1.0e-9),
+        2
     );
+    let [note] = notes.as_slice() else {
+        panic!("one loss note: {notes:?}");
+    };
+    assert_eq!(
+        note.code.local_code(),
+        "geometry.pcurve-source-use-untransferred"
+    );
+    assert!(note.message.contains("object id: 21."));
 }
 
 #[test]

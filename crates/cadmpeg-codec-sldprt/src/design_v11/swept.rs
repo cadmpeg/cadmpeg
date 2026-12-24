@@ -79,6 +79,34 @@ impl Context<'_> {
         self.name(feature, other);
         self.order.get(feature) < self.order.get(other)
     }
+
+    /// The points of `sketch` that are positions of a hole, each with its
+    /// place in the sketch: no construction points and no helper points.
+    pub(super) fn position_points<'e>(
+        &'e self,
+        sketch: &'e SketchId,
+    ) -> impl Iterator<Item = (&'e SketchEntity<Planar>, [f64; 2])> {
+        super::sketch::drawn_points(self.entities, sketch)
+            .filter(|(entity, _)| !self.helper_points.contains_key(&entity.id))
+    }
+
+    /// The one 3D sketch of the feature of the record `position`, where that
+    /// feature precedes `hole`.
+    pub(super) fn position_sketch(
+        &self,
+        position: &str,
+        hole: &FeatureId,
+    ) -> Option<&super::sketch::spatial::Restated> {
+        let feature = self.features.get(position)?;
+        if !self.precedes(feature, hole) {
+            return None;
+        }
+        crate::sole::sole(
+            self.spatial
+                .iter()
+                .filter(|sketch| &sketch.sketch.owner == feature),
+        )
+    }
 }
 
 /// Whether `feature` is an unsuppressed feature that makes or changes a body:

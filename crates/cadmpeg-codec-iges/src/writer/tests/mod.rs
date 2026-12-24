@@ -244,6 +244,7 @@ mod exact_equivalents;
 mod extrusion_directrix;
 mod native_omissions;
 mod native_restatement;
+mod nested_composites;
 mod open_shell_restatement;
 mod ownership;
 mod partial;

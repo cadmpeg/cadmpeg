@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The plane that a solid-body `SilhouetteSplit` cuts by.
 
-use crate::history_records::states::{
-    bound_history_state_pair, effective_scope_previous_history_state_id, unique_history_state_pair,
-};
+use crate::history_records::states::{histories_of_scope, scope_state_pair};
 use crate::history_records::{
     AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
 };
@@ -44,16 +42,8 @@ pub(crate) fn bind(
             .carrier
             .as_ref()
             .and_then(|carrier| Vector3::from(carrier.direction.map(FiniteReal::get)).unit());
-        let planar = scope
-            .history_state_id()
-            .zip(effective_scope_previous_history_state_id(scope, histories))
-            .and_then(|(state, previous)| {
-                if scope_histories.contains_key(&scope.id) {
-                    bound_history_state_pair(&scope.id, state, previous, scope_histories, histories)
-                } else {
-                    unique_history_state_pair(histories, state, previous)
-                }
-            })
+        let histories = histories_of_scope(&scope.id, scope_histories, histories);
+        let planar = scope_state_pair(scope, histories)
             .and_then(|(history, state, previous)| {
                 Some((history.topology(previous)?, history.topology(state)?))
             })
