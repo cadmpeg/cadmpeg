@@ -191,8 +191,9 @@ fn discover(
 ) {
     const DESIGN: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let key = |entity: u64, start: usize| (entity, u64::try_from(start).unwrap());
-    let frames = crate::metastream::primary_record_frames(meta, bytes.len()).unwrap();
-    let typed = super::super::occurrence_frames(bytes, meta).unwrap();
+    let index = crate::metastream::RecordIndex::new(bytes, meta).unwrap();
+    let frames = index.frames();
+    let typed = super::super::occurrence_frames(&index);
     let primary = frames
         .iter()
         .map(|frame| key(frame.entity_id, frame.start))

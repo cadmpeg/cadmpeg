@@ -1524,12 +1524,21 @@ impl<'a> DecodeContext<'a> {
         );
     }
 
+    /// The display of `identity` at the current instance path. No layer can
+    /// list an object that shares its UUID with another one of a different
+    /// display, so the flag of an object with a shared UUID holds its layer's.
     fn object_display(&self, identity: &crate::objects::SourceIdentity) -> ObjectDisplay {
-        object_display(
+        let mut display = object_display(
             identity,
             self.instance_display.and_then(|display| display.color),
             self.instance_display.map(|display| display.visible),
-        )
+        );
+        if self.resolve_object(identity.object_id) == ObjectReference::Ambiguous
+            && !identity.effective_visible
+        {
+            display.visible = Some(false);
+        }
+        display
     }
 
     fn expand_reference(&mut self, source_order: usize) -> Result<bool, cadmpeg_core::CodecError> {
@@ -1954,26 +1963,9 @@ impl<'a> DecodeContext<'a> {
             .added_mut::<cadmpeg_ir::SubdSurface>(ir)
             .ok_or_else(|| "instance decode removed existing subdivision surfaces".to_string())?
         {
-            subd.cage
-                .edit_vertices(|vertices| {
-                    budget.copy_entity(vertices.len()).map_err(|_| {
-                        cadmpeg_ir::subd::SubdError::EditRefused(
-                            COPY_ELEMENT_BUDGET_EXCEEDED.to_owned(),
-                        )
-                    })?;
-                    for vertex in vertices {
-                        let moved =
-                            transform.apply_point(vertex.point().get()).ok_or_else(|| {
-                                cadmpeg_ir::subd::SubdError::EditRefused(
-                                "instance cage vertex transform produced a non-finite coordinate"
-                                    .to_string(),
-                            )
-                            })?;
-                        vertex.set_point(moved);
-                    }
-                    Ok(())
-                })
-                .map_err(|error| error.to_string())?;
+            budget.copy_entity(subd.cage.vertices().len())?;
+            subd.cage =
+                crate::subd::placed(&subd.cage, transform).map_err(|error| error.to_string())?;
 
             let id = subd.id.as_str().to_string();
             links.push(id);
@@ -2414,14 +2406,7 @@ impl<'a> DecodeContext<'a> {
         }
 
         losses.append(&mut self.report.typed_losses);
-        for diagnostic in &self.scan.warnings {
-            losses.push(
-                diagnostic
-                    .code
-                    .unwrap_or(RhinoLossCode::ContainerScanDiagnostic)
-                    .note(format_args!("{}", diagnostic.message)),
-            );
-        }
+        losses.extend(crate::container::warning_losses(self.scan));
 
         losses.append(&mut self.report.phase_losses);
         let mut phase_families = BTreeMap::<String, (usize, String)>::new();
@@ -3328,7 +3313,7 @@ impl<'a> DecodeContext<'a> {
             MeshBody {
                 name: cadmpeg_core::text::NonBlankString::new(identity.name.clone()),
                 color: identity.own_color.map(color),
-                visible: identity.own_visible,
+                visible: self.object_display(identity).visible,
             },
         );
         self.session
@@ -5946,7 +5931,9 @@ fn source_association(
 }
 
 /// The display name, colour, and visibility that the bodies and faces made
-/// from one Rhino object state.
+/// from one Rhino object state. The visibility is the flag of the object and
+/// the display of the instance references it is decoded through. The layer of
+/// the object is a gate of its own: the presentation layer that lists it.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct ObjectDisplay {
     name: Option<String>,
@@ -5962,7 +5949,7 @@ fn object_display(
     ObjectDisplay {
         name: (!identity.name.is_empty()).then(|| identity.name.clone()),
         color: identity.effective_color.map(color).or(parent_color),
-        visible: Some(parent_visible.unwrap_or(true) && identity.effective_visible),
+        visible: Some(parent_visible.unwrap_or(true) && identity.own_visible.unwrap_or(true)),
     }
 }
 

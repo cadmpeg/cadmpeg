@@ -400,7 +400,7 @@ fn a_zero_field_instance_is_refused_with_a_fact() {
         facts.unresolved,
         [AttributeUnresolved::InstanceRefused {
             offset: fixture.offsets[2],
-            xmt: Some(40),
+            xmt: 40,
         }]
     );
 }
@@ -448,8 +448,53 @@ fn a_definition_without_a_unique_identifier_is_refused_with_a_fact() {
         facts.unresolved,
         [AttributeUnresolved::DefinitionRefused {
             offset: fixture.offsets[0],
+            xmt: 50,
         }]
     );
+}
+
+/// Scanned declarations with one unreadable field each: a null type id, an
+/// action code outside its domain, and a field-name reference whose remainder
+/// word -32768 has no magnitude (`parasolid.md` §1).
+fn declarations_with_an_unreadable_field() -> [Vec<u8>; 3] {
+    let mut names = definition(50, 60, 8000, [0; 8], 1, &FLAGS_14, &[1]);
+    let field_names = 24;
+    names.splice(field_names..field_names + 2, [0x80, 0x00, 0, 1]);
+    [
+        definition(50, 60, 0, [0; 8], 1, &FLAGS_14, &[1]),
+        definition(50, 60, 8000, [7, 0, 0, 0, 0, 0, 0, 0], 1, &FLAGS_14, &[1]),
+        names,
+    ]
+}
+
+#[test]
+fn a_scanned_declaration_with_an_unreadable_field_is_refused_with_a_fact() {
+    for declaration in declarations_with_an_unreadable_field() {
+        let mut bytes = key(60, "CLASS");
+        let offset = bytes.len();
+        bytes.extend(declaration);
+
+        let facts = attribute_facts(&bytes).unwrap();
+        assert_eq!(facts.path, AttributeFactsPath::Scanned);
+        assert!(facts.classes.is_empty());
+        assert_eq!(
+            facts.unresolved,
+            [AttributeUnresolved::DefinitionRefused { offset, xmt: 50 }]
+        );
+        assert!(facts.refused_definitions().eq([50]));
+    }
+}
+
+#[test]
+fn a_scanned_tag_value_without_a_known_identifier_states_no_declaration() {
+    for declaration in declarations_with_an_unreadable_field() {
+        let mut bytes = key(61, "CLASS");
+        bytes.extend(declaration);
+
+        let facts = attribute_facts(&bytes).unwrap();
+        assert!(facts.classes.is_empty());
+        assert!(facts.unresolved.is_empty());
+    }
 }
 
 #[test]
@@ -507,7 +552,50 @@ fn a_scanned_declaration_with_contradicting_extents_is_recorded() {
         .unresolved
         .contains(&AttributeUnresolved::OwnerFlagExtentUnresolved {
             offset: definition_offset,
+            xmt: 50,
         }));
+}
+
+#[test]
+fn scanned_copies_of_one_record_are_one_record() {
+    let mut bytes = Vec::new();
+    for _ in 0..2 {
+        bytes.extend(key(60, "CLASS"));
+        bytes.extend(definition(50, 60, 8000, [0; 8], 1, &[1; 16], &[1]));
+        bytes.extend(instance(40, 7, 50, 100, &[101]));
+        bytes.extend(integers(101, &[5]));
+    }
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert_eq!(facts.path, AttributeFactsPath::Scanned);
+    assert_eq!(facts.classes.len(), 1);
+    assert_eq!(facts.instances.len(), 1);
+    assert_eq!(
+        facts.instances[0].fields,
+        [AttributeFieldValue::Integer(vec![5])]
+    );
+    assert!(facts.unresolved.is_empty());
+}
+
+#[test]
+fn a_scanned_value_identity_that_states_two_values_is_unresolved() {
+    let mut bytes = key(60, "CLASS");
+    bytes.extend(definition(50, 60, 8000, [0; 8], 1, &[1; 16], &[1]));
+    let instance_offset = bytes.len();
+    bytes.extend(instance(40, 7, 50, 100, &[101]));
+    bytes.extend(integers(101, &[5]));
+    bytes.extend(integers(101, &[6]));
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert_eq!(facts.instances[0].fields, [AttributeFieldValue::Unresolved]);
+    assert_eq!(
+        facts.unresolved,
+        [AttributeUnresolved::ValueUnresolved {
+            instance_offset,
+            field_ordinal: 0,
+            reference: 101,
+        }]
+    );
 }
 
 #[test]
@@ -531,6 +619,7 @@ fn a_scanned_declaration_without_an_extent_is_recorded() {
         facts.unresolved,
         [AttributeUnresolved::OwnerFlagExtentUnresolved {
             offset: definition_offset,
+            xmt: 50,
         }]
     );
 }

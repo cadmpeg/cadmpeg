@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact restatements that let the writer encode a document in IGES entities.
 
-use super::rational_support::{LoopSpan, Revolved};
+use super::rational_support::{face_sides, v_periodic, LoopSpan};
 use super::{
     edge_span, effective_topology_tolerance, flatten_curve, lifted_pcurve, polyline_knots,
     polyline_parameters, reverse_nurbs, solved_curve, topology_edge_explicit_tolerance,
@@ -14,6 +14,7 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
+use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -83,7 +84,7 @@ pub(super) fn state_pcurves<'ir>(
         let plane = match &surface.geometry {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) => plane,
             SurfaceGeometry::Solved(geometry) => {
-                if let Some(form) = Revolved::of(geometry).filter(|_| unstated) {
+                if let Some(form) = RevolvedForm::of(geometry).filter(|_| unstated) {
                     if let Some(segments) =
                         revolved_loop_segments(ctx, &index, surface, &form, &loops)?
                     {
@@ -153,41 +154,13 @@ fn plane_pcurve(
         (nurbs, span.range)
     };
     let tolerance = effective_topology_tolerance(topology_edge_explicit_tolerance(index, edge));
-    let origin = plane.origin().get();
-    let normal = plane.frame().axis().as_raw();
-    let u_axis = plane.frame().reference().as_raw();
-    let v_axis = plane.frame().binormal();
-    let v_axis = v_axis.as_raw();
-    let points = nurbs
-        .control_points()
-        .into_iter()
-        .map(|point| {
-            let point = point.get();
-            let offset = cadmpeg_ir::math::Vector3::new(
-                point.x - origin.x,
-                point.y - origin.y,
-                point.z - origin.z,
-            );
-            (offset.dot(*normal).abs() <= tolerance)
-                .then(|| Point2::new(offset.dot(*u_axis), offset.dot(*v_axis)))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let weights = nurbs.weights().map(|weights| {
-        weights
-            .into_iter()
-            .map(cadmpeg_ir::scalar::NonZeroReal::get)
-            .collect()
-    });
-    let knots = nurbs
-        .knots()
-        .finite_knots()
-        .map(FiniteReal::get)
-        .collect::<Vec<_>>();
-    let nurbs =
-        PcurveNurbs::from_lanes(nurbs.degree(), knots, points, weights, nurbs.periodic()).ok()?;
+    let image = plane.image(&SolvedCurveGeometry::Nurbs(nurbs)).ok()??;
+    if image.departure.offset > tolerance {
+        return None;
+    }
     Some(Pcurve {
         id,
-        geometry: PcurveGeometry::Nurbs { nurbs },
+        geometry: image.pcurve,
         metadata: PcurveMetadata::general(None, Some(range), None),
     })
 }
@@ -237,82 +210,38 @@ impl Segment<'_> {
     }
 }
 
-/// The parameter lines of `form` that an edge line or circle can lie on,
-/// with the edge point at each edge parameter and the edge tolerance.
-struct Candidates<'ir> {
-    segments: Vec<Segment<'ir>>,
-    edge_point: Box<dyn Fn(f64) -> Point3>,
-    tolerance: f64,
-}
-
-fn segment_candidates<'ir>(
+/// The parameter line of `form` that the edge line or circle of `coedge` can
+/// lie on, and the carrier of the edge.
+fn segment_candidate<'ir>(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'ir>,
-    form: &Revolved,
+    form: &RevolvedForm,
     coedge: &'ir Coedge,
-) -> Option<Candidates<'ir>> {
+) -> Option<(Segment<'ir>, CurveGeometry)> {
     let edge = index.edges.get(coedge.edge.as_str()).copied()?;
     let curve = index.curves.get(edge.curve()?.as_str()).copied()?;
     let geometry = flatten_curve(solved_curve(curve).ok()?).ok()?;
     let span = edge_span(ctx, index, edge, &geometry).ok()?;
     let range = span.range.finite_components().map(FiniteReal::get);
     let mid = 0.5 * (range[0] + range[1]);
-    let tolerance = effective_topology_tolerance(topology_edge_explicit_tolerance(index, edge));
-    let (at, rates): (Box<dyn Fn(f64) -> Point3>, Vec<Point2>) = match geometry.solved()? {
-        SolvedCurveGeometry::Line(line) => {
-            let origin = line.origin().get();
-            let direction = *line.direction().as_raw();
-            (
-                Box::new(move |parameter| {
-                    Point3::new(
-                        direction.x.mul_add(parameter, origin.x),
-                        direction.y.mul_add(parameter, origin.y),
-                        direction.z.mul_add(parameter, origin.z),
-                    )
-                }),
-                vec![Point2::new(0.0, direction.dot(form.z_axis))],
-            )
-        }
-        SolvedCurveGeometry::Circle(circle) => {
-            let center = circle.center().get();
-            let x_axis = *circle.frame().reference().as_raw();
-            let y_axis = *circle.frame().binormal().as_raw();
-            let radius = circle.radius().get();
-            let turn = circle.frame().axis().as_raw().dot(form.z_axis).signum();
-            (
-                Box::new(move |parameter: f64| {
-                    let (sin, cos) = parameter.sin_cos();
-                    Point3::new(
-                        center.x + radius * cos.mul_add(x_axis.x, sin * y_axis.x),
-                        center.y + radius * cos.mul_add(x_axis.y, sin * y_axis.y),
-                        center.z + radius * cos.mul_add(x_axis.z, sin * y_axis.z),
-                    )
-                }),
-                vec![
-                    Point2::new(turn, 0.0),
-                    Point2::new(0.0, 1.0),
-                    Point2::new(0.0, -1.0),
-                ],
-            )
-        }
-        _ => return None,
+    let carrier @ (SolvedCurveGeometry::Line(_) | SolvedCurveGeometry::Circle(_)) =
+        geometry.solved()?
+    else {
+        return None;
     };
-    let mid_uv = form.parameters(at(mid))?;
-    Some(Candidates {
-        segments: rates
-            .into_iter()
-            .map(|rate| Segment {
-                coedge,
-                range,
-                mid,
-                mid_uv,
-                rate,
-                tolerance,
-            })
-            .collect(),
-        edge_point: at,
-        tolerance,
-    })
+    let PcurveGeometry::Line(line) = form.image(carrier, mid)?.pcurve else {
+        return None;
+    };
+    let (origin, rate) = (line.origin().get(), *line.direction().as_raw());
+    let segment = Segment {
+        coedge,
+        range,
+        mid,
+        mid_uv: Point2::new(rate.u.mul_add(mid, origin.u), rate.v.mul_add(mid, origin.v)),
+        rate,
+        tolerance: effective_topology_tolerance(topology_edge_explicit_tolerance(index, edge)),
+    };
+    Some((segment, geometry))
 }
 
 /// The edge line or circle of `coedge` stated on one parameter line of
@@ -321,34 +250,35 @@ fn revolved_segment<'ir>(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'ir>,
     surface: &Surface,
-    form: &Revolved,
+    form: &RevolvedForm,
     coedge: &'ir Coedge,
 ) -> Result<Option<Segment<'ir>>, CodecError> {
-    let Some(candidates) = segment_candidates(ctx, index, form, coedge) else {
+    let Some((segment, carrier)) = segment_candidate(ctx, index, form, coedge) else {
         return Ok(None);
     };
-    'candidates: for segment in candidates.segments {
-        let [start, end] = segment.range;
-        for step in 0..=SEGMENT_SAMPLES {
-            let parameter =
-                (end - start).mul_add(f64::from(step) / f64::from(SEGMENT_SAMPLES), start);
-            let uv = segment.at(parameter);
-            let point = finite_or_refusal(cadmpeg_ir::eval::model_surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
-                &index.model,
-                &surface.geometry,
-                uv.u,
-                uv.v,
-            ))?;
-            if !point.is_some_and(|point| {
-                point.get().distance((candidates.edge_point)(parameter)) <= candidates.tolerance
-            }) {
-                continue 'candidates;
-            }
+    let [start, end] = segment.range;
+    for step in 0..=SEGMENT_SAMPLES {
+        let parameter = (end - start).mul_add(f64::from(step) / f64::from(SEGMENT_SAMPLES), start);
+        let uv = segment.at(parameter);
+        let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx);
+        let on_edge = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
+            admission, &carrier, parameter,
+        ))?;
+        let on_support = finite_or_refusal(cadmpeg_ir::eval::model_surface_point(
+            admission,
+            &index.model,
+            &surface.geometry,
+            uv.u,
+            uv.v,
+        ))?;
+        let meets = on_edge
+            .zip(on_support)
+            .is_some_and(|(edge, support)| edge.get().distance(support.get()) <= segment.tolerance);
+        if !meets {
+            return Ok(None);
         }
-        return Ok(Some(segment));
     }
-    Ok(None)
+    Ok(Some(segment))
 }
 
 /// The checked parameter line of each coedge in `loops`, by loop, or none
@@ -357,7 +287,7 @@ fn revolved_loop_segments<'ir>(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'ir>,
     surface: &Surface,
-    form: &Revolved,
+    form: &RevolvedForm,
     loops: &[&cadmpeg_ir::topology::Loop],
 ) -> Result<Option<Vec<Vec<Segment<'ir>>>>, CodecError> {
     let mut segments = Vec::new();
@@ -531,7 +461,7 @@ fn revolved_pcurves(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'_>,
     surface: &Surface,
-    form: &Revolved,
+    form: &RevolvedForm,
     sense: Sense,
     loops: Vec<Vec<Segment<'_>>>,
 ) -> Result<Option<ComputedPcurves>, CodecError> {
@@ -539,7 +469,7 @@ fn revolved_pcurves(
         let turns = |value: f64| (value / TAU).round() * TAU;
         Point2::new(
             turns(delta.u),
-            if form.v_periodic() {
+            if v_periodic(form) {
                 turns(delta.v)
             } else {
                 0.0
@@ -570,7 +500,7 @@ fn revolved_pcurves(
             extent: [chain.extent(0), chain.extent(1)],
         })
         .collect::<Vec<_>>();
-    let Some((shifts, _)) = form.face_sides(sense, &spans) else {
+    let Some((shifts, _)) = face_sides(form, sense, &spans) else {
         return Ok(None);
     };
     for (chain, shift) in chains.iter_mut().zip(shifts) {

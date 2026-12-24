@@ -1,7 +1,7 @@
 //! Dimensioned sketch geometry and radial circle records.
 
 use super::grid::GridCoordinate;
-use cadmpeg_core::collections::unique_values;
+use cadmpeg_core::decode::unique_index;
 
 use super::endpoints::{
     compact_indexed_curve_record_end, marker_profile_curve_role, minor_arc_angles,
@@ -1380,7 +1380,7 @@ fn reconcile_direct_circle_dimension_carriers(
             continue;
         };
         let markers_by_id = markers_by_id.get_or_insert_with(|| {
-            unique_values(
+            unique_index(
                 inputs
                     .markers(feature)
                     .iter()
@@ -1395,7 +1395,7 @@ fn reconcile_direct_circle_dimension_carriers(
             continue;
         }
         let typed_circles = typed_circles.get_or_insert_with(|| {
-            unique_values(entities.iter().filter_map(|entity| {
+            unique_index(entities.iter().filter_map(|entity| {
                 let carrier = (
                     entity.native_ref.as_deref()?,
                     entity.geometry_ref.as_deref()?,

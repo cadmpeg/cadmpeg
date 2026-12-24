@@ -1,5 +1,6 @@
 use super::point_data::{PointDataVersion, POINT_DATA_TYPE_GUID};
 use crate::bytes::reference_fields::{read_reference_fields, ReadField};
+use crate::design::decode::property_block::PropertyType;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_axes::{
@@ -272,15 +273,15 @@ impl<'a> Reader<'a> {
             let value = match prefix.properties[index]
                 .intrinsic_type
                 .value()
-                .map(String::as_str)
+                .and_then(|name| PropertyType::named(name.as_str()))
             {
-                Some("IntrinsicMetaTypeuint64") => match self.read(View::req_u64_le) {
+                Some(PropertyType::Unsigned) => match self.read(View::req_u64_le) {
                     ReadField::Value(value) => {
                         ReadField::Value(AxisCarrierPropertyValue::Unsigned(value))
                     }
                     _ => ReadField::Unread,
                 },
-                Some("IntrinsicMetaTypedouble") => match self.real() {
+                Some(PropertyType::Real) => match self.real() {
                     ReadField::Value(value) => {
                         ReadField::Value(AxisCarrierPropertyValue::Real(value))
                     }
@@ -549,7 +550,7 @@ fn point_data(
 
 #[derive(Clone, Copy)]
 pub(super) struct WorkAxisRegistrations<'a> {
-    pub(super) entities: &'a HashMap<u64, (&'a str, u32)>,
+    pub(super) entities: &'a crate::design::decode::meta::StreamTypes<'a>,
     pub(super) classes: &'a HashMap<u32, (&'a str, u32)>,
 }
 

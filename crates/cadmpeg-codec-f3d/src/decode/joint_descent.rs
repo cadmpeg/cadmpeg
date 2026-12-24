@@ -227,7 +227,7 @@ pub(crate) fn bind_linked_operand(
 struct CompleteJointScopes<'t> {
     types: &'t [crate::records::entity_header::SegmentType],
     types_by_stream:
-        std::collections::HashMap<String, std::collections::HashMap<u64, (&'t str, u32)>>,
+        std::collections::HashMap<String, crate::design::decode::meta::StreamTypes<'t>>,
     ids: std::collections::BTreeSet<String>,
 }
 

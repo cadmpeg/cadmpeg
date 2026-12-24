@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::assembly::constraints::MM_PER_CM;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Serialize};
 
 /// A finite matrix whose implicit cells agree with its compact encoding masks.
@@ -72,9 +74,10 @@ impl CompactMatrix {
         self.matrix.map(|row| row.map(FiniteReal::get))
     }
 
-    /// The admitted matrix cells for transfer into a checked transform.
-    pub(crate) fn checked_rows(&self) -> [[FiniteReal; 4]; 4] {
-        self.matrix
+    /// The placement in millimetres that the matrix states in centimetres. A
+    /// matrix whose bottom row is not `0 0 0 1` states none.
+    pub(crate) fn placement(&self) -> Option<Transform> {
+        Transform::from_matrix(self.rows())?.scaled_translation(PositiveReal::new(MM_PER_CM)?)
     }
 }
 
