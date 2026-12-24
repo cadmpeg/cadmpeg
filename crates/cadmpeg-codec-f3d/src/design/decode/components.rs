@@ -722,7 +722,6 @@ where
     let entity = |record: u64| Some(components?.roots.get(&record)?.root_entity);
     let mut records = BTreeSet::new();
     let mut guids = BTreeSet::new();
-    let mut entities = BTreeSet::new();
     let mut below = BTreeMap::<u64, Vec<u64>>::new();
     let mut above = BTreeMap::<u64, Vec<u64>>::new();
     for other in occurrences
@@ -732,7 +731,6 @@ where
         records.insert(other.component_record_index);
         guids.insert(other.component_guid.as_str().to_ascii_lowercase());
         if let Some(target) = entity(other.component_record_index) {
-            entities.insert(target);
             below.entry(other.owner_entity).or_default().push(target);
             above.entry(target).or_default().push(other.owner_entity);
         }
@@ -750,7 +748,7 @@ where
         .and_then(|components| components.root_component)
         .and_then(entity);
     let placed = reach(&below, root.into_iter().collect());
-    entities.extend(reach(&above, placed.into_iter().collect()));
+    let entities = reach(&above, placed.into_iter().collect());
     let yielded = take_where(occurrences, |occurrence| {
         occurrence.has_fixed_source_record()
             && (records.contains(&occurrence.component_record_index)
@@ -2838,7 +2836,7 @@ mod tests {
             root_component: Some(10),
             ..Default::default()
         };
-        for (record, root_entity) in [(10, 11), (20, 21), (25, 21), (30, 31), (40, 41), (50, 51)] {
+        for (record, root_entity) in [(10, 11), (20, 21), (30, 31), (40, 41), (50, 51)] {
             components.roots.insert(
                 record,
                 super::ComponentDefinition {
@@ -2892,10 +2890,6 @@ mod tests {
                 [1, 2, 3]
             );
         }
-        // Two definition records of one component.
-        let revised = [sourced(1, 25, 11), plain(2, 20, 11)];
-        assert_eq!(left_of(&revised, true), [2]);
-        assert_eq!(left_of(&revised, false), [1, 2]);
         // One component GUID under two records without a definition.
         let mut named = sourced(1, 60, 11);
         named.component_guid = "ABCDEF00-0000-4000-8000-000000000070"

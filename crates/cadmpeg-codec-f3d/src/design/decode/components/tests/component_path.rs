@@ -318,55 +318,28 @@ fn a_typed_element_whose_type_names_the_other_kind_stays_unclassified() {
     assert_eq!(kinds(&disagreeing), [Kind::Other, Kind::Other]);
 }
 
-/// The occurrence records and the paths that the decoder keeps of a stream with
-/// `frames` as occurrence records 20, 21 and so on, a path to record 21, and two
-/// component definition records 10 and 12 of the component entity 17.
-fn kept_of(frames: &[Vec<u8>]) -> (Vec<u32>, usize) {
+/// The occurrence records that the decoder keeps of a design with the
+/// occurrences 401 to 404 of the components 200 and 300, the root component 100
+/// and the record 600: a frame with a source reference that places `component`.
+fn kept_beside_a_sourced_frame(component: u64) -> Vec<u32> {
     use std::io::{Cursor, Write};
 
-    const COMPONENT_TYPE: &str = "11111111-2222-3333-4444-555555555555";
-    const OCCURRENCE_TYPE: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
-    let mut bulk = Vec::new();
-    let mut index = Vec::new();
-    let mut add = |entity: u64, tag: &[u8; 3], record: &[u8]| {
-        let start = bulk.len();
-        index.push((entity, cadmpeg_core::decode::u64_from_index(start)));
-        bulk.extend_from_slice(record);
-        bulk[start + 4..start + 7].copy_from_slice(tag);
-        bulk[start + 7..start + 15].copy_from_slice(&entity.to_le_bytes());
-    };
-    for (definition, uuid) in [
-        (10, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1"),
-        (12, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee2"),
-    ] {
-        let mut record = 3_u32.to_le_bytes().to_vec();
-        record.extend_from_slice(&[0; 13]);
-        record.push(1);
-        record.extend_from_slice(&17_u64.to_le_bytes());
-        record.extend_from_slice(&[0; 2]);
-        record.extend_from_slice(&36_u32.to_le_bytes());
-        record.extend(uuid.encode_utf16().flat_map(u16::to_le_bytes));
-        add(definition, b"256", &record);
-    }
-    let occurrences = (20_u64..).take(frames.len()).collect::<Vec<_>>();
-    for (record, frame) in occurrences.iter().zip(frames) {
-        add(*record, b"257", frame);
-    }
-    let path = path_carrier_with_tail(100, &[(10, 0), (21, 0)], translation(0.5), true);
-    add(100, b"258", &path);
-    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[
-            (
-                COMPONENT_TYPE,
-                "21F379C8-CAFD-4985-B461-767673A4C502",
-                0,
-                "Component",
-                &[10, 12, 17],
-            ),
-            (OCCURRENCE_TYPE, "", 0, "Component", &occurrences),
-            (PATH_TYPE, "", 0, "CommonData", &[100]),
-        ],
-        &index,
+    let mut frame = super::plain_fixed_frame(true);
+    frame[25..33].copy_from_slice(&component.to_le_bytes());
+    frame[198..206].copy_from_slice(&component.to_le_bytes());
+    let frame = super::with_source_reference(frame, 196);
+    // The primary extent of the record ends before its paired header.
+    let end = crate::metastream::next_indexed_record_offset(&frame, 1).unwrap();
+    let (bulk, meta) = crate::test_support::component_design::nested_local_component_design_with(
+        &[],
+        &[],
+        &[crate::test_support::component_design::ExtraRecord {
+            type_guid: "11111111-2222-3333-4444-555555555555",
+            version: 0,
+            module: "Component",
+            entity: 600,
+            payload: frame[crate::layout::indexed_design_record_header::LEN..end].to_vec(),
+        }],
     );
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -384,32 +357,22 @@ fn kept_of(frames: &[Vec<u8>]) -> (Vec<u32>, usize) {
             super::super::decode_component_occurrences(ctx, scan).unwrap()
         })
     });
-    (
-        decoded
-            .occurrences
-            .iter()
-            .map(|occurrence| occurrence.record_index)
-            .collect(),
-        decoded.paths.len(),
-    )
+    let mut kept = decoded
+        .occurrences
+        .iter()
+        .map(|occurrence| occurrence.record_index)
+        .collect::<Vec<_>>();
+    kept.sort_unstable();
+    kept
 }
 
-/// A frame with a source reference that places the component of another frame
-/// leaves the stream before the paths bind, by the definition records of the
-/// stream.
+/// The decoder drops a frame with a source reference that places a component of
+/// another frame, or the root component, which only the definition records name.
 #[test]
-fn a_stream_keeps_one_frame_form_for_each_component() {
-    use super::{plain_fixed_frame, with_source_reference};
-    let plain = plain_fixed_frame(false);
-    let frame = |component: u64| {
-        let mut frame = plain_fixed_frame(true);
-        frame[25..33].copy_from_slice(&component.to_le_bytes());
-        frame[198..206].copy_from_slice(&component.to_le_bytes());
-        // Another component GUID and another occurrence key.
-        frame[48] ^= 1;
-        frame[124] ^= 1;
-        with_source_reference(frame, 196)
-    };
-    assert_eq!(kept_of(&[plain.clone(), frame(12)]), (vec![20], 0));
-    assert_eq!(kept_of(&[plain, frame(14)]), (vec![20, 21], 1));
+fn a_design_keeps_a_sourced_frame_only_of_a_component_that_no_other_frame_places() {
+    const OTHERS: [u32; 4] = [401, 402, 403, 404];
+    for placed in [300, 100] {
+        assert_eq!(kept_beside_a_sourced_frame(placed), OTHERS, "{placed}");
+    }
+    assert_eq!(kept_beside_a_sourced_frame(700), [401, 402, 403, 404, 600]);
 }
