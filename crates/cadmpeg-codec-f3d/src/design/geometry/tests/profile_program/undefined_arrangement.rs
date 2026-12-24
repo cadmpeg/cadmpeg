@@ -196,17 +196,11 @@ fn the_second_search_of_an_undefined_arrangement_has_its_own_budget() {
 #[test]
 fn an_undefined_arrangement_has_no_face_that_another_curve_bounds() {
     let (sketch, mut entities) = with_splines((200.0, -1.0));
-    let corner = Point2::new;
-    for (name, start, end) in [
-        ("next-top", corner(10.0, 10.0), corner(20.0, 10.0)),
-        ("next-right", corner(20.0, 10.0), corner(20.0, 0.0)),
-    ] {
-        entities.push(SketchEntity::new(
-            entity_id(name),
-            sketch.id.clone(),
-            SketchGeometry::line(start, end).unwrap(),
-        ));
-    }
+    entities.push(SketchEntity::new(
+        entity_id("slant"),
+        sketch.id.clone(),
+        SketchGeometry::line(Point2::new(10.0, 10.0), Point2::new(20.0, 0.0)).unwrap(),
+    ));
     let focus = entities[..4]
         .iter()
         .map(|side| side.id().clone())
@@ -230,7 +224,7 @@ fn an_undefined_arrangement_has_no_face_that_another_curve_bounds() {
 }
 
 #[test]
-fn an_undefined_arrangement_has_no_face_that_its_that_its_unread_part_can_reach() {
+fn an_undefined_arrangement_has_no_face_that_its_unread_part_can_reach() {
     let (sketch, entities) = with_splines((5.0, 1.0));
     assert_eq!(selects_the_square(&sketch, &entities), [false; 2]);
 }
