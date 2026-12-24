@@ -225,6 +225,61 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
 }
 
 #[test]
+fn a_head_that_stores_the_identity_zero_is_above_the_states_before_it() {
+    use crate::test_support::history_stream::{one_edge_update_smbh, unnumber_head};
+
+    let numbered = one_edge_update_smbh(|edge| edge.parameter_end = 0.5);
+    let mut bytes = numbered.clone();
+    unnumber_head(&mut bytes);
+    let states = |bytes: &[u8]| {
+        super::state_ids(&blob(bytes))
+            .expect("state headers")
+            .into_keys()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(states(&numbered), [2, 3, 4]);
+    assert_eq!(states(&bytes), [2, 3, super::UNNUMBERED_HEAD]);
+    let read = |bytes: &[u8]| {
+        let want = Want {
+            state: 3,
+            consumed: BTreeSet::new(),
+        };
+        crate::test_support::with_decode_context(|ctx| {
+            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+            let mut states = Collected::default();
+            let read = reader
+                .read(
+                    ctx,
+                    &blob(bytes),
+                    &HeadBodies {
+                        prefix: "",
+                        current: &BTreeSet::new(),
+                        keys: &BTreeSet::new(),
+                        ordinal_keys: false,
+                        unnamed: true,
+                        unconsumed: &BTreeSet::new(),
+                    },
+                    &BTreeSet::from([want]),
+                    &mut states,
+                )
+                .expect("no ceiling")
+                .expect("history read");
+            let [(_, Ok(records))] = states.0.as_slice() else {
+                panic!("the state before the head: {:#?}", states.0);
+            };
+            (read.head, records.records.clone())
+        })
+    };
+    let (head, before) = read(&bytes);
+    assert_eq!(head, super::UNNUMBERED_HEAD);
+    assert_eq!(super::stored_id(head), 0);
+    let (numbered_head, numbered_before) = read(&numbered);
+    assert_eq!(numbered_head, 4);
+    assert!(!before.edges.is_empty());
+    assert_eq!(before, numbered_before);
+}
+
+#[test]
 fn a_plain_want_of_the_head_state_holds_its_unnamed_bodies_only_where_the_states_keep_them() {
     let bytes = crate::history::tests::budgets::geometry_history(true);
     let blob = blob(&bytes);
