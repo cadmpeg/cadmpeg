@@ -17,7 +17,7 @@ use super::typed_relations::sketch_entity_contains_point;
 use crate::design_read::sketches::SketchEntity;
 use crate::sole::{only_match, only_pair};
 
-/// Points closer than one cell of this size are one point.
+/// Points in one cell of this size are one point.
 const POINT_QUANTUM: f64 = 1.0e-8;
 
 /// A point of a sketch and its position.
@@ -41,7 +41,7 @@ impl<'a> SketchRelationEntities<'a> {
     }
 
     /// `place` with its position, where it is a point.
-    pub(super) fn point<'p>(self, place: Place<'p, SketchEntityId>) -> Option<PointAt<'p>> {
+    pub(super) fn point(self, place: Place<'_, SketchEntityId>) -> Option<PointAt<'_>> {
         let entity = find_profile_entity(self.sketch_entities, place.0)?;
         Some((place, measure::position(entity, place.1)?))
     }

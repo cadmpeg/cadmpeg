@@ -41,10 +41,10 @@ pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
     ) -> [Place<'a, SketchEntityId>; 2] {
         [(first, None), (second, None)]
     }
-    fn distance<'a>(
-        between: [Place<'a, SketchEntityId>; 2],
+    fn distance(
+        between: [Place<'_, SketchEntityId>; 2],
         along: DistanceAxis<Planar>,
-    ) -> StatedRelation<'a, Planar> {
+    ) -> StatedRelation<'_, Planar> {
         StatedRelation::Distance {
             between,
             along,

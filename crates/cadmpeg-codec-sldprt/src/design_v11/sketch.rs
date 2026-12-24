@@ -1304,12 +1304,18 @@ fn restate(
                 minted.push(parameter);
             }
         }
-        constraints.extend(statement.constraints(
-            constraint.id.clone(),
-            &record.id,
-            native_options(constraint.definition.kind()),
-            constraint.native_ref.clone().and_then(native_record_id),
-        ));
+        constraints.extend(
+            statement.constraints(
+                constraint.id.clone(),
+                &record.id,
+                native_options(constraint.definition.kind()),
+                constraint
+                    .native_ref
+                    .clone()
+                    .and_then(native_record_id)
+                    .as_ref(),
+            ),
+        );
     }
     out.bound.extend(bound);
     out.driven.extend(minted.parameters);

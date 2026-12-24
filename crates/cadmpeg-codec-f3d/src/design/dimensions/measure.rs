@@ -9,7 +9,7 @@ const EPS_EQUAL_LENGTH: f64 = 1.0e-9;
 const EPS_EQUAL_ANGLE: f64 = 1.0e-9;
 const EPS_PARALLEL_LINES: f64 = 1.0e-9;
 const EPS_LINE_LENGTH: f64 = 1.0e-12;
-const MAX_ANGLE_OF_LINEAR_TOLERANCE: f64 = 1.0e-4;
+const EPS_ANGLE_OF_ENDS: f64 = 1.0e-4;
 
 /// The largest difference of two equal lengths, where the greater is `size`.
 pub(super) fn length_tolerance(size: f64, linear_tolerance: f64) -> f64 {
@@ -76,7 +76,7 @@ pub(super) fn angle_matches(
         .flatten()
         .fold(f64::INFINITY, f64::min);
     let of_ends = if linear_tolerance.is_finite() && shorter > EPS_LINE_LENGTH {
-        (linear_tolerance / shorter).min(MAX_ANGLE_OF_LINEAR_TOLERANCE)
+        (linear_tolerance / shorter).min(EPS_ANGLE_OF_ENDS)
     } else {
         0.0
     };

@@ -897,12 +897,18 @@ fn restate(
                 constraint.id
             )));
         }
-        out.constraints.extend(statement.constraints(
-            constraint.id.clone(),
-            &record.id,
-            relations::native_options(&constraint.definition),
-            constraint.native_ref.clone().and_then(native_record_id),
-        ));
+        out.constraints.extend(
+            statement.constraints(
+                constraint.id.clone(),
+                &record.id,
+                relations::native_options(&constraint.definition),
+                constraint
+                    .native_ref
+                    .clone()
+                    .and_then(native_record_id)
+                    .as_ref(),
+            ),
+        );
     }
     out.records.push(Sketch {
         loops: Vec::new(),

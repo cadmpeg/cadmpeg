@@ -16,6 +16,7 @@ use super::selection::PrincipalEntity;
 use super::stated_relation::{EntityClass, Place, StatedRelation};
 use crate::geometry::InlineCurve;
 use crate::math::{portable::Portable, Vector3};
+use crate::topology::IncreasingParameterInterval;
 use crate::units::{FinitePoint2, Tolerances};
 
 /// How exact the solved coordinates of a sketch are.
@@ -372,7 +373,7 @@ impl Shape {
                 };
                 let origin = line.origin().get();
                 let direction = Vector3::from(line.direction());
-                let start = curve.range.map_or(0.0, |range| range.lower());
+                let start = curve.range.map_or(0.0, IncreasingParameterInterval::lower);
                 Some(Self::Line(Straight {
                     through: Vector3::new(origin.x, origin.y, origin.z) + direction.scale(start),
                     direction,

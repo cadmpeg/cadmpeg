@@ -265,7 +265,7 @@ fn each_constraint_of_a_record_refers_to_the_record() {
         SketchConstraintId::mint("test:design:constraint#7").expect("constraint"),
         &SketchId::mint("test:design:sketch#1").expect("sketch"),
         options.clone(),
-        Some(record.clone()),
+        Some(&record),
     );
     let found = constraints
         .iter()

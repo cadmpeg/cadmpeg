@@ -168,12 +168,18 @@ pub(super) fn restate(
             let native = stated.native(qualified(name), operands, &mut places, values);
             Statement::Relations(native, Vec::new())
         });
-        out.spatial_constraints.extend(statement.constraints(
-            id,
-            &record.id,
-            options(kind),
-            constraint.native_ref.clone().and_then(native_record_id),
-        ));
+        out.spatial_constraints.extend(
+            statement.constraints(
+                id,
+                &record.id,
+                options(kind),
+                constraint
+                    .native_ref
+                    .clone()
+                    .and_then(native_record_id)
+                    .as_ref(),
+            ),
+        );
     }
     out.spatial.push(SpatialSketch {
         id: record.id.clone(),

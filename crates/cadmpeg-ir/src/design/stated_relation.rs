@@ -266,7 +266,7 @@ where
         id: S::Constraint,
         sketch: &S::Sketch,
         native_options: NativeOptions,
-        native_ref: Option<Identity>,
+        native_ref: Option<&Identity>,
     ) -> Vec<SketchConstraint<S>> {
         let Self::Relations(first, further) = self else {
             return Vec::new();
@@ -279,7 +279,7 @@ where
             active: None,
             native_options,
             source_settings: NativeOptions::new(),
-            native_ref: native_ref.clone(),
+            native_ref: native_ref.cloned(),
         };
         let further = further.into_iter().map(|(tail, relation)| {
             let id =
@@ -577,12 +577,15 @@ fn level<S: SketchSpace>(
     Some((a, Some(b)))
 }
 
+/// Two curves, and where they touch.
+type Touching<S> = ([Operand<S>; 2], Option<Contact<S>>);
+
 /// The curves that a tangency names or whose ends it names, and where they
 /// touch. `None` also where it names points that are not an end of each curve.
 fn touching<S: SketchSpace>(
     pair: [Place<'_, S::Entity>; 2],
     places: &mut impl SketchPlaces<S>,
-) -> Option<([Operand<S>; 2], Option<Contact<S>>)> {
+) -> Option<Touching<S>> {
     let end = |point| matches!(point, Some(CurvePoint::Start | CurvePoint::End));
     let contact = match pair.map(|(_, point)| point) {
         [None, None] => None,

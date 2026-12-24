@@ -10,6 +10,7 @@ use crate::decode::sketch::axis::SectionAxis;
 use cadmpeg_ir::design::ops::sketch::{
     Contact, DefiningRole, DistanceAxis, RadialMeasure, SketchRelation,
 };
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::design::units::Quantity;
 
 const RECORD: &str = "creo:featdefs:sketch#917";
