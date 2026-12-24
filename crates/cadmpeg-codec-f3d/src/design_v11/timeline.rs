@@ -526,9 +526,13 @@ pub(super) fn stated_item(stored: &Stored<'_>, operation: FeatureOperation) -> F
     }
 }
 
+/// The type of a timeline item that removes an occurrence of a component.
+const REMOVE_INSTANCE_TYPE: &str = "D3DC9613-9714-4DBE-99C4-0A76DB3327F1";
+
 /// The feature of an item that no feature of a scope states: its record type's
 /// family, or a native operation named by that type, suppressed as its scope
-/// states.
+/// states. A loss names the `Remove` of an occurrence, which has no neutral
+/// operation.
 fn unprojected_item(
     stream: &str,
     timeline: &DesignFeatureTimeline,
@@ -543,6 +547,12 @@ fn unprojected_item(
             flags.assumption_notes(&format!("feature {id}"), scope.commits_no_history_state()),
         );
     }
+    let guid = types.guid(record);
+    if guid.is_some_and(|guid| guid.eq_ignore_ascii_case(REMOVE_INSTANCE_TYPE)) {
+        losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
+            "feature {id}: the design operation is the Remove of a component occurrence and does not state which occurrence it removes."
+        )));
+    }
     Feature {
         unstated: None,
         id,
@@ -550,7 +560,7 @@ fn unprojected_item(
         suppressed: scope
             .and_then(DesignParameterScope::stored_suppression)
             .map(Dimension::Literal),
-        definition: definition(family_operation(types.guid(record).map_or_else(
+        definition: definition(family_operation(guid.map_or_else(
             || Family::Native("timeline-item".to_owned(), None),
             operation::type_family,
         ))),

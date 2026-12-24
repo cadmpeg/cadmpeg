@@ -282,12 +282,11 @@ mod face_support;
 mod tests;
 
 use super::feature::dimension::tail_displays;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::super::reader::{
-    bad, GlyphOutline, Ptr, Reader, Res, Stop, TextSize, WalkedCharFormat, WalkedCharacter,
-    WalkedText, V,
+    bad, ClassTable, GlyphOutline, Ptr, Reader, Res, Stop, TextSize, WalkedCharFormat,
+    WalkedCharacter, WalkedText, V,
 };
 use super::feature::dimension::SPATIAL_DIM_HANDLE;
 use super::feature::ref_plane::bare_face_context_at;
@@ -6091,7 +6090,7 @@ fn handles_before_short_tail(r: &Reader<'_>) -> Option<(usize, usize)> {
     let mut counter = r.counter;
     let mut classes: Vec<(u32, String)> = Vec::new();
     let mut objects: Vec<(u32, String)> = Vec::new();
-    let named = |list: &[(u32, String)], map: &HashMap<u32, Arc<str>>, index: u32| {
+    let named = |list: &[(u32, String)], map: &ClassTable, index: u32| {
         list.iter()
             .find(|(at, _)| *at == index)
             .map(|(_, class)| class.clone())

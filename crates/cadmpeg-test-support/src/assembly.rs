@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Records and queries of assembly fixtures.
 
+use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ops::assembly::Place;
+use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::transform::Transform;
@@ -32,6 +38,44 @@ pub fn part_definition(id: &str, bodies: Vec<BodyId>) -> ProductDefinition {
 pub fn translation(x: f64, y: f64, z: f64) -> Transform {
     Transform::affine([[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]])
         .expect("finite translation")
+}
+
+/// Adds a timeline whose one feature places `occurrence`, with its rollback
+/// after the feature where `built`, else before it.
+///
+/// # Panics
+///
+/// Panics if an identity of the timeline breaks the identity grammar.
+#[track_caller]
+pub fn push_placing_timeline(ir: &mut CadIr, occurrence: &OccurrenceId, built: bool) {
+    let feature = crate::design::feature_id("place");
+    let member = Member::Feature(feature.clone());
+    ir.design.features.push(crate::design::bare_feature(
+        feature,
+        FeatureOperation::Place(Box::new(Place {
+            occurrence: occurrence.clone(),
+            placement: None,
+            scale: None,
+            base: None,
+            constraints: Vec::new(),
+            packaged: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        })),
+    ));
+    ir.design.containers.push(Container::Ordered {
+        id: ContainerId::mint("test:design:timeline#place").expect("identity grammar"),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members: vec![member.clone()],
+        folders: Vec::new(),
+        rollback: Some(if built {
+            Rollback::End
+        } else {
+            Rollback::Before(member)
+        }),
+        placement: None,
+    });
 }
 
 /// The occurrences from a root definition's occurrence down to `id`, when
