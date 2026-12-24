@@ -12,6 +12,7 @@ use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::chart::Chart;
 use crate::geometry::{self, Nodes};
@@ -53,52 +54,30 @@ pub(crate) struct Traced {
     pub(crate) range: [f64; 2],
 }
 
-/// The point of `surface` that `point` projects to. Absent when the surface
-/// carrier is not one the evaluators project onto or the projection is not
-/// finite.
+/// The point of `surface` nearest to `point`. Absent for a surface without
+/// one: a kind that has no projection, and a point on the axis of a surface of
+/// revolution.
 fn project(
     ctx: &DecodeContext<'_>,
     surface: &SolvedSurfaceGeometry,
     point: Point3,
     seed: &mut Option<Point2>,
 ) -> Result<Option<Point3>, CodecError> {
-    match surface {
-        SolvedSurfaceGeometry::Plane(plane) => {
-            let normal = *plane.frame().axis().as_raw();
-            let height = point.vector_from(plane.origin().get()).dot(normal);
-            Ok(Some(point.translated(normal, -height)))
-        }
-        SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            let Some(uv) =
-                cadmpeg_ir::eval::nurbs_surface_parameter_near_point(ctx, nurbs, point, *seed)?
-            else {
-                return Ok(None);
-            };
-            let uv = uv.get();
-            *seed = Some(uv);
-            Ok(
-                cadmpeg_ir::eval::finite_or_refusal(
-                    cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, nurbs, uv.u, uv.v),
-                )?
-                .map(cadmpeg_ir::units::FinitePoint3::get),
-            )
-        }
-        SolvedSurfaceGeometry::Cylinder(_)
-        | SolvedSurfaceGeometry::Cone(_)
-        | SolvedSurfaceGeometry::Sphere(_)
-        | SolvedSurfaceGeometry::Torus(_) => {
-            let Some(uv) = cadmpeg_ir::eval::analytic_surface_parameters_solved(surface, point)
-            else {
-                return Ok(None);
-            };
-            let uv = uv.get();
-            Ok(cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::surface_point_solved(ctx, surface, uv.u, uv.v),
-            )?
-            .map(cadmpeg_ir::units::FinitePoint3::get))
-        }
-        _ => Ok(None),
-    }
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = surface else {
+        return Ok(surface.nearest_point(point).map(FinitePoint3::get));
+    };
+    let Some(uv) = cadmpeg_ir::eval::nurbs_surface_parameter_near_point(ctx, nurbs, point, *seed)?
+    else {
+        return Ok(None);
+    };
+    let uv = uv.get();
+    *seed = Some(uv);
+    Ok(
+        cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::nurbs_surface_point(
+            ctx, nurbs, uv.u, uv.v,
+        ))?
+        .map(FinitePoint3::get),
+    )
 }
 
 /// Seeds of the two projections.

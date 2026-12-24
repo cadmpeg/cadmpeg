@@ -314,7 +314,7 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
                 self.parameters = found.map(|(_, uv)| uv);
                 Ok(found.map(|(foot, _)| foot))
             }
-            Some(solved) => Ok(closest_point(solved, point)),
+            Some(solved) => Ok(solved.nearest_point(point).map(FinitePoint3::get)),
             None => Ok(None),
         }
     }
@@ -597,8 +597,11 @@ fn surface_normal(surface: &SolvedSurfaceGeometry, point: Point3) -> Option<Vect
         }
         SolvedSurfaceGeometry::Cone(cone) => {
             let axis = *cone.frame().axis().as_raw();
-            let (_, radial) = axial_parts(point, cone.origin().get(), axis)?;
+            let (along, radial) = axial_parts(point, cone.origin().get(), axis)?;
             let (sine, cosine) = cone.half_angle().get().portable_sin_cos();
+            // Past the apex the surface leans the other way.
+            let past_apex = (cone.radius().get() * cosine + along * sine) * cosine < 0.0;
+            let sine = if past_apex { -sine } else { sine };
             unit(Vector3::new(
                 cosine * radial.x - sine * axis.x,
                 cosine * radial.y - sine * axis.y,
@@ -610,8 +613,12 @@ fn surface_normal(surface: &SolvedSurfaceGeometry, point: Point3) -> Option<Vect
             let center = torus.center().get();
             let axis = *torus.frame().axis().as_raw();
             let (_, radial) = axial_parts(point, center, axis)?;
-            let tube_center = offset(center, &[(torus.major_radius().get(), radial)]);
-            unit(difference(point, tube_center))
+            let major = torus.major_radius().get();
+            let minor = torus.minor_radius().get().abs();
+            let [near, far] =
+                [major, -major].map(|arm| difference(point, offset(center, &[(arm, radial)])));
+            let miss = |arm: Vector3| (arm.norm() - minor).abs();
+            unit(if miss(far) < miss(near) { far } else { near })
         }
         _ => None,
     }
@@ -1462,63 +1469,6 @@ fn anchored_rolling_ball_section(
     Ok(settled)
 }
 
-/// The closest point on an analytic surface, or `None` for any other surface and
-/// for a point with no unique closest point.
-fn closest_point(surface: &SolvedSurfaceGeometry, point: Point3) -> Option<Point3> {
-    match surface {
-        SolvedSurfaceGeometry::Plane(plane) => {
-            let origin = plane.origin().get();
-            let normal = *plane.frame().axis().as_raw();
-            Some(offset(
-                point,
-                &[(-difference(point, origin).dot(normal), normal)],
-            ))
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            let origin = cylinder.origin().get();
-            let axis = *cylinder.frame().axis().as_raw();
-            let (along, radial) = axial_parts(point, origin, axis)?;
-            Some(offset(
-                origin,
-                &[(along, axis), (cylinder.radius().get(), radial)],
-            ))
-        }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            if (cone.ratio().get() - 1.0).abs() > f64::EPSILON {
-                return None;
-            }
-            let origin = cone.origin().get();
-            let axis = *cone.frame().axis().as_raw();
-            let (along, radial) = axial_parts(point, origin, axis)?;
-            let distance = difference(point, offset(origin, &[(along, axis)])).norm();
-            let (sine, cosine) = cone.half_angle().get().portable_sin_cos();
-            let radius = cone.radius().get();
-            let slant = along * cosine + (distance - radius) * sine;
-            Some(offset(
-                origin,
-                &[(slant * cosine, axis), (radius + slant * sine, radial)],
-            ))
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => {
-            let center = sphere.center().get();
-            let radial = unit(difference(point, center))?;
-            Some(offset(center, &[(sphere.radius().get(), radial)]))
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            let center = torus.center().get();
-            let axis = *torus.frame().axis().as_raw();
-            let (_, radial) = axial_parts(point, center, axis)?;
-            let tube_center = offset(center, &[(torus.major_radius().get(), radial)]);
-            let tube_radial = unit(difference(point, tube_center))?;
-            Some(offset(
-                tube_center,
-                &[(torus.minor_radius().get(), tube_radial)],
-            ))
-        }
-        _ => None,
-    }
-}
-
 /// The distance of `point` along an axis and the unit direction from the axis to
 /// the point. A point on the axis has no direction.
 fn axial_parts(point: Point3, origin: Point3, axis: Vector3) -> Option<(f64, Vector3)> {
@@ -1545,9 +1495,9 @@ fn unit(vector: Vector3) -> Option<Vector3> {
 #[cfg(test)]
 mod tests {
     use super::{
-        closest_nurbs_point, closest_point, exact_blend_rail_point, exact_intersection_point,
-        intersection_point, rolling_ball_section, spine_parameter, BlendSurfacePayload,
-        SmoothChart, SpineSeeds, Support,
+        closest_nurbs_point, exact_blend_rail_point, exact_intersection_point, intersection_point,
+        rolling_ball_section, spine_parameter, BlendSurfacePayload, SmoothChart, SpineSeeds,
+        Support,
     };
     use crate::eval::admission::EvaluationAdmission;
     use crate::geometry::analytic::{CylinderSurface, PlaneSurface};
@@ -2281,7 +2231,7 @@ mod tests {
 
         let supports = [&upright, &across];
         let section = rolling_ball_section(
-            |side, point| Ok(closest_point(supports[side], point)),
+            |side, point| Ok(supports[side].nearest_point(point).map(FinitePoint3::get)),
             seed,
             tangent,
             5.0,
@@ -2315,7 +2265,7 @@ mod tests {
 
         let supports = [&plane, &oblique];
         let section = rolling_ball_section(
-            |side, point| Ok(closest_point(supports[side], point)),
+            |side, point| Ok(supports[side].nearest_point(point).map(FinitePoint3::get)),
             seed,
             tangent,
             3.0,
@@ -2407,7 +2357,7 @@ mod tests {
         let start = Point3::new(28.72, 20.0, 15.0);
 
         let section = super::anchored_rolling_ball_section(
-            |side, point| Ok(closest_point(supports[side], point)),
+            |side, point| Ok(supports[side].nearest_point(point).map(FinitePoint3::get)),
             start,
             seed,
             Some(0),
@@ -2510,12 +2460,6 @@ mod tests {
         assert_eq!(solves.get(), 5);
         assert_eq!(center(0.5).x, 0.5);
         assert_eq!(solves.get(), 6, "a closed scope drops its sections");
-    }
-
-    #[test]
-    fn a_free_form_support_has_no_closed_form_section() {
-        let unsupported = SolvedSurfaceGeometry::Unknown { record: None };
-        assert!(closest_point(&unsupported, Point3::new(1.0, 2.0, 3.0)).is_none());
     }
 
     #[test]
