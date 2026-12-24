@@ -830,20 +830,19 @@ fn fillet_sets_round_trip_and_belong_to_fillet_scopes() {
 fn chamfer_sets_round_trip_and_belong_to_chamfer_scopes() {
     use super::{DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut};
     use crate::records::feature::chamfer_set::{
-        DesignChamferCornerType, DesignChamferSet, DesignChamferSetList, DesignChamferSetListForm,
-        DesignChamferSetSpec,
+        DesignChamferCornerType, DesignChamferSet, DesignChamferSetList, DesignChamferSetSpec,
     };
     let mut scope = DesignParameterScope::empty("f3d:scope#1", DesignFeatureKind::Chamfer, 1);
     if let DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() {
         slot.sets = Some(DesignChamferSetList {
-            form: DesignChamferSetListForm::Compact,
             corner_type: DesignChamferCornerType::Chamfer,
+            flag: true,
             entry_keys: (1..=6).collect(),
             sets: vec![DesignChamferSet {
                 record_index: 2,
                 byte_offset: 300,
                 frame_length: 82,
-                group_record_index: 3,
+                group_record_index: Some(3),
                 face_group_record_index: None,
                 spec: DesignChamferSetSpec::EqualDistance {
                     distance_owner_record_index: 4,
@@ -851,7 +850,9 @@ fn chamfer_sets_round_trip_and_belong_to_chamfer_scopes() {
                 auxiliary_record_index: 5,
                 entry_count: 1,
                 tangent_chain: true,
-                distance_reversed: false,
+                distance_reversed: Some(false),
+                no_result: false,
+                rolled_back: false,
             }],
         });
     }
@@ -959,12 +960,13 @@ fn a_chamfer_scope_with_fixed_lanes_and_a_set_list_round_trips_as_one_payload() 
                 "distance": {"value": 0.2, "record_index": 202, "value_offset": 2020}
             },
             "chamfer_sets": {
-                "form": "current", "corner_type": "miter", "entry_keys": [1],
+                "corner_type": "miter", "flag": true, "entry_keys": [1],
                 "sets": [{
                     "record_index": 290, "byte_offset": 34500, "frame_length": 93,
                     "group_record_index": 283,
                     "spec": {"kind": "distance_angle", "distance_owner_record_index": 292, "angle_owner_record_index": 295},
-                    "auxiliary_record_index": 297, "entry_count": 1, "tangent_chain": true
+                    "auxiliary_record_index": 297, "entry_count": 1, "tangent_chain": true,
+                    "distance_reversed": false, "no_result": false, "rolled_back": false
                 }]
             },
             "paired_class_tag": "261", "paired_byte_offset": 200

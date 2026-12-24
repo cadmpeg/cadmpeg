@@ -13,6 +13,8 @@ use cadmpeg_asm::history::{DeltaStateView, EntityChange};
 
 use super::{Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want, MAX_STATE_WORK};
 
+mod null_keys;
+
 fn state(state_id: i64, changes: Vec<EntityChange>) -> DeltaStateView<'static> {
     DeltaStateView {
         state_id,
@@ -86,6 +88,39 @@ fn a_head_keeps_the_geometry_of_a_state_whose_records_differ_from_it_in_attribut
     assert!(same(&pointer, 2));
     assert!(!same(&pointer, 1), "the history stores no state 1");
     assert!(!same(b"no history", 3));
+}
+
+#[test]
+fn the_states_after_a_state_keep_its_records_only_where_each_holds_equal_ones() {
+    use crate::test_support::history_stream::{edge_revisions_smbh, OneEdge};
+
+    let kept = |archived: &[OneEdge], state| {
+        let bytes = edge_revisions_smbh(0, archived);
+        crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
+            let blob = blob(&bytes);
+            let geometry = super::same_geometry_since(ctx, &blob, state).expect("no ceiling");
+            let records = super::same_records_since(ctx, &blob, state).expect("no ceiling");
+            (geometry, records)
+        })
+    };
+    let equal = OneEdge::default;
+    let moved = || OneEdge {
+        parameter_end: 0.5,
+        ..equal()
+    };
+    let pointer = || OneEdge {
+        attribute: 0,
+        ..equal()
+    };
+    // The archived edges are those of the states 3 and 2, and 4 is the head.
+    assert_eq!(kept(&[equal(), equal()], 2), (true, true));
+    assert_eq!(kept(&[equal(), equal()], 4), (true, true));
+    assert_eq!(kept(&[equal(), pointer()], 2), (true, false));
+    assert_eq!(kept(&[equal(), pointer()], 3), (true, true));
+    assert_eq!(kept(&[equal(), moved()], 2), (false, false));
+    // The head returns to the edge that the state between the two changes.
+    assert_eq!(kept(&[moved(), equal()], 2), (true, false));
+    assert_eq!(kept(&[equal(), equal()], 9), (false, false));
 }
 
 /// The read of the head of the history `bytes`, charged to `budget`.
@@ -459,104 +494,6 @@ fn head_bodies_and_states(bytes: &[u8]) -> (BTreeSet<cadmpeg_ir::ids::BodyId>, B
     });
     assert!(!current.is_empty());
     (current, wanted)
-}
-
-/// Stores a null key on each body record of `bytes` that `null` selects by
-/// its position among them.
-fn null_body_keys(bytes: &mut [u8], null: impl Fn(usize) -> bool) {
-    /// A body record's name, attribute reference, and key tag.
-    const NAME: &[u8] = b"\x0d\x04body\x0c";
-    const KEY: usize = NAME.len() + size_of::<i64>() + 1;
-    let records = bytes
-        .windows(NAME.len())
-        .enumerate()
-        .filter(|(_, window)| *window == NAME)
-        .map(|(at, _)| at + KEY)
-        .collect::<Vec<_>>();
-    assert!(records.len() > 1);
-    for (_, key) in records.iter().enumerate().filter(|(at, _)| null(*at)) {
-        bytes[*key..key + size_of::<i64>()].copy_from_slice(&(-1_i64).to_le_bytes());
-    }
-}
-
-#[test]
-fn a_body_without_a_key_beside_keyed_bodies_is_in_no_state() {
-    let keyed = CHANGES.history_smbh();
-    let (all, wanted) = head_bodies_and_states(&keyed);
-    let mut bytes = keyed.clone();
-    null_body_keys(&mut bytes, |at| at == 2);
-    let (named, _) = head_bodies_and_states(&bytes);
-    let working = all.difference(&named).cloned().collect::<BTreeSet<_>>();
-    assert_eq!(working.len(), 1);
-    for (bytes, null_keys, omitted) in [
-        (&keyed, false, &BTreeSet::new()),
-        (&bytes, false, &working),
-        (&bytes, true, &BTreeSet::new()),
-    ] {
-        crate::test_support::with_decode_context(|ctx| {
-            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
-            let mut states = Collected::default();
-            let read = reader
-                .read(
-                    ctx,
-                    &blob(bytes),
-                    &HeadBodies {
-                        prefix: "",
-                        current: &BTreeSet::new(),
-                        keys: &BTreeSet::new(),
-                        ordinal_keys: false,
-                        null_keys,
-                        unnamed: true,
-                        unconsumed: &BTreeSet::new(),
-                    },
-                    &wanted,
-                    &mut states,
-                )
-                .expect("no ceiling")
-                .expect("history read");
-            assert_eq!(read.head_working, *omitted);
-            let holds = states.0.iter().any(|(_, state)| {
-                let state = state.as_ref().unwrap_or_else(|reason| panic!("{reason}"));
-                let mut bodies = state.records.bodies.iter();
-                bodies.any(|body| working.contains(&body.id))
-            });
-            assert_eq!(holds, omitted.is_empty());
-        });
-    }
-}
-
-#[test]
-fn the_bodies_of_a_head_that_stores_no_key_stay_unnamed() {
-    let keyed = CHANGES.history_smbh();
-    let (all, _) = head_bodies_and_states(&keyed);
-    let mut bytes = keyed;
-    null_body_keys(&mut bytes, |_| true);
-    assert_eq!(head_bodies_and_states(&bytes).0, all);
-}
-
-#[test]
-fn a_body_that_stores_a_key_in_an_earlier_state_is_apart_from_the_working_bodies() {
-    let keyed = crate::test_support::history_stream::one_body_update_smbh();
-    let (all, _) = head_bodies_and_states(&keyed);
-    for lost in [false, true] {
-        let mut bytes = keyed.clone();
-        // The third record is the revision of the first before the head.
-        null_body_keys(&mut bytes, |at| at == 0 || at == 2 && !lost);
-        let read = crate::test_support::with_decode_context(|ctx| {
-            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
-            let read = read_head(ctx, &bytes, &reader);
-            read.expect("no ceiling").expect("history read")
-        });
-        let null = all.difference(&read.head_unnamed).cloned().collect();
-        let (working, key_lost) = (read.head_working, read.head_key_lost);
-        let (found, empty) = if lost {
-            (key_lost, working)
-        } else {
-            (working, key_lost)
-        };
-        assert_eq!((found.len(), found), (1, null));
-        assert!(empty.is_empty());
-    }
 }
 
 /// The states `wanted` of the history `bytes` whose head bodies `current`

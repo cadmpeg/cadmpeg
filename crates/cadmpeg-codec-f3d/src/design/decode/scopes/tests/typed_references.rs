@@ -28,6 +28,42 @@ fn typed_scope_tail_requires_its_typed_references() {
     assert!(parse(&bytes).is_none());
 }
 
+/// `frame` with a typed reference in the null reference slot that ends its
+/// tail.
+fn with_closing_reference(mut frame: Vec<u8>) -> Vec<u8> {
+    let mut closing = Vec::new();
+    typed_reference(&mut closing, 225);
+    let slot = frame.len() - 11 - 2;
+    frame.splice(slot..=slot, closing);
+    frame
+}
+
+#[test]
+fn a_typed_base_feature_tail_can_end_with_a_reference_to_its_paste_object() {
+    let frame = with_closing_reference(typed_scope_frame(5, "Base Feature"));
+    let scope = parse(&frame).expect("a typed Base Feature scope");
+    assert_eq!(
+        scope.kind(),
+        crate::records::feature::scope::DesignFeatureKind::BaseFeature
+    );
+    assert_eq!(scope.history_state_id(), Some(7));
+    assert_eq!(scope.previous_history_state_id(), Some(5));
+    let flags = scope.tail_flags.expect("the timeline state");
+    assert!(!flags.no_result && !flags.rolled_back);
+
+    // The tail ends with a zero byte after the reference.
+    let mut open = frame.clone();
+    let last = open.len() - 11 - 1;
+    open[last] = 1;
+    assert!(parse(&open).is_none());
+    // A tail of this length without a typed reference in the slot.
+    let mut untyped = frame;
+    let slot = untyped.len() - 11 - 1 - 51;
+    untyped[slot] = 0;
+    assert!(parse(&untyped).is_none());
+    assert!(parse(&with_closing_reference(typed_scope_frame(5, "Sketch"))).is_none());
+}
+
 /// A typed-reference Extrude prologue: operation fields at offset 22, the
 /// unit profile normal at offset 40, extent slots holding typed references,
 /// and the one-sided distance extent pair.

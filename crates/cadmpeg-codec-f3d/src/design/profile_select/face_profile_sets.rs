@@ -127,9 +127,11 @@ enum CapReading {
     Selected(Vec<i64>, PassedOver),
     /// Why no face set holds: a face carrier cannot be read, an inserted
     /// planar face has no unit normal, a selection that could be the profile
-    /// fails its checks, two such sets differ, or a cap over such faces or
-    /// such a face that reaches into a cap is unreadable.
+    /// fails its checks, or a cap over such faces or such a face that reaches
+    /// into a cap is unreadable.
     Disputed(&'static str),
+    /// Two face sets, each of which could be the profile.
+    Different,
     /// No cap selects a preceding face set that could be the profile, and
     /// the candidates the search passes over.
     Absent(PassedOver),
@@ -194,10 +196,12 @@ fn disputed(group: &str, reason: &str) -> LossNote {
 }
 
 /// Replace each native single-group Extrude face profile whose set its own
-/// transition infers with the inferred historical faces.
+/// transition infers with the inferred historical faces. `contradicted` takes
+/// each group that stays native although its transition states a face set.
 pub(crate) fn bind_extrude_face_profile_sets(
     extrusions: &mut [Extrusion<'_>],
     resolution: &FaceProfileSetResolution<'_>,
+    contradicted: &mut HashSet<String>,
 ) -> Result<Vec<LossNote>, CodecError> {
     let FaceProfileSetResolution {
         groups,
@@ -234,21 +238,34 @@ pub(crate) fn bind_extrude_face_profile_sets(
                 linear_tolerance,
                 ctx: local_ctx,
             };
-            let notes = bind_one(&mut extrusion, &local_resolution, SEARCH_LIMITS).ok()?;
-            Some((extrusion, notes))
+            let mut contradicted = HashSet::new();
+            let notes = bind_one(
+                &mut extrusion,
+                &local_resolution,
+                SEARCH_LIMITS,
+                &mut contradicted,
+            )
+            .ok()?;
+            Some((extrusion, notes, contradicted))
         });
         for (&idx, result) in eligible.iter().zip(results) {
             if !ctx.commit_fork(&result) {
                 break;
             }
-            let (extrusion, notes) = result.value;
+            let (extrusion, notes, groups) = result.value;
             extrusions[idx] = extrusion;
+            contradicted.extend(groups);
             losses.extend(notes);
             done += 1;
         }
     }
     for &idx in &eligible[done..] {
-        losses.extend(bind_one(&mut extrusions[idx], resolution, SEARCH_LIMITS)?);
+        losses.extend(bind_one(
+            &mut extrusions[idx],
+            resolution,
+            SEARCH_LIMITS,
+            contradicted,
+        )?);
     }
     Ok(losses)
 }
@@ -257,6 +274,7 @@ fn bind_one(
     extrusion: &mut Extrusion<'_>,
     resolution: &FaceProfileSetResolution<'_>,
     limits: SearchLimits,
+    contradicted: &mut HashSet<String>,
 ) -> Result<Vec<LossNote>, CodecError> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
@@ -381,6 +399,7 @@ fn bind_one(
     }) {
         CapReading::Selected(faces, passed) => {
             if let Some(other) = deleted.filter(|other| other.faces != faces) {
+                contradicted.insert(group.clone());
                 return Ok(vec![disputed(
                     &group,
                     &format!(
@@ -407,6 +426,13 @@ fn bind_one(
             (SetRule::DeletedFaces, deleted.faces, note)
         }
         CapReading::Disputed(reason) => return Ok(vec![disputed(&group, reason)]),
+        CapReading::Different => {
+            contradicted.insert(group.clone());
+            return Ok(vec![disputed(
+                &group,
+                "two selections that can be the profile differ",
+            )]);
+        }
         CapReading::Capped => {
             return Ok(vec![F3dLossCode::FeatureExtrudeProfileFaceSearchCapped.note(
                 format!(
@@ -417,6 +443,7 @@ fn bind_one(
         }
     };
     let Some(ordered) = member_order(&members, &faces) else {
+        contradicted.insert(group.clone());
         return Ok(vec![disputed(
             &group,
             &format!("its inferred faces {faces:?} do not fill its members"),
@@ -828,7 +855,7 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
     match (selections.next(), selections.next()) {
         (Some(faces), None) => CapReading::Selected(faces, passed),
         (None, _) => CapReading::Absent(passed),
-        (Some(_), Some(_)) => CapReading::Disputed("two selections that can be the profile differ"),
+        (Some(_), Some(_)) => CapReading::Different,
     }
 }
 
