@@ -1119,9 +1119,44 @@ The product definition of an array has kind `link_group` and no bodies. It place
 occurrence of the definition of the base, and an occurrence at the placement of the array places
 the definition. An array of an array places the definition of the inner array. The stored `Shape`
 repeats the copies and is not transferred. The GUI visibility of the array applies to the
-occurrence of the array and not to the copies. The design states a `PlaceSet` of the copies, or a
-`Place` for one copy. `ArrayType`, the numbers, and the intervals of the array stay in the native
-properties.
+occurrence of the array and not to the copies. The design states a `ComponentPattern` where
+the numbers of the array give its copies, as below, else a `PlaceSet` of the copies, or a `Place`
+for one copy.
+
+`ArrayType` is an `App::PropertyEnumeration`: 0 is an ortho array and 1 a polar array. Copy `i` is a
+motion composed before the placement of copy 0:
+
+- An ortho array has the counts `NumberX`, `NumberY`, and `NumberZ` and the vectors `IntervalX`,
+  `IntervalY`, and `IntervalZ`. The copy at step (x, y, z) is moved by
+  x · `IntervalX` + y · `IntervalY` + z · `IntervalZ`. Z varies fastest in the order of the copies,
+  then Y, then X. Stored lists of arrays with two directions above one copy settle this order for
+  each pair of directions.
+- A polar array has the count `NumberPolar`, `Angle` in degrees, `Axis`, and `Center`. The copy at
+  step i is turned about the line through `Center` along `Axis` by i · `Angle` / (`NumberPolar` − 1),
+  positive by the right-hand rule. The stored lists with an `Angle` of 180 and two copies settle the
+  divisor. A half turn gives the same placement in both senses, so the sense is inferred from the
+  rounding residue of those lists: the sine of π leaves an offset and a quaternion scalar whose signs
+  are those of a right-hand turn. The step of an `Angle` of 360 is an
+  [open item](freecad_fcstd-open-items.md) (AR-01).
+
+An array is a `ComponentPattern` only where these motions give the stored placement of each copy, in
+order, within 1e-9 in each rotation entry and 1e-7 mm in each position. A reading that is inferred
+is thus tested on each array of three or more copies. Copy 0 is the seed. It is an occurrence of the
+definition of the array that no feature creates, as `Base` stays an object of its own. The other
+copies are the instances, and the feature names the definition of the array as its `component`, so
+that the layout is in the frame of the copies. Each ortho direction with more than one copy, or with
+a count that an expression binds, is a run in the order X, Y, Z. Two runs are a linear layout, and a
+third is a second linear stage. A polar layout is a circular layout with a `Span`.
+
+An expression that binds a count, an angle, a component of an interval, or a component of the axis or
+the center is a parameter of the feature, and the layout names it. A pitch follows the component of an
+interval along one axis. A bound number that the layout does not name emits
+`feature.operand-not-transferred`.
+
+An array of two or more copies that is no such pattern emits `feature.array-layout-unstated`, which
+names the reason: its `ArrayType` is absent or another type, as for a point array; a number does not
+read; an interval, the axis, or the angle is zero; `AxisReference` names an object; `IntervalAxis` is
+not zero; its copies are scaled; or its numbers do not give a stored placement.
 
 An array whose copies the file does not prove emits `feature.array-copies-unstated`, which names
 the reason. Its stored shape stays where it has one. The reasons are: `Fuse` or `ExpandArray` is
@@ -1326,7 +1361,15 @@ Suppressed, active,
 frozen, invalid, touched, mapping, support, and visibility properties remain individually named
 state rather than being collapsed into one enabled flag. Validation rejects duplicate members,
 inconsistent parentage, missing members, and an active tip outside the body's ordered membership.
-Every object in the Body membership list has a feature in list order. An unread class, including
+Every object in the Body membership list has a feature. The features are in list order, except a
+sketch or a datum (`PartDesign::Plane`, `Line`, `Point`, or `CoordinateSystem`) that the list puts
+after a member that depends on it. FreeCAD recomputes objects in dependency order, not in list
+order: a pad that ends at a datum plane is built after that plane, also where the list puts the
+plane last. Such a sketch or datum is before the first member that depends on it, together with each
+later sketch and datum that it depends on. It keeps its list position where it is the `Tip`, and
+where it depends on the result of the Body or on a solid member that is not built before that
+place; a selection of it by an earlier member is then unread. Solid members keep their list order.
+An unread class, including
 `PartDesign::FeaturePython`, has a native operation whose kind is the FreeCAD runtime type.
 The decoder charges `feature.native-kind-retained` with the object identity and runtime type.
 The Python Proxy `class` and `module` attributes, when present, are native options
@@ -1426,6 +1469,14 @@ Index `4` is the deprecated two-length marker and is not a current termination f
 `SideType` is present. A selected present carrier with another runtime type, without exactly one
 direct `Integer`, or with a non-integer, negative, duplicate, nested, or unsupported index does
 not select a neutral operation; the affected operation remains native.
+An `UpToFace`, `UpToShape`, or revolution `UpToFace` link that picks one whole plane (a datum, datum-frame, or
+origin plane) is an end at that plane (`ToPlane`); any other link is an end at geometry. A non-zero
+`Offset` or `Offset2` moves the end along the direction of its side, so an end at a plane is an `Offset` from the plane
+by the property times the cosine between that direction and the normal of the plane. The property itself is that
+distance only where the plane faces along or against the direction; elsewhere the distance is a stated number and a
+loss names the property that no longer drives it. A plane that holds the direction gives no such end, and a loss names
+its offset. `corpus/freecad_fcstd/fixtures/end_offset.FCStd` stores both properties with planes that face each way and
+`Offset` with a plane tilted by 45 degrees.
 Pad and Pocket also persist the boolean carriers `Midplane`, `UseCustomVector`, `AlongSketchNormal`, `Reversed`, and
 `AllowMultiFace`. Their direct values are `Bool` `false` and `true`, and their absent defaults are respectively
 `false`, `false`, `true`, `false`, and `false`. `Midplane=true` selects a symmetric extent and takes precedence over

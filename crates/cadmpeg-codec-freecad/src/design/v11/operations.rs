@@ -24,7 +24,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference,
+    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
+    PlaneValue, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
@@ -153,7 +154,7 @@ pub(super) fn index(parameters: &[DesignParameter]) -> Parameters<'_> {
     }
     result
 }
-fn dimension<T>(
+pub(super) fn dimension<T>(
     feature: &FeatureId,
     parameters: &Parameters<'_>,
     name: &str,
@@ -525,6 +526,91 @@ impl Stating<'_> {
             pick.resolved = Some(vec![entity]);
         }
         true
+    }
+
+    /// The plane that an end at `selection` states, where it picks one whole
+    /// plane: of a datum, of a datum frame, or of an origin. `None` where the
+    /// end is at other geometry.
+    fn end_plane(&self, selection: &ReadSelection) -> Option<Construction<kinds::Plane>> {
+        let picks = self.ordered_selection(selection);
+        let Picks::Named(members) = &picks.picks else {
+            return None;
+        };
+        let [picked] = members.as_slice() else {
+            return None;
+        };
+        let frame_plane = matches!(
+            picked.target,
+            PickTarget::Datum {
+                part: Some(DatumPart::Principal(
+                    PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane
+                )),
+                ..
+            }
+        );
+        if !frame_plane && !self.context.targets.is_plane(&picked.target) {
+            return None;
+        }
+        let resolved = self.end_plane_value(&picked.target, selection);
+        Some(Construction {
+            inputs: vec![ConstructionInput {
+                role: Some(InputRole {
+                    subject: Subject::Whole,
+                    relation: Relation::Coincident,
+                }),
+                reference: Some(InputReference::Picks(picks)),
+                value: None,
+                reversed: None,
+            }],
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved,
+            resolved_in: BTreeMap::new(),
+        })
+    }
+
+    /// Where the plane `target`, the one pick of `selection`, lies: by the
+    /// stored placement of its datum or of its origin plane. `None` for another
+    /// plane of a frame, whose normal the decoder does not take from the frame.
+    fn end_plane_value(
+        &self,
+        target: &PickTarget,
+        selection: &ReadSelection,
+    ) -> Option<PlaneValue> {
+        match target {
+            PickTarget::Datum {
+                feature,
+                part: None | Some(DatumPart::Principal(PrincipalEntity::XyPlane)),
+            } => {
+                let ReadOperation::Datum(datum) = &self.context.features.get(feature)?.operation
+                else {
+                    return None;
+                };
+                Some(PlaneValue {
+                    origin: FinitePoint3::new(datum.origin)?,
+                    normal: UnitVector3::normalized(datum.z_axis)?,
+                    x_axis: UnitVector3::normalized(datum.x_axis)?,
+                })
+            }
+            PickTarget::Principal { .. } => {
+                let [Some(link)] = selection.links.as_slice() else {
+                    return None;
+                };
+                let frame = self
+                    .context
+                    .source
+                    .property(&link.object, "Placement")
+                    .and_then(crate::placement::placement_matrix_unreported)
+                    .and_then(super::frame_value)?;
+                Some(PlaneValue {
+                    origin: frame.origin,
+                    normal: frame.z_axis,
+                    x_axis: frame.x_axis,
+                })
+            }
+            _ => None,
+        }
     }
 
     /// The path that `read` names.
