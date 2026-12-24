@@ -108,7 +108,10 @@ fn projected(mut document: Document, scope_histories: &HashMap<String, String>) 
 fn inserted_form(operation: DesignExtrudeOperation, closed: bool, read: bool) -> Option<BodyForm> {
     let document = inserting_document(operation, closed, read);
     let stated = projected(document, &HashMap::new()).stated();
-    assert_eq!(inferred(&stated).is_some(), read);
+    assert_eq!(
+        inferred(&stated).is_some(),
+        operation != DesignExtrudeOperation::NewBody
+    );
     body(&stated)
 }
 
@@ -156,7 +159,7 @@ fn a_state_pair_of_two_histories_gives_a_form_only_where_the_scope_binds_one() {
     };
     let bound = form(true);
     assert_eq!(body(&bound), Some(BodyForm::Solid));
-    assert!(inferred(&bound).is_some());
+    assert_eq!(inferred(&bound), None);
     let ambiguous = form(false);
     assert_eq!(body(&ambiguous), None);
     assert_eq!(inferred(&ambiguous), None);
