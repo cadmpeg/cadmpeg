@@ -16,7 +16,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::{
     assembly, brep, container, dialect, embedded, face_names, features, loss::SolidEdgeLossCode,
-    partition, parts_lite, settings, sheet_metal, variables,
+    partition, parts_lite, psm, settings, sheet_metal, variables,
 };
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
 use cadmpeg_parasolid::precision;
@@ -128,19 +128,8 @@ pub(crate) fn decode(
         let mut partitions = Partitions::default();
         let mut all_design_bodies_read = true;
         let (mut primary_bodies, mut primary_regions) = (0_usize, 0_usize);
-        let mut other_partitions: Vec<(&str, partition::OtherKind)> = Vec::new();
-        let (selected_streams, duplicate_streams) = select_body_streams(&snapshot, &member);
-        for entry in snapshot.entries() {
-            let CompoundEntry::Stream(entry) = entry else {
-                continue;
-            };
-            let Some(path) = member.relative(entry.path()) else {
-                continue;
-            };
-            if let Some(kind) = partition::classify_other(path) {
-                other_partitions.push((path, kind));
-            }
-        }
+        let (selected_streams, duplicate_streams, other_partitions) =
+            scan_streams(&snapshot, &member);
         for selected in selected_streams {
             let SelectedStream {
                 ordinal,
@@ -186,8 +175,7 @@ pub(crate) fn decode(
         for embedded in embedded::documents(ctx, &member)? {
             let mut keys = std::collections::BTreeMap::new();
             let mut bodies = Vec::new();
-            let (embedded_streams, embedded_dups) =
-                select_body_streams(&snapshot, &embedded.streams);
+            let (embedded_streams, embedded_dups, _) = scan_streams(&snapshot, &embedded.streams);
             if !embedded_dups.is_empty() {
                 body.losses
                     .push(duplicate_stream_loss(true, &embedded_dups));
@@ -243,27 +231,48 @@ pub(crate) fn decode(
                 )));
         }
         let mut producer_links = face_names::ProducerLinks::default();
-        if let Ok(cluster) = cluster {
-            if design {
-                stored_bodies.sole =
-                    all_design_bodies_read && primary_bodies == 1 && primary_regions == 1;
-                producer_links = features::project(
-                    ctx,
-                    &member,
-                    cluster,
-                    &definition,
-                    &stored_bodies,
-                    &mut ir,
-                    &mut body.losses,
-                )?;
-                variables::project(
-                    ctx,
-                    &member,
-                    cluster,
-                    &definition,
-                    &mut ir,
-                    &mut body.losses,
-                )?;
+        let psm_loaded = if let Ok(cluster_view) = cluster {
+            match psm::open_document_maps(
+                |path| member.stream(path),
+                |entry| member.open(ctx, entry),
+            )? {
+                Ok(doc) => Ok((doc, cluster_view)),
+                Err(reason) => Err(reason),
+            }
+        } else {
+            Err(String::new())
+        };
+        let psm_parsed = match &psm_loaded {
+            Ok((doc, cluster_view)) => {
+                match psm::Cluster::parse_many(cluster_view.window(), &doc.maps) {
+                    Some(parsed) => Ok((parsed, &doc.types)),
+                    None => Err("the PSM cluster does not match its space map".to_owned()),
+                }
+            }
+            Err(reason) => Err(reason.clone()),
+        };
+        if design && cluster.is_ok() {
+            match &psm_parsed {
+                Ok((parsed, types)) => {
+                    stored_bodies.sole =
+                        all_design_bodies_read && primary_bodies == 1 && primary_regions == 1;
+                    producer_links = features::project(
+                        ctx,
+                        &member,
+                        (parsed, *types),
+                        &definition,
+                        &stored_bodies,
+                        &mut ir,
+                        &mut body.losses,
+                    )?;
+                    variables::project(ctx, parsed, types, &definition, &mut ir, &mut body.losses)?;
+                }
+                Err(reason) => {
+                    body.losses.push(
+                        SolidEdgeLossCode::FeatureStorageUnread
+                            .note(format!("{reason}; the feature order is not transferred")),
+                    );
+                }
             }
         }
         let unread_partitions = unread_other_partitions(&other_partitions, &ir, &body.losses);
@@ -308,7 +317,10 @@ pub(crate) fn decode(
         let display_summary = crate::display::attach(
             ctx,
             &member,
-            cluster.ok(),
+            psm_parsed
+                .as_ref()
+                .ok()
+                .map(|(parsed, types)| (parsed, *types)),
             &display_targets,
             &mut ir,
             &mut body.losses,
@@ -328,8 +340,10 @@ pub(crate) fn decode(
                     ir.geometry.bodies.len() - display_summary.bound_bodies
                 )));
         } else if ir.geometry.bodies.is_empty() && display_summary.bindings_emitted == 0 {
-            body.losses
-                .push(SolidEdgeLossCode::AttributesPending.note("body colours remain undecoded"));
+            body.losses.push(
+                SolidEdgeLossCode::AttributesPending
+                    .note("no body or appearance style binding is transferred"),
+            );
         }
     }
     let mut precisions = Vec::new();
@@ -435,18 +449,24 @@ struct SelectedStream<'s> {
     stream: partition::Stream<'s>,
 }
 
-/// Select one body stream per `(content, index)` under `member`, preferring
-/// `.P_B` over `.X_B` when both exist. Unselected duplicates return as
-/// document-relative paths so the caller reports them as unread.
-fn select_body_streams<'s, 'a>(
+/// Scan the streams under `member` once, selecting unique body streams per
+/// `(content, index)` and collecting non-primary partition streams. When two
+/// body streams share one `(content, index)`, neither is admitted and both are
+/// returned as conflicting duplicates.
+fn scan_streams<'s, 'a>(
     snapshot: &'s CompoundSnapshot<'a>,
     member: &container::DocStreams<'s, 'a>,
-) -> (Vec<SelectedStream<'s>>, Vec<&'s str>) {
+) -> (
+    Vec<SelectedStream<'s>>,
+    Vec<&'s str>,
+    Vec<(&'s str, partition::OtherKind)>,
+) {
     let mut chosen: std::collections::BTreeMap<
         (partition::Content, &'s str),
-        (SelectedStream<'s>, &'s str),
+        Option<(SelectedStream<'s>, &'s str)>,
     > = std::collections::BTreeMap::new();
-    let mut skipped = Vec::new();
+    let mut conflicts = Vec::new();
+    let mut other_partitions = Vec::new();
     for (ordinal, entry) in snapshot.entries().iter().enumerate() {
         let CompoundEntry::Stream(entry) = entry else {
             continue;
@@ -454,34 +474,35 @@ fn select_body_streams<'s, 'a>(
         let Some(path) = member.relative(entry.path()) else {
             continue;
         };
-        let Some(stream) = partition::classify(path) else {
-            continue;
-        };
-        let key = (stream.content, stream.index);
-        let candidate = SelectedStream {
-            ordinal,
-            entry,
-            stream,
-        };
-        match chosen.get(&key) {
-            None => {
-                chosen.insert(key, (candidate, path));
+        if let Some(stream) = partition::classify(path) {
+            let key = (stream.content, stream.index);
+            let candidate = SelectedStream {
+                ordinal,
+                entry,
+                stream,
+            };
+            match chosen.get_mut(&key) {
+                None => {
+                    chosen.insert(key, Some((candidate, path)));
+                }
+                Some(slot) => {
+                    if let Some((_, existing_path)) = slot.take() {
+                        conflicts.push(existing_path);
+                    }
+                    conflicts.push(path);
+                }
             }
-            Some((existing, existing_path))
-                if existing.stream.kind == partition::Kind::Transmit
-                    && candidate.stream.kind == partition::Kind::Partition =>
-            {
-                skipped.push(*existing_path);
-                chosen.insert(key, (candidate, path));
-            }
-            Some(_) => {
-                skipped.push(path);
-            }
+        } else if let Some(kind) = partition::classify_other(path) {
+            other_partitions.push((path, kind));
         }
     }
-    let mut selected: Vec<_> = chosen.into_values().map(|(selected, _)| selected).collect();
+    let mut selected: Vec<_> = chosen
+        .into_values()
+        .flatten()
+        .map(|(selected, _)| selected)
+        .collect();
     selected.sort_by_key(|selected| selected.ordinal);
-    (selected, skipped)
+    (selected, conflicts, other_partitions)
 }
 
 fn delta_partner<'s>(
@@ -498,8 +519,8 @@ fn duplicate_stream_loss(embedded: bool, duplicates: &[&str]) -> LossNote {
         "kernel"
     };
     SolidEdgeLossCode::PartitionOtherUnread.note(format!(
-        "{} {scope} stream(s) duplicate a selected body stream and their geometry is not \
-         transferred: {}",
+        "{} conflicting duplicate {scope} stream(s) share a body-stream index and none is \
+         admitted: {}",
         duplicates.len(),
         duplicates.join(", ")
     ))
@@ -603,38 +624,37 @@ impl Partitions {
         let result = ctx.run_part(|| {
             let payload = partition::payload(source).map_err(CodecError::from)?;
             if primary {
-                let label = match kind {
-                    partition::Kind::Partition => "partition",
-                    partition::Kind::Transmit => "transmit stream",
-                };
-                let assumption = match delta {
-                    Some(delta_entry) => {
+                let assumption = match (kind, delta) {
+                    (partition::Kind::Partition, Some(delta_entry)) => {
                         match ctx.run_part(|| snapshot.open_part(ctx, delta_entry))? {
                             Ok(view) => {
-                                match ctx
-                                    .run_part(|| partition::delta_state_assumption(view, label))?
-                                {
+                                match ctx.run_part(|| partition::delta_state_assumption(view))? {
                                     Ok(reason) => reason,
                                     Err(error) => Some(format!(
-                                        "primary {label} paired delta stream does not read: \
+                                        "primary partition paired delta stream does not read: \
                                          {error}; whether another saved delta or rollback state \
                                          exists is unconfirmed"
                                     )),
                                 }
                             }
                             Err(error) => Some(format!(
-                                "primary {label} paired delta stream does not open: {error}; \
+                                "primary partition paired delta stream does not open: {error}; \
                                  whether another saved delta or rollback state exists is \
                                  unconfirmed"
                             )),
                         }
                     }
-                    None if kind == partition::Kind::Partition => Some(
+                    (partition::Kind::Partition, None) => Some(
                         "primary partition has no paired delta stream; whether another saved \
                          delta or rollback state exists is unconfirmed"
                             .to_owned(),
                     ),
-                    None => None,
+                    (partition::Kind::Transmit, Some(_)) => Some(
+                        "primary transmit stream has an unexpected paired delta stream; whether \
+                         another saved delta or rollback state exists is unconfirmed"
+                            .to_owned(),
+                    ),
+                    (partition::Kind::Transmit, None) => None,
                 };
                 if let Some(reason) = assumption {
                     partition_losses.push(SolidEdgeLossCode::PrimaryStateAssumed.note(reason));
@@ -652,9 +672,13 @@ impl Partitions {
             );
             let Some(records) = PrimaryRecords::read(payload.window())? else {
                 cause = Cause::Undecoded;
-                return Err(CodecError::Malformed(
-                    "unsupported Parasolid partition header".into(),
-                ));
+                let message = match partition::schema(payload) {
+                    Ok(token) => {
+                        format!("unsupported Parasolid schema {token} in partition header")
+                    }
+                    Err(_) => "unsupported Parasolid partition header".to_owned(),
+                };
+                return Err(CodecError::Malformed(message));
             };
             self.kernels.push((
                 partition::schema(payload).map_err(CodecError::from)?,
@@ -677,7 +701,7 @@ impl Partitions {
                 cause = Cause::Undecoded;
                 CodecError::Malformed("too many partition streams".into())
             })?;
-            let (mut candidate, resolutions) = brep::project(
+            let projected = brep::project(
                 ctx,
                 &records,
                 stream,
@@ -686,6 +710,15 @@ impl Partitions {
                 embedded,
                 &mut partition_losses,
             )?;
+            let brep::Projected {
+                ir: mut candidate,
+                resolutions,
+                keys,
+                face_node_ids,
+                design_bodies,
+                design,
+                construction,
+            } = projected;
             candidate.finalize();
             // A partition is admitted as a document of its own; the decoded
             // document states one root over the bodies of every partition.
@@ -726,7 +759,6 @@ impl Partitions {
                 candidate.native,
                 |_| Ok(Ok::<_, CodecError>(())),
             )??;
-            let (design, construction) = brep::body_roles(&records, displays);
             if !primary && design > 0 {
                 partition_losses.push(SolidEdgeLossCode::BodyConstruction.note(
                     "a construction partition holds a body without the construction role; each \
@@ -734,11 +766,11 @@ impl Partitions {
                 ));
             }
             Ok::<_, CodecError>(Admitted {
-                keys: brep::body_keys(&records, stream),
-                face_node_ids: brep::body_face_node_ids(&records, stream),
+                keys,
+                face_node_ids,
                 bodies,
                 regions,
-                design_bodies: brep::design_bodies(&records, stream, displays),
+                design_bodies,
                 design,
                 construction,
                 terminated: records.is_terminated(),

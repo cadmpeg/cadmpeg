@@ -26,7 +26,7 @@ use cadmpeg_ir::scalar::{
 };
 use cadmpeg_ir::topology::Unstated;
 
-use super::project_from_cluster;
+use super::project;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, SpaceMap, TypeTable};
 use crate::test_support::{decode, profile_run_document, square, ProfileFrame, Slot};
@@ -238,7 +238,7 @@ fn run_cluster_project(
             cadmpeg_ir::products::ExternalDocument::default(),
         ));
     let mut losses = Vec::new();
-    project_from_cluster(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
+    project(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
     ctx.finish_session().unwrap();
     (ir, losses)
 }
@@ -543,7 +543,7 @@ fn full_decode_links_extrude_depth_to_owned_parameter() {
         .definition
         .clone();
     let mut losses = Vec::new();
-    project_from_cluster(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
+    project(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
     ctx.finish_session().unwrap();
 
     assert!(losses.is_empty(), "unexpected losses: {losses:?}");
@@ -718,7 +718,7 @@ fn symmetric_extrude_links_total_depth_and_ignores_stray_later_slot() {
         .definition
         .clone();
     let mut losses = Vec::new();
-    project_from_cluster(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
+    project(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
     ctx.finish_session().unwrap();
     assert!(losses.is_empty(), "unexpected losses: {losses:?}");
     let sym = param_named(&ir, "SymDepth");
@@ -780,7 +780,7 @@ fn authoring_units_control_neutral_literals_while_unit_is_omitted() {
     });
     ir.model.product_definitions.push(root);
     let mut losses = Vec::new();
-    project_from_cluster(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
+    project(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
     ctx.finish_session().unwrap();
 
     assert!(losses.is_empty(), "unexpected losses: {losses:?}");
@@ -912,7 +912,7 @@ fn run_link_scenario(
     });
     ir.design.features = features;
     let mut losses = Vec::new();
-    project_from_cluster(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
+    project(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
     ctx.finish_session().unwrap();
     (ir, losses)
 }
@@ -1928,7 +1928,7 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&cluster_bytes, &arena, &policy).unwrap();
     let mut losses = Vec::new();
-    project_from_cluster(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
+    project(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
     ctx.finish_session().unwrap();
     assert!(losses.is_empty(), "unexpected losses: {losses:?}");
     let len_param = param_named(&ir, "SketchLen");

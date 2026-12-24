@@ -32,7 +32,7 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::parts_lite::DesignEntries;
-use crate::psm::{open_cluster_maps, Cluster, Object, TypeTable, TYPE_TABLE_STREAM};
+use crate::psm::{Cluster, Object, TypeTable};
 
 /// The class of a feature stored as a part function.
 const PART_CLASS: &str = "CLSID_JMPart";
@@ -1651,48 +1651,13 @@ fn expand_hole_groups(
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &DocStreams<'_, 'a>,
-    cluster: View<'a>,
+    psm: (&Cluster<'a>, &TypeTable),
     definition: &ProductDefinitionId,
     stored: &crate::brep::StoredBodies,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<crate::face_names::ProducerLinks, CodecError> {
-    let Some(types_entry) = snapshot.stream(TYPE_TABLE_STREAM) else {
-        losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
-            "the PSM space map or type table is absent; the feature order is not transferred",
-        ));
-        return Ok(crate::face_names::ProducerLinks::default());
-    };
-    let maps = match open_cluster_maps(
-        |path| snapshot.stream(path),
-        |entry| snapshot.open(ctx, entry),
-    )? {
-        Ok(maps) => maps,
-        Err(error) => {
-            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
-                "{}; the feature order is not transferred",
-                error.message()
-            )));
-            return Ok(crate::face_names::ProducerLinks::default());
-        }
-    };
-    let types = match snapshot.open(ctx, types_entry) {
-        Ok(types) => types,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
-                "the PSM space map or type table could not be read: {error}; the feature order \
-                 is not transferred"
-            )));
-            return Ok(crate::face_names::ProducerLinks::default());
-        }
-    };
-    let Some(types) = TypeTable::parse(types.window()) else {
-        losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
-            "the PSM space map or type table does not parse; the feature order is not transferred",
-        ));
-        return Ok(crate::face_names::ProducerLinks::default());
-    };
+    let (cluster, types) = psm;
     if types.finite_relations() > 0 {
         losses.push(SolidEdgeLossCode::FeatureTypeRelationUnread.note(format!(
             "{} type declaration(s) store a finite relation word; the class relationship it \
@@ -1700,13 +1665,7 @@ pub(crate) fn project<'a>(
             types.finite_relations()
         )));
     }
-    let Some(cluster) = Cluster::parse_many(cluster.window(), &maps) else {
-        losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
-            "the PSM cluster does not match its space map; the feature order is not transferred",
-        ));
-        return Ok(crate::face_names::ProducerLinks::default());
-    };
-    let (last, listed, apart, built) = match navigator(&cluster, &types) {
+    let (last, listed, apart, built) = match navigator(cluster, types) {
         Navigator::Features {
             last,
             listed,
@@ -1733,12 +1692,12 @@ pub(crate) fn project<'a>(
                 )));
             }
             let (last, built, listed) =
-                expand_hole_groups(&cluster, &types, last, sections.built, listed);
+                expand_hole_groups(cluster, types, last, sections.built, listed);
             (last, listed, sections.apart, built)
         }
         Navigator::Absent => {
-            assembly_copies(&cluster, &types, definition, ir, losses);
-            if has_feature_objects(&cluster, &types) {
+            assembly_copies(cluster, types, definition, ir, losses);
+            if has_feature_objects(cluster, types) {
                 losses.push(SolidEdgeLossCode::FeatureNavigatorAbsent.note(
                     "the document has feature objects and no part feature navigator; the feature \
                      order is not transferred",
@@ -1750,12 +1709,12 @@ pub(crate) fn project<'a>(
             losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
                 "the feature navigator does not parse ({}); the feature order is not transferred",
                 if types.has_legacy_feature_storage() {
-                    chain_order(&cluster, &types)
+                    chain_order(cluster, types)
                         .err()
                         .unwrap_or("the listed chain does not read")
                         .to_owned()
                 } else {
-                    unread_form(&cluster)
+                    unread_form(cluster)
                 },
             )));
             return Ok(crate::face_names::ProducerLinks::default());
@@ -1766,11 +1725,10 @@ pub(crate) fn project<'a>(
         .any(|object| names_navigator(object.bytes) && entries(object.bytes).is_some())
     {
         losses.push(
-            SolidEdgeLossCode::FeatureChainAssumed
-                .note(chain_assumption(&cluster, &types, &listed)),
+            SolidEdgeLossCode::FeatureChainAssumed.note(chain_assumption(cluster, types, &listed)),
         );
     }
-    if types.has_legacy_feature_storage() || holds_assumed_class(&cluster, &types, |_| true) {
+    if types.has_legacy_feature_storage() || holds_assumed_class(cluster, types, |_| true) {
         charge_legacy_operands(losses);
     }
     if listed.iter().any(
@@ -1781,7 +1739,7 @@ pub(crate) fn project<'a>(
              runs along the profile normal and the other cutout options are not read",
         ));
     }
-    unlisted::charge(&cluster, &types, &listed, &apart, stored.design, losses);
+    unlisted::charge(cluster, types, &listed, &apart, stored.design, losses);
     let mut notes = Vec::new();
     let wanted: BTreeSet<u32> = listed
         .iter()
@@ -1883,31 +1841,31 @@ pub(crate) fn project<'a>(
     );
     ir.design.containers.push(container);
     ir.design.features.extend(features);
-    crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)?;
-    part_copy::project(ctx, snapshot, &cluster, &types, &listed, ir, losses)?;
-    crate::stored_body::project(&cluster, &types, &listed, &stored.keys, ir, losses);
-    crate::extents::project(&cluster, &types, &listed, &stored.keys, ir, losses);
-    crate::sweeps::project(&cluster, &types, &listed, ir, losses);
-    crate::helix::project(&cluster, &types, &listed, ir, losses);
-    crate::sheet_metal::project_base_tabs(&cluster, &types, &listed, ir, losses);
-    crate::sheet_metal::project_tabs(&cluster, &types, &listed, ir, losses);
-    crate::sheet_metal::project_insert_bends(&cluster, &types, &listed, ir, losses);
-    crate::sheet_metal::flange::project(&cluster, &types, &listed, ir, losses);
-    crate::sheet_metal::hem::project(&cluster, &types, &listed, ir, losses);
-    crate::sheet_metal::contour::project(&cluster, &types, &listed, ir, losses);
-    crate::sheet_metal::unfold::project(&cluster, &types, &listed, ir, losses);
-    crate::sheet_metal::corner::project(&cluster, &types, &listed, ir, losses);
-    crate::lofts::project(&cluster, &types, &listed, ir, losses);
+    crate::sketches::project(ctx, cluster, types, &listed, ir, losses)?;
+    part_copy::project(ctx, snapshot, cluster, types, &listed, ir, losses)?;
+    crate::stored_body::project(cluster, types, &listed, &stored.keys, ir, losses);
+    crate::extents::project(cluster, types, &listed, &stored.keys, ir, losses);
+    crate::sweeps::project(cluster, types, &listed, ir, losses);
+    crate::helix::project(cluster, types, &listed, ir, losses);
+    crate::sheet_metal::project_base_tabs(cluster, types, &listed, ir, losses);
+    crate::sheet_metal::project_tabs(cluster, types, &listed, ir, losses);
+    crate::sheet_metal::project_insert_bends(cluster, types, &listed, ir, losses);
+    crate::sheet_metal::flange::project(cluster, types, &listed, ir, losses);
+    crate::sheet_metal::hem::project(cluster, types, &listed, ir, losses);
+    crate::sheet_metal::contour::project(cluster, types, &listed, ir, losses);
+    crate::sheet_metal::unfold::project(cluster, types, &listed, ir, losses);
+    crate::sheet_metal::corner::project(cluster, types, &listed, ir, losses);
+    crate::lofts::project(cluster, types, &listed, ir, losses);
     crate::extents::create_first_body(&listed, ir);
-    crate::dressup::project(&cluster, &types, &listed, ir, losses);
-    crate::thread::project(&cluster, &types, &listed, ir, losses);
-    crate::draft_move::project(&cluster, &types, &listed, ir, losses);
-    crate::construction_features::project(&cluster, &types, &listed, ir, losses);
-    crate::spatial_sketch::project(ctx, &cluster, &types, &listed, ir, losses)?;
-    crate::reference_planes::project(&cluster, &types, &listed, ir, losses);
-    crate::coord_system::project(&cluster, &types, &listed, ir, losses);
-    crate::scale::project(&cluster, &types, &listed, &stored.keys, ir, losses);
-    let mut producer_links = crate::patterns::project(&cluster, &types, &listed, ir, losses);
+    crate::dressup::project(cluster, types, &listed, ir, losses);
+    crate::thread::project(cluster, types, &listed, ir, losses);
+    crate::draft_move::project(cluster, types, &listed, ir, losses);
+    crate::construction_features::project(cluster, types, &listed, ir, losses);
+    crate::spatial_sketch::project(ctx, cluster, types, &listed, ir, losses)?;
+    crate::reference_planes::project(cluster, types, &listed, ir, losses);
+    crate::coord_system::project(cluster, types, &listed, ir, losses);
+    crate::scale::project(cluster, types, &listed, &stored.keys, ir, losses);
+    let mut producer_links = crate::patterns::project(cluster, types, &listed, ir, losses);
     if targets_at_end && crate::face_names::sole_stored_body_owner(ir).is_some() {
         for object in cluster.objects() {
             if types.class_name(object.form, object.flags) == Some("CLSID_JFaceSet") {
@@ -1915,7 +1873,7 @@ pub(crate) fn project<'a>(
             }
         }
     }
-    crate::sketches::name_untyped_profiles(&cluster, &types, &listed, ir);
+    crate::sketches::name_untyped_profiles(cluster, types, &listed, ir);
     if targets_at_end {
         let one_design_body = match design_entries {
             DesignEntries::Sole => true,
@@ -1923,9 +1881,9 @@ pub(crate) fn project<'a>(
             DesignEntries::Unproved => false,
         };
         if one_design_body {
-            let record = crate::body_records::sole_design_body(&cluster, &types);
+            let record = crate::body_records::sole_design_body(cluster, types);
             crate::body_targets::project(&listed, record.as_ref(), ir, losses);
-            if crate::body_records::older::stores_no_record(&cluster, &types) {
+            if crate::body_records::older::stores_no_record(cluster, types) {
                 crate::body_targets::unrecorded::project(&listed, ir, losses);
             }
         }

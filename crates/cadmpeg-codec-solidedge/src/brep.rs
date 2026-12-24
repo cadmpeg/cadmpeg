@@ -59,18 +59,23 @@ edge_id: EdgeId, "edge"; vertex_id: VertexId, "vertex"; point_id: PointId, "poin
 curve_id: CurveId, "curve"; construction_id: ProceduralCurveId, "curve-construction"; surface_id: SurfaceId, "surface"; }
 
 fn resolved_surface(nodes: &Nodes<'_>, stream: u32, mut index: u32) -> SurfaceId {
-    let mut seen = BTreeSet::new();
-    while seen.insert(index) {
-        let Some(node) = nodes
-            .get(&index)
-            .filter(|node| node.kind() == kind::BLEND_BOUND)
-        else {
-            break;
-        };
-        let Some(blend) = node.pointer("blend") else {
-            break;
-        };
-        index = blend;
+    if nodes
+        .get(&index)
+        .is_some_and(|node| node.kind() == kind::BLEND_BOUND)
+    {
+        let mut seen = BTreeSet::new();
+        while seen.insert(index) {
+            let Some(node) = nodes
+                .get(&index)
+                .filter(|node| node.kind() == kind::BLEND_BOUND)
+            else {
+                break;
+            };
+            let Some(blend) = node.pointer("blend") else {
+                break;
+            };
+            index = blend;
+        }
     }
     surface_id(stream, index)
 }
@@ -241,100 +246,20 @@ fn stated_role(
     Some((number, true))
 }
 
-/// The numbers of bodies of the partition without and with the construction role.
-pub(crate) fn body_roles(
-    records: &PrimaryRecords<'_>,
-    displays: &BTreeMap<u32, crate::parts_lite::Entry>,
-) -> (usize, usize) {
-    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
-    let roles = role_values(&nodes);
-    let (construction, design): (Vec<u32>, Vec<u32>) = nodes
-        .values()
-        .filter(|node| node.kind() == kind::BODY)
-        .map(Node::index)
-        .partition(|&body| {
-            stated_role(&roles, body, displays)
-                .is_some_and(|(number, _)| number == ROLE_CONSTRUCTION)
-        });
-    (design.len(), construction.len())
-}
-
-/// Body role identifiers mapped to their partition-scoped IR identities.
-pub(crate) fn body_keys(records: &PrimaryRecords<'_>, stream: u32) -> BTreeMap<u32, BodyId> {
-    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
-    let roles = role_values(&nodes);
-    nodes
-        .values()
-        .filter(|node| node.kind() == kind::BODY)
-        .filter_map(|node| {
-            Some((
-                body_identifier(&roles, node.index())?,
-                body_id(stream, node.index()),
-            ))
-        })
-        .collect()
-}
-
-/// Persistent Parasolid `FACE.node_id` values mapped to their IR [`FaceId`],
-/// grouped by the body that owns each face.
-pub(crate) fn body_face_node_ids(
-    records: &PrimaryRecords<'_>,
-    stream: u32,
-) -> BTreeMap<BodyId, BTreeMap<u32, FaceId>> {
-    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
-    let mut out = BTreeMap::new();
-    for body in nodes.values().filter(|node| node.kind() == kind::BODY) {
-        let mut faces = BTreeMap::new();
-        let (regions, _) = chain(&nodes, ptr(*body, "region"), "next");
-        let mut shells = Vec::new();
-        if regions.is_empty() {
-            shells.extend(chain(&nodes, ptr(*body, "shell"), "next").0);
-        } else {
-            for region_index in regions {
-                if let Some(region) = nodes.get(&region_index).copied() {
-                    shells.extend(chain(&nodes, ptr(region, "shell"), "next").0);
-                }
-            }
-        }
-        for shell_index in shells {
-            let Some(shell) = nodes.get(&shell_index).copied() else {
-                continue;
-            };
-            let (shell_faces, _) = chain(&nodes, ptr(shell, "face"), "next");
-            for face_index in shell_faces {
-                if let Some(face) = nodes.get(&face_index).copied() {
-                    if let Some(node_id) = face.integer("node_id") {
-                        faces
-                            .entry(node_id)
-                            .or_insert_with(|| face_id(stream, face_index));
-                    }
-                }
-            }
-        }
-        if !faces.is_empty() {
-            out.insert(body_id(stream, body.index()), faces);
-        }
-    }
-    out
-}
-
-/// The bodies of the partition that have the design role.
-pub(crate) fn design_bodies(
-    records: &PrimaryRecords<'_>,
-    stream: u32,
-    displays: &BTreeMap<u32, crate::parts_lite::Entry>,
-) -> Vec<BodyId> {
-    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
-    let roles = role_values(&nodes);
-    nodes
-        .values()
-        .filter(|node| {
-            node.kind() == kind::BODY
-                && stated_role(&roles, node.index(), displays)
-                    .is_some_and(|(number, _)| number == ROLE_DESIGN)
-        })
-        .map(|node| body_id(stream, node.index()))
-        .collect()
+/// What a projected partition states besides its IR and body resolutions.
+pub(crate) struct Projected {
+    pub(crate) ir: CadIr,
+    pub(crate) resolutions: BTreeMap<BodyId, Option<f64>>,
+    /// Body role identifiers mapped to their partition-scoped IR identities.
+    pub(crate) keys: BTreeMap<u32, BodyId>,
+    /// Persistent Parasolid `FACE.node_id` values mapped to their IR
+    /// [`FaceId`], grouped by the body that owns each face.
+    pub(crate) face_node_ids: BTreeMap<BodyId, BTreeMap<u32, FaceId>>,
+    /// Bodies of the partition that carry the design role.
+    pub(crate) design_bodies: Vec<BodyId>,
+    /// The numbers of bodies without and with the construction role.
+    pub(crate) design: usize,
+    pub(crate) construction: usize,
 }
 
 /// The role number that an attribute of the role definition on `body` states.
@@ -742,7 +667,7 @@ pub(crate) fn project(
     displays: &BTreeMap<u32, crate::parts_lite::Entry>,
     embedded: bool,
     losses: &mut Vec<LossNote>,
-) -> Result<(CadIr, BTreeMap<BodyId, Option<f64>>), CodecError> {
+) -> Result<Projected, CodecError> {
     let mut nodes = BTreeMap::new();
     for node in records.nodes() {
         if nodes.insert(node.index(), node).is_some() {
@@ -753,6 +678,11 @@ pub(crate) fn project(
     let mut ir = CadIr::empty();
     let mut selected_shells = BTreeMap::new();
     let mut stored_resolutions = BTreeMap::new();
+    let mut keys = BTreeMap::new();
+    let mut design_bodies = Vec::new();
+    let mut design = 0_usize;
+    let mut construction = 0_usize;
+    let mut body_shell_order: Vec<(u32, Vec<u32>)> = Vec::new();
     let roles = role_values(&nodes);
     let mut body_regions: BTreeMap<u32, Vec<Node<'_>>> = BTreeMap::new();
     for region in nodes
@@ -769,7 +699,8 @@ pub(crate) fn project(
         .copied()
         .filter(|node| node.kind() == kind::BODY)
     {
-        stored_resolutions.insert(body_id(stream, body.index()), body.real("res_linear"));
+        let current_body_id = body_id(stream, body.index());
+        stored_resolutions.insert(current_body_id.clone(), body.real("res_linear"));
         let body_kind = match body.byte("body_type") {
             Some(1) => BodyKind::Solid,
             Some(2) => BodyKind::Wire,
@@ -814,15 +745,30 @@ pub(crate) fn project(
                     format!("body role {number} is read as design geometry")
                 },
             ));
+        } else if role.is_none() {
+            losses.push(SolidEdgeLossCode::BodyRoleAssumed.note(format!(
+                "the body of node {} stores no body role; it is counted as design geometry, \
+                 though style fallback treats it as construction",
+                body.index()
+            )));
         }
         if role == Some(ROLE_CONSTRUCTION) {
+            construction += 1;
             losses.push(SolidEdgeLossCode::BodyConstruction.note(format!(
                 "the body of node {} is a construction body, not design geometry",
                 body.index()
             )));
+        } else {
+            design += 1;
         }
-        let entry =
-            body_identifier(&roles, body.index()).and_then(|identifier| displays.get(&identifier));
+        if role == Some(ROLE_DESIGN) {
+            design_bodies.push(current_body_id.clone());
+        }
+        let identifier = body_identifier(&roles, body.index());
+        if let Some(identifier) = identifier {
+            keys.insert(identifier, current_body_id.clone());
+        }
+        let entry = identifier.and_then(|identifier| displays.get(&identifier));
         let name = entry
             .and_then(|entry| entry.name.clone())
             .filter(|name| !name.is_empty());
@@ -841,7 +787,7 @@ pub(crate) fn project(
             )));
         }
         ir.geometry.bodies.push(Body {
-            id: body_id(stream, body.index()),
+            id: current_body_id,
             kind: body_kind,
             transform: None,
             name,
@@ -869,12 +815,14 @@ pub(crate) fn project(
             .iter()
             .any(|(region, _, owns_faces, _)| *owns_faces || region.char("type") == Some(b'S'));
         let mut regions = Vec::new();
+        let mut shell_order = Vec::new();
         for (region, shells, owns_faces, truncated) in candidates {
             if has_material && !owns_faces && region.char("type") != Some(b'S') {
                 continue;
             }
             for shell in &shells {
                 selected_shells.insert(*shell, region.index());
+                shell_order.push(*shell);
             }
             let mut record = Region::new(
                 region_id(stream, region.index()),
@@ -900,6 +848,7 @@ pub(crate) fn project(
             chain_losses(defect, "a body's shells", losses);
             for shell in &shells {
                 selected_shells.insert(*shell, body.index());
+                shell_order.push(*shell);
             }
             let mut record = Region::new(
                 region_id(stream, body.index()),
@@ -918,9 +867,12 @@ pub(crate) fn project(
             }
             regions.push(record);
         }
+        body_shell_order.push((body.index(), shell_order));
         ir.geometry.regions.extend(regions);
     }
     let mut face_shells = BTreeMap::new();
+    let mut face_shell_collision = false;
+    let mut shell_face_node_ids: BTreeMap<u32, Vec<(u32, FaceId)>> = BTreeMap::new();
     // Shells that do not state every member.
     let mut partial_shells: BTreeSet<ShellId> = BTreeSet::new();
     // The shells of each region that hold faces.
@@ -955,8 +907,35 @@ pub(crate) fn project(
                 .or_default()
                 .push(shell_index);
         }
+        let mut node_ids = Vec::new();
         for face in shell_faces {
-            face_shells.entry(face).or_insert(shell_index);
+            if let Some(node_id) = nodes.get(&face).and_then(|node| node.integer("node_id")) {
+                node_ids.push((node_id, face_id(stream, face)));
+            }
+            if let Some(&existing) = face_shells.get(&face) {
+                if existing != shell_index {
+                    face_shell_collision = true;
+                }
+            } else {
+                face_shells.insert(face, shell_index);
+            }
+        }
+        if !node_ids.is_empty() {
+            shell_face_node_ids.insert(shell_index, node_ids);
+        }
+    }
+    let mut face_node_ids = BTreeMap::new();
+    for (body_index, shells) in body_shell_order {
+        let mut faces = BTreeMap::new();
+        for shell_index in shells {
+            if let Some(entries) = shell_face_node_ids.get(&shell_index) {
+                for (node_id, id) in entries {
+                    faces.entry(*node_id).or_insert_with(|| id.clone());
+                }
+            }
+        }
+        if !faces.is_empty() {
+            face_node_ids.insert(body_id(stream, body_index), faces);
         }
     }
     let mut edges = BTreeSet::new();
@@ -1561,13 +1540,7 @@ pub(crate) fn project(
     let mut fins = BTreeMap::new();
     // Faces dropped after their surface was stated, with that surface.
     let mut dropped_faces = Vec::new();
-    let carriers: BTreeMap<_, _> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .rev()
-        .map(|s| (&s.id, &s.geometry))
-        .collect();
+    let mut carriers: Option<BTreeMap<_, _>> = None;
     for face in face_reads {
         let mut loop_ids = Vec::new();
         let mut face_loops = Vec::new();
@@ -1669,7 +1642,17 @@ pub(crate) fn project(
         };
         let surface = resolved_surface(&nodes, stream, face.surface);
         let carrier_geometry = if loop_ids.is_empty() {
-            carriers.get(&surface).copied()
+            carriers
+                .get_or_insert_with(|| {
+                    ir.geometry
+                        .surfaces
+                        .iter()
+                        .rev()
+                        .map(|s| (&s.id, &s.geometry))
+                        .collect()
+                })
+                .get(&surface)
+                .copied()
         } else {
             None
         };
@@ -1694,45 +1677,65 @@ pub(crate) fn project(
         });
     }
     drop_unused_surfaces(&nodes, &mut ir, stream, &supports, dropped_faces, losses);
-    let transferred: BTreeSet<&FaceId> = ir.geometry.faces.iter().map(|face| &face.id).collect();
-    for (face, shell) in &face_shells {
-        if !transferred.contains(&face_id(stream, *face)) {
-            partial_shells.insert(shell_id(stream, *shell));
+    let dropped_any_face = face_shells.len() != ir.geometry.faces.len();
+    if dropped_any_face {
+        let transferred: BTreeSet<&FaceId> =
+            ir.geometry.faces.iter().map(|face| &face.id).collect();
+        for (face, shell) in &face_shells {
+            if !transferred.contains(&face_id(stream, *face)) {
+                partial_shells.insert(shell_id(stream, *shell));
+            }
         }
     }
-    let transferred_edges: BTreeSet<_> = ir
+    if ir
         .geometry
-        .edges
+        .shells
         .iter()
-        .map(|edge| edge.id.clone())
-        .collect();
-    for shell in &mut ir.geometry.shells {
-        if shell
-            .wire_edges()
-            .any(|edge| !transferred_edges.contains(edge))
-        {
-            partial_shells.insert(shell.id.clone());
-            shell.members.retain(|member| match member {
-                cadmpeg_ir::topology::ShellMember::WireEdge { id } => {
-                    transferred_edges.contains(id)
-                }
-                _ => true,
-            });
+        .any(|shell| shell.wire_edges().next().is_some())
+    {
+        let transferred_edges: BTreeSet<_> = ir
+            .geometry
+            .edges
+            .iter()
+            .map(|edge| edge.id.clone())
+            .collect();
+        for shell in &mut ir.geometry.shells {
+            if shell
+                .wire_edges()
+                .any(|edge| !transferred_edges.contains(edge))
+            {
+                partial_shells.insert(shell.id.clone());
+                shell.members.retain(|member| match member {
+                    cadmpeg_ir::topology::ShellMember::WireEdge { id } => {
+                        transferred_edges.contains(id)
+                    }
+                    _ => true,
+                });
+            }
+            if partial_shells.contains(&shell.id) {
+                shell.unstated = Some(Unstated::Members);
+            }
         }
-        if partial_shells.contains(&shell.id) {
-            shell.unstated = Some(Unstated::Members);
+    } else if !partial_shells.is_empty() {
+        for shell in &mut ir.geometry.shells {
+            if partial_shells.contains(&shell.id) {
+                shell.unstated = Some(Unstated::Members);
+            }
         }
     }
-    let populated: BTreeSet<&ShellId> = ir.geometry.faces.iter().map(|face| &face.shell).collect();
-    for shells in region_face_shells.values() {
-        if !shells
-            .iter()
-            .any(|shell| populated.contains(&shell_id(stream, *shell)))
-        {
-            losses.push(
-                SolidEdgeLossCode::RegionFacesUntransferred
-                    .note("a region owns faces and none of them is transferred"),
-            );
+    if dropped_any_face || face_shell_collision {
+        let populated: BTreeSet<&ShellId> =
+            ir.geometry.faces.iter().map(|face| &face.shell).collect();
+        for shells in region_face_shells.values() {
+            if !shells
+                .iter()
+                .any(|shell| populated.contains(&shell_id(stream, *shell)))
+            {
+                losses.push(
+                    SolidEdgeLossCode::RegionFacesUntransferred
+                        .note("a region owns faces and none of them is transferred"),
+                );
+            }
         }
     }
     for (fin, (loop_index, edge)) in &fins {
@@ -1792,7 +1795,15 @@ pub(crate) fn project(
         |message| SolidEdgeLossCode::SurfaceTorusSheetUnresolved.note(message),
         |message| SolidEdgeLossCode::SurfaceTorusSheetAssumed.note(message),
     )?;
-    Ok((ir, stored_resolutions))
+    Ok(Projected {
+        ir,
+        resolutions: stored_resolutions,
+        keys,
+        face_node_ids,
+        design_bodies,
+        design,
+        construction,
+    })
 }
 
 /// A `SWEPT_SURF` as the linear sweep of its section curve along its unit

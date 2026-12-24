@@ -24,7 +24,7 @@ use crate::body_records;
 use crate::container::DocStreams;
 use crate::loss::SolidEdgeLossCode;
 use crate::packed;
-use crate::psm::{open_cluster_maps, Cluster, TypeTable, TYPE_TABLE_STREAM};
+use crate::psm::{Cluster, TypeTable};
 
 pub(crate) mod cache;
 pub(crate) mod library;
@@ -104,14 +104,16 @@ impl StyleState {
 pub(crate) fn attach(
     ctx: &DecodeContext<'_>,
     member: &DocStreams<'_, '_>,
-    cluster_view: Option<View<'_>>,
+    psm: Option<(&Cluster<'_>, &TypeTable)>,
     targets: &Targets<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<Summary, CodecError> {
     let library = read_libraries(ctx, member, losses)?;
     let default_styles = read_default_styles(ctx, member, losses)?;
-    let explicit_styles = read_owner_styles(ctx, member, cluster_view)?.unwrap_or_default();
+    let explicit_styles = psm
+        .map(|(cluster, types)| body_records::body_styles(cluster, types))
+        .unwrap_or_default();
     let design_set: BTreeSet<&BodyId> = targets.design_bodies.iter().collect();
     let mut state = StyleState {
         library,
@@ -843,33 +845,6 @@ fn tessellation_id(cache_name: &str) -> TessellationId {
         &cadmpeg_ir::identity_namespace!("solidedge", "display", "tessellation"),
         cadmpeg_ir::ids::IdentityKey::encode_key_text(cache_name),
     )
-}
-
-fn read_owner_styles(
-    ctx: &DecodeContext<'_>,
-    member: &DocStreams<'_, '_>,
-    cluster_view: Option<View<'_>>,
-) -> Result<Option<BTreeMap<u32, u32>>, CodecError> {
-    let (Some(cluster_view), Some(types_entry)) = (cluster_view, member.stream(TYPE_TABLE_STREAM))
-    else {
-        return Ok(None);
-    };
-    let Ok(maps) = open_cluster_maps(|path| member.stream(path), |entry| member.open(ctx, entry))?
-    else {
-        return Ok(None);
-    };
-    let types_view = match member.open(ctx, types_entry) {
-        Ok(view) => view,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
-    };
-    let Some(types) = TypeTable::parse(types_view.window()) else {
-        return Ok(None);
-    };
-    let Some(cluster) = Cluster::parse_many(cluster_view.window(), &maps) else {
-        return Ok(None);
-    };
-    Ok(Some(body_records::body_styles(&cluster, &types)))
 }
 
 #[cfg(test)]
