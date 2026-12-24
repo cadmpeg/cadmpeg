@@ -129,7 +129,8 @@ fn decode_classifies_the_package_and_gives_up_a_stream_with_an_unknown_opcode() 
     );
     let note = result.report().losses.first().unwrap();
     assert!(
-        note.message.contains("unknown opcode at byte 5"),
+        note.message
+            .contains("unknown opcode (opcode 0x7f) at byte 5"),
         "{}",
         note.message
     );
