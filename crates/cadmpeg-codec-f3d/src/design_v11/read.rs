@@ -1756,7 +1756,8 @@ impl<'a> Read<'a> {
     /// Whether, by `agree`, each component that the Extrude and the sketches of
     /// `picks` can lie in stands as one of `stored` holds it, and each of
     /// `stored` holds a sketch of `picks`. `component` is that of the Extrude,
-    /// where it states one. A sketch of that component needs no placement.
+    /// where it states one. A sketch of that component needs no placement, and
+    /// where every sketch of `picks` lies in it, `stored` alone decides.
     pub(super) fn profiles_stand(
         &self,
         stored: &[DesignProfilePlaces],
@@ -1775,6 +1776,9 @@ impl<'a> Read<'a> {
             })
             .filter(|sketch| component.is_none() || *sketch != component)
             .collect::<Vec<_>>();
+        if elsewhere.is_empty() {
+            return stored.iter().all(|places| stands(places, None));
+        }
         stored
             .iter()
             .all(|places| elsewhere.iter().any(|sketch| stands(places, *sketch)))
