@@ -713,7 +713,7 @@ Parsed by:
 
 Unstated regions:
 
-- `0..57` (57 B): The common Draft operation prefix precedes the auxiliary scalars.
+- `0..57` (57 B): The common Draft operation prefix precedes the auxiliary scalars. In a later form, u32 one precedes the fixed-edge marker, which is then at offset 78.
 
 ## `draft_parting_group_suffix`
 
@@ -1079,7 +1079,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 21 B
 
-Offsets are relative to the primary indexed header. The prologue marker and the optional flag byte place the result operation at offset 21, 22, 25, or 26.
+Offsets are relative to the primary indexed header. The prologue marker and the optional corner byte place the result operation at offset 21, 22, 25, or 26.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thicken_shell.rs`
@@ -1120,7 +1120,7 @@ Parsed by:
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | after the indexed header |
 | 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 |
 | 20 | 1 | `prologue_marker` | `u8` | little | spec | a prologue marker at offset 20 |
-| 21 | 1 | `prologue_flag` | `u8` | little | spec | An optional prologue flag byte stores `0` or `1` |
+| 21 | 1 | `rounded_corners` | `u8` | little | spec | An optional corner byte can follow the prologue |
 | 22 | 4 | `result_operation` | `u32` | little | spec | stores `1` for join, `2` for cut, `3` for intersect, or `4` for a new body |
 
 ## `thicken_marked_result_prefix`
@@ -1155,8 +1155,28 @@ Parsed by:
 | 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 |
 | 20 | 1 | `prologue_marker` | `u8` | little | spec | a prologue marker at offset 20 |
 | 21 | 4 | `marker_zero_word` | `u32` | little | spec | Marker `1` is followed by u32 zero |
-| 25 | 1 | `prologue_flag` | `u8` | little | spec | An optional prologue flag byte stores `0` or `1` |
+| 25 | 1 | `rounded_corners` | `u8` | little | spec | An optional corner byte can follow the prologue |
 | 26 | 4 | `result_operation` | `u32` | little | spec | stores `1` for join, `2` for cut, `3` for intersect, or `4` for a new body |
+
+## `mirror_settings_prefix`
+
+Spec §Assembly operands · layout: byte offsets · size: 44 B
+
+Offsets are relative to the record's indexed header. Further fields follow the prefix.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/mirror.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | it stores ten zero bytes at offset 11 |
+| 21 | 1 | `combine` | `u8` | little | spec | the Combine flag at offset 21 |
+| 22 | 11 | `stitch_tolerance_reference` | `bytes[11]` | little | spec | a marked reference to the stitch-tolerance owner at offset 22 |
+| 33 | 11 | `plane_group_reference` | `bytes[11]` | little | spec | a marked reference to the mirror-plane group at offset 33 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
 
 ## `design_mirror_scope_class441_count_owner`
 
@@ -1953,7 +1973,7 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 69 B
 
-The counted operand references, byte 01, the refinement selector, and four zero bytes follow the count.
+The counted operand references, the quad flag, the refinement selector, and four zero bytes follow the count.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/mesh_operations/tessellate.rs`
@@ -8546,6 +8566,42 @@ Unstated regions:
 - `132..137` (5 B): Five zero bytes.
 - `146..148` (2 B): Two zero bytes close the frame.
 
+## `occurrence_pin_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 33 B
+
+Offsets are relative to the pin's indexed header, for extension byte zero. Extension byte one is followed by a zero u32, and each later field then stands four bytes later.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/item_tail/pin.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | Its record stores nine zero bytes after the indexed header |
+| 20 | 1 | `extension` | `u8` | little | spec | an extension byte at offset 20 |
+| 21 | 1 | `marker` | `u8` | little | spec | The marker `u8 1` is at offset 21 · value `1` |
+| 22 | 11 | `locator_reference` | `bytes[11]` | little | spec | a marked reference to a locator of type `2E3AC990-483D-4A55-8662-C064B976A957` starts at offset 22 |
+
+Unstated regions:
+
+- `0..11` (11 B): Indexed header.
+
+## `occurrence_pin_locator_tail`
+
+Spec §3.1 · layout: byte offsets · size: 28 B
+
+Offsets are relative to 28 bytes before the end of the locator.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/item_tail/pin.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `pin_backlink` | `bytes[11]` | little | spec | The last 28 bytes of the locator store a marked reference to the pin |
+| 11 | 11 | `wrapper_reference` | `bytes[11]` | little | spec | a marked reference to a wrapper, the u32 path count `1`, and two zero bytes |
+| 22 | 4 | `path_count` | `u32` | little | spec | a marked reference to a wrapper, the u32 path count `1`, and two zero bytes |
+| 26 | 2 | `zero_tail` | `bytes[2]` | little | spec | a marked reference to a wrapper, the u32 path count `1`, and two zero bytes |
+
 ## `local_component_occurrence_leading_flag_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 51 B
@@ -12274,7 +12330,7 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 70 B
 
-Offsets are relative to the primary indexed header of a derived base scope whose references use the eleven-byte form; the 711-, 707-, and 491-byte typed-reference forms store other fields here. The same eleven bytes repeat twelve bytes before the frame end, followed by u8 0.
+Offsets are relative to the primary indexed header of a derived base scope whose references use the eleven-byte form and that has two body references; each further body moves the fields by 30 bytes. The 711-, 707-, and 491-byte typed-reference forms store other fields here. The same eleven bytes repeat twelve bytes before the frame end, followed by u8 0.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/derived_base.rs`
@@ -13116,52 +13172,55 @@ Parsed by:
 
 ## `path_pattern_settings`
 
-Spec §Assembly operands · layout: byte offsets · size: 267 B
+Spec §Assembly operands · layout: byte offsets · size: 136 B
 
-Offsets are relative to the record's indexed header; the next indexed header follows at offset 267.
+Offsets are relative to the record's indexed header. The counted references follow the prefix, and path_pattern_controls follows them.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_pattern.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 24 | 11 | `count_owner_reference` | `bytes[11]` | little | spec | marked references to the count owner at offset 24 and to the distance owner at offset 39 |
+| 39 | 11 | `distance_owner_reference` | `bytes[11]` | little | spec | marked references to the count owner at offset 24 and to the distance owner at offset 39 |
 | 55 | 24 | `seed_reference_point` | `f64[3]` | little | spec | the seed reference point as three f64 model coordinates in centimetres at offset 55 |
 | 79 | 1 | `settings_marker` | `u8` | little | spec | u8 `1` at offset 79 · value `1` |
 | 80 | 1 | `flipped` | `u8` | little | spec | the flip flag at offset 80 |
 | 81 | 1 | `path_oriented` | `u8` | little | spec | the orientation flag at offset 81 |
+| 82 | 1 | `symmetric` | `u8` | little | spec | the symmetric flag at offset 82 |
 | 83 | 11 | `path_group_reference` | `bytes[11]` | little | spec | a marked reference to the path group at offset 83 |
-| 94 | 8 | `scalar_94` | `f64` | little | spec | an f64 at offset 94 |
-| 124 | 8 | `scalar_124` | `f64` | little | spec | an f64 at offset 124 |
-| 152 | 4 | `distance_type_marker` | `bytes[4]` | little | spec | bytes `ff ff ff ff` at offset 152 |
-| 156 | 1 | `distance_type` | `u8` | little | spec | the distance-type byte at offset 156 |
+| 94 | 8 | `first_distance` | `f64` | little | spec | the first placement distance as an f64 at offset 94 |
+| 124 | 8 | `start_fraction` | `f64` | little | spec | the start fraction as an f64 at offset 124 |
+| 132 | 4 | `reference_count` | `u32` | little | spec | a u32 reference count at offset 132 |
 
 Unstated regions:
 
 - `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
-- `11..55` (44 B): The specification states no field in this range.
-- `82..83` (1 B): The specification states no field in this range.
+- `11..24` (13 B): The specification states no field in this range.
+- `35..39` (4 B): The specification states no field in this range.
+- `50..55` (5 B): The specification states no field in this range.
 - `102..124` (22 B): The specification states no field in this range.
-- `132..152` (20 B): The specification states no field in this range.
-- `157..267` (110 B): The specification states no field in this range.
 
-## `path_pattern_reordered_settings`
+## `path_pattern_controls`
 
-Spec §Assembly operands · layout: byte offsets · size: 298 B
+Spec §Assembly operands · layout: byte offsets · size: 25 B
+
+Offsets are relative to the end of the counted references of path_pattern_settings. The instance entries follow at offset 25.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_pattern.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 24 | 11 | `count_owner_reference` | `bytes[11]` | little | spec | Marked references at offsets 24 and 39 name the count owner and distance owner |
-| 39 | 11 | `distance_owner_reference` | `bytes[11]` | little | spec | Marked references at offsets 24 and 39 name the count owner and distance owner |
-| 157 | 141 | `trailing_payload` | `bytes[141]` | little | spec | Its trailing payload occupies offsets 157 through 297 |
+| 8 | 4 | `compute_option` | `u32` | little | spec | the Compute option as a u32 at offset 8 |
+| 16 | 4 | `distance_type_marker` | `bytes[4]` | little | spec | bytes `ff ff ff ff` at offset 16 |
+| 20 | 1 | `distance_type` | `u8` | little | spec | the distance-type byte at offset 20 |
+| 21 | 4 | `instance_count` | `u32` | little | spec | a u32 instance count at offset 21 |
 
 Unstated regions:
 
-- `0..24` (24 B): Shared settings prefix.
-- `35..39` (4 B): Shared settings separator.
-- `50..157` (107 B): Shared fixed controls through offset 156.
+- `0..8` (8 B): Eight zero bytes.
+- `12..16` (4 B): The specification states no field in this range.
 
 ## `path_pattern_start`
 
@@ -13175,17 +13234,48 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 25 | 8 | `start_parameter` | `f64` | little | spec | the path parameter of the pattern start point as an f64 at offset 25 |
-| 42 | 8 | `start_point_x` | `f64` | little | spec | the start point's first two model coordinates in centimetres at offsets 42 and 50 |
-| 50 | 8 | `start_point_y` | `f64` | little | spec | the start point's first two model coordinates in centimetres at offsets 42 and 50 |
-| 66 | 4 | `path_curve_kind` | `u32` | little | spec | a u32 path-curve kind at offset 66 |
+| 42 | 24 | `start_point` | `f64[3]` | little | spec | the start point as three f64 model coordinates in centimetres at offset 42 |
+| 66 | 4 | `scalar_66` | `u32` | little | spec | a u32 at offset 66 |
 
 Unstated regions:
 
 - `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
 - `11..25` (14 B): The specification states no field in this range.
 - `33..42` (9 B): The specification states no field in this range.
-- `58..66` (8 B): The specification states no field in this range.
 - `70..197` (127 B): The specification states no field in this range.
+
+## `surface_trim_scope_header`
+
+Spec §3.1 · layout: byte offsets · size: 21 B
+
+Offsets are relative to the primary indexed header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/surface_trim.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | nine zero bytes at offsets 11 through 19 after the scope's indexed header |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 after the scope's indexed header |
+| 20 | 1 | `property_flag` | `u8` | little | spec | a presence byte at offset 20 of the scope |
+
+## `surface_trim_piece_list_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 25 B
+
+Offsets are relative to the primary indexed header. The marked recipe references follow the prefix.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/surface_trim.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | ten zero bytes at offset 11 of the list |
+| 21 | 4 | `piece_count` | `u32` | little | spec | the u32 number of its pieces at offset 21 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
 
 ## `surface_trim_cell_table_prefix`
 
@@ -14214,33 +14304,36 @@ Unstated regions:
 
 Spec §Captured component positions · layout: byte offsets · size: 33 B
 
-Offsets are relative to the scope primary indexed header.
+Offsets are relative to the scope primary indexed header. The form without joints that has one zero word.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/position.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The inline prefix starts with the eleven-byte indexed header |
-| 11 | 18 | `zero_run` | `bytes[18]` | little | spec | The inline prefix starts with the eleven-byte indexed header · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
-| 29 | 4 | `row_count` | `u32` | little | spec | The inline prefix starts with the eleven-byte indexed header |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The 33-byte prefix form without joints |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | The 33-byte prefix form without joints · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 20 | 1 | `flag` | `u8` | little | spec | The 33-byte prefix form without joints |
+| 21 | 4 | `zero_word` | `u32` | little | spec | The 33-byte prefix form without joints · value `0` |
+| 25 | 4 | `joint_count` | `u32` | little | spec | The 33-byte prefix form without joints · value `0` |
+| 29 | 4 | `row_count` | `u32` | little | spec | The 33-byte prefix form without joints |
 
 ## `captured_position_row`
 
 Spec §Captured component positions · layout: byte offsets · size: 13 B
 
-Offsets are relative to the start of each ordered row.
+Offsets are relative to the start of each ordered row whose reference has no inline type GUID.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/position.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `zero` | `u8` | little | spec | Each Position row starts with byte zero · value `0` |
-| 1 | 1 | `reference_marker` | `u8` | little | spec | Each Position row starts with byte zero · value `1` |
-| 2 | 8 | `target` | `u64` | little | spec | Each Position row starts with byte zero |
-| 10 | 2 | `reference_padding` | `u16` | little | spec | Each Position row starts with byte zero · value `0` |
-| 12 | 1 | `matrix_marker` | `u8` | little | spec | Each Position row starts with byte zero |
+| 0 | 1 | `flag` | `u8` | little | spec | Each Position row starts with a flag byte |
+| 1 | 1 | `reference_marker` | `u8` | little | spec | Each Position row starts with a flag byte · value `1` |
+| 2 | 8 | `target` | `u64` | little | spec | Each Position row starts with a flag byte |
+| 10 | 2 | `reference_padding` | `u16` | little | spec | Each Position row starts with a flag byte · value `0` |
+| 12 | 1 | `matrix_marker` | `u8` | little | spec | Each Position row starts with a flag byte |
 
 ## `captured_position_matrix`
 
@@ -14299,7 +14392,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 56 | 4 | `discriminator` | `u32` | little | spec | Its 62-byte identity locator stores u32 discriminator one at offset 56 · value `1` |
+| 56 | 4 | `discriminator` | `u32` | little | spec | identity locator stores u32 discriminator one at offset 56 · value `1` |
 
 Unstated regions:
 
@@ -14962,6 +15055,8 @@ Unstated regions:
 
 Spec §Assembly operands · layout: byte offsets · size: 166 B
 
+In the 202-byte form each field from first_joint on stands four bytes earlier.
+
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/motion_link.rs`
 
@@ -14975,9 +15070,10 @@ Parsed by:
 | 85 | 4 | `first_axis` | `u32` | little | spec | u32 freedom codes at offsets 85 and 89 |
 | 89 | 4 | `second_axis` | `u32` | little | spec | u32 freedom codes at offsets 85 and 89 |
 | 93 | 8 | `phase` | `f64` | little | spec | stores f64 zero at offset 93 |
-| 101 | 6 | `flags` | `bytes[6]` | little | spec | six zero bytes at offset 101 · value `[0, 0, 0, 0, 0, 0]` |
-| 107 | 8 | `first_angle` | `f64` | little | spec | Evaluated f64 angles at offsets 107 and 115 |
-| 115 | 8 | `second_angle` | `f64` | little | spec | Evaluated f64 angles at offsets 107 and 115 |
+| 101 | 1 | `reversed` | `u8` | little | spec | Zero byte. The 202-byte form stores its direction byte at the matching offset 97, and the value 1 at offset 101 is open (DR-4590). |
+| 102 | 5 | `zero_run` | `bytes[5]` | little | spec | five zero bytes at offset · value `[0, 0, 0, 0, 0]` |
+| 107 | 8 | `first_value` | `f64` | little | spec | Evaluated f64 values at offsets 107 and 115 |
+| 115 | 8 | `second_value` | `f64` | little | spec | Evaluated f64 values at offsets 107 and 115 |
 
 Unstated regions:
 

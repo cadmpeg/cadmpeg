@@ -10,10 +10,11 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
+use super::topology_cache::FaceBoundaries;
 use crate::design::feature_project::revolve::runs_against_plane;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::revolutions::Revolution;
-use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory};
+use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 
 /// Two outward normals that differ by less than this agree.
 const EPS_SAME_NORMAL: f64 = 1.0e-9;
@@ -72,6 +73,7 @@ fn against(
     tolerances: (f64, f64),
 ) -> Option<bool> {
     let mut normal: Option<Vector3> = None;
+    let boundaries = FaceBoundaries::new(topology);
     let mut points = Vec::new();
     for slot in slots {
         let outward = topology.outward_normal(*slot)?.unit()?;
@@ -80,20 +82,18 @@ fn against(
             Some(held) if 1.0 - held.dot(outward) <= EPS_SAME_NORMAL => {}
             Some(_) => return None,
         }
-        points.extend(face_points(topology, *slot));
+        points.extend(face_points(topology, &boundaries, *slot));
     }
     runs_against_plane(axis, normal?, points, reversed, tolerances)
 }
 
 /// The vertices of the boundary of a face, and the interior sample of each of
 /// its edges.
-fn face_points(topology: &AsmHistoricalTopology, face: i64) -> Vec<Point3> {
-    let members = |rows: &'_ [AsmHistoricalRelation], owner: i64| -> Vec<i64> {
-        rows.iter()
-            .filter(|row| row.owner_ref == owner)
-            .flat_map(|row| row.member_refs.iter().copied())
-            .collect()
-    };
+fn face_points(
+    topology: &AsmHistoricalTopology,
+    boundaries: &FaceBoundaries<'_>,
+    face: i64,
+) -> Vec<Point3> {
     let position = |vertex: i64| {
         let point = topology
             .vertex_points
@@ -107,33 +107,25 @@ fn face_points(topology: &AsmHistoricalTopology, face: i64) -> Vec<Point3> {
             .map(|held| held.position)
     };
     let mut points = Vec::new();
-    for face_loop in members(&topology.face_loops, face) {
-        for coedge in members(&topology.loop_coedges, face_loop) {
-            for row in topology
-                .coedge_topology
-                .iter()
-                .filter(|row| row.coedge == coedge)
-            {
-                for ends in topology
-                    .edge_vertices
-                    .iter()
-                    .filter(|ends| ends.edge == row.edge)
-                {
-                    points.extend(
-                        [ends.start_vertex, ends.end_vertex]
-                            .into_iter()
-                            .filter_map(position),
-                    );
-                }
-                points.extend(
-                    topology
-                        .edge_samples
-                        .iter()
-                        .filter(|sample| sample.edge == row.edge)
-                        .map(|sample| sample.interior),
-                );
-            }
+    for edge in boundaries.stated_edges(face) {
+        for ends in topology
+            .edge_vertices
+            .iter()
+            .filter(|ends| ends.edge == edge)
+        {
+            points.extend(
+                [ends.start_vertex, ends.end_vertex]
+                    .into_iter()
+                    .filter_map(position),
+            );
         }
+        points.extend(
+            topology
+                .edge_samples
+                .iter()
+                .filter(|sample| sample.edge == edge)
+                .map(|sample| sample.interior),
+        );
     }
     points
 }

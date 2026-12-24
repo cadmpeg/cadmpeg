@@ -83,6 +83,14 @@ fn walked_revolve_profile_requires_one_named_sketch_and_lane_agreement() {
         .insert(cadmpeg_core::nonblank_literal!("Profile"), "99".into());
     bind(&mut explicit, std::slice::from_ref(&lane), &inputs);
     assert_eq!(profile(&explicit[0], 1), Some("99"));
+    for class in ["moRevCutThin_c", "moRevolvRefSurf_c", "moRefPlane_c"] {
+        let mut other = history.clone();
+        other.features[1].input_class = Some(class.into());
+        let mut others = [other];
+        bind(&mut others, std::slice::from_ref(&lane), &inputs);
+        let bound = (class != "moRefPlane_c").then_some("20");
+        assert_eq!(profile(&others[0], 1), bound, "{class}");
+    }
     let mut helix = history.clone();
     helix.features[1].input_class = Some("moHelix_c".into());
     let mut helices = [helix];
