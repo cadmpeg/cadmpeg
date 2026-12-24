@@ -1498,6 +1498,9 @@ impl From<IncreasingParameterInterval> for ParameterInterval {
 pub struct IncreasingParameterInterval([f64; 2]);
 
 impl IncreasingParameterInterval {
+    /// One turn, `[0, 2π]`.
+    pub const TURN: Self = Self([0.0, std::f64::consts::TAU]);
+
     /// Order finite endpoints without testing their already admitted finiteness.
     pub fn from_finite_endpoints(endpoints: crate::units::FiniteVector<2>) -> Option<Self> {
         (endpoints[0] < endpoints[1]).then_some(Self(endpoints.get()))

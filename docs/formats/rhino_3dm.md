@@ -3902,9 +3902,11 @@ an `i32` flag. Both intervals are increasing. A nonzero proxy-reversal flag
 reverses the proxy curve before the edge domain is assigned.
 
 The semantic writer writes an open edge of a face that states no parameter
-range over the range that its vertices fix on its curve. A wire edge is not
-ranged by this rule: it is written as a curve object (§12) over its curve's
-own range. Each vertex inverts onto the
+range over the range that its vertices fix on its curve, and a closed edge
+of a face on a circle or an ellipse that states no parameter range over one
+full turn from its vertex. A wire edge is not ranged by this rule: it is
+written as a curve object (§12) over its curve's own range. A placed curve
+has the kind of the curve that it places. Each vertex inverts onto the
 curve within the edge's coincidence allowance: the largest of the
 coincidence tolerance, the document linear tolerance, and the tolerances of
 the edge, its two vertices and the cache fit of its curve. An edge that runs
@@ -3914,8 +3916,9 @@ the curve passes a vertex on two arcs, the edge takes the shortest arc that
 the writer can state: one that passes neither vertex between its ends and
 that runs in the curve's direction, unless the curve is an aperiodic NURBS
 curve whose direction no trim or use curve fixes
-(`writer.edge-range-assumed`). A circle or ellipse edge whose end lies at or
-before its start on the curve runs across the seam. A line, circle or ellipse
+(`writer.edge-range-assumed`). A circle or ellipse edge starts within the
+first turn. An edge on a circle, an ellipse or a periodic NURBS curve whose
+end lies at or before its start on the curve runs across the seam. A line, circle or ellipse
 edge whose vertex lies beyond the allowance is ranged between the vertices'
 feet on the curve and is charged `export:record.invalid`. On any other
 ranged edge, a vertex farther from the end of the range than the largest of
@@ -3931,8 +3934,8 @@ and at least 10⁻¹⁰), to that distance. Both raises are charged
 range only where both vertices invert within the allowance and its end lies
 after its start on the curve. An edge keeps no range where no range
 follows from its curve and vertices, where its vertices fix a range against
-the direction of a curve that is not a line, a circle or an ellipse, or an
-aperiodic NURBS curve, or where a trim or use curve fixes its direction
+the direction of a curve that is not a line, a circle, an ellipse or a
+NURBS curve, or where a trim or use curve fixes its direction
 against its line or aperiodic NURBS curve. Such an edge leaves out the
 faces that use it. A face that uses a ranged edge is written where each trim
 that the writer writes for it from a pcurve lies within the trim tolerance

@@ -980,8 +980,7 @@ pub(super) fn check_parameter_domains(
                     // its serialized phase, which may use any equivalent
                     // angular branch.
                     let sweep = end - start;
-                    let full_period = (sweep - tau).abs()
-                        < EPS_CARRIERS_PARAMETERIZATION_CHECK_PARAMETER_DOMAINS_E9;
+                    let full_period = crate::eval::edge_range::is_full_turn(sweep);
                     valid &= sweep
                         <= tau + EPS_CARRIERS_PARAMETERIZATION_CHECK_PARAMETER_DOMAINS_E9
                         && (full_period || (0.0..tau).contains(&start));

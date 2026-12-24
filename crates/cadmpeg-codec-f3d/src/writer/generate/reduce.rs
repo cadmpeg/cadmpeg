@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edge_ranges::{open_edge_ranges, vertex_positions};
+use cadmpeg_ir::codec::write::edge_ranges::{unstated_edge_ranges, vertex_positions};
 use cadmpeg_ir::codec::write::subset_lowering::UnloweredSubset;
 use cadmpeg_ir::codec::write::{
     leave_out, output_empty, partial_topology_omitted, record_invalid, MissingStateForm,
@@ -34,9 +34,7 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::curve_point_solved;
-use cadmpeg_ir::eval::EvaluationFailure;
-use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+use cadmpeg_ir::eval::edge_range::closure;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -554,7 +552,7 @@ impl<'a> Reduction<'a> {
         self.complete_vertex_free_edges()?;
         self.drop_pole_loops();
         self.write_point_edges_curveless();
-        self.state_open_edge_ranges()?;
+        self.state_edge_ranges()?;
         self.write_attributes_in_their_native_form();
         self.reduce_procedural_carriers();
         self.open_shells_over_unwritable_carriers()?;
@@ -828,12 +826,7 @@ impl<'a> Reduction<'a> {
         let points = geometry
             .curves
             .iter()
-            .filter_map(|curve| match curve.geometry.solved() {
-                Some(SolvedCurveGeometry::Degenerate(point)) => {
-                    Some((curve.id.as_str(), point.point().get()))
-                }
-                _ => None,
-            })
+            .filter_map(|curve| Some((curve.id.as_str(), curve.geometry.solved()?.single_point()?)))
             .collect::<HashMap<_, _>>();
         let collapsed = geometry
             .edges
@@ -872,9 +865,9 @@ impl<'a> Reduction<'a> {
         }
     }
 
-    /// An open edge that states no parameter range spans its vertices; the
+    /// An edge that states no parameter range spans its vertices; the
     /// F3D edge record stores the range, so the writer states the vertices'
-    /// parameters on the carrier ([`open_edge_ranges`], with the coincidence
+    /// parameters on the carrier ([`unstated_edge_ranges`], with the coincidence
     /// allowance of f3d.md §2: the edge's, the vertex's own and the cache-fit
     /// tolerances). A raised vertex tolerance is charged
     /// `geometry.vertex-tolerance-widened`, and an edge over one arc of a
@@ -883,78 +876,42 @@ impl<'a> Reduction<'a> {
     /// its vertices' feet charges a loss naming the distance and, because the
     /// output's validation finds the vertex off its curve,
     /// `export:record.invalid` naming the edge (cadir-v11.md §3.4).
-    fn state_open_edge_ranges(&mut self) -> Result<(), CodecError> {
-        let owners = ProceduralOwners::new(&self.ir);
+    fn state_edge_ranges(&mut self) -> Result<(), CodecError> {
         let named = std::cell::LazyCell::new(|| self.named_edge_uses());
-        let Some(plan) = open_edge_ranges(
-            self.ctx,
-            &self.ir,
-            |curve| {
-                owners
-                    .curve(curve)
-                    .last()
-                    .and_then(|construction| construction.cache_fit_tolerance())
-                    .map(FitTolerance::get)
-            },
-            |edge| named.contains(&edge.id.to_string()),
-        )?
+        let Some(plan) = unstated_edge_ranges(self.ctx, &self.ir, |edge| {
+            named.contains(&edge.id.to_string())
+        })?
         else {
             return Ok(());
         };
-        drop(owners);
-        let widened = plan
-            .widened
-            .iter()
-            .map(|(vertex, tolerance)| {
-                F3dLossCode::VertexToleranceWidened.note(format!(
-                    "vertex {vertex}: tolerance raised to {:.6} mm, its distance from the end of an edge's curve",
-                    tolerance.get()
-                ))
-            })
-            .collect::<Vec<_>>();
-        let feet = plan
-            .off_curve
-            .iter()
-            .map(|(edge, off)| {
+        self.losses
+            .extend(plan.widened_texts(" mm").map(|(vertex, text)| {
+                F3dLossCode::VertexToleranceWidened.note(format!("vertex {vertex}: {text}"))
+            }));
+        self.losses
+            .extend(plan.off_curve_texts(" mm").map(|(edge, text)| {
                 F3dLossCode::WriterGeometryOmitted.note(format!(
-                    "edge {edge}: {}; its range is stated from the vertices' feet on the curve",
-                    off.iter()
-                        .map(|(vertex, distance)| format!(
-                            "vertex {vertex} lies {distance:.6} mm off its curve"
-                        ))
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    "edge {edge}: {text}; its range is stated from the vertices' feet on the curve"
                 ))
-            })
-            .collect::<Vec<_>>();
-        let arcs = plan
-            .assumed_arcs
-            .iter()
-            .map(|(edge, [first, last])| {
+            }));
+        self.assumed_arcs
+            .extend(plan.assumed_arc_texts().map(|(edge, text)| {
                 (
                     edge.clone(),
-                    F3dLossCode::WriterEdgeRangeAssumed.note(format!(
-                        "edge {edge}: its curve passes a vertex of the edge on two arcs; the \
-                         edge runs from {first:.6} to {last:.6} on it, the shortest arc \
-                         the writer can state that passes neither vertex between its ends"
-                    )),
+                    F3dLossCode::WriterEdgeRangeAssumed.note(format!("edge {edge}: {text}")),
                 )
-            })
-            .collect::<Vec<_>>();
+            }));
         let invalid = plan
             .off_curve
             .iter()
             .map(|(edge, _)| edge.to_string())
             .collect::<Vec<_>>();
         plan.apply(self.ir.to_mut());
-        self.losses.extend(widened);
-        self.losses.extend(feet);
-        self.assumed_arcs.extend(arcs);
         if !invalid.is_empty() {
             self.losses.push(record_invalid(
                 EntityKind::Edge,
                 format!(
-                    "{} open edge(s) are written with a vertex off their curve, ranged between the vertices' feet: {}",
+                    "{} edge(s) are written with a vertex off their curve, ranged between the vertices' feet: {}",
                     invalid.len(),
                     invalid.join(", ")
                 ),
@@ -2058,26 +2015,18 @@ fn closed_curve_start(
     else {
         return Ok(Err(format!("its curve {curve} has no solved form")));
     };
-    let [start, end] = match edge.param_range() {
+    let range = match edge.param_range() {
         Some(range) => range.get(),
         None => match solved.closed_traversal_range() {
             Some(range) => range.endpoints(),
             None => return Ok(Err(format!("its curve {curve} has no closed traversal"))),
         },
     };
-    let point =
-        |parameter| match curve_point_solved(EvaluationAdmission::Write(ctx), solved, parameter) {
-            Ok(point) => Ok(Some(point)),
-            Err(EvaluationFailure::ResourceLimit(limit)) => Err(CodecError::ResourceLimit(limit)),
-            Err(_) => Ok(None),
-        };
-    let (Some(first), Some(last)) = (point(start)?, point(end)?) else {
+    let Some((first, gap)) = closure(EvaluationAdmission::Write(ctx), solved, range)? else {
         return Ok(Err(format!(
             "its curve {curve} does not evaluate at its ends"
         )));
     };
-    let (a, b) = (first.get(), last.get());
-    let gap = ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt();
     if gap > tolerance {
         return Ok(Err(format!(
             "its curve {curve} does not close over the edge"

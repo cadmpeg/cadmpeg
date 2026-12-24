@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Wire edges that state no parameter range, written and read back.
+
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, ParabolaCurve};
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::{CurveGeometry, PlacedCurve, SolvedCurveGeometry};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds};
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::CadIr;
+
+use crate::test_support::{decode, has, losses, round_trip};
+
+/// Distance in millimetres within which a point read back equals the written
+/// one. The layer holds binary32 points in metres.
+const READ_BACK: f64 = 1e-6;
+
+const LINE: &str = "#usda 1.0\ndef BasisCurves \"C\"\n{\n    uniform token type = \"linear\"\n    int[] curveVertexCounts = [2]\n    point3f[] points = [(0, 0, 0), (1, 0, 0)]\n}\n";
+
+/// A document whose one edge lies on `geometry`, states no range, and runs
+/// from the first of `vertices` to the last.
+fn wire_edge(geometry: SolvedCurveGeometry, vertices: &[Point3]) -> CadIr {
+    let (mut ir, _, _) = decode(LINE).into_parts();
+    let topology = &mut ir.geometry;
+    topology.curves[0].geometry = CurveGeometry::Solved(geometry);
+    topology.curves[0].parameter_range = None;
+    topology.points.truncate(vertices.len());
+    topology.vertices.truncate(vertices.len());
+    for (point, position) in topology.points.iter_mut().zip(vertices) {
+        point.set_position(FinitePoint3::new(*position).expect("finite"));
+    }
+    let [start, end] = [0, vertices.len() - 1].map(|at| {
+        let point = &topology.points[at].id;
+        topology
+            .vertices
+            .iter()
+            .find(|vertex| vertex.point == *point)
+            .expect("the vertex of the point")
+            .id
+            .clone()
+    });
+    let edge = &mut topology.edges[0];
+    edge.carrier = EdgeCarrier::unbounded(edge.curve().cloned());
+    edge.ends = Some(EdgeEnds::new(start, end));
+    ir
+}
+
+/// The points at nine even steps of the one edge of `ir`, written and read
+/// back.
+fn read_back(ir: &CadIr) -> Vec<Point3> {
+    let back = round_trip(ir, "usda-1.0");
+    let [curve] = back.geometry.curves.as_slice() else {
+        panic!("one curve: {:?}", back.geometry.curves);
+    };
+    let geometry = curve.geometry.solved().expect("solved curve");
+    let [start, end] = back.geometry.edges[0].param_range().map_or_else(
+        || {
+            geometry
+                .closed_traversal_range()
+                .expect("a closed curve")
+                .endpoints()
+        },
+        |range| range.get(),
+    );
+    (0..=8)
+        .map(|step| {
+            let parameter = start + (end - start) * f64::from(step) / 8.0;
+            curve_point_solved(EvaluationAdmission::Standard, geometry, parameter)
+                .expect("point")
+                .get()
+        })
+        .collect()
+}
+
+fn near(point: Point3, [x, y, z]: [f64; 3]) -> bool {
+    point.distance(Point3::new(x, y, z)) < READ_BACK
+}
+
+fn unit_circle() -> SolvedCurveGeometry {
+    SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("circle"),
+    )
+}
+
+#[test]
+fn a_circle_edge_with_no_range_runs_between_its_vertices() {
+    let ir = wire_edge(
+        unit_circle(),
+        &[Point3::new(0.0, 1.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+    );
+    let points = read_back(&ir);
+    assert!(near(points[0], [0.0, 1.0, 0.0]), "{points:?}");
+    assert!(near(points[8], [1.0, 0.0, 0.0]), "{points:?}");
+    // Counterclockwise from (0, 1) to (1, 0), the arc stays out of the first
+    // quadrant.
+    assert!(
+        points[1..8]
+            .iter()
+            .all(|point| point.x <= READ_BACK || point.y <= READ_BACK),
+        "{points:?}"
+    );
+}
+
+#[test]
+fn a_circle_edge_on_one_vertex_is_a_full_turn_from_that_vertex() {
+    let points = read_back(&wire_edge(unit_circle(), &[Point3::new(0.0, 1.0, 0.0)]));
+    assert!(near(points[0], [0.0, 1.0, 0.0]), "{points:?}");
+    assert!(near(points[4], [0.0, -1.0, 0.0]), "{points:?}");
+    assert!(near(points[8], [0.0, 1.0, 0.0]), "{points:?}");
+}
+
+#[test]
+fn a_circle_edge_with_a_vertex_off_the_circle_ends_at_the_foot_of_the_vertex() {
+    let ir = wire_edge(
+        unit_circle(),
+        &[Point3::new(0.0, 1.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
+    );
+    let points = read_back(&ir);
+    assert!(near(points[0], [0.0, 1.0, 0.0]), "{points:?}");
+    assert!(near(points[8], [1.0, 0.0, 0.0]), "{points:?}");
+    assert!(has(&losses(&ir), "record.invalid"));
+}
+
+#[test]
+fn a_spline_edge_with_no_range_runs_between_its_vertices() {
+    let line = NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)],
+        None,
+        false,
+    )
+    .expect("spline");
+    let ir = wire_edge(
+        SolvedCurveGeometry::Nurbs(line),
+        &[Point3::new(2.0, 0.0, 0.0), Point3::new(5.0, 0.0, 0.0)],
+    );
+    let points = read_back(&ir);
+    assert!(near(points[0], [2.0, 0.0, 0.0]), "{points:?}");
+    assert!(near(points[8], [5.0, 0.0, 0.0]), "{points:?}");
+}
+
+#[test]
+fn a_placed_line_runs_between_its_vertices() {
+    let lift = Transform::affine([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 5.0],
+    ])
+    .expect("transform");
+    let line =
+        LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).expect("line");
+    let placed =
+        PlacedCurve::try_new(Box::new(SolvedCurveGeometry::Line(line)), lift).expect("placement");
+    let ir = wire_edge(
+        SolvedCurveGeometry::Transformed(placed),
+        &[Point3::new(1.0, 0.0, 5.0), Point3::new(3.0, 0.0, 5.0)],
+    );
+    let points = read_back(&ir);
+    assert!(near(points[0], [1.0, 0.0, 5.0]), "{points:?}");
+    assert!(near(points[8], [3.0, 0.0, 5.0]), "{points:?}");
+}
+
+#[test]
+fn a_parabola_edge_on_one_vertex_is_not_written() {
+    let parabola = ParabolaCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        0.5,
+    )
+    .expect("parabola");
+    let ir = wire_edge(
+        SolvedCurveGeometry::Parabola(parabola),
+        &[Point3::new(0.0, 0.0, 0.0)],
+    );
+    assert!(has(&losses(&ir), "export.curve-not-written"));
+}

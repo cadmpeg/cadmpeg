@@ -16,16 +16,15 @@ use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
-use cadmpeg_ir::codec::write::edge_ranges::open_edge_ranges;
+use cadmpeg_ir::codec::write::edge_ranges::{edges_with_directed_uses, unstated_edge_ranges};
 use cadmpeg_ir::codec::write::required_edge_ends;
 use cadmpeg_ir::codec::write::{
-    output_empty, record_invalid, ArenaCoverage, ArenaDisposition, ArenaDispositions, ExportBody,
+    output_empty, ArenaCoverage, ArenaDisposition, ArenaDispositions, ExportBody,
     NativeDispositions, WritePath,
 };
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_surface_point;
 use cadmpeg_ir::eval::EvaluationFailure;
-use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsError, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes, SurfaceParameterAxis,
 };
@@ -43,7 +42,6 @@ use cadmpeg_ir::report::{
     loss::LossNote,
 };
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{
     BodyKind, Coedge, Color, Edge, FaceBoundary, IncreasingParameterInterval, Loop,
@@ -53,7 +51,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 use std::fmt::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -731,7 +729,7 @@ fn synthesize(
     let subset_bounded = subset_carriers::bound_subset_carriers(lowering.ir.as_ref());
     let resolved = placement::resolve_placed_surfaces(subset_bounded.as_ref());
     let mut range_losses = Vec::new();
-    let ranged = state_open_edge_ranges(ctx, resolved.as_ref(), &mut range_losses)?;
+    let ranged = state_edge_ranges(ctx, resolved.as_ref(), &mut range_losses)?;
     let ranged = covered_uses::covered_pcurve_uses(ranged.as_ref());
     let brep = has_brep_topology(ranged.as_ref());
     let dissimilar = placement::dissimilar_supports(ranged.as_ref());
@@ -991,79 +989,27 @@ fn synthesize(
     })
 }
 
-/// States the range of each open edge whose curve and vertices fix one
+/// States the range of each edge whose curve and vertices fix one
 /// (CADIR §3.4): an IGES edge record stores the range its curve runs over.
-fn state_open_edge_ranges<'ir>(
+fn state_edge_ranges<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<Cow<'ir, CadIr>, CodecError> {
-    let constructions = ir
-        .geometry
-        .procedural_curves
-        .iter()
-        .map(|construction| (&construction.id, construction))
-        .collect::<HashMap<_, _>>();
-    let curves = ir
-        .geometry
-        .curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<HashMap<_, _>>();
-    let Some(plan) = open_edge_ranges(
-        ctx,
-        ir,
-        |curve| {
-            let construction = curves.get(curve)?.geometry.procedural_construction()?;
-            constructions
-                .get(construction)?
-                .cache_fit_tolerance()
-                .map(FitTolerance::get)
-        },
-        |edge| {
-            ir.geometry.coedges.iter().any(|coedge| {
-                coedge.edge == edge.id && (coedge.use_curve.is_some() || !coedge.pcurves.is_empty())
-            })
-        },
-    )?
-    else {
+    let directed = edges_with_directed_uses(&ir.geometry);
+    let Some(plan) = unstated_edge_ranges(ctx, ir, |edge| directed.contains(&edge.id))? else {
         return Ok(Cow::Borrowed(ir));
     };
-    losses.extend(plan.widened.iter().map(|(vertex, tolerance)| {
-        IgesLossCode::VertexToleranceWidened.note(format!(
-            "vertex {vertex}: tolerance raised to {:.6} model length units, its distance from the end of an edge's curve",
-            tolerance.get()
-        ))
+    losses.extend(
+        plan.widened_texts(" model length units")
+            .map(|(vertex, text)| {
+                IgesLossCode::VertexToleranceWidened.note(format!("vertex {vertex}: {text}"))
+            }),
+    );
+    losses.extend(plan.assumed_arc_texts().map(|(edge, text)| {
+        IgesLossCode::WriterEdgeRangeAssumed.note(format!("edge {edge}: {text}"))
     }));
-    losses.extend(plan.assumed_arcs.iter().map(|(edge, [first, last])| {
-        IgesLossCode::WriterEdgeRangeAssumed.note(format!(
-            "edge {edge}: its curve passes a vertex of the edge on two arcs; the edge runs \
-             from {first:.6} to {last:.6} on it, the shortest arc the writer can state that \
-             passes neither vertex between its ends"
-        ))
-    }));
-    if !plan.off_curve.is_empty() {
-        losses.push(record_invalid(
-            EntityKind::Edge,
-            format!(
-                "{} open edge(s) are written with a vertex off their curve, ranged between the vertices' feet: {}",
-                plan.off_curve.len(),
-                plan.off_curve
-                    .iter()
-                    .map(|(edge, off)| format!(
-                        "edge {edge} ({})",
-                        off.iter()
-                            .map(|(vertex, distance)| format!(
-                                "vertex {vertex} lies {distance:.6} off its curve"
-                            ))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ))
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            ),
-        ));
-    }
+    losses.extend(plan.off_curve_loss(""));
     let mut ranged = ir.clone();
     plan.apply(&mut ranged);
     Ok(Cow::Owned(ranged))

@@ -31,14 +31,15 @@ pub(crate) mod text;
 mod texture;
 mod trims;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::{
-    target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
-    EncodeInput, ExportBody, NativeDispositions, WritePath,
+    edge_ranges::unstated_edge_ranges, target::ResolvedWrite, ArenaCoverage, ArenaDisposition,
+    ArenaDispositions, Consumption, EncodeInput, ExportBody, NativeDispositions, WritePath,
 };
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
@@ -215,7 +216,13 @@ pub(crate) fn plan(
     // USD holds no cage, so a cage body is not written either (§5.6); the
     // `subds` coverage charges the cage.
     let cageless = cadmpeg_ir::codec::write::without_cage_bodies(input.ir);
-    let written = cageless.as_ref().unwrap_or(input.ir);
+    let mut range_losses = Vec::new();
+    let ranged = state_edge_ranges(
+        ctx,
+        cageless.as_ref().unwrap_or(input.ir),
+        &mut range_losses,
+    )?;
+    let written = ranged.as_ref();
     let run_once = |allow_live_stream: bool| -> Result<Option<PlanOutput>, CodecError> {
         let mut writer = Writer::new(ctx, written, version, input.scene, metres);
         if packaged {
@@ -245,6 +252,7 @@ pub(crate) fn plan(
             return Ok(None);
         };
         let mut losses = writer.losses();
+        losses.extend(range_losses.iter().cloned());
         if !holds_prims {
             losses.push(cadmpeg_ir::codec::write::output_empty(
                 "the written USD layer holds no prim: the document states no occurrence, body, \
@@ -281,6 +289,32 @@ pub(crate) fn plan(
     }
     run_once(false)?
         .ok_or_else(|| CodecError::malformed("USD writer buffered fallback requested rewrite"))
+}
+
+/// States the range of each edge whose curve and vertices fix one
+/// (CADIR §3.4): a `BrepArray` edge and a wire curve store the range their
+/// curve runs over.
+///
+/// The direction of every edge is free: a trim curve runs in the direction of
+/// its coedge.
+fn state_edge_ranges<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<Cow<'ir, CadIr>, CodecError> {
+    let Some(plan) = unstated_edge_ranges(ctx, ir, |_| false)? else {
+        return Ok(Cow::Borrowed(ir));
+    };
+    losses.extend(plan.widened_texts(" mm").map(|(vertex, text)| {
+        UsdLossCode::ExportVertexToleranceWidened.note(format!("vertex {vertex}: {text}"))
+    }));
+    losses.extend(plan.assumed_arc_texts().map(|(edge, text)| {
+        UsdLossCode::ExportEdgeRangeAssumed.note(format!("edge {edge}: {text}"))
+    }));
+    losses.extend(plan.off_curve_loss(" mm"));
+    let mut ranged = ir.clone();
+    plan.apply(&mut ranged);
+    Ok(Cow::Owned(ranged))
 }
 
 /// The note text of a layer of `metres` metres per unit.
@@ -2785,22 +2819,10 @@ impl<'ir> Writer<'ir, '_> {
             .start()
             .and_then(&position)
             .zip(edge.end().and_then(&position));
-        let tolerance = self.ir.tolerances.linear.get();
-        let bound = match ends {
-            Some((start, end)) => records::WireEnds::Vertices(
-                [start.x, start.y, start.z],
-                [end.x, end.y, end.z],
-                edge.start() == edge.end(),
-            ),
-            None if edge.start().is_none() && edge.end().is_none() => records::WireEnds::Whole,
-            None => records::WireEnds::Unbounded,
-        };
         curve_nurbs(
             curve,
             edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
             ends,
-            bound,
-            tolerance,
         )
     }
 
@@ -2856,8 +2878,6 @@ impl<'ir> Writer<'ir, '_> {
                     .parameter_range
                     .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
                 None,
-                records::WireEnds::Whole,
-                self.ir.tolerances.linear.get(),
             ) {
                 Some(nurbs) => written.push(nurbs),
                 None => self.unwritten.free_carriers += 1,
@@ -3317,22 +3337,29 @@ impl<'ir> Writer<'ir, '_> {
     }
 }
 
-/// The NURBS form of a curve carrier over `range`. A line needs its range
-/// or its end points; another form is bounded as [`records::wire_nurbs`]
-/// states.
+/// The NURBS form of a curve carrier over `range`, or over its closed
+/// traversal with no range. A line needs its range or its end points. A range
+/// across the seam of a periodic NURBS curve leaves its knot domain, which the
+/// prim does not hold; the curve is then written whole.
 fn curve_nurbs(
     curve: &cadmpeg_ir::geometry::Curve,
     range: Option<[f64; 2]>,
     ends: Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Point3)>,
-    bound: records::WireEnds,
-    tolerance: f64,
 ) -> Option<WireCurve> {
     let geometry = match &curve.geometry {
         CurveGeometry::Solved(geometry) => geometry,
         CurveGeometry::Procedural { cache, .. } => cache.as_ref()?,
     };
+    let whole = geometry
+        .closed_traversal_range()
+        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+    let range = range.or(whole);
     match geometry {
         SolvedCurveGeometry::Nurbs(nurbs) => {
+            let [low, high] = whole?;
+            let range = range
+                .filter(|[start, end]| !nurbs.periodic() || (low <= *start && *end <= high))
+                .unwrap_or([low, high]);
             let points: Vec<_> = nurbs
                 .control_points()
                 .iter()
@@ -3342,10 +3369,6 @@ fn curve_nurbs(
                 || points.iter().map(|_| 1.0).collect(),
                 |weights| weights.iter().map(|weight| weight.get()).collect(),
             );
-            let range = range.or_else(|| {
-                cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-            })?;
             Some(WireCurve {
                 points,
                 knots: nurbs.knots().as_slice().to_vec(),
@@ -3380,7 +3403,7 @@ fn curve_nurbs(
             })
         }
         other => {
-            let (nurbs, range) = records::wire_nurbs(other, range, bound, tolerance)?;
+            let (nurbs, range) = records::wire_nurbs(other, range?)?;
             Some(WireCurve {
                 points: nurbs
                     .points

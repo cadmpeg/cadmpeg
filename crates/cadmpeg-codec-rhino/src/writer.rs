@@ -23,7 +23,9 @@ use model::{
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::{Ordered, Schedule};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edge_ranges::{open_edge_ranges, EdgeRangePlan};
+use cadmpeg_ir::codec::write::edge_ranges::{
+    edges_with_directed_uses, unstated_edge_ranges, EdgeRangePlan,
+};
 use cadmpeg_ir::codec::write::{record_invalid, value_unwritable};
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
@@ -617,9 +619,9 @@ fn brep_scope(
     }
 }
 
-/// `ir` with each open edge that states no parameter range, other than those
+/// `ir` with each edge that states no parameter range, other than those
 /// of `held`, ranged over the range its vertices fix on its curve, and the
-/// plan that states the ranges ([`open_edge_ranges`]): a 3DM edge stores the
+/// plan that states the ranges ([`unstated_edge_ranges`]): a 3DM edge stores the
 /// domain of its curve that it runs over (§15.2). A trim or a use curve of the
 /// edge fixes its direction.
 fn range_open_edges<'ir>(
@@ -627,9 +629,6 @@ fn range_open_edges<'ir>(
     source: &'ir CadIr,
     held: &BTreeSet<String>,
 ) -> Result<(Cow<'ir, CadIr>, EdgeRangePlan), CodecError> {
-    use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
-    use std::collections::HashMap;
-
     let planned;
     let ir = if held.is_empty() {
         source
@@ -645,43 +644,12 @@ fn range_open_edges<'ir>(
         &planned
     };
 
-    let constructions = ir
-        .geometry
-        .procedural_curves
-        .iter()
-        .map(|construction| (&construction.id, construction))
-        .collect::<HashMap<_, _>>();
-    let curves = ir
-        .geometry
-        .curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<HashMap<_, _>>();
-    let trimmed = ir
-        .geometry
-        .coedges
-        .iter()
-        .filter(|c| c.use_curve.is_some() || !c.pcurves.is_empty())
-        .map(|c| &c.edge)
-        .collect::<std::collections::HashSet<_>>();
-    let Some(plan) = open_edge_ranges(
-        ctx,
-        ir,
-        |curve| {
-            let construction = curves.get(curve)?.geometry.procedural_construction()?;
-            constructions
-                .get(construction)?
-                .cache_fit_tolerance()
-                .map(FitTolerance::get)
-        },
-        |edge| trimmed.contains(&edge.id),
-    )?
-    else {
+    let directed = edges_with_directed_uses(&ir.geometry);
+    let Some(mut plan) = unstated_edge_ranges(ctx, ir, |edge| directed.contains(&edge.id))? else {
         return Ok((Cow::Borrowed(source), EdgeRangePlan::default()));
     };
     let mut ranged = source.clone();
     plan.apply(&mut ranged);
-    let mut plan = plan;
     widen_to_edge_ends(ctx, source, &mut ranged, &mut plan)?;
     Ok((Cow::Owned(ranged), plan))
 }
@@ -910,47 +878,32 @@ fn range_losses(
         }
     }
     let edge_written = |edge: &str| sources.contains(edge);
-    for (vertex, tolerance) in &ranges.widened {
+    for (vertex, text) in ranges.widened_texts("") {
         if written_vertices.contains(vertex.as_str()) {
-            losses.push(RhinoLossCode::VertexToleranceWidened.note(format!(
-                "vertex {vertex} of {}: tolerance raised to {:.6}, its distance from the end \
-                 of an edge's curve",
-                scope.identity,
-                tolerance.get()
-            )));
+            losses.push(
+                RhinoLossCode::VertexToleranceWidened
+                    .note(format!("vertex {vertex} of {}: {text}", scope.identity)),
+            );
         }
     }
-    for (edge, [first, last]) in &ranges.assumed_arcs {
+    for (edge, text) in ranges.assumed_arc_texts() {
         if edge_written(edge.as_str()) {
-            losses.push(RhinoLossCode::WriterEdgeRangeAssumed.note(format!(
-                "edge {edge} of {}: its curve passes a vertex of the edge on two arcs; the \
-                 edge runs from {first:.6} to {last:.6} on it, the shortest arc the writer \
-                 can state that passes neither vertex between its ends",
-                scope.identity
-            )));
+            losses.push(
+                RhinoLossCode::WriterEdgeRangeAssumed
+                    .note(format!("edge {edge} of {}: {text}", scope.identity)),
+            );
         }
     }
     let off_curve = ranges
-        .off_curve
-        .iter()
+        .off_curve_texts("")
         .filter(|(edge, _)| edge_written(edge.as_str()))
-        .map(|(edge, off)| {
-            format!(
-                "edge {edge} ({})",
-                off.iter()
-                    .map(|(vertex, distance)| format!(
-                        "vertex {vertex} lies {distance:.6} off its curve"
-                    ))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        })
+        .map(|(edge, text)| format!("edge {edge} ({text})"))
         .collect::<Vec<_>>();
     if !off_curve.is_empty() {
         losses.push(record_invalid(
             cadmpeg_ir::schema::EntityKind::Edge,
             format!(
-                "{} open edge(s) of {} are written with a vertex off their curve, ranged \
+                "{} edge(s) of {} are written with a vertex off their curve, ranged \
                  between the vertices' feet: {}",
                 off_curve.len(),
                 scope.identity,

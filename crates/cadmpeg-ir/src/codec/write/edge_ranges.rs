@@ -1,28 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Parameter ranges a writer states for open edges that state none.
+//! Parameter ranges a writer states for edges that state none.
 //!
-//! A target whose edge record stores a parameter range (F3D, IGES, 3DM) writes an
-//! open edge with no stated range over the range its vertices fix on its
-//! curve. [`open_edge_ranges`] finds that range and [`EdgeRangePlan::apply`]
-//! states it; the writer charges the plan's report entries in its own loss
-//! vocabulary.
+//! A target that writes an edge over a range of its curve (F3D, IGES, 3DM, USD)
+//! writes an edge with no stated range over the range its vertices fix on its
+//! curve. [`unstated_edge_ranges`] finds that range and
+//! [`EdgeRangePlan::apply`] states it; the writer charges the plan's report
+//! entries in its own loss vocabulary.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
+use super::record_invalid;
 use crate::document::{CadIr, Topology};
 use crate::eval::admission::EvaluationAdmission;
+use crate::eval::edge_range::forward_range;
 use crate::eval::EvaluationFailure;
+use crate::geometry::legacy_cache::FitTolerance;
+use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::SolvedCurveGeometry;
-use crate::ids::{CurveId, EdgeId, VertexId};
+use crate::ids::{EdgeId, VertexId};
+use crate::index::StandardIndex;
 use crate::math::Point3;
+use crate::report::loss::LossNote;
 use crate::scalar::PositiveLength;
-use crate::topology::{Edge, EdgeCarrier, EdgeEnds};
+use crate::schema::EntityKind;
+use crate::topology::{Edge, EdgeCarrier, EdgeEnds, IncreasingParameterInterval};
 use crate::units::binding_allowance;
 
-/// The ranges [`open_edge_ranges`] states, and what a writer reports for them.
+/// Angle in radians below one turn within which the vertex of a closed edge is
+/// at the angle 0.
+const EPS_EDGE_RANGES_SEAM_ANGLE: f64 = 1.0e-9;
+
+/// The ranges [`unstated_edge_ranges`] states, and what a writer reports for them.
 #[derive(Debug, Clone, Default)]
 pub struct EdgeRangePlan {
     stated: Vec<(usize, EdgeCarrier)>,
@@ -30,7 +41,7 @@ pub struct EdgeRangePlan {
     /// Each vertex whose tolerance is raised to its distance from the end of
     /// an edge's curve, with the raised tolerance.
     pub widened: BTreeMap<VertexId, PositiveLength>,
-    /// Each line or conic edge ranged between its vertices' feet on the
+    /// Each line or conic edge ranged from the feet of its vertices on the
     /// curve, with each vertex that lies beyond the edge's allowance from the
     /// curve and that distance. The output's validation finds the vertex off
     /// its curve.
@@ -69,6 +80,88 @@ impl EdgeRangePlan {
             }
         }
     }
+
+    /// What the plan does to each vertex it widens. `unit` follows the
+    /// distance, with its leading space.
+    pub fn widened_texts<'a>(
+        &'a self,
+        unit: &'a str,
+    ) -> impl Iterator<Item = (&'a VertexId, String)> + 'a {
+        self.widened.iter().map(move |(vertex, tolerance)| {
+            (
+                vertex,
+                format!(
+                    "tolerance raised to {:.6}{unit}, its distance from the end of an edge's curve",
+                    tolerance.get()
+                ),
+            )
+        })
+    }
+
+    /// What the plan assumes for each edge that runs over one of two arcs.
+    pub fn assumed_arc_texts(&self) -> impl Iterator<Item = (&EdgeId, String)> + '_ {
+        self.assumed_arcs.iter().map(|(edge, [first, last])| {
+            (
+                edge,
+                format!(
+                    "its curve passes a vertex of the edge on two arcs; the edge runs from \
+                     {first:.6} to {last:.6} on it, the shortest arc the writer can state that \
+                     passes neither vertex between its ends"
+                ),
+            )
+        })
+    }
+
+    /// The distance of each vertex of an edge from its curve, for each edge
+    /// that runs between its vertices' feet. `unit` follows the distance, with
+    /// its leading space.
+    pub fn off_curve_texts<'a>(
+        &'a self,
+        unit: &'a str,
+    ) -> impl Iterator<Item = (&'a EdgeId, String)> + 'a {
+        self.off_curve.iter().map(move |(edge, off)| {
+            let distances = off
+                .iter()
+                .map(|(vertex, distance)| {
+                    format!("vertex {vertex} lies {distance:.6}{unit} off its curve")
+                })
+                .collect::<Vec<_>>();
+            (edge, distances.join(", "))
+        })
+    }
+
+    /// The report entry for the edges that run between their vertices' feet:
+    /// the output's validation finds each such vertex off its curve. `unit`
+    /// follows each distance, with its leading space.
+    #[must_use]
+    pub fn off_curve_loss(&self, unit: &str) -> Option<LossNote> {
+        (!self.off_curve.is_empty()).then(|| {
+            record_invalid(
+                EntityKind::Edge,
+                format!(
+                    "{} edge(s) are written with a vertex off their curve, ranged between \
+                     the vertices' feet: {}",
+                    self.off_curve.len(),
+                    self.off_curve_texts(unit)
+                        .map(|(edge, text)| format!("edge {edge} ({text})"))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                ),
+            )
+        })
+    }
+}
+
+/// The edges whose direction a coedge fixes: it states a use curve, or the
+/// edge in a parameter plane.
+#[must_use]
+pub fn edges_with_directed_uses(geometry: &Topology) -> HashSet<&EdgeId> {
+    geometry
+        .coedges
+        .iter()
+        .filter(|coedge| coedge.use_curve.is_some() || !coedge.pcurves.is_empty())
+        .map(|coedge| &coedge.edge)
+        .collect()
 }
 
 /// Each vertex's position and stated tolerance, by vertex id.
@@ -94,18 +187,28 @@ pub fn vertex_positions(geometry: &Topology) -> HashMap<&str, (Point3, Option<f6
         .collect()
 }
 
-/// The ranges of the open edges of `ir` that state none, or `None` where every
-/// open edge with a curve states one.
+/// The ranges of the edges of `ir` that state none, or `None` where the
+/// vertices of no such edge fix one.
+///
+/// A closed edge states its range where it is a full turn of a circle or an
+/// ellipse from a vertex that is not at the angle 0, or from the foot of a
+/// vertex that lies beyond the edge's allowance from the curve. Any other
+/// closed edge runs over the
+/// [closed traversal](SolvedCurveGeometry::closed_traversal_range) with no
+/// range. The rest of this text is about the open edges.
 ///
 /// The vertices invert within the edge's coincidence allowance, the bound
 /// validation checks the edge's ends against: the edge's, the vertex's own,
-/// and `fit`, the cache-fit tolerance of the curve's construction. A vertex
+/// and the cache-fit tolerance of the curve's construction. A vertex
 /// farther from its carrier than its own allowance is raised to that
 /// distance. On a curve other than a line, conic or point, each end also
 /// inverts from the other end's seed. Where a self-crossing curve passes a
 /// vertex on two arcs, the edge takes the shortest range the writer can state
 /// between a witness of each end that passes no other witness of its
-/// vertices. The two ends of a closed curve's domain are one place. An edge
+/// vertices. The two ends of a closed curve's domain are one place. An arc of
+/// a circle or an ellipse runs forward from the start vertex and starts within
+/// the first turn, and an edge on a periodic NURBS curve can run across the
+/// seam. A placed curve is a curve of the kind it places. An edge
 /// that runs against its line, or against an aperiodic NURBS curve, is
 /// written with its ends exchanged, where `names_edge_uses` states that no
 /// use curve or native record fixes the edge's direction. A line or conic
@@ -116,29 +219,23 @@ pub fn vertex_positions(geometry: &Topology) -> HashMap<&str, (Point3, Option<f6
 ///
 /// Returns a resource-limit error where curve evaluation exhausts a ceiling
 /// of the session `ctx`.
-pub fn open_edge_ranges(
+pub fn unstated_edge_ranges(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    fit: impl Fn(&CurveId) -> Option<f64>,
     names_edge_uses: impl Fn(&Edge) -> bool,
 ) -> Result<Option<EdgeRangePlan>, CodecError> {
     let linear = ir.tolerances.linear;
     let geometry = &ir.geometry;
-    let open = geometry
+    let unstated = geometry
         .edges
         .iter()
         .enumerate()
         .filter(|(_, edge)| {
-            edge.param_range().is_none()
-                && edge.curve().is_some()
-                && edge
-                    .ends
-                    .as_ref()
-                    .is_some_and(|ends| ends.start != ends.end)
+            edge.param_range().is_none() && edge.curve().is_some() && edge.ends.is_some()
         })
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
-    if open.is_empty() {
+    if unstated.is_empty() {
         return Ok(None);
     }
     let index = crate::index::ModelIndex::new_model_only(ir);
@@ -151,14 +248,14 @@ pub fn open_edge_ranges(
     let mut tolerant = HashMap::<&VertexId, f64>::new();
     // Raising a vertex tolerance can change an edge's allowance, but never
     // its carrier or endpoint positions. Bound each cache to four probes.
-    let mut inversions = vec![Vec::new(); open.len()];
+    let mut inversions = vec![Vec::new(); unstated.len()];
     let (stated, exchanged, off_curve, assumed_arcs) = loop {
         let mut stated = Vec::new();
         let mut exchanged = HashSet::new();
         let mut off_curve = Vec::new();
         let mut assumed_arcs = Vec::new();
         let mut raised_any = false;
-        for (&edge_index, cache) in open.iter().zip(&mut inversions) {
+        for (&edge_index, cache) in unstated.iter().zip(&mut inversions) {
             let edge = &geometry.edges[edge_index];
             let (Some(curve), Some(ends)) = (edge.curve(), edge.ends.as_ref()) else {
                 continue;
@@ -170,7 +267,18 @@ pub fn open_edge_ranges(
             ) else {
                 continue;
             };
-            let fit = fit(curve);
+            let construction = index
+                .procedural_curves_for_curve(curve.as_str(), StandardIndex)
+                .and_then(|constructions| constructions.last());
+            let fit = construction
+                .and_then(|construction| construction.cache_fit_tolerance())
+                .map(FitTolerance::get);
+            let trimmed = construction.is_some_and(|construction| {
+                matches!(
+                    construction.definition(),
+                    ProceduralCurveDefinition::Subset(_)
+                )
+            });
             let edge_tolerance = edge.tolerance.map(PositiveLength::get);
             let allowance = binding_allowance(
                 linear,
@@ -180,7 +288,7 @@ pub fn open_edge_ranges(
             // and the end from its end, the ends validation checks an
             // unranged edge at: on a curve shorter than the allowance, or
             // closed, the end would otherwise invert to the start's parameter.
-            let domain = crate::eval::bounded_curve_domain(carrier);
+            let domain = crate::eval::edge_range::bounded_domain(carrier);
             let mut invert =
                 |point: Point3, seed: f64, tolerance: f64| -> Result<Option<f64>, CodecError> {
                     let key = (
@@ -233,7 +341,11 @@ pub fn open_edge_ranges(
             let gap = |point: Point3, parameter| -> Result<Option<f64>, CodecError> {
                 Ok(point_at(parameter)?.map(|foot| foot.distance(point)))
             };
-            let solved = carrier.geometry.solved();
+            let mut solved = carrier.geometry.solved();
+            let period = solved.and_then(SolvedCurveGeometry::period);
+            while let Some(SolvedCurveGeometry::Transformed(placed)) = solved {
+                solved = Some(placed.basis());
+            }
             let line = matches!(solved, Some(SolvedCurveGeometry::Line(_)));
             let aperiodic_nurbs =
                 matches!(solved, Some(SolvedCurveGeometry::Nurbs(nurbs)) if !nurbs.periodic());
@@ -252,6 +364,34 @@ pub fn open_edge_ranges(
                         | SolvedCurveGeometry::Degenerate(_)
                 )
             );
+            if ends.start == ends.end {
+                if !conic || trimmed || domain.is_some() {
+                    continue;
+                }
+                let within = invert(start, 0.0, allowance)?;
+                let angle = match within {
+                    Some(_) => within,
+                    None => invert(start, 0.0, f64::MAX)?,
+                };
+                let Some(turn) = angle.and_then(|angle| {
+                    let seam = EPS_EDGE_RANGES_SEAM_ANGLE;
+                    forward_range([angle; 2], IncreasingParameterInterval::TURN, seam)
+                }) else {
+                    continue;
+                };
+                if within.is_some() && turn[0] == 0.0 {
+                    continue;
+                }
+                if let Ok(carrier) = EdgeCarrier::new(Some(curve.clone()), Some(turn)) {
+                    stated.push((edge_index, carrier));
+                    if within.is_none() {
+                        if let Some(distance) = gap(start, turn[0])? {
+                            off_curve.push((edge.id.clone(), vec![(ends.start.clone(), distance)]));
+                        }
+                    }
+                }
+                continue;
+            }
             let (within, [mut first, mut last]) = match parameters(allowance)? {
                 Some(range) => (true, range),
                 None if line || conic => match parameters(f64::MAX)? {
@@ -267,13 +407,9 @@ pub fn open_edge_ranges(
                 // end's seed as well. On a closed curve, periodic or not,
                 // the witnesses split the loop into two arcs, and the
                 // closure's two witnesses bound a short one across it.
-                let bounds = match solved {
-                    Some(SolvedCurveGeometry::Nurbs(nurbs)) if nurbs.periodic() => {
-                        crate::eval::nurbs_curve_parameter_domain(nurbs)
-                            .map(crate::topology::IncreasingParameterInterval::endpoints)
-                    }
-                    _ => domain,
-                };
+                let bounds = period
+                    .map(IncreasingParameterInterval::endpoints)
+                    .or(domain);
                 let mut other_place = |point: Point3,
                                        seed: f64,
                                        witness: f64|
@@ -341,8 +477,11 @@ pub fn open_edge_ranges(
                 (&ends.end, end, end_tolerance, last),
             ];
             let mut range = [first, last];
-            if last <= first && conic {
-                range[1] += std::f64::consts::TAU;
+            if let Some(period) = period.filter(|_| conic || (last < first && !trimmed)) {
+                let Some(arc) = forward_range(range, period, 0.0) else {
+                    continue;
+                };
+                range = arc;
             }
             let exchange = (line || aperiodic_nurbs) && last < first;
             if exchange {
@@ -392,6 +531,9 @@ pub fn open_edge_ranges(
             break (stated, exchanged, off_curve, assumed_arcs);
         }
     };
+    if stated.is_empty() {
+        return Ok(None);
+    }
     let widened = tolerant
         .into_iter()
         .filter_map(|(vertex, distance)| Some((vertex.clone(), PositiveLength::new(distance)?)))
@@ -404,3 +546,6 @@ pub fn open_edge_ranges(
         assumed_arcs,
     }))
 }
+
+#[cfg(test)]
+mod tests;

@@ -56,6 +56,8 @@ pub mod admission;
 
 /// Evaluation under the caller decode resource limits.
 pub mod decode;
+/// The parameter range of an edge on its curve.
+pub mod edge_range;
 
 /// Polynomial B-spline approximation of native helix paths.
 pub mod helix_nurbs;
@@ -1660,22 +1662,6 @@ fn homogeneous_curve_sum(
             ))
         }),
     ))?
-}
-
-/// The bounded domain of a curve that an edge with no range runs over: its
-/// stored interval, or the effective knot domain of a clamped NURBS curve.
-/// Validation checks such an edge's vertices at its ends, and a writer that
-/// states the edge's range seeds its inversions from them.
-pub(crate) fn bounded_curve_domain(curve: &crate::geometry::Curve) -> Option<[f64; 2]> {
-    if let Some(range) = curve.parameter_range {
-        return Some(range.endpoints());
-    }
-    match curve.geometry.solved() {
-        Some(crate::geometry::SolvedCurveGeometry::Nurbs(nurbs)) if !nurbs.periodic() => {
-            nurbs_curve_parameter_domain(nurbs).map(IncreasingParameterInterval::endpoints)
-        }
-        _ => None,
-    }
 }
 
 /// The knots at index `degree` and at index `pole_count`, which bound the
@@ -5530,27 +5516,8 @@ fn direct_curve_parameter_near_point(
                     Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
                 FiniteReal::new(delta.dot(direction) / direction.dot(direction))?
             }
-            SolvedCurveGeometry::Circle(circle_curve) => {
-                let center = circle_curve.center().get();
-                let axis = circle_curve.frame().axis().as_raw();
-                let ref_direction = circle_curve.frame().reference().as_raw();
-                let radius = circle_curve.radius().get();
-                let (x, y, _) = components(center, *axis, *ref_direction);
-                let canonical = (y / radius).portable_atan2(x / radius);
-                FiniteReal::new(
-                    canonical
-                        + ((seed.get() - canonical) / std::f64::consts::TAU).round()
-                            * std::f64::consts::TAU,
-                )?
-            }
-            SolvedCurveGeometry::Ellipse(ellipse_curve) => {
-                let center = ellipse_curve.center().get();
-                let axis = ellipse_curve.frame().axis().as_raw();
-                let major_direction = ellipse_curve.frame().reference().as_raw();
-                let major_radius = ellipse_curve.major_radius().get();
-                let minor_radius = ellipse_curve.minor_radius().get();
-                let (x, y, _) = components(center, *axis, *major_direction);
-                let canonical = (y / minor_radius).portable_atan2(x / major_radius);
+            SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
+                let canonical = edge_range::conic_angle(geometry, point)?;
                 FiniteReal::new(
                     canonical
                         + ((seed.get() - canonical) / std::f64::consts::TAU).round()
