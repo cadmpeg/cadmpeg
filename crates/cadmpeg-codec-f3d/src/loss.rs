@@ -607,6 +607,9 @@ pub(crate) enum F3dLossCode {
     /// An operation of the design layer states an operand in the terms of the
     /// source alone.
     FeatureDesignOperandNative,
+    /// The reference table names a version of the source document of a derive,
+    /// and no stored field ties the stored results to this version.
+    FeatureDeriveSourceVersionAssumed,
     /// A Pattern or Remove Body selection whose group members are whole-body
     /// reference tails names body browser nodes that bind no body, so those
     /// picks stay native.
@@ -756,9 +759,18 @@ pub(crate) enum F3dLossCode {
     /// Decoded parameters set the flag byte of a nine-byte or ten-byte
     /// expression trailer that the decoder reads as the driven flag.
     ParameterDrivenFlagAssumed,
-    /// The payload of a parameter companion passes a parameter with the null
-    /// owner in the wide form.
+    /// The payload of a parameter companion holds a parameter with the null
+    /// owner in the wide form, or a Position scope without ordered references.
     ParameterCompanionPayloadAssumed,
+    /// Annotated dimension frames follow a parameter and a Position scope
+    /// without ordered references after it.
+    DimensionFrameIntervalAssumed,
+    /// Edge operands of terminal group members have a Position scope without
+    /// ordered references between their records.
+    FeatureEdgeOperandIntervalAssumed,
+    /// Position scopes without ordered references take no place in the order of
+    /// a stream without a timeline.
+    FeaturePositionOrderAssumed,
     /// Decoded parameter owners store a set final flag byte in the compact trailer.
     ParameterOwnerTrailerFlagUninterpreted,
     /// Decoded compact null-owner parameters have no owner binding.
@@ -1317,6 +1329,8 @@ pub(crate) enum F3dLossCode {
     FeatureMoveTransformPrefixAssumed,
     FeatureMoveTransformIdentityAssumed,
     PositionEnvelopeUnparsed,
+    /// A captured Position is read with an assumption on its frame: a version-4 or version-5 layout, a set flag byte, a joint list, a short suffix, or a fixed row place.
+    PositionFrameAssumed,
     FeatureAlignMotionAssumed,
     FeatureAlignIdentityAssumed,
     /// A projected `Modify` assumes that its unlisted body groups select the bodies of its listed groups.
@@ -2076,6 +2090,7 @@ impl F3dLossCode {
             }
             Self::FeatureDesignOperandOmitted => "feature.design-operand-omitted",
             Self::FeatureDesignOperandNative => "feature.design-operand-native",
+            Self::FeatureDeriveSourceVersionAssumed => "feature.derive-source-version-assumed",
             Self::FeatureBodyTailUnbound => "feature.body-tail-unbound",
             Self::FeaturePickStateUnstored => "feature.pick-state-unstored",
             Self::FeatureBodyTailSlotAssumed => "feature.body-tail-slot-assumed",
@@ -2180,6 +2195,9 @@ impl F3dLossCode {
             Self::ParameterHeaderFlagUninterpreted => "parameter.header-flag-uninterpreted",
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
+            Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
+            Self::FeatureEdgeOperandIntervalAssumed => "feature.edge-operand-interval-assumed",
+            Self::FeaturePositionOrderAssumed => "feature.position-order-assumed",
             Self::ParameterOwnerTrailerFlagUninterpreted => {
                 "parameter.owner-trailer-flag-uninterpreted"
             }
@@ -2571,6 +2589,7 @@ impl F3dLossCode {
             }
             Self::FeatureMoveTransformIdentityAssumed => "feature.move-transform-identity-assumed",
             Self::PositionEnvelopeUnparsed => "feature.position-envelope-unparsed",
+            Self::PositionFrameAssumed => "feature.position-frame-assumed",
             Self::FeatureAlignMotionAssumed => "feature.align-motion-assumed",
             Self::FeatureAlignIdentityAssumed => "feature.align-identity-assumed",
             Self::FeatureMoveTransformPrefixAssumed => "feature.move-transform-prefix-assumed",
@@ -3134,6 +3153,7 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureDesignOperandNative
+            | Self::FeatureDeriveSourceVersionAssumed
             | Self::FeatureBodyTailUnbound
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
@@ -3207,6 +3227,9 @@ impl F3dLossCode {
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
+            | Self::DimensionFrameIntervalAssumed
+            | Self::FeatureEdgeOperandIntervalAssumed
+            | Self::FeaturePositionOrderAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
@@ -3460,6 +3483,7 @@ impl F3dLossCode {
             | Self::FeatureMoveTransformPrefixAssumed
             | Self::FeatureMoveTransformIdentityAssumed
             | Self::PositionEnvelopeUnparsed
+            | Self::PositionFrameAssumed
             | Self::FeatureAlignMotionAssumed
             | Self::FeatureAlignIdentityAssumed
             | Self::FeatureModifyUnlistedGroupsAssumed
@@ -3839,6 +3863,7 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureDesignOperandNative
+            | Self::FeatureDeriveSourceVersionAssumed
             | Self::FeatureBodyTailUnbound
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
@@ -3927,6 +3952,9 @@ impl F3dLossCode {
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
+            | Self::DimensionFrameIntervalAssumed
+            | Self::FeatureEdgeOperandIntervalAssumed
+            | Self::FeaturePositionOrderAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
@@ -4161,6 +4189,7 @@ impl F3dLossCode {
             | Self::FeatureMoveTransformPrefixAssumed
             | Self::FeatureMoveTransformIdentityAssumed
             | Self::PositionEnvelopeUnparsed
+            | Self::PositionFrameAssumed
             | Self::FeatureAlignMotionAssumed
             | Self::FeatureAlignIdentityAssumed
             | Self::FeatureModifyUnlistedGroupsAssumed
@@ -4750,6 +4779,7 @@ mod tests {
                 "feature.rectangular-pattern-construction-native",
                 "feature.design-operand-omitted",
                 "feature.design-operand-native",
+                "feature.derive-source-version-assumed",
                 "feature.body-tail-unbound",
                 "feature.pick-state-unstored",
                 "feature.body-tail-slot-assumed",
@@ -4821,6 +4851,9 @@ mod tests {
                 "parameter.header-flag-uninterpreted",
                 "parameter.driven-flag-assumed",
                 "parameter.companion-payload-assumed",
+                "dimension.frame-interval-assumed",
+                "feature.edge-operand-interval-assumed",
+                "feature.position-order-assumed",
                 "parameter.owner-trailer-flag-uninterpreted",
                 "parameter.owner-unstored",
                 "parameter.owner-unrecognized",
@@ -5083,6 +5116,7 @@ mod tests {
                 "feature.move-transform-prefix-assumed",
                 "feature.move-transform-identity-assumed",
                 "feature.position-envelope-unparsed",
+                "feature.position-frame-assumed",
                 "feature.align-motion-assumed",
                 "feature.align-identity-assumed",
                 "feature.modify-unlisted-groups-assumed",
