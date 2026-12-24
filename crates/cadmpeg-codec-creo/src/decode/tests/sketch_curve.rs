@@ -215,22 +215,20 @@ fn dimension_identity_includes_its_feature_definition() {
             (sketch_1104.clone(), 3),
             (sketch_1104.clone(), 4),
             (sketch_1200, 3),
-        ])
-        .map(std::iter::Iterator::collect::<Vec<_>>),
-        Some(vec![
-            (0, "d3".to_string(), None),
-            (0, "d3".to_string(), None),
-            (1, "d4".to_string(), None),
-            (0, "d3".to_string(), None),
-        ])
+        ]),
+        [
+            ("d3".to_string(), None),
+            ("d3".to_string(), None),
+            ("d4".to_string(), None),
+            ("d3".to_string(), None),
+        ]
     );
     assert_eq!(
-        feature_dimension_parameter_layout(&[(sketch_917.clone(), 3), (sketch_917.clone(), 3)])
-            .map(std::iter::Iterator::collect::<Vec<_>>),
-        Some(vec![
-            (0, "d917_3_1".to_string(), Some(0)),
-            (1, "d917_3_2".to_string(), Some(1)),
-        ])
+        feature_dimension_parameter_layout(&[(sketch_917.clone(), 3), (sketch_917.clone(), 3)]),
+        [
+            ("d917_3_1".to_string(), Some(0)),
+            ("d917_3_2".to_string(), Some(1)),
+        ]
     );
     assert_ne!(
         feature_dimension_parameter_row_id(&sketch_917, 3, Some(0))

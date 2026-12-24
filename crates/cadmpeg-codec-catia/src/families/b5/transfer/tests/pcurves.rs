@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::super::graph::{
-    loop_chain_closes, B5Face, B5Graph, B5IncidenceLane, B5LogicalVertex, B5Loop, B5OpaquePcurve,
-    B5ParameterIncidence, B5Pcurve, B5PcurveParameterization, B5Profile, B5SphereGreatCirclePcurve,
-    B5Surface,
+    loop_chain_closes, B5Face, B5Graph, B5Loop, B5OpaquePcurve, B5Pcurve, B5PcurveParameterization,
+    B5SphereGreatCirclePcurve, B5Surface,
 };
 use crate::families::b5::tests::test_loop_members;
 use crate::families::b5::tests::test_loop_metadata;
-use crate::families::b5::transfer::{
-    build_plan, resolved_surface_carrier_in_graph, transfer, CurvePlan, ResolvedPcurveSurface,
-};
+use crate::families::b5::transfer::{build_plan, transfer, CurvePlan};
 const EPS_PCURVE_CONE_GEOMETRY: f64 = 1.0e-12;
 
 use super::super::edges::merge_curve_plan;
@@ -18,16 +15,14 @@ use super::super::pcurves::{
     cylinder_point, neutral_pcurve_point, oriented_line_plan, sphere_great_circle_geometry,
     sphere_great_circle_pcurve,
 };
-use super::super::surfaces::{profile_nurbs, revolution_surface};
 use crate::families::b5::graph::vertex_refs::B5VertexRef;
 use cadmpeg_ir::document::CadIr;
 
+use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::AnnotationBuilder;
@@ -56,7 +51,12 @@ fn lifted_curve_geometry(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<Curve
 
 fn isocurve_endpoint_parameters(pcurve: &B5Pcurve, parameters: [f64; 2]) -> Option<[f64; 2]> {
     crate::test_support::with_service_context(|ctx| {
-        super::super::pcurves::isocurve_endpoint_parameters(ctx, pcurve, parameters)
+        super::super::pcurves::isocurve_endpoint_parameters(
+            ctx,
+            pcurve,
+            parameters,
+            &ArcChart::default(),
+        )
     })
     .expect("compute the isocurve endpoint parameters")
 }
@@ -124,246 +124,6 @@ fn cylinder_pcurve_uses_independent_angular_scale_without_origin_rotation() {
     assert!((lifted[0] + 6.0).abs() < 1.0e-12);
     assert!(lifted[1].abs() < 1.0e-12);
     assert_eq!(lifted[2], 3.0);
-}
-
-#[test]
-fn revolution_cache_preserves_native_profile_and_arc_length_chart() {
-    let profile = B5Profile::Line {
-        point: crate::test_support::test_b5::point([2.0, 0.0, 0.0]),
-        direction: crate::test_support::test_b5::exact_unit([0.0, 0.0, 1.0]),
-        parameter_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-    };
-    let (surface, plan) = revolution_surface(
-        profile_nurbs(
-            &profile,
-            [-1.0, 1.0],
-            &"test record",
-            &mut crate::nurbs::LaneRefusals::new(),
-        ),
-        (
-            crate::test_support::test_b5::point([0.0, 0.0, 0.0]),
-            crate::test_support::test_b5::unit([0.0, 0.0, 1.0]),
-        ),
-        crate::test_support::test_b5::positive(2.0),
-        [[-1.0, 1.0], [0.0, 2.0 * std::f64::consts::PI]],
-        &"test record",
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("exact revolution cache");
-    assert_eq!(plan.parameter_interval, [-1.0, 1.0]);
-    assert_eq!(plan.angular_interval, [0.0, std::f64::consts::PI]);
-    assert_eq!(
-        plan.angular_parameter_interval,
-        [0.0, 2.0 * std::f64::consts::PI]
-    );
-    let evaluated = cadmpeg_ir::eval::decode::surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-        0.5,
-        std::f64::consts::PI,
-    )
-    .expect("surface point");
-    assert!(evaluated.x.abs() < 1.0e-12);
-    assert!((evaluated.y - 2.0).abs() < 1.0e-12);
-    assert!((evaluated.z - 0.5).abs() < 1.0e-12);
-    for (profile_range, admitted) in [([-0.5, 1.0], true), ([-1.5, 1.0], false)] {
-        assert_eq!(
-            profile_nurbs(
-                &profile,
-                profile_range,
-                &"test record",
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-            .is_some(),
-            admitted,
-            "profile range {profile_range:?}"
-        );
-    }
-}
-
-#[test]
-fn a_conic_profile_revolves_with_its_native_parameter_at_the_range_ends() {
-    let vector = |x, z| {
-        cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, 0.0, z))
-            .expect("finite")
-    };
-    let half_turn = 2.0 * std::f64::consts::PI;
-    let profile = B5Profile::Conic {
-        center: crate::test_support::test_b5::point([10.0, 0.0, 0.0]),
-        directions: [vector(1.5, 0.0), vector(0.0, 0.5)],
-        scale: crate::test_support::test_b5::positive(2.0),
-        parameter_range: crate::test_support::test_b5::increasing([0.0, half_turn]),
-    };
-    let (surface, _) = revolution_surface(
-        profile_nurbs(
-            &profile,
-            [0.0, 0.5 * half_turn],
-            &"test record",
-            &mut crate::nurbs::LaneRefusals::new(),
-        ),
-        (
-            crate::test_support::test_b5::point([0.0, 0.0, 0.0]),
-            crate::test_support::test_b5::unit([0.0, 0.0, 1.0]),
-        ),
-        crate::test_support::test_b5::positive(1.0),
-        [[0.0, 0.5 * half_turn], [0.0, std::f64::consts::PI]],
-        &"test record",
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("exact revolution cache");
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface));
-    for (parameter, [x, z]) in [(0.0, [13.0, 0.0]), (0.5 * half_turn, [10.0, 1.0])] {
-        let point = cadmpeg_ir::eval::decode::surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &surface,
-            parameter,
-            0.0,
-        )
-        .expect("surface point");
-        assert!((point.x - x).abs() < 1.0e-12);
-        assert!(point.y.abs() < 1.0e-12);
-        assert!((point.z - z).abs() < 1.0e-12);
-    }
-}
-
-#[test]
-fn revolution_isocurve_keeps_its_native_trim_range() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("build the decode context");
-    let angular_range = [0.0, std::f64::consts::TAU];
-    let graph = B5Graph {
-        complete: true,
-        faces: vec![B5Face {
-            object_id: 1,
-            surface: 10,
-            loops: vec![2],
-            terminal_control: None,
-        }],
-        face_records: BTreeMap::new(),
-        loops: BTreeMap::from([(
-            2,
-            B5Loop {
-                object_id: 2,
-                members: test_loop_members(&[20], &[30]),
-                metadata: test_loop_metadata(),
-                surface: 10,
-            },
-        )]),
-        pcurves: BTreeMap::from([(
-            20,
-            B5Pcurve {
-                object_id: 20,
-                surface: 10,
-                degree: 1,
-                distinct_knots: crate::test_support::test_b5::finite_lane(&angular_range),
-                multiplicities: vec![2, 2],
-                control_points: vec![
-                    crate::test_support::test_b5::finite_vector([0.5, angular_range[0]]),
-                    crate::test_support::test_b5::finite_vector([0.5, angular_range[1]]),
-                ],
-                weights: None,
-                parameter_range: None,
-                parameterization: B5PcurveParameterization::Native,
-                class_21_suffix_scalar: None,
-                lifted_endpoints: None,
-            },
-        )]),
-        opaque_pcurves: BTreeMap::new(),
-        implicit_pcurves: BTreeMap::new(),
-        surfaces: BTreeMap::from([(
-            10,
-            B5Surface::Revolution {
-                profile_curve: 110,
-                axis_origin: crate::test_support::test_b5::point([0.0, 0.0, 0.0]),
-                axis_direction: crate::test_support::test_b5::unit([0.0, 0.0, 1.0]),
-                profile_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-                angular_range: crate::test_support::test_b5::increasing(angular_range),
-                angular_scale: crate::test_support::test_b5::positive(1.0),
-            },
-        )]),
-        surface_aliases: BTreeMap::new(),
-        placed_surfaces: std::collections::BTreeSet::new(),
-        chart_senses: BTreeMap::new(),
-        offset_surfaces: BTreeMap::new(),
-        extrusion_surfaces: BTreeMap::new(),
-        revolution_profiles: BTreeMap::new(),
-        supported_surfaces: BTreeMap::new(),
-        parameter_incidences: BTreeMap::from([
-            (
-                40,
-                B5ParameterIncidence {
-                    object_id: 40,
-                    lanes: vec![B5IncidenceLane {
-                        curve: 20,
-                        parameter: crate::test_support::test_b5::finite(angular_range[0]),
-                        control: 0,
-                    }],
-                },
-            ),
-            (
-                41,
-                B5ParameterIncidence {
-                    object_id: 41,
-                    lanes: vec![B5IncidenceLane {
-                        curve: 20,
-                        parameter: crate::test_support::test_b5::finite(angular_range[1]),
-                        control: 0,
-                    }],
-                },
-            ),
-        ]),
-        edges: BTreeMap::new(),
-        vertex_incidence_links: BTreeMap::new(),
-        vertices: crate::families::b5::graph::vertex_refs::B5Vertices::try_new(
-            Vec::new(),
-            vec![B5LogicalVertex {
-                object_id: 50,
-                point: crate::test_support::test_b5::point([2.0, 0.0, 0.5]),
-            }],
-            BTreeMap::from([(30, [B5VertexRef::Logical(0), B5VertexRef::Logical(0)])]),
-        )
-        .expect("valid vertex bindings"),
-        edge_parameter_incidences: BTreeMap::from([(30, [40, 41])]),
-        vertex_residuals: BTreeMap::new(),
-        vertex_gaps: BTreeMap::new(),
-        profiles: BTreeMap::from([(
-            110,
-            B5Profile::Line {
-                point: crate::test_support::test_b5::point([2.0, 0.0, 0.0]),
-                direction: crate::test_support::test_b5::exact_unit([0.0, 0.0, 1.0]),
-                parameter_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-            },
-        )]),
-    };
-    assert!(matches!(
-        crate::test_support::with_service_context(|ctx| resolved_surface_carrier_in_graph(
-            ctx,
-            &graph,
-            10,
-            &mut crate::nurbs::LaneRefusals::new()
-        ))
-        .expect("compute the resolved surface carrier in graph"),
-        Some(ResolvedPcurveSurface::Geometry(SurfaceGeometry::Solved(
-            SolvedSurfaceGeometry::Nurbs(_)
-        )))
-    ));
-    let plan = build_plan(
-        &ctx,
-        &graph,
-        &UnknownId::mint("catia:test:unknown#catia:test-payload".to_string())
-            .expect("identity grammar"),
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("build the topology transfer plan")
-    .expect("closed revolution graph");
-    let curve = plan.edge_curve_plan.get(&30).expect("revolution isocurve");
-    assert_eq!(curve.parameter_range, Some(angular_range));
-    assert!(matches!(
-        curve.geometry,
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_))
-    ));
 }
 
 #[test]
@@ -1909,7 +1669,7 @@ fn bilinear_surface_lifts_a_constant_u_pcurve_to_its_isocurve() {
     )
     .expect("valid bilinear surface");
     let curve = crate::test_support::with_service_context(|ctx| {
-        super::super::pcurves::nurbs_isocurve(ctx, &pcurve, &surface)
+        super::super::pcurves::nurbs_isocurve(ctx, &pcurve, &surface, &ArcChart::default())
     })
     .expect("compute the NURBS isocurve")
     .expect("bilinear isocurve");

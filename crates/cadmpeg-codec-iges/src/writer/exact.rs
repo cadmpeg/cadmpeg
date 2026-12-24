@@ -3,11 +3,10 @@
 
 use super::rational_support::{face_sides, v_periodic, LoopSpan};
 use super::{
-    edge_span, effective_topology_tolerance, flatten_curve, lifted_pcurve, polyline_knots,
-    polyline_parameters, reverse_nurbs, solved_curve, topology_edge_explicit_tolerance,
-    TopologyIndex,
+    edge_span, effective_topology_tolerance, flatten_curve, lifted_pcurve, reverse_nurbs,
+    solved_curve, topology_edge_explicit_tolerance, TopologyIndex,
 };
-use crate::entities::curve_conversion::ANGULAR_TOLERANCE;
+use crate::entities::curve_conversion::{ANGULAR_TOLERANCE, TURN_ARCS};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -147,7 +146,10 @@ fn plane_pcurve(
     let curve = index.curves.get(edge.curve()?.as_str()).copied()?;
     let geometry = flatten_curve(solved_curve(curve).ok()?).ok()?;
     let span = edge_span(ctx, index, edge, &geometry).ok()?;
-    let nurbs = nurbs_form(&geometry, span.range)?;
+    let nurbs = geometry
+        .solved()?
+        .to_nurbs(span.range.get(), TURN_ARCS)
+        .ok()?;
     let (nurbs, range) = if coedge.sense == Sense::Reversed {
         reverse_nurbs(&nurbs, span.range).ok()?
     } else {
@@ -594,77 +596,6 @@ fn planar_lanes(nurbs: &NurbsCurve) -> Option<PcurveNurbs> {
         .map(FiniteReal::get)
         .collect::<Vec<_>>();
     PcurveNurbs::from_lanes(nurbs.degree(), knots, points, weights, nurbs.periodic()).ok()
-}
-
-/// The exact NURBS form of `geometry` whose domain contains `range`.
-pub(super) fn nurbs_form(geometry: &CurveGeometry, range: FiniteVector<2>) -> Option<NurbsCurve> {
-    let interval = range.finite_components().map(FiniteReal::get);
-    match geometry.solved()? {
-        SolvedCurveGeometry::Line(line) => {
-            let origin = line.origin().get();
-            let direction = *line.direction().as_raw();
-            let at = |parameter: f64| {
-                Point3::new(
-                    direction.x.mul_add(parameter, origin.x),
-                    direction.y.mul_add(parameter, origin.y),
-                    direction.z.mul_add(parameter, origin.z),
-                )
-            };
-            let [start, end] = interval;
-            NurbsCurve::from_lanes(
-                1,
-                vec![start, start, end, end],
-                vec![at(start), at(end)],
-                None,
-                false,
-            )
-            .ok()
-        }
-        SolvedCurveGeometry::Circle(circle) => {
-            crate::entities::curve_conversion::circular_arc_nurbs(
-                circle.center().get(),
-                *circle.frame().axis().as_raw(),
-                *circle.frame().reference().as_raw(),
-                circle.radius(),
-                interval,
-            )
-            .ok()?
-        }
-        SolvedCurveGeometry::Ellipse(ellipse) => {
-            crate::entities::curve_conversion::elliptical_arc_nurbs(
-                ellipse.center().get(),
-                *ellipse.frame().axis().as_raw(),
-                *ellipse.frame().reference().as_raw(),
-                ellipse.major_radius(),
-                ellipse.minor_radius(),
-                interval,
-            )
-            .ok()?
-        }
-        SolvedCurveGeometry::Parabola(parabola) => {
-            crate::entities::curve_conversion::parabolic_arc_nurbs(
-                parabola.vertex().get(),
-                *parabola.frame().axis().as_raw(),
-                *parabola.frame().reference().as_raw(),
-                parabola.focal_distance(),
-                interval,
-            )
-            .ok()?
-        }
-        SolvedCurveGeometry::Nurbs(nurbs) => Some(nurbs.clone()),
-        SolvedCurveGeometry::Polyline(polyline) => {
-            let parameters = polyline_parameters(polyline).ok()?;
-            NurbsCurve::from_lanes(
-                1,
-                polyline_knots(&parameters),
-                polyline.points().collect(),
-                None,
-                false,
-            )
-            .ok()
-        }
-        _ => None,
-    }
 }
 
 /// The document with the reversed-normal flag of each B-spline support
