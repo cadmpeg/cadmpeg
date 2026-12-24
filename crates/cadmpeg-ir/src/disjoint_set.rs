@@ -152,4 +152,26 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn mesh_scale_face_connectivity_is_linear() {
+        // Two interleaved strips: face `i` shares an edge with face `i + 2`, and
+        // every fourth face also touches one shared hub vertex of its strip. The
+        // pairwise search needs about 2^33 set probes for this shell.
+        const FACES: usize = 1 << 17;
+        let uses = (0..FACES).flat_map(|face| {
+            let hub = (face % 4 < 2).then(|| format!("vertex:hub-{}", face % 2));
+            [format!("edge:{face}"), format!("edge:{}", face + 2)]
+                .into_iter()
+                .chain(hub)
+                .map(move |key| (face, key))
+        });
+        assert_eq!(
+            groups(&labels(FACES, uses)),
+            [
+                (0..FACES).step_by(2).collect::<Vec<_>>(),
+                (1..FACES).step_by(2).collect::<Vec<_>>(),
+            ]
+        );
+    }
 }

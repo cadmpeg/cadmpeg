@@ -286,6 +286,7 @@ fn a_face_whose_surface_names_no_record_drops_what_only_it_reaches_and_marks_its
         }],
     );
     let brep = decode(&source, DecodePurpose::Model);
+    assert!(!brep.withheld[0].is_face_on_no_shell());
     assert_eq!(brep.shells.len(), 1);
     assert_eq!(brep.shells[0].id.as_str(), "f3d:brep:entity#2");
     assert_eq!(brep.shells[0].unstated, Some(Unstated::Members));
@@ -495,8 +496,10 @@ fn a_face_on_no_shell_drops_its_surface_and_what_only_its_loops_reach() {
             marked: &[],
         }],
     );
+    let brep = decode(&source, DecodePurpose::Model);
+    assert!(brep.withheld[0].is_face_on_no_shell());
     assert_eq!(
-        decode(&source, DecodePurpose::Model).unknowns.len(),
+        brep.unknowns.len(),
         decode(cone(), DecodePurpose::Model).unknowns.len()
     );
 }

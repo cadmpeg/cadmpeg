@@ -3,13 +3,13 @@
 //!
 //! A record the walk reaches but whose emit pass finds a reference it cannot
 //! state, a face that no shell owns, and a face whose surface reference
-//! resolves to no record, are withheld; the embedding codec gives it up as a part over its own framed
-//! bytes (CADIR §3.3). Each part's dropped
-//! list names the neutral id the record would carry, so the decode wrapper
-//! drops or marks every record that references it, and, for a face, its
-//! surface and the records its loops reach that never reached the B-rep. The
-//! shell of a withheld face states unstated members, and the face's part
-//! lists it as marked.
+//! resolves to no record, are withheld; the embedding codec gives each one up
+//! as a part over its own framed bytes (CADIR §3.3). Each part's dropped list
+//! names the neutral id the record would carry, so the decode wrapper drops or
+//! marks every record that references it, and, for a face, its surface and the
+//! records its loops reach that never reached the B-rep. The shell of a
+//! withheld face states unstated members, and the face's part lists it as
+//! marked.
 
 use super::dense::{
     IdCache, ReachableBits, RecordKind, RecordTableView, R_COEDGE, R_EDGE, R_EMITTED_ENTITY,
@@ -28,6 +28,10 @@ use super::geometry::{coedge_pcurve_ref, collect_carrier, vertex_point_ref};
 use super::AsmBrep;
 use crate::ids::IdFormat;
 use crate::sab::Record;
+
+/// Why the decode leaves out a face whose record names no shell.
+const FACE_ON_NO_SHELL: &str =
+    "standalone source face has no shell owner required by the IR; face omitted";
 
 /// A topology record the model decode read and left out of the B-rep: the
 /// embedding codec gives it up as a part over its bytes (CADIR §3.3), in the
@@ -69,6 +73,13 @@ impl WithheldRecord {
         )
         .dropping(self.dropped.iter().cloned())
         .marking(self.marked.iter().cloned())
+    }
+
+    /// Whether the record is a face that no shell owns. Such a face belongs to
+    /// no body, so every body of the stream is complete without it.
+    #[must_use]
+    pub fn is_face_on_no_shell(&self) -> bool {
+        self.reason == FACE_ON_NO_SHELL
     }
 
     /// The error the part's give-up states.
@@ -212,11 +223,9 @@ fn withheld_cause_dense(
 ) -> Option<(&'static str, Cause, &'static str)> {
     use Cause::{Undecoded, Unreadable};
     match kind {
-        RecordKind::Face if view.ref_at(pos, r, 5).is_none() => Some((
-            "face",
-            Undecoded,
-            "standalone source face has no shell owner required by the IR; face omitted",
-        )),
+        RecordKind::Face if view.ref_at(pos, r, 5).is_none() => {
+            Some(("face", Undecoded, FACE_ON_NO_SHELL))
+        }
         RecordKind::Face => match view.ref_at(pos, r, 7) {
             None => Some(("face", Unreadable, "the face record states no surface")),
             Some(surface) if view.pos_of(surface).is_none() => Some((
