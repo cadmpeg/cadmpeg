@@ -1384,3 +1384,79 @@ fn counterbore_depth_and_hole_depth_accept_double_value_objects() {
     ));
     assert!(!codes(&result).contains(&"feature.dressup-unread".to_owned()));
 }
+
+#[test]
+fn disagreeing_hole_2d_bores_reject_hole_instead_of_falling_back() {
+    use crate::test_support::{
+        feature_with_groups, part_body_with_profile, profile_2d_body, profile_body, slot_object,
+        Object, ProfileFrame, EXTENT_CLASSES, EXTENT_SET,
+    };
+    let mut classes = EXTENT_CLASSES.to_vec();
+    let prop_form = u16::try_from(classes.len()).unwrap();
+    classes.push("CLSID_JMHolePropData");
+    let hole2d_form = u16::try_from(classes.len()).unwrap();
+    classes.push("CLSID_JHole2d");
+
+    let mut body = part_body_with_profile("JMHoleFunction", 68, EXTENT_SET + 1);
+    let end = body.len() - 68 - 4;
+    body.resize(end + 268, 0);
+    body[end + 96..end + 100].copy_from_slice(&400_u32.to_le_bytes());
+
+    let mut prop = vec![0_u8; 100 - 8];
+    prop[0..4].copy_from_slice(&0_u32.to_le_bytes());
+    prop[12 - 8..20 - 8].copy_from_slice(&0.005_f64.to_le_bytes());
+
+    let hole2d = |x: f64, bore_diam_m: f64| {
+        let mut h = vec![0_u8; 48 - 8];
+        h[16 - 8..24 - 8].copy_from_slice(&x.to_le_bytes());
+        h[40 - 8..48 - 8].copy_from_slice(&bore_diam_m.to_le_bytes());
+        h
+    };
+    let frame = ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let mut p2d = profile_2d_body(&[200, 201]);
+    p2d.extend(crate::test_support::second_member_table(&[200, 201], 1));
+    let extra = vec![
+        Object {
+            id: EXTENT_SET + 1,
+            form: 6,
+            flags: 0,
+            body: profile_body(&frame, EXTENT_SET + 2, 1),
+        },
+        Object {
+            id: EXTENT_SET + 2,
+            form: 7,
+            flags: 0,
+            body: p2d,
+        },
+        Object {
+            id: 200,
+            form: hole2d_form,
+            flags: 0,
+            body: hole2d(0.0, 0.006),
+        },
+        Object {
+            id: 201,
+            form: hole2d_form,
+            flags: 0,
+            body: hole2d(0.01, 0.008),
+        },
+        Object {
+            id: 400,
+            form: prop_form,
+            flags: 0,
+            body: prop,
+        },
+        slot_object(401, Slot::Double(16.0)).unwrap(),
+        slot_object(402, Slot::Double(1.0)).unwrap(),
+    ];
+    let result = decode(feature_with_groups(body, extra, &classes));
+    assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
+    assert!(matches!(
+        result.ir().design.features[0].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+}

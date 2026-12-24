@@ -541,6 +541,13 @@ fn base_tab_list_and_one_slot_and_tab_swapped_slots_read_as_walls() {
 }
 
 fn insert_bend_document(members: &[crate::test_support::Member2d]) -> DecodeResult {
+    insert_bend_document_with(members, None)
+}
+
+fn insert_bend_document_with(
+    members: &[crate::test_support::Member2d],
+    missing_slot: Option<usize>,
+) -> DecodeResult {
     use crate::test_support::{
         feature_with_groups, part_body, profile_group, slot_object, EXTENT_CLASSES,
     };
@@ -567,14 +574,21 @@ fn insert_bend_document(members: &[crate::test_support::Member2d]) -> DecodeResu
     .into_iter()
     .enumerate()
     {
-        let id = 400 + u32::try_from(idx).unwrap();
-        push_slot(&mut body, id);
-        let slot = if idx == 5 {
-            Slot::Dim(val)
+        let missing = missing_slot == Some(idx);
+        let id = if missing {
+            499
         } else {
-            Slot::Double(val)
+            400 + u32::try_from(idx).unwrap()
         };
-        extra.push(slot_object(id, slot).unwrap());
+        push_slot(&mut body, id);
+        if !missing {
+            let slot = if idx == 5 {
+                Slot::Dim(val)
+            } else {
+                Slot::Double(val)
+            };
+            extra.push(slot_object(id, slot).unwrap());
+        }
     }
     decode(feature_with_groups(body, extra, &EXTENT_CLASSES))
 }
@@ -624,4 +638,19 @@ fn insert_bend_reads_single_line_and_refuses_zero_or_two_lines() {
         ));
         assert!(codes(&refused).contains(&"sheet-metal.bend-operand-unread".to_owned()));
     }
+}
+
+#[test]
+fn insert_bend_reports_unreadable_optional_slot() {
+    use crate::test_support::Member2d;
+    // Point the optional neutral_factor slot (index 6) at a missing object.
+    let result = insert_bend_document_with(&[Member2d::Line([0.0, 0.0, 0.05, 0.0])], Some(6));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(
+            |loss| loss.code.local_code() == "sheet-metal.bend-operand-unread"
+                && loss.message.contains("neutral_factor")
+        ));
 }

@@ -260,6 +260,8 @@ pub(crate) struct Projected {
     /// The numbers of bodies without and with the construction role.
     pub(crate) design: usize,
     pub(crate) construction: usize,
+    /// Bodies of the partition that store no body role.
+    pub(crate) roleless: usize,
 }
 
 /// The role number that an attribute of the role definition on `body` states.
@@ -654,6 +656,24 @@ struct FaceRead {
     loops: Vec<(u32, LoopShape)>,
 }
 
+/// Build the unique node-index map for one parsed Parasolid partition.
+pub(crate) fn index_nodes<'a>(records: &'a PrimaryRecords<'a>) -> Result<Nodes<'a>, CodecError> {
+    let mut nodes = BTreeMap::new();
+    for node in records.nodes() {
+        if nodes.insert(node.index(), node).is_some() {
+            return Err(malformed("duplicate Parasolid node index"));
+        }
+    }
+    Ok(nodes)
+}
+
+/// Indexed Parasolid partition nodes and framing termination flag.
+#[derive(Clone, Copy)]
+pub(crate) struct Partition<'a> {
+    pub(crate) nodes: &'a Nodes<'a>,
+    pub(crate) terminated: bool,
+}
+
 /// The document of one partition, and the `res_linear` (metres) that each of
 /// its bodies stores. `displays` maps a body identifier to its body entry
 /// (§12.2); a body whose identifier it does not name has no stated display
@@ -661,20 +681,15 @@ struct FaceRead {
 /// holds the partition (§9.17).
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
-    records: &PrimaryRecords<'_>,
+    partition: Partition<'_>,
     stream: u32,
     origin: &Origin,
     displays: &BTreeMap<u32, crate::parts_lite::Entry>,
     embedded: bool,
     losses: &mut Vec<LossNote>,
 ) -> Result<Projected, CodecError> {
-    let mut nodes = BTreeMap::new();
-    for node in records.nodes() {
-        if nodes.insert(node.index(), node).is_some() {
-            return Err(malformed("duplicate Parasolid node index"));
-        }
-    }
-    let stopped = !records.is_terminated();
+    let Partition { nodes, terminated } = partition;
+    let stopped = !terminated;
     let mut ir = CadIr::empty();
     let mut selected_shells = BTreeMap::new();
     let mut stored_resolutions = BTreeMap::new();
@@ -682,8 +697,9 @@ pub(crate) fn project(
     let mut design_bodies = Vec::new();
     let mut design = 0_usize;
     let mut construction = 0_usize;
+    let mut roleless = 0_usize;
     let mut body_shell_order: Vec<(u32, Vec<u32>)> = Vec::new();
-    let roles = role_values(&nodes);
+    let roles = role_values(nodes);
     let mut body_regions: BTreeMap<u32, Vec<Node<'_>>> = BTreeMap::new();
     for region in nodes
         .values()
@@ -747,19 +763,23 @@ pub(crate) fn project(
             ));
         } else if role.is_none() {
             losses.push(SolidEdgeLossCode::BodyRoleAssumed.note(format!(
-                "the body of node {} stores no body role; it is counted as design geometry, \
-                 though style fallback treats it as construction",
+                "the body of node {} stores no body role; it is treated as a construction body",
                 body.index()
             )));
         }
-        if role == Some(ROLE_CONSTRUCTION) {
-            construction += 1;
-            losses.push(SolidEdgeLossCode::BodyConstruction.note(format!(
-                "the body of node {} is a construction body, not design geometry",
-                body.index()
-            )));
-        } else {
-            design += 1;
+        match role {
+            Some(ROLE_CONSTRUCTION) => {
+                construction += 1;
+                losses.push(SolidEdgeLossCode::BodyConstruction.note(format!(
+                    "the body of node {} is a construction body, not design geometry",
+                    body.index()
+                )));
+            }
+            None => {
+                construction += 1;
+                roleless += 1;
+            }
+            Some(_) => design += 1,
         }
         if role == Some(ROLE_DESIGN) {
             design_bodies.push(current_body_id.clone());
@@ -774,9 +794,8 @@ pub(crate) fn project(
             .filter(|name| !name.is_empty());
         if name.is_some() {
             losses.push(SolidEdgeLossCode::BodyNameAssumed.note(format!(
-                "the PartsLiteData body name of the body of node {} is read as the body name; \
-                 whether the PartsLiteData body name differs from a renamed display name is \
-                 unconfirmed",
+                "the body name of node {} is read from its PartsLiteData body entry rather than \
+                 an owner object record",
                 body.index()
             )));
         }
@@ -797,7 +816,7 @@ pub(crate) fn project(
         });
         let mut candidates = Vec::new();
         for region in body_regions.remove(&body.index()).unwrap_or_default() {
-            let (shells, defect) = chain(&nodes, ptr(region, "shell"), "next");
+            let (shells, defect) = chain(nodes, ptr(region, "shell"), "next");
             chain_losses(defect, "a region's shells", losses);
             let truncated = defect.is_some();
             let owns_faces = shells.iter().any(|shell| {
@@ -844,7 +863,7 @@ pub(crate) fn project(
             regions.push(record);
         }
         if regions.is_empty() {
-            let (shells, defect) = chain(&nodes, ptr(body, "shell"), "next");
+            let (shells, defect) = chain(nodes, ptr(body, "shell"), "next");
             chain_losses(defect, "a body's shells", losses);
             for shell in &shells {
                 selected_shells.insert(*shell, body.index());
@@ -884,7 +903,7 @@ pub(crate) fn project(
             continue;
         };
         let [wire_edges, free_vertices] = ["edge", "vertex"].map(|field| {
-            let (members, defect) = chain(&nodes, ptr(shell, field), "next");
+            let (members, defect) = chain(nodes, ptr(shell, field), "next");
             chain_losses(defect, &format!("a shell's {field} chain"), losses);
             if defect.is_some() {
                 partial_shells.insert(shell_id(stream, shell_index));
@@ -896,7 +915,7 @@ pub(crate) fn project(
             shell_id(stream, shell_index),
             region_id(stream, region),
         ));
-        let (shell_faces, defect) = chain(&nodes, ptr(shell, "face"), "next");
+        let (shell_faces, defect) = chain(nodes, ptr(shell, "face"), "next");
         if defect.is_some() {
             partial_shells.insert(shell_id(stream, shell_index));
         }
@@ -964,7 +983,7 @@ pub(crate) fn project(
         let Some(face) = nodes.get(&face_index).copied() else {
             continue;
         };
-        let (loop_nodes, defect) = chain(&nodes, ptr(face, "loop"), "next");
+        let (loop_nodes, defect) = chain(nodes, ptr(face, "loop"), "next");
         let Some(face_sense) = sense(face) else {
             let id = face_id(stream, face_index);
             losses.push(origin.given_up(
@@ -973,14 +992,14 @@ pub(crate) fn project(
                 Cause::Unreadable,
                 "a face states no orientation; the face and its loops are not transferred",
             ));
-            drop_loops(&nodes, stream, &id, loop_nodes, losses);
+            drop_loops(nodes, stream, &id, loop_nodes, losses);
             continue;
         };
         let mut complete = defect.is_none();
         let mut loops = Vec::new();
         let mut unreadable = None;
         for loop_index in loop_nodes {
-            match read_loop(&nodes, &mut edge_reads, loop_index) {
+            match read_loop(nodes, &mut edge_reads, loop_index) {
                 Ok(shape) => loops.push((loop_index, shape)),
                 Err(unread) => {
                     complete = false;
@@ -990,7 +1009,7 @@ pub(crate) fn project(
                         unread.cause(stopped),
                         format_args!("a loop does not read: {}", unread.reason),
                     ));
-                    drop_fins(&nodes, stream, loop_index, losses);
+                    drop_fins(nodes, stream, loop_index, losses);
                     unreadable.get_or_insert(loop_index);
                 }
             }
@@ -1017,7 +1036,7 @@ pub(crate) fn project(
                 ));
             }
             drop_loops(
-                &nodes,
+                nodes,
                 stream,
                 &id,
                 loops.iter().map(|(loop_index, _)| *loop_index),
@@ -1041,7 +1060,7 @@ pub(crate) fn project(
                     for fin in ring {
                         edges.insert(fin.edge);
                         match fin.vertex {
-                            Some(vertex) if vertex_position(&nodes, vertex).is_some() => {
+                            Some(vertex) if vertex_position(nodes, vertex).is_some() => {
                                 vertices.insert(vertex);
                             }
                             Some(_) => losses.push(
@@ -1066,7 +1085,7 @@ pub(crate) fn project(
         for edge in wire_edges {
             match edge_reads
                 .entry(edge)
-                .or_insert_with(|| read_edge(&nodes, edge))
+                .or_insert_with(|| read_edge(nodes, edge))
             {
                 Ok(_) => {
                     edges.insert(edge);
@@ -1084,13 +1103,12 @@ pub(crate) fn project(
             }
         }
         for vertex in free_vertices {
-            if vertex_point(&nodes, vertex).is_some() {
+            if vertex_point(nodes, vertex).is_some() {
                 vertices.insert(vertex);
                 shell.add_free_vertex(vertex_id(stream, vertex));
             } else {
                 partial_shells.insert(shell.id.clone());
-                let unread =
-                    position_defect(&nodes, vertex, "free vertex has no resolved position");
+                let unread = position_defect(nodes, vertex, "free vertex has no resolved position");
                 losses.push(origin.given_up(
                     vertex_id(stream, vertex),
                     nodes.get(&vertex).copied(),
@@ -1115,7 +1133,7 @@ pub(crate) fn project(
             .and_then(|edge| ptr(*edge, "curve"))
             .and_then(|curve| nodes.get(&curve))
             .copied()
-            .map(|curve| geometry::trim_basis(&nodes, curve))
+            .map(|curve| geometry::trim_basis(nodes, curve))
             .filter(|curve| curve.kind() == kind::INTERSECTION)
         {
             if let Some(pair) = source.pointer_array::<2>("surface") {
@@ -1129,7 +1147,7 @@ pub(crate) fn project(
     surfaces.extend(&supports);
     for surface in surfaces {
         if emitted
-            .surface(&ir, &resolved_surface(&nodes, stream, surface))
+            .surface(&ir, &resolved_surface(nodes, stream, surface))
             .is_some()
         {
             continue;
@@ -1141,7 +1159,7 @@ pub(crate) fn project(
                 ),
             );
             ir.geometry.surfaces.push(Surface {
-                id: resolved_surface(&nodes, stream, surface),
+                id: resolved_surface(nodes, stream, surface),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
                 source_object: None,
             });
@@ -1152,10 +1170,7 @@ pub(crate) fn project(
             kind::BLEND_SURF | kind::BLEND_BOUND | kind::OFFSET_SURF
         ) && construction_surface(
             ctx,
-            CarrierSource {
-                nodes: &nodes,
-                stream,
-            },
+            CarrierSource { nodes, stream },
             &mut ir,
             &mut emitted,
             surface,
@@ -1166,10 +1181,7 @@ pub(crate) fn project(
         }
         if node.kind() == kind::SPUN_SURF {
             spun_surface(
-                CarrierSource {
-                    nodes: &nodes,
-                    stream,
-                },
+                CarrierSource { nodes, stream },
                 &mut ir,
                 &mut emitted,
                 surface,
@@ -1180,10 +1192,7 @@ pub(crate) fn project(
         }
         if node.kind() == kind::SWEPT_SURF {
             swept_surface(
-                CarrierSource {
-                    nodes: &nodes,
-                    stream,
-                },
+                CarrierSource { nodes, stream },
                 &mut ir,
                 &mut emitted,
                 surface,
@@ -1192,7 +1201,7 @@ pub(crate) fn project(
             )?;
             continue;
         }
-        let geometry = geometry::surface(&nodes, node).unwrap_or_else(|| {
+        let geometry = geometry::surface(nodes, node).unwrap_or_else(|| {
             let kind_at = |index: Option<u32>| {
                 index.and_then(|index| nodes.get(&index)).map_or(0, Node::kind)
             };
@@ -1209,7 +1218,7 @@ pub(crate) fn project(
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None })
         });
         ir.geometry.surfaces.push(Surface {
-            id: resolved_surface(&nodes, stream, surface),
+            id: resolved_surface(nodes, stream, surface),
             geometry,
             source_object: None,
         });
@@ -1226,7 +1235,7 @@ pub(crate) fn project(
         });
     }
     for vertex in vertices {
-        let Some(position) = vertex_point(&nodes, vertex) else {
+        let Some(position) = vertex_point(nodes, vertex) else {
             continue;
         };
         let Some(point) = nodes.get(&vertex).and_then(|node| ptr(*node, "point")) else {
@@ -1250,10 +1259,7 @@ pub(crate) fn project(
     let mut sampled_edges = sample_edges(
         ctx,
         &ir,
-        CarrierSource {
-            nodes: &nodes,
-            stream,
-        },
+        CarrierSource { nodes, stream },
         &emitted,
         &edges,
         &edge_reads,
@@ -1278,15 +1284,15 @@ pub(crate) fn project(
             let Some(source) = nodes.get(&curve_index).copied() else {
                 continue;
             };
-            if geometry::runs_against_carrier(&nodes, source) {
+            if geometry::runs_against_carrier(nodes, source) {
                 endpoints = endpoints.map(|[start, end]| [end, start]);
             }
             if !emitted.curves.contains_key(&curve_id(stream, curve_index)) {
                 let mut definition = None;
                 let mut reason = "carrier fields are unsupported";
-                let mut projected = geometry::curve(&nodes, source);
+                let mut projected = geometry::curve(nodes, source);
                 let mut interior_isoline = false;
-                let construction = geometry::trim_basis(&nodes, source);
+                let construction = geometry::trim_basis(nodes, source);
                 if construction.kind() == kind::SP_CURVE {
                     if let Some(EdgeSample { owner, sampled, .. }) = sampled_edges.remove(&edge) {
                         fit_tolerances.insert(owner.clone(), sampled.fit_tolerance);
@@ -1306,8 +1312,8 @@ pub(crate) fn project(
                 }
                 let intersection_ends = endpoints.and_then(|ends| {
                     Some([
-                        vertex_position(&nodes, ends[0])?,
-                        vertex_position(&nodes, ends[1])?,
+                        vertex_position(nodes, ends[0])?,
+                        vertex_position(nodes, ends[1])?,
                     ])
                 });
                 let intersection_tolerance = endpoints
@@ -1334,7 +1340,7 @@ pub(crate) fn project(
                     }
                 }
                 if projected.is_none() && construction.kind() == kind::INTERSECTION {
-                    projected = crate::intersection::nurbs_isoline(ctx, &nodes, construction)?;
+                    projected = crate::intersection::nurbs_isoline(ctx, nodes, construction)?;
                     if let Some(candidate) = &projected {
                         if !crate::intersection::reaches_vertices(
                             ctx,
@@ -1358,7 +1364,7 @@ pub(crate) fn project(
                     }
                 }
                 if projected.is_none() && construction.kind() == kind::INTERSECTION {
-                    match crate::chart::project(ctx, &nodes, construction) {
+                    match crate::chart::project(ctx, nodes, construction) {
                         Ok(mut chart)
                             if chart.supports.iter().all(|index| nodes.contains_key(index)) =>
                         {
@@ -1368,12 +1374,12 @@ pub(crate) fn project(
                             }
                             if let Some((departure, moved)) = crate::trace::conform(
                                 ctx,
-                                &nodes,
+                                nodes,
                                 &mut chart,
                                 endpoints.and_then(|[start, end]| {
                                     Some([
-                                        vertex_position(&nodes, start)?,
-                                        vertex_position(&nodes, end)?,
+                                        vertex_position(nodes, start)?,
+                                        vertex_position(nodes, end)?,
                                     ])
                                 }),
                                 document_linear,
@@ -1392,7 +1398,7 @@ pub(crate) fn project(
                             }
                             match cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(chart.supports.map(|support| {
                                     cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                        surface: Some(resolved_surface(&nodes, stream, support)),
+                                        surface: Some(resolved_surface(nodes, stream, support)),
                                         pcurve: None,
                                     }
                                 }), chart.range) {
@@ -1422,7 +1428,7 @@ pub(crate) fn project(
                         Err(crate::chart::ChartError::Refusal(error)) => return Err(error),
                     }
                 } else if source.kind() == kind::INTERSECTION {
-                    charge_intersection_assumptions(&nodes, source, interior_isoline, losses);
+                    charge_intersection_assumptions(nodes, source, interior_isoline, losses);
                 }
                 if projected.is_none() && refused.is_some() && source.kind() == kind::INTERSECTION {
                     interior_isoline = refused_isoline;
@@ -1431,12 +1437,12 @@ pub(crate) fn project(
                             "the unique NURBS isoline contained in the support plane and containing both chart witnesses supplies the intersection branch",
                         ));
                     }
-                    charge_intersection_assumptions(&nodes, source, interior_isoline, losses);
+                    charge_intersection_assumptions(nodes, source, interior_isoline, losses);
                 }
                 let geometry = projected.or(refused).unwrap_or_else(|| {
                     losses.push(SolidEdgeLossCode::CurveUnsupported.note(format!(
                         "curve node type {} has an unsupported carrier with support types {:?}: {reason}",
-                        source.kind(), crate::intersection::support_kinds(&nodes, construction),
+                        source.kind(), crate::intersection::support_kinds(nodes, construction),
                     )));
                     CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None })
                 });
@@ -1459,7 +1465,7 @@ pub(crate) fn project(
                 }
             }
             carrier = EdgeCarrier::Curve(curve_id(stream, curve_index));
-        } else if first.is_some_and(|first| crate::sp_curve::locate(&nodes, first).is_some()) {
+        } else if first.is_some_and(|first| crate::sp_curve::locate(nodes, first).is_some()) {
             if let Some(EdgeSample {
                 owner,
                 sampled,
@@ -1593,11 +1599,11 @@ pub(crate) fn project(
                     "the fins of a loop do not form a ring",
                 )),
             }
-            drop_fins(&nodes, stream, bad_loop, losses);
+            drop_fins(nodes, stream, bad_loop, losses);
             let face_id = face_id(stream, face.index);
             losses.push(dropped_with(&face_id, &bad));
             drop_loops(
-                &nodes,
+                nodes,
                 stream,
                 &face_id,
                 face_loop_indices
@@ -1633,14 +1639,14 @@ pub(crate) fn project(
             if (carrier.char("sense") == Some(b'-')) != negative_major {
                 face_sense = reverse(face_sense);
             }
-            if spun_lineage(&nodes, carrier) {
+            if spun_lineage(nodes, carrier) {
                 face_sense = reverse(face_sense);
             }
         }
         let Some(face_node) = nodes.get(&face.index).copied() else {
             continue;
         };
-        let surface = resolved_surface(&nodes, stream, face.surface);
+        let surface = resolved_surface(nodes, stream, face.surface);
         let carrier_geometry = if loop_ids.is_empty() {
             carriers
                 .get_or_insert_with(|| {
@@ -1676,7 +1682,7 @@ pub(crate) fn project(
             tolerance: tolerance(face_node, losses),
         });
     }
-    drop_unused_surfaces(&nodes, &mut ir, stream, &supports, dropped_faces, losses);
+    drop_unused_surfaces(nodes, &mut ir, stream, &supports, dropped_faces, losses);
     let dropped_any_face = face_shells.len() != ir.geometry.faces.len();
     if dropped_any_face {
         let transferred: BTreeSet<&FaceId> =
@@ -1749,7 +1755,7 @@ pub(crate) fn project(
         let curve = ptr(edge_node, "curve")
             .and_then(|index| nodes.get(&index))
             .copied();
-        if curve.is_some_and(|curve| geometry::runs_against_carrier(&nodes, curve)) {
+        if curve.is_some_and(|curve| geometry::runs_against_carrier(nodes, curve)) {
             use_sense = reverse(use_sense);
         }
         // The next fin around the edge that a transferred loop uses.
@@ -1803,13 +1809,14 @@ pub(crate) fn project(
         design_bodies,
         design,
         construction,
+        roleless,
     })
 }
 
 /// A `SWEPT_SURF` as the linear sweep of its section curve along its unit
 /// direction, at unit parameter speed. The section curve joins the model when
 /// no edge has introduced it yet. A finite non-null `scale` uses that same
-/// linear sweep reading and charges `surface.swept-scale-assumed` (DR-1053). A
+/// linear sweep reading and charges `surface.swept-scale-assumed`. A
 /// non-finite or unreadable `scale`, a missing, unresolved, or unsupported
 /// section curve, or an unreadable, non-unit, or degenerate sweep vector keeps
 /// an unknown carrier with a specific loss.
@@ -1997,9 +2004,8 @@ fn swept_surface(
     }
     if stated_scale {
         losses.push(
-            SolidEdgeLossCode::SurfaceSweptScaleAssumed.note(
-                "SWEPT_SURF stated scale is assumed not to scale the sweep parameter (DR-1053)",
-            ),
+            SolidEdgeLossCode::SurfaceSweptScaleAssumed
+                .note("SWEPT_SURF stated scale is assumed not to scale the sweep parameter"),
         );
     }
     Ok(())

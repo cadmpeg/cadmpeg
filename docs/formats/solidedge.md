@@ -3307,9 +3307,8 @@ number 86 marks a design body. Role number 96 marks a construction body.
 Role number 94 marks a copy of an occurrence body in an embedded document
 (§9.17). In another document the decoder reads this number as such a copy and
 charges `body.role-assumed`. A body that stores no role string (and has no
-matching older `PartsLiteData` entry kind) also charges `body.role-assumed`:
-it is counted as design geometry for sole-body checks, while `DefaultStyles`
-fallback treats it as construction.
+matching older `PartsLiteData` entry kind) also charges `body.role-assumed`
+and is treated as a construction body.
 
 The role number does not depend on the body type. A construction body is a
 solid body (type 1) when its faces enclose a volume, a sheet body (type 3)

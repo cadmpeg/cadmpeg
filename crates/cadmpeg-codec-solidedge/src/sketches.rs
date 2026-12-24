@@ -869,18 +869,19 @@ fn profile_list<'a>(
         return Ok((list, false, None));
     }
     if types.class_name(object.form, object.flags) == Some(PROFILE_CLASS) {
+        const LEGACY_PROFILE_2D: [u8; 18] = [
+            b'P', 0, b'r', 0, b'o', 0, b'f', 0, b'i', 0, b'l', 0, b'e', 0, b'2', 0, b'd', 0,
+        ];
         let has_plane_markers = View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_A)
             == Some(profile_extended::PLANE_MARKER_A_VALUE)
             && View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_B)
                 == Some(profile_extended::PLANE_MARKER_B_VALUE);
-        let is_legacy_named = View::u32_le_at(object.bytes, 126) == Some(18)
-            && object.bytes.get(130..148)
-                == Some(
-                    &[
-                        b'P', 0, b'r', 0, b'o', 0, b'f', 0, b'i', 0, b'l', 0, b'e', 0, b'2', 0,
-                        b'd', 0,
-                    ][..],
-                );
+        let is_legacy_named = View::u32_le_at(object.bytes, profile_extended::LEGACY_NAME_BYTES)
+            == Some(profile_extended::LEGACY_NAME_BYTES_VALUE)
+            && object.bytes.get(
+                profile_extended::LEGACY_NAME
+                    ..profile_extended::LEGACY_NAME + LEGACY_PROFILE_2D.len(),
+            ) == Some(&LEGACY_PROFILE_2D[..]);
         if has_plane_markers || is_legacy_named {
             if let Some(list) =
                 View::u32_le_at(object.bytes, profile_extended::PROFILE_2D).and_then(find)
@@ -1760,13 +1761,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let feature_indices = ir
-        .design
-        .features
-        .iter()
-        .enumerate()
-        .map(|(i, row)| (row.id.clone(), i))
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let feature_indices = crate::features::feature_indices(&ir.design.features);
     let profile_sets = profile_sets::index(cluster, types);
     let mut claimed = BTreeSet::new();
     let mut groups = Vec::<ProfileGroup>::new();
@@ -2049,13 +2044,7 @@ pub(crate) fn name_untyped_profiles(
     listed: &[Listed],
     ir: &mut CadIr,
 ) {
-    let feature_indices = ir
-        .design
-        .features
-        .iter()
-        .enumerate()
-        .map(|(i, row)| (row.id.clone(), i))
-        .collect::<BTreeMap<_, _>>();
+    let feature_indices = crate::features::feature_indices(&ir.design.features);
     let mut sketches_by_owner = BTreeMap::<FeatureId, Vec<SketchId>>::new();
     for sketch in &ir.design.sketches {
         let entry = sketches_by_owner.entry(sketch.owner.clone()).or_default();

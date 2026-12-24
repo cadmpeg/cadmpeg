@@ -17,7 +17,8 @@ use super::{
     MemberOutcome, PointKind, RelationCtx,
 };
 use crate::layout::{
-    fillet_cns_2d, fix_2d, offset_cns_2d, orientation_2d, pair_relation_2d, symmetric_2d,
+    fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, orientation_2d, pair_relation_2d,
+    symmetric_2d,
 };
 use crate::psm::Object;
 
@@ -43,9 +44,9 @@ const FIX_WHOLE_ENTITY: [u8; 18] = [
     0x00, 0x00,
 ];
 
-/// First entry offset and entry stride of `CLSID_JOffsetCns2d` (§5.5).
+/// First entry offset and minimum record length of `CLSID_JOffsetCns2d` (§5.5).
 const OFFSET_FIRST_ENTRY: usize = 40;
-const OFFSET_ENTRY_LEN: usize = 12;
+const OFFSET_ENTRY_LEN: usize = offset_cns_2d_entry::LEN;
 const OFFSET_MIN_LEN: usize = 42;
 
 /// Distance tolerance in millimetres for fillet endpoint contact, tangency, and uniform offset.
@@ -453,9 +454,9 @@ fn project_symmetric(
     Ok(MemberOutcome::Emitted)
 }
 
-fn tangent_error(curve: &PlanarCurve, arc: &PlanarCurve) -> Option<f64> {
+fn tangent_error(curve: &PlanarCurve, arc: &PlanarCurve) -> Result<f64, &'static str> {
     let PlanarCurve::Arc { center, radius, .. } = arc else {
-        return None;
+        return Err("unsupported operand type");
     };
     let (ac, ar) = (center.get(), radius.get());
     match curve {
@@ -464,10 +465,10 @@ fn tangent_error(curve: &PlanarCurve, arc: &PlanarCurve) -> Option<f64> {
             let (dx, dy) = (b.u - a.u, b.v - a.v);
             let len = dx.hypot(dy);
             if len <= EPS_DIST_MM {
-                return None;
+                return Err("degenerate line operand");
             }
             let dist = ((ac.u - a.u) * -dy + (ac.v - a.v) * dx).abs() / len;
-            Some((dist - ar).abs())
+            Ok((dist - ar).abs())
         }
         PlanarCurve::Circle {
             center: cc,
@@ -480,13 +481,62 @@ fn tangent_error(curve: &PlanarCurve, arc: &PlanarCurve) -> Option<f64> {
         } => {
             let cc = cc.get();
             let cd = (cc.u - ac.u).hypot(cc.v - ac.v);
-            Some(
-                (cd - (cr.get() + ar))
-                    .abs()
-                    .min((cd - (cr.get() - ar).abs()).abs()),
-            )
+            Ok((cd - (cr.get() + ar))
+                .abs()
+                .min((cd - (cr.get() - ar).abs()).abs()))
         }
-        _ => None,
+        PlanarCurve::Ellipse {
+            center: ec,
+            major,
+            radii,
+            range,
+        } => {
+            let (ec, [mx, my]) = (ec.get(), major.get());
+            let (a, b) = (radii[0].get(), radii[1].get());
+            if a <= EPS_DIST_MM || b <= EPS_DIST_MM {
+                return Err("degenerate ellipse operand");
+            }
+            let arc_ends = curve_ends(arc)
+                .ok()
+                .flatten()
+                .ok_or("fillet arc endpoints do not read")?;
+            let point = if range.is_some() {
+                let (ka, _) =
+                    shared_end_pair(arc, curve).ok_or("fillet arc does not meet ellipse end")?;
+                match ka {
+                    PointKind::Start => arc_ends[0],
+                    PointKind::End => arc_ends[1],
+                    _ => return Err("fillet arc does not meet ellipse end"),
+                }
+            } else {
+                let residual = |p: (f64, f64)| {
+                    let (dx, dy) = (p.0 - ec.u, p.1 - ec.v);
+                    let lx = dx * mx + dy * my;
+                    let ly = -dx * my + dy * mx;
+                    ((lx / a).powi(2) + (ly / b).powi(2) - 1.0).abs()
+                };
+                if residual(arc_ends[0]) <= residual(arc_ends[1]) {
+                    arc_ends[0]
+                } else {
+                    arc_ends[1]
+                }
+            };
+            let (dx, dy) = (point.0 - ec.u, point.1 - ec.v);
+            let lx = dx * mx + dy * my;
+            let ly = -dx * my + dy * mx;
+            let nlx = lx / (a * a);
+            let nly = ly / (b * b);
+            let nx = nlx * mx - nly * my;
+            let ny = nlx * my + nly * mx;
+            let nlen = nx.hypot(ny);
+            if nlen <= EPS_DIST_MM {
+                return Err("degenerate ellipse normal");
+            }
+            let (unx, uny) = (nx / nlen, ny / nlen);
+            let (rx, ry) = (point.0 - ac.u, point.1 - ac.v);
+            Ok((rx * uny - ry * unx).abs())
+        }
+        _ => Err("tangency verification unsupported for operand"),
     }
 }
 
@@ -537,12 +587,16 @@ fn project_fillet(
     if !matches!(carc, PlanarCurve::Arc { .. }) || !is_curve(ca) || !is_curve(cb) {
         return Ok(MemberOutcome::Unread("unsupported operand type"));
     }
-    if tangent_error(ca, carc).is_some_and(|err| err > EPS_TAN_MM)
-        || tangent_error(cb, carc).is_some_and(|err| err > EPS_TAN_MM)
-    {
-        return Ok(MemberOutcome::Disagrees(
-            "fillet arc is not tangent to neighbor",
-        ));
+    for curve in [ca, cb] {
+        match tangent_error(curve, carc) {
+            Ok(err) if err > EPS_TAN_MM => {
+                return Ok(MemberOutcome::Disagrees(
+                    "fillet arc is not tangent to neighbor",
+                ));
+            }
+            Ok(_) => {}
+            Err(reason) => return Ok(MemberOutcome::Unread(reason)),
+        }
     }
     let (id_a, id_arc, id_b) = (id_a.clone(), id_arc.clone(), id_b.clone());
     let mut end_contact = |first_id: u32,
@@ -721,4 +775,57 @@ fn project_offset(
         }),
     ));
     Ok(MemberOutcome::Emitted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::scalar::{Angle, PositiveLength};
+    use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+
+    fn pt(u: f64, v: f64) -> FinitePoint2 {
+        FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, v)).expect("finite point")
+    }
+
+    #[test]
+    fn tangent_error_checks_ellipse_and_refuses_nurbs() {
+        let ellipse = PlanarCurve::Ellipse {
+            center: pt(0.0, 0.0),
+            major: UnitVector2::new([1.0, 0.0]).expect("unit axis"),
+            radii: [
+                PositiveLength::new(10.0).expect("a"),
+                PositiveLength::new(5.0).expect("b"),
+            ],
+            range: None,
+        };
+        let tangent_arc = PlanarCurve::Arc {
+            center: pt(0.0, 7.0),
+            radius: PositiveLength::new(2.0).expect("r"),
+            start: Angle::new(-std::f64::consts::FRAC_PI_2).expect("s"),
+            end: Angle::new(0.0).expect("e"),
+        };
+        let err = tangent_error(&ellipse, &tangent_arc).expect("ellipse checked");
+        assert!(err < EPS_TAN_MM, "expected tangent ellipse, got {err}");
+
+        let bad_arc = PlanarCurve::Arc {
+            center: pt(2.0, 7.0),
+            radius: PositiveLength::new(2.0).expect("r"),
+            start: Angle::new(-std::f64::consts::FRAC_PI_2).expect("s"),
+            end: Angle::new(0.0).expect("e"),
+        };
+        let err = tangent_error(&ellipse, &bad_arc).expect("ellipse checked");
+        assert!(err > EPS_TAN_MM, "expected non-tangent ellipse, got {err}");
+
+        let nurbs = PlanarCurve::Nurbs(
+            cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![pt(0.0, 0.0), pt(1.0, 0.0)],
+                None,
+                false,
+            )
+            .expect("nurbs"),
+        );
+        assert!(tangent_error(&nurbs, &tangent_arc).is_err());
+    }
 }

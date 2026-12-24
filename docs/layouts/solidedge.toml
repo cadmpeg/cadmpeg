@@ -649,8 +649,24 @@ anchor = "| 74 | three `f64`: vector `B`, the local x axis |"
 
 [[record.gap]]
 offset = 98
-size = 50
-note = "§5.1 states no field between the local x axis and the profile-2d identifier."
+size = 28
+note = "§5.1 states no field between the local x axis and the legacy profile-2d name."
+
+[[record.field]]
+name = "legacy_name_bytes"
+offset = 126
+type = "u32"
+value = 18
+source = "spec"
+anchor = "the `u32` at 126 is `18` and bytes `130..148` hold"
+
+[[record.field]]
+name = "legacy_name"
+offset = 130
+type = "bytes[18]"
+source = "spec"
+anchor = "UTF-16LE `Profile2d`, without reading offset `300` as a plane reference."
+note = "UTF-16LE Profile2d (18 bytes)."
 
 [[record.field]]
 name = "profile_2d"
@@ -1526,6 +1542,45 @@ type = "u32"
 source = "spec"
 anchor = "where `N` is the pair"
 
+[[record.code]]
+path = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs"
+contains = "const OFFSET_FIRST_ENTRY: usize = 40;"
+note = "Entries of CLSID_JOffsetCns2d start at offset 40."
+
+[[record.code]]
+path = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs"
+contains = "const OFFSET_MIN_LEN: usize = 42;"
+note = "Minimum CLSID_JOffsetCns2d length is 42 bytes."
+
+[[record]]
+name = "offset_cns_2d_entry"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs"
+section = "5.5"
+anchor = "`N` entries of 12 bytes follow at offset 40"
+size = 12
+
+[[record.field]]
+name = "source"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "holds a source curve identifier, a result curve identifier and a zero word."
+
+[[record.field]]
+name = "result"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "holds a source curve identifier, a result curve identifier and a zero word."
+
+[[record.field]]
+name = "zero"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "holds a source curve identifier, a result curve identifier and a zero word."
+
 [[record]]
 name = "sketch_dim_header"
 kind = "byte"
@@ -1564,6 +1619,11 @@ offset = 12
 type = "u8"
 source = "spec"
 anchor = "| 12 | `u8` radial-difference flag"
+
+[[record.code]]
+path = "crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs"
+contains = "const OPERAND_BASES: [usize; 6] = [144, 140, 136, 124, 120, 104];"
+note = "Candidate operand-count offsets across releases."
 
 [[record]]
 name = "sketch_dim_operand"
@@ -2554,6 +2614,62 @@ offset = 18
 type = "u32"
 source = "spec"
 anchor = "| 18 | `u32` byte count `n` |"
+
+[[record]]
+name = "attachments_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/attachments.rs"
+section = "9.3"
+anchor = "An assembly document also stores a root stream `Attachments`."
+size = 48
+
+[[record.field]]
+name = "guid"
+offset = 0
+type = "bytes[16]"
+value = [0xb0, 0x9d, 0xd8, 0xde, 0xb6, 0x45, 0xce, 0x11, 0xb3, 0x07, 0x08, 0x00, 0x36, 0x3a, 0x1e, 0x02]
+source = "spec"
+anchor = "starts with the 16-byte identifier `b09dd8deb645ce11b3070800363a1e02`"
+
+[[record.field]]
+name = "version"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "a `u32`\nversion (`5` up to release 220, `7` from release 221)"
+
+[[record.field]]
+name = "site_count"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "the site record count, the direct occurrence count"
+
+[[record.field]]
+name = "occ_count"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "the site record count, the direct occurrence count"
+
+[[record.field]]
+name = "total_site_count"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "the total referenced\ndocument count, and the total occurrence count."
+
+[[record.field]]
+name = "total_occ_count"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "the total referenced\ndocument count, and the total occurrence count."
+
+[[record.gap]]
+offset = 36
+size = 12
+note = "Trailing header bytes before the first site record."
 
 [[record]]
 name = "constraint_entry"

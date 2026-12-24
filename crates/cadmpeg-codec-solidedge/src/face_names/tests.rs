@@ -24,11 +24,16 @@ use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 use cadmpeg_ir::CadIr;
 use cadmpeg_parasolid::records::PrimaryRecords;
 
-use super::{project, read_partition, BodyNames, ProducerLink, ProducerLinks};
+use super::{project, BodyNames, ProducerLink, ProducerLinks};
 use crate::brep;
 use crate::features::feature_id;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::monikers::parse_guid_ascii;
+
+fn read_partition(records: &PrimaryRecords<'_>, stream: u32, link_features: bool) -> BodyNames {
+    let nodes = brep::index_nodes(records).unwrap();
+    super::read_partition(&nodes, stream, link_features)
+}
 
 fn pointer(out: &mut Vec<u8>, index: u16) {
     out.extend_from_slice(&index.to_be_bytes());
@@ -1193,4 +1198,67 @@ fn unstated_pattern_copy_loss_reports_generated_pattern_faces_once_and_skips_ins
     let mut clean_losses = Vec::new();
     project(&clean_names, &links, &mut clean_ir, &mut clean_losses);
     assert!(clean_losses.is_empty(), "{clean_losses:?}");
+}
+
+#[test]
+fn unresolved_surviving_face_and_edge_picks_report_feature_pick_unresolved() {
+    let guid_text = "{00000001-0000-0000-0000-000000000001}";
+    let g0 = parse_guid_ascii(guid_text.as_bytes()).unwrap();
+    let raw = partition_with_face_attrs(guid_text, None, (0, 1), &[99]);
+    let records = PrimaryRecords::read(&raw).unwrap().unwrap();
+    let names = read_partition(&records, 0, true);
+    let face_pick = native_bytes_pick(face_moniker_bytes(g0, (0, 1)));
+    let fillet = fillet_with_pick(
+        10,
+        native_bytes_pick(edge_moniker_bytes(g0, (0, 1), (0, 1))),
+    );
+    let extrude = feature(
+        11,
+        FeatureOperation::Extrude(Box::new(Extrude {
+            profile: Selection {
+                at: Anchor::Input,
+                picks: Picks::Unread,
+                native: None,
+            },
+            loops: None,
+            direction: None,
+            origin: None,
+            span: Some(Span::Between {
+                start: Box::new(Limit::AtOrigin),
+                end: Box::new(Limit::ToGeometry {
+                    target: Selection {
+                        at: Anchor::Input,
+                        picks: Picks::Named(Members::new(vec![face_pick]).unwrap()),
+                        native: None,
+                    },
+                    offset: None,
+                    extend: None,
+                    far: None,
+                }),
+            }),
+            draft: None,
+            fit: None,
+            outside: None,
+            sheet_cut: None,
+            output: SolidOutput {
+                body: None,
+                boolean: None,
+            },
+            native_options: std::collections::BTreeMap::default(),
+            source_settings: std::collections::BTreeMap::default(),
+        })),
+    );
+    let mut ir = bare_ir(&[4], vec![fillet, extrude], Rollback::End);
+    let mut losses = Vec::new();
+    project(&names, &ProducerLinks::default(), &mut ir, &mut losses);
+    let unresolved: Vec<_> = losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "feature.pick-unresolved")
+        .collect();
+    assert_eq!(unresolved.len(), 1, "{losses:?}");
+    assert!(
+        unresolved[0].message.starts_with("2 pick(s)"),
+        "{}",
+        unresolved[0].message
+    );
 }

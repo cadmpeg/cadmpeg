@@ -319,10 +319,10 @@ pub(super) fn link_feature_inputs(
 
     for (object, idx) in objects {
         let Some((class_kind, function, end)) = (match types.class_name(object.form, object.flags) {
-            Some(crate::extents::PART_CLASS) => {
+            Some(crate::features::PART_CLASS) => {
                 function_span(&object).map(|(name, end)| (FeatureClassKind::Part, name, end))
             }
-            Some("CLSID_JMConstruction") => construction_function(object.bytes)
+            Some(crate::features::CONSTRUCTION_CLASS) => construction_function(object.bytes)
                 .map(|(name, end)| (FeatureClassKind::Construction, name, end)),
             _ => None,
         }) else {

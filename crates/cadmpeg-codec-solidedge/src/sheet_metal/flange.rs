@@ -28,7 +28,7 @@ use super::{
     METHOD_NEUTRAL_FACTOR,
 };
 use crate::extents::{dimension_slot, double_slot, is, named, named_of_class, slot, MM_PER_M};
-use crate::features::{feature_id, part_functions, Listed};
+use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::{
     flange_centred_extension, flange_offset_extension, flange_slots, standard_relation,
 };
@@ -656,6 +656,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let feature_indices = feature_indices(&ir.design.features);
     let mut bound = None;
     for (object_id, _, object, end) in
         part_functions(cluster, types, listed, |function| function == FUNCTION)
@@ -676,7 +677,10 @@ pub(crate) fn project(
         )));
         let dropped = found.dropped;
         let id = feature_id(object_id);
-        if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+        if let Some(feature) = feature_indices
+            .get(&id)
+            .and_then(|&index| ir.design.features.get_mut(index))
+        {
             feature.definition.operation = operation;
             if dropped {
                 feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);

@@ -314,11 +314,12 @@ pub(crate) fn optional_double_slot(
     after: usize,
     what: &str,
 ) -> Result<Option<f64>, String> {
-    if slot(object, end, after).is_ok_and(|id| id != 0) {
-        double_slot(cluster, types, object, end, after, what).map(Some)
-    } else {
-        Ok(None)
+    let id = slot(object, end, after)?;
+    if id == 0 {
+        return Ok(None);
     }
+    let found = named_of_class(cluster, types, id, what, DOUBLE_CLASS)?;
+    real_at(&found, double_value::VALUE, what).map(Some)
 }
 
 /// The value of the `CLSID_JDim` that the slot `after` names.
@@ -1377,13 +1378,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = ir
-        .design
-        .features
-        .iter()
-        .enumerate()
-        .map(|(i, row)| (row.id.clone(), i))
-        .collect::<BTreeMap<_, _>>();
+    let feature_indices = crate::features::feature_indices(&ir.design.features);
     let sketch_indices = ir
         .design
         .sketches

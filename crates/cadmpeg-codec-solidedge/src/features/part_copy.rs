@@ -32,6 +32,12 @@ pub(super) fn project(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let feature_indices = feature_indices(&ir.design.features);
+    let mut known_definitions: std::collections::BTreeSet<_> = ir
+        .model
+        .product_definitions
+        .iter()
+        .map(|d| d.id.clone())
+        .collect();
     let mut native_fallbacks = 0_usize;
     for entry in listed {
         if entry.kind != Kind::Function(Some("JMPartCopyFunction".to_owned())) {
@@ -82,12 +88,7 @@ pub(super) fn project(
             .and_then(|view| crate::assembly::link_path(view.window()));
         let document = if let (Some(site), Some(path)) = (site, path) {
             let definition = crate::assembly::site_definition(site.id);
-            if !ir
-                .model
-                .product_definitions
-                .iter()
-                .any(|d| d.id == definition)
-            {
+            if known_definitions.insert(definition.clone()) {
                 ctx.charge_entities(1, "project Solid Edge referenced document")?;
                 ir.model.product_definitions.push(ProductDefinition::new(
                     definition.clone(),

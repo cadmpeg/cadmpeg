@@ -133,15 +133,22 @@ const CHAMFER_EQUAL: f64 = 41.0;
 const CHAMFER_DISTANCE_ANGLE: f64 = 42.0;
 const CHAMFER_TWO_DISTANCES: f64 = 43.0;
 
+#[derive(Default)]
+struct ThreadNotes {
+    /// The feature is tapped or threaded and its thread is not stated.
+    unread: bool,
+    /// The feature stores a thread designation with no standard name.
+    standard_absent: bool,
+    /// The feature states its stored thread depth as a blind length.
+    depth_assumed: bool,
+}
+
 /// What one feature reads as.
 struct Read {
     operation: FeatureOperation,
     /// The operation states an unread selection.
     selection_unread: bool,
-    /// The feature is tapped and its thread is not stated.
-    thread_unread: bool,
-    /// The feature states its stored thread depth as a blind length.
-    thread_depth_assumed: bool,
+    thread: ThreadNotes,
     /// The sets of the round that state the value of a `Double Value Object` as
     /// their radius.
     radii_assumed: usize,
@@ -285,14 +292,16 @@ fn last_update_name_end(bytes: &[u8]) -> Option<usize> {
 }
 
 /// The thread block stored after the update slots of a threaded
-/// `CLSID_JMHolePropData` object whose offset-80 flag is `1` (§7.2).
-fn threaded_hole_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
+/// `CLSID_JMHolePropData` object whose offset-80 flag is `1` (§7.2). Returns
+/// the spec and whether the thread standard name was absent.
+fn threaded_hole_spec(prop: &Object<'_>) -> Option<(ThreadSpec, bool)> {
     let bytes = prop.bytes;
     let last_end = last_update_name_end(bytes)?;
     let parsed = crate::thread::parse_inline_thread(bytes, last_end)?;
     if parsed.kind != crate::thread::ThreadKind::Internal {
         return None;
     }
+    let standard_absent = parsed.standard.is_none();
     let standard = crate::thread::standard_size(parsed.designation, parsed.standard)?;
     let major_mm = PositiveLength::new(parsed.major_mm).map(Dimension::Literal)?;
     let minor_mm = PositiveLength::new(parsed.minor_mm).map(Dimension::Literal)?;
@@ -300,28 +309,34 @@ fn threaded_hole_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
         .filter(|value| value.is_finite() && *value > 0.0)
         .and_then(|value| PositiveLength::new(value * parsed.unit_scale))
         .map(Dimension::Literal);
-    Some(ThreadSpec {
-        standard: Some(standard),
-        major_diameter: Some(major_mm),
-        minor_diameter: Some(minor_mm),
-        pitch_diameter: None,
-        pitch: None,
-        hand: None,
-        length: depth.map(ThreadLength::Blind),
-        modeled: None,
-    })
+    Some((
+        ThreadSpec {
+            standard: Some(standard),
+            major_diameter: Some(major_mm),
+            minor_diameter: Some(minor_mm),
+            pitch_diameter: None,
+            pitch: None,
+            hand: None,
+            length: depth.map(ThreadLength::Blind),
+            modeled: None,
+        },
+        standard_absent,
+    ))
 }
 
 /// The common positive finite bore diameter at offset 40 of every
-/// `CLSID_JHole2d` member in the hole's profile, in metres (§7.2).
+/// `CLSID_JHole2d` member in the hole's profile, in metres (§7.2). Returns
+/// `Ok(None)` when the profile has no `CLSID_JHole2d` member, and `Err` when a
+/// member bore does not read or members disagree.
 fn profile_bore_diameter(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
-) -> Option<f64> {
-    let profile = slot(object, end, PROFILE_AFTER_NAME_SHORT).ok()?;
-    let members = profile_members(cluster, types, profile)?;
+) -> Result<Option<f64>, String> {
+    let profile = slot(object, end, PROFILE_AFTER_NAME_SHORT)?;
+    let members = profile_members(cluster, types, profile)
+        .ok_or_else(|| "its profile member list does not read".to_owned())?;
     let mut found: Option<f64> = None;
     for id in members {
         let Some(member) = cluster.object(id) else {
@@ -330,17 +345,26 @@ fn profile_bore_diameter(
         if types.class_name(member.form, member.flags) != Some(HOLE_2D_CLASS) {
             continue;
         }
+        if member.bytes.len() <= hole_2d::BORE_DIAMETER {
+            continue;
+        }
         let bore = View::f64_le_at(member.bytes, hole_2d::BORE_DIAMETER)
-            .filter(|value| value.is_finite() && *value > 0.0)?;
+            .filter(|value| value.is_finite() && *value >= 0.0)
+            .ok_or_else(|| {
+                format!("hole-2d member {id:#x} has an unreadable or negative bore diameter")
+            })?;
+        if bore == 0.0 {
+            continue;
+        }
         if let Some(prev) = found {
             if (bore - prev).abs() > EPS_SAME_BORE_M {
-                return None;
+                return Err("profile hole-2d members disagree on bore diameter".to_owned());
             }
         } else {
             found = Some(bore);
         }
     }
-    found
+    Ok(found)
 }
 
 /// `base + step * count`, checked.
@@ -579,32 +603,37 @@ fn hole(
     let code = View::u32_le_at(prop.bytes, hole_prop_data::HOLE_TYPE)
         .ok_or_else(|| "the hole properties object is too short".to_owned())?;
     let prop_diameter = real_at(&prop, hole_prop_data::DIAMETER, "hole diameter")?;
-    let diameter = profile_bore_diameter(cluster, types, object, end).unwrap_or(prop_diameter);
-    let threaded = View::u32_le_at(prop.bytes, hole_prop_data::THREADED) == Some(1);
-    let head_diameter = real_at(&prop, hole_prop_data::HEAD_DIAMETER, "head diameter")?;
-    let head_depth = match optional_measure_slot(
-        cluster,
-        types,
-        object,
-        end,
-        HOLE_COUNTERBORE_DEPTH_AFTER_NAME,
-        "counterbore depth",
-    )? {
-        Some(depth) => depth,
-        None => real_at(&prop, hole_prop_data::HEAD_DEPTH, "counterbore depth")?,
+    let diameter = match profile_bore_diameter(cluster, types, object, end)? {
+        Some(bore) => bore,
+        None => prop_diameter,
     };
-    let counterbore = || -> Result<HoleHead, String> {
+    let threaded = View::u32_le_at(prop.bytes, hole_prop_data::THREADED) == Some(1);
+    let read_head_diameter = || real_at(&prop, hole_prop_data::HEAD_DIAMETER, "head diameter");
+    let read_head_depth = || -> Result<f64, String> {
+        match optional_measure_slot(
+            cluster,
+            types,
+            object,
+            end,
+            HOLE_COUNTERBORE_DEPTH_AFTER_NAME,
+            "counterbore depth",
+        )? {
+            Some(depth) => Ok(depth),
+            None => real_at(&prop, hole_prop_data::HEAD_DEPTH, "counterbore depth"),
+        }
+    };
+    let counterbore = |head_diameter: f64, head_depth: f64| -> Result<HoleHead, String> {
         Ok(HoleHead::Counterbore {
             diameter: Some(length(head_diameter, "counterbore diameter")?),
             depth: Some(length(head_depth, "counterbore depth")?),
         })
     };
     let mut thread = None;
-    let mut thread_unread = false;
-    let mut thread_depth_assumed = false;
+    let mut thread_notes = ThreadNotes::default();
     let head = match code {
         HOLE_SIMPLE => HoleHead::Plain,
         HOLE_COUNTERSINK => {
+            let head_diameter = read_head_diameter()?;
             let radians = match optional_dimension_slot(
                 cluster,
                 types,
@@ -624,15 +653,22 @@ fn hole(
                 angle: Some(angle(radians, "countersink angle")?),
             })
         }
-        HOLE_COUNTERBORE => counterbore()?,
+        HOLE_COUNTERBORE => {
+            let head_diameter = read_head_diameter()?;
+            let head_depth = read_head_depth()?;
+            counterbore(head_diameter, head_depth)?
+        }
         HOLE_TAPPED => {
+            let head_diameter = read_head_diameter()?;
+            let head_depth = read_head_depth()?;
             thread = thread_spec(&prop);
-            thread_unread = thread.is_none();
-            thread_depth_assumed = thread
+            thread_notes.unread = thread.is_none();
+            thread_notes.standard_absent = thread.is_some();
+            thread_notes.depth_assumed = thread
                 .as_ref()
                 .is_some_and(|thread| thread.length.is_some());
             if head_diameter > 0.0 && head_depth > 0.0 {
-                counterbore()?
+                counterbore(head_diameter, head_depth)?
             } else {
                 HoleHead::Plain
             }
@@ -640,11 +676,16 @@ fn hole(
         other => return Err(format!("the hole type {other} is not 0, 1, 2 or 3")),
     };
     if code != HOLE_TAPPED && threaded {
-        thread = threaded_hole_spec(&prop);
-        thread_unread = thread.is_none();
-        thread_depth_assumed = thread
-            .as_ref()
-            .is_some_and(|thread| thread.length.is_some());
+        match threaded_hole_spec(&prop) {
+            Some((spec, absent)) => {
+                thread_notes.depth_assumed = spec.length.is_some();
+                thread_notes.standard_absent = absent;
+                thread = Some(spec);
+            }
+            None => {
+                thread_notes.unread = true;
+            }
+        }
     }
     let kind = double_slot(
         cluster,
@@ -708,8 +749,7 @@ fn hole(
             source_settings: BTreeMap::new(),
         })),
         selection_unread: false,
-        thread_unread,
-        thread_depth_assumed,
+        thread: thread_notes,
         radii_assumed: 0,
     })
 }
@@ -824,8 +864,7 @@ fn round(
             source_settings: BTreeMap::new(),
         })),
         selection_unread,
-        thread_unread: false,
-        thread_depth_assumed: false,
+        thread: ThreadNotes::default(),
         radii_assumed,
     })
 }
@@ -891,8 +930,7 @@ fn chamfer(
             source_settings: BTreeMap::new(),
         })),
         selection_unread: !stated || has_reference,
-        thread_unread: false,
-        thread_depth_assumed: false,
+        thread: ThreadNotes::default(),
         radii_assumed: 0,
     })
 }
@@ -948,8 +986,7 @@ fn thinwall(
             source_settings: BTreeMap::new(),
         })),
         selection_unread: !stated,
-        thread_unread: false,
-        thread_depth_assumed: false,
+        thread: ThreadNotes::default(),
         radii_assumed: 0,
     })
 }
@@ -1020,19 +1057,30 @@ pub(crate) fn project(
                          face"
                     )));
                 }
+                if read.thread.standard_absent {
+                    losses.push(SolidEdgeLossCode::FeatureThreadAssumed.note(format!(
+                        "feature object {object_id:#x}: no thread standard name is stored; the \
+                         designation is placed in standard with size omitted"
+                    )));
+                }
                 if let Some(feature) = feature_indices
                     .get(&id)
                     .and_then(|&index| ir.design.features.get_mut(index))
                 {
-                    let face_unread = read.selection_unread
-                        && matches!(read.operation, FeatureOperation::Shell(_));
+                    let selection_unstated = read.selection_unread
+                        && matches!(
+                            read.operation,
+                            FeatureOperation::Fillet(_)
+                                | FeatureOperation::Chamfer(_)
+                                | FeatureOperation::Shell(_)
+                        );
                     feature.definition.operation = read.operation;
-                    if read.thread_unread || second_side_unstated || face_unread {
+                    if read.thread.unread || second_side_unstated || selection_unstated {
                         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                     }
                     selections += usize::from(read.selection_unread);
-                    threads += usize::from(read.thread_unread);
-                    depths += usize::from(read.thread_depth_assumed);
+                    threads += usize::from(read.thread.unread);
+                    depths += usize::from(read.thread.depth_assumed);
                     radii += read.radii_assumed;
                 }
             }
@@ -1050,13 +1098,13 @@ pub(crate) fn project(
     }
     if threads > 0 {
         losses.push(SolidEdgeLossCode::FeatureThreadUnread.note(format!(
-            "{threads} tapped hole feature(s) store a thread that is not read; each states its \
-             tap drill bore without a thread"
+            "{threads} threaded hole feature(s) store a thread that is not read; each states its \
+             bore without a thread"
         )));
     }
     if depths > 0 {
         losses.push(SolidEdgeLossCode::FeatureThreadDepthAssumed.note(format!(
-            "{depths} tapped hole feature(s) store a thread depth and no known thread depth \
+            "{depths} threaded hole feature(s) store a thread depth and no known thread depth \
              method; each states the depth as a blind thread length, and inline threaded holes \
              infer the unit from the thread standard name"
         )));

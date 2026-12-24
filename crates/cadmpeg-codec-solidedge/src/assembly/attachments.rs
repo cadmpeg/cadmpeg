@@ -9,21 +9,11 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::transform::Transform;
 
-use crate::layout::file_moniker;
+use crate::layout::{attachments_header, file_moniker};
 
 /// Root stream path in an assembly document.
 pub(super) const STREAM: &str = "Attachments";
 
-/// Fixed stream header identifier (§9.3).
-const GUID: [u8; 16] = [
-    0xb0, 0x9d, 0xd8, 0xde, 0xb6, 0x45, 0xce, 0x11, 0xb3, 0x07, 0x08, 0x00, 0x36, 0x3a, 0x1e, 0x02,
-];
-const VERSION_OFFSET: usize = 16;
-const SITE_COUNT_OFFSET: usize = 20;
-const OCC_COUNT_OFFSET: usize = 24;
-const TOTAL_SITE_COUNT_OFFSET: usize = 28;
-const TOTAL_OCC_COUNT_OFFSET: usize = 32;
-const HEADER_LEN: usize = 48;
 const VERSION_FIVE: u32 = 5;
 const VERSION_SEVEN: u32 = 7;
 const EMPTY_VERSION_FIVE_LEN: usize = 72;
@@ -180,20 +170,26 @@ fn parse_site(
 /// where the header, version, counts, site records, or trailing occurrence
 /// table do not validate.
 pub(super) fn read(bytes: &[u8]) -> Option<Attachments> {
-    if bytes.get(..GUID.len())? != GUID {
+    if bytes.get(..attachments_header::GUID_VALUE.len())? != attachments_header::GUID_VALUE {
         return None;
     }
-    let version = View::u32_le_at(bytes, VERSION_OFFSET)?;
+    let version = View::u32_le_at(bytes, attachments_header::VERSION)?;
     let empty_len = match version {
         VERSION_FIVE => EMPTY_VERSION_FIVE_LEN,
         VERSION_SEVEN => EMPTY_VERSION_SEVEN_LEN,
         _ => return None,
     };
-    let site_count = usize::try_from(View::u32_le_at(bytes, SITE_COUNT_OFFSET)?).ok()?;
-    let occ_count_total = usize::try_from(View::u32_le_at(bytes, OCC_COUNT_OFFSET)?).ok()?;
-    let total_site_count =
-        usize::try_from(View::u32_le_at(bytes, TOTAL_SITE_COUNT_OFFSET)?).ok()?;
-    let total_occ_count = usize::try_from(View::u32_le_at(bytes, TOTAL_OCC_COUNT_OFFSET)?).ok()?;
+    let site_count =
+        usize::try_from(View::u32_le_at(bytes, attachments_header::SITE_COUNT)?).ok()?;
+    let occ_count_total =
+        usize::try_from(View::u32_le_at(bytes, attachments_header::OCC_COUNT)?).ok()?;
+    let total_site_count = usize::try_from(View::u32_le_at(
+        bytes,
+        attachments_header::TOTAL_SITE_COUNT,
+    )?)
+    .ok()?;
+    let total_occ_count =
+        usize::try_from(View::u32_le_at(bytes, attachments_header::TOTAL_OCC_COUNT)?).ok()?;
     if site_count == 0 {
         return (occ_count_total == 0 && bytes.len() == empty_len).then(|| Attachments {
             paths: BTreeMap::new(),
@@ -206,11 +202,11 @@ pub(super) fn read(bytes: &[u8]) -> Option<Attachments> {
     {
         return None;
     }
-    let room = bytes.len().checked_sub(HEADER_LEN)? / MIN_SITE_LEN;
+    let room = bytes.len().checked_sub(attachments_header::LEN)? / MIN_SITE_LEN;
     if site_count > room {
         return None;
     }
-    let mut at = HEADER_LEN;
+    let mut at = attachments_header::LEN;
     let mut sum_occs = 0_usize;
     let mut paths: BTreeMap<u32, NonBlankString> = BTreeMap::new();
     for index in 0..site_count {
@@ -256,8 +252,8 @@ pub(super) fn read(bytes: &[u8]) -> Option<Attachments> {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::{read, valid_bounds, valid_homogeneous_placement, GUID};
-    use crate::layout::{file_moniker, file_moniker_extension};
+    use super::{read, valid_bounds, valid_homogeneous_placement};
+    use crate::layout::{attachments_header, file_moniker, file_moniker_extension};
 
     const IDENTITY: [f64; 16] = [
         1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
@@ -365,7 +361,7 @@ mod tests {
 
     fn stream(version: u32, total_occs: u32, footer_flag: u32, entries: &[Vec<u8>]) -> Vec<u8> {
         let count = u32::try_from(entries.len()).unwrap();
-        let mut out = GUID.to_vec();
+        let mut out = attachments_header::GUID_VALUE.to_vec();
         out.extend_from_slice(&version.to_le_bytes());
         out.extend_from_slice(&count.to_le_bytes());
         out.extend_from_slice(&total_occs.to_le_bytes());

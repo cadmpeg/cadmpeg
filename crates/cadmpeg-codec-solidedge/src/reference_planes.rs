@@ -4,9 +4,12 @@
 use crate::extents::{
     has_slot_header, is, scalar_object, typed_one_slot, vec3_at, DOUBLE_CLASS, MM_PER_M,
 };
-use crate::features::{feature_id, Kind, Listed};
+use crate::features::{feature_id, feature_indices, Kind, Listed};
 use crate::layout::double_value;
-use crate::layout::{reference_plane, reference_plane_construction};
+use crate::layout::{
+    reference_plane, reference_plane_construction, reference_plane_construction_current,
+    reference_plane_display,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::TypeTable;
 use crate::psm::{Cluster, Object};
@@ -26,25 +29,14 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use std::collections::BTreeMap;
 
 const EPS_NORMAL_UNIT: f64 = 1e-6;
+const EPS_RECT_M: f64 = 1e-6;
 const EPS_RECT_CLOSED: f64 = 1e-9;
-/// Stored local X-axis vector (`f64[3]`) on a `ReferencePlaneObject` (§8.2).
-const X_AXIS_OFFSET: usize = 61;
 /// Five-point closed display rectangle (`f64[3]` stride 24) (§8.2).
-const RECT_OFFSET: usize = 102;
 const RECT_POINTS: usize = 5;
 const RECT_POINT_BYTES: usize = 24;
-/// Slot header `(0x10, 0x8000_0000)` offsets for current (441) and older (438)
-/// construction slots (§8.2).
-const CURRENT_SLOT_HEADER: usize = 433;
+/// Slot header `(0x10, 0x8000_0000)` offset for older construction slots (§8.2).
 const OLDER_SLOT_HEADER: usize = 430;
 const SLOT_HEADER_BYTES: usize = 8;
-const CURRENT_KIND: usize = 441;
-const CURRENT_FIRST_PARENT: usize = 469;
-const CURRENT_SECOND_PARENT: usize = 497;
-const CURRENT_THIRD_PARENT: usize = 525;
-const CURRENT_VALUE: usize = 553;
-const CURRENT_SIDE: usize = 581;
-const CURRENT_OPTION: usize = 609;
 const SELECTOR_PARALLEL_OFFSET: f64 = 11.0;
 const SELECTOR_ANGLE: f64 = 12.0;
 
@@ -60,15 +52,15 @@ struct ConstructionOffsets {
 }
 
 fn construction_offsets(bytes: &[u8]) -> Option<ConstructionOffsets> {
-    if has_slot_header(bytes, CURRENT_SLOT_HEADER) {
+    if has_slot_header(bytes, reference_plane_construction_current::SLOT_TAG) {
         Some(ConstructionOffsets {
-            kind: CURRENT_KIND,
-            first_parent: CURRENT_FIRST_PARENT,
-            second_parent: CURRENT_SECOND_PARENT,
-            third_parent: CURRENT_THIRD_PARENT,
-            value: Some(CURRENT_VALUE),
-            side: Some(CURRENT_SIDE),
-            option: Some(CURRENT_OPTION),
+            kind: reference_plane_construction_current::KIND,
+            first_parent: reference_plane_construction_current::FIRST_PARENT,
+            second_parent: reference_plane_construction_current::SECOND_PARENT,
+            third_parent: reference_plane_construction_current::THIRD_PARENT,
+            value: Some(reference_plane_construction_current::VALUE),
+            side: Some(reference_plane_construction_current::SIDE),
+            option: Some(reference_plane_construction_current::OPTION),
         })
     } else if has_slot_header(bytes, OLDER_SLOT_HEADER) {
         Some(ConstructionOffsets {
@@ -96,7 +88,7 @@ pub(crate) fn plane(object: &Object<'_>) -> Result<Construction<kinds::Plane>, S
     if (normal.norm() - 1.0).abs() > EPS_NORMAL_UNIT {
         return Err("the reference-plane normal slot 37 is not a unit vector".to_owned());
     }
-    let stored_x = vec3_at(object.bytes, X_AXIS_OFFSET)
+    let stored_x = vec3_at(object.bytes, reference_plane_display::X_AXIS)
         .filter(|candidate| {
             (candidate.norm() - 1.0).abs() <= EPS_NORMAL_UNIT
                 && candidate.dot(normal).abs() <= EPS_NORMAL_UNIT
@@ -144,7 +136,7 @@ fn display_settings(object: &Object<'_>) -> NativeOptions {
     for index in 0..RECT_POINTS {
         let Some(corner) = index
             .checked_mul(RECT_POINT_BYTES)
-            .and_then(|step| RECT_OFFSET.checked_add(step))
+            .and_then(|step| reference_plane_display::RECT_CORNER_0.checked_add(step))
             .and_then(|offset| vec3_at(object.bytes, offset))
         else {
             return settings;
@@ -154,7 +146,7 @@ fn display_settings(object: &Object<'_>) -> NativeOptions {
     let closed = (corners[4] - corners[0]).norm() <= EPS_RECT_CLOSED;
     let coplanar = corners
         .iter()
-        .all(|corner| (*corner - point).dot(normal).abs() <= EPS_NORMAL_UNIT);
+        .all(|corner| (*corner - point).dot(normal).abs() <= EPS_RECT_M);
     let e0 = corners[1] - corners[0];
     let e1 = corners[2] - corners[1];
     let e2 = corners[3] - corners[2];
@@ -164,8 +156,8 @@ fn display_settings(object: &Object<'_>) -> NativeOptions {
     let orthogonal = width > 0.0
         && height > 0.0
         && e0.dot(e1).abs() / (width * height) <= EPS_NORMAL_UNIT
-        && (e2.norm() - width).abs() <= EPS_NORMAL_UNIT
-        && (e3.norm() - height).abs() <= EPS_NORMAL_UNIT;
+        && (e2.norm() - width).abs() <= EPS_RECT_M
+        && (e3.norm() - height).abs() <= EPS_RECT_M;
     if !(closed && coplanar && orthogonal) {
         return settings;
     }
@@ -186,13 +178,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = ir
-        .design
-        .features
-        .iter()
-        .enumerate()
-        .map(|(i, row)| (row.id.clone(), i))
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let feature_indices = feature_indices(&ir.design.features);
     for entry in listed {
         if !matches!(&entry.kind, Kind::Other(class) if class == "ReferencePlaneObject") {
             continue;
@@ -224,12 +210,15 @@ pub(crate) fn project(
                             unread.join(", ")
                         )));
                     }
-                    losses.push(SolidEdgeLossCode::FeaturePlaneConstructionAssumed.note(
-                        "the reference plane is stated at its stored position and orientation and \
-                         does not follow its parents or construction parameters; the construction \
-                         method, parent identifiers, parameter value, side, and option remain \
-                         native",
-                    ));
+                    losses.push(
+                        SolidEdgeLossCode::FeaturePlaneConstructionAssumed.note(format!(
+                        "reference-plane object {:#x}: the reference plane is stated at its stored \
+                         position and orientation and does not follow its parents or construction \
+                         parameters; the construction method, parent identifiers, parameter value, \
+                         side, and option remain native",
+                        entry.object
+                    )),
+                    );
                 }
             }
             Err(reason) => {
@@ -395,6 +384,28 @@ fn unread_construction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Vec
             unread.push(name);
         }
     }
+    for (offset, slot_name, value_name) in [
+        (offsets.value, "parameter value slot", "parameter value"),
+        (offsets.side, "side slot", "side value"),
+        (offsets.option, "option slot", "option value"),
+    ] {
+        let Some(offset) = offset else {
+            continue;
+        };
+        let Some(header_at) = offset.checked_sub(SLOT_HEADER_BYTES) else {
+            unread.push(slot_name);
+            continue;
+        };
+        match typed_one_slot(object.bytes, header_at) {
+            None => unread.push(slot_name),
+            Some(0) => {}
+            Some(target) => {
+                if scalar_object(cluster, types, target).is_none() {
+                    unread.push(value_name);
+                }
+            }
+        }
+    }
     unread
 }
 
@@ -483,7 +494,7 @@ mod tests {
         let mut body = vec![0_u8; 640];
         write_vec3(&mut body, reference_plane::POINT, [0.0, 0.0, 0.02]);
         write_vec3(&mut body, reference_plane::NORMAL, [0.0, 0.0, 1.0]);
-        write_vec3(&mut body, X_AXIS_OFFSET, [0.0, 1.0, 0.0]);
+        write_vec3(&mut body, reference_plane_display::X_AXIS, [0.0, 1.0, 0.0]);
         for (index, corner) in [
             [-0.01, -0.02, 0.02],
             [0.01, -0.02, 0.02],
@@ -494,14 +505,20 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            write_vec3(&mut body, RECT_OFFSET + index * RECT_POINT_BYTES, corner);
+            write_vec3(
+                &mut body,
+                reference_plane_display::RECT_CORNER_0 + index * RECT_POINT_BYTES,
+                corner,
+            );
         }
-        write_slot(&mut body, CURRENT_SLOT_HEADER, 20);
-        write_slot(&mut body, CURRENT_SLOT_HEADER + 28, 30);
-        write_slot(&mut body, CURRENT_SLOT_HEADER + 56, 0);
-        write_slot(&mut body, CURRENT_SLOT_HEADER + 84, 0);
-        write_slot(&mut body, CURRENT_SLOT_HEADER + 112, 21);
-        write_slot(&mut body, CURRENT_SLOT_HEADER + 140, 22);
+        let header = reference_plane_construction_current::SLOT_TAG;
+        write_slot(&mut body, header, 20);
+        write_slot(&mut body, header + 28, 30);
+        write_slot(&mut body, header + 56, 0);
+        write_slot(&mut body, header + 84, 0);
+        write_slot(&mut body, header + 112, 21);
+        write_slot(&mut body, header + 140, 22);
+        write_slot(&mut body, header + 168, 0);
 
         let objects = [
             TestObject {
@@ -587,11 +604,14 @@ mod tests {
         write_slot(&mut old_body, 430 + 84, 0);
 
         let mut angle_body = vec![0_u8; 640];
-        write_slot(&mut angle_body, CURRENT_SLOT_HEADER, 23);
-        write_slot(&mut angle_body, CURRENT_SLOT_HEADER + 28, 30);
-        write_slot(&mut angle_body, CURRENT_SLOT_HEADER + 56, 31);
-        write_slot(&mut angle_body, CURRENT_SLOT_HEADER + 84, 0);
-        write_slot(&mut angle_body, CURRENT_SLOT_HEADER + 112, 24);
+        let header = reference_plane_construction_current::SLOT_TAG;
+        write_slot(&mut angle_body, header, 23);
+        write_slot(&mut angle_body, header + 28, 30);
+        write_slot(&mut angle_body, header + 56, 31);
+        write_slot(&mut angle_body, header + 84, 0);
+        write_slot(&mut angle_body, header + 112, 24);
+        write_slot(&mut angle_body, header + 140, 0);
+        write_slot(&mut angle_body, header + 168, 0);
 
         let objects = [
             TestObject {
@@ -670,6 +690,46 @@ mod tests {
         assert_eq!(
             unread_construction(&cluster, &types, 10),
             vec!["construction slot header"]
+        );
+    }
+
+    #[test]
+    fn truncated_optional_slots_in_current_plane_report_unread() {
+        use crate::psm::SpaceMap;
+        use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
+
+        let mut body = vec![0_u8; 560];
+        let header = reference_plane_construction_current::SLOT_TAG;
+        write_slot(&mut body, header, 20);
+        write_slot(&mut body, header + 28, 30);
+        write_slot(&mut body, header + 56, 0);
+        write_slot(&mut body, header + 84, 0);
+        let objects = [
+            TestObject {
+                id: 10,
+                form: 0,
+                flags: 0,
+                body: body[8..].to_vec(),
+            },
+            TestObject {
+                id: 20,
+                form: 1,
+                flags: 0,
+                body: double_body(SELECTOR_PARALLEL_OFFSET),
+            },
+        ];
+        let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
+        let map = SpaceMap::parse(&map_bytes).unwrap();
+        let maps = [(0, map)];
+        let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+        let types = TypeTable::parse(&type_table(
+            &["ReferencePlaneObject", "Double Value Object"],
+            &[],
+        ))
+        .unwrap();
+        assert_eq!(
+            unread_construction(&cluster, &types, 10),
+            vec!["parameter value slot", "side slot", "option slot"]
         );
     }
 }

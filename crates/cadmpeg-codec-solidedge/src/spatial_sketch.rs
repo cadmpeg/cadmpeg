@@ -26,7 +26,7 @@ use cadmpeg_ir::topology::{IncreasingParameterInterval, Unstated};
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::extents::{has_slot_header, named, slot, vec3_at, MM_PER_M};
-use crate::features::{construction_function, feature_id, Kind, Listed};
+use crate::features::{construction_function, feature_id, feature_indices, Kind, Listed};
 use crate::layout::{curve_by_table_slots, jline, point_set, sketch_3d, sketch_3d_slots};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -328,13 +328,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let feature_indices = ir
-        .design
-        .features
-        .iter()
-        .enumerate()
-        .map(|(i, row)| (row.id.clone(), i))
-        .collect::<BTreeMap<_, _>>();
+    let feature_indices = feature_indices(&ir.design.features);
     for entry in listed {
         let Kind::Construction(Some(function)) = &entry.kind else {
             continue;

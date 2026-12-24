@@ -191,7 +191,7 @@ fn helix(
     end: usize,
     profile: &Profile,
     mode: HelixMode,
-) -> Result<(FeatureOperation, TaperSide, bool), HelixError> {
+) -> Result<(FeatureOperation, TaperSide, bool, Vec<&'static str>), HelixError> {
     let kind = double_slot(
         cluster,
         types,
@@ -301,6 +301,7 @@ fn helix(
             );
         }
     }
+    let mut unread_thin_wall = Vec::new();
     if mode.thin_wall_present {
         for ((after, name), value) in THIN_WALL_SLOTS.into_iter().zip(mode.thin_wall) {
             if let Some(value) = value {
@@ -313,6 +314,8 @@ fn helix(
                 };
                 if let Some(value) = value {
                     insert(&mut native_options, name, value);
+                } else {
+                    unread_thin_wall.push(name);
                 }
             }
         }
@@ -411,7 +414,7 @@ fn helix(
         native_options,
         source_settings: BTreeMap::new(),
     }));
-    Ok((operation, taper_side, hand_assumed))
+    Ok((operation, taper_side, hand_assumed, unread_thin_wall))
 }
 
 /// What the decoder did with the taper side of a helix that reads.
@@ -435,7 +438,8 @@ fn taper_side(
     end: usize,
 ) -> Result<Option<FiniteReal>, String> {
     let after = helix_options::TAPER_SIDE;
-    if !slot(object, end, after).is_ok_and(|id| id != 0) {
+    let id = slot(object, end, after)?;
+    if id == 0 {
         return Ok(None);
     }
     let value = double_slot(cluster, types, object, end, after, "taper side")?;
@@ -510,11 +514,17 @@ pub(crate) fn project(
         let mut thin_wall = [None; THIN_WALL_SLOTS.len()];
         if thin_wall_present {
             for ((after, name), slot_val) in THIN_WALL_SLOTS.into_iter().zip(&mut thin_wall) {
-                if !slot(&object, end, after).is_ok_and(|id| id != 0) {
-                    continue;
-                }
-                match measure_slot(cluster, types, &object, end, after, name) {
-                    Ok(value) => *slot_val = Some(value),
+                match slot(&object, end, after) {
+                    Ok(0) => {}
+                    Ok(_) => match measure_slot(cluster, types, &object, end, after, name) {
+                        Ok(value) => *slot_val = Some(value),
+                        Err(reason) => {
+                            members_unread = true;
+                            losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                                "the {name} of feature object {object_id:#x} does not read: {reason}"
+                            )));
+                        }
+                    },
                     Err(reason) => {
                         members_unread = true;
                         losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
@@ -526,8 +536,9 @@ pub(crate) fn project(
         }
         let selector = {
             let (after, name) = OPTION_SELECTOR;
-            if slot(&object, end, after).is_ok_and(|id| id != 0) {
-                match double_slot(cluster, types, &object, end, after, name) {
+            match slot(&object, end, after) {
+                Ok(0) => None,
+                Ok(_) => match double_slot(cluster, types, &object, end, after, name) {
                     Ok(value) => Some(value),
                     Err(reason) => {
                         members_unread = true;
@@ -536,9 +547,14 @@ pub(crate) fn project(
                         )));
                         None
                     }
+                },
+                Err(reason) => {
+                    members_unread = true;
+                    losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                        "the {name} of feature object {object_id:#x} does not read: {reason}"
+                    )));
+                    None
                 }
-            } else {
-                None
             }
         };
         let stored_profile = slot(&object, end, helix_options::PROFILE).ok();
@@ -585,7 +601,7 @@ pub(crate) fn project(
         };
         let is_from_to = matches!(read, Err(HelixError::FromTo(_)));
         match read {
-            Ok((operation, taper_side, hand_assumed)) => {
+            Ok((operation, taper_side, hand_assumed, unread_thin_wall)) => {
                 if cut {
                     losses.push(SolidEdgeLossCode::FeatureHelixCutoutAssumed.note(format!(
                         "feature object {object_id:#x}: the helical cutout uses the slots and axis-length height fallback of a helical protrusion with a cut boolean; unstated cutout options could differ"
@@ -599,9 +615,9 @@ pub(crate) fn project(
                 match taper_side {
                     TaperSide::Absent | TaperSide::Kept => {}
                     TaperSide::Assumed => {
-                        losses.push(SolidEdgeLossCode::FeatureHelixTaperSideAssumed.note(
-                            "The helix taper applies without a side; the stored taper side remains the native option taper_side.",
-                        ));
+                        losses.push(SolidEdgeLossCode::FeatureHelixTaperSideAssumed.note(format!(
+                            "feature object {object_id:#x}: the helix taper applies without a side; the stored taper side remains the native option taper_side."
+                        )));
                     }
                     TaperSide::Unread(reason) => {
                         members_unread = true;
@@ -611,10 +627,16 @@ pub(crate) fn project(
                         )));
                     }
                 }
+                for name in unread_thin_wall {
+                    members_unread = true;
+                    losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                        "the {name} of feature object {object_id:#x} is not finite after unit conversion"
+                    )));
+                }
                 if thin_wall_present && thin_wall.iter().any(Option::is_some) {
-                    losses.push(SolidEdgeLossCode::FeatureHelixThinWallNative.note(
-                        "Helix thin-wall enabled, end caps, remove-inside, thickness and side remain native; the helical sweep has no thin-wall fields.",
-                    ));
+                    losses.push(SolidEdgeLossCode::FeatureHelixThinWallNative.note(format!(
+                        "feature object {object_id:#x}: helix thin-wall enabled, end caps, remove-inside, thickness and side remain native; the helical sweep has no thin-wall fields."
+                    )));
                 }
                 if let Some(feature) = feature_indices
                     .get(&id)

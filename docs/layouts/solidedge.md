@@ -265,6 +265,8 @@ Parsed by:
 | 26 | 24 | `origin` | `f64[3]` | little | spec | \| 26 \| three `f64`: origin in model space \| |
 | 50 | 24 | `normal` | `f64[3]` | little | spec | \| 50 \| three `f64`: vector `A`, the plane normal \| |
 | 74 | 24 | `x_axis` | `f64[3]` | little | spec | \| 74 \| three `f64`: vector `B`, the local x axis \| |
+| 126 | 4 | `legacy_name_bytes` | `u32` | little | spec | the `u32` at 126 is `18` and bytes `130..148` hold · value `18` |
+| 130 | 18 | `legacy_name` | `bytes[18]` | little | spec | UTF-16LE Profile2d (18 bytes). |
 | 148 | 4 | `profile_2d` | `u32` | little | spec | \| 148 \| `u32` identifier of the `CLSID_JProfile2d` object \| |
 | 300 | 4 | `plane_marker_a` | `u32` | little | spec | \| 300 \| `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane \| · value `16` |
 | 304 | 4 | `plane_marker_b` | `u32` | little | spec | \| 300 \| `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane \| · value `2147483648` |
@@ -273,7 +275,7 @@ Parsed by:
 Unstated regions:
 
 - `0..26` (26 B): §5.1 states no field before the origin.
-- `98..148` (50 B): §5.1 states no field between the local x axis and the profile-2d identifier.
+- `98..126` (28 B): §5.1 states no field between the local x axis and the legacy profile-2d name.
 - `152..300` (148 B): §5.1 states no field between the profile-2d identifier and the plane reference.
 
 ## `pattern_profile`
@@ -642,6 +644,24 @@ Unstated regions:
 
 - `0..8` (8 B): The object frame (§3.1).
 
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs` — Entries of CLSID_JOffsetCns2d start at offset 40.
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs` — Minimum CLSID_JOffsetCns2d length is 42 bytes.
+
+## `offset_cns_2d_entry`
+
+Spec §5.5 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `source` | `u32` | little | spec | holds a source curve identifier, a result curve identifier and a zero word. |
+| 4 | 4 | `result` | `u32` | little | spec | holds a source curve identifier, a result curve identifier and a zero word. |
+| 8 | 4 | `zero` | `u32` | little | spec | holds a source curve identifier, a result curve identifier and a zero word. |
+
 ## `sketch_dim_header`
 
 Spec §5.5 · layout: byte offsets · size: 13 B
@@ -659,6 +679,10 @@ Unstated regions:
 
 - `0..8` (8 B): The object frame (§3.1).
 - `9..11` (2 B): Header bytes between the kind byte and the linear orientation flags.
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs` — Candidate operand-count offsets across releases.
 
 ## `sketch_dim_operand`
 
@@ -1108,6 +1132,26 @@ Parsed by:
 | 0 | 16 | `clsid` | `bytes[16]` | little | spec | \| 0 \| the file moniker CLSID `{00000303-0000-0000-C000-000000000046}` \| · value `[3, 3, 0, 0, 0, 0, 0, 0, 192, 0, 0, 0, 0, 0, 0, 70]` |
 | 16 | 2 | `up_level` | `u16` | little | spec | \| 16 \| `u16` up-level count, `0` \| |
 | 18 | 4 | `path_len` | `u32` | little | spec | \| 18 \| `u32` byte count `n` \| |
+
+## `attachments_header`
+
+Spec §9.3 · layout: byte offsets · size: 48 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/attachments.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `guid` | `bytes[16]` | little | spec | starts with the 16-byte identifier `b09dd8deb645ce11b3070800363a1e02` · value `[176, 157, 216, 222, 182, 69, 206, 17, 179, 7, 8, 0, 54, 58, 30, 2]` |
+| 16 | 4 | `version` | `u32` | little | spec | a `u32` version (`5` up to release 220, `7` from release 221) |
+| 20 | 4 | `site_count` | `u32` | little | spec | the site record count, the direct occurrence count |
+| 24 | 4 | `occ_count` | `u32` | little | spec | the site record count, the direct occurrence count |
+| 28 | 4 | `total_site_count` | `u32` | little | spec | the total referenced document count, and the total occurrence count. |
+| 32 | 4 | `total_occ_count` | `u32` | little | spec | the total referenced document count, and the total occurrence count. |
+
+Unstated regions:
+
+- `36..48` (12 B): Trailing header bytes before the first site record.
 
 ## `constraint_entry`
 

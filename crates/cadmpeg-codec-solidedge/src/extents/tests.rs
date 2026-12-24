@@ -1925,3 +1925,20 @@ fn extrude_draft_treatment_reports_unread_draft_angle() {
     )
     .is_empty());
 }
+
+#[test]
+fn optional_double_slot_propagates_truncated_slot_error() {
+    let bytes = [0_u8; 4];
+    let object = crate::psm::Object {
+        id: 1,
+        form: 0,
+        flags: 0,
+        bytes: &bytes,
+    };
+    let types = crate::psm::TypeTable::parse(&crate::test_support::type_table(&[], &[])).unwrap();
+    let (cluster_bytes, map_bytes) = crate::test_support::cluster_and_map(&[]);
+    let map = crate::psm::SpaceMap::parse(&map_bytes).unwrap();
+    let maps = [(0, map)];
+    let cluster = crate::psm::Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+    assert!(crate::extents::optional_double_slot(&cluster, &types, &object, 0, 8, "side").is_err());
+}
