@@ -1034,6 +1034,12 @@ pub(crate) fn project_with_states(
             );
             body::restate_split_tool_faces(&ir.design, losses);
             sketch::restate_derivation_sources(&ir.design, losses);
+            if !retain_member_scopes {
+                crate::design::decode::operands::native_profiles::charge_unheld_profiles(
+                    &ir.design.features,
+                    losses,
+                );
+            }
             extrude::resolve_symmetric_measures(
                 ir,
                 records,

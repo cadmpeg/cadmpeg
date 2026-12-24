@@ -1830,6 +1830,17 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &extrusions,
         )?,
     );
+    crate::design::decode::operands::native_profiles::charge_native_profiles(
+        &extrusions,
+        &crate::design::decode::operands::native_profiles::MemberRecords {
+            groups: &design.design_construction_operand_groups,
+            faces: &design.design_face_operands,
+            curves: &design.design_profile_curve_selections,
+            entities: &design.design_entity_selection_operands,
+            placements: &design.design_sketch_placements,
+        },
+        &mut losses,
+    );
     for scope in &mut design.design_parameter_scopes {
         scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
         if timeline_scopes.contains(&scope.id) {

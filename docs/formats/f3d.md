@@ -5250,6 +5250,21 @@ A profile selection of an `Extrude`, a `Revolve`, a `Loft` profile section, or a
 - The selection of an `Extrude` names no profile of a spatial `Sketch`, names several of its profiles, or names a profile that is not parallel to the `Sketch` plane. The pick is then within the spatial `Sketch`.
 - The selection lists multiple loop indices without exterior flags, leaving the hole loops ambiguous.
 
+An `Extrude` whose profile is a native pick outside a `Sketch` records the same loss when no other loss of its profile names the cause:
+
+- The recipes of members of its profile group store names, and no preceding face with such a name is found.
+- The recipes of members of its profile group name preceding faces and select no one face.
+- The members of its profile group select faces that form no one profile.
+- The recipes of members of its profile group name faces of the current model, and no face of the preceding state.
+- The stored states before the `Extrude` do not hold one entity for each face that the members of its profile group select.
+- The members of its profile group select `Sketch` curves or other entities that form no profile.
+- No profile is read from the selection of a member of its profile group.
+- The regions of several operands of one `Sketch` do not resolve to one selection.
+- The selection of its operand in a placed `Sketch` gives no profile.
+- The `Sketch` of its operand has no placement.
+
+The other losses of such a profile are `feature.extrude-profile-sketch-absent`, `feature.extrude-profile-group-native`, `feature.extrude-profile-face-set-disputed`, `feature.extrude-profile-face-search-capped`, `feature.extrude-profile-face-curved`, `feature.extrude-sketch-text-skipped`, and `feature.pick-state-unstored`. Each names the feature.
+
 ### 3.2 Materials
 
 Visual and physical materials are distinct serialized channels.
