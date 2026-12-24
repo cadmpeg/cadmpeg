@@ -1422,6 +1422,30 @@ fn named_prototype_radius_prefers_positive_dict_for_overlapping_generic_prefix()
 }
 
 #[test]
+fn named_prototype_radius_keeps_generic_scalars_for_overlapping_lattice_prefixes() {
+    let cache = scalar::ScalarCache::default();
+    let positive_eight = [0x46, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    assert_eq!(
+        scalar::decode_named_surface_radius(&positive_eight, 0, &cache)
+            .map(|(value, end)| (value.to_bits(), end)),
+        Some((2.0_f64.to_bits(), positive_eight.len()))
+    );
+    let positive_seven = [0x41, 0xd0, 0x00, 0x00, 0x00, 0x00, 0x00];
+    assert_eq!(
+        scalar::decode_named_surface_radius(&positive_seven, 0, &cache)
+            .map(|(value, end)| (value.to_bits(), end)),
+        Some((0.25_f64.to_bits(), positive_seven.len()))
+    );
+    let mut followed = positive_seven.to_vec();
+    followed.push(0x00);
+    assert_eq!(
+        scalar::decode_named_surface_radius(&followed, 0, &cache)
+            .map(|(value, end)| (value.to_bits(), end)),
+        Some((0.25_f64.to_bits(), positive_seven.len()))
+    );
+}
+
+#[test]
 fn named_prototype_radius_decodes_unit_literal() {
     let mut payload = b"srf_prim_ptr(cylinder)\0\xe0\x01radius\0".to_vec();
     payload.push(0x0f);
