@@ -17,9 +17,9 @@
 //! so. Without the list, `IOT/Default` (§9.12) can state visibility. A document
 //! without either readable stream states neither and adds
 //! `assembly.visibility-unread` once. The state word states whether the
-//! occurrence is grounded, so it states no suppression; the relations of the
-//! document (`relations`) state the grounded joints and agree with it. A value
-//! that §9.2 does not give adds `assembly.grounding-unread`. A space map or
+//! occurrence is grounded, so it states no suppression; the ground relations of
+//! the document (`relations`) agree with it. A value that §9.2 does not give
+//! adds `assembly.grounding-unread`. A space map or
 //! type table stream that does not open adds `assembly.storage-unread`. A
 //! document with no references collection adds nothing.
 //!
@@ -649,19 +649,11 @@ pub(crate) fn project<'a>(
                 "occurrence object {id:#x} uses the tail 12 bytes earlier; its site and placement select this layout"
             )));
         }
-        if stored.grounded.is_none() {
-            losses.push(SolidEdgeLossCode::AssemblyGroundingUnread.note(format!(
-                "occurrence object {id:#x} has an unknown grounding state; grounding is not transferred"
-            )));
-        }
         occurrence_designs.insert(
             occurrence_id(id),
             OccurrenceDesign {
                 grounded: stored.grounded,
-                configuration: None,
-                arrangements: Vec::new(),
-                flexible: None,
-                parameters: BTreeMap::new(),
+                ..OccurrenceDesign::default()
             },
         );
         ctx.charge_entities(1, "project Solid Edge occurrence")?;
@@ -692,25 +684,16 @@ pub(crate) fn project<'a>(
                 prototype
             }
         };
-        let transform = match stored.transform {
-            Ok(transform) => Some(transform),
-            Err(reason) => {
-                losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
-                    "the placement of occurrence object {id:#x} does not read: {reason}; the \
-                     occurrence states no placement"
-                )));
-                None
-            }
-        };
+        let transform = stored.transform.as_ref().ok().copied();
+        let mut occurrence = Occurrence::new(occurrence_id(id), prototype, transform);
         placements.insert(
             id,
             relations::Placed {
                 occurrence: occurrence_id(id),
-                transform,
+                transform: stored.transform,
                 grounded: stored.grounded,
             },
         );
-        let mut occurrence = Occurrence::new(occurrence_id(id), prototype, transform);
         occurrence.name = names
             .get(&id)
             .and_then(|text| occurrence_name(id, text, losses));
