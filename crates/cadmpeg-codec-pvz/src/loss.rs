@@ -54,7 +54,7 @@ pub(crate) enum PvzLossCode {
     /// A placement basis is not a uniformly scaled rotation; the placement
     /// was kept as a general affine transform.
     StructurePlacementNotSimilarity,
-    /// A placement with non-finite values was replaced by the identity.
+    /// A placement holds non-finite values, so its occurrence states none.
     StructurePlacementInvalid,
     /// A geometry element names a member that the package does not hold.
     GeometryMemberMissing,

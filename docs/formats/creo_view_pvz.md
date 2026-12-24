@@ -182,7 +182,7 @@ A placement maps the child definition coordinate system into the parent definiti
 | pz |   | xz yz zz |   | cz |   | tz |
 ```
 
-`c` is a point in child coordinates and `p` is the same point in parent coordinates. An encoding without a basis has the identity basis. An encoding without a translation has the zero translation. The three basis vectors are mutually perpendicular, have one common length `s`, and form a right-handed set. `s` = 1 gives a rigid placement; another `s` gives a rigid placement combined with the uniform scale `s`. Translations use the length unit of §8.21.
+`c` is a point in child coordinates and `p` is the same point in parent coordinates. An encoding without a basis has the identity basis. An encoding without a translation has the zero translation. The three basis vectors are mutually perpendicular, have one common length `s`, and form a right-handed set. `s` = 1 gives a rigid placement; another `s` gives a rigid placement combined with the uniform scale `s`. The stored digits round the vectors, so the decoder states the rotation nearest to `basis / s`. A basis that is not such a set, a mirrored one included, is kept as it is with a loss. An occurrence whose placement holds a value that is not finite states no placement. Translations use the length unit of §8.21.
 
 ### 3.11 Hierarchy and root
 

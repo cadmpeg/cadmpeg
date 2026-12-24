@@ -81,6 +81,9 @@ pub(crate) enum SolidcraftLossCode {
     /// A placement of a component the document does not hold, or one that
     /// makes a component contain itself, is not placed.
     AssemblyOccurrenceUnplaced,
+    /// The transform of an occurrence is absent or does not read, so the
+    /// occurrence states no placement.
+    AssemblyPlacementUnread,
     /// Joint links and motion studies were retained without decoding.
     AssemblyLinksUndecoded,
     /// A change the design lists as pending and the decoder does not read.
@@ -147,6 +150,7 @@ impl SolidcraftLossCode {
         Self::SketchConstraintNative,
         Self::AssemblyJointUnresolved,
         Self::AssemblyOccurrenceUnplaced,
+        Self::AssemblyPlacementUnread,
         Self::AssemblyLinksUndecoded,
         Self::PendingChangeUnread,
         Self::SplitSideInferred,
@@ -197,6 +201,7 @@ impl SolidcraftLossCode {
             Self::SketchConstraintNative => "history.sketch-constraint-native",
             Self::AssemblyJointUnresolved => "assembly.joint-unresolved",
             Self::AssemblyOccurrenceUnplaced => "assembly.occurrence-unplaced",
+            Self::AssemblyPlacementUnread => "assembly.placement-unread",
             Self::AssemblyLinksUndecoded => "assembly.links-undecoded",
             Self::PendingChangeUnread => "document.pending-change-unread",
             Self::SplitSideInferred => "history.split-side-inferred",
@@ -254,6 +259,7 @@ impl SolidcraftLossCode {
             | Self::SketchConstraintNative
             | Self::AssemblyJointUnresolved
             | Self::AssemblyOccurrenceUnplaced
+            | Self::AssemblyPlacementUnread
             | Self::AssemblyLinksUndecoded
             | Self::PendingChangeUnread
             | Self::LookOpacityUnread
@@ -291,6 +297,7 @@ impl SolidcraftLossCode {
             | Self::WriterPositionHistoryBaked => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved
             | Self::AssemblyOccurrenceUnplaced
+            | Self::AssemblyPlacementUnread
             | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterSuppressedComponentOmitted
             | Self::WriterSuppressedOccurrenceFeatureOmitted => {
@@ -397,6 +404,7 @@ mod tests {
                 "history.sketch-constraint-native",
                 "assembly.joint-unresolved",
                 "assembly.occurrence-unplaced",
+                "assembly.placement-unread",
                 "assembly.links-undecoded",
                 "document.pending-change-unread",
                 "history.split-side-inferred",

@@ -20,6 +20,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{BodyKind, Face};
+use cadmpeg_ir::transform::{Transform, Turn};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{HashMap, HashSet};
 
@@ -269,116 +271,24 @@ pub(in crate::feature::loft_sweep) fn sweep(
     Some(())
 }
 
-/// A rigid motion of space: `point -> rotation * point + shift`.
-#[derive(Clone, Copy)]
-struct Pose {
-    rotation: [[f64; 3]; 3],
-    shift: Vector3,
-}
-
-impl Pose {
-    const IDENTITY: Self = Self {
-        rotation: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-        shift: Vector3 {
-            x: 0.0,
-            y: 0.0,
-            z: 0.0,
+/// `curve` moved by the rigid motion `pose`.
+fn moved(pose: Transform, curve: SweepCurve) -> Option<SweepCurve> {
+    let point = |point| pose.apply_point(point).map(FinitePoint3::get);
+    Some(match curve {
+        SweepCurve::Line { start, end } => SweepCurve::Line {
+            start: point(start)?,
+            end: point(end)?,
         },
-    };
-
-    fn direction(&self, vector: Vector3) -> Vector3 {
-        let [x, y, z] = self.rotation;
-        Vector3::new(
-            x[0] * vector.x + x[1] * vector.y + x[2] * vector.z,
-            y[0] * vector.x + y[1] * vector.y + y[2] * vector.z,
-            z[0] * vector.x + z[1] * vector.y + z[2] * vector.z,
-        )
-    }
-
-    fn point(&self, point: Point3) -> Point3 {
-        let moved = self.direction(Vector3::new(point.x, point.y, point.z));
-        Point3::new(
-            moved.x + self.shift.x,
-            moved.y + self.shift.y,
-            moved.z + self.shift.z,
-        )
-    }
-
-    /// This motion followed by the translation `by`.
-    fn translated(self, by: Vector3) -> Self {
-        Self {
-            rotation: self.rotation,
-            shift: Vector3::new(
-                self.shift.x + by.x,
-                self.shift.y + by.y,
-                self.shift.z + by.z,
-            ),
-        }
-    }
-
-    /// This motion followed by the turn of `angle` about the line through
-    /// `center` along the unit vector `axis`.
-    fn turned(self, center: Point3, axis: Vector3, angle: f64) -> Self {
-        let (sin, cos) = angle.sin_cos();
-        let (x, y, z) = (axis.x, axis.y, axis.z);
-        let turn = [
-            [
-                cos + x * x * (1.0 - cos),
-                x * y * (1.0 - cos) - z * sin,
-                x * z * (1.0 - cos) + y * sin,
-            ],
-            [
-                y * x * (1.0 - cos) + z * sin,
-                cos + y * y * (1.0 - cos),
-                y * z * (1.0 - cos) - x * sin,
-            ],
-            [
-                z * x * (1.0 - cos) - y * sin,
-                z * y * (1.0 - cos) + x * sin,
-                cos + z * z * (1.0 - cos),
-            ],
-        ];
-        let by = Pose {
-            rotation: turn,
-            shift: Vector3::new(0.0, 0.0, 0.0),
-        };
-        let pivot = by.direction(Vector3::new(center.x, center.y, center.z));
-        let mut rotation = [[0.0; 3]; 3];
-        for (row, out) in rotation.iter_mut().enumerate() {
-            for (column, slot) in out.iter_mut().enumerate() {
-                *slot = (0..3)
-                    .map(|k| turn[row][k] * self.rotation[k][column])
-                    .sum();
-            }
-        }
-        let carried = by.direction(self.shift);
-        Self {
-            rotation,
-            shift: Vector3::new(
-                carried.x + center.x - pivot.x,
-                carried.y + center.y - pivot.y,
-                carried.z + center.z - pivot.z,
-            ),
-        }
-    }
-
-    fn curve(&self, curve: SweepCurve) -> SweepCurve {
-        match curve {
-            SweepCurve::Line { start, end } => SweepCurve::Line {
-                start: self.point(start),
-                end: self.point(end),
-            },
-            SweepCurve::Arc {
-                center,
-                radius,
-                normal,
-            } => SweepCurve::Arc {
-                center: self.point(center),
-                radius,
-                normal: self.direction(normal),
-            },
-        }
-    }
+        SweepCurve::Arc {
+            center,
+            radius,
+            normal,
+        } => SweepCurve::Arc {
+            center: point(center)?,
+            radius,
+            normal: pose.apply_vector(normal)?.get(),
+        },
+    })
 }
 
 /// The signed angle from `from` to `to` about the unit vector `axis`.
@@ -389,7 +299,10 @@ fn signed_angle(axis: Vector3, from: Vector3, to: Vector3) -> f64 {
 /// The path spans run from one end of the path, each from its start end, and
 /// the motion that carries the section from the start of each span and from
 /// the end of the path.
-fn section_motion(path: &[PathSpan], from_last: bool) -> Option<(Vec<(PathSpan, Pose)>, Pose)> {
+fn section_motion(
+    path: &[PathSpan],
+    from_last: bool,
+) -> Option<(Vec<(PathSpan, Transform)>, Transform)> {
     let ordered: Vec<PathSpan> = if from_last {
         path.iter()
             .rev()
@@ -402,22 +315,24 @@ fn section_motion(path: &[PathSpan], from_last: bool) -> Option<(Vec<(PathSpan, 
     } else {
         path.to_vec()
     };
-    let mut pose = Pose::IDENTITY;
+    let mut pose = Transform::identity();
     let mut motions = Vec::new();
     for span in ordered {
         motions.push((span, pose));
-        pose = match span.curve {
-            SweepCurve::Line { .. } => pose.translated(span.to.vector_from(span.from)),
+        let motion = match span.curve {
+            SweepCurve::Line { .. } => Transform::identity()
+                .with_translation(FiniteVector3::new(span.to.vector_from(span.from))?),
             SweepCurve::Arc { center, normal, .. } => {
-                let axis = normal.unit()?;
+                let axis = UnitVector3::normalized(normal)?;
                 let half = signed_angle(
-                    axis,
+                    *axis.as_raw(),
                     span.from.vector_from(center),
                     span.middle?.vector_from(center),
                 );
-                pose.turned(center, axis, 2.0 * half)
+                Turn::new(axis, 2.0 * half).transform(center)?.into()
             }
         };
+        pose = motion.compose(pose).ok()?;
     }
     Some((motions, pose))
 }
@@ -500,8 +415,8 @@ fn partition_from(
         normal: section_normal,
     }: Section<'_>,
     spans: usize,
-    motions: &[(PathSpan, Pose)],
-    end: Pose,
+    motions: &[(PathSpan, Transform)],
+    end: Transform,
 ) -> Option<()> {
     let new_body = op == BodyBoolean::NewBody;
     // The section lists every edge; an edge cut by other curves repeats its
@@ -545,7 +460,7 @@ fn partition_from(
             (name, span, 20) => {
                 let curve = section.iter().find(|(key, _)| key == name)?.1;
                 let (joined, pose) = motions.iter().find(|(joined, _)| joined.name == *span)?;
-                if !surface_of_pair(pose.curve(curve), joined.curve, geometry) {
+                if !surface_of_pair(moved(*pose, curve)?, joined.curve, geometry) {
                     return None;
                 }
                 repeated |= !pairs.insert((*name, *span));
@@ -558,18 +473,19 @@ fn partition_from(
     }
     // A cap holds the section when its plane is the plane of the moved
     // section: parallel to the moved section normal and through every edge.
-    let holds = |pose: &Pose, plane: &PlaneSurface| {
-        let moved = section
+    let holds = |pose: Transform, plane: &PlaneSurface| {
+        let edges = section
             .iter()
-            .map(|(name, curve)| (*name, pose.curve(*curve)))
-            .collect::<Vec<_>>();
-        is_parallel(
-            *plane.frame().axis().as_raw(),
-            pose.direction(section_normal),
-        ) && section_on_plane(&moved, plane)
+            .map(|(name, curve)| Some((*name, moved(pose, *curve)?)))
+            .collect::<Option<Vec<_>>>();
+        let normal = pose.apply_vector(section_normal);
+        edges.zip(normal).is_some_and(|(edges, normal)| {
+            is_parallel(*plane.frame().axis().as_raw(), normal.get())
+                && section_on_plane(&edges, plane)
+        })
     };
-    let at_start = |plane: &PlaneSurface| holds(&Pose::IDENTITY, plane);
-    let at_end = |plane: &PlaneSurface| holds(&end, plane);
+    let at_start = |plane: &PlaneSurface| holds(Transform::identity(), plane);
+    let at_end = |plane: &PlaneSurface| holds(end, plane);
     if !caps
         .iter()
         .all(|(_, plane)| at_start(plane) || at_end(plane))

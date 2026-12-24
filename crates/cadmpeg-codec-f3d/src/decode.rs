@@ -3944,70 +3944,35 @@ fn project_mesh_bodies(
         let cause = Cause::Unreadable.of(&error);
         given_up.extend(scan.give_up_entry(ctx, &entry_name, cause, error)?);
     }
-    let mut unresolved = std::collections::BTreeMap::new();
+    let mut unresolved = std::collections::BTreeMap::<_, usize>::new();
     // A container that no body names can hold the mesh of a listed body whose
     // records do not join, so it then counts as untransferred.
     let projection = MeshProjection {
         count: bodies.len() + inline,
         unjoined: if decoded.joined { unjoined } else { 0 },
     };
-    for mut body in bodies {
-        let texture_table = texture_tables.remove(&body.id).ok_or_else(|| {
-            CodecError::Malformed("F3D joined mesh body has no owning texture table".into())
-        })?;
+    for body in bodies {
+        let texture_table = texture_tables
+            .remove(body.tessellation.id.as_str())
+            .ok_or_else(|| {
+                CodecError::Malformed("F3D joined mesh body has no owning texture table".into())
+            })?;
         let texture_assignments = mesh_texture_assignments(
             ctx,
             body.texture_ids.as_deref(),
             &texture_table,
-            body.triangles.len(),
+            body.tessellation.triangle_count(),
         )?;
-        let mut triangle_groups = Vec::new();
-        for group in std::mem::take(&mut body.triangle_groups) {
-            triangle_groups.push(cadmpeg_ir::tessellation::TessellationTriangleGroup::new(
-                Some(group.source_id),
-                group.triangles,
-            ));
+        for (domain, count) in body.unresolved_attributes {
+            *unresolved.entry(domain).or_default() += count;
         }
-        let channels = mesh_attribute_channels(
-            &body.attributes,
-            body.vertices.len(),
-            &body.triangles,
-            &mut unresolved,
-        )?;
-        // The paramesh registry states an unshaded mesh by carrying no
-        // corner-normal channel, so the lane arrives absent, never empty.
-        let corner_normals = match body.corner_normals.take() {
-            Some(normals) => {
-                let mut converted = Vec::new();
-                for normal in normals {
-                    converted.push(cadmpeg_ir::units::FiniteVector3::from(normal));
-                }
-                Some(converted)
-            }
-            None => None,
-        };
-        let mesh = cadmpeg_ir::tessellation::TessellationMesh::from_corner_lanes(
-            body.vertices,
-            body.triangles,
-            corner_normals,
-        )
-        .map_err(|error| {
-            CodecError::malformed(format_args!("paramesh body record {}: {error}", body.id))
-        })?;
-        let tessellation = cadmpeg_ir::tessellation::Tessellation::from_parts(
-            cadmpeg_ir::tessellation::TessellationId::mint(body.id)
-                .map_err(|error| CodecError::Malformed(error.to_string()))?,
-            mesh,
-            channels,
-        )
-        .map_err(|err| CodecError::Malformed(err.to_string()))?
-        .with_feature_edges(body.feature_edges)
-        .and_then(|mesh| mesh.with_triangle_groups(triangle_groups))
-        .and_then(|mesh| mesh.with_texture_assignments(texture_assignments))
-        .map_err(|err| CodecError::Malformed(err.to_string()))?
-        .with_of(cadmpeg_ir::tessellation::Meshed::definition(
-            crate::tree::file_root_id(),
-        ));
+        let tessellation = body
+            .tessellation
+            .with_texture_assignments(texture_assignments)
+            .map_err(CodecError::malformed)?
+            .with_of(cadmpeg_ir::tessellation::Meshed::definition(
+                crate::tree::file_root_id(),
+            ));
         ir.model.tessellations.push(tessellation);
     }
     if !texture_tables.is_empty() {
@@ -4070,115 +4035,6 @@ fn mesh_texture_assignments(
         });
     }
     Ok(assignments)
-}
-
-/// The channel's codec-qualified kind: the registry role and element code.
-///
-/// The element code is the layout of the bytes, not a flag word, so it is
-/// part of the kind.
-fn mesh_attribute_kind(
-    attribute: &crate::paramesh::MeshAttribute,
-) -> Option<cadmpeg_ir::design::names::CodecName> {
-    cadmpeg_ir::design::names::CodecName::new(
-        &cadmpeg_ir::codec_id!("f3d"),
-        &format!(
-            "role-{}-element-{}",
-            attribute.role,
-            attribute.element_code()
-        ),
-    )
-}
-
-/// Project channels with a settled element layout and count unresolved channels
-/// by domain.
-///
-/// An indexed channel stores one default value per vertex followed by values
-/// selected at the explicit corner positions in its index stream. The IR keeps
-/// the value table and expands those selections into one selector per triangle
-/// corner.
-fn mesh_attribute_channels(
-    attributes: &[crate::paramesh::MeshAttribute],
-    vertices: usize,
-    triangles: &[[u32; 3]],
-    unresolved: &mut std::collections::BTreeMap<crate::paramesh::MeshAttributeDomain, usize>,
-) -> Result<Vec<cadmpeg_ir::tessellation::TessellationChannel>, CodecError> {
-    use crate::paramesh::MeshAttributeDomain;
-
-    let mut channels = Vec::new();
-    for attribute in attributes {
-        let Some(kind) = mesh_attribute_kind(attribute) else {
-            *unresolved.entry(attribute.addressing.domain()).or_default() += 1;
-            continue;
-        };
-        match (
-            attribute.addressing.domain(),
-            attribute.item_size(),
-            attribute.count(),
-        ) {
-            (MeshAttributeDomain::Vertex, Some(item_size), Some(_)) => {
-                match cadmpeg_ir::tessellation::TessellationChannel::new(
-                    cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
-                    item_size,
-                    kind.clone(),
-                    None,
-                    attribute.values().to_vec(),
-                ) {
-                    Ok(channel) => {
-                        channels.push(channel);
-                    }
-                    Err(_) => *unresolved.entry(MeshAttributeDomain::Vertex).or_default() += 1,
-                }
-            }
-            (MeshAttributeDomain::Corner, Some(item_size), Some(_)) => {
-                let Some(selectors) = attribute.corner_selectors(vertices, triangles) else {
-                    *unresolved.entry(MeshAttributeDomain::Corner).or_default() += 1;
-                    continue;
-                };
-                match cadmpeg_ir::tessellation::TessellationChannel::new(
-                    cadmpeg_ir::tessellation::ChannelAddressing::Corner { indices: selectors },
-                    item_size,
-                    kind.clone(),
-                    None,
-                    attribute.values().to_vec(),
-                ) {
-                    Ok(channel) => {
-                        channels.push(channel);
-                    }
-                    Err(_) => *unresolved.entry(MeshAttributeDomain::Corner).or_default() += 1,
-                }
-            }
-            (MeshAttributeDomain::Triangle, Some(item_size), Some(count))
-                if usize::try_from(count) == Ok(triangles.len()) && item_size == 4 =>
-            {
-                if u32::try_from(triangles.len()).is_err() {
-                    *unresolved.entry(MeshAttributeDomain::Triangle).or_default() += 1;
-                    continue;
-                }
-
-                let mut indices = Vec::new();
-
-                for index in 0..triangles.len() {
-                    indices.push(u32::try_from(index).map_err(|_| {
-                        CodecError::Malformed("F3D mesh triangle selector exceeds u32".into())
-                    })?);
-                }
-                match cadmpeg_ir::tessellation::TessellationChannel::new(
-                    cadmpeg_ir::tessellation::ChannelAddressing::Triangle { indices },
-                    item_size,
-                    kind.clone(),
-                    None,
-                    attribute.values().to_vec(),
-                ) {
-                    Ok(channel) => {
-                        channels.push(channel);
-                    }
-                    Err(_) => *unresolved.entry(MeshAttributeDomain::Triangle).or_default() += 1,
-                }
-            }
-            (domain, _, _) => *unresolved.entry(domain).or_default() += 1,
-        }
-    }
-    Ok(channels)
 }
 
 /// Report mesh attribute channels that the projector left unresolved, grouped by

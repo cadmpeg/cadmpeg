@@ -20,7 +20,8 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::ids::{
-    BodyId, ColliderId, OccurrenceId, PhysicalMaterialId, PhysicsSceneId, ProductDefinitionId,
+    BodyId, ColliderId, MassPropertiesId, OccurrenceId, PhysicalMaterialId, PhysicsSceneId,
+    ProductDefinitionId,
 };
 use cadmpeg_ir::physics::solver::SolverTarget;
 use cadmpeg_ir::physics::{ColliderShape, MassProperties, PhysicsTarget};
@@ -100,6 +101,9 @@ pub(super) struct Plan {
     written_primitives: BTreeSet<ColliderId>,
     /// The primitive colliders with no prim shape.
     unshaped_primitives: Vec<ColliderId>,
+    /// The mass properties whose moments of inertia are about axes that no
+    /// rotation gives.
+    pub(super) unwritten_inertias: Vec<MassPropertiesId>,
     /// The joints to write, each with the name of its prim.
     pub(super) joints: Vec<Feature>,
     /// The solver settings of each joint, by the id of its design joint
@@ -127,59 +131,20 @@ fn schemas(names: &[&str]) -> String {
     )
 }
 
-/// The `(real, i, j, k)` rotation of a transform's linear part.
-fn quaternion(transform: &Transform) -> [f64; 4] {
-    let [r0, r1, r2] = transform.affine_rows();
-    let rotation = [
-        [r0[0], r0[1], r0[2]],
-        [r1[0], r1[1], r1[2]],
-        [r2[0], r2[1], r2[2]],
-    ];
-    let element = |row: usize, column: usize| rotation[row][column];
-    let trace = element(0, 0) + element(1, 1) + element(2, 2);
-    // Each branch divides by the largest of the four squared components.
-    let components = if trace > 0.0 {
-        let root = (trace + 1.0).sqrt() * 2.0;
-        [
-            0.25 * root,
-            (element(2, 1) - element(1, 2)) / root,
-            (element(0, 2) - element(2, 0)) / root,
-            (element(1, 0) - element(0, 1)) / root,
-        ]
-    } else if element(0, 0) > element(1, 1) && element(0, 0) > element(2, 2) {
-        let root = (1.0 + element(0, 0) - element(1, 1) - element(2, 2)).sqrt() * 2.0;
-        [
-            (element(2, 1) - element(1, 2)) / root,
-            0.25 * root,
-            (element(0, 1) + element(1, 0)) / root,
-            (element(0, 2) + element(2, 0)) / root,
-        ]
-    } else if element(1, 1) > element(2, 2) {
-        let root = (1.0 + element(1, 1) - element(0, 0) - element(2, 2)).sqrt() * 2.0;
-        [
-            (element(0, 2) - element(2, 0)) / root,
-            (element(0, 1) + element(1, 0)) / root,
-            0.25 * root,
-            (element(1, 2) + element(2, 1)) / root,
-        ]
-    } else {
-        let root = (1.0 + element(2, 2) - element(0, 0) - element(1, 1)).sqrt() * 2.0;
-        [
-            (element(1, 0) - element(0, 1)) / root,
-            (element(0, 2) + element(2, 0)) / root,
-            (element(1, 2) + element(2, 1)) / root,
-            0.25 * root,
-        ]
-    };
-    let norm = components
-        .iter()
-        .map(|value| value * value)
-        .sum::<f64>()
-        .sqrt();
-    components.map(|value| value / norm)
+/// The `(real, i, j, k)` rotation nearest to a transform's linear part. A
+/// mirrored part has none.
+fn quaternion(transform: &Transform) -> Option<[f64; 4]> {
+    let (rotation, _scale) = transform.scaled_rigid(f64::INFINITY)?;
+    Some(rotation.quaternion())
 }
 
-fn mass_lines(mass: &MassProperties, length: f64) -> Vec<String> {
+/// The mass attributes of `mass`. The moments of inertia about axes that no
+/// rotation gives are left out, and the id of `mass` goes to `unwritten`.
+fn mass_lines(
+    mass: &MassProperties,
+    length: f64,
+    unwritten: &mut Vec<MassPropertiesId>,
+) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(value) = mass.mass {
         lines.push(format!("float physics:mass = {}", float(value.get())));
@@ -197,7 +162,14 @@ fn mass_lines(mass: &MassProperties, length: f64) -> Vec<String> {
             floats(&[point.x, point.y, point.z].map(|value| value / length))
         ));
     }
-    if let Some(inertia) = &mass.inertia {
+    let Some(inertia) = &mass.inertia else {
+        return lines;
+    };
+    let axes = match &inertia.axes {
+        Some(axes) => quaternion(axes),
+        None => Some([1.0, 0.0, 0.0, 0.0]),
+    };
+    if let Some(axes) = axes {
         lines.push(format!(
             "float3 physics:diagonalInertia = {}",
             floats(
@@ -206,11 +178,9 @@ fn mass_lines(mass: &MassProperties, length: f64) -> Vec<String> {
                     .map(|moment| moment.get() / (length * length))
             )
         ));
-        let axes = inertia
-            .axes
-            .as_ref()
-            .map_or([1.0, 0.0, 0.0, 0.0], quaternion);
         lines.push(format!("quatf physics:principalAxes = {}", floats(&axes)));
+    } else {
+        unwritten.push(mass.id.clone());
     }
     lines
 }
@@ -379,11 +349,12 @@ impl Plan {
                 Vec::new(),
             );
         }
+        let mut unwritten_inertias = Vec::new();
         for mass in &model.mass_properties {
             add(
                 &mass.target.entity,
                 "PhysicsMassAPI",
-                mass_lines(mass, length),
+                mass_lines(mass, length, &mut unwritten_inertias),
             );
         }
         let scope_path = String::new();
@@ -537,6 +508,7 @@ impl Plan {
             definition_primitives,
             written_primitives: BTreeSet::new(),
             unshaped_primitives,
+            unwritten_inertias,
             joints,
             joint_settings,
             material_settings,
@@ -796,9 +768,13 @@ impl Writer<'_, '_> {
                     .map(|value| super::canonical_zero(value / self.millimetres_per_unit))
             )
         ));
+        let Some(rotation) = quaternion(frame) else {
+            self.unwritten.joint_properties += 1;
+            return;
+        };
         self.out.line(&format!(
             "quatf physics:localRot{side} = {}",
-            floats(&quaternion(frame).map(super::canonical_zero))
+            floats(&rotation.map(super::canonical_zero))
         ));
     }
 

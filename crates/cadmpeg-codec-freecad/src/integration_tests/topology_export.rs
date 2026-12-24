@@ -190,6 +190,64 @@ fn topology_export_round_trips_two_bodies_assembly_and_colors() {
 }
 
 #[test]
+fn an_occurrence_that_mirrors_is_left_out_of_the_export_with_a_loss() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    ir.model.product_definitions.clear();
+    let part_id = ProductDefinitionId::mint("test:model:product_definition#part").unwrap();
+    let mut part = ProductDefinition::new(part_id.clone(), Storage::Embedded);
+    part.bodies = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect();
+    let mut assembly = ProductDefinition::new(
+        ProductDefinitionId::mint("test:model:product_definition#assembly").unwrap(),
+        Storage::Embedded,
+    );
+    for (key, x) in [("mirrored", -1.0), ("plain", 1.0)] {
+        let id = OccurrenceId::mint(format!("test:model:occurrence#{key}")).unwrap();
+        let transform = Transform::affine([
+            [x, 0.0, 0.0, 25.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ]);
+        ir.model
+            .occurrences
+            .push(Occurrence::new(id.clone(), part_id.clone(), transform));
+        assembly.occurrences.push(id);
+    }
+    ir.model.product_definitions.extend([part, assembly]);
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+    let mut bytes = Vec::new();
+    let report = plan.write_to(&mut bytes).unwrap();
+    let omitted =
+        cadmpeg_test_support::losses::charged_local(&report.losses, "writer.record-omitted");
+    let omits = |id: &str| {
+        omitted
+            .iter()
+            .any(|note| note.contains(id) && note.contains("mirrors"))
+    };
+    assert!(omits("test:model:occurrence#mirrored"));
+    assert!(!omits("test:model:occurrence#plain"));
+
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let written = |index: usize| {
+        let id = format!("fcstd:model:occurrence#Occurrence{index}:instance");
+        decoded
+            .ir()
+            .model
+            .occurrences
+            .iter()
+            .any(|occurrence| occurrence.id.as_str() == id)
+    };
+    assert!(!written(0));
+    assert!(written(1));
+}
+
+#[test]
 fn topology_export_reports_unwritten_arenas_and_geometry() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let curve = ir.geometry.edges[0].curve().cloned();
