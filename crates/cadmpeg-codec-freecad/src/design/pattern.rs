@@ -11,8 +11,9 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::operand::{Links, ReadSelection};
-use super::{PropertyRecord, MAX_SKETCH_RECORDS};
+use super::axis_line::{self, Edges, ReadAxis};
+use super::operand::{Links, ReadLinePick, ReadSelection};
+use super::{DesignReferenceGraph, PropertyRecord, MAX_SKETCH_RECORDS};
 use crate::native::{LinkTarget, ObjectRecord};
 
 /// The spacing of the instances of one run, in millimetres or degrees.
@@ -216,9 +217,8 @@ impl<'a> Index<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct Sources<'a, 'b> {
     pub(super) features: &'a HashMap<&'b str, FeatureId>,
-    pub(super) objects: &'a HashMap<&'b str, &'b ObjectRecord>,
     pub(super) index: &'a Index<'b>,
-    pub(super) properties_by_owner: &'a HashMap<&'b str, Vec<&'b PropertyRecord>>,
+    pub(super) references: DesignReferenceGraph<'a>,
     pub(super) entries: &'a HashMap<&'a str, &'a [u8]>,
 }
 
@@ -247,8 +247,8 @@ pub(super) fn read(
         let mut stages = Vec::new();
         for link in transformations.links() {
             let target = required!(link.as_ref().and_then(LinkTarget::object));
-            let object = required!(sources.objects.get(target));
-            let owned = required!(sources.properties_by_owner.get(target));
+            let object = required!(sources.references.objects.get(target));
+            let owned = required!(sources.references.properties_by_owner.get(target));
             match required!(read_layout(ctx, &object.type_name, owned, links, sources)?) {
                 ReadLayout::Single(stage) => stages.push(stage),
                 ReadLayout::Stages(_) => return Ok(None),
@@ -291,7 +291,9 @@ fn seeds(
     sources: Sources<'_, '_>,
 ) -> Option<Vec<FeatureId>> {
     let Sources {
-        features, objects, ..
+        features,
+        references,
+        ..
     } = sources;
     let originals = super::property(properties, "Originals")
         .filter(|property| !property.links().is_empty())
@@ -316,7 +318,7 @@ fn seeds(
     {
         if let Some(feature) = features.get(target) {
             seeds.push(feature.clone());
-        } else if !objects.get(target).is_some_and(|object| {
+        } else if !references.objects.get(target).is_some_and(|object| {
             matches!(
                 object.type_name.as_str(),
                 "App::Line" | "App::Plane" | "App::Point" | "App::CoordinateSystem"
@@ -344,20 +346,31 @@ fn read_layout(
     links: &Links<'_>,
     sources: Sources<'_, '_>,
 ) -> Result<Option<ReadLayout>, CodecError> {
-    let Sources {
-        objects,
-        properties_by_owner,
-        ..
-    } = sources;
+    let references = sources.references;
     if kind.ends_with("Mirrored") {
-        let plane =
-            match super::plane_reference(properties, "MirrorPlane", objects, properties_by_owner) {
-                Some((origin, normal)) => Some((required!(FinitePoint3::new(origin)), normal)),
-                None => None,
-            };
         let reference = required!(super::property(properties, "MirrorPlane"));
+        let selection = links.selection(reference);
+        let (selection, plane) = match super::plane_reference(
+            properties,
+            "MirrorPlane",
+            references.objects,
+            references.properties_by_owner,
+        ) {
+            Some(plane) => (selection, Some(plane)),
+            None => match axis_line::selected_mirror(ctx, reference, references)? {
+                Some((plane, pick)) => (axis_line::picked(selection, pick), Some(plane)),
+                None if axis_line::selects_line(reference) => {
+                    (axis_line::picked(selection, ReadLinePick::Unread), None)
+                }
+                None => (selection, None),
+            },
+        };
+        let plane = match plane {
+            Some((origin, normal)) => Some((required!(FinitePoint3::new(origin)), normal)),
+            None => None,
+        };
         return Ok(Some(ReadLayout::Single(ReadStage::Mirror {
-            reference: links.selection(reference),
+            reference: selection,
             plane,
         })));
     }
@@ -405,12 +418,16 @@ fn read_layout(
         ])))));
     }
     if kind.ends_with("PolarPattern") {
-        let (origin, direction) = required!(super::axis_reference(
+        let ReadAxis {
+            origin,
+            direction,
+            pick,
+        } = required!(super::axis_reference(
             ctx,
             properties,
             "Axis",
-            objects,
-            properties_by_owner
+            references,
+            Edges::LinesAndCircles
         )?);
         let reversed = required!(super::bool_selector(ctx, properties, "Reversed", false)?);
         let origin = required!(FinitePoint3::new(origin));
@@ -421,7 +438,7 @@ fn read_layout(
         return Ok(Some(ReadLayout::Single(ReadStage::Polar(ReadPolar {
             origin,
             direction,
-            reference: reference(properties, "Axis", links),
+            reference: reference(properties, "Axis", links, pick),
             reversed,
             count,
             spacing,
@@ -437,10 +454,17 @@ fn admitted_count(count: u64) -> Option<u32> {
     u32::try_from(count).ok()
 }
 
-fn reference(properties: &[&PropertyRecord], name: &str, links: &Links<'_>) -> ReadReference {
+fn reference(
+    properties: &[&PropertyRecord],
+    name: &str,
+    links: &Links<'_>,
+    pick: ReadLinePick,
+) -> ReadReference {
     match super::property(properties, name) {
         Some(property) if property.type_name == "App::PropertyVector" => ReadReference::Vector,
-        property => ReadReference::Link(property.map(|property| links.selection(property))),
+        property => ReadReference::Link(
+            property.map(|property| axis_line::picked(links.selection(property), pick)),
+        ),
     }
 }
 
@@ -454,14 +478,17 @@ fn read_linear(
     sources: Sources<'_, '_>,
 ) -> Result<Option<ReadLinear>, CodecError> {
     let name = |base: &str| format!("{base}{suffix}");
-    let direction = super::axis_reference(
+    let axis = super::axis_reference(
         ctx,
         properties,
         &name("Direction"),
-        sources.objects,
-        sources.properties_by_owner,
-    )?
-    .map(|(_, direction)| direction);
+        sources.references,
+        Edges::Lines,
+    )?;
+    let (direction, pick) = match axis {
+        Some(axis) => (Some(axis.direction), axis.pick),
+        None => (None, ReadLinePick::None),
+    };
     let reversed = required!(super::bool_selector(
         ctx,
         properties,
@@ -481,7 +508,7 @@ fn read_linear(
     }
     Ok(Some(ReadLinear {
         direction,
-        reference: reference(properties, &name("Direction"), links),
+        reference: reference(properties, &name("Direction"), links, pick),
         reversed,
         count,
         spacing,

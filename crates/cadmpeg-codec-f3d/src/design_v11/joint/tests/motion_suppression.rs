@@ -5,7 +5,7 @@ use crate::records::feature::joint_motion::DesignJointActivation;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 #[test]
-fn an_assemble_feature_takes_the_suppression_of_its_motion_record() {
+fn a_joint_feature_takes_the_suppression_of_its_motion_record() {
     let flag = |value| Located { value, offset: 0 };
     let stated = |ordinal, suppressed| DesignJointMotion {
         activation: Some(DesignJointActivation {
@@ -29,6 +29,8 @@ fn an_assemble_feature_takes_the_suppression_of_its_motion_record() {
         (111, DesignFeatureKind::Assemble),
         (121, DesignFeatureKind::Assemble),
         (131, DesignFeatureKind::Extrude),
+        (141, DesignFeatureKind::AsBuilt),
+        (151, DesignFeatureKind::AsBuilt),
     ]
     .map(|(ordinal, kind)| {
         let mut scope = DesignParameterScope::empty(&scope(ordinal), kind, ordinal);
@@ -39,7 +41,7 @@ fn an_assemble_feature_takes_the_suppression_of_its_motion_record() {
         };
         let state = scope.feature_ordinal_offset() + 1;
         scope.tail_flags = match ordinal {
-            101 | 121 | 131 => Some([false, false]),
+            101 | 121 | 131 | 141 | 151 => Some([false, false]),
             111 => Some([false, true]),
             _ => None,
         }
@@ -87,6 +89,8 @@ fn an_assemble_feature_takes_the_suppression_of_its_motion_record() {
         stated(111, false),
         stated(121, false),
         stated(131, true),
+        stated(141, true),
+        stated(151, false),
     ];
     let mut losses = Vec::new();
     motion_suppression(&mut stored, &motions, &mut losses);
@@ -95,7 +99,10 @@ fn an_assemble_feature_takes_the_suppression_of_its_motion_record() {
             .iter()
             .map(|feature| feature.suppressed)
             .collect::<Vec<_>>(),
-        [true, false, false, false, true, false, false, true, true, true, true, true, false]
+        [
+            true, false, false, false, true, false, false, true, true, true, true, true, false,
+            true, false
+        ]
     );
     let conflicts = [71];
     assert_eq!(

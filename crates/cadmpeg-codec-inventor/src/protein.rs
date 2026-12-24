@@ -3,6 +3,7 @@
 
 use std::num::NonZeroU32;
 
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{CompoundSnapshot, CompoundStreamId};
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, ByteRange, DecodeContext, View};
@@ -11,7 +12,7 @@ use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::outcome::PartOutcome;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart, Part};
 
-use crate::container::streams::Streams;
+use crate::container::streams::stream_part;
 use crate::layout::protein_header;
 
 #[derive(Debug)]
@@ -44,15 +45,19 @@ pub(crate) struct ProteinInstanceRecords {
 pub(crate) fn parse<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &CompoundSnapshot<'a>,
-    streams: &mut Streams<'a>,
+    streams: &mut StreamLedger<'a>,
 ) -> Result<ProteinState<'a>, CodecError> {
     let Some(stream) = snapshot.stream("Protein") else {
         return Ok(ProteinState::Absent);
     };
     Ok(
-        match streams.read(ctx, snapshot, stream, "protein-stream", |source| {
-            parse_stream(ctx, source)
-        }) {
+        match streams.read(
+            ctx,
+            snapshot,
+            stream,
+            stream_part(stream, "protein-stream"),
+            |source| parse_stream(ctx, source),
+        )? {
             Ok(ParsedProtein::Empty) => ProteinState::Empty {
                 stream: stream.id(),
             },
@@ -331,7 +336,7 @@ mod tests {
                 .expect("compound input fits service policy");
         let snapshot = CompoundSnapshot::new(&setup, root).expect("synthetic compound parses");
         assert!(matches!(
-            super::parse(&setup, &snapshot, &mut super::Streams::default())
+            super::parse(&setup, &snapshot, &mut super::StreamLedger::default())
                 .expect("malformed Protein remains an inventory state"),
             super::ProteinState::Malformed { .. }
         ));

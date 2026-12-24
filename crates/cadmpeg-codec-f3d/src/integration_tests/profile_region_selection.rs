@@ -371,11 +371,9 @@ fn counted_members_name_both_curves_of_a_coincident_boundary_stretch() {
 fn a_selection_through_a_coincident_edge_reports_the_direction_assumption() {
     let geometry = squares_sharing_a_stretch();
     let loops = SHARED_STRETCH_LOOPS;
-    let (profile, losses) = bound_fixture_with_losses(fixture_with_pieces(
-        geometry,
-        loops,
-        &SHARED_STRETCH_MEMBERS,
-    ));
+    let stretch = fixture_with_pieces(geometry, loops, &SHARED_STRETCH_MEMBERS);
+    let feature = crate::record_ids::neutral_feature_id(&stretch.3);
+    let (profile, losses) = bound_fixture_with_losses(stretch);
     assert!(matches!(
         profile,
         ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
@@ -389,7 +387,7 @@ fn a_selection_through_a_coincident_edge_reports_the_direction_assumption() {
     );
     assert_eq!(
         loss.message,
-        "1 extrude profile selection(s) depended on the member flags of an edge of coincident curves: a selected ring has such an edge, or a ring with such an edge has the curves of a member list. The reading accepts such an edge when one distinct member that names one of its curves has that curve's traversal direction, and it checks no flag of the edge's other members; which curve's direction sets the flag is open (DR-124)."
+        format!("Feature {feature} selects a profile that depends on the member flags of an edge of coincident curves: a selected ring has such an edge, or a ring with such an edge has the curves of a member list. The reading accepts such an edge when one distinct member that names one of its curves has that curve's traversal direction, and it checks no flag of the edge's other members; which curve's direction sets the flag is open (DR-124).")
     );
 
     let (profile, losses) = bound_fixture_with_losses(fixture(&[2, 2, 4, 2, 6, 3, 5, 2]));
@@ -398,6 +396,35 @@ fn a_selection_through_a_coincident_edge_reports_the_direction_assumption() {
         ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
     ));
     assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn each_extrude_that_reads_a_coincident_edge_has_a_direction_loss_with_its_id() {
+    let (sketch, entities, curves, first) = fixture_with_pieces(
+        squares_sharing_a_stretch(),
+        SHARED_STRETCH_LOOPS,
+        &SHARED_STRETCH_MEMBERS,
+    );
+    let mut second = first.clone();
+    second.id = "f3d:Design/BulkStream.dat:scope#11".to_owned();
+    second.record_index = 11;
+    let whole_sketch = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:scope#12",
+        DesignScopePayload::Extrude(Some(DesignExtrudeScope::default())),
+        12,
+    );
+    let scopes = [first, whole_sketch, second];
+    let [first, _, second] = scopes
+        .each_ref()
+        .map(|scope| crate::record_ids::neutral_feature_id(scope).to_string());
+    let work = ProfileGeometryWork::new();
+    let (_, losses) = bound_scopes((sketch, &entities, &curves, &scopes), &[], &work);
+    let charged = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::FeatureProfileCoincidentDirectionAssumed.kind())
+        .map(|loss| loss.message.split(' ').nth(1).unwrap_or_default())
+        .collect::<Vec<_>>();
+    assert_eq!(charged, [first.as_str(), second.as_str()]);
 }
 
 #[test]

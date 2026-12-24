@@ -156,7 +156,7 @@ struct Reader<'a, 'c> {
     bytes: &'a [u8],
     records: &'a IndexedRecordOffsets,
     stream: &'a str,
-    types: HashMap<u64, (&'a str, u32)>,
+    types: crate::design::decode::meta::StreamTypes<'a>,
     headers: &'a HashMap<(&'a str, u32), &'a DesignRecordHeader>,
     recipes: &'a [ConstructionRecipe],
     sketch_points: &'a [SketchPoint],

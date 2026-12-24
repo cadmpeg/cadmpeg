@@ -13,7 +13,7 @@ use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::Exactness;
 
 use super::{
-    commit_curve_tree, duplicate_userdata_count, CandidateError, CurveCommitSource, DecodeContext,
+    commit_curve_tree, duplicate_userdata_count, CandidateError, CurveTreeSource, DecodeContext,
     ObjectReference,
 };
 use crate::chunks::FramingError;
@@ -89,7 +89,7 @@ impl DecodeContext<'_> {
                 candidate,
                 candidate_annotations,
                 boundary,
-                CurveCommitSource {
+                CurveTreeSource {
                     key: key.as_str(),
                     association: &association,
                     path: "detail-boundary",

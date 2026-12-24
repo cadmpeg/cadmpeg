@@ -111,6 +111,7 @@ fn nonnegative(value: f64) -> Dimension<NonNegativeLength> {
 fn sheet(kind: SheetMetalKind) -> FeatureOperation {
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }))
@@ -494,6 +495,7 @@ fn flange(ir: &CadIr, second: f64) -> FeatureOperation {
         rule: None,
         height_datum: None,
         position: None,
+        corner: None,
         outline: None,
     }))
 }

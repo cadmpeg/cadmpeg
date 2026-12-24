@@ -4,16 +4,16 @@
 
 use super::covered_uses::{over, referenced_pcurves, visit_pole_use_lists, visit_pole_uses};
 use super::degrade::{naming, Unwritten};
-use super::exact::nurbs_form;
 use super::same_range;
 use super::{edge_span, flatten_curve, solved_curve, TopologyIndex};
-use crate::entities::curve_conversion::{elliptical_arc_nurbs, ANGULAR_TOLERANCE};
+use crate::entities::curve_conversion::{turn_arc, ANGULAR_TOLERANCE, TURN_ARCS};
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -23,7 +23,6 @@ use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::{Face, LoopBoundary, LoopRing, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
@@ -1071,7 +1070,7 @@ fn restated_support(
             v_extent.bounds()?
         }
     };
-    let u_arc = UnitArc::new([u_start, u_end])?;
+    let u_arc = turn_arc([u_start, u_end])?;
     let (v_profile, v_arc) = match form.profile {
         RevolvedProfile::Ruled {
             radius,
@@ -1101,16 +1100,15 @@ fn restated_support(
             if radius <= 0.0 {
                 return None;
             }
-            let arc = UnitArc::new([v_start, v_end])?;
+            let arc = turn_arc([v_start, v_end])?;
             (
                 VProfile {
-                    knots: arc.knots.clone(),
+                    knots: arc.knots(),
                     points: arc
-                        .points
-                        .iter()
-                        .map(|point| (radius.mul_add(point.u, offset), radius * point.v))
+                        .poles()
+                        .map(|pole| (radius.mul_add(pole.x, offset), radius * pole.y))
                         .collect(),
-                    weights: arc.weights.clone(),
+                    weights: arc.poles().map(|pole| pole.weight.get()).collect(),
                     degree: 2,
                     ratio: 1.0,
                 },
@@ -1120,25 +1118,25 @@ fn restated_support(
     };
     let mut rows = Vec::new();
     let mut weights = Vec::new();
-    for (direction, u_weight) in u_arc.points.iter().zip(&u_arc.weights) {
+    for direction in u_arc.poles() {
         let mut row = Vec::new();
         let mut row_weights = Vec::new();
         for ((rho, height), v_weight) in v_profile.points.iter().zip(&v_profile.weights) {
-            let radial = form.x.scale(rho * direction.u)
-                + form.y.scale(rho * v_profile.ratio * direction.v)
+            let radial = form.x.scale(rho * direction.x)
+                + form.y.scale(rho * v_profile.ratio * direction.y)
                 + form.z.scale(*height);
             row.push(Point3::new(
                 form.origin.x + radial.x,
                 form.origin.y + radial.y,
                 form.origin.z + radial.z,
             ));
-            row_weights.push(u_weight * v_weight);
+            row_weights.push(direction.weight.get() * v_weight);
         }
         rows.push(row);
         weights.push(row_weights);
     }
     let surface = NurbsSurface::new(
-        NurbsSurfaceAxis::new(2, u_arc.knots.clone(), false),
+        NurbsSurfaceAxis::new(2, u_arc.knots(), false),
         NurbsSurfaceAxis::new(v_profile.degree, v_profile.knots, false),
         NurbsPoleGrid::from_lanes(rows, Some(weights)).ok()?,
         false,
@@ -1146,10 +1144,11 @@ fn restated_support(
     .ok()?;
     let map = |point: Point2| {
         Some(Point2::new(
-            u_arc.parameter(point.u)?,
-            v_arc
-                .as_ref()
-                .map_or(Some(point.v), |arc| arc.parameter(point.v))?,
+            u_arc.parameter(angle_on(&u_arc, point.u)?),
+            match &v_arc {
+                Some(arc) => arc.parameter(angle_on(arc, point.v)?),
+                None => point.v,
+            },
         ))
     };
     let mut pcurves = BTreeMap::new();
@@ -1423,7 +1422,10 @@ fn edge_heights(
             let curve = index.curves.get(edge.curve()?.as_str()).copied()?;
             let geometry = flatten_curve(solved_curve(curve).ok()?).ok()?;
             let span = edge_span(ctx, index, edge, &geometry).ok()?;
-            let nurbs = nurbs_form(&geometry, span.range)?;
+            let nurbs = geometry
+                .solved()?
+                .to_nurbs(span.range.get(), TURN_ARCS)
+                .ok()?;
             heights.extend(nurbs.control_points().into_iter().map(|point| {
                 let point = point.get();
                 Vector3::new(
@@ -1450,8 +1452,8 @@ fn edge_heights(
 /// knots are the parameters of the line at the piece ends, and its middle is
 /// at the line parameter of the piece middle.
 fn rational_line(
-    u_arc: &UnitArc,
-    v_arc: &UnitArc,
+    u_arc: &RationalArc,
+    v_arc: &RationalArc,
     start: Point2,
     end: Point2,
     slope: Slope,
@@ -1459,14 +1461,10 @@ fn rational_line(
 ) -> Option<PcurveNurbs> {
     let delta = Point2::new(end.u - start.u, end.v - start.v);
     let mut breaks = vec![0.0, 1.0];
-    for (boundaries, origin, extent) in [
-        (&u_arc.boundaries, start.u, delta.u),
-        (&v_arc.boundaries, start.v, delta.v),
-    ] {
+    for (arc, origin, extent) in [(u_arc, start.u, delta.u), (v_arc, start.v, delta.v)] {
         breaks.extend(
-            boundaries
-                .iter()
-                .map(|boundary| (boundary - origin) / extent)
+            arc.joints()
+                .map(|joint| (joint - origin) / extent)
                 .filter(|s| *s > 0.0 && *s < 1.0),
         );
     }
@@ -1540,8 +1538,8 @@ impl Line {
     /// times.
     fn pieces(
         &self,
-        u_arc: &UnitArc,
-        v_arc: &UnitArc,
+        u_arc: &RationalArc,
+        v_arc: &RationalArc,
         [s0, s1]: [f64; 2],
         splits: u32,
         pieces: &mut Vec<Piece>,
@@ -1560,17 +1558,17 @@ impl Line {
     /// weight is not positive.
     fn piece(
         &self,
-        u_arc: &UnitArc,
-        v_arc: &UnitArc,
+        u_arc: &RationalArc,
+        v_arc: &RationalArc,
         [s0, s1]: [f64; 2],
     ) -> Option<(Vec<Point2>, Vec<f64>)> {
         let middle = 0.5 * (s0 + s1);
         // `x = k (s - middle) / 2`, and `w = tan x` runs over `[-t, t]`.
         let half = (0.25 * self.k * (s1 - s0)).portable_tan();
         let tangent = [-half, 2.0 * half];
-        let axis = |arc: &UnitArc, origin: f64, extent: f64, power: i32| {
+        let axis = |arc: &RationalArc, origin: f64, extent: f64, power: i32| {
             let angle = extent.mul_add(middle, origin);
-            let span = arc.span(angle)?;
+            let span = arc.span_at(angle_on(arc, angle)?);
             let sweep = span[1] - span[0];
             let alpha = 0.5 * (angle - 0.5 * (span[0] + span[1]));
             let (sin, cos) = alpha.sin_cos();
@@ -1711,73 +1709,12 @@ impl Extent {
     }
 }
 
-/// The rational quadratic unit circular arc over an angle interval, with
-/// knots at its segment boundaries' angles.
-struct UnitArc {
-    knots: Vec<f64>,
-    points: Vec<Point2>,
-    weights: Vec<f64>,
-    boundaries: Vec<f64>,
-}
-
-impl UnitArc {
-    fn new(interval: [f64; 2]) -> Option<Self> {
-        let arc = elliptical_arc_nurbs(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            PositiveLength::new(1.0)?,
-            PositiveLength::new(1.0)?,
-            interval,
-        )
-        .ok()??;
-        let knots = arc
-            .knots()
-            .finite_knots()
-            .map(FiniteReal::get)
-            .collect::<Vec<_>>();
-        let mut boundaries = knots.clone();
-        boundaries.dedup();
-        Some(Self {
-            points: arc
-                .control_points()
-                .into_iter()
-                .map(|point| {
-                    let point = point.get();
-                    Point2::new(point.x, point.y)
-                })
-                .collect(),
-            weights: arc
-                .weights()?
-                .into_iter()
-                .map(cadmpeg_ir::scalar::NonZeroReal::get)
-                .collect(),
-            knots,
-            boundaries,
-        })
-    }
-
-    /// The span boundaries around angle `angle`.
-    fn span(&self, angle: f64) -> Option<[f64; 2]> {
-        let first = *self.boundaries.first()?;
-        let last = *self.boundaries.last()?;
-        if angle < first - ANGULAR_TOLERANCE || angle > last + ANGULAR_TOLERANCE {
-            return None;
-        }
-        let angle = angle.clamp(first, last);
-        let segment = self.boundaries.windows(2).find(|pair| angle <= pair[1])?;
-        Some([segment[0], segment[1]])
-    }
-
-    /// The arc parameter at the point of angle `angle`.
-    fn parameter(&self, angle: f64) -> Option<f64> {
-        let [start, end] = self.span(angle)?;
-        let angle = angle.clamp(start, end);
-        let sweep = end - start;
-        let offset = angle - start - sweep * 0.5;
-        let fraction = (1.0 + (offset * 0.5).portable_tan() / (sweep * 0.25).portable_tan()) * 0.5;
-        Some(fraction.mul_add(sweep, start))
-    }
+/// The angle `angle` within the range of `arc`, or `None` when it lies
+/// outside by more than [`ANGULAR_TOLERANCE`].
+fn angle_on(arc: &RationalArc, angle: f64) -> Option<f64> {
+    let [first, last] = arc.range();
+    (angle >= first - ANGULAR_TOLERANCE && angle <= last + ANGULAR_TOLERANCE)
+        .then(|| angle.clamp(first, last))
 }
 
 #[cfg(test)]

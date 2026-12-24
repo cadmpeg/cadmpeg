@@ -713,17 +713,6 @@ fn renaming_native_loft_selections_produces_identical_neutral_operands() {
     );
 }
 
-/// The edges at each vertex.
-fn adjacency_of(ends: &[[VertexId; 2]]) -> HashMap<&VertexId, Vec<usize>> {
-    let mut adjacency = HashMap::<_, Vec<usize>>::new();
-    for (index, edge) in ends.iter().enumerate() {
-        for vertex in edge {
-            adjacency.entry(vertex).or_default().push(index);
-        }
-    }
-    adjacency
-}
-
 #[test]
 fn the_first_branching_vertex_in_pick_order_is_named() {
     let vertex = |name: &str| VertexId::mint(format!("test:model:vertex#{name}")).unwrap();
@@ -736,12 +725,6 @@ fn the_first_branching_vertex_in_pick_order_is_named() {
         edge("d", "f"),
         edge("d", "g"),
     ];
-    assert_eq!(
-        super::super::first_branch(&ends, &adjacency_of(&ends)),
-        Some((&vertex("b"), 3))
-    );
-    assert_eq!(
-        super::super::first_branch(&ends[..2], &adjacency_of(&ends[..2])),
-        None
-    );
+    assert_eq!(super::super::first_branch(&ends), Some((&vertex("b"), 3)));
+    assert_eq!(super::super::first_branch(&ends[..2]), None);
 }

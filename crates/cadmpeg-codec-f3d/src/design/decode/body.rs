@@ -950,59 +950,60 @@ pub(crate) fn body_bindings(
     Ok(bindings)
 }
 
+impl BodyMapRecord {
+    fn selects_nothing(&self) -> bool {
+        self.bindings.is_empty() && self.blob_name.is_empty()
+    }
+}
+
+/// The body maps that state the model bodies of one Design stream.
 fn selected_body_map_records(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
 ) -> Result<Vec<BodyMapRecord>, CodecError> {
     let modern = body_map_records(bytes, meta)?;
-    if modern.is_empty() {
-        snapshot_body_map_records(bytes, meta)
-    } else if let Some(edited) = edited_base_feature_snapshot_records(bytes, meta, &modern)? {
-        Ok(edited)
-    } else {
-        Ok(modern)
+    if modern.iter().any(|record| !record.selects_nothing()) {
+        return Ok(modern);
     }
+    let snapshots = snapshot_body_map_records(bytes, meta)?;
+    Ok(choose_body_maps(bytes, meta, modern, snapshots)?.0)
 }
 
-/// Snapshot body-map records that select the model bodies of a stream whose
-/// modern body maps are all empty while one of its Base Features stores the
-/// result-run flag `1`: the snapshot records when every pair names a body entity
-/// suffix of such a Base Feature. `None` when the rule does not apply.
-fn edited_base_feature_snapshot_records(
+/// Choose between the modern and the snapshot body maps of one Design stream,
+/// and state whether a flagged Base Feature makes the choice.
+///
+/// The modern body maps state the model bodies where the stream has any. Where
+/// all of them are empty while a Base Feature stores the result-run flag `1`,
+/// the snapshots state them, when every pair names a body entity suffix of such
+/// a Base Feature.
+fn choose_body_maps(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
-    modern: &[BodyMapRecord],
-) -> Result<Option<Vec<BodyMapRecord>>, CodecError> {
-    if !modern
-        .iter()
-        .all(|record| record.bindings.is_empty() && record.blob_name.is_empty())
+    modern: Vec<BodyMapRecord>,
+    snapshots: Vec<BodyMapRecord>,
+) -> Result<(Vec<BodyMapRecord>, bool), CodecError> {
+    if modern.is_empty() {
+        return Ok((snapshots, false));
+    }
+    if modern.iter().all(BodyMapRecord::selects_nothing)
+        && pairs_are_flagged(
+            &snapshots,
+            &super::scopes::base_feature::flagged_base_feature_body_entities(bytes, meta)?,
+        )
     {
-        return Ok(None);
+        return Ok((snapshots, true));
     }
-    let flagged = super::scopes::base_feature::flagged_base_feature_body_entities(bytes, meta)?;
-    if flagged.is_empty() {
-        return Ok(None);
-    }
-    Ok(select_flagged_snapshot_records(
-        snapshot_body_map_records(bytes, meta)?,
-        &flagged,
-    ))
+    Ok((modern, false))
 }
 
-/// The snapshot records when they hold at least one pair and every pair names
-/// a flagged body entity suffix.
-fn select_flagged_snapshot_records(
-    snapshots: Vec<BodyMapRecord>,
-    flagged: &HashSet<u64>,
-) -> Option<Vec<BodyMapRecord>> {
-    let selects_flagged_bodies = snapshots.iter().any(|record| !record.bindings.is_empty())
-        && snapshots.iter().all(|record| {
-            record
-                .bindings
-                .iter()
-                .all(|binding| flagged.contains(&binding.entity_suffix))
-        });
-    selects_flagged_bodies.then_some(snapshots)
+/// Whether `snapshots` hold at least one pair and every pair names a flagged
+/// body entity suffix.
+fn pairs_are_flagged(snapshots: &[BodyMapRecord], flagged: &HashSet<u64>) -> bool {
+    let mut pairs = snapshots
+        .iter()
+        .flat_map(|record| &record.bindings)
+        .peekable();
+    pairs.peek().is_some() && pairs.all(|binding| flagged.contains(&binding.entity_suffix))
 }
 
 pub(crate) struct ModelBodySelection {
@@ -1012,208 +1013,59 @@ pub(crate) struct ModelBodySelection {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
+/// A Design stream and the body maps that state its model bodies.
+struct SelectedStream<'a> {
+    name: &'a str,
+    bytes: &'a [u8],
+    metadata: std::sync::Arc<crate::metastream::MetaStream>,
+    maps: Vec<BodyMapRecord>,
+}
+
 /// Select model blobs and decode unbound Design body bindings in a single pass
 /// over each Design stream's body-map carriers and snapshot records.
 pub(crate) fn design_model_selection_and_bindings(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
 ) -> Result<(ModelBodySelection, Vec<DesignBodyBinding>), CodecError> {
-    let mut archive_counts = HashMap::<String, usize>::new();
-    for entry in scan.entries.iter().filter(|entry| {
-        scan.belongs_to_design_asset(&entry.name)
-            && matches!(entry.role, ContainerRole::BrepSmb | ContainerRole::BrepSmbh)
-    }) {
-        let basename = entry.name.rsplit('/').next().unwrap_or(&entry.name);
-        if let Some(count) = archive_counts.get_mut(basename) {
-            *count += 1;
-        } else {
-            archive_counts.insert(basename.to_owned(), 1);
-        }
-    }
-    let mut model_names = Vec::new();
-    let mut carrier_counts = HashMap::<String, usize>::new();
-    let mut zero_pair_names = HashSet::<String>::new();
-    let mut saw_modern_map = false;
-    let mut saw_snapshot_map = false;
-    let mut selected_maps_empty = true;
-    let mut body_count = 0usize;
-    let mut inventory_complete = true;
-    let mut losses = Vec::new();
-    let mut selected_streams = Vec::new();
-
-    for entry in scan
-        .entries
-        .iter()
-        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
-    {
-        let bytes = scan.entry_bytes(&entry.name)?;
-        let Some(metadata) =
-            crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)?
-        else {
-            inventory_complete = false;
-            continue;
-        };
-        let BodyMapCarriers {
-            maps: modern,
-            zero_pair_named,
-        } = body_map_carriers(bytes, &metadata)?;
-        for record in zero_pair_named {
-            zero_pair_names.insert(record.blob_name);
-        }
-        saw_modern_map |= !modern.is_empty();
-        let all_snapshots = snapshot_body_map_records(bytes, &metadata)?;
-        saw_snapshot_map |= !all_snapshots.is_empty();
-        let edited = if !modern.is_empty()
-            && modern
-                .iter()
-                .all(|record| record.bindings.is_empty() && record.blob_name.is_empty())
-        {
-            let flagged =
-                super::scopes::base_feature::flagged_base_feature_body_entities(bytes, &metadata)?;
-            if flagged.is_empty() {
-                None
-            } else {
-                select_flagged_snapshot_records(all_snapshots.clone(), &flagged)
-            }
-        } else {
-            None
-        };
-        if edited.is_some() {
-            losses.push(crate::loss::F3dLossCode::FlaggedBaseFeatureBodySelected.note(format!(
-                "Design stream `{}` has only empty modern body maps and a `Base Feature` result-body frame with flag byte 1; its snapshot body maps select the model bodies.",
-                entry.name
-            )));
-        }
-        let mut snapshots = all_snapshots;
-        snapshots.retain(|record| {
-            !record.bindings.is_empty()
-                || record.blob_name.is_empty()
-                || archive_counts.contains_key(&record.blob_name)
-        });
-        for record in modern.iter().chain(&snapshots) {
-            if !record.blob_name.is_empty() {
-                if let Some(count) = carrier_counts.get_mut(&record.blob_name) {
-                    *count += 1;
-                } else {
-                    carrier_counts.insert(record.blob_name.clone(), 1);
-                }
-            }
-        }
-        let selected = match edited {
-            Some(records) => records,
-            None if modern.is_empty() => snapshots,
-            None => modern,
-        };
-        body_count += selected
-            .iter()
-            .map(|record| record.bindings.len())
-            .sum::<usize>();
-        selected_maps_empty &= selected
-            .iter()
-            .all(|record| record.bindings.is_empty() && record.blob_name.is_empty());
-        for record in selected
-            .iter()
-            .filter(|record| !record.blob_name.is_empty())
-        {
-            model_names.push(record.blob_name.clone());
-        }
-        selected_streams.push((entry, bytes, metadata, selected));
-    }
-
-    let selection = if !saw_modern_map && !saw_snapshot_map && carrier_counts.is_empty() {
-        let mut names = Vec::new();
-        names.extend(archive_counts.into_keys());
-        names.sort();
-        ModelBodySelection {
-            blob_names: names,
-            body_count: None,
-            explicitly_empty: false,
-            losses,
-        }
-    } else {
-        for name in zero_pair_names {
-            if archive_counts.contains_key(&name) {
-                carrier_counts.entry(name).or_insert(1);
-            }
-        }
-        if carrier_counts != archive_counts || archive_counts.values().any(|count| *count != 1) {
-            return Err(CodecError::malformed(
-                "Design body-map carriers do not classify every binary BREP entry exactly once",
-            ));
-        }
-        model_names.sort();
-        model_names.dedup();
-        ModelBodySelection {
-            blob_names: model_names,
-            body_count: inventory_complete.then_some(body_count),
-            explicitly_empty: saw_modern_map && selected_maps_empty,
-            losses,
-        }
-    };
-
-    let naming_spaces = super::meta::decode_component_naming_spaces(scan)?;
-    let components = super::components::decode_local_components(scan, &naming_spaces.spaces)?;
-    let ordinal_blobs = std::collections::BTreeSet::new();
-    let mut out = Vec::new();
-    for (entry, bytes, metadata, selected) in selected_streams {
-        let memberships =
-            super::component_bodies::owners_from_scan(ctx, scan, &entry.name, bytes, &metadata)?;
-        let hidden_by_entity =
-            typed_browser_node_hidden_flags_from_scan(scan, &entry.name, bytes, &metadata)?;
-        let consumed = match scan.entry_view(&entry.name) {
-            Some(root) => {
-                super::body_consumers::consumed_body_entities(root, &metadata, |entity| {
-                    memberships.owners.contains_key(&entity)
-                })?
-            }
-            None => std::collections::HashMap::new(),
-        };
-        push_body_map_bindings(
-            BindingInputs {
-                stream_name: &entry.name,
-                active_basename: None,
-                body_keys: &[],
-                ordinal_blobs: &ordinal_blobs,
-                components: &components,
-                memberships: &memberships,
-                hidden_by_entity: &hidden_by_entity,
-                consumed: &consumed,
-            },
-            selected,
-            &mut out,
-        )?;
-    }
-    out.sort_by(|a, b| a.id().cmp(b.id()));
-    Ok((selection, out))
+    let (selection, streams) = select_model_streams(scan)?;
+    let bindings = bind_streams(
+        ctx,
+        scan,
+        streams,
+        BodySelectors {
+            active_basename: None,
+            body_keys: &[],
+            ordinal_blobs: &std::collections::BTreeSet::new(),
+        },
+    )?;
+    Ok((selection, bindings))
 }
 
 /// Select model blobs independently in each Design stream.
 pub(crate) fn design_model_selection(
     scan: &ContainerScan,
 ) -> Result<ModelBodySelection, CodecError> {
-    let mut archive_counts = HashMap::<String, usize>::new();
+    Ok(select_model_streams(scan)?.0)
+}
+
+fn select_model_streams<'a>(
+    scan: &'a ContainerScan,
+) -> Result<(ModelBodySelection, Vec<SelectedStream<'a>>), CodecError> {
+    let mut archive_counts = HashMap::<&str, usize>::new();
     for entry in scan.entries.iter().filter(|entry| {
         scan.belongs_to_design_asset(&entry.name)
             && matches!(entry.role, ContainerRole::BrepSmb | ContainerRole::BrepSmbh)
     }) {
         let basename = entry.name.rsplit('/').next().unwrap_or(&entry.name);
-        if let Some(count) = archive_counts.get_mut(basename) {
-            *count += 1;
-        } else {
-            let name = basename.to_owned();
-
-            archive_counts.insert(name, 1);
-        }
+        *archive_counts.entry(basename).or_default() += 1;
     }
-    let mut model_names = Vec::new();
     let mut carrier_counts = HashMap::<String, usize>::new();
     let mut zero_pair_names = HashSet::<String>::new();
     let mut saw_modern_map = false;
     let mut saw_snapshot_map = false;
-    let mut selected_maps_empty = true;
-    let mut body_count = 0usize;
     let mut inventory_complete = true;
     let mut losses = Vec::new();
+    let mut streams = Vec::new();
     for entry in scan
         .entries
         .iter()
@@ -1230,92 +1082,79 @@ pub(crate) fn design_model_selection(
             maps: modern,
             zero_pair_named,
         } = body_map_carriers(bytes, &metadata)?;
-        for record in zero_pair_named {
-            zero_pair_names.insert(record.blob_name);
-        }
+        zero_pair_names.extend(zero_pair_named.into_iter().map(|record| record.blob_name));
         saw_modern_map |= !modern.is_empty();
         let mut snapshots = snapshot_body_map_records(bytes, &metadata)?;
         saw_snapshot_map |= !snapshots.is_empty();
         snapshots.retain(|record| {
             !record.bindings.is_empty()
                 || record.blob_name.is_empty()
-                || archive_counts.contains_key(&record.blob_name)
+                || archive_counts.contains_key(record.blob_name.as_str())
         });
         for record in modern.iter().chain(&snapshots) {
             if !record.blob_name.is_empty() {
-                if let Some(count) = carrier_counts.get_mut(&record.blob_name) {
-                    *count += 1;
-                } else {
-                    let name = record.blob_name.clone();
-
-                    carrier_counts.insert(name, 1);
-                }
+                *carrier_counts.entry(record.blob_name.clone()).or_default() += 1;
             }
         }
-        let edited = if modern.is_empty() {
-            None
-        } else {
-            edited_base_feature_snapshot_records(bytes, &metadata, &modern)?
-        };
-        if edited.is_some() {
+        let (maps, flagged) = choose_body_maps(bytes, &metadata, modern, snapshots)?;
+        if flagged {
             losses.push(crate::loss::F3dLossCode::FlaggedBaseFeatureBodySelected.note(format!(
                 "Design stream `{}` has only empty modern body maps and a `Base Feature` result-body frame with flag byte 1; its snapshot body maps select the model bodies.",
                 entry.name
             )));
         }
-        let selected = match &edited {
-            Some(records) => records,
-            None if modern.is_empty() => &snapshots,
-            None => &modern,
-        };
-        body_count += selected
-            .iter()
-            .map(|record| record.bindings.len())
-            .sum::<usize>();
-        selected_maps_empty &= selected
-            .iter()
-            .all(|record| record.bindings.is_empty() && record.blob_name.is_empty());
-        for record in selected
-            .iter()
-            .filter(|record| !record.blob_name.is_empty())
-        {
-            let name = record.blob_name.clone();
-
-            model_names.push(name);
-        }
+        streams.push(SelectedStream {
+            name: &entry.name,
+            bytes,
+            metadata,
+            maps,
+        });
     }
 
     if !saw_modern_map && !saw_snapshot_map && carrier_counts.is_empty() {
-        let mut names = Vec::new();
-        names.extend(archive_counts.into_keys());
-        names.sort();
-        return Ok(ModelBodySelection {
-            blob_names: names,
-            body_count: None,
-            explicitly_empty: false,
-            losses,
-        });
+        let mut blob_names: Vec<_> = archive_counts.into_keys().map(str::to_owned).collect();
+        blob_names.sort();
+        return Ok((
+            ModelBodySelection {
+                blob_names,
+                body_count: None,
+                explicitly_empty: false,
+                losses,
+            },
+            streams,
+        ));
     }
     // A zero-pair carrier with a basename classifies the archive entry of that
     // basename when no other carrier names it.
     for name in zero_pair_names {
-        if archive_counts.contains_key(&name) {
+        if archive_counts.contains_key(name.as_str()) {
             carrier_counts.entry(name).or_insert(1);
         }
     }
-    if carrier_counts != archive_counts || archive_counts.values().any(|count| *count != 1) {
+    let each_carried_once = carrier_counts.len() == archive_counts.len()
+        && archive_counts
+            .iter()
+            .all(|(name, count)| *count == 1 && carrier_counts.get(*name) == Some(&1));
+    if !each_carried_once {
         return Err(CodecError::malformed(
             "Design body-map carriers do not classify every binary BREP entry exactly once",
         ));
     }
-    model_names.sort();
-    model_names.dedup();
-    Ok(ModelBodySelection {
-        blob_names: model_names,
+    let selected = || streams.iter().flat_map(|stream| &stream.maps);
+    let mut blob_names: Vec<_> = selected()
+        .filter(|record| !record.blob_name.is_empty())
+        .map(|record| record.blob_name.clone())
+        .collect();
+    blob_names.sort();
+    blob_names.dedup();
+    let body_count = selected().map(|record| record.bindings.len()).sum();
+    let selection = ModelBodySelection {
+        blob_names,
         body_count: inventory_complete.then_some(body_count),
-        explicitly_empty: saw_modern_map && selected_maps_empty,
+        explicitly_empty: saw_modern_map && selected().all(BodyMapRecord::selects_nothing),
         losses,
-    })
+    };
+    Ok((selection, streams))
 }
 
 fn parse_body_map_frame(
@@ -1448,10 +1287,7 @@ pub(crate) fn decode_design_body_bindings(
     body_keys: &[BodyNativeKey],
     ordinal_blobs: &std::collections::BTreeSet<String>,
 ) -> Result<Vec<DesignBodyBinding>, CodecError> {
-    let naming_spaces = super::meta::decode_component_naming_spaces(scan)?;
-    let components = super::components::decode_local_components(scan, &naming_spaces.spaces)?;
-    let active_basename = active_brep_entry.and_then(|entry| entry.rsplit('/').next());
-    let mut out = Vec::new();
+    let mut streams = Vec::new();
     for entry in scan
         .entries
         .iter()
@@ -1463,30 +1299,72 @@ pub(crate) fn decode_design_body_bindings(
         else {
             continue;
         };
+        streams.push(SelectedStream {
+            name: &entry.name,
+            bytes,
+            maps: selected_body_map_records(bytes, &metadata)?,
+            metadata,
+        });
+    }
+    bind_streams(
+        ctx,
+        scan,
+        streams,
+        BodySelectors {
+            active_basename: active_brep_entry.and_then(|entry| entry.rsplit('/').next()),
+            body_keys,
+            ordinal_blobs,
+        },
+    )
+}
+
+/// The solved bodies that a body-map pair can name.
+#[derive(Clone, Copy)]
+struct BodySelectors<'a> {
+    active_basename: Option<&'a str>,
+    body_keys: &'a [BodyNativeKey],
+    /// The blobs whose selectors are zero-based body ordinals.
+    ordinal_blobs: &'a std::collections::BTreeSet<String>,
+}
+
+fn bind_streams(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    streams: Vec<SelectedStream<'_>>,
+    selectors: BodySelectors<'_>,
+) -> Result<Vec<DesignBodyBinding>, CodecError> {
+    let naming_spaces = super::meta::decode_component_naming_spaces(scan)?;
+    let components = super::components::decode_local_components(scan, &naming_spaces.spaces)?;
+    let mut out = Vec::new();
+    for SelectedStream {
+        name,
+        bytes,
+        metadata,
+        maps,
+    } in streams
+    {
         let memberships =
-            super::component_bodies::owners_from_scan(ctx, scan, &entry.name, bytes, &metadata)?;
+            super::component_bodies::owners_from_scan(ctx, scan, name, bytes, &metadata)?;
         let hidden_by_entity =
-            typed_browser_node_hidden_flags_from_scan(scan, &entry.name, bytes, &metadata)?;
-        let consumed = match scan.entry_view(&entry.name) {
+            typed_browser_node_hidden_flags_from_scan(scan, name, bytes, &metadata)?;
+        let consumed = match scan.entry_view(name) {
             Some(root) => {
                 super::body_consumers::consumed_body_entities(root, &metadata, |entity| {
                     memberships.owners.contains_key(&entity)
                 })?
             }
-            None => std::collections::HashMap::new(),
+            None => HashMap::new(),
         };
         push_body_map_bindings(
             BindingInputs {
-                stream_name: &entry.name,
-                active_basename,
-                body_keys,
-                ordinal_blobs,
+                stream_name: name,
+                selectors,
                 components: &components,
                 memberships: &memberships,
                 hidden_by_entity: &hidden_by_entity,
                 consumed: &consumed,
             },
-            selected_body_map_records(bytes, &metadata)?,
+            maps,
             &mut out,
         )?;
     }
@@ -1498,9 +1376,7 @@ pub(crate) fn decode_design_body_bindings(
 #[derive(Clone, Copy)]
 struct BindingInputs<'a> {
     stream_name: &'a str,
-    active_basename: Option<&'a str>,
-    body_keys: &'a [BodyNativeKey],
-    ordinal_blobs: &'a std::collections::BTreeSet<String>,
+    selectors: BodySelectors<'a>,
     components: &'a std::collections::BTreeMap<String, super::components::StreamComponents>,
     memberships: &'a super::component_bodies::BodyMemberships,
     hidden_by_entity: &'a HashMap<u64, BrowserNodeVisibility>,
@@ -1514,9 +1390,12 @@ fn push_body_map_bindings(
 ) -> Result<(), CodecError> {
     let BindingInputs {
         stream_name,
-        active_basename,
-        body_keys,
-        ordinal_blobs,
+        selectors:
+            BodySelectors {
+                active_basename,
+                body_keys,
+                ordinal_blobs,
+            },
         components,
         memberships,
         hidden_by_entity,
@@ -1944,9 +1823,8 @@ mod tests {
     use zip::CompressionMethod;
 
     use super::{
-        body_bindings, body_bound_candidates, parse_body_map_frame,
-        select_flagged_snapshot_records, snapshot_body_map_records,
-        typed_browser_node_hidden_flags, BodyBinding, BodyMapRecord,
+        body_bindings, body_bound_candidates, pairs_are_flagged, parse_body_map_frame,
+        snapshot_body_map_records, typed_browser_node_hidden_flags, BodyBinding, BodyMapRecord,
     };
     use crate::bytes::lp_utf16_bytes;
     use crate::bytes::take_reference;
@@ -2304,11 +2182,10 @@ mod tests {
     #[test]
     fn flagged_snapshot_records_select_only_when_every_pair_is_flagged() {
         let flagged = HashSet::from([238_u64]);
-        let selected =
-            select_flagged_snapshot_records(vec![snapshot_record("BREP.a.smb", &[238])], &flagged)
-                .expect("flagged pair is selected");
-        assert_eq!(selected.len(), 1);
-        assert_eq!(selected[0].bindings.len(), 1);
+        assert!(pairs_are_flagged(
+            &[snapshot_record("BREP.a.smb", &[238])],
+            &flagged
+        ));
         for records in [
             vec![snapshot_record("BREP.a.smb", &[238, 300])],
             vec![snapshot_record("BREP.a.smb", &[300])],
@@ -2319,7 +2196,7 @@ mod tests {
             vec![snapshot_record("", &[])],
             Vec::new(),
         ] {
-            assert!(select_flagged_snapshot_records(records, &flagged).is_none());
+            assert!(!pairs_are_flagged(&records, &flagged));
         }
     }
 
@@ -2746,7 +2623,9 @@ mod tests {
 
     #[test]
     fn a_consuming_scope_removes_a_hidden_uncontained_pair_from_a_bound_cluster() {
-        use crate::design::decode::body_consumers::{COMBINE_TYPE_GUID, REMOVE_BODY_TYPE_GUID};
+        use crate::design::decode::body_consumers::{
+            COMBINE_TYPE_GUID, MESH_TESSELLATE_TYPE_GUID, REMOVE_BODY_TYPE_GUID,
+        };
         use crate::test_support::component_body_fixture::{
             BodyConsumer, HistoryOnlyContainer as Container, BODY_CONSUMER_SCOPE,
         };
@@ -2765,6 +2644,13 @@ mod tests {
                 Container::Lists(&[]),
                 None,
                 Some(consumer(REMOVE_BODY_TYPE_GUID)),
+                true,
+            ),
+            (
+                true,
+                Container::Lists(&[]),
+                None,
+                Some(consumer(MESH_TESSELLATE_TYPE_GUID)),
                 true,
             ),
             (

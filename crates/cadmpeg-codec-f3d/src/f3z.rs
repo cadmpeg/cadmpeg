@@ -595,6 +595,13 @@ fn finalize_result(
                             .map_err(CodecError::malformed)
                         })
                         .transpose()?;
+                    owner.root_component = owner
+                        .root_component
+                        .map(|id| {
+                            cadmpeg_ir::ids::ProductDefinitionId::mint(map(id.as_str()))
+                                .map_err(CodecError::malformed)
+                        })
+                        .transpose()?;
                     owner.container_owner = owner
                         .container_owner
                         .map(|id| {
@@ -648,6 +655,14 @@ fn finalize_result(
                 },
             )
         };
+        let owning: Vec<bool> = jobs
+            .iter()
+            .map(|job| {
+                let (_, scope) = &projected.member_scopes[job.scope_index];
+                crate::design_v11::states::owns_states(&records, &job.scopes, scope)
+            })
+            .collect();
+        let mut owed = crate::design_v11::states::attach_bound(&projected.carried);
         let mut pending_picks: Vec<CommittedMember> = Vec::with_capacity(jobs.len());
         let mut commit_one = |ir_mut: &mut cadmpeg_ir::CadIr,
                               job_index: usize,
@@ -693,6 +708,28 @@ fn finalize_result(
             }
             Ok(())
         };
+        // The states that items take from the scopes they own spend what the
+        // other states of every member leave.
+        let mut held = Vec::new();
+        let mut settle = |ir_mut: &mut cadmpeg_ir::CadIr,
+                          job_index: usize,
+                          result: Result<crate::design_v11::states::PreparedScope, String>|
+         -> Result<(), CodecError> {
+            match result {
+                Ok(prepared) => {
+                    owed = owed
+                        .zip(prepared.owed())
+                        .and_then(|(owed, own)| owed.checked_add(own));
+                    if owning[job_index] {
+                        held.push((job_index, prepared));
+                        Ok(())
+                    } else {
+                        commit_one(ir_mut, job_index, Ok(prepared))
+                    }
+                }
+                unread => commit_one(ir_mut, job_index, unread),
+            }
+        };
         let mut committed = 0;
         if workers > 1 && jobs.len() > 1 {
             const HEAVY_MEMBER_WORKING_BYTES: u64 = 8 << 20;
@@ -729,7 +766,7 @@ fn finalize_result(
                     let inner_workers = workers.min(8);
                     let result = run_job(ctx, &ir, &jobs[committed], inner_workers)
                         .map_err(|error| error.to_string());
-                    commit_one(&mut ir, committed, result)?;
+                    settle(&mut ir, committed, result)?;
                     committed += 1;
                     continue;
                 }
@@ -751,7 +788,7 @@ fn finalize_result(
                     let inner_workers = workers.min(8);
                     let result = run_job(ctx, &ir, &jobs[committed], inner_workers)
                         .map_err(|error| error.to_string());
-                    commit_one(&mut ir, committed, result)?;
+                    settle(&mut ir, committed, result)?;
                     committed += 1;
                     continue;
                 }
@@ -795,7 +832,7 @@ fn finalize_result(
                         wave_refused = true;
                         break;
                     }
-                    commit_one(&mut ir, wave_start + offset, fork.value)?;
+                    settle(&mut ir, wave_start + offset, fork.value)?;
                     committed += 1;
                 }
                 if wave_refused {
@@ -805,8 +842,43 @@ fn finalize_result(
         }
         for (job_index, job) in jobs.iter().enumerate().skip(committed) {
             let result = run_job(ctx, &ir, job, workers).map_err(|error| error.to_string());
+            settle(&mut ir, job_index, result)?;
+        }
+        for (job_index, prepared) in held {
+            let job = &jobs[job_index];
+            let (_, scope) = &projected.member_scopes[job.scope_index];
+            let others = owed
+                .zip(prepared.owed())
+                .and_then(|(owed, own)| owed.checked_sub(own));
+            let result = session
+                .archive
+                .with_member_scan(&session.scan, &job.path, |scan| {
+                    let walk = crate::design_v11::Walk {
+                        histories: crate::design_v11::states::HistorySource::Member(scan),
+                        scope_histories: &job.scopes,
+                        history_owners: &job.owners,
+                        fidelity: &source_fidelity,
+                    };
+                    let tails = tails_index.tails(&job.scopes);
+                    crate::design_v11::states::add_owned_states(
+                        ctx,
+                        &ir,
+                        &records,
+                        &walk,
+                        (scope, &tails),
+                        (workers, &shared_ids),
+                        (others, prepared),
+                    )
+                })
+                .map_err(|error| error.to_string());
+            owed = result.as_ref().map_or(others, |prepared| {
+                others
+                    .zip(prepared.owed())
+                    .and_then(|(others, own)| others.checked_add(own))
+            });
             commit_one(&mut ir, job_index, result)?;
         }
+        pending_picks.sort_by_key(|member| member.job_index);
         // Build shared base geometry only after all member projection forks have
         // been committed and freed so peak memory does not overlap Wave 1.
         let shared_picks_base = (!pending_picks.is_empty())
@@ -838,7 +910,7 @@ fn finalize_result(
             let walked = crate::design_v11::state_picks::walk_batch_with_base(
                 &mut ir, base, &records, &requests,
             )?;
-            let mut outcomes: std::collections::HashMap<usize, _> = walked
+            let mut outcomes: crate::history_records::fast_map::FastMap<usize, _> = walked
                 .map(|list| active_indices.into_iter().zip(list).collect())
                 .unwrap_or_default();
             for (idx, mut member) in pending_picks.into_iter().enumerate() {
