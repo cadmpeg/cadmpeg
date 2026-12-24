@@ -2212,7 +2212,8 @@ fn omitted_stop(
 /// The losses of the bodies of the head of the history `stream` that the
 /// states omit: the consumed bodies whose owner is not known, and, where
 /// `owner` is `None`, the bodies that no body-map pair names and the working
-/// bodies; and of the body-map pairs whose keys select no body of the head.
+/// bodies that store a key in an earlier state; of the body-map pairs whose
+/// keys select no body of the head; and of the other working bodies.
 fn omitted(
     definition: &ProductDefinitionId,
     stream: &str,
@@ -2242,9 +2243,9 @@ fn omitted(
     };
     if let Some(reason) = unnamed {
         let named = "no body-map pair of the current model or of a consuming scope names them";
-        let working = read.head_working.iter().filter(|_| owner.is_none());
+        let key_lost = read.head_key_lost.iter().filter(|_| owner.is_none());
         omit(
-            read.head_unnamed.iter().chain(working).collect(),
+            read.head_unnamed.iter().chain(key_lost).collect(),
             &format!("{named}, and {reason}"),
         );
     }
@@ -2261,14 +2262,20 @@ fn omitted(
             join(unselected)
         )));
     }
+    if !read.head_working.is_empty() {
+        out.push(F3dLossCode::HistoryKernelWorkingBodyOmitted.note(format!(
+            "bodies {} in the head of {stream} (scope {definition}) are read as working bodies of the modeling kernel, which are no bodies of the design, and are left out of the states: each stores a null body key, and no body-map pair names it.",
+            join(read.head_working.iter().map(BodyId::as_str))
+        )));
+    }
     out
 }
 
 /// The loss of the hidden bodies of the head of the history `stream` that
 /// no state of `evaluations` holds, if any: the consumed bodies that no
 /// timeline item consumes, and, where `owner` is known, the working bodies
-/// and, where the head state with them is read, the bodies that no body-map
-/// pair names.
+/// that store a key in an earlier state and, where the head state with them
+/// is read, the bodies that no body-map pair names.
 fn unheld(
     definition: &ProductDefinitionId,
     stream: &str,
@@ -2282,14 +2289,14 @@ fn unheld(
         .head_unnamed
         .iter()
         .filter(|_| owner.is_some() && read.head_unread.is_none());
-    let working = read.head_working.iter().filter(|_| owner.is_some());
+    let key_lost = read.head_key_lost.iter().filter(|_| owner.is_some());
     let bodies = consumed
         .placed
         .iter()
         .filter(|(_, consumer)| consumer.is_none())
         .filter_map(|(key, _)| read.head_consumed.get(key))
         .chain(unnamed)
-        .chain(working)
+        .chain(key_lost)
         .filter(|body| !held.contains(body))
         .collect::<BTreeSet<_>>();
     (!bodies.is_empty()).then(|| {
@@ -2781,7 +2788,7 @@ impl<'r> Reader<'r, '_> {
             if let Ok(walk) = &reads[index] {
                 bodies.extend(walk.read.head_consumed.values().cloned());
                 bodies.extend(walk.read.head_unnamed.iter().cloned());
-                bodies.extend(walk.read.head_working.iter().cloned());
+                bodies.extend(walk.read.head_key_lost.iter().cloned());
             }
             self.losses.push(omitted_stop(
                 &scope.definition,

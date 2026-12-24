@@ -907,6 +907,10 @@ pub(crate) enum F3dLossCode {
     /// head that the current geometry omits and that no timeline item
     /// consumes.
     HistoryStateBodyOmitted,
+    /// A body of a history head with a null body key is read as a working
+    /// body of the modeling kernel, which is no body of the design; the
+    /// evaluations of the timeline's states leave it out.
+    HistoryKernelWorkingBodyOmitted,
     /// The evaluations of a timeline's states keep a body that consuming
     /// scopes select, because no timeline item is known to own these scopes.
     HistoryStateBodyConsumerUnresolved,
@@ -2306,6 +2310,7 @@ impl F3dLossCode {
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStatesUnread => "history.states-unread",
             Self::HistoryStateBodyOmitted => "history.state-body-omitted",
+            Self::HistoryKernelWorkingBodyOmitted => "history.kernel-working-body-omitted",
             Self::HistoryStateBodyConsumerUnresolved => "history.state-body-consumer-unresolved",
             Self::HistoricalFaceSlotIdentityAssumed => "history.face-slot-identity-assumed",
             Self::HistoryStateTailAssumed => "history.state-tail-assumed",
@@ -3347,6 +3352,7 @@ impl F3dLossCode {
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
+            | Self::HistoryKernelWorkingBodyOmitted
             | Self::HistoryStateBodyConsumerUnresolved
             | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
@@ -4070,6 +4076,7 @@ impl F3dLossCode {
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
+            | Self::HistoryKernelWorkingBodyOmitted
             | Self::HistoryStateBodyConsumerUnresolved
             | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
@@ -5007,6 +5014,7 @@ mod tests {
                 "history.state-unread",
                 "history.states-unread",
                 "history.state-body-omitted",
+                "history.kernel-working-body-omitted",
                 "history.state-body-consumer-unresolved",
                 "history.face-slot-identity-assumed",
                 "history.state-tail-assumed",

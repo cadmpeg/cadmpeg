@@ -477,7 +477,7 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Conflict.** None.
 
-**Note.** The decoder reads the key in the head. The states omit the body, and the decoder reports `history.state-body-omitted`. A body with a null key that an earlier state holds and the head does not hold stays in the states.
+**Note.** The decoder reads the key in the head. The states omit the body, and the decoder reports `history.kernel-working-body-omitted`, or `history.state-body-omitted` where an earlier state stores a key for the body. A body with a null key that an earlier state holds and the head does not hold stays in the states.
 
 ### DR-4490. Timeline item of a consuming scope without one owner
 

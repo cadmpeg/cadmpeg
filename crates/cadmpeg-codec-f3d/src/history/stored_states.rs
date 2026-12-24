@@ -296,8 +296,12 @@ pub(crate) struct Read {
     /// The bodies of the head that are not current, that no consumed key
     /// selects, and that are no sketch region and no working body.
     pub(crate) head_unnamed: BTreeSet<BodyId>,
-    /// The working bodies of the head, which no state keeps.
+    /// The working bodies of the head that store a key in no earlier state.
+    /// No state keeps them.
     pub(crate) head_working: BTreeSet<BodyId>,
+    /// The working bodies of the head that store a key in an earlier state.
+    /// No state keeps them.
+    pub(crate) head_key_lost: BTreeSet<BodyId>,
     /// Why the want of the head state that keeps no consumed body is not
     /// read, where it is wanted.
     pub(crate) head_unread: Option<String>,
@@ -751,7 +755,7 @@ impl StateReader {
                 sink.revisions(state_id, Revisions::from_slot_versions(versions));
             }
             if head.is_none() {
-                head = Some(decoder.read_head(ctx, sink, (state_id, versions), held)?);
+                head = Some(decoder.read_head(ctx, sink, &states, (state_id, versions), held)?);
                 decoder.carriers.clear();
             }
             let Some(Ok(head)) = &head else {
@@ -867,7 +871,7 @@ impl StateReader {
             let state_id = states[index].state_id;
             revisions.insert(state_id);
             sink.revisions(state_id, Revisions::from_slot_versions(versions));
-            let read = head_decoder.read_head(ctx, sink, (state_id, versions), held)?;
+            let read = head_decoder.read_head(ctx, sink, states, (state_id, versions), held)?;
             if let Ok(head) = &read {
                 for read in head.wants(wanted, state_id) {
                     let at = (versions, &ambiguous);
@@ -1530,20 +1534,20 @@ struct Head {
     /// that are no sketch region and no working body.
     unnamed: BTreeSet<BodyId>,
     /// Its working bodies that are not current, that no consumed key
-    /// selects, and that are no sketch region.
-    working: BTreeSet<BodyId>,
+    /// selects, and that are no sketch region, each with its slot.
+    working: BTreeMap<BodyId, i64>,
 }
 
 /// The bodies of `body_keys` that store a null key where another body stores
-/// a key (f3d.md, "States of a document").
+/// a key (f3d.md, "States of a document"), each with its slot.
 fn working_bodies(
     body_keys: &[cadmpeg_asm::brep::records::BodyNativeKey],
-) -> impl Iterator<Item = &BodyId> {
+) -> impl Iterator<Item = (&BodyId, i64)> {
     let keyed = body_keys.iter().any(|body| body.asm_body_key.is_some());
     body_keys
         .iter()
         .filter(move |body| keyed && body.asm_body_key.is_none())
-        .map(|body| &body.body)
+        .map(|body| (&body.body, i64::from(body.record_index)))
 }
 
 /// What decodes the record table of one state of a history.
@@ -1620,21 +1624,22 @@ impl StateDecoder<'_> {
             }
             Err(reason) => return Ok(Err(reason)),
         }
-        let working = if held.null_keys {
-            BTreeSet::new()
-        } else {
-            working_bodies(&asm.body_native_keys)
-                .map(|body| self.qualified(body))
-                .collect::<Result<BTreeSet<_>, _>>()?
-        };
         let selected = keyed.values().collect::<BTreeSet<_>>();
-        let (working, unnamed) = bodies
+        let mut working = BTreeMap::new();
+        let mut unnamed = bodies
             .iter()
             .filter(|body| {
                 !(current.contains(*body) || selected.contains(body) || regions.contains(*body))
             })
             .cloned()
-            .partition(|body| working.contains(body));
+            .collect::<BTreeSet<_>>();
+        if !held.null_keys {
+            for (body, slot) in working_bodies(&asm.body_native_keys) {
+                if let Some(body) = unnamed.take(&self.qualified(body)?) {
+                    working.insert(body, slot);
+                }
+            }
+        }
         let kept = current
             .iter()
             .filter_map(|body| graph.get(body).cloned())

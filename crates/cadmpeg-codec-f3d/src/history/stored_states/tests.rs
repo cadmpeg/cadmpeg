@@ -534,6 +534,31 @@ fn the_bodies_of_a_head_that_stores_no_key_stay_unnamed() {
     assert_eq!(head_bodies_and_states(&bytes).0, all);
 }
 
+#[test]
+fn a_body_that_stores_a_key_in_an_earlier_state_is_apart_from_the_working_bodies() {
+    let keyed = crate::test_support::history_stream::one_body_update_smbh();
+    let (all, _) = head_bodies_and_states(&keyed);
+    for lost in [false, true] {
+        let mut bytes = keyed.clone();
+        // The third record is the revision of the first before the head.
+        null_body_keys(&mut bytes, |at| at == 0 || at == 2 && !lost);
+        let read = crate::test_support::with_decode_context(|ctx| {
+            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+            let read = read_head(ctx, &bytes, &reader);
+            read.expect("no ceiling").expect("history read")
+        });
+        let null = all.difference(&read.head_unnamed).cloned().collect();
+        let (working, key_lost) = (read.head_working, read.head_key_lost);
+        let (found, empty) = if lost {
+            (key_lost, working)
+        } else {
+            (working, key_lost)
+        };
+        assert_eq!((found.len(), found), (1, null));
+        assert!(empty.is_empty());
+    }
+}
+
 /// The states `wanted` of the history `bytes` whose head bodies `current`
 /// are current, read on `ctx`.
 fn read_states(

@@ -197,8 +197,23 @@ fn a_working_body_charges_one_loss_with_and_without_an_owner() {
         ProductDefinitionId::mint("test:design:definition#root").expect("identity grammar");
     let consumed = Consumed::default();
     let mut head = read(3, Topology::default(), Vec::new());
-    head.read.head_working = BTreeSet::from([body("working", None).id]);
-    for owner in [None, Some(&definition)] {
+    let null = BTreeSet::from([body("null", None).id]);
+    for (owner, key_lost, code) in [
+        (None, false, F3dLossCode::HistoryKernelWorkingBodyOmitted),
+        (
+            Some(&definition),
+            false,
+            F3dLossCode::HistoryKernelWorkingBodyOmitted,
+        ),
+        (None, true, F3dLossCode::HistoryStateBodyOmitted),
+        (
+            Some(&definition),
+            true,
+            F3dLossCode::HistoryStateBodyOmitted,
+        ),
+    ] {
+        head.read.head_working = null.iter().filter(|_| !key_lost).cloned().collect();
+        head.read.head_key_lost = null.iter().filter(|_| key_lost).cloned().collect();
         let mut losses = omitted(&definition, "BREP.x", &consumed, &head.read, owner);
         losses.extend(unheld(
             &definition,
@@ -211,9 +226,9 @@ fn a_working_body_charges_one_loss_with_and_without_an_owner() {
         let [loss] = losses.as_slice() else {
             panic!("one loss: {losses:#?}");
         };
-        assert_eq!(loss.code, F3dLossCode::HistoryStateBodyOmitted.kind());
+        assert_eq!(loss.code, code.kind());
         assert!(
-            loss.message.contains("f3d:brep:entity#working"),
+            loss.message.contains("f3d:brep:entity#null"),
             "{}",
             loss.message
         );
