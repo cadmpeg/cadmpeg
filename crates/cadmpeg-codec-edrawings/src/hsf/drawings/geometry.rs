@@ -146,7 +146,7 @@ pub(super) fn rewalk<'a>(
     tree: &SegmentTree<'a>,
     span: super::super::tree::Span,
 ) -> Option<Record<'a>> {
-    let slice = tree.slice(span);
+    let slice = tree.stream.get(span.start..span.end).unwrap_or(&[]);
     Walker::new(View::over_retained(slice), tree.grammar)
         .next()
         .ok()

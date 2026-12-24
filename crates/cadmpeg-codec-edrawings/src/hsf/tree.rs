@@ -29,7 +29,6 @@ pub(super) const MAX_SLOTS: usize = 8_000_000;
 // resource-cap: MAX_OBJECTS = 2
 pub(super) const MAX_OBJECTS: usize = 8_000_000;
 /// ASCII bytes of the `UserIndexData` key that carries a UTF-8 name.
-#[allow(dead_code)]
 const INDEX_KEY_NAME: &[u8; 4] = b"name";
 
 /// Byte range within the inflated model stream.
@@ -62,9 +61,7 @@ pub(super) struct HeaderMeta<'a> {
     pub(super) revision: u32,
     pub(super) include_path: &'a [u8],
     pub(super) writer: &'a [u8],
-    #[allow(dead_code)]
     pub(super) declared_length: u32,
-    #[allow(dead_code)]
     pub(super) payload: &'a [u8],
 }
 
@@ -75,7 +72,6 @@ pub(super) struct Segment<'a> {
     pub(super) parent: Option<SegmentId>,
     pub(super) children: Vec<SegmentId>,
     pub(super) depth: usize,
-    #[allow(dead_code)]
     pub(super) span: Span,
     pub(super) records: Vec<SegmentRecord<'a>>,
 }
@@ -83,9 +79,7 @@ pub(super) struct Segment<'a> {
 /// One reopened side-object scope (`s <id> ... )`).
 #[derive(Debug)]
 pub(super) struct ReopenedObject<'a> {
-    #[allow(dead_code)]
     pub(super) id: u32,
-    #[allow(dead_code)]
     pub(super) span: Span,
     pub(super) records: Vec<SegmentRecord<'a>>,
 }
@@ -100,14 +94,10 @@ pub(super) struct StoredObject<'a> {
 /// A shell record with its header metadata and attribute bytes.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StoredShell<'a> {
-    #[allow(dead_code)]
     pub(super) flags: u8,
-    #[allow(dead_code)]
     pub(super) extended_flags: u16,
-    #[allow(dead_code)]
     pub(super) lod: u8,
     pub(super) shell: Shell<'a>,
-    #[allow(dead_code)]
     pub(super) attributes: &'a [u8],
 }
 
@@ -123,13 +113,11 @@ pub(super) enum Object<'a> {
 /// One record inside a segment or reopened scope, with its stream byte span.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct SegmentRecord<'a> {
-    #[allow(dead_code)]
     pub(super) span: Span,
     pub(super) kind: RecordKind<'a>,
 }
 
 /// Non-bulk record payloads and byte ranges for bulk records in stream order.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy)]
 pub(super) enum RecordKind<'a> {
     UserData(UserData<'a>),
@@ -285,8 +273,8 @@ pub(super) enum RecordKind<'a> {
 /// The parsed segment tree and side tables of one inflated model stream.
 #[derive(Debug)]
 pub(super) struct SegmentTree<'a> {
-    #[allow(dead_code)]
     pub(super) grammar: Grammar,
+    root: SegmentId,
     pub(super) stream: &'a [u8],
     pub(super) header: Option<HeaderMeta<'a>>,
     pub(super) segments: Vec<Segment<'a>>,
@@ -294,8 +282,231 @@ pub(super) struct SegmentTree<'a> {
     pub(super) reopened: BTreeMap<u32, ReopenedObject<'a>>,
     pub(super) texts: BTreeMap<u32, String>,
     pub(super) duplicate_objects: Vec<(u32, Span)>,
-    #[allow(dead_code)]
     pub(super) records: usize,
+    /// The error that stopped the walk early, if the stream was only read in part.
+    pub(super) stop: Option<WalkError>,
+    /// Trailing user-data block that could not be parsed; earlier records were kept.
+    pub(super) unparsed_trailer: Option<(usize, &'static str)>,
+}
+
+impl std::fmt::Display for HeaderMeta<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "rev={} decl={} payload={}B inc={}B writer={}B",
+            self.revision,
+            self.declared_length,
+            self.payload.len(),
+            self.include_path.len(),
+            self.writer.len()
+        )
+    }
+}
+
+impl std::fmt::Display for StoredShell<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "shell(flags={:#x},ext={:#x},lod={},verts={},attr={}B)",
+            self.flags,
+            self.extended_flags,
+            self.lod,
+            self.shell.vertex_count,
+            self.attributes.len()
+        )
+    }
+}
+
+impl std::fmt::Display for ReopenedObject<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "reopened(id={},{}..{},records={})",
+            self.id,
+            self.span.start,
+            self.span.end,
+            self.records.len()
+        )
+    }
+}
+
+impl std::fmt::Display for RecordKind<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UserData(u) => write!(f, "user-data({}:{})", u.declared_length, u.payload.len()),
+            Self::Comment(b) => write!(f, "comment({})", b.len()),
+            Self::FileInfo(v) => write!(f, "file-info({v})"),
+            Self::Bounds {
+                is_info,
+                kind,
+                payload,
+            } => write!(f, "bounds({is_info},{kind},{})", payload.len()),
+            Self::ViewCamera(c) => write!(f, "view-camera({})", c.projection),
+            Self::Reference(id) => write!(f, "reference({id})"),
+            Self::Include { path, condition } => {
+                write!(
+                    f,
+                    "include({},{})",
+                    path.len(),
+                    condition.map_or(0, <[u8]>::len)
+                )
+            }
+            Self::Style { path, condition } => {
+                write!(
+                    f,
+                    "style({},{})",
+                    path.len(),
+                    condition.map_or(0, <[u8]>::len)
+                )
+            }
+            Self::Condition(b) => write!(f, "condition({})", b.len()),
+            Self::Slot {
+                id,
+                kind,
+                closed_segment,
+            } => write!(
+                f,
+                "slot({id},{kind:?},{})",
+                closed_segment.map_or(0, |s| s.0)
+            ),
+            Self::UserOption(b) => write!(f, "user-option({})", b.len()),
+            Self::UserOptionWide(b) => write!(f, "user-option-wide({})", b.len()),
+            Self::UserValue(v) => write!(f, "user-value({v})"),
+            Self::UserIndex {
+                count,
+                indices,
+                values,
+            } => write!(f, "user-index({count},{},{})", indices.len(), values.len()),
+            Self::UserIndexData { count, entries } => {
+                write!(f, "user-index-data({count},{})", entries.len())
+            }
+            Self::ModellingMatrix(m) => write!(f, "modelling-matrix({})", m[9]),
+            Self::TextureMatrix(m) => write!(f, "texture-matrix({})", m[9]),
+            Self::Colour { mask, rgb } => write!(f, "colour({mask:#x},{rgb:?})"),
+            Self::ColourByIndex { mask, index } => write!(f, "colour-index({mask:#x},{index})"),
+            Self::ColourMap {
+                format,
+                count,
+                colours,
+            } => write!(f, "colour-map({format},{count},{})", colours.len()),
+            Self::Material(m) => write!(f, "material({:#x})", m.mask),
+            Self::Visibility { mask, value } => write!(f, "visibility({mask:#x},{value:#x})"),
+            Self::Heuristics(h) => write!(f, "heuristics({:#x})", h.mask),
+            Self::RenderingOptions(r) => write!(f, "rendering-options({:#x})", r.mask),
+            Self::LineWeight { value, units } => write!(f, "line-weight({value},{units:?})"),
+            Self::EdgeWeight { value, units } => write!(f, "edge-weight({value},{units:?})"),
+            Self::MarkerSize { value, units } => write!(f, "marker-size({value},{units:?})"),
+            Self::LinePattern(s) => write!(f, "line-pattern({s})"),
+            Self::EdgePattern(s) => write!(f, "edge-pattern({s})"),
+            Self::MarkerSymbol(s) => write!(f, "marker-symbol({s})"),
+            Self::LineStyle { name, definition } => {
+                write!(f, "line-style({},{})", name.len(), definition.len())
+            }
+            Self::Glyph { name, definition } => {
+                write!(f, "glyph({},{})", name.len(), definition.len())
+            }
+            Self::Font(s) => write!(f, "font({}..{})", s.start, s.end),
+            Self::TextFont(t) => write!(f, "text-font({:#x})", t.mask),
+            Self::TextAlignment(a) => write!(f, "text-alignment({a})"),
+            Self::FacePattern(p) => write!(f, "face-pattern({p})"),
+            Self::Window(w) => write!(f, "window({},{})", w[0], w[1]),
+            Self::WindowPattern(p) => write!(f, "window-pattern({p})"),
+            Self::ClipRegion(s) => write!(f, "clip-region({}..{})", s.start, s.end),
+            Self::Selectability { mask, values } => {
+                write!(f, "selectability({mask:#x},{})", values.len())
+            }
+            Self::Priority(p) => write!(f, "priority({p})"),
+            Self::Callback(b) => write!(f, "callback({})", b.len()),
+            Self::Handedness(h) => write!(f, "handedness({h})"),
+            Self::Pause => f.write_str("pause"),
+            Self::Texture(s) => write!(f, "texture({}..{})", s.start, s.end),
+            Self::Image(s) => write!(f, "image({}..{})", s.start, s.end),
+            Self::DistantLight { direction, options } => {
+                write!(f, "distant-light({},{options:?})", direction[0])
+            }
+            Self::NurbsCurve(s) => write!(f, "nurbs-curve({}..{})", s.start, s.end),
+            Self::Marker(p) => write!(f, "marker({},{},{})", p[0], p[1], p[2]),
+            Self::Line { points } => write!(f, "line({})", points.len()),
+            Self::Polyline(s) => write!(f, "polyline({}..{})", s.start, s.end),
+            Self::Polygon(s) => write!(f, "polygon({}..{})", s.start, s.end),
+            Self::Circle { points, center } => {
+                write!(
+                    f,
+                    "circle({},{})",
+                    points.len(),
+                    center.map_or(0, <[u8]>::len)
+                )
+            }
+            Self::CircularArc { points, center } => {
+                write!(
+                    f,
+                    "circular-arc({},{})",
+                    points.len(),
+                    center.map_or(0, <[u8]>::len)
+                )
+            }
+            Self::Ellipse { points } => write!(f, "ellipse({})", points.len()),
+            Self::EllipticalArc { points, limits } => {
+                write!(f, "elliptical-arc({},{})", points.len(), limits.len())
+            }
+            Self::Text {
+                encoding,
+                anchor,
+                text,
+                region,
+            } => write!(
+                f,
+                "text({encoding:?},{},{},{})",
+                anchor[0],
+                text.len(),
+                region.is_some()
+            ),
+            Self::PolyPolyline(s) => write!(f, "poly-polyline({}..{})", s.start, s.end),
+            Self::Grid {
+                rows,
+                columns,
+                span,
+            } => write!(f, "grid({rows}x{columns},{}..{})", span.start, span.end),
+            Self::ShellRef { id, span } => {
+                write!(f, "shell-ref({id:?},{}..{})", span.start, span.end)
+            }
+            Self::NullShell {
+                flags,
+                extended_flags,
+                lod,
+            } => write!(f, "null-shell({flags:#x},{extended_flags:#x},{lod})"),
+            Self::RepeatRef(id) => write!(f, "repeat-ref({id})"),
+            Self::GeometryAttributes => f.write_str("geometry-attributes"),
+            Self::CloseGeometryAttributes => f.write_str("close-geometry-attributes"),
+        }
+    }
+}
+
+impl std::fmt::Display for SegmentRecord<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "@{}..{}: {}", self.span.start, self.span.end, self.kind)
+    }
+}
+
+impl std::fmt::Display for SegmentTree<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "hsf {} segments={} objects={} reopened={} records={}",
+            self.grammar.major,
+            self.segments.len(),
+            self.objects.len(),
+            self.reopened.len(),
+            self.records
+        )?;
+        if let Some(header) = self.header {
+            write!(f, " {header}")?;
+        }
+        if let Some(root) = self.segments.get(self.root.0) {
+            write!(f, " root={}..{}", root.span.start, root.span.end)?;
+        }
+        Ok(())
+    }
 }
 
 /// Decodes Latin-1 bytes into text.
@@ -348,7 +559,6 @@ pub(super) fn option_fields(text: &str) -> Vec<(&str, &str)> {
 }
 
 /// Reads the UTF-8 `name` entry from a `UserIndexData` (`m`) payload.
-#[allow(dead_code)]
 pub(super) fn user_index_name(count: u32, entries: &[u8]) -> Option<String> {
     let mut view = View::over_retained(entries);
     for _ in 0..count {
@@ -391,12 +601,16 @@ enum Frame {
 }
 
 impl<'a> SegmentTree<'a> {
-    /// Walks `view` once and returns its segment tree and object store.
-    pub(super) fn collect(view: View<'a>, grammar: Grammar) -> Result<Self, WalkError> {
+    /// Walks `view` once and returns its segment tree and object store. When
+    /// the walk or a resource cap stops before the end of the stream, the
+    /// segments and objects read so far are kept and [`Self::stop`] records
+    /// the stop.
+    pub(super) fn collect(view: View<'a>, grammar: Grammar) -> Self {
         let stream = view.window();
         let mut builder = TreeBuilder {
             tree: SegmentTree {
                 grammar,
+                root: SegmentId(0),
                 stream,
                 header: None,
                 segments: vec![Segment {
@@ -415,6 +629,8 @@ impl<'a> SegmentTree<'a> {
                 texts: BTreeMap::new(),
                 duplicate_objects: Vec::new(),
                 records: 0,
+                stop: None,
+                unparsed_trailer: None,
             },
             stack: vec![Frame::Segment(SegmentId(0))],
             next_slot: 0,
@@ -423,29 +639,45 @@ impl<'a> SegmentTree<'a> {
         };
         let mut walker = Walker::new(view, grammar);
         loop {
-            let record = walker.next()?;
+            let record = match walker.next() {
+                Ok(record) => record,
+                Err(error) => {
+                    builder.close_open_frames(error.offset);
+                    builder.tree.stop = Some(error);
+                    break;
+                }
+            };
             if matches!(record, Record::End) {
+                break;
+            }
+            if let Record::UnparsedTrailer { offset, reason } = record {
+                builder.tree.unparsed_trailer = Some((offset, reason));
                 break;
             }
             let span = Span {
                 start: walker.offset(),
                 end: walker.end(),
             };
-            builder.record(record, span).map_err(|reason| WalkError {
-                offset: walker.offset(),
-                opcode: 0,
-                flag: None,
-                reason,
-                cause: Cause::Undecoded,
-            })?;
+            if let Err(reason) = builder.record(record, span) {
+                let offset = walker.offset();
+                let opcode = stream.get(offset).copied().unwrap_or(0);
+                builder.close_open_frames(offset);
+                builder.tree.stop = Some(WalkError {
+                    offset,
+                    opcode,
+                    flag: None,
+                    reason,
+                    cause: Cause::Undecoded,
+                });
+                break;
+            }
         }
-        Ok(builder.tree)
+        builder.tree
     }
 
     /// Returns the virtual root segment id.
-    #[allow(clippy::unused_self)]
     pub(super) const fn root(&self) -> SegmentId {
-        SegmentId(0)
+        self.root
     }
 
     /// Returns the segment at `id`.
@@ -454,13 +686,13 @@ impl<'a> SegmentTree<'a> {
     }
 
     /// Returns the direct children of segment `id`.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(super) fn children(&self, id: SegmentId) -> &[SegmentId] {
         self.segment(id).map_or(&[], |s| s.children.as_slice())
     }
 
     /// Returns the first direct child of `parent` whose name equals `name`.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(super) fn child_named(&self, parent: SegmentId, name: &str) -> Option<SegmentId> {
         self.children(parent)
             .iter()
@@ -469,33 +701,37 @@ impl<'a> SegmentTree<'a> {
     }
 
     /// Looks up a stored object (`S` or `&`) by object id.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(super) fn object(&self, id: u32) -> Option<&StoredObject<'a>> {
         self.objects.get(&id)
     }
 
     /// Looks up a reopened side-object scope (`s`) by object id.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(super) fn reopened_object(&self, id: u32) -> Option<&ReopenedObject<'a>> {
         self.reopened.get(&id)
     }
 
     /// Looks up a decoded text object by object id.
-    #[allow(dead_code)]
     pub(super) fn text(&self, id: u32) -> Option<&str> {
         self.texts.get(&id).map(String::as_str)
     }
 
     /// Returns the raw stream bytes covered by `span`.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(super) fn slice(&self, span: Span) -> &'a [u8] {
         self.stream.get(span.start..span.end).unwrap_or(&[])
     }
 
-    /// Counts reopened side-object scopes holding image or geometry primitives.
-    pub(super) fn annotation_object_count(&self) -> usize {
+    /// Counts reopened side-object scopes holding image or geometry primitives
+    /// whose ids are not in `excluded`.
+    pub(super) fn annotation_object_count(
+        &self,
+        excluded: &std::collections::BTreeSet<u32>,
+    ) -> usize {
         self.reopened
             .values()
+            .filter(|object| !excluded.contains(&object.id))
             .filter(|object| {
                 object.records.iter().any(|record| {
                     matches!(
@@ -527,6 +763,24 @@ struct TreeBuilder<'a> {
 }
 
 impl<'a> TreeBuilder<'a> {
+    fn close_open_frames(&mut self, end: usize) {
+        while let Some(frame) = self.stack.pop() {
+            match frame {
+                Frame::Segment(id) => {
+                    if let Some(segment) = self.tree.segments.get_mut(id.0) {
+                        segment.span.end = end;
+                    }
+                }
+                Frame::Reopen(id) => {
+                    if let Some(object) = self.tree.reopened.get_mut(&id) {
+                        object.span.end = end;
+                    }
+                }
+                Frame::DuplicateReopen => {}
+            }
+        }
+    }
+
     fn has_object_id(&self, id: u32) -> bool {
         self.tree.objects.contains_key(&id)
             || self.tree.texts.contains_key(&id)
@@ -879,7 +1133,7 @@ impl<'a> TreeBuilder<'a> {
             Record::CloseGeometryAttributes => {
                 self.push_record(RecordKind::CloseGeometryAttributes, span);
             }
-            Record::End => {}
+            Record::End | Record::UnparsedTrailer { .. } => {}
         }
         if !preserve_slot
             && !matches!(

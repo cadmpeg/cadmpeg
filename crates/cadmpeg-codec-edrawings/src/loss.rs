@@ -79,6 +79,15 @@ pub(crate) enum EdrawingsLossCode {
     DrawingsBitmapMissing,
     /// Drawing markers, degenerate curves, or malformed Unicode text were dropped.
     DrawingsItemDropped,
+    /// An exchange-writer stream omitted or wrote an invalid `model_units=`
+    /// option; metres were assumed.
+    StructureUnitsAssumed,
+    /// Inactive saved configurations were not duplicated as separate model
+    /// geometry.
+    StructureConfigurationsReduced,
+    /// Multiple configurations had no unique visibility marker selecting the
+    /// active configuration.
+    StructureConfigurationAmbiguous,
 }
 }
 
@@ -111,6 +120,9 @@ impl EdrawingsLossCode {
             Self::DrawingsClipApproximated => "drawings.clip-approximated",
             Self::DrawingsBitmapMissing => "drawings.bitmap-missing",
             Self::DrawingsItemDropped => "drawings.item-dropped",
+            Self::StructureUnitsAssumed => "structure.units-assumed",
+            Self::StructureConfigurationsReduced => "structure.configurations-reduced",
+            Self::StructureConfigurationAmbiguous => "structure.configuration-ambiguous",
         }
     }
 
@@ -141,7 +153,10 @@ impl EdrawingsLossCode {
             | Self::DrawingsStyleDropped
             | Self::DrawingsClipApproximated
             | Self::DrawingsBitmapMissing
-            | Self::DrawingsItemDropped => Severity::Warning,
+            | Self::DrawingsItemDropped
+            | Self::StructureUnitsAssumed
+            | Self::StructureConfigurationsReduced
+            | Self::StructureConfigurationAmbiguous => Severity::Warning,
         }
     }
 
@@ -158,7 +173,9 @@ impl EdrawingsLossCode {
             | Self::DrawingsItemDropped => LossTaxonomy::GeometryNotTransferred,
             Self::ModelObjectInvalid
             | Self::StructureVisibilityInferred
-            | Self::DrawingsSheetSizeAssumed => LossTaxonomy::DecodeDiagnostic,
+            | Self::DrawingsSheetSizeAssumed
+            | Self::StructureUnitsAssumed
+            | Self::StructureConfigurationAmbiguous => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryReconstructedFromMesh
             | Self::GeometryOpenBody
             | Self::GeometryBodyReversed => LossTaxonomy::TopologyGaugeSubstituted,
@@ -168,7 +185,9 @@ impl EdrawingsLossCode {
             Self::AnnotationNotTransferred | Self::DrawingsBitmapMissing => {
                 LossTaxonomy::ObjectRecordsUntransferred
             }
-            Self::StructureDisplayStatesDropped => LossTaxonomy::AttributesNotTransferred,
+            Self::StructureDisplayStatesDropped | Self::StructureConfigurationsReduced => {
+                LossTaxonomy::AttributesNotTransferred
+            }
             Self::AppearanceFaceColourReduced | Self::DrawingsStyleDropped => {
                 LossTaxonomy::AppearanceReduced
             }
@@ -239,6 +258,9 @@ mod tests {
                 "drawings.clip-approximated",
                 "drawings.bitmap-missing",
                 "drawings.item-dropped",
+                "structure.units-assumed",
+                "structure.configurations-reduced",
+                "structure.configuration-ambiguous",
             ]
         );
     }

@@ -16,7 +16,7 @@ use crate::test_support::models::{
 };
 
 fn collect(bytes: &[u8], grammar: Grammar) -> (SegmentTree<'_>, Structure) {
-    let tree = SegmentTree::collect(View::over_retained(bytes), grammar).unwrap();
+    let tree = SegmentTree::collect(View::over_retained(bytes), grammar);
     let structure = Structure::from_tree(&tree);
     (tree, structure)
 }
@@ -91,7 +91,10 @@ fn the_tree_bodies_names_and_slots_are_collected() {
     assert_eq!(tree.text(inner.name_slot.unwrap()), Some("inner"));
     assert_eq!(inner.user_name.as_deref(), Some("inner"));
     assert_eq!(structure.nodes.get(1).unwrap().user_name, None);
-    assert_eq!(tree.text(structure.document_slot.unwrap()), Some("doc.sldasm"));
+    assert_eq!(
+        tree.text(structure.document_slot.unwrap()),
+        Some("doc.sldasm")
+    );
     assert!(structure.nodes.get(1).unwrap().matrix.is_some());
     assert_eq!(
         structure.nodes.get(1).unwrap().body_paths,
@@ -152,7 +155,11 @@ fn an_unused_item_type_still_walks() {
         state: None,
     }
     .stream();
-    assert!(SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10)).is_ok());
+    assert!(
+        SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10))
+            .stop
+            .is_none()
+    );
 }
 
 #[test]
@@ -186,7 +193,13 @@ fn a_solidworks_scene_collects_materials_bodies_and_states() {
     assert!(structure.bodies.get(1).unwrap().sub_colours.is_empty());
     assert_eq!(structure.bodies.get(1).unwrap().slots.len(), 6);
 
-    let node = |segment: &str| structure.nodes.iter().find(|n| n.segment == segment).unwrap();
+    let node = |segment: &str| {
+        structure
+            .nodes
+            .iter()
+            .find(|n| n.segment == segment)
+            .unwrap()
+    };
     assert_eq!(
         node(SW_DEFAULT_HIDDEN_SEGMENT).body_paths,
         [
@@ -205,7 +218,10 @@ fn a_solidworks_scene_collects_materials_bodies_and_states() {
             .find(|n| n.segment == "subassem3")
             .unwrap()
             .parent,
-        structure.nodes.iter().position(|n| n.segment == "subassem2")
+        structure
+            .nodes
+            .iter()
+            .position(|n| n.segment == "subassem2")
     );
     assert!(!node(SW_HIDDEN_SUB_SEGMENT).is_instance);
     assert_eq!(structure.current_state.as_deref(), Some("disp0"));
@@ -247,15 +263,20 @@ fn a_cross_body_instance_resolves_through_the_global_object_table() {
 }
 
 #[test]
-fn the_re_saved_grammar_ignores_materials_and_default_states() {
+fn reads_materials_and_default_states_across_versions() {
     let mut s = Stream::new();
     s.open("/include library/model_1_include/shared/body0")
         .material("diffuse color=(r=1.0 g=0.0 b=0.0)")
         .close();
+    s.open("displaystates")
+        .user_option("default=disp0")
+        .open("disp0")
+        .close()
+        .close();
     s.raw(b"z");
     let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
-    assert_eq!(structure.bodies.first().unwrap().colour, None);
-    assert_eq!(structure.current_state, None);
+    assert_eq!(structure.bodies.first().unwrap().colour, Some([255, 0, 0]));
+    assert_eq!(structure.current_state.as_deref(), Some("disp0"));
 }
 
 const MULTI_KEY_OPTION: &str =
@@ -318,5 +339,123 @@ fn relative_library_paths_define_bodies_and_a_part_keeps_every_include() {
     assert_eq!(structure.bodies.len(), 2);
     assert_eq!(structure.bodies.first().map(|b| b.slots.len()), Some(1));
     assert_eq!(structure.bodies.first().unwrap().colour, Some([1, 2, 3]));
-    assert_eq!(structure.nodes.first().unwrap().body_paths, [first, second]);
+    assert_eq!(
+        structure.nodes.first().unwrap().body_paths,
+        [
+            "/include library/model_4_include/shared/body3",
+            "/include library/model_4_include/shared/body4"
+        ]
+    );
+}
+
+#[test]
+fn names_precedence_preserves_utf8_index_commas_and_mbd_leaf() {
+    let mut s = Stream::new();
+    s.open("model_root");
+    let mut doc_entry = Vec::new();
+    doc_entry.extend_from_slice(&1_u32.to_le_bytes());
+    doc_entry.extend_from_slice(b"name");
+    let doc = "doc_\u{03c6}.easm\0".as_bytes();
+    doc_entry.extend_from_slice(&u32::try_from(doc.len()).unwrap().to_le_bytes());
+    doc_entry.extend_from_slice(doc);
+    s.raw(b"m").raw(&doc_entry).close();
+
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        // Node 0: UTF-8 UserIndexData beats wide option.
+        .open("assempart0")
+        .wide_user_option("name=`bad`");
+    let mut node_entry = Vec::new();
+    node_entry.extend_from_slice(&1_u32.to_le_bytes());
+    node_entry.extend_from_slice(b"name");
+    let jp = "\u{30d4}\u{30f3}_\u{03c6}4\0".as_bytes();
+    node_entry.extend_from_slice(&u32::try_from(jp.len()).unwrap().to_le_bytes());
+    node_entry.extend_from_slice(jp);
+    s.raw(b"m").raw(&node_entry).close();
+
+    // Node 1: comma-bearing name= beats truncated refname= option.
+    s.open("assempart1")
+        .user_option("name=`Plate, 2mm`,mbd_comp_name=`top/sub/Fallback@1`")
+        .open("reference")
+        .user_option("refname=Plate")
+        .close()
+        .close();
+
+    // Node 2: mbd_comp_name leaf before '@'.
+    s.open("assempart2")
+        .user_option("mbd_comp_name=`root/sub/Bracket@2`")
+        .close();
+
+    // Node 3: direct include without part segment + relative path.
+    // config0/sheet0/view0/3dmodel/includes/instance3 has depth 6, so 7 `../`
+    // steps out to `/include library/`.
+    s.open("instance3")
+        .open("../../../../../../../model_0_include/shared/body0/sub0")
+        .close()
+        .include("../../../../../../../model_0_include/shared/body0/sub0")
+        .close();
+
+    s.close().close().close().close().close().raw(b"z");
+    let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
+    assert_eq!(
+        structure.document_index_name.as_deref(),
+        Some("doc_\u{03c6}.easm")
+    );
+    assert_eq!(
+        structure.nodes[0].index_name.as_deref(),
+        Some("\u{30d4}\u{30f3}_\u{03c6}4")
+    );
+    assert_eq!(structure.nodes[1].user_name.as_deref(), Some("Plate, 2mm"));
+    assert_eq!(structure.nodes[1].refname_option.as_deref(), Some("Plate"));
+    assert_eq!(structure.nodes[2].mbd_name.as_deref(), Some("Bracket"));
+    assert!(structure.nodes[3].is_instance);
+    assert_eq!(
+        structure.bodies[0].path,
+        "/include library/model_0_include/shared/body0/sub0"
+    );
+    assert_eq!(
+        structure.nodes[3].body_paths,
+        ["/include library/model_0_include/shared/body0/sub0"]
+    );
+}
+
+#[test]
+fn display_state_fallback_and_duplicate_segment_paths_resolve() {
+    let mut s = Stream::new();
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .open("subassem0")
+        .open("assempart0")
+        .close()
+        .close()
+        .open("subassem1")
+        .open("assempart0")
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .open("displaystates")
+        .user_option("default_linked=disp1")
+        .open("disp1")
+        .user_option("name=`Saved State`")
+        .open("comp0")
+        .user_option("path=`/config0/sheet0/view0/3dmodel/includes/subassem1/assempart0`,vis=off")
+        .close()
+        .close()
+        .close()
+        .close()
+        .raw(b"z");
+    let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
+    assert_eq!(structure.current_state.as_deref(), Some("disp1"));
+    assert_eq!(structure.states[0].name.as_deref(), Some("Saved State"));
+    assert_eq!(structure.nodes[1].includes_path, "subassem0/assempart0");
+    assert_eq!(structure.nodes[3].includes_path, "subassem1/assempart0");
 }

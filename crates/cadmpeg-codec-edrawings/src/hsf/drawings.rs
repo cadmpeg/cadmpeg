@@ -178,6 +178,19 @@ fn segment_display_name(tree: &SegmentTree<'_>, seg_id: SegmentId) -> Option<Str
     None
 }
 
+/// Returns direct children of `id` from `tree`.
+fn seg_children<'t>(tree: &'t SegmentTree<'_>, id: SegmentId) -> &'t [SegmentId] {
+    tree.segment(id).map_or(&[], |s| s.children.as_slice())
+}
+
+/// Returns the first direct child of `parent` whose name equals `name`.
+fn seg_child_named(tree: &SegmentTree<'_>, parent: SegmentId, name: &str) -> Option<SegmentId> {
+    seg_children(tree, parent)
+        .iter()
+        .copied()
+        .find(|&child| tree.segment(child).is_some_and(|s| s.name == name))
+}
+
 /// Checks whether a segment is a drawing sheet (`fit width`/`fit height` or a
 /// `view<M>`/`borderview<M>` child with `2dmodel`).
 fn is_drawing_sheet(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
@@ -188,13 +201,13 @@ fn is_drawing_sheet(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
     {
         return true;
     }
-    tree.children(seg_id).iter().copied().any(|child| {
+    seg_children(tree, seg_id).iter().copied().any(|child| {
         let Some(seg) = tree.segment(child) else {
             return false;
         };
         (indexed_name(&seg.name, PREFIX_VIEW).is_some()
             || indexed_name(&seg.name, PREFIX_BORDERVIEW).is_some())
-            && tree.child_named(child, SEG_2DMODEL).is_some()
+            && seg_child_named(tree, child, SEG_2DMODEL).is_some()
     })
 }
 
@@ -426,13 +439,13 @@ impl<'a, 't> Collector<'a, 't> {
 
     /// Counts per-view texture placeholder segments (`textures/perview/view*`).
     fn count_perview_bitmaps(&mut self, sheet_seg: SegmentId) {
-        let Some(textures) = self.tree.child_named(sheet_seg, SEG_TEXTURES) else {
+        let Some(textures) = seg_child_named(self.tree, sheet_seg, SEG_TEXTURES) else {
             return;
         };
-        let Some(perview) = self.tree.child_named(textures, SEG_PERVIEW) else {
+        let Some(perview) = seg_child_named(self.tree, textures, SEG_PERVIEW) else {
             return;
         };
-        for &child in self.tree.children(perview) {
+        for &child in seg_children(self.tree, perview) {
             let Some(seg) = self.tree.segment(child) else {
                 continue;
             };
@@ -600,7 +613,7 @@ impl<'a, 't> Collector<'a, 't> {
             child_styles.insert(child, child_style);
         }
         for (slot_id, closed) in active_reopen {
-            let Some(reopened) = self.tree.reopened_object(slot_id) else {
+            let Some(reopened) = self.tree.reopened.get(&slot_id) else {
                 continue;
             };
             if self
@@ -1035,6 +1048,57 @@ fn derivation_from_label(target: DrawingId, label: &str) -> Option<ViewDerivatio
     }
 }
 
+/// Returns the reopened side-object ids consumed by drawing sheet `2dmodel`
+/// subtrees so they are not double-counted as untransferred annotations.
+pub(super) fn drawing_side_object_ids(tree: &SegmentTree<'_>) -> BTreeSet<u32> {
+    fn collect(tree: &SegmentTree<'_>, seg_id: SegmentId, ids: &mut BTreeSet<u32>) {
+        let Some(segment) = tree.segment(seg_id) else {
+            return;
+        };
+        for record in &segment.records {
+            if let RecordKind::Slot {
+                id,
+                closed_segment: Some(closed),
+                ..
+            } = record.kind
+            {
+                let metadata = tree
+                    .segment(closed)
+                    .is_some_and(|s| matches!(s.name.as_str(), "name" | "path" | "refname"));
+                if !metadata && tree.reopened.contains_key(&id) {
+                    ids.insert(id);
+                }
+            }
+        }
+        for &child in &segment.children {
+            collect(tree, child, ids);
+        }
+    }
+
+    let mut ids = BTreeSet::new();
+    for &child in seg_children(tree, tree.root()) {
+        let Some(sheet_seg) = tree.segment(child) else {
+            continue;
+        };
+        if indexed_name(&sheet_seg.name, PREFIX_SHEET).is_none() || !is_drawing_sheet(tree, child) {
+            continue;
+        }
+        for &sub in seg_children(tree, child) {
+            let Some(sub_seg) = tree.segment(sub) else {
+                continue;
+            };
+            if indexed_name(&sub_seg.name, PREFIX_VIEW).is_some()
+                || indexed_name(&sub_seg.name, PREFIX_BORDERVIEW).is_some()
+            {
+                if let Some(seg_2d) = seg_child_named(tree, sub, SEG_2DMODEL) {
+                    collect(tree, seg_2d, &mut ids);
+                }
+            }
+        }
+    }
+    ids
+}
+
 /// Emits all drawing sheets, templates, views, clips, curves, texts, layers,
 /// style attributes, and assets found in `tree`. Returns `true` when at least
 /// one drawing sheet was emitted.
@@ -1044,8 +1108,7 @@ pub(super) fn emit(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> bool {
-    let mut sheet_entries: Vec<(usize, SegmentId)> = tree
-        .children(tree.root())
+    let mut sheet_entries: Vec<(usize, SegmentId)> = seg_children(tree, tree.root())
         .iter()
         .copied()
         .filter_map(|child| {
@@ -1083,7 +1146,7 @@ pub(super) fn emit(
         // Collect borderview templates and views sorted by numeric index.
         let mut borderviews = Vec::new();
         let mut views = Vec::new();
-        for &child in tree.children(sheet_seg) {
+        for &child in seg_children(tree, sheet_seg) {
             let Some(seg) = tree.segment(child) else {
                 continue;
             };
@@ -1099,7 +1162,7 @@ pub(super) fn emit(
         // Emit borderview0 (first borderview) as Template geometry; border texts go on sheet.
         if let Some(&(_, border_seg)) = borderviews.first() {
             let mut border = Collected2d::default();
-            if let Some(seg_2d) = tree.child_named(border_seg, SEG_2DMODEL) {
+            if let Some(seg_2d) = seg_child_named(tree, border_seg, SEG_2DMODEL) {
                 collector.walk_2d(seg_2d, true, true, &StyleState::default(), &mut border);
             }
             if !border.curves.is_empty() || !border.assets.is_empty() {
@@ -1133,8 +1196,8 @@ pub(super) fn emit(
 
         // Emit each view<M>.
         for (view_idx, view_seg) in views {
-            let seg_2d = tree.child_named(view_seg, SEG_2DMODEL);
-            let seg_3d = tree.child_named(view_seg, SEG_3DMODEL);
+            let seg_2d = seg_child_named(tree, view_seg, SEG_2DMODEL);
+            let seg_3d = seg_child_named(tree, view_seg, SEG_3DMODEL);
             if seg_2d.is_none() && seg_3d.is_none() {
                 continue;
             }

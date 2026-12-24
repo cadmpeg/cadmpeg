@@ -73,10 +73,10 @@ fn points_decode_raw_and_reject_quantized_or_truncated() {
         decode_points(
             1,
             Points::Quantized {
-                bits: 0,
+                bits: 8,
                 bounds: [0.0; 6],
                 codes: &[],
-            },
+            }
         ),
         Err(ShellError::QuantizedPoints)
     );
@@ -332,6 +332,7 @@ fn append_shell_data_transforms_normals_and_clears_when_missing() {
         &with_normals,
         Some(&scale_x),
         Some(&mirrored_z),
+        crate::hsf::shape::MILLIMETRES_PER_METRE,
         (100, 100),
         &mut mesh,
     )
@@ -350,7 +351,15 @@ fn append_shell_data_transforms_normals_and_clears_when_missing() {
         normals: None,
         ..with_normals
     };
-    append_shell_data(&without_normals, None, None, (100, 100), &mut mesh).unwrap();
+    append_shell_data(
+        &without_normals,
+        None,
+        None,
+        crate::hsf::shape::MILLIMETRES_PER_METRE,
+        (100, 100),
+        &mut mesh,
+    )
+    .unwrap();
     assert!(mesh.normals.is_none());
     assert_eq!(mesh.positions.len(), 6);
 }
@@ -389,7 +398,15 @@ fn append_shell_data_keeps_geometry_when_normals_fail() {
         ..valid_normals
     };
     let mut mesh = MeshData::default();
-    append_shell_data(&bad_scheme, None, None, (100, 100), &mut mesh).unwrap();
+    append_shell_data(
+        &bad_scheme,
+        None,
+        None,
+        crate::hsf::shape::MILLIMETRES_PER_METRE,
+        (100, 100),
+        &mut mesh,
+    )
+    .unwrap();
     assert_eq!(mesh.positions.len(), 3);
     assert_eq!(mesh.triangles, [[0, 1, 2]]);
     assert!(mesh.normals.is_none());
@@ -400,11 +417,27 @@ fn append_shell_data_keeps_geometry_when_normals_fail() {
     );
 
     // A later shell with valid normals must not restore stored normals on the body.
-    append_shell_data(&valid_normals, None, None, (100, 100), &mut mesh).unwrap();
+    append_shell_data(
+        &valid_normals,
+        None,
+        None,
+        crate::hsf::shape::MILLIMETRES_PER_METRE,
+        (100, 100),
+        &mut mesh,
+    )
+    .unwrap();
     assert!(mesh.normals.is_none());
     assert_eq!(mesh.positions.len(), 6);
 
-    append_shell_data(&bad_length, None, None, (100, 100), &mut mesh).unwrap();
+    append_shell_data(
+        &bad_length,
+        None,
+        None,
+        crate::hsf::shape::MILLIMETRES_PER_METRE,
+        (100, 100),
+        &mut mesh,
+    )
+    .unwrap();
     assert_eq!(mesh.positions.len(), 9);
     assert!(mesh.normals.is_none());
     assert_eq!(mesh.dropped_normal_shells, 2);

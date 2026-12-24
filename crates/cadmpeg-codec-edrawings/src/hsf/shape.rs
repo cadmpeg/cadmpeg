@@ -149,16 +149,29 @@ fn resolve<'a>(
     Err(ShellError::NotShell)
 }
 
-/// Appends transformed points, triangles, and optional normals to `mesh`.
+#[derive(Clone, Copy)]
+struct Placement<'a> {
+    affine: Option<&'a [f32; 12]>,
+    world: Option<&'a [f32; 12]>,
+    unit_scale: f64,
+}
+
+/// Appends transformed points, triangles, and optional normals to `mesh`,
+/// multiplying coordinates by `placement.unit_scale` (millimetres per stored
+/// length unit).
 fn append_decoded(
     points: Vec<[f64; 3]>,
     triangles: Vec<[u32; 3]>,
     normals: Option<Vec<[f64; 3]>>,
-    affine: Option<&[f32; 12]>,
-    world: Option<&[f32; 12]>,
+    placement: Placement<'_>,
     limits: (usize, usize),
     mesh: &mut MeshData,
 ) -> Result<(), ShellError> {
+    let Placement {
+        affine,
+        world,
+        unit_scale,
+    } = placement;
     let (max_positions, max_triangles) = limits;
     let positions_fit = mesh
         .positions
@@ -185,8 +198,7 @@ fn append_decoded(
             Some(matrix) => apply(matrix, local),
             None => local,
         };
-        mesh.positions
-            .push(placed.map(|v| v * MILLIMETRES_PER_METRE));
+        mesh.positions.push(placed.map(|v| v * unit_scale));
     }
     match (normals, mesh.dropped_normals_error) {
         (Some(values), None) if was_empty || mesh.normals.is_some() => {
@@ -215,12 +227,14 @@ fn append_decoded(
     Ok(())
 }
 
-/// Appends a decoded `shell` record to `mesh`. `world` is applied after the
-/// instance `affine`. Triangles and normals flip when `world` mirrors.
+/// Appends a decoded `shell` record to `mesh`, multiplying coordinates by
+/// `unit_scale` (millimetres per stored length unit). `world` is applied after
+/// the instance `affine`. Triangles and normals flip when `world` mirrors.
 pub(super) fn append_shell_data(
     shell: &Shell<'_>,
     affine: Option<&[f32; 12]>,
     world: Option<&[f32; 12]>,
+    unit_scale: f64,
     limits: (usize, usize),
     mesh: &mut MeshData,
 ) -> Result<(), ShellError> {
@@ -237,7 +251,18 @@ pub(super) fn append_shell_data(
         },
         None => (None, None),
     };
-    append_decoded(points, triangles, normals, affine, world, limits, mesh)?;
+    append_decoded(
+        points,
+        triangles,
+        normals,
+        Placement {
+            affine,
+            world,
+            unit_scale,
+        },
+        limits,
+        mesh,
+    )?;
     if let Some(error) = dropped_normal {
         mesh.normals = None;
         mesh.dropped_normal_shells += 1;
@@ -246,17 +271,19 @@ pub(super) fn append_shell_data(
     Ok(())
 }
 
-/// Appends the shell of object `id` to `mesh`. `world` is applied after the
-/// instance affine. Triangles flip when `world` mirrors.
+/// Appends the shell of object `id` to `mesh`, multiplying coordinates by
+/// `unit_scale` (millimetres per stored length unit). `world` is applied after
+/// the instance affine. Triangles flip when `world` mirrors.
 pub(super) fn append_shell(
     tree: &SegmentTree<'_>,
     id: u32,
     world: Option<&[f32; 12]>,
+    unit_scale: f64,
     limits: (usize, usize),
     mesh: &mut MeshData,
 ) -> Result<(), ShellError> {
     let (shell, affine) = resolve(tree, id)?;
-    append_shell_data(&shell, affine.as_ref(), world, limits, mesh)
+    append_shell_data(&shell, affine.as_ref(), world, unit_scale, limits, mesh)
 }
 
 #[cfg(test)]

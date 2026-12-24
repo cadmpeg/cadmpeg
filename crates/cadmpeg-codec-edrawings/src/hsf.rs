@@ -33,6 +33,8 @@ use tree::{Object, SegmentTree, Span};
 const OBJECT_PART: &str = "model-object";
 /// Part kind of a tree node segment.
 const NODE_PART: &str = "tree-node";
+/// Part kind of the unread tail after a mid-stream stop.
+const TAIL_PART: &str = "model-stream-tail";
 
 /// Gives up the record or segment at `span` of the model stream.
 fn give_up_span(
@@ -71,16 +73,14 @@ pub(crate) fn decode_body(
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Result<bool, (Cause, CodecError)>, CodecError> {
-    let tree = match SegmentTree::collect(body, grammar) {
-        Ok(tree) => tree,
-        Err(error) => {
-            return Ok(Err((
-                error.cause,
-                CodecError::malformed(format_args!("the model stream walk stopped: {error}")),
-            )));
-        }
-    };
-    let structure = Structure::from_tree(&tree);
+    let tree = SegmentTree::collect(body, grammar);
+    let header_configuration = crate::header::parse(body)
+        .ok()
+        .and_then(|parsed| parsed.header)
+        .and_then(|header| header.configuration);
+    let structure = Structure::from_tree_with_header_config(&tree, header_configuration.as_deref());
+    let saved_losses = losses.len();
+    let saved_given_up = given_up.len();
     let code = EdrawingsLossCode::ModelObjectInvalid.kind();
     let sources: BTreeSet<u64> = tree
         .objects
@@ -128,14 +128,41 @@ pub(crate) fn decode_body(
             )),
         )?);
     }
-    let annotation_objects = tree.annotation_object_count();
+    let drawing_objects = drawings::drawing_side_object_ids(&tree);
+    let annotation_objects = tree.annotation_object_count(&drawing_objects);
     if annotation_objects > 0 {
         losses.push(EdrawingsLossCode::AnnotationNotTransferred.note(format!(
             "{annotation_objects} geometry and image side objects, the 2D annotation of the model, were read and not \
              transferred (EDR-18)"
         )));
     }
+    if let Some((offset, reason)) = tree.unparsed_trailer {
+        losses.push(EdrawingsLossCode::StreamTrailingBytes.note(format!(
+            "the trailing user-data block at byte {offset} was not parsed ({reason}); earlier \
+             records were kept"
+        )));
+    }
     let transferred = emit::emit(ctx, &tree, &structure, ir, losses, given_up)?;
+    if let Some(error) = tree.stop {
+        if !transferred {
+            losses.truncate(saved_losses);
+            given_up.truncate(saved_given_up);
+            return Ok(Err((
+                error.cause,
+                CodecError::malformed(format_args!("the model stream walk stopped: {error}")),
+            )));
+        }
+        let end = tree.stream.len();
+        let start = error.offset.min(end);
+        given_up.push(give_up_span(
+            ctx,
+            &tree,
+            TAIL_PART,
+            Span { start, end },
+            error.cause,
+            CodecError::malformed(format_args!("the model stream walk stopped: {error}")),
+        )?);
+    }
     ir.finalize();
     Ok(Ok(transferred))
 }

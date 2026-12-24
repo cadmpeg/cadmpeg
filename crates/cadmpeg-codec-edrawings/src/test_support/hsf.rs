@@ -64,7 +64,7 @@ impl Stream {
         Self {
             bytes: Vec::new(),
             version,
-            solidworks: grammar.solidworks_layout(),
+            solidworks: matches!(version, (18 | 19, 0)),
             short_image: version < (19, 0),
         }
     }

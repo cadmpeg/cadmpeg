@@ -28,11 +28,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### EDR-02. Bounds frame and unit label
 
-**Question.** In which frame are the bounds of the `B` record stored, and where is the unit stated when a stream uses document units instead of metres?
+**Question.** In which frame are the bounds of the `B` record stored when a model stream holds transformed assemblies, multiple drawing views, or an exchange-writer unit?
 
-**Known.** The six values of `B` flag `0` form a min/max box matching the coordinate unit of the model stream vertices: metres in `SWeModels` streams, and unscaled document units (mm, m, or inches) in add-in streams that write coordinates in those units.
+**Known.** Standard writers store model coordinates and `massprops` in metres; exchange-based writers store the authored unit and declare it in `model_units=` (`edrawings.md` §3.8). The six values of `B` flag `0` form a min/max box matching the coordinate unit of the model stream vertices.
 
-**Need.** We must confirm whether the bounds lie in the world frame for transformed assemblies and whether another member states the unit scale.
+**Need.** We must confirm whether the bounds lie in the world frame for transformed assemblies across all writers and compare them directly with decoded geometry.
 
 ### EDR-03. Records with unknown meaning
 **Question.** What do these fields mean: the shell flag bits `0x02` and `0x04`, shell attribute `28` (`f32` tuples of width `2` and `5` in `20.90` shells), visibility mask bit `26` (`0x04000000`), the flag byte of the `&` record, the symbol codes of `@`, and the fields inside the application-data header block, the camera, and the texture matrix?
@@ -73,19 +73,12 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** We must transfer exact geometry when a file holds it. Surface fitting on the meshes is a different work item.
 
-### EDR-09. Sub-assembly matrices and display configurations
-**Question.** Can a sub-assembly node carry a matrix, and how do the matrices of the instances below it combine with it? How do configurations other than the current display state change the tree?
+### EDR-10. Writer-specific unit and option keys
+**Question.** Do any exchange-based writers other than `HoopsExchange` store lengths in a unit other than metres without emitting `model_units=`?
 
-**Known.** `edrawings.md` §3.8 gives the rule that the observed files follow. No sub-assembly of any sample carries a matrix. If a sub-assembly had a matrix, it would apply after the matrices of its children. The decoder takes a matrix of a sub-assembly as the transform of the sub-assembly occurrence and reports it as `edrawings/structure.subassembly-placement-assumed`. The decoder applies only the current display state, or the default state when the stream names no current state, and reports the other states as `edrawings/structure.display-states-dropped`.
+**Known.** `edrawings.md` §3.11 applies one uniform rule set to every stream version and writer without version switches. Exchange streams starting with `HoopsExchange` or carrying `hefiletype=` charge `edrawings/structure.units-assumed` when `model_units=` is absent or invalid.
 
-**Need.** We must place the instances of a file with such a matrix, and show the visibility of every state.
-
-### EDR-10. Writer and version
-**Question.** Do scene-level colour, visibility, and display-state rules depend on the stream version or on the writer?
-
-**Known.** Record framing follows the version-driven rules in `edrawings.md` §3 for every stream version. Scene collection still applies `"` material colours, `defaultvisibility`, `defaultcolor`, and `default=` display-state fallback only for versions `18.00` and `19.00` (`edrawings.md` §3.11).
-
-**Need.** We must know whether `19.10` and `20.90` streams also require those scene-level rules.
+**Need.** We must verify whether other writers require unit-assumption checks.
 
 ### EDR-11. Header opaque fields and unverified revisions
 
@@ -101,13 +94,6 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Known.** `edrawings.md` §3.11 gives the three levels. The decoder uses the body material. It reports the sub-segment colours that differ as `edrawings/appearance.face-colour-reduced` and the part-level and display-state overrides as `edrawings/appearance.override-dropped`.
 
 **Need.** We must give the faces and the occurrences their colours.
-
-### EDR-14. Visibility inheritance
-**Question.** Does a part below a sub-assembly with `vis=off` stay hidden when a state lists the part with `vis=on`? Does a sub-assembly with `vis=on` show a part with `defaultvisibility=off` that no state lists?
-
-**Known.** The decoder reads the visibility of a part in `edrawings:hsf-18-00` and `edrawings:hsf-19-00` in this order: the listing of the part in the applied state (the `current=` state, else the `default=` state) decides; if the state does not list the part, `defaultvisibility=off` hides it; otherwise the nearest listed ancestor decides, and a state that lists a sub-assembly with `vis=off` hides its unlisted parts; a part below no listed ancestor and without the option is not hidden. A sub-assembly shows only its own listing. The decoder reports a value from `defaultvisibility` or from an ancestor, and a listing that a listed ancestor with the other value contests, as `edrawings/structure.visibility-inferred`. The observed file has no case that separates the readings.
-
-**Need.** We must show the visibility of every part as the source application shows it.
 
 ### EDR-15. Text object long length
 **Question.** Does a text record (`x`) with the `0xfe` 16-bit length form occur in older stream versions?
@@ -132,11 +118,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### EDR-20. Unmapped node user options and `configname` text slot
 
-**Question.** What do the `mbd_comp_name`, `showbits0`, `componentdescription`, and `defaulttransmission` user-option fields and the `configname` text slot of an instance node control?
+**Question.** What do the `showbits0`, `componentdescription`, and `defaulttransmission` user-option fields and the `configname` text slot of an instance node control?
 
-**Known.** `edrawings.md` §3.9.1 and §3.11 document these fields on tree nodes in `edrawings:hsf-18-00` and `edrawings:hsf-19-00`. The scene builder reads only `name`, `defaultvisibility`, and `defaultcolor` from node user options and ignores all other keys and the `configname` slot.
+**Known.** `edrawings.md` §3.9 gives the occurrence-name precedence including `mbd_comp_name` (last `/`-separated component before `@`) and `display name=`. The structure extractor ignores `showbits0`, `componentdescription`, `defaulttransmission`, and the `configname` slot.
 
-**Need.** Save assemblies with a changed component description, a changed transparency/transmission, a non-default configuration name, and changed `showbits0` or MBD component-name settings, one change per save. Compare the node user-option records and `configname` text slots.
+**Need.** Save assemblies with a changed component description, a changed transparency/transmission, a non-default configuration name, and changed `showbits0` settings, one change per save. Compare the node user-option records and `configname` text slots.
 
 ### EDR-21. Unobserved surface mesh encodings
 
