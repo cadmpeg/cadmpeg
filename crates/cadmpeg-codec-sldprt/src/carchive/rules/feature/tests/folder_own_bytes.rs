@@ -1,8 +1,6 @@
 use super::{solid_body_folder_feature, LIST};
-use crate::carchive::reader::Reader;
 use crate::carchive::rules::feature::livesectionfolder;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use std::collections::HashMap;
+use crate::test_support::carchive::read_with;
 
 #[test]
 fn a_mate_group_is_a_feature_object_with_no_bytes_of_its_own() {
@@ -11,13 +9,11 @@ fn a_mate_group_is_a_feature_object_with_no_bytes_of_its_own() {
     bytes.truncate(bytes.len() - 4);
     let end = bytes.len();
     bytes.extend(LIST);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    let group = reader.ptr(None).expect("mate group");
-    assert_eq!(group.obj_class(), Some("moMateGroup_c"));
-    assert_eq!(reader.p, end);
+    read_with(&bytes, None, |reader| {
+        let group = reader.ptr(None).expect("mate group");
+        assert_eq!(group.obj_class(), Some("moMateGroup_c"));
+        assert_eq!(reader.p, end);
+    });
 }
 
 /// A `moLiveSectionFolder_c` feature with an empty block, the block u32, and
@@ -30,13 +26,11 @@ fn live_section_folder(own: &[u8]) -> Vec<u8> {
 }
 
 fn read_live_section_folder(bytes: &[u8]) -> Result<usize, String> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    livesectionfolder(&mut reader)
-        .map(|_| reader.p)
-        .map_err(|error| format!("{error:?}"))
+    read_with(bytes, None, |reader| {
+        livesectionfolder(reader)
+            .map(|_| reader.p)
+            .map_err(|error| format!("{error:?}"))
+    })
 }
 
 #[test]
@@ -49,13 +43,11 @@ fn a_live_section_folder_reads_u32_one_of_its_own() {
     bytes.extend(live_section_folder(&1u32.to_le_bytes()));
     let end = bytes.len();
     bytes.extend(LIST);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    let folder = reader.ptr(None).expect("live section folder");
-    assert_eq!(folder.obj_class(), Some("moLiveSectionFolder_c"));
-    assert_eq!(reader.p, end);
+    read_with(&bytes, None, |reader| {
+        let folder = reader.ptr(None).expect("live section folder");
+        assert_eq!(folder.obj_class(), Some("moLiveSectionFolder_c"));
+        assert_eq!(reader.p, end);
+    });
 }
 
 #[test]

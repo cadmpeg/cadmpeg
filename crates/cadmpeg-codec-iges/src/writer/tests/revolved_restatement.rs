@@ -3,10 +3,15 @@
 //! the writer computes their parameter curves, closes each parameter loop at
 //! a pole or apex, and writes the support as the exact rational Type 128.
 
+use super::face_coedges;
+use super::pcurve_samples;
+use super::written;
+use crate::test_support::plan_at;
+use cadmpeg_test_support::losses::charged;
+use cadmpeg_test_support::model::{id, push_edge, push_vertex};
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solved};
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, SphereSurface, TorusSurface,
@@ -14,25 +19,23 @@ use cadmpeg_ir::geometry::analytic::{
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
-    SurfaceId, VertexId,
+    BodyId, CoedgeId, EdgeId, FaceId, LoopId, PcurveId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
-    LoopBoundary, LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
+    AnchoredVertexUse, Body, BodyKind, Coedge, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
+    PcurveUse, Region, Sense, Shell,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
 use crate::test_support::decoded_with;
-use crate::{IgesCodec, IgesVersion};
+use crate::IgesVersion;
 
 mod boundary_start;
 mod loop_periods;
@@ -56,14 +59,6 @@ const TURN_GAP: f64 = 0.5;
 /// Bound on the gap between two parameter curve ends that meet.
 const JOINED: f64 = 1.0e-9;
 
-fn id<T>(
-    mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>,
-    kind: &str,
-    key: &str,
-) -> T {
-    mint(format!("test:model:{kind}#{key}")).expect("identity grammar")
-}
-
 /// One sheet face, built record by record.
 struct Sheet {
     ir: CadIr,
@@ -78,38 +73,6 @@ impl Sheet {
             source_object: None,
         });
         Self { ir }
-    }
-
-    fn vertex(&mut self, key: &str, position: Point3) {
-        self.ir.geometry.points.push(Point::new(
-            id(PointId::mint, "point", key),
-            FinitePoint3::new(position).expect("a finite position"),
-            None,
-        ));
-        self.ir.geometry.vertices.push(Vertex {
-            id: id(VertexId::mint, "vertex", key),
-            point: id(PointId::mint, "point", key),
-            tolerance: None,
-        });
-    }
-
-    fn edge(&mut self, key: &str, curve: SolvedCurveGeometry, range: [f64; 2], ends: [&str; 2]) {
-        self.ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id(CurveId::mint, "curve", key),
-            geometry: CurveGeometry::Solved(curve),
-            source_object: None,
-        });
-        self.ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, "edge", key),
-            carrier: EdgeCarrier::new(Some(id(CurveId::mint, "curve", key)), Some(range))
-                .expect("a bounded edge"),
-            ends: Some(EdgeEnds::new(
-                id(VertexId::mint, "vertex", ends[0]),
-                id(VertexId::mint, "vertex", ends[1]),
-            )),
-            tolerance: None,
-        });
     }
 
     /// The sheet body whose one forward face states no loop.
@@ -207,8 +170,8 @@ fn sphere_lune(sweep: f64) -> CadIr {
         SphereSurface::try_new(origin(), z_axis(), Vector3::new(1.0, 0.0, 0.0), r)
             .expect("a sphere"),
     ));
-    sheet.vertex("south", Point3::new(0.0, 0.0, -r));
-    sheet.vertex("north", Point3::new(0.0, 0.0, r));
+    push_vertex(&mut sheet.ir, "south", Point3::new(0.0, 0.0, -r));
+    push_vertex(&mut sheet.ir, "north", Point3::new(0.0, 0.0, r));
     for (key, angle) in [("start", 0.0), ("end", sweep)] {
         // From the south pole at 0 through the equator at π/2 to the north
         // pole at π.
@@ -219,7 +182,8 @@ fn sphere_lune(sweep: f64) -> CadIr {
             r,
         )
         .expect("a meridian");
-        sheet.edge(
+        push_edge(
+            &mut sheet.ir,
             key,
             SolvedCurveGeometry::Circle(meridian),
             [0.0, PI],
@@ -244,13 +208,18 @@ fn cone_sector(sweep: f64) -> CadIr {
         )
         .expect("a cone"),
     ));
-    sheet.vertex("apex", apex);
+    push_vertex(&mut sheet.ir, "apex", apex);
     for (key, angle) in [("start", 0.0), ("end", sweep)] {
         let base = azimuth(angle).scale(CONE_RADIUS);
-        sheet.vertex(&format!("base-{key}"), Point3::new(base.x, base.y, 0.0));
+        push_vertex(
+            &mut sheet.ir,
+            &format!("base-{key}"),
+            Point3::new(base.x, base.y, 0.0),
+        );
         let generator = Vector3::new(base.x - apex.x, base.y - apex.y, -apex.z);
         let length = generator.norm();
-        sheet.edge(
+        push_edge(
+            &mut sheet.ir,
             key,
             SolvedCurveGeometry::Line(
                 LineCurve::try_new(apex, generator.scale(1.0 / length)).expect("a generator"),
@@ -259,7 +228,8 @@ fn cone_sector(sweep: f64) -> CadIr {
             ["apex", &format!("base-{key}")],
         );
     }
-    sheet.edge(
+    push_edge(
+        &mut sheet.ir,
         "arc",
         SolvedCurveGeometry::Circle(
             CircleCurve::try_new(origin(), z_axis(), Vector3::new(1.0, 0.0, 0.0), CONE_RADIUS)
@@ -299,7 +269,7 @@ fn torus_patch(sweeps: [f64; 2]) -> CadIr {
         ("01", 0.0, sweeps[1]),
         ("11", sweeps[0], sweeps[1]),
     ] {
-        sheet.vertex(key, torus_point(u, v));
+        push_vertex(&mut sheet.ir, key, torus_point(u, v));
     }
     for (key, v, ends) in [
         ("low", 0.0, ["00", "10"]),
@@ -312,7 +282,8 @@ fn torus_patch(sweeps: [f64; 2]) -> CadIr {
             TORUS_MINOR.mul_add(v.cos(), TORUS_MAJOR),
         )
         .expect("a parallel");
-        sheet.edge(
+        push_edge(
+            &mut sheet.ir,
             key,
             SolvedCurveGeometry::Circle(parallel),
             [0.0, sweeps[0]],
@@ -331,7 +302,8 @@ fn torus_patch(sweeps: [f64; 2]) -> CadIr {
             TORUS_MINOR,
         )
         .expect("a meridian");
-        sheet.edge(
+        push_edge(
+            &mut sheet.ir,
             key,
             SolvedCurveGeometry::Circle(meridian),
             [0.0, sweeps[1]],
@@ -383,14 +355,6 @@ const MIRROR_STRETCH: Stretch = Stretch {
     shift: [1.0, -2.0, 0.5],
 };
 
-fn charged<'a>(losses: &'a [LossNote], code: &str) -> Vec<&'a str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
-}
-
 /// `ir` with its body under `stretch`, written and read back with every face
 /// and parameter curve and with no loss.
 fn read_back(ir: CadIr, stretch: Stretch) -> CadIr {
@@ -427,56 +391,15 @@ fn face_boundary(read: &CadIr, face: &Face) -> (Vec<Point3>, Vec<[f64; 2]>) {
             cache.as_ref().expect("the support reads back solved")
         }
     };
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
-        .expect("an evaluation context");
-    let mut points = Vec::new();
-    let mut ends = Vec::new();
-    for loop_id in face.loops.stated() {
-        let loop_ = geometry
-            .loops
-            .iter()
-            .find(|loop_| loop_.id == *loop_id)
-            .expect("the face loop reads back");
-        for coedge_id in loop_.coedges() {
-            let coedge = geometry
-                .coedges
-                .iter()
-                .find(|coedge| coedge.id == *coedge_id)
-                .expect("the loop coedge reads back");
-            assert!(
-                !coedge.pcurves.is_empty(),
-                "coedge {} reads back with no parameter curve",
-                coedge.id
-            );
-            for pcurve_use in &coedge.pcurves {
-                let pcurve = geometry
-                    .pcurves
-                    .iter()
-                    .find(|pcurve| pcurve.id == pcurve_use.pcurve)
-                    .expect("the parameter curve reads back");
-                let [start, end] = pcurve
-                    .parameter_range()
-                    .expect("a bounded parameter curve")
-                    .get();
-                for step in 0..=16 {
-                    let parameter = (f64::from(step) / 16.0).mul_add(end - start, start);
-                    let uv = pcurve_uv(&ctx, &pcurve.geometry, parameter)
-                        .expect("a parameter point")
-                        .get();
-                    if step == 0 || step == 16 {
-                        ends.push([uv.u, uv.v]);
-                    }
-                    points.push(
-                        surface_point_solved(&ctx, support, uv.u, uv.v)
-                            .expect("a point on the support")
-                            .get(),
-                    );
-                }
-            }
-        }
+    let coedges = face_coedges(read, face);
+    for coedge in &coedges {
+        assert!(
+            !coedge.pcurves.is_empty(),
+            "coedge {} reads back with no parameter curve",
+            coedge.id
+        );
     }
-    (points, ends)
+    pcurve_samples(read, support, &coedges, 16)
 }
 
 /// Assert that each parameter curve end meets the end of another curve, so
@@ -550,19 +473,7 @@ fn a_torus_patch_under_a_non_uniform_map_writes_its_computed_parameter_curves() 
         let (points, ends) = boundary(&read_back(torus_patch(sweeps), stretch));
         assert_parameter_loop_closes(&ends);
         for point in points.into_iter().map(|point| stretch.source(point)) {
-            let tube = (point.x.hypot(point.y) - TORUS_MAJOR).hypot(point.z);
-            assert!(
-                (tube - TORUS_MINOR).abs() <= ON_SURFACE,
-                "{point:?} lies off the torus"
-            );
-            assert!(
-                within_sector(point, sweeps[0]),
-                "{point:?} lies outside the patch"
-            );
-            assert!(
-                (-ON_SURFACE..=TORUS_MINOR * sweeps[1].sin() + ON_SURFACE).contains(&point.z),
-                "{point:?} lies outside the patch"
-            );
+            assert_on_torus_patch(point, sweeps);
         }
     }
 }
@@ -606,19 +517,7 @@ fn a_torus_patch_with_a_reversed_parameter_frame_writes_a_rational_support_in_it
     let (points, ends) = boundary(&read);
     assert_parameter_loop_closes(&ends);
     for point in points {
-        let tube = (point.x.hypot(point.y) - TORUS_MAJOR).hypot(point.z);
-        assert!(
-            (tube - TORUS_MINOR).abs() <= ON_SURFACE,
-            "{point:?} lies off the torus"
-        );
-        assert!(
-            within_sector(point, sweeps[0]),
-            "{point:?} lies outside the patch"
-        );
-        assert!(
-            (-ON_SURFACE..=TORUS_MINOR * sweeps[1].sin() + ON_SURFACE).contains(&point.z),
-            "{point:?} lies outside the patch"
-        );
+        assert_on_torus_patch(point, sweeps);
     }
 }
 
@@ -650,9 +549,14 @@ fn cut_cylinder_sector(sweep: f64, bottom_pcurve: bool) -> CadIr {
     for (key, angle) in [("start", 0.0), ("end", sweep)] {
         let base = azimuth(angle).scale(CYLINDER_RADIUS);
         let top = cut_point(angle);
-        sheet.vertex(&format!("base-{key}"), Point3::new(base.x, base.y, 0.0));
-        sheet.vertex(&format!("top-{key}"), top);
-        sheet.edge(
+        push_vertex(
+            &mut sheet.ir,
+            &format!("base-{key}"),
+            Point3::new(base.x, base.y, 0.0),
+        );
+        push_vertex(&mut sheet.ir, &format!("top-{key}"), top);
+        push_edge(
+            &mut sheet.ir,
             key,
             SolvedCurveGeometry::Line(
                 LineCurve::try_new(Point3::new(base.x, base.y, 0.0), z_axis())
@@ -662,7 +566,8 @@ fn cut_cylinder_sector(sweep: f64, bottom_pcurve: bool) -> CadIr {
             [&format!("base-{key}"), &format!("top-{key}")],
         );
     }
-    sheet.edge(
+    push_edge(
+        &mut sheet.ir,
         "bottom",
         SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
@@ -677,7 +582,8 @@ fn cut_cylinder_sector(sweep: f64, bottom_pcurve: bool) -> CadIr {
         ["base-start", "base-end"],
     );
     let stretch = CUT_SLOPE.hypot(1.0);
-    sheet.edge(
+    push_edge(
+        &mut sheet.ir,
         "cut",
         SolvedCurveGeometry::Ellipse(
             EllipseCurve::try_new(
@@ -730,16 +636,7 @@ fn written_under(mut ir: CadIr, stretch: Stretch, expected: &[&str]) -> (Vec<Los
     for body in &mut ir.geometry.bodies {
         body.transform = stretch.transform();
     }
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .expect("the document is written");
-    let losses = plan.report().losses.clone();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("the file is written");
+    let (losses, bytes) = written(&ir, IgesVersion::V5_3);
     (losses, decoded_with(&bytes, expected))
 }
 
@@ -1013,13 +910,7 @@ fn a_cylinder_face_that_states_no_loop_is_dropped_for_its_unbounded_domain() {
         .expect("a cylinder"),
     ))
     .loopless();
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .expect("the document is written");
+    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("the document is written");
     let omitted = charged(&plan.report().losses, "iges/writer.face-omitted");
     assert_eq!(omitted.len(), 1, "{omitted:#?}");
     assert!(
@@ -1211,7 +1102,7 @@ fn torus_band_across_the_seam() -> CadIr {
     ));
     let high = TAU - BAND_LOW;
     for (key, v) in [("lower", BAND_LOW), ("upper", high)] {
-        sheet.vertex(key, torus_point(0.0, v));
+        push_vertex(&mut sheet.ir, key, torus_point(0.0, v));
         let parallel = CircleCurve::try_new(
             Point3::new(0.0, 0.0, TORUS_MINOR * v.sin()),
             z_axis(),
@@ -1219,7 +1110,8 @@ fn torus_band_across_the_seam() -> CadIr {
             TORUS_MINOR.mul_add(v.cos(), TORUS_MAJOR),
         )
         .expect("a parallel");
-        sheet.edge(
+        push_edge(
+            &mut sheet.ir,
             key,
             SolvedCurveGeometry::Circle(parallel),
             [0.0, TAU],
@@ -1258,12 +1150,7 @@ fn torus_band_across_the_seam() -> CadIr {
 #[test]
 fn a_torus_band_across_the_tube_seam_takes_its_domain_from_the_side_its_loops_bound() {
     for stretch in [STRETCH, MIRROR_STRETCH] {
-        let read = read_back(torus_band_across_the_seam(), stretch);
-        assert_eq!(read.geometry.faces.len(), 1);
-        let points = support_points(&read)
-            .into_iter()
-            .map(|point| stretch.source(point))
-            .collect::<Vec<_>>();
+        let points = source_support_points(torus_band_across_the_seam(), stretch);
         let mut tube_angles = Vec::new();
         for point in &points {
             let radial = point.x.hypot(point.y) - TORUS_MAJOR;
@@ -1286,12 +1173,50 @@ fn a_torus_band_across_the_tube_seam_takes_its_domain_from_the_side_its_loops_bo
                 "the support misses the parallel at tube angle {bound}"
             );
         }
-        let azimuths = points.iter().map(|point| point.y.atan2(point.x)).collect();
-        assert!(
-            largest_gap(azimuths) <= TURN_GAP,
-            "the face misses azimuths"
-        );
+        assert_every_azimuth(&points);
     }
+}
+
+/// The support points, in source coordinates, of the one face that `ir` reads
+/// back with under `stretch`.
+#[track_caller]
+fn source_support_points(ir: CadIr, stretch: Stretch) -> Vec<Point3> {
+    let read = read_back(ir, stretch);
+    assert_eq!(read.geometry.faces.len(), 1);
+    support_points(&read)
+        .into_iter()
+        .map(|point| stretch.source(point))
+        .collect()
+}
+
+/// Asserts that the azimuths of `points` about `+z` leave no gap wider than
+/// [`TURN_GAP`].
+#[track_caller]
+fn assert_every_azimuth(points: &[Point3]) {
+    let azimuths = points.iter().map(|point| point.y.atan2(point.x)).collect();
+    assert!(
+        largest_gap(azimuths) <= TURN_GAP,
+        "the face misses azimuths"
+    );
+}
+
+/// Asserts that `point` lies on the torus patch whose azimuth and tube angle
+/// sweeps are `sweeps`.
+#[track_caller]
+fn assert_on_torus_patch(point: Point3, sweeps: [f64; 2]) {
+    let tube = (point.x.hypot(point.y) - TORUS_MAJOR).hypot(point.z);
+    assert!(
+        (tube - TORUS_MINOR).abs() <= ON_SURFACE,
+        "{point:?} lies off the torus"
+    );
+    assert!(
+        within_sector(point, sweeps[0]),
+        "{point:?} lies outside the patch"
+    );
+    assert!(
+        (-ON_SURFACE..=TORUS_MINOR * sweeps[1].sin() + ON_SURFACE).contains(&point.z),
+        "{point:?} lies outside the patch"
+    );
 }
 
 /// The map that leaves each point in place.
@@ -1415,7 +1340,11 @@ fn cylinder_band_across_two_periods() -> CadIr {
         .expect("a cylinder"),
     ));
     for (key, height) in [("lower", 0.0), ("upper", BAND_HEIGHT)] {
-        sheet.vertex(key, Point3::new(CYLINDER_RADIUS, 0.0, height));
+        push_vertex(
+            &mut sheet.ir,
+            key,
+            Point3::new(CYLINDER_RADIUS, 0.0, height),
+        );
         let circle = CircleCurve::try_new(
             Point3::new(0.0, 0.0, height),
             z_axis(),
@@ -1423,7 +1352,8 @@ fn cylinder_band_across_two_periods() -> CadIr {
             CYLINDER_RADIUS,
         )
         .expect("a circle");
-        sheet.edge(
+        push_edge(
+            &mut sheet.ir,
             key,
             SolvedCurveGeometry::Circle(circle),
             [0.0, TAU],
@@ -1458,12 +1388,7 @@ fn cylinder_band_across_two_periods() -> CadIr {
 #[test]
 fn a_face_whose_loops_lie_one_turn_apart_moves_them_into_one_period() {
     for stretch in [STRETCH, MIRROR_STRETCH] {
-        let read = read_back(cylinder_band_across_two_periods(), stretch);
-        assert_eq!(read.geometry.faces.len(), 1);
-        let points = support_points(&read)
-            .into_iter()
-            .map(|point| stretch.source(point))
-            .collect::<Vec<_>>();
+        let points = source_support_points(cylinder_band_across_two_periods(), stretch);
         for point in &points {
             assert!(
                 (point.x.hypot(point.y) - CYLINDER_RADIUS).abs() <= ON_SURFACE,
@@ -1482,11 +1407,7 @@ fn a_face_whose_loops_lie_one_turn_apart_moves_them_into_one_period() {
                 "the support misses the circle at height {height}"
             );
         }
-        let azimuths = points.iter().map(|point| point.y.atan2(point.x)).collect();
-        assert!(
-            largest_gap(azimuths) <= TURN_GAP,
-            "the face misses azimuths"
-        );
+        assert_every_azimuth(&points);
     }
 }
 
@@ -1514,7 +1435,7 @@ fn torus_bands_on_a_common_parallel() -> CadIr {
         ("common", -BAND_LOW),
         ("upper", SECOND_BAND_HIGH),
     ] {
-        sheet.vertex(key, torus_point(0.0, v));
+        push_vertex(&mut sheet.ir, key, torus_point(0.0, v));
         let parallel = CircleCurve::try_new(
             Point3::new(0.0, 0.0, TORUS_MINOR * v.sin()),
             z_axis(),
@@ -1522,7 +1443,8 @@ fn torus_bands_on_a_common_parallel() -> CadIr {
             TORUS_MINOR.mul_add(v.cos(), TORUS_MAJOR),
         )
         .expect("a parallel");
-        sheet.edge(
+        push_edge(
+            &mut sheet.ir,
             key,
             SolvedCurveGeometry::Circle(parallel),
             [0.0, TAU],
@@ -1672,7 +1594,7 @@ fn sphere_cap() -> CadIr {
     ));
     let height = r * CAP_LATITUDE.sin();
     let radius = r * CAP_LATITUDE.cos();
-    sheet.vertex("seam", Point3::new(radius, 0.0, height));
+    push_vertex(&mut sheet.ir, "seam", Point3::new(radius, 0.0, height));
     let parallel = CircleCurve::try_new(
         Point3::new(0.0, 0.0, height),
         z_axis(),
@@ -1680,7 +1602,8 @@ fn sphere_cap() -> CadIr {
         radius,
     )
     .expect("a parallel");
-    sheet.edge(
+    push_edge(
+        &mut sheet.ir,
         "parallel",
         SolvedCurveGeometry::Circle(parallel),
         [0.0, TAU],

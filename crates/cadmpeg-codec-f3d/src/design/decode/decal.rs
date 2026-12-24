@@ -7,6 +7,7 @@ use crate::bytes::typed_local_reference;
 use crate::container::ContainerScan;
 use crate::design::decode::image::{embedded_image_asset, image_media_type};
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::metastream::next_indexed_record_offset;
 
 use crate::ids;
@@ -263,8 +264,9 @@ const PLACEMENT_REFERENCE_SEPARATORS: [usize; 2] = [0, 1];
 /// Zero-run lengths between the second trailing reference and the normal.
 const PLACEMENT_NORMAL_GAPS: [usize; 2] = [4, 5];
 
-/// Byte length of a marked record reference: `01`, a u32 record index, and six zero bytes.
-const MARKED_REFERENCE_LEN: usize = 11;
+/// The magnitude above which a stored `(u, v)` pair marks a display-mesh vertex
+/// outside the decal.
+const PLACEMENT_OUTSIDE_PAIR: f32 = 1.0e6;
 
 /// The class tag of a record at `at` that carries the image-asset record index
 /// and the fixed prefix of a Decal placement record.
@@ -279,6 +281,30 @@ fn decal_placement_prefix(bytes: &[u8], at: usize, asset_record_index: u32) -> O
     }
     marked_record_reference(bytes, at + decal_placement::LEADING_REFERENCE)?;
     Some(class_tag)
+}
+
+/// The `(u, v)` pairs of the vertices of each covered triangle. A triangle with
+/// a vertex outside the decal, or outside the pairs, has none.
+fn covered_triangles<'a>(
+    pairs: &'a [u8],
+    indices: &'a [u8],
+) -> impl Iterator<Item = Option<[[f32; 2]; 3]>> + 'a {
+    let corner = |index: usize| -> Option<[f32; 2]> {
+        let at = usize::try_from(View::u32_le_at(indices, index.checked_mul(4)?)?)
+            .ok()?
+            .checked_mul(8)?;
+        let pair = [
+            View::f32_le_at(pairs, at)?,
+            View::f32_le_at(pairs, at.checked_add(4)?)?,
+        ];
+        pair.iter()
+            .all(|value| value.abs() <= PLACEMENT_OUTSIDE_PAIR)
+            .then_some(pair)
+    };
+    (0..indices.len().div_ceil(12)).map(move |triangle| {
+        let first = triangle * 3;
+        Some([corner(first)?, corner(first + 1)?, corner(first + 2)?])
+    })
 }
 
 /// The placement frame of the record at `at` and the offset of the record that follows it.
@@ -297,6 +323,7 @@ fn parse_decal_placement_record(
         bytes.len().checked_sub(pairs_at)?,
     )?;
     let mut cursor = pairs_at.checked_add(pairs.checked_mul(8)?)?;
+    let pairs = bytes.get(pairs_at..cursor)?;
     let ordinal = View::u32_le_at(bytes, cursor)?;
     cursor += 4;
     let axis = |at: usize| -> Option<[f64; 3]> {
@@ -369,25 +396,26 @@ fn parse_decal_placement_record(
             {
                 return None;
             }
-            Some((
-                DesignDecalPlacement {
-                    byte_offset,
-                    class_tag: class_tag.to_owned(),
-                    vertex_count,
-                    ordinal,
-                    u_axis,
-                    v_axis,
-                    flag_bytes: flag_bytes.into(),
-                    reference_separator: u8::try_from(separator).ok()?,
-                    normal_gap: u8::try_from(gap).ok()?,
-                    normal,
-                    origin,
-                    image_name,
-                    triangle_index_count,
-                },
-                end,
-            ))
-            .filter(|(placement, _)| placement.admit(u64::MAX).is_ok())
+            let mut placement = DesignDecalPlacement {
+                byte_offset,
+                class_tag: class_tag.to_owned(),
+                vertex_count,
+                ordinal,
+                u_axis,
+                v_axis,
+                flag_bytes: flag_bytes.into(),
+                reference_separator: u8::try_from(separator).ok()?,
+                normal_gap: u8::try_from(gap).ok()?,
+                normal,
+                origin,
+                image_name,
+                triangle_index_count,
+                outward_normal: false,
+            };
+            placement.admit(u64::MAX).ok()?;
+            placement.outward_normal =
+                placement.turns_about_normal(covered_triangles(pairs, bytes.get(indices_at..end)?));
+            Some((placement, end))
         });
     let frame = frames.next()?;
     frames.next().is_none().then_some(frame)
@@ -613,6 +641,33 @@ pub(crate) mod tests {
         }
     }
 
+    /// The first and the last vertex of the triangle are (0.25, 0.75) and
+    /// (0.5, 0.5).
+    #[test]
+    fn the_turn_of_the_covered_triangles_proves_the_outward_normal() {
+        let base = placement_record(0, 1, 4);
+        let second_pair = 36 + 8;
+        let first_index = base.len() - 3 * 4;
+        let outward = |pair: [f32; 2], index: u32| {
+            let mut record = base.clone();
+            for (at, value) in [second_pair, second_pair + 4].into_iter().zip(pair) {
+                record[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            record[first_index..first_index + 4].copy_from_slice(&index.to_le_bytes());
+            let image = placed_image(0x01, &record).unwrap();
+            image.placement.expect("placement frame").outward_normal
+        };
+        assert!(outward([0.25, 0.25], 0));
+        for (name, pair, index) in [
+            ("clockwise triangle", [0.75, 0.75], 0),
+            ("triangle without an area", [0.0, 1.0], 0),
+            ("vertex outside the decal", [3.0e7, -6.0e7], 0),
+            ("index past the vertices", [0.25, 0.25], 3),
+        ] {
+            assert!(!outward(pair, index), "{name}");
+        }
+    }
+
     #[test]
     fn decal_placement_record_refuses_deviations_and_keeps_the_image() {
         let base = placement_record(0, 1, 4);
@@ -709,14 +764,8 @@ pub(crate) mod tests {
     }
 
     fn archive(with_image: bool) -> Vec<u8> {
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-        if with_image {
-            zip.start_file(ENTRY, stored).unwrap();
-            zip.write_all(b"PNG").unwrap();
-        }
-        zip.finish().unwrap().into_inner()
+        let entries: &[(&str, &[u8])] = if with_image { &[(ENTRY, b"PNG")] } else { &[] };
+        crate::test_support::zip_fixture::manifest_archive(entries)
     }
 
     fn project(archive: &[u8], image: &DesignDecalImage) -> (Vec<Asset>, Vec<LossNote>) {

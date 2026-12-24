@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::test_support::native_fixture::f3d_native_mut;
+use crate::test_support::operand_group_frame;
 
 #[test]
 fn only_a_face_recipe_kind_states_a_program_operand_length() {
@@ -88,8 +89,7 @@ fn face_operand_group(
         identity::Located,
         topology::construction::{
             DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
-            DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
-            DesignConstructionOperandRole,
+            DesignConstructionOperandGroupFrame, DesignConstructionOperandRole,
         },
     };
     DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
@@ -104,24 +104,8 @@ fn face_operand_group(
             offset: 826,
         }],
         lost_edge_references: Vec::new(),
-        frame: DesignConstructionOperandGroupFrame::try_from(
-            DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 821,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
-                trailing_records: Vec::new(),
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
-                opaque_index: 1,
-                opaque_index_offset: 858,
-                opaque_scalar: 0.0,
-                opaque_scalar_offset: 862,
-                variant: false,
-                closing_flag: false,
-            },
-        )
-        .unwrap(),
+        frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(821, 858))
+            .unwrap(),
         operand_role: DesignConstructionOperandRole::Other(role),
         role_offset: 840,
         paired_class_tag: "258".to_owned().try_into().unwrap(),
@@ -193,10 +177,7 @@ fn operand_ir(
                 } else {
                     vec![1, 2, 100]
                 });
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let class_tag = DesignClassTag::try_from("365".to_owned()).unwrap();
@@ -282,15 +263,13 @@ fn operand_ir(
 fn frame_findings(
     (ir, operand_id): &(cadmpeg_ir::CadIr, String),
 ) -> Vec<cadmpeg_ir::report::check::Finding> {
-    crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, ir).expect("validate the native namespace")
-    })
-    .into_iter()
-    .filter(|finding| {
-        finding.message == "Fusion Design face operand has an invalid scope or recipe frame"
-            && finding.entity.as_deref() == Some(operand_id.as_str())
-    })
-    .collect::<Vec<_>>()
+    super::native_findings(ir)
+        .into_iter()
+        .filter(|finding| {
+            finding.message == "Fusion Design face operand has an invalid scope or recipe frame"
+                && finding.entity.as_deref() == Some(operand_id.as_str())
+        })
+        .collect::<Vec<_>>()
 }
 
 /// The invalid-frame findings of the `operand_ir` fixture.

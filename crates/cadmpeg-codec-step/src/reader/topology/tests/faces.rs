@@ -4,78 +4,74 @@
 #![allow(clippy::default_trait_access)]
 
 use crate::ids::kind;
-use std::io::Cursor;
+use crate::test_support::has_loss;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use crate::export::write_step;
 use crate::ids;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::export;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::{assert_valid, reports_loss};
+use crate::StepSchema;
+
+/// The surface `id`.
+#[track_caller]
+fn surface_of<'a>(ir: &'a cadmpeg_ir::CadIr, id: &str) -> &'a cadmpeg_ir::geometry::Surface {
+    ir.geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id.as_str() == id)
+        .unwrap_or_else(|| panic!("no surface {id}"))
+}
+
+/// The plane of the surface `id`.
+#[track_caller]
+fn plane_of<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    id: &str,
+) -> &'a cadmpeg_ir::geometry::analytic::PlaneSurface {
+    let surface = surface_of(ir, id);
+    let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.geometry.solved() else {
+        panic!("{id} is not a plane: {:?}", surface.geometry);
+    };
+    plane
+}
 
 #[test]
 fn base_face_with_polygon_loop_gets_an_inferred_plane() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#25=EDGE_LOOP('',(#22,#23,#24));",
-                "#25=POLY_LOOP('',(#3,#4,#5));",
-            )
-            .replace(
-                "#29=ADVANCED_FACE('',(#26),#28,.T.);",
-                "#29=FACE('',(#26));",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode base face");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#25=EDGE_LOOP('',(#22,#23,#24));",
+            "#25=POLY_LOOP('',(#3,#4,#5));",
+        )
+        .replace(
+            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
+            "#29=FACE('',(#26));",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
-    let surface = decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "step:data:surface#implicit-face-29")
-        .expect("implicit face plane");
-    let Some(SolvedSurfaceGeometry::Plane(plane_surface)) = surface.geometry.solved() else {
-        panic!("implicit face did not produce a plane");
-    };
+    let plane_surface = plane_of(decoded.ir(), "step:data:surface#implicit-face-29");
     let origin = plane_surface.origin();
     let normal = plane_surface.frame().axis().as_raw();
     let u_axis = plane_surface.frame().reference().as_raw();
     assert_eq!(*normal, Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(*origin, Point3::new(10.0 / 3.0, 10.0 / 3.0, 0.0));
     assert_eq!(*u_axis, Vector3::new(1.0, 0.0, 0.0));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn implicit_face_plane_uses_poly_loop_orientation_and_rejects_non_planar_points() {
-    let source = String::from_utf8(include_bytes!("data/tp06_implicit_face_plane.p21").to_vec())
-        .expect("fixture is UTF-8");
-    let base = StepCodec::default()
-        .decode(&mut Cursor::new(source.clone()), &DecodeOptions::default())
-        .expect("decode implicit face witness");
-    let base_surface = base
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "step:data:surface#implicit-face-8")
-        .expect("base implicit plane");
-    let Some(SolvedSurfaceGeometry::Plane(plane_surface)) = base_surface.geometry.solved() else {
-        panic!("base face did not produce a plane");
-    };
+    let source = include_str!("data/tp06_implicit_face_plane.p21").to_owned();
+    let base = decode_source(source.clone());
+    let plane_surface = plane_of(base.ir(), "step:data:surface#implicit-face-8");
     let origin = plane_surface.origin().get();
     let normal = *plane_surface.frame().axis().as_raw();
     assert_eq!(normal, Vector3::new(0.0, 0.0, 1.0));
@@ -85,32 +81,19 @@ fn implicit_face_plane_uses_poly_loop_orientation_and_rejects_non_planar_points(
         "#6=POLY_LOOP('outer',(#3,#4,#5,#11));",
         "#6=POLY_LOOP('outer',(#4,#5,#11,#3));",
     );
-    let rotated = StepCodec::default()
-        .decode(&mut Cursor::new(rotated), &DecodeOptions::default())
-        .expect("decode rotated implicit face witness");
-    let rotated_surface = rotated
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "step:data:surface#implicit-face-8")
-        .expect("rotated implicit plane");
-    assert_eq!(rotated_surface.geometry, base_surface.geometry);
+    let rotated = decode_source(rotated);
+    let rotated_surface = surface_of(rotated.ir(), "step:data:surface#implicit-face-8");
+    assert_eq!(
+        rotated_surface.geometry,
+        surface_of(base.ir(), "step:data:surface#implicit-face-8").geometry
+    );
 
     let reversed = source.replace(
         "#7=FACE_OUTER_BOUND('outer',#6,.T.);",
         "#7=FACE_OUTER_BOUND('outer',#6,.F.);",
     );
-    let reversed = StepCodec::default()
-        .decode(&mut Cursor::new(reversed), &DecodeOptions::default())
-        .expect("decode reversed implicit face witness");
-    let reversed_surface = reversed
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "step:data:surface#implicit-face-8")
-        .expect("reversed implicit plane");
+    let reversed = decode_source(reversed);
+    let reversed_surface = surface_of(reversed.ir(), "step:data:surface#implicit-face-8");
     let Some(SolvedSurfaceGeometry::Plane(plane_surface)) = reversed_surface.geometry.solved()
     else {
         panic!("reversed face did not produce a plane");
@@ -122,9 +105,7 @@ fn implicit_face_plane_uses_poly_loop_orientation_and_rejects_non_planar_points(
         "#5=CARTESIAN_POINT('c',(4.,3.,0.));",
         "#5=CARTESIAN_POINT('c',(4.,3.,1.));",
     );
-    let non_planar = StepCodec::default()
-        .decode(&mut Cursor::new(non_planar), &DecodeOptions::default())
-        .expect("decode non-planar implicit face witness");
+    let non_planar = decode_source(non_planar);
     assert!(non_planar.ir().geometry.bodies.is_empty());
     assert!(!non_planar
         .ir()
@@ -132,20 +113,17 @@ fn implicit_face_plane_uses_poly_loop_orientation_and_rejects_non_planar_points(
         .surfaces
         .iter()
         .any(|surface| surface.id.as_str() == "step:data:surface#implicit-face-8"));
-    assert!(non_planar.report().losses.iter().any(|loss| {
-        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-            && loss.message.contains(" rejected: ")
-            && loss.message.contains("implicit face plane")
-    }));
+    assert!(has_loss(
+        &non_planar.report().losses,
+        cadmpeg_ir::unknown::part::record_undecoded_kind(),
+        &[" rejected: ", "implicit face plane"]
+    ));
 }
 
 #[test]
 fn complex_face_bound_partials_keep_attributes_when_reordered() {
-    let source = String::from_utf8(include_bytes!("data/tp08_face_bound_partial.p21").to_vec())
-        .expect("fixture is UTF-8");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source.clone()), &DecodeOptions::default())
-        .expect("decode complex face-bound witness");
+    let source = include_str!("data/tp08_face_bound_partial.p21").to_owned();
+    let decoded = decode_source(source.clone());
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
     assert_eq!(decoded.ir().geometry.loops.len(), 1);
@@ -172,9 +150,7 @@ fn complex_face_bound_partials_keep_attributes_when_reordered() {
         "#7=(FACE_BOUND('outer',#6,.T.) FACE_OUTER_BOUND());",
         "#7=(FACE_OUTER_BOUND() FACE_BOUND('outer',#6,.T.));",
     );
-    let reordered = StepCodec::default()
-        .decode(&mut Cursor::new(reordered), &DecodeOptions::default())
-        .expect("decode reordered complex face-bound witness");
+    let reordered = decode_source(reordered);
     assert!(reordered
         .report()
         .losses
@@ -200,18 +176,13 @@ fn complex_face_bound_partials_keep_attributes_when_reordered() {
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
             )
     }));
-    let validation =
-        cadmpeg_ir::validate_neutral(reordered.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(reordered.ir());
 }
 
 #[test]
 fn edge_loop_without_explicit_surface_rejects_implicit_plane() {
-    let source = String::from_utf8(include_bytes!("data/tp06_edge_loop_base_face.p21").to_vec())
-        .expect("fixture is UTF-8");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode edge-loop base-face witness");
+    let source = include_str!("data/tp06_edge_loop_base_face.p21").to_owned();
+    let decoded = decode_source(source);
 
     assert!(decoded.ir().geometry.bodies.is_empty());
     assert!(decoded
@@ -220,33 +191,29 @@ fn edge_loop_without_explicit_surface_rejects_implicit_plane() {
         .surfaces
         .iter()
         .all(|surface| surface.id.as_str() != "step:data:surface#implicit-face-26"));
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-            && loss.message.contains(" rejected: ")
-            && loss.message.contains("implicit face plane")
-    }));
+    assert!(has_loss(
+        &decoded.report().losses,
+        cadmpeg_ir::unknown::part::record_undecoded_kind(),
+        &[" rejected: ", "implicit face plane"]
+    ));
 }
 
 #[test]
 fn non_planar_base_face_is_rejected_without_an_inferred_surface() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#25=EDGE_LOOP('',(#22,#23,#24));",
-                "#25=POLY_LOOP('',(#3,#4,#5));",
-            )
-            .replace(
-                "#29=ADVANCED_FACE('',(#26),#28,.T.);",
-                "#29=FACE('',(#26));",
-            )
-            .replace(
-                "#25=POLY_LOOP('',(#3,#4,#5));",
-                "#70=CARTESIAN_POINT('',(5.,5.,1.));\n#25=POLY_LOOP('',(#3,#4,#5,#70));",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode non-planar base face");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#25=EDGE_LOOP('',(#22,#23,#24));",
+            "#25=POLY_LOOP('',(#3,#4,#5));",
+        )
+        .replace(
+            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
+            "#29=FACE('',(#26));",
+        )
+        .replace(
+            "#25=POLY_LOOP('',(#3,#4,#5));",
+            "#70=CARTESIAN_POINT('',(5.,5.,1.));\n#25=POLY_LOOP('',(#3,#4,#5,#70));",
+        );
+    let decoded = decode_source(source);
 
     assert!(decoded.ir().geometry.bodies.is_empty());
     assert!(!decoded
@@ -255,47 +222,34 @@ fn non_planar_base_face_is_rejected_without_an_inferred_surface() {
         .surfaces
         .iter()
         .any(|surface| surface.id.as_str() == "step:data:surface#implicit-face-29"));
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-            && loss.message.contains(" rejected: ")
-    }));
+    assert!(has_loss(
+        &decoded.report().losses,
+        cadmpeg_ir::unknown::part::record_undecoded_kind(),
+        &[" rejected: "]
+    ));
 }
 
 #[test]
 fn complex_outer_face_bound_uses_inherited_attributes() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#26=FACE_OUTER_BOUND('',#25,.T.);",
-                "#26=(FACE_BOUND('',#25,.T.) FACE_OUTER_BOUND());",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex face bound");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
+        "#26=FACE_OUTER_BOUND('',#25,.T.);",
+        "#26=(FACE_BOUND('',#25,.T.) FACE_OUTER_BOUND());",
+    );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
-    let surface = decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "step:data:surface#28")
-        .expect("explicit face plane");
+    let surface = surface_of(decoded.ir(), "step:data:surface#28");
     assert!(matches!(
         surface.geometry,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
     ));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn implicit_face_plane_uses_all_coplanar_poly_loops() {
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "#25=EDGE_LOOP('',(#22,#23,#24));",
             "#25=POLY_LOOP('',(#3,#4,#5));",
@@ -304,58 +258,23 @@ fn implicit_face_plane_uses_all_coplanar_poly_loops() {
             "#29=ADVANCED_FACE('',(#26),#28,.T.);",
             "#70=CARTESIAN_POINT('',(2.,2.,0.));\n#71=CARTESIAN_POINT('',(2.,3.,0.));\n#72=CARTESIAN_POINT('',(3.,2.,0.));\n#73=POLY_LOOP('',(#70,#71,#72));\n#74=FACE_BOUND('',#73,.F.);\n#29=FACE('',(#74,#26));",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode base face with a hole");
+    let decoded = decode_source(source);
 
-    let surface = decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "step:data:surface#implicit-face-29")
-        .expect("implicit face plane");
-    let Some(SolvedSurfaceGeometry::Plane(plane_surface)) = surface.geometry.solved() else {
-        panic!("implicit face did not produce a plane");
-    };
+    let plane_surface = plane_of(decoded.ir(), "step:data:surface#implicit-face-29");
     let origin = plane_surface.origin().get();
     let normal = *plane_surface.frame().axis().as_raw();
     assert_eq!(normal, Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(origin, Point3::new(17.0 / 6.0, 17.0 / 6.0, 0.0));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn implicit_face_plane_is_independent_of_coplanar_bound_set_order() {
-    let first = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("data/tp06_coplanar_bounds_first.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode coplanar first-order witness");
-    let reordered = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("data/tp06_coplanar_bounds_reordered.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode coplanar reordered witness");
+    let first = decode_source(include_bytes!("data/tp06_coplanar_bounds_first.p21"));
+    let reordered = decode_source(include_bytes!("data/tp06_coplanar_bounds_reordered.p21"));
 
-    let first_surface = first
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "step:data:surface#implicit-face-14")
-        .expect("first implicit face plane");
-    let reordered_surface = reordered
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "step:data:surface#implicit-face-14")
-        .expect("reordered implicit face plane");
+    let first_surface = surface_of(first.ir(), "step:data:surface#implicit-face-14");
+    let reordered_surface = surface_of(reordered.ir(), "step:data:surface#implicit-face-14");
     assert_eq!(first_surface.geometry, reordered_surface.geometry);
     assert_eq!(first.ir().geometry.bodies.len(), 1);
     assert_eq!(reordered.ir().geometry.bodies.len(), 1);
@@ -375,17 +294,15 @@ fn implicit_face_plane_rejects_non_coplanar_poly_loop_bounds_in_any_order() {
         include_bytes!("data/tp06_non_coplanar_bounds_first.p21").as_slice(),
         include_bytes!("data/tp06_non_coplanar_bounds_reordered.p21").as_slice(),
     ] {
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(input), &DecodeOptions::default())
-            .expect("decode non-coplanar witness");
+        let decoded = decode_source(input);
         assert!(decoded.ir().geometry.bodies.is_empty());
         assert!(decoded.ir().geometry.faces.is_empty());
         assert!(decoded.ir().geometry.surfaces.is_empty());
-        assert!(decoded.report().losses.iter().any(|loss| {
-            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-                && loss.message.contains(" rejected: ")
-                && loss.message.contains("implicit face plane")
-        }));
+        assert!(has_loss(
+            &decoded.report().losses,
+            cadmpeg_ir::unknown::part::record_undecoded_kind(),
+            &[" rejected: ", "implicit face plane"]
+        ));
         let (stubs, unknown_ids): (BTreeSet<_>, BTreeSet<_>) = decoded
             .ir()
             .native_unknowns("step")
@@ -412,86 +329,63 @@ fn implicit_face_plane_rejects_non_coplanar_poly_loop_bounds_in_any_order() {
 
 #[test]
 fn nearly_collinear_implicit_face_is_rejected_without_a_fabricated_plane() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#5=CARTESIAN_POINT('',(0.,10.,0.));",
-                "#5=CARTESIAN_POINT('',(20.,0.0000000000002,0.));",
-            )
-            .replace(
-                "#29=ADVANCED_FACE('',(#26),#28,.T.);",
-                "#29=FACE('',(#26));",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode nearly collinear base face");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#5=CARTESIAN_POINT('',(0.,10.,0.));",
+            "#5=CARTESIAN_POINT('',(20.,0.0000000000002,0.));",
+        )
+        .replace(
+            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
+            "#29=FACE('',(#26));",
+        );
+    let decoded = decode_source(source);
 
     assert!(decoded.ir().geometry.bodies.is_empty());
     assert!(decoded.ir().geometry.surfaces.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-            && loss.message.contains(" rejected: ")
-            && loss.message.contains("implicit face plane")
-    }));
+    assert!(has_loss(
+        &decoded.report().losses,
+        cadmpeg_ir::unknown::part::record_undecoded_kind(),
+        &[" rejected: ", "implicit face plane"]
+    ));
 }
 
 #[test]
 fn implicit_face_plane_keeps_base_orientation_across_oriented_face() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#25=EDGE_LOOP('',(#22,#23,#24));",
-                "#25=POLY_LOOP('',(#3,#4,#5));",
-            )
-            .replace(
-                "#29=ADVANCED_FACE('',(#26),#28,.T.);",
-                "#29=FACE('',(#26));",
-            )
-            .replace("#30=OPEN_SHELL('',(#29));", "#30=OPEN_SHELL('',(#34));")
-            .replace(
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));\n#34=ORIENTED_FACE('',#29,.F.);",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode oriented base face");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#25=EDGE_LOOP('',(#22,#23,#24));",
+            "#25=POLY_LOOP('',(#3,#4,#5));",
+        )
+        .replace(
+            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
+            "#29=FACE('',(#26));",
+        )
+        .replace("#30=OPEN_SHELL('',(#29));", "#30=OPEN_SHELL('',(#34));")
+        .replace(
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));\n#34=ORIENTED_FACE('',#29,.F.);",
+        );
+    let decoded = decode_source(source);
 
-    let surface = decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "step:data:surface#implicit-face-34")
-        .expect("implicit face plane");
-    let Some(SolvedSurfaceGeometry::Plane(plane_surface)) = surface.geometry.solved() else {
-        panic!("implicit face did not produce a plane");
-    };
+    let plane_surface = plane_of(decoded.ir(), "step:data:surface#implicit-face-34");
     let normal = *plane_surface.frame().axis().as_raw();
     assert_eq!(normal, Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(
         decoded.ir().geometry.faces[0].sense,
         cadmpeg_ir::topology::Sense::Forward
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn oriented_face_subtype_composes_face_orientation() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace("#30=OPEN_SHELL('',(#29));", "#30=OPEN_SHELL('',(#34));")
-            .replace(
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));\n#34=ORIENTED_FACE('',#29,.F.);",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode oriented face");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#30=OPEN_SHELL('',(#29));", "#30=OPEN_SHELL('',(#34));")
+        .replace(
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));\n#34=ORIENTED_FACE('',#29,.F.);",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
@@ -505,23 +399,18 @@ fn oriented_face_subtype_composes_face_orientation() {
         .coedges
         .iter()
         .all(|coedge| coedge.sense == cadmpeg_ir::topology::Sense::Forward));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn nested_oriented_faces_compose_back_to_the_base_orientation() {
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace("#30=OPEN_SHELL('',(#29));", "#30=OPEN_SHELL('',(#35));")
         .replace(
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));\n#34=ORIENTED_FACE('',#29,.F.);\n#35=ORIENTED_FACE('',#34,.F.);",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode nested oriented faces");
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
@@ -535,45 +424,33 @@ fn nested_oriented_faces_compose_back_to_the_base_orientation() {
         .coedges
         .iter()
         .all(|coedge| coedge.sense == cadmpeg_ir::topology::Sense::Reversed));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn subface_subtype_reuses_parent_surface_and_own_bounds() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace("#30=OPEN_SHELL('',(#29));", "#30=OPEN_SHELL('',(#34));")
-            .replace(
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));\n#34=SUBFACE('',(#26),#29);",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode subface");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#30=OPEN_SHELL('',(#29));", "#30=OPEN_SHELL('',(#34));")
+        .replace(
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));\n#34=SUBFACE('',(#26),#29);",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn complex_advanced_face_uses_its_explicit_surface_carrier() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace("#28=PLANE('',#27);", "#28=CYLINDRICAL_SURFACE('',#27,5.);")
-            .replace(
-                "#29=ADVANCED_FACE('',(#26),#28,.T.);",
-                "#29=(FACE('',(#26)) FACE_SURFACE('',#28,.T.) ADVANCED_FACE());",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex advanced face");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#28=PLANE('',#27);", "#28=CYLINDRICAL_SURFACE('',#27,5.);")
+        .replace(
+            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
+            "#29=(FACE('',(#26)) FACE_SURFACE('',#28,.T.) ADVANCED_FACE());",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert!(decoded.ir().geometry.surfaces.iter().any(|surface| {
@@ -583,42 +460,33 @@ fn complex_advanced_face_uses_its_explicit_surface_carrier() {
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))
             )
     }));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn connected_face_sub_set_validates_and_uses_its_own_members() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-                "#31=FACE_BASED_SURFACE_MODEL('',(#34));",
-            )
-            .replace(
-                "#30=OPEN_SHELL('',(#29));",
-                "#30=CONNECTED_FACE_SET('',(#29));",
-            )
-            .replace(
-                "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
-                "#34=CONNECTED_FACE_SUB_SET('',(#29),#30);",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode connected face subset");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+            "#31=FACE_BASED_SURFACE_MODEL('',(#34));",
+        )
+        .replace(
+            "#30=OPEN_SHELL('',(#29));",
+            "#30=CONNECTED_FACE_SET('',(#29));",
+        )
+        .replace(
+            "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+            "#34=CONNECTED_FACE_SUB_SET('',(#29),#30);",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
-    assert!(!decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("CONNECTED_FACE_SUB_SET #34")));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(!reports_loss(
+        decoded.report(),
+        "CONNECTED_FACE_SUB_SET #34"
+    ));
+    assert_valid(decoded.ir());
 }
 
 #[test]
@@ -688,9 +556,7 @@ pub(crate) fn face_outer_bound_is_canonicalized_ahead_of_inner_bounds() {
     let reversed = format!("(#{inner_bound},#{outer_bound})");
     let reordered = output.replacen(&ordered, &reversed, 1);
     assert_ne!(reordered, output);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(reordered), &DecodeOptions::default())
-        .expect("decode reversed face bounds");
+    let decoded = decode_source(reordered);
     let face = decoded
         .ir()
         .geometry
@@ -728,18 +594,17 @@ fn duplicate_face_outer_bound_witnesses_recover_unspecified_loops_in_any_order()
             6,
         ),
     ] {
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(input), &DecodeOptions::default())
-            .expect("decode duplicate outer-bound witness");
-        assert!(decoded.report().losses.iter().any(|loss| {
-            loss.code == StepLossCode::FaceMultipleOuterBounds.kind()
-                && loss.message.contains("face #10")
-                && loss.message.contains("without outer/inner classification")
-        }));
-        assert!(!decoded.report().losses.iter().any(|loss| {
-            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-                && loss.message.contains(" rejected: ")
-        }));
+        let decoded = decode_source(input);
+        assert!(has_loss(
+            &decoded.report().losses,
+            StepLossCode::FaceMultipleOuterBounds.kind(),
+            &["face #10", "without outer/inner classification"]
+        ));
+        assert!(!has_loss(
+            &decoded.report().losses,
+            cadmpeg_ir::unknown::part::record_undecoded_kind(),
+            &[" rejected: "]
+        ));
         assert_eq!(decoded.ir().geometry.faces.len(), 1);
         assert_eq!(decoded.ir().geometry.loops.len(), 2);
         assert!(cadmpeg_ir::validate_neutral(decoded.ir())
@@ -822,32 +687,18 @@ fn failed_face_bounds_do_not_duplicate_the_shared_surface() {
 
 #[test]
 fn advanced_face_name_transfers_through_inherited_representation_item() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#29=ADVANCED_FACE('',(#26),#28,.T.);",
-                "#29=ADVANCED_FACE('named face',(#26),#28,.T.);",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode named face");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
+        "#29=ADVANCED_FACE('',(#26),#28,.T.);",
+        "#29=ADVANCED_FACE('named face',(#26),#28,.T.);",
+    );
+    let decoded = decode_source(source);
     assert_eq!(
         decoded.ir().geometry.faces[0].name.as_deref(),
         Some("named face")
     );
 
-    let mut output = Vec::new();
-    write_step(
-        decoded.ir(),
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write named face");
-    let roundtrip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode written named face");
+    let output = written_step(decoded.ir(), StepSchema::Ap214).0;
+    let roundtrip = decode_source(output);
     assert_eq!(
         roundtrip.ir().geometry.faces[0].name.as_deref(),
         Some("named face")
@@ -856,15 +707,12 @@ fn advanced_face_name_transfers_through_inherited_representation_item() {
 
 #[test]
 fn complex_advanced_face_name_uses_representation_item_partial() {
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "#29=ADVANCED_FACE('',(#26),#28,.T.);",
             "#29=(FACE('',(#26)) FACE_SURFACE('',#28,.T.) ADVANCED_FACE() REPRESENTATION_ITEM('complex named face'));",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex named face");
+    let decoded = decode_source(source);
     assert_eq!(
         decoded.ir().geometry.faces[0].name.as_deref(),
         Some("complex named face")
@@ -873,14 +721,10 @@ fn complex_advanced_face_name_uses_representation_item_partial() {
 
 #[test]
 fn unsupported_mandatory_carriers_preserve_topology_as_unknown() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace("#16=LINE('',#3,#13);", "#16=UNSUPPORTED_CURVE('',#3);")
-            .replace("#28=PLANE('',#27);", "#28=UNSUPPORTED_SURFACE('',#27);");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode sheet with unknown mandatory carriers");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#16=LINE('',#3,#13);", "#16=UNSUPPORTED_CURVE('',#3);")
+        .replace("#28=PLANE('',#27);", "#28=UNSUPPORTED_SURFACE('',#27);");
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
@@ -912,19 +756,14 @@ fn unsupported_mandatory_carriers_preserve_topology_as_unknown() {
         .losses
         .iter()
         .all(|loss| !loss.message.contains("conflicts with decoded topology")));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 /// The carrier records of `source`, each of which the document must store.
 fn stored_carrier_records(source: String) -> Vec<(String, String)> {
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode sheet with an unread carrier");
+    let decoded = decode_source(source);
     let ir = decoded.ir();
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(ir);
     let stored = ir.native_unknowns("step").expect("opaque records");
     let curves = ir.geometry.curves.iter().filter_map(|curve| {
         let CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record }) = &curve.geometry else {
@@ -987,17 +826,13 @@ fn an_unread_carrier_and_its_record_have_two_identities() {
 
 #[test]
 fn unsupported_surface_carrier_on_face_surface_preserves_topology_as_unknown() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace("#28=PLANE('',#27);", "#28=UNSUPPORTED_SURFACE('',#27);")
-            .replace(
-                "#29=ADVANCED_FACE('',(#26),#28,.T.);",
-                "#29=FACE_SURFACE('',(#26),#28,.T.);",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode FACE_SURFACE with unknown carrier");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#28=PLANE('',#27);", "#28=UNSUPPORTED_SURFACE('',#27);")
+        .replace(
+            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
+            "#29=FACE_SURFACE('',(#26),#28,.T.);",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert!(matches!(
@@ -1011,7 +846,5 @@ fn unsupported_surface_carrier_on_face_surface_preserves_topology_as_unknown() {
         Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: Some(record) }))
             if record.as_str() == "step:data:unsupported_surface#28"
     ));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }

@@ -25,14 +25,11 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::FinitePoint3;
 
+use super::key;
 use crate::xt::emitted::project::site::{transfer_charted_blend_pcurves, DroppedBlendPcurves};
 use crate::xt::emitted::project::ProjectedBrep;
 
 const EPS_PARAMETER: f64 = 1.0e-9;
-
-fn key(name: &str) -> String {
-    format!("test:model:entity#synthetic:{name}")
-}
 
 /// A blend whose cache is the square `0 <= x, y <= 10` of the floor `z = 0`
 /// at `(u, v) = (x / 10, y / 10)`, and an intersection charted along

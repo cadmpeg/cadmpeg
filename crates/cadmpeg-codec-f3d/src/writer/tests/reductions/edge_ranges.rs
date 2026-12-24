@@ -39,6 +39,27 @@ fn cube_with_unranged_edge(end: Point3) -> CadIr {
     ir
 }
 
+/// Make the curve of the first edge of `ir` a straight NURBS from the origin to
+/// `end_x` on the X axis, over the domain 0 to 2.
+fn straighten_first_edge_curve(ir: &mut CadIr, end_x: f64) {
+    let curve = ir.geometry.edges[0].curve().cloned().expect("edge curve");
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|row| row.id == curve)
+        .expect("edge curve row")
+        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 2.0, 2.0],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(end_x, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("a straight NURBS"),
+    ));
+}
+
 /// The geometric-consistency Errors of `ir` about its edge `index` or a
 /// coedge of it.
 fn edge_errors(ir: &CadIr, index: usize) -> Vec<String> {
@@ -186,22 +207,7 @@ fn an_open_edge_on_a_curve_shorter_than_the_allowance_spans_its_domain() {
     // vertex inverts to any parameter: the range comes from the domain's ends.
     let mut ir = cube_with_unranged_edge(Point3::new(0.005, 0.0, 0.0));
     let edge = ir.geometry.edges[0].id.to_string();
-    let curve = ir.geometry.edges[0].curve().cloned().expect("edge curve");
-    ir.geometry
-        .curves
-        .iter_mut()
-        .find(|row| row.id == curve)
-        .expect("edge curve row")
-        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 2.0, 2.0],
-            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.005, 0.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("a short straight NURBS"),
-    ));
+    straighten_first_edge_curve(&mut ir, 0.005);
     let (report, decoded) = write(&ir);
     assert!(
         !record_invalid_names(&report, &edge),
@@ -218,22 +224,7 @@ fn an_open_edge_on_a_curve_shorter_than_the_allowance_spans_its_domain() {
 #[test]
 fn an_open_edge_within_its_own_tolerance_takes_its_range() {
     let mut ir = cube_with_unranged_edge(Point3::new(10.0, 0.01, 0.0));
-    let curve = ir.geometry.edges[0].curve().cloned().expect("edge curve");
-    ir.geometry
-        .curves
-        .iter_mut()
-        .find(|row| row.id == curve)
-        .expect("edge curve row")
-        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 2.0, 2.0],
-            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("a straight NURBS"),
-    ));
+    straighten_first_edge_curve(&mut ir, 10.0);
     ir.geometry.edges[0].tolerance =
         Some(cadmpeg_ir::scalar::PositiveLength::new(0.025).expect("positive"));
     let (report, decoded) = write(&ir);

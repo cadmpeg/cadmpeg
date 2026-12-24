@@ -23,6 +23,19 @@ Constants outside decode bounding (numeric limits, encode/CLI bounds, and non-se
 
 Always use checked arithmetic and treat overflow as excess.
 
+## What a charge counts
+
+A local work cap (`4`) stops work that runs too long. Charge it for the work that runs, when it runs.
+
+- A result that the holder of the budget computed earlier charges nothing when it is used again. The same holds for a step that is skipped. Do not charge the cost of the work that the reuse avoided, and do not run code only to compute that cost.
+- An evaluator charges its own steps, not the steps of a slower evaluator with the same result.
+- A walk charges what it reads. A walk over the states of a history charges the changes of each state that it passes, and the records of a state only where it reads them.
+- The total must not depend on the number of workers or on their timing. Speculative work on a fork charges a budget of the fork, and the commit in item order pays for it once. A fork whose cache reads give another answer in item order runs again.
+- Where independent decodes share a store, such as the saved states of one site, thread timing decides which decode computes an entry. Each decode then pays the recorded work of an entry the first time that it uses the entry.
+- A small bounded table that a thread keeps for speed is not charged, because thread timing decides which use fills it. To fill it must cost at most a fixed multiple of what each use charges.
+
+A session ceiling (`3`) counts the size of the output, not work. Charge it for each record that the decode builds, also when the result comes from a store. Do not charge it for a record that the decode does not build. Records that a walk builds for one step and then drops must fit in what is left, and the session gets their charges back. Where the walk keeps such records for later steps, the records of the next state must fit beside them.
+
 ## Proportional allowances
 
 `max_decompressed_bytes_total`, `max_decompressed_bytes_per_expand`, and `max_retained_bytes` apply an input-proportional allowance: `min(ceiling, base + per_input_byte * input_len)` (overflow clamps to `ceiling`). Input bytes, entities, and recursion depth apply their ceilings directly.
@@ -90,8 +103,6 @@ Sites forwarding a `MAX_*` parameter (CATIA mesh-quotient face slice, zero-entit
 | `cadmpeg-codec-sldprt` | `src/pmi.rs`, `src/pmi/patch_slots.rs` | `PMI_PARSE_WORK_PER_PAYLOAD_BYTE` | `16 * payload_len` | MessagePack PMI parse (`pmi.semantic-parse-capped`). |
 | `cadmpeg-codec-sldprt` | `src/swift.rs` | `SWIFT_FEATURE_WALK_WORK` | `max(1 << 24, 1024 * rows)` | SWIFT feature walks (`pmi.swift-feature-walk-capped`). |
 | `cadmpeg-codec-sldprt` | `src/history/configuration.rs` | `CONFIGURATION_PROJECTION_WORK` | `max(1 << 26, 64 * rows)` | Per-configuration history copy (`config.projection-work-capped`). |
-| `cadmpeg-codec-catia` | `src/solve/mesh_quotient/coordinate_assignment.rs` (3 sites) | `budget.remaining()` | parent remainder | Charging slices that skip scans without exhausting caller. |
-| `cadmpeg-codec-catia` | `src/solve/mesh_quotient/coordinate_assignment.rs` | `component_limit` | derived from `MAX_COORDINATE_CLOSURE_STATES` | Per-component closure budget. |
 | `cadmpeg-ir` | `src/eval.rs` (2 sites) | `DEFAULT_NURBS_SURFACE_INVERSION_WORK` | `1_000_000` | Unbudgeted surface inversion entry points. |
 | `cadmpeg-ir` | `src/eval/admission.rs` | `parent.remaining()` | parent remainder | `within_work_slice` child (`consume_child` charges parent). |
 

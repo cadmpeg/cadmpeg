@@ -5,8 +5,30 @@ use crate::geometry::Nodes;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 use cadmpeg_parasolid::records::PrimaryRecords;
+
+/// Whether the carrier at `index` of stream 0 constructs a surface in `ir`.
+fn construct(
+    ctx: &DecodeContext<'_>,
+    nodes: &Nodes<'_>,
+    ir: &mut CadIr,
+    emitted: &mut Emitted,
+    losses: &mut Vec<LossNote>,
+    index: u32,
+) -> bool {
+    super::construction_surface(
+        ctx,
+        CarrierSource { nodes, stream: 0 },
+        ir,
+        emitted,
+        index,
+        0,
+        losses,
+    )
+    .unwrap()
+}
 
 #[test]
 fn blend_and_offset_carriers_use_shared_evaluation() {
@@ -37,19 +59,14 @@ fn blend_and_offset_carriers_use_shared_evaluation() {
     let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let mut ir = CadIr::empty();
     let mut emitted = Emitted::default();
-    assert!(super::construction_surface(
+    assert!(construct(
         &ctx,
-        CarrierSource {
-            nodes: &nodes,
-            stream: 0
-        },
+        &nodes,
         &mut ir,
         &mut emitted,
-        23,
-        0,
-        &mut Vec::new()
-    )
-    .unwrap());
+        &mut Vec::new(),
+        23
+    ));
     let point = cadmpeg_parasolid::xt::carrier::blend::decoded_surface_point(
         &ctx,
         &ir,
@@ -63,19 +80,14 @@ fn blend_and_offset_carriers_use_shared_evaluation() {
     assert!(point.x.abs() < 1.0e-10);
     assert!((point.y - expected).abs() < 1.0e-10);
     assert!((point.z - expected).abs() < 1.0e-10);
-    assert!(super::construction_surface(
+    assert!(construct(
         &ctx,
-        CarrierSource {
-            nodes: &nodes,
-            stream: 0
-        },
+        &nodes,
         &mut ir,
         &mut emitted,
-        24,
-        0,
-        &mut Vec::new()
-    )
-    .unwrap());
+        &mut Vec::new(),
+        24
+    ));
     let point = cadmpeg_parasolid::xt::carrier::blend::decoded_surface_point(
         &ctx,
         &ir,
@@ -86,32 +98,22 @@ fn blend_and_offset_carriers_use_shared_evaluation() {
     .unwrap()
     .unwrap();
     assert!((point.z - 3.0 * super::MM_PER_METRE).abs() < 1.0e-10);
-    assert!(!super::construction_surface(
+    assert!(!construct(
         &ctx,
-        CarrierSource {
-            nodes: &nodes,
-            stream: 0
-        },
+        &nodes,
         &mut ir,
         &mut emitted,
-        99,
-        0,
-        &mut Vec::new()
-    )
-    .unwrap());
-    assert!(super::construction_surface(
+        &mut Vec::new(),
+        99
+    ));
+    assert!(construct(
         &ctx,
-        CarrierSource {
-            nodes: &nodes,
-            stream: 0
-        },
+        &nodes,
         &mut ir,
         &mut emitted,
-        25,
-        0,
-        &mut Vec::new()
-    )
-    .unwrap());
+        &mut Vec::new(),
+        25
+    ));
     assert!(!ir
         .geometry
         .surfaces
@@ -126,19 +128,14 @@ fn blend_and_offset_carriers_use_shared_evaluation() {
         ir.geometry.curves.len(),
         ir.geometry.procedural_surfaces.len(),
     );
-    assert!(!super::construction_surface(
+    assert!(!construct(
         &ctx,
-        CarrierSource {
-            nodes: &nodes,
-            stream: 0
-        },
+        &nodes,
         &mut ir,
         &mut emitted,
-        26,
-        0,
-        &mut Vec::new()
-    )
-    .unwrap());
+        &mut Vec::new(),
+        26
+    ));
     assert_eq!(
         before,
         (
@@ -231,19 +228,14 @@ fn subtype_e_uses_shared_canal_and_unknown_subtype_is_refused() {
         let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
         let mut ir = CadIr::empty();
         let mut losses = Vec::new();
-        let read = super::construction_surface(
+        let read = construct(
             &ctx,
-            CarrierSource {
-                nodes: &nodes,
-                stream: 0,
-            },
+            &nodes,
             &mut ir,
             &mut Emitted::default(),
-            23,
-            0,
             &mut losses,
-        )
-        .unwrap();
+            23,
+        );
         assert_eq!(read, subtype == b'E');
         if read {
             assert_eq!(losses.len(), 1);
@@ -292,19 +284,14 @@ fn subtype_e_rolls_on_the_zero_radius_canal_of_an_edge() {
     let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
-    assert!(super::construction_surface(
+    assert!(construct(
         &ctx,
-        CarrierSource {
-            nodes: &nodes,
-            stream: 0,
-        },
+        &nodes,
         &mut ir,
         &mut Emitted::default(),
-        23,
-        0,
         &mut losses,
-    )
-    .unwrap());
+        23
+    ));
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
@@ -360,19 +347,14 @@ fn a_blend_with_one_zero_range_is_refused() {
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let mut ir = CadIr::empty();
-    assert!(!super::construction_surface(
+    assert!(!construct(
         &ctx,
-        CarrierSource {
-            nodes: &nodes,
-            stream: 0,
-        },
+        &nodes,
         &mut ir,
         &mut Emitted::default(),
-        23,
-        0,
         &mut Vec::new(),
-    )
-    .unwrap());
+        23
+    ));
 }
 
 #[test]
@@ -390,19 +372,14 @@ fn offset_resolves_swept_support_before_face_emission() {
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let mut ir = CadIr::empty();
-    assert!(super::construction_surface(
+    assert!(construct(
         &ctx,
-        CarrierSource {
-            nodes: &nodes,
-            stream: 0
-        },
+        &nodes,
         &mut ir,
         &mut Emitted::default(),
-        22,
-        0,
-        &mut Vec::new()
-    )
-    .unwrap());
+        &mut Vec::new(),
+        22
+    ));
     let point = cadmpeg_parasolid::xt::carrier::blend::decoded_surface_point(
         &ctx,
         &ir,
@@ -503,19 +480,14 @@ fn an_offset_resolves_a_spun_support_that_follows_it() {
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let mut ir = CadIr::empty();
-    assert!(super::construction_surface(
+    assert!(construct(
         &ctx,
-        CarrierSource {
-            nodes: &nodes,
-            stream: 0
-        },
+        &nodes,
         &mut ir,
         &mut Emitted::default(),
-        4,
-        0,
-        &mut Vec::new()
-    )
-    .unwrap());
+        &mut Vec::new(),
+        4
+    ));
     assert!(ir
         .geometry
         .surfaces
@@ -616,19 +588,14 @@ fn an_offset_follows_the_sense_of_its_b_surface_support() {
         let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
         let mut ir = CadIr::empty();
         let mut emitted = Emitted::default();
-        assert!(super::construction_surface(
+        assert!(construct(
             &ctx,
-            CarrierSource {
-                nodes: &nodes,
-                stream: 0
-            },
+            &nodes,
             &mut ir,
             &mut emitted,
-            40,
-            0,
-            &mut Vec::new()
-        )
-        .unwrap());
+            &mut Vec::new(),
+            40
+        ));
         let point = cadmpeg_parasolid::xt::carrier::blend::decoded_surface_point(
             &ctx,
             &ir,

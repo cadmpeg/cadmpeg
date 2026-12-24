@@ -51,6 +51,7 @@ use crate::native::joint::JointRecord;
 use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord};
 use crate::product::{ProductNodes, UnresolvedLink};
 
+mod bindings;
 mod build_order;
 mod component_mirror;
 mod joints;
@@ -84,6 +85,10 @@ pub(crate) struct Document<'a> {
 /// scope's `unproduced` bodies are stated once the root owns its bodies
 /// ([`state_unproduced`]).
 ///
+/// Returns the loss of each object with a binding that no design parameter
+/// holds, by the object. The caller charges it where the process records do not
+/// read the object's bindings either.
+///
 /// # Errors
 ///
 /// A resource refusal while the restatements are stated.
@@ -95,7 +100,7 @@ pub(crate) fn project(
     assembly: &Assembly<'_>,
     stored_sketches: &sketches::StoredSketches,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<(String, LossNote)>, CodecError> {
     let objects = &document.graph.objects;
     let properties = &document.graph.properties;
     let source = Source::of(objects, properties);
@@ -221,6 +226,11 @@ pub(crate) fn project(
         properties,
         losses,
     );
+    let unheld = bindings::unheld(
+        [&document.read.parameters, &joints.parameters],
+        objects,
+        properties,
+    );
     let design_scope = |current| DesignScope {
         definition,
         roots,
@@ -233,13 +243,13 @@ pub(crate) fn project(
     };
     if !ctx.wants(Product::ModelingHistory) {
         if features.is_empty() && parameters.is_empty() {
-            return Ok(());
+            return Ok(unheld);
         }
         ir.design.containers = containers;
         ir.design.features = features;
         ir.design.parameters = parameters;
         ir.design.scopes.push(design_scope(current));
-        return Ok(());
+        return Ok(unheld);
     }
     let bodies = objects
         .iter()
@@ -284,7 +294,7 @@ pub(crate) fn project(
         );
     }
     if features.is_empty() && parameters.is_empty() {
-        return Ok(());
+        return Ok(unheld);
     }
     let scope = sketches::Scope {
         ctx,
@@ -351,6 +361,7 @@ pub(crate) fn project(
         bodies: &body_containers,
         scope: &scope,
         targets: &sketches.targets,
+        geometry: &ir.geometry,
     };
     for feature in &mut features {
         let Some(read) = history.features.get(&feature.id) else {
@@ -409,7 +420,7 @@ pub(crate) fn project(
         });
     }
     ir.design.scopes.push(design_scope(current));
-    Ok(())
+    Ok(unheld)
 }
 
 /// List as unproduced each body that a definition the scope spans owns and
@@ -425,33 +436,7 @@ pub(crate) fn state_unproduced(ir: &mut CadIr) {
         &ir.model.occurrences,
         &scope.definition,
     );
-    let current = scope
-        .current
-        .iter()
-        .flat_map(|state| &state.bodies)
-        .collect::<BTreeSet<_>>();
-    let bodies = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| &body.id)
-        .collect::<BTreeSet<_>>();
-    let unproduced = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| spanned.contains(&definition.id))
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|instance| &instance.bodies),
-            )
-        })
-        .filter(|body| bodies.contains(body) && !current.contains(body))
-        .cloned()
-        .collect::<BTreeSet<_>>();
+    let unproduced = ir.unproduced_bodies(scope, |definition| spanned.contains(definition));
     ir.design.scopes[0].unproduced = unproduced;
 }
 
@@ -975,13 +960,10 @@ fn feature(
 }
 
 fn native(kind: &str) -> FeatureOperation {
-    FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), kind)
+    FeatureOperation::native(
+        CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), kind)
             .unwrap_or_else(|| cadmpeg_ir::codec_name!("fcstd:feature")),
-        marker: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    }
+    )
 }
 
 /// The feature's operation before its operands are stated: its family where
@@ -997,7 +979,11 @@ fn operation(read: &ReadFeature) -> FeatureOperation {
                 source_settings: BTreeMap::new(),
             };
         }
-        ReadOperation::Native(_) | ReadOperation::Spreadsheet | ReadOperation::Body(_) => {
+        ReadOperation::Native(_)
+        | ReadOperation::Spreadsheet
+        | ReadOperation::Body(_)
+        | ReadOperation::BaseWall(_)
+        | ReadOperation::Fold(_) => {
             return native(&read.kind);
         }
         ReadOperation::FeatureBase(_) | ReadOperation::Refine(_) | ReadOperation::Reverse(_) => {
@@ -1025,6 +1011,8 @@ fn operation(read: &ReadFeature) -> FeatureOperation {
         | ReadOperation::Helix(_)
         | ReadOperation::Section(_)
         | ReadOperation::Projection(_) => OperationFamily::Curve,
+        ReadOperation::BendWall(wall) if wall.wall.is_err() => return native(&read.kind),
+        ReadOperation::BendWall(_) => OperationFamily::SheetMetal,
     };
     FeatureOperation::unresolved(family)
 }

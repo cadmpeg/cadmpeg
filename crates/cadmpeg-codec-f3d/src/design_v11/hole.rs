@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
-    Construction, ConstructionInput, Relation, ScalarDimension, Subject,
+    kinds, Construction, ConstructionInput, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -24,7 +24,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-use super::body::{construction, input, Source, MM_PER_CM};
+use super::body::{input, Source, MM_PER_CM};
 use super::pattern::has_role;
 use super::{extrude, read, selections};
 use crate::design::feature_project::hole::{
@@ -33,7 +33,9 @@ use crate::design::feature_project::hole::{
 use crate::design::feature_project::reverse_normal::{foreign_bodies, unverified_bodies};
 use crate::history::body_closures::stable_ref;
 use crate::loss::F3dLossCode;
-use crate::records::feature::hole::{DesignHoleConstruction, DesignHoleScope};
+use crate::records::feature::hole::{
+    DesignHoleConstruction, DesignHoleScope, POINT_DATA_EDGE_CENTER,
+};
 use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
@@ -115,7 +117,7 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
     let mut hole = Hole {
         positions: positions(stored.point.as_ref(), source),
         start: start(stored.point.as_ref(), source),
-        direction: direction.map(|direction| construction(Vec::new(), Some(direction))),
+        direction: direction.map(|direction| Construction::new(Vec::new(), Some(direction))),
         shape,
         extent,
         standard,
@@ -246,7 +248,7 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
                 .into_iter()
                 .map(|point| {
                     let [x, y, z] = point.map(|value| value.get() * MM_PER_CM);
-                    Some(construction(
+                    Some(Construction::new(
                         Vec::new(),
                         Some(FinitePoint3::new(Point3::new(x, y, z))?),
                     ))
@@ -261,11 +263,112 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
     };
     let references = references(source);
     match placed.as_mut_slice() {
-        [point] => point.inputs = references,
+        [entry] => {
+            let places = edge_places(point, entry, source);
+            entry.inputs = references;
+            entry.inputs.extend(places);
+        }
         _ if references.is_empty() => {}
         _ => source.unstated("the distances of a position"),
     }
     HolePositions::Placed(placed)
+}
+
+/// The edges that point records place the hole on, or at the center of.
+fn edge_places(
+    point: Option<&DesignHoleConstruction>,
+    entry: &Construction<kinds::Point>,
+    source: &mut Source<'_>,
+) -> Vec<ConstructionInput> {
+    const EDGE: &str = "the edge of a position";
+    let locations = point.map_or(&[][..], |point| point.locations.as_slice());
+    let edges = locations
+        .iter()
+        .filter_map(|location| Some((location.reference_type, location.edge.as_ref()?)));
+    let mut inputs = Vec::new();
+    for (reference_type, edge) in edges {
+        let pick = source.read.pick(source.scope, edge.record_index);
+        let ends = pick.witness.as_ref().and_then(|witness| witness.endpoints);
+        let picks = source.selection(vec![pick], EDGE);
+        if reference_type == POINT_DATA_EDGE_CENTER {
+            inputs.push(input(picks, Some((Subject::Whole, Relation::Center))));
+            continue;
+        }
+        let fraction = edge
+            .fraction
+            .map(|fraction| fraction.value)
+            .filter(|fraction| (0.0..=1.0).contains(&fraction.get()));
+        let Some(fraction) = fraction else {
+            source.unstated("the place of a position on its edge");
+            inputs.push(input(picks, Some((Subject::Whole, Relation::Coincident))));
+            continue;
+        };
+        let place = edge_place(fraction.get(), ends, entry.resolved, source);
+        let assumed = match place {
+            EdgePlace::FromStart => None,
+            EdgePlace::FromEnd => Some(
+                "measured from the end of the edge, because its position lies there and not at that place from the start",
+            ),
+            EdgePlace::Open => Some("a fraction of the length of the edge from its start"),
+        };
+        if let Some(reading) = assumed {
+            source.assume(
+                F3dLossCode::HoleEdgeFractionAssumed,
+                format_args!(
+                    "the stored place {} of its position on an edge is read as {reading} (DR-220)",
+                    fraction.get()
+                ),
+            );
+        }
+        inputs.push(ConstructionInput {
+            value: Some(ScalarDimension::Ratio(Dimension::Literal(fraction))),
+            reversed: (place == EdgePlace::FromEnd).then_some(true),
+            ..input(picks, Some((Subject::Whole, Relation::AtParameter)))
+        });
+    }
+    inputs
+}
+
+/// Where the ends of an edge show that a stored place on it lies.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EdgePlace {
+    /// At the fraction of the length from the start of the edge.
+    FromStart,
+    /// At the fraction of the length from the end of the edge.
+    FromEnd,
+    /// The ends do not show the place.
+    Open,
+}
+
+/// Where `entry` lies on an edge with these `ends` and the stored place
+/// `fraction`. The segment between the ends shows every place on a straight
+/// edge, and the places `0` and `1` on a curved one.
+fn edge_place(
+    fraction: f64,
+    ends: Option<[FinitePoint3; 2]>,
+    entry: Option<FinitePoint3>,
+    source: &Source<'_>,
+) -> EdgePlace {
+    let (Some([start, end]), Some(entry)) = (ends, entry) else {
+        return if fraction == 0.0 || fraction == 1.0 {
+            EdgePlace::FromStart
+        } else {
+            EdgePlace::Open
+        };
+    };
+    let (start, end, entry) = (start.get(), end.get(), entry.get());
+    let lies_from = |from: Point3, to: Point3| {
+        from.translated(to.vector_from(from), fraction)
+            .distance(entry)
+            <= source.read.tolerances.linear.get()
+    };
+    if lies_from(start, end) {
+        EdgePlace::FromStart
+    } else if lies_from(end, start) {
+        EdgePlace::FromEnd
+    } else {
+        EdgePlace::Open
+    }
 }
 
 /// The edges that a hole lies at a stored distance from. `RefDimN` is the

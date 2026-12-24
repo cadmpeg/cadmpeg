@@ -2,9 +2,8 @@
 
 mod closure;
 mod decode;
+mod groups;
 mod pcurves;
-
-mod parameter_ranges;
 
 #[test]
 fn b5_derived_field_records_exactness() {
@@ -308,4 +307,40 @@ fn b5_closed_triangle_loops_orient_from_their_edge_senses() {
                 .is_some()
         );
     });
+}
+
+#[test]
+fn oversized_support_pcurve_does_not_mark_edge_exact() {
+    let bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
+    let mut graph = crate::test_support::with_service_context(|ctx| {
+        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
+    })
+    .expect("parse the graph")
+    .expect("closed B5 triangle graph");
+    let member = graph
+        .loops
+        .values()
+        .flat_map(|loop_| &loop_.members)
+        .next()
+        .expect("loop member");
+    let edge = member.edge;
+    let pcurve_id = member.pcurve;
+    graph.edge_parameter_incidences.remove(&edge);
+    let pcurve = graph.pcurves.get_mut(&pcurve_id).expect("pcurve");
+    let last = pcurve.control_points.last_mut().expect("last pole");
+    let [u, v] = last.get();
+    *last = crate::test_support::test_b5::finite_vector([u + 10.0, v]);
+    let payload = cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#test".to_string())
+        .expect("identity grammar");
+    let plan = crate::test_support::with_service_context(|ctx| {
+        super::build_plan(
+            ctx,
+            &graph,
+            &payload,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("build plan")
+    .expect("complete B5 plan");
+    assert!(!plan.exact_support_edges.contains(&edge));
 }

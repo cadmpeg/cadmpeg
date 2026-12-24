@@ -3,23 +3,12 @@
 use super::{context_frame_tail, declaration, handle_pair_block, read_temp_axis, temp_axis};
 use crate::carchive::reader::{Reader, Stop, V};
 use crate::carchive::rules::feature::M12345;
+use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::{put_empty_cstring, put_f64s, put_u32};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use std::collections::HashMap;
 
 /// Runs `check` on a reader over `bytes` of a file of `version`.
 fn with_version<T>(bytes: &[u8], version: u32, check: impl FnOnce(&mut Reader<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    check(&mut Reader::new(
-        &ctx,
-        bytes,
-        0,
-        HashMap::new(),
-        0,
-        Some(version),
-    ))
+    read_with(bytes, Some(version), check)
 }
 
 /// A component sketch entity handle's tail through its version and twelve zero bytes: a u32, u16

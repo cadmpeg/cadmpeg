@@ -28,6 +28,19 @@ fn relation_count(sketches: &[SolvedSketch]) -> usize {
     sketches.iter().map(|sketch| sketch.relations.len()).sum()
 }
 
+/// Takes `count` from `remaining`. A shortfall exhausts the whole budget.
+fn charge(remaining: &mut usize, exhausted: &mut bool, count: usize) -> Mapping<()> {
+    if *exhausted {
+        return Err(BUDGET_LOSS.into());
+    }
+    *remaining = remaining.checked_sub(count).ok_or_else(|| {
+        *remaining = 0;
+        *exhausted = true;
+        BUDGET_LOSS
+    })?;
+    Ok(())
+}
+
 struct Budget {
     work: usize,
     output: usize,
@@ -37,27 +50,11 @@ struct Budget {
 
 impl Budget {
     fn work(&mut self, count: usize) -> Mapping<()> {
-        if self.exhausted {
-            return Err(BUDGET_LOSS.into());
-        }
-        self.work = self.work.checked_sub(count).ok_or_else(|| {
-            self.work = 0;
-            self.exhausted = true;
-            BUDGET_LOSS
-        })?;
-        Ok(())
+        charge(&mut self.work, &mut self.exhausted, count)
     }
 
     fn output(&mut self, count: usize) -> Mapping<()> {
-        if self.exhausted {
-            return Err(BUDGET_LOSS.into());
-        }
-        self.output = self.output.checked_sub(count).ok_or_else(|| {
-            self.output = 0;
-            self.exhausted = true;
-            BUDGET_LOSS
-        })?;
-        Ok(())
+        charge(&mut self.output, &mut self.exhausted, count)
     }
 
     fn boundary(&mut self, edge: &Edge) -> Mapping<()> {

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
+use crate::test_support::decode;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -11,7 +10,7 @@ use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::plan_at;
 use crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file;
-use crate::{IgesCodec, IgesVersion};
+use crate::IgesVersion;
 
 #[test]
 fn encode_writes_a_model_of_free_analytic_surfaces_as_the_empty_file_and_names_them() {
@@ -104,12 +103,7 @@ fn encode_writes_a_model_of_free_analytic_surfaces_as_the_empty_file_and_names_t
 
 #[test]
 fn a_free_analytic_surface_beside_brep_topology_is_withheld_and_named() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_tetrahedron_solid_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(explicit_tetrahedron_solid_file());
     let mut decoded = EditableDecodeResult::from(decoded);
     decoded.ir_mut().geometry.surfaces.push(Surface {
         id: SurfaceId::mint("test:model:surface#free-sphere").expect("identity grammar"),
@@ -137,9 +131,7 @@ fn a_free_analytic_surface_beside_brep_topology_is_withheld_and_named() {
     );
     let mut bytes = Vec::new();
     plan.write_to(&mut bytes).expect("write");
-    let written = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("the written file decodes");
+    let written = decode(bytes);
     assert_eq!(written.ir().geometry.faces.len(), 4);
     assert!(!written
         .ir()

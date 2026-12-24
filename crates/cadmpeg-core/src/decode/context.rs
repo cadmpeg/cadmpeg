@@ -489,6 +489,20 @@ impl<'a> DecodeContext<'a> {
         Ok(View::over_space(bytes, space))
     }
 
+    /// An owned copy of `bytes`, charged as retained.
+    ///
+    /// # Errors
+    ///
+    /// Returns the retained-byte refusal.
+    pub fn retained_copy(
+        &self,
+        bytes: &[u8],
+        operation: &'static str,
+    ) -> Result<Vec<u8>, CodecError> {
+        self.retain_bytes(u64_from_index(bytes.len()), operation)?;
+        Ok(bytes.to_vec())
+    }
+
     /// Concatenates owned chunks into one retained buffer without an arena copy.
     pub fn concat_retained(
         &self,

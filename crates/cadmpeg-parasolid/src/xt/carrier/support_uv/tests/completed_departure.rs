@@ -148,7 +148,7 @@ fn ordered_departures_resume_a_missing_support_and_replay_a_late_refusal() {
     );
     let nested = (curve, placed);
     let run = |workers, refuse| {
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &[],
             // The model lookup and the plane use two frames. A placement adds a third.
             |policy| policy.limits.max_recursion_depth = 2,

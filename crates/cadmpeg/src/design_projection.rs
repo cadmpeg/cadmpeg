@@ -301,7 +301,7 @@ fn first_by_id<'a, I: Eq + std::hash::Hash, T>(
 }
 
 /// The definition's label, or its source name when it has no label.
-pub(crate) fn definition_label(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
+pub(crate) fn definition_name(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
     let definition = ir
         .model
         .product_definitions
@@ -311,7 +311,11 @@ pub(crate) fn definition_label(ir: &CadIr, id: &ProductDefinitionId) -> Option<S
         .label
         .clone()
         .or_else(|| definition.source_name.clone())
-        .filter(|name| !name.trim().is_empty())
+}
+
+/// [`definition_name`], unless it is blank.
+pub(crate) fn definition_label(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
+    definition_name(ir, id).filter(|name| !name.trim().is_empty())
 }
 
 /// The parameter names that select `record`: its name, and its owner-
@@ -452,26 +456,6 @@ pub(crate) fn unit_quantity(unit: &Unit) -> Option<Quantity> {
     Some(Quantity::of(length, mass, angle, time))
 }
 
-/// A unit in expression notation, such as `mm` or `kg*m^2`.
-pub(crate) fn unit_text(unit: &Unit) -> String {
-    let mut out = String::new();
-    for (index, factor) in unit.0.iter().enumerate() {
-        let power = i32::from(factor.power.get());
-        let magnitude = if index == 0 {
-            power
-        } else {
-            out.push(if power > 0 { '*' } else { '/' });
-            power.abs()
-        };
-        out.push_str(factor.symbol.name());
-        if magnitude != 1 {
-            out.push('^');
-            out.push_str(&magnitude.to_string());
-        }
-    }
-    out
-}
-
 /// The driver of a parameter's value.
 pub(crate) fn driver_text(
     definition: &ParameterDefinition,
@@ -519,6 +503,7 @@ pub(crate) fn operation_text(operation: &FeatureOperation) -> String {
         FeatureOperation::Combine(..) => "combine".to_owned(),
         FeatureOperation::Split(..) => "split".to_owned(),
         FeatureOperation::DeleteBodies(..) => "delete_bodies".to_owned(),
+        FeatureOperation::ReverseBodies(..) => "reverse_bodies".to_owned(),
         FeatureOperation::Extract(..) => "extract".to_owned(),
         FeatureOperation::TransformBodies(..) => "transform_bodies".to_owned(),
         FeatureOperation::Flex(..) => "flex".to_owned(),

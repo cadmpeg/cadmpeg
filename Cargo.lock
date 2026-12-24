@@ -195,10 +195,11 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
 name = "cadmpeg"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "anyhow",
  "assert_cmd",
+ "cadmpeg-asm",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-creo",
  "cadmpeg-codec-f3d",
@@ -214,8 +215,10 @@ dependencies = [
  "cadmpeg-derive",
  "cadmpeg-ir",
  "cadmpeg-measure",
+ "cadmpeg-parasolid",
  "cadmpeg-registry",
  "cadmpeg-tessellate",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "clap",
  "crc32fast",
@@ -234,11 +237,12 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-asm"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "schemars",
  "serde",
@@ -248,7 +252,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-alibre"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-codec-step",
@@ -256,6 +260,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-measure",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde",
  "serde_json",
@@ -263,12 +268,13 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-catia"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
  "cadmpeg-measure",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "memchr",
  "serde",
@@ -277,11 +283,12 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-creo"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-measure",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "regex",
  "serde",
@@ -290,18 +297,19 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-edrawings"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde_json",
 ]
 
 [[package]]
 name = "cadmpeg-codec-f3d"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-codec-step",
@@ -311,6 +319,7 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-measure",
  "cadmpeg-protein",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "lzma-rs",
  "memchr",
@@ -324,7 +333,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-freecad"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-codec-step",
  "cadmpeg-codec-usd",
@@ -333,6 +342,7 @@ dependencies = [
  "cadmpeg-derive",
  "cadmpeg-ir",
  "cadmpeg-measure",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "crc32fast",
  "flate2",
@@ -345,11 +355,12 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-iges"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-measure",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "memchr",
  "serde",
@@ -360,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-inventor"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-container",
@@ -368,6 +379,7 @@ dependencies = [
  "cadmpeg-derive",
  "cadmpeg-ir",
  "cadmpeg-protein",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "encoding_rs",
  "flate2",
@@ -377,7 +389,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-ironcad"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-codec-step",
@@ -386,19 +398,21 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-measure",
  "cadmpeg-parasolid",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "flate2",
 ]
 
 [[package]]
 name = "cadmpeg-codec-nx"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
  "cadmpeg-parasolid",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "flate2",
  "memchr",
@@ -410,13 +424,14 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-onshape"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "base64",
  "cadmpeg-codec-step",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "flate2",
  "serde",
@@ -427,12 +442,13 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-pvz"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-measure",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "crc32fast",
  "roxmltree",
@@ -441,12 +457,13 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-rhino"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-measure",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "crc32fast",
  "flate2",
@@ -459,18 +476,19 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-sat"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde_json",
 ]
 
 [[package]]
 name = "cadmpeg-codec-sldprt"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "allocation-counter",
  "cadmpeg-container",
@@ -479,6 +497,7 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-measure",
  "cadmpeg-parasolid",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "crc32fast",
  "flate2",
@@ -492,12 +511,13 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-solidcraft"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-codec-step",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde",
  "serde_json",
@@ -506,12 +526,13 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-solidedge"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-parasolid",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde",
  "serde_json",
@@ -519,7 +540,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-step"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "base64",
  "cadmpeg-container",
@@ -527,6 +548,7 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-measure",
  "cadmpeg-tessellate",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "encoding_rs",
  "hashbrown",
@@ -542,13 +564,14 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-usd"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-measure",
  "cadmpeg-tessellate",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "crc32fast",
  "serde_json",
@@ -558,19 +581,21 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-xt"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-parasolid",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
 ]
 
 [[package]]
 name = "cadmpeg-container"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-core",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "crc32fast",
  "flate2",
@@ -579,10 +604,11 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-core"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "allocation-counter",
  "cadmpeg-derive",
+ "cadmpeg-test-features",
  "flate2",
  "memchr",
  "rayon-core",
@@ -600,19 +626,21 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-derive"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
+ "cadmpeg-test-features",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "cadmpeg-ir"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "base64",
  "cadmpeg-core",
  "cadmpeg-derive",
+ "cadmpeg-test-features",
  "libm",
  "memchr",
  "proc-macro2",
@@ -627,9 +655,10 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-layout-tables"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-core",
+ "cadmpeg-test-features",
  "proc-macro2",
  "serde",
  "syn 3.0.10",
@@ -639,10 +668,11 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-measure"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-test-features",
  "serde",
  "serde_json",
  "thiserror",
@@ -650,11 +680,12 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-parasolid"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde",
  "serde_json",
@@ -662,12 +693,13 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-protein"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "flate2",
  "roxmltree",
@@ -678,8 +710,9 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-registry"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
+ "cadmpeg-asm",
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-creo",
@@ -705,6 +738,7 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-measure",
  "cadmpeg-parasolid",
+ "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde",
  "serde_json",
@@ -715,19 +749,42 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-tessellate"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+]
+
+[[package]]
+name = "cadmpeg-test-features"
+version = "0.0.0"
+dependencies = [
+ "bitflags",
+ "crc32fast",
+ "getrandom",
+ "hashbrown",
+ "libc",
+ "memchr",
+ "num-traits",
+ "proc-macro2",
+ "quote",
+ "regex",
+ "regex-automata",
+ "serde_core",
+ "syn 3.0.10",
+ "windows-sys",
 ]
 
 [[package]]
 name = "cadmpeg-test-support"
-version = "0.7.14"
+version = "0.7.15"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
+ "cadmpeg-test-features",
  "regex",
  "serde",
  "serde_json",

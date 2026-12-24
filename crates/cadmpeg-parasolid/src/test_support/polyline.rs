@@ -3,9 +3,13 @@
 
 use super::{FixtureError, Stated};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::EdgeCarrier;
+use cadmpeg_ir::units::FinitePoint3;
 
 /// The example cube with the curve of its first edge replaced by a polyline
 /// from the edge start to the edge end through one offset midpoint.
@@ -107,4 +111,70 @@ pub fn polyline_cube_stream(base: f64) -> Result<(Vec<u8>, Vec<PolylineVertex>),
         crate::xt::encode::write_transmit_stream(&ir, &crate::test_support::mesh::profile())
             .stated("the fixture is admitted")?;
     Ok((stream, samples))
+}
+
+/// The cube whose first edge lies on a degree-1 B-curve with no interval.
+/// The curve runs from the edge start moved back along the edge by
+/// `overhang` edge lengths to the edge end moved on by the same amount.
+///
+/// # Panics
+///
+/// Panics if `overhang` moves a pole to a non-finite position.
+pub fn cube_with_unbounded_polyline_edge(overhang: f64) -> CadIr {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
+    let edge = &ir.geometry.edges[0];
+    let curve = edge.curve().expect("a curved edge").clone();
+    let position = |vertex: &cadmpeg_ir::ids::VertexId| {
+        let point = &ir
+            .geometry
+            .vertices
+            .iter()
+            .find(|row| row.id == *vertex)
+            .expect("the edge vertex")
+            .point;
+        ir.geometry
+            .points
+            .iter()
+            .find(|row| row.id == *point)
+            .expect("the vertex point")
+            .position()
+            .get()
+    };
+    let (start, end) = (
+        position(edge.start().unwrap()),
+        position(edge.end().unwrap()),
+    );
+    let step = [end.x - start.x, end.y - start.y, end.z - start.z].map(|axis| overhang * axis);
+    let pole = |base: Point3, sign: f64| {
+        FinitePoint3::new(Point3::new(
+            base.x + sign * step[0],
+            base.y + sign * step[1],
+            base.z + sign * step[2],
+        ))
+        .expect("a pole")
+    };
+    let finite = |values: &[f64]| {
+        values
+            .iter()
+            .map(|value| FiniteReal::new(*value).expect("a finite knot"))
+            .collect::<Vec<_>>()
+    };
+    let nurbs = NurbsCurve::from_finite_lanes(
+        1,
+        finite(&[0.0, 0.0, 1.0, 1.0]),
+        vec![pole(start, -1.0), pole(end, 1.0)],
+        None,
+        false,
+    )
+    .expect("a line segment");
+    let row = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|row| row.id == curve)
+        .expect("the edge curve");
+    row.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
+    row.parameter_range = None;
+    ir.geometry.edges[0].carrier = EdgeCarrier::Curve(curve);
+    ir
 }

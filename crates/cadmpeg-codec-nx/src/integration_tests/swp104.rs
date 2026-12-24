@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Registered native CHECK admits the complete SWP104 column sequence.
 
-use cadmpeg_ir::codec::CodecBackend;
+use crate::test_support::native_findings;
+use crate::test_support::{assert_native_link_error, set_nx_arena};
 
 #[test]
 fn swp104_native_validator_rejects_a_nonconsecutive_successor() {
@@ -20,37 +21,12 @@ fn swp104_native_validator_rejects_a_nonconsecutive_successor() {
     });
     crate::test_support::with_decode_context(|ctx| {
         let mut ir = cadmpeg_ir::CadIr::empty();
-        ir.native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
-            .set_arena(ctx, "feature_swp104_leading_branches", &[&wire])
-            .unwrap();
-        assert!(crate::NxCodec::validate_native(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-            &ir,
-            None
-        )
-        .unwrap()
-        .is_empty());
+        set_nx_arena(ctx, &mut ir, "feature_swp104_leading_branches", &[&wire]);
+        assert!(native_findings(ctx, &ir).is_empty());
         wire["successor"]["object_index"] = cadmpeg_core::json!(257);
         wire["successor"]["raw_object_index"] = cadmpeg_core::json!("f10101");
-        ir.native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
-            .set_arena(ctx, "feature_swp104_leading_branches", &[&wire])
-            .unwrap();
-        let findings = crate::NxCodec::validate_native(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-            &ir,
-            None,
-        )
-        .unwrap();
-        assert_eq!(findings.len(), 1);
-        assert_eq!(
-            findings[0].check,
-            cadmpeg_ir::report::check::Check::NativeLinks
-        );
-        assert_eq!(findings[0].severity, cadmpeg_ir::report::Severity::Error);
-        assert!(findings[0].message.contains("consecutive column indices"));
+        set_nx_arena(ctx, &mut ir, "feature_swp104_leading_branches", &[&wire]);
+        let findings = native_findings(ctx, &ir);
+        assert_native_link_error(&findings, "consecutive column indices");
     });
 }

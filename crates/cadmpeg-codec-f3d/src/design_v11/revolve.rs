@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Revolutions in the v11 design layer (§6.3).
 
-use cadmpeg_ir::design::construction::{Relation, Subject};
+use cadmpeg_ir::design::construction::{
+    AxisValue, Construction, ConstructionInput, InputReference, Relation, Subject,
+};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{NativeOptions, SymmetricMeasure};
+use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
 use cadmpeg_ir::Exactness;
 
-use super::body::{construction, input, output, Source};
+use super::body::{input, output, Source};
 use super::extrude::{body_form, plane, profile, targets};
+use super::read::Read;
 use crate::loss::F3dLossCode;
 use crate::records::feature::path_features::{DesignRevolveConstruction, DesignRevolveTravel};
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -24,22 +28,27 @@ pub(super) fn revolve(
 ) -> FeatureOperation {
     let profile = profile(source);
     let axis = source.group(DesignOperandRole::ROLE_0X21);
-    let inputs = vec![input(
+    let mut line = input(
         source.members(axis, "the axis selection"),
         Some((Subject::Whole, Relation::Coincident)),
-    )];
+    );
     let axis = source
         .scope
         .swept_selection
         .as_ref()
         .and_then(|selected| selected.axis.clone());
-    match axis {
+    match &axis {
         None => source.unstated("the axis"),
-        // The side of the profile directs the axis.
-        Some(_) if !stored.turns_full() => {
-            source.mark("value.axis.resolved.direction", Exactness::Derived);
+        Some(value) => {
+            line.reversed = opposes(&line, value, source.read).then_some(true);
+            // The side of the profile directs the axis.
+            if !stored.turns_full() {
+                source.mark("value.axis.resolved.direction", Exactness::Derived);
+                if line.reversed.is_some() {
+                    source.mark("value.axis.inputs.0.reversed", Exactness::Derived);
+                }
+            }
         }
-        Some(_) => {}
     }
     let span = span(stored, source);
     let body = body_form(stored.solid);
@@ -47,13 +56,29 @@ pub(super) fn revolve(
     FeatureOperation::Revolve(Box::new(Revolve {
         profile,
         loops: None,
-        axis: Some(construction(inputs, axis)),
+        axis: Some(Construction::new(vec![line], axis)),
         span: Some(span),
         fit: None,
         output: output(stored.operation, body, targets),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
+}
+
+/// Whether `axis` points against the one line that `line` selects.
+fn opposes(line: &ConstructionInput, axis: &AxisValue, read: &Read<'_>) -> bool {
+    const EPS_AXIS_OPPOSED: f64 = 1e-9;
+    let Some(InputReference::Picks(selection)) = &line.reference else {
+        return false;
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        return false;
+    };
+    let [pick] = picks.as_slice() else {
+        return false;
+    };
+    read.line_direction(pick)
+        .is_some_and(|along| along.dot(*axis.direction.as_raw()) <= EPS_AXIS_OPPOSED - 1.0)
 }
 
 fn span(stored: &DesignRevolveConstruction, source: &mut Source<'_>) -> Span<Angle> {

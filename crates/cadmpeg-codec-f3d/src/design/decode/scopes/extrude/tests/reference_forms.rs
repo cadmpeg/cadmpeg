@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::{legacy_shifted, ShiftedSides};
 use crate::records::feature::extrude::DesignExtrudeExtent;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::extrude::DesignExtrudePrologue;
@@ -145,6 +146,28 @@ fn reference_aware_two_sided_extents_keep_side_specific_references() {
         Some(DesignExtrudeExtent::TwoSidedDistanceToFace)
     );
     assert_eq!(value.side_extent_discriminators(), Some([1, 2]));
+    for (word, read) in [(1, true), (2, false)] {
+        let mut worded = mixed.clone();
+        worded[146] = word;
+        let value =
+            super::super::exact_extrude_prologue(&worded, 0, 300, "300", "260", 300, &references);
+        assert_eq!(
+            value.and_then(DesignExtrudePrologue::extent),
+            read.then_some(DesignExtrudeExtent::TwoSidedDistanceToFace)
+        );
+        let words = value.and_then(|value| {
+            super::super::place_words::exact_extrude_target_words(
+                &worded,
+                value,
+                false,
+                &references,
+            )
+        });
+        assert_eq!(
+            words.and_then(|words| words.second),
+            read.then_some(u32::from(word))
+        );
+    }
     let face_first = |target_option: u32, second: u32| {
         let mut bytes = make(28, 1);
         let first = 117;
@@ -417,21 +440,19 @@ fn marked_slots_are_read_when_the_slot_run_ends_at_the_first_side_extent() {
         bytes[cursor..cursor + 4].copy_from_slice(&2u32.to_le_bytes());
         (bytes, cursor)
     };
-    let prologue = |first_side_extent_offset: usize| DesignExtrudePrologue::LegacyShifted {
-        operation_prefix_marker_offset: None,
-        operation: DesignExtrudeOperation::Cut,
-        operation_offset: u64::try_from(OPERATION).unwrap(),
-        direction_face_extend_values: [1, 1],
-        side_extent_discriminators: [2, 0],
-        side_extent_discriminator_offsets: [u64::try_from(first_side_extent_offset).unwrap(), 180],
-        extent: Some(DesignExtrudeExtent::OneSidedToFace),
-        direction_face_extend_offsets: [30, 34],
-        direction_reversed: false,
-        direction_reversed_offset: 38,
-        solid_operation: true,
-        solid_operation_offset: 39,
-        start: DesignExtrudeStart::FromFace,
-        start_offset: 40,
+    let prologue = |first_side_extent_offset: usize| {
+        legacy_shifted(
+            u64::try_from(OPERATION).unwrap(),
+            DesignExtrudeOperation::Cut,
+            [1, 1],
+            false,
+            DesignExtrudeStart::FromFace,
+            &ShiftedSides {
+                discriminators: [2, 0],
+                offsets: [u64::try_from(first_side_extent_offset).unwrap(), 180],
+                extent: DesignExtrudeExtent::OneSidedToFace,
+            },
+        )
     };
 
     let (bytes, extent_at) = build([true, false, false, true, false, true, true]);

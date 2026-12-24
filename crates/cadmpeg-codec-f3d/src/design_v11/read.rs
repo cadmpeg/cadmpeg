@@ -25,7 +25,7 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
     PickContext, PickResolution, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm, Selection,
-    SelectionRule, UnresolvedPick, UnresolvedPickReason, Witness,
+    SelectionRule, UnresolvedPick, Witness,
 };
 use cadmpeg_ir::geometry::{InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
@@ -40,12 +40,12 @@ use cadmpeg_ir::Exactness;
 use super::combine_tools::{self, Inserted};
 use super::joint::Places;
 use super::records::Records;
+use super::unresolved_reason;
 use super::{selections, sketch};
 use crate::design::decode::meta::{
     classify_origin_entity, component_origins, is_construction_plane_entity, sole_origin,
     OriginClassification, OriginEntity,
 };
-use crate::design::unique;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
@@ -70,7 +70,6 @@ use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection, DesignMemberEvidence,
-    DesignUnresolvedMemberReason,
 };
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::entity_selection::{
@@ -80,6 +79,7 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
 use crate::records::topology::fillet::DesignFilletRadiusGroup;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
+use cadmpeg_core::collections::unique_values;
 
 /// The stream, the record index of the scope, and the record index of an
 /// operand of that scope.
@@ -434,7 +434,7 @@ impl<'a> Index<'a> {
                     (selected.entity == entity).then_some((stream, group, selected))
                 })
         };
-        let group_faces = unique(grouped(DesignGroupEntity::Face).flat_map(
+        let group_faces = unique_values(grouped(DesignGroupEntity::Face).flat_map(
             |(stream, group, selected)| {
                 let members = group.members().iter().zip(&selected.member_slots);
                 members.filter_map(move |(member, slot)| {
@@ -443,7 +443,7 @@ impl<'a> Index<'a> {
                 })
             },
         ));
-        let mut edges = unique(grouped(DesignGroupEntity::Edge).flat_map(
+        let mut edges = unique_values(grouped(DesignGroupEntity::Edge).flat_map(
             |(stream, group, selected)| {
                 let members = group.members().iter().zip(&selected.member_slots);
                 members.filter_map(move |(member, slot)| {
@@ -452,7 +452,7 @@ impl<'a> Index<'a> {
                 })
             },
         ));
-        for (key, edge) in unique(
+        for (key, edge) in unique_values(
             records
                 .design_edge_identity_operands
                 .iter()
@@ -518,7 +518,7 @@ impl<'a> Index<'a> {
             threads,
             face_operands: &records.design_face_operands,
             design_types: &records.design_types,
-            body_recipes: unique(records.design_body_recipe_operands.iter().filter_map(
+            body_recipes: unique_values(records.design_body_recipe_operands.iter().filter_map(
                 |operand| {
                     let stream = native_stream(&operand.id)?;
                     Some((
@@ -527,18 +527,18 @@ impl<'a> Index<'a> {
                     ))
                 },
             )),
-            scopes: unique(records.design_parameter_scopes.iter().filter_map(|scope| {
+            scopes: unique_values(records.design_parameter_scopes.iter().filter_map(|scope| {
                 Some(((native_stream(&scope.id)?, scope.record_index), scope))
             })),
             groups,
-            faces: unique(records.design_face_operands.iter().filter_map(|operand| {
+            faces: unique_values(records.design_face_operands.iter().filter_map(|operand| {
                 let stream = native_stream(&operand.id)?;
                 Some((
                     (stream, operand.scope_record_index, operand.record_index()),
                     operand,
                 ))
             })),
-            entities: unique(records.design_entity_selection_operands.iter().filter_map(
+            entities: unique_values(records.design_entity_selection_operands.iter().filter_map(
                 |operand| {
                     let stream = native_stream(&operand.id)?;
                     Some((
@@ -547,35 +547,42 @@ impl<'a> Index<'a> {
                     ))
                 },
             )),
-            profile_curves: unique(records.design_profile_curve_selections.iter().filter_map(
+            profile_curves: unique_values(
+                records
+                    .design_profile_curve_selections
+                    .iter()
+                    .filter_map(|operand| {
+                        let stream = native_stream(&operand.id)?;
+                        Some((
+                            (stream, operand.scope_record_index, operand.record_index),
+                            operand,
+                        ))
+                    }),
+            ),
+            edges,
+            group_faces,
+            edge_operands: unique_values(records.design_edge_operands.iter().filter_map(
                 |operand| {
                     let stream = native_stream(&operand.id)?;
                     Some((
-                        (stream, operand.scope_record_index, operand.record_index),
+                        (stream, operand.scope_record_index, operand.record_index()),
                         operand,
                     ))
                 },
             )),
-            edges,
-            group_faces,
-            edge_operands: unique(records.design_edge_operands.iter().filter_map(|operand| {
-                let stream = native_stream(&operand.id)?;
-                Some((
-                    (stream, operand.scope_record_index, operand.record_index()),
-                    operand,
-                ))
-            })),
             direct_faces,
             fillet_radius_groups,
-            scalar_owners: unique(records.design_parameter_owners.iter().filter_map(|owner| {
-                let stream = native_stream(owner.id())?;
-                Some((
-                    (stream, owner.scope_record_index(), owner.record_index()),
-                    owner,
-                ))
-            })),
+            scalar_owners: unique_values(records.design_parameter_owners.iter().filter_map(
+                |owner| {
+                    let stream = native_stream(owner.id())?;
+                    Some((
+                        (stream, owner.scope_record_index(), owner.record_index()),
+                        owner,
+                    ))
+                },
+            )),
             placements: &records.design_placement_constructions,
-            sketch_placements: unique(records.design_sketch_placements.iter().filter_map(
+            sketch_placements: unique_values(records.design_sketch_placements.iter().filter_map(
                 |placement| {
                     Some((
                         (native_stream(&placement.id)?, placement.entity_id.suffix()),
@@ -583,17 +590,20 @@ impl<'a> Index<'a> {
                     ))
                 },
             )),
-            sketch_placements_by_scope: unique(records.design_sketch_placements.iter().filter_map(
-                |placement| {
-                    Some((
-                        (native_stream(&placement.id)?, placement.scope_record_index?),
-                        placement,
-                    ))
-                },
-            )),
+            sketch_placements_by_scope: unique_values(
+                records
+                    .design_sketch_placements
+                    .iter()
+                    .filter_map(|placement| {
+                        Some((
+                            (native_stream(&placement.id)?, placement.scope_record_index?),
+                            placement,
+                        ))
+                    }),
+            ),
             curves: by_owner,
             curves_by_record: by_record,
-            points: unique(records.sketch_points.iter().filter_map(|point| {
+            points: unique_values(records.sketch_points.iter().filter_map(|point| {
                 Some((
                     (
                         native_stream(&point.id)?,
@@ -649,26 +659,18 @@ impl<'a> Index<'a> {
                     Some((stream, root_uuid))
                 })
                 .collect(),
-            trim_cells: unique(
-                records
-                    .design_surface_trim_operations
-                    .iter()
-                    .filter_map(|table| {
-                        Some(((native_stream(&table.id)?, table.scope_record_index), table))
-                    }),
-            ),
-            settings: unique(
-                records
-                    .design_sheet_metal_settings
-                    .iter()
-                    .filter_map(|settings| {
-                        Some((
-                            (native_stream(settings.id())?, settings.record_index),
-                            settings,
-                        ))
-                    }),
-            ),
-            face_sources: unique(
+            trim_cells: unique_values(records.design_surface_trim_operations.iter().filter_map(
+                |table| Some(((native_stream(&table.id)?, table.scope_record_index), table)),
+            )),
+            settings: unique_values(records.design_sheet_metal_settings.iter().filter_map(
+                |settings| {
+                    Some((
+                        (native_stream(settings.id())?, settings.record_index),
+                        settings,
+                    ))
+                },
+            )),
+            face_sources: unique_values(
                 records
                     .design_face_source_groups
                     .iter()
@@ -686,13 +688,13 @@ impl<'a> Index<'a> {
             bindings,
             meshes,
             partial_meshes,
-            inline_meshes: unique(records.design_inline_meshes.iter().filter_map(|mesh| {
+            inline_meshes: unique_values(records.design_inline_meshes.iter().filter_map(|mesh| {
                 Some(((native_stream(&mesh.id)?, mesh.scope_record_index), mesh))
             })),
-            canvases: unique(records.design_canvas_images.iter().filter_map(|image| {
+            canvases: unique_values(records.design_canvas_images.iter().filter_map(|image| {
                 Some(((native_stream(&image.id)?, image.scope_record_index), image))
             })),
-            decals: unique(records.design_decal_images.iter().filter_map(|image| {
+            decals: unique_values(records.design_decal_images.iter().filter_map(|image| {
                 Some((
                     (native_stream(&image.id)?, image.scope_record_index()),
                     image,
@@ -751,7 +753,7 @@ impl<'a> Read<'a> {
             scope,
             unordered_sketches: BTreeSet::new(),
             unordered_profile_entities: BTreeSet::new(),
-            sketch_entities: unique(planar.chain(spatial)),
+            sketch_entities: unique_values(planar.chain(spatial)),
             planar_entities: &sketches.entities,
             sketch_planes: sketches
                 .records
@@ -1048,15 +1050,22 @@ impl<'a> Read<'a> {
         scope: &DesignParameterScope,
         settings: &DesignSheetMetalSettings,
     ) -> Option<SheetMetalRuleId> {
+        self.rule_record(scope, settings.rule_record_index)
+    }
+
+    /// The rule at `record` of the stream of `scope`.
+    pub(super) fn rule_record(
+        &self,
+        scope: &DesignParameterScope,
+        record: u64,
+    ) -> Option<SheetMetalRuleId> {
         let stream = native_stream(&scope.id)?;
         let definition = self
             .scope
             .definitions
             .get(crate::ids::document_prefix(stream))?;
         Some(crate::ids::neutral_sheet_metal_rule_id(
-            definition,
-            stream,
-            settings.rule_record_index,
+            definition, stream, record,
         ))
     }
 
@@ -1865,6 +1874,49 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// The unit direction of the line that `pick` names: of an origin axis, of
+    /// a sketch line from its start to its end, or from the start to the end of
+    /// a body edge, which is the direction of the edge where it is straight.
+    pub(super) fn line_direction(&self, pick: &Picked) -> Option<Vector3> {
+        if pick.context.is_some() {
+            return None;
+        }
+        match &pick.target {
+            PickTarget::Principal {
+                entity,
+                container: None,
+            } => match entity {
+                PrincipalEntity::XAxis => Some(UnitVector3::X_AXIS.into()),
+                PrincipalEntity::YAxis => Some(UnitVector3::Y_AXIS.into()),
+                PrincipalEntity::ZAxis => Some(UnitVector3::Z_AXIS.into()),
+                _ => None,
+            },
+            PickTarget::SketchEntity(id) => {
+                let entity = self
+                    .planar_entities
+                    .iter()
+                    .find(|entity| &entity.id == id)?;
+                let curve = match &entity.definition {
+                    EntityDefinition::Free(curve) => Some(curve),
+                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+                }?;
+                let PlanarCurve::Line { start, end } = curve else {
+                    return None;
+                };
+                let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
+                let (start, end) = (start.get(), end.get());
+                (frame.x_axis.as_raw().scale(end.u - start.u)
+                    + frame.y_axis.as_raw().scale(end.v - start.v))
+                .unit()
+            }
+            _ => {
+                let [start, end] = pick.witness.as_ref()?.endpoints?;
+                let (start, end) = (start.get(), end.get());
+                end.vector_from(start).unit()
+            }
+        }
+    }
+
     /// The origin entity whose entity identity is `identity` in the stream of
     /// `scope`, either from the sole origin of a single-component stream or
     /// from the origin uniquely paired with `scope`'s own component in a
@@ -2473,21 +2525,6 @@ pub(super) fn selects_together(selected: &DesignGroupSelection) -> bool {
     !selected.slots.is_empty() && own.collect::<BTreeSet<_>>() != together.collect()
 }
 
-fn unresolved_reason(reason: DesignUnresolvedMemberReason) -> UnresolvedPickReason {
-    match reason {
-        DesignUnresolvedMemberReason::NotFound => UnresolvedPickReason::NotFound,
-        DesignUnresolvedMemberReason::ConflictingIdentities => {
-            UnresolvedPickReason::ConflictingIdentities
-        }
-        DesignUnresolvedMemberReason::MultipleCandidates => {
-            UnresolvedPickReason::MultipleCandidates
-        }
-        DesignUnresolvedMemberReason::DifferentEvaluation => {
-            UnresolvedPickReason::DifferentEvaluation
-        }
-    }
-}
-
 /// The lowercased component UUID of `scope`'s owning component, if it names one.
 fn scope_component_uuid(scope: &DesignParameterScope) -> Option<String> {
     let crate::records::feature::owner::DesignScopeOwner::Component(id) =
@@ -2568,8 +2605,8 @@ mod tests {
     };
     use cadmpeg_ir::design::selection::Picks;
 
-    #[test]
-    fn start_face_resolution_keeps_the_preceding_witness_and_native_name() {
+    /// An Extrude whose preceding history state holds the face in slot 7.
+    fn face_extrude_after_state_4() -> DesignParameterScope {
         let mut stored = scope(DesignScopePayload::Extrude(Some(
             DesignExtrudeScope::default(),
         )));
@@ -2589,6 +2626,56 @@ mod tests {
                 plain_edge: false,
             }],
         )];
+        stored
+    }
+
+    fn start_face_group() -> DesignConstructionOperandGroup {
+        let mut start = group(1, 120, &[121], DesignOperandRole::FACES);
+        start.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
+            encoding: DesignExtrudeFaceEncoding::Faces,
+            usage: DesignExtrudeFaceRole::Start,
+        };
+        start
+    }
+
+    /// Calls `run` with a root-definition scope of `document` whose features are `ids`.
+    fn with_read(document: &Document, ids: &BTreeSet<FeatureId>, run: impl FnOnce(&Read<'_>)) {
+        let root = crate::tree::file_root_id();
+        let definitions = BTreeMap::from([(String::new(), root.clone())]);
+        let spanned = BTreeSet::from([root.clone()]);
+        let places = crate::design_v11::joint::Places::new(
+            &[],
+            &[],
+            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+        );
+        let index = Index::new(
+            &document.records,
+            &document.ir.model.assets,
+            None,
+            (
+                &document.ir.geometry.bodies,
+                &document.ir.geometry.subds,
+                &document.ir.geometry.procedural_surfaces,
+            ),
+            &document.ir.design.features,
+        );
+        run(&Read::new(
+            &index,
+            &document.sketches,
+            ids,
+            Scope {
+                definition: &root,
+                spanned: &spanned,
+                definitions: &definitions,
+                places: &places,
+                inserted: None,
+            },
+        ));
+    }
+
+    #[test]
+    fn start_face_resolution_keeps_the_preceding_witness_and_native_name() {
+        let stored = face_extrude_after_state_4();
         let mut missing = stored.clone();
         missing.input_states.clear();
         let mut plate = scope_at(DesignScopePayload::Extrude(None), 421);
@@ -2605,139 +2692,115 @@ mod tests {
             .records
             .design_face_operands
             .push(face_operand(121, 7));
-        let mut start = group(1, 120, &[121], DesignOperandRole::FACES);
-        start.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
-            encoding: DesignExtrudeFaceEncoding::Faces,
-            usage: DesignExtrudeFaceRole::Start,
-        };
-        let root = crate::tree::file_root_id();
-        let definitions = BTreeMap::from([(String::new(), root.clone())]);
-        let spanned = BTreeSet::from([root.clone()]);
-        let places = crate::design_v11::joint::Places::new(
-            &[],
-            &[],
-            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
-        );
-        let ids = BTreeSet::from([plate_feature.clone()]);
-        let index = Index::new(
-            &document.records,
-            &document.ir.model.assets,
-            None,
-            (
-                &document.ir.geometry.bodies,
-                &document.ir.geometry.subds,
-                &document.ir.geometry.procedural_surfaces,
-            ),
-            &document.ir.design.features,
-        );
-        let read = Read::new(
-            &index,
-            &document.sketches,
-            &ids,
-            Scope {
-                definition: &root,
-                spanned: &spanned,
-                definitions: &definitions,
-                places: &places,
-                inserted: None,
+        let mut start = start_face_group();
+        with_read(
+            &document,
+            &BTreeSet::from([plate_feature.clone()]),
+            |read| {
+                let scope = &document.records.design_parameter_scopes[0];
+                for usage in [
+                    DesignExtrudeFaceRole::Start,
+                    DesignExtrudeFaceRole::Termination,
+                ] {
+                    start.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
+                        encoding: DesignExtrudeFaceEncoding::Faces,
+                        usage,
+                    };
+                    let selection: cadmpeg_ir::design::selection::SetSelection =
+                        read.group_selection(scope, &start).unwrap();
+                    assert_eq!(
+                        selection.at,
+                        Anchor::Pinned(Position::After(Member::Feature(plate_feature.clone())))
+                    );
+                    let Picks::Named(members) = selection.picks else {
+                        panic!("expected named picks")
+                    };
+                    let pick = &members.as_slice()[0];
+                    assert!(pick.resolved.is_none());
+                    assert_eq!(pick.witness, Some(Witness::default()));
+                    assert!(pick.native.is_some());
+                }
             },
         );
-        let scope = &document.records.design_parameter_scopes[0];
-        for usage in [
-            DesignExtrudeFaceRole::Start,
-            DesignExtrudeFaceRole::Termination,
-        ] {
-            start.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
-                encoding: DesignExtrudeFaceEncoding::Faces,
-                usage,
-            };
-            let selection: cadmpeg_ir::design::selection::SetSelection =
-                read.group_selection(scope, &start).unwrap();
-            assert_eq!(
-                selection.at,
-                Anchor::Pinned(Position::After(Member::Feature(plate_feature.clone())))
-            );
-            let Picks::Named(members) = selection.picks else {
-                panic!("expected named picks")
-            };
-            let pick = &members.as_slice()[0];
-            assert!(pick.resolved.is_none());
-            assert_eq!(pick.witness, Some(Witness::default()));
-            assert!(pick.native.is_some());
-        }
     }
 
     #[test]
     fn start_face_without_a_stored_preceding_state_keeps_the_entering_anchor() {
-        let mut stored = scope(DesignScopePayload::Extrude(Some(
-            DesignExtrudeScope::default(),
-        )));
-        stored
-            .try_edit(|draft| {
-                draft.previous_history_state_id = Some(4);
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        stored.input_states = vec![state(
-            4,
-            vec![DesignInputEntity {
-                entity: DesignGroupEntity::Face,
-                slot: 7,
-                witness: Witness::default(),
-                reversed: false,
-                plain_edge: false,
-            }],
-        )];
+        let stored = face_extrude_after_state_4();
         let mut document = Document::new([stored]);
         document
             .records
             .design_face_operands
             .push(face_operand(121, 7));
-        let mut start = group(1, 120, &[121], DesignOperandRole::FACES);
-        start.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
-            encoding: DesignExtrudeFaceEncoding::Faces,
-            usage: DesignExtrudeFaceRole::Start,
-        };
-        let root = crate::tree::file_root_id();
-        let definitions = BTreeMap::from([(String::new(), root.clone())]);
-        let spanned = BTreeSet::from([root.clone()]);
-        let places = crate::design_v11::joint::Places::new(
-            &[],
-            &[],
-            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
-        );
-        let index = Index::new(
-            &document.records,
-            &document.ir.model.assets,
-            None,
-            (
-                &document.ir.geometry.bodies,
-                &document.ir.geometry.subds,
-                &document.ir.geometry.procedural_surfaces,
-            ),
-            &document.ir.design.features,
-        );
-        let none = BTreeSet::new();
-        let read = Read::new(
-            &index,
-            &document.sketches,
-            &none,
-            Scope {
-                definition: &root,
-                spanned: &spanned,
-                definitions: &definitions,
-                places: &places,
-                inserted: None,
+        let start = start_face_group();
+        with_read(&document, &BTreeSet::new(), |read| {
+            let scope = &document.records.design_parameter_scopes[0];
+            let selection: cadmpeg_ir::design::selection::SetSelection =
+                read.group_selection(scope, &start).unwrap();
+            let Picks::Named(members) = selection.picks else {
+                panic!("expected named picks")
+            };
+            assert!(members.as_slice()[0].resolved.is_none());
+            assert_eq!(selection.at, Anchor::Input);
+        });
+    }
+
+    #[test]
+    fn a_sketch_line_runs_from_its_start_to_its_end_in_the_plane_of_its_sketch() {
+        use cadmpeg_ir::design::construction::Construction;
+        use cadmpeg_ir::design::evaluation::EvaluationStatus;
+        use cadmpeg_ir::design::ops::sketch::{Sketch, SketchSolve};
+        use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::units::FinitePoint2;
+
+        let sketch = SketchId::mint("f3d:model:sketch#1").unwrap();
+        let line = SketchEntityId::mint("f3d:model:sketch-entity#1").unwrap();
+        let mut document = Document::new([scope(DesignFeatureKind::Revolve)]);
+        document.sketches.records = vec![Sketch {
+            id: sketch.clone(),
+            owner: FeatureId::mint("f3d:model:feature#sketch").unwrap(),
+            name: None,
+            plane: SketchPlane::Placed(Box::new(Construction::new(
+                Vec::new(),
+                Some(FrameValue {
+                    origin: FinitePoint3::ZERO,
+                    x_axis: UnitVector3::Y_AXIS,
+                    y_axis: UnitVector3::Z_AXIS,
+                    z_axis: UnitVector3::X_AXIS,
+                }),
+            ))),
+            origin: None,
+            solve: SketchSolve {
+                state: None,
+                status: EvaluationStatus::Current,
             },
-        );
-        let scope = &document.records.design_parameter_scopes[0];
-        let selection: cadmpeg_ir::design::selection::SetSelection =
-            read.group_selection(scope, &start).unwrap();
-        let Picks::Named(members) = selection.picks else {
-            panic!("expected named picks")
-        };
-        assert!(members.as_slice()[0].resolved.is_none());
-        assert_eq!(selection.at, Anchor::Input);
+            loops: Vec::new(),
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+            native_ref: None,
+        }];
+        document.sketches.entities = vec![SketchEntity {
+            id: line.clone(),
+            sketch,
+            definition: EntityDefinition::Free(PlanarCurve::Line {
+                start: FinitePoint2::new(Point2::new(3.0, 5.0)).unwrap(),
+                end: FinitePoint2::new(Point2::new(3.0, 1.0)).unwrap(),
+            }),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+            native_ref: None,
+        }];
+        with_read(&document, &BTreeSet::new(), |read| {
+            let pick = named(PickTarget::SketchEntity(line.clone()), 1);
+            assert_eq!(
+                read.line_direction(&pick),
+                Some(Vector3::new(0.0, 0.0, -1.0))
+            );
+        });
     }
 
     #[test]

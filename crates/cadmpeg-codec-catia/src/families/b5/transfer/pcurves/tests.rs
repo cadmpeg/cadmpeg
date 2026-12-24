@@ -39,8 +39,9 @@ fn isocurve_lift_binds_affine_and_reversed_reference_parameters() {
         .expect("budget");
         let surface = B5Surface::Nurbs(surface);
         for (start, end) in [(2.0, 6.0), (6.0, 2.0)] {
+            let mut refusal = crate::nurbs::LaneRefusals::default();
             let Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve))) =
-                parameterized_lift(ctx, &line(start, end), &surface).expect("budget")
+                parameterized_lift(ctx, &line(start, end), &surface, &mut refusal).expect("budget")
             else {
                 panic!("parameterized isocurve");
             };
@@ -65,8 +66,9 @@ fn cylinder_lift_preserves_pcurve_origin_scale_and_reversal() {
             chart_origin: test_b5::finite(0.0),
         };
         for (start, end) in [(-5.0, 7.0), (7.0, -5.0)] {
+            let mut refusal = crate::nurbs::LaneRefusals::default();
             let Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve))) =
-                parameterized_lift(ctx, &line(start, end), &surface).expect("budget")
+                parameterized_lift(ctx, &line(start, end), &surface, &mut refusal).expect("budget")
             else {
                 panic!("parameterized cylinder lift");
             };
@@ -81,5 +83,105 @@ fn cylinder_lift_preserves_pcurve_origin_scale_and_reversal() {
                 point3([2.0 * 0.25_f64.cos(), 2.0 * 0.25_f64.sin(), 3.0 + end])
             );
         }
+    });
+}
+
+#[test]
+fn non_line_pcurve_on_nurbs_surface_fits_and_reports_loss() {
+    crate::test_support::with_service_context(|ctx| {
+        let surface = NurbsSurface::from_lanes(
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
+                vec![
+                    vec![point3([0.0, 0.0, 0.0]), point3([0.0, 1.0, 0.0])],
+                    vec![point3([1.0, 0.0, 0.0]), point3([1.0, 1.0, 1.0])],
+                ],
+                None,
+            ),
+            false,
+        )
+        .expect("surface");
+        let pcurve = B5Pcurve {
+            object_id: 1,
+            surface: 2,
+            degree: 2,
+            distinct_knots: test_b5::finite_lane(&[0.0, 1.0]),
+            multiplicities: vec![3, 3],
+            control_points: vec![
+                test_b5::finite_vector([0.0, 0.0]),
+                test_b5::finite_vector([0.5, 1.0]),
+                test_b5::finite_vector([1.0, 0.0]),
+            ],
+            weights: None,
+            parameter_range: None,
+            parameterization: B5PcurveParameterization::Native,
+            class_21_suffix_scalar: None,
+            lifted_endpoints: None,
+        };
+        let mut refusal = crate::nurbs::LaneRefusals::default();
+        let Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve))) =
+            parameterized_lift(ctx, &pcurve, &B5Surface::Nurbs(surface), &mut refusal)
+                .expect("budget")
+        else {
+            panic!("fitted curve");
+        };
+        assert_eq!(curve.degree(), 5);
+        let notes = refusal.take_notes();
+        assert!(notes.iter().any(|note| note.code.local_code()
+            == "geometry.directrix-curve-fitted"
+            && note.message.contains("pcurve lift")
+            && note.message.contains("object id 1")));
+    });
+}
+
+#[test]
+fn diagonal_line_pcurve_on_nurbs_surface_falls_through_to_fit() {
+    crate::test_support::with_service_context(|ctx| {
+        let surface = NurbsSurface::from_lanes(
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
+                vec![
+                    vec![point3([0.0, 0.0, 0.0]), point3([0.0, 1.0, 0.0])],
+                    vec![point3([1.0, 0.0, 0.0]), point3([1.0, 1.0, 1.0])],
+                ],
+                None,
+            ),
+            false,
+        )
+        .expect("surface");
+        let pcurve = B5Pcurve {
+            object_id: 7,
+            surface: 2,
+            degree: 1,
+            distinct_knots: test_b5::finite_lane(&[0.0, 1.0]),
+            multiplicities: vec![2, 2],
+            control_points: vec![
+                test_b5::finite_vector([0.0, 0.0]),
+                test_b5::finite_vector([1.0, 1.0]),
+            ],
+            weights: None,
+            parameter_range: None,
+            parameterization: B5PcurveParameterization::Native,
+            class_21_suffix_scalar: None,
+            lifted_endpoints: None,
+        };
+        let mut refusal = crate::nurbs::LaneRefusals::default();
+        let Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve))) =
+            parameterized_lift(ctx, &pcurve, &B5Surface::Nurbs(surface), &mut refusal)
+                .expect("budget")
+        else {
+            panic!("fitted diagonal line curve");
+        };
+        let mid = cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, &curve, 0.5)
+            .expect("midpoint")
+            .get();
+        assert!(mid.distance(point3([0.5, 0.5, 0.25])) < 1.0e-3);
+        let notes = refusal.take_notes();
+        assert!(notes.iter().any(|note| note.code.local_code()
+            == "geometry.directrix-curve-fitted"
+            && note.message.contains("pcurve lift")
+            && note.message.contains("object id 7")));
     });
 }

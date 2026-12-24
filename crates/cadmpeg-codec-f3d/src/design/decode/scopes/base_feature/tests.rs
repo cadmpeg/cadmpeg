@@ -9,82 +9,17 @@ use super::{
     exact_base_feature_construction, exact_timeline_owned_base_feature, timeline_body_owners,
     timeline_owned_base_feature, PasteNodes, TimelineBodyOwner,
 };
+use crate::design::test_support::{base_feature_result_body_frame, base_feature_scope};
 use crate::loss::F3dLossCode;
 use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::ReferenceRun;
 use crate::records::references::DesignClassTag;
+use crate::test_support::write_marked_reference;
 use cadmpeg_ir::report::loss::LossKind;
 
 fn result_body_frame() -> (Vec<u8>, DesignParameterScope) {
-    let body_count = 3usize;
-    let frame_length = 262 + 52 * body_count;
-    let mut bytes = vec![0u8; frame_length];
-    bytes[19] = 1;
-    bytes[20..24].copy_from_slice(
-        &(2 * u32::try_from(body_count).expect("fixture value fits u32")).to_le_bytes(),
-    );
-    let mut cursor = 24;
-    for ordinal in 0..body_count {
-        bytes[cursor] = 1;
-        bytes[cursor + 1..cursor + 9]
-            .copy_from_slice(&(101 + u64_from_index(ordinal)).to_le_bytes());
-        cursor += 15;
-    }
-    for ordinal in 0..body_count {
-        bytes[cursor] = 1;
-        bytes[cursor + 1..cursor + 9]
-            .copy_from_slice(&(201 + u64_from_index(ordinal)).to_le_bytes());
-        cursor += 15;
-    }
-    bytes[cursor] = 1;
-    bytes[cursor + 7..cursor + 11].copy_from_slice(
-        &(u32::try_from(body_count).expect("fixture value fits u32")).to_le_bytes(),
-    );
-    cursor += 11;
-    for ordinal in 0..body_count {
-        bytes[cursor] = 1;
-        bytes[cursor + 1..cursor + 5].copy_from_slice(
-            &(201 + u32::try_from(ordinal).expect("fixture value fits u32")).to_le_bytes(),
-        );
-        cursor += 11;
-    }
-    bytes[cursor] = 0;
-    cursor += 1;
-    bytes[cursor] = 1;
-    bytes[cursor + 1..cursor + 9].copy_from_slice(&301u64.to_le_bytes());
-    cursor += 11;
-    bytes[cursor..cursor + 4].copy_from_slice(
-        &(u32::try_from(body_count).expect("fixture value fits u32")).to_le_bytes(),
-    );
-    cursor += 4;
-    for ordinal in 0..body_count {
-        bytes[cursor] = 1;
-        bytes[cursor + 1..cursor + 5].copy_from_slice(
-            &(401 + u32::try_from(ordinal).expect("fixture value fits u32")).to_le_bytes(),
-        );
-        cursor += 11;
-    }
-    let mut scope = DesignParameterScope::empty(
-        "f3d:scope#base-feature-result",
-        DesignFeatureKind::BaseFeature,
-        70,
-    );
-    scope.class_tag = DesignClassTag::try_from("409".to_owned()).unwrap();
-    scope.paired_class_tag = DesignClassTag::try_from("262".to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = u64_from_index(frame_length);
-            draft.kind_offset = u64_from_index(frame_length - 102);
-            draft.paired_byte_offset = u64_from_index(frame_length);
-            draft.reference_members = ReferenceRun::unlocated(vec![301]);
-            draft.reference_count_offset =
-                draft.kind_offset - 12 - 11 * u64_from_index(draft.reference_members.len());
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    (bytes, scope)
+    base_feature_result_body_frame(3, "f3d:scope#base-feature-result", 70, ("409", "262"))
 }
 
 fn snapshot_frame() -> (Vec<u8>, DesignParameterScope) {
@@ -1065,13 +1000,41 @@ fn ordinary_frame(
     repeated: &[u32],
     flag: u8,
 ) -> (Vec<u8>, DesignParameterScope) {
+    let (bytes, kind_offset) = marked_null_frame(entities, passives, repeated, flag, (206, 220));
+    let frame_length = bytes.len();
+    let scope = base_feature_scope(
+        "f3d:scope#base-feature-ordinary",
+        202,
+        ("324", "258"),
+        kind_offset,
+        frame_length,
+        206,
+    );
+    (bytes, scope)
+}
+
+/// The bytes and the kind offset of a result-body frame whose count follows a
+/// marked null reference: one 15-byte run of `entities` and `passives`, the
+/// `flag` and body count, the `repeated` references, the metadata record and
+/// one result per body from `first_result`.
+fn marked_null_frame(
+    entities: &[u32],
+    passives: &[u32],
+    repeated: &[u32],
+    flag: u8,
+    (metadata_record, first_result): (u64, u32),
+) -> (Vec<u8>, usize) {
     let count = entities.len();
     let count_u32 = u32::try_from(count).expect("fixture count fits u32");
-    let kind_offset = 169 + 52 * count;
-    let frame_length = kind_offset + 110;
-    let mut bytes = vec![0u8; frame_length];
+    let run_length = count + passives.len();
+    let kind_offset = 169 + 15 * run_length + 22 * count;
+    let mut bytes = vec![0u8; kind_offset + 110];
     bytes[19] = 1;
-    bytes[20..24].copy_from_slice(&(2 * count_u32).to_le_bytes());
+    bytes[20..24].copy_from_slice(
+        &u32::try_from(run_length)
+            .expect("fixture count fits u32")
+            .to_le_bytes(),
+    );
     let mut cursor = 24;
     for value in entities.iter().chain(passives) {
         bytes[cursor] = 1;
@@ -1083,42 +1046,21 @@ fn ordinary_frame(
     bytes[cursor + 11..cursor + 15].copy_from_slice(&count_u32.to_le_bytes());
     cursor += 15;
     for value in repeated {
-        bytes[cursor] = 1;
-        bytes[cursor + 1..cursor + 5].copy_from_slice(&value.to_le_bytes());
+        write_marked_reference(&mut bytes, cursor, *value);
         cursor += 11;
     }
     cursor += 1;
     bytes[cursor] = 1;
-    bytes[cursor + 1..cursor + 9].copy_from_slice(&206u64.to_le_bytes());
+    bytes[cursor + 1..cursor + 9].copy_from_slice(&metadata_record.to_le_bytes());
     cursor += 15;
     bytes[cursor..cursor + 4].copy_from_slice(&count_u32.to_le_bytes());
     cursor += 4;
     for ordinal in 0..count_u32 {
-        bytes[cursor] = 1;
-        bytes[cursor + 1..cursor + 5].copy_from_slice(&(220 + ordinal).to_le_bytes());
+        write_marked_reference(&mut bytes, cursor, first_result + ordinal);
         cursor += 11;
     }
     bytes[kind_offset - 102..kind_offset - 98].copy_from_slice(&36u32.to_le_bytes());
-    let mut scope = DesignParameterScope::empty(
-        "f3d:scope#base-feature-ordinary",
-        DesignFeatureKind::BaseFeature,
-        202,
-    );
-    scope.class_tag = DesignClassTag::try_from("324".to_owned()).unwrap();
-    scope.paired_class_tag = DesignClassTag::try_from("258".to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = u64_from_index(frame_length);
-            draft.kind_offset = u64_from_index(kind_offset);
-            draft.paired_byte_offset = u64_from_index(frame_length);
-            draft.reference_members = ReferenceRun::unlocated(vec![206]);
-            draft.reference_count_offset =
-                draft.kind_offset - 12 - 11 * u64_from_index(draft.reference_members.len());
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    (bytes, scope)
+    (bytes, kind_offset)
 }
 
 /// The repeat source of a decoded ordinary frame.
@@ -1283,59 +1225,16 @@ fn a_flagged_ordinary_frame_of_65536_bodies_keeps_the_ordinary_reading() {
 /// `repeated`, the metadata record with a six-byte field, and the result run;
 /// the kind starts at `169 + 37N`.
 fn suffix_frame(entities: &[u32], repeated: &[u32], flag: u8) -> (Vec<u8>, DesignParameterScope) {
-    let count = entities.len();
-    let count_u32 = u32::try_from(count).expect("fixture count fits u32");
-    let kind_offset = 169 + 37 * count;
-    let frame_length = kind_offset + 110;
-    let mut bytes = vec![0u8; frame_length];
-    bytes[19] = 1;
-    bytes[20..24].copy_from_slice(&count_u32.to_le_bytes());
-    let mut cursor = 24;
-    for value in entities {
-        bytes[cursor] = 1;
-        bytes[cursor + 1..cursor + 9].copy_from_slice(&u64::from(*value).to_le_bytes());
-        cursor += 15;
-    }
-    bytes[cursor] = 1;
-    bytes[cursor + 9] = flag;
-    bytes[cursor + 11..cursor + 15].copy_from_slice(&count_u32.to_le_bytes());
-    cursor += 15;
-    for value in repeated {
-        bytes[cursor] = 1;
-        bytes[cursor + 1..cursor + 5].copy_from_slice(&value.to_le_bytes());
-        cursor += 11;
-    }
-    cursor += 1;
-    bytes[cursor] = 1;
-    bytes[cursor + 1..cursor + 9].copy_from_slice(&215u64.to_le_bytes());
-    cursor += 15;
-    bytes[cursor..cursor + 4].copy_from_slice(&count_u32.to_le_bytes());
-    cursor += 4;
-    for ordinal in 0..count_u32 {
-        bytes[cursor] = 1;
-        bytes[cursor + 1..cursor + 5].copy_from_slice(&(229 + ordinal).to_le_bytes());
-        cursor += 11;
-    }
-    bytes[kind_offset - 102..kind_offset - 98].copy_from_slice(&36u32.to_le_bytes());
-    let mut scope = DesignParameterScope::empty(
+    let (bytes, kind_offset) = marked_null_frame(entities, &[], repeated, flag, (215, 229));
+    let frame_length = bytes.len();
+    let scope = base_feature_scope(
         "f3d:scope#base-feature-suffix",
-        DesignFeatureKind::BaseFeature,
         211,
+        ("368", "258"),
+        kind_offset,
+        frame_length,
+        215,
     );
-    scope.class_tag = DesignClassTag::try_from("368".to_owned()).unwrap();
-    scope.paired_class_tag = DesignClassTag::try_from("258".to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = u64_from_index(frame_length);
-            draft.kind_offset = u64_from_index(kind_offset);
-            draft.paired_byte_offset = u64_from_index(frame_length);
-            draft.reference_members = ReferenceRun::unlocated(vec![215]);
-            draft.reference_count_offset =
-                draft.kind_offset - 12 - 11 * u64_from_index(draft.reference_members.len());
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
     (bytes, scope)
 }
 
@@ -1595,6 +1494,17 @@ fn a_paste_object_names_its_timeline_item() {
         (name.kind.value.as_str(), name.ordinal.value),
         ("CopyPasteBodies", 3)
     );
+    assert_eq!(name.label, None);
+    // A custom label follows the ordinal and a zero word.
+    let mut labeled = 3u32.to_le_bytes().to_vec();
+    labeled.extend([0; 4]);
+    crate::test_support::lp_utf16(&mut labeled, "Spare parts");
+    let construction = tail("CopyPasteBodies", u32::MAX, &labeled);
+    let label = construction
+        .owner_timeline_name()
+        .and_then(|name| name.label.as_ref())
+        .expect("a custom label");
+    assert_eq!(label.value, "Spare parts");
     // Another value in place of 0xffffffff names nothing.
     assert!(tail("CopyPasteBodies", 0, &3u32.to_le_bytes())
         .owner_timeline_name()
@@ -1640,5 +1550,34 @@ fn the_one_pair_of_a_one_body_paste_belongs_to_its_body() {
             [42]
         );
         assert_eq!(losses, []);
+    }
+}
+
+/// The placement of the bodies stands between the owned-scope reference and
+/// the removal key of an object that moves them.
+#[test]
+fn an_object_that_moves_its_bodies_names_its_timeline_item() {
+    for (owner, kind) in [
+        (PASTE_OBJECT, "CutPasteBodies"),
+        (BODY_TO_COMPONENT_OBJECT, "Body->Comp"),
+    ] {
+        let mut owner_tail = vec![0, 0, 0, 0, 1, 0, 0, 0, 3];
+        owner_tail.extend(removal_key(24, SOURCE_A));
+        owner_tail.extend([0, 0, 0]);
+        owner_tail.extend(2u32.to_le_bytes());
+        for member in [80, 81] {
+            crate::test_support::push_marked_reference(&mut owner_tail, member);
+        }
+        owner_tail.extend(u32::MAX.to_le_bytes());
+        crate::test_support::lp_utf16(&mut owner_tail, kind);
+        owner_tail.extend(2u32.to_le_bytes());
+        owner_tail.extend(owner_paired_header());
+        let construction =
+            owned_construction(owner, &owner_tail, &two_source_pairs(), &source_nodes())
+                .0
+                .expect("owned two-body scope");
+        assert_eq!(construction.copy_source_suffixes().len(), 0);
+        let name = construction.owner_timeline_name().expect("timeline name");
+        assert_eq!((name.kind.value.as_str(), name.ordinal.value), (kind, 2));
     }
 }
