@@ -161,6 +161,73 @@ little-endian `u32` UTF-16 code-unit count followed by that many UTF-16LE
 code units. The labels list the available styles and do not select the
 document units.
 
+### 2.3 Material
+
+The root stream whose name is the code unit `0x0005` followed by
+`K4teagxwOttdbfkuIaamtae3Ie` holds the material of a part or sheet-metal
+document as an OLE property set (MS-OLEPS). All integers are little-endian.
+The stream starts with a 48-byte header.
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u16` byte-order mark `0xFFFE` |
+| 28 | GUID format identifier of the first section |
+| 44 | `u32` offset of the first section in the stream |
+
+The format identifier is `cc024fca-6eb5-11ce-8aa2-08003601e988`.
+The section starts with an 8-byte header: its `u32` byte length and a `u32`
+property count. One 8-byte entry for each property follows: the `u32` property identifier
+and the `u32` offset of its value from the start of the section. A value starts with a `u32`
+type. Type `31` is a text: a `u32` count of UTF-16LE code units, which includes
+the final NUL code unit, and the code units. Type `5` is an `f64`.
+
+| Property | Name in the property dictionary | Type |
+| ---: | --- | --- |
+| 3 | `Material` | text |
+| 20 | `Face Style` | text |
+| 21 | `Fill Style` | text |
+| 22 | `Virtual Style` | text |
+| 24 | `Coef. of Thermal Exp` | `f64` |
+| 25 | `Thermal Conductivity` | `f64` |
+| 26 | `Specific Heat` | `f64` |
+| 27 | `Modulus of Elasticity` | `f64` |
+| 28 | `Poisson's Ratio` | `f64` |
+| 29 | `Yield Stress` | `f64` |
+| 30 | `Ultimate Stress` | `f64` |
+| 31 | `Elongation` | `f64` |
+
+Property 3 is the material name. An empty name selects no material. A document
+can store property 3 only. The dictionary can omit the names of properties 20
+to 31; the identifiers do not change. The property set stores no density.
+
+The density of the part is index 2 of the variable table (§15.1), in kilograms
+per cubic metre. The value `0` states no density. An older document has no
+variable table and states no density.
+
+`PartsLiteData` (§12.2) can store the mass and the volume of the part as named
+variables. A variable record is a `u32` zero word, a `u32` identifier, a `u32`
+name count `n`, a name of `n` UTF-16LE code units without a NUL code unit, a
+`u32` unit type and an `f64` value. The variable `Mass` has the unit type `3`
+and is in kilograms. The variable `Volume` has the unit type `56` and is in
+cubic metres. The mass divided by the volume is the density.
+
+The decoder states the material and the density on each design body of the
+document (§12.1), and on the root product definition when no body has the
+design role. Properties 20 to 31 stay attributes of the material with their
+stored values, and `material.property-untyped` names those that are not empty
+or zero. The units of properties 24 to 31 are open in
+[DR-4420](solidedge-open-items.md#dr-4420-units-of-the-material-properties).
+
+When the document stores one mass and one volume and their quotient differs
+from the density of the variable table by more than one part in 10^6, the
+decoder states the density of the variable table and charges
+`material.density-disagrees`. This reading assumes that the mass and the volume
+are out of date. A named material without a positive density, or a variable
+table that does not read, charges `material.density-unread`. A property set
+that does not read charges `material.record-unread`. A property 20 to 31 that
+does not read, or one that has a value in a document that names no material,
+charges `material.property-unread`.
+
 ## 3. PSM object storage
 
 ### 3.1 Objects, clusters and space maps
@@ -899,9 +966,21 @@ as the `f64` at object offset 8. A `CLSID_JDim` stores its value as §7.1
 states. Lengths are metres and angles are radians.
 
 A feature with function `JMSheetMetalCutoutFunction` stores its profiles,
-extent kind, side and profile side at the offsets of a cutout. The decoder
-reads it as a cutout along the profile normal and charges
-`feature.sheet-cutout-assumed`. Its other cutout options are unread.
+extent kind, side and profile side at the offsets of a cutout. The `u32` 352
+bytes after the end of its function name, plus the shift for several profiles,
+names the cut option, a `Double Value Object`. A `CLSID_JMPart` feature with
+function `JMCutoutFunction` stores `0` in this slot. A plain cutout of the older
+class `PartObject` (§4.2) can store other data there.
+
+The decoder assumes that cut option `181` selects walls that are square to the
+sheet. It states the profile and the extent of a cutout and the CADIR sheet cut
+`both`: the cut goes through the thickness as if the sheet were flat. This
+reading applies only when a sheet-metal feature that is not suppressed comes
+before the cut. In all other cases the decoder assumes a cut along the profile
+normal. A cut option value that the decoder does not state as a sheet cut stays
+as the real native option `solidedge:sheet-cutout-option`. Each sheet-metal
+cutout that the decoder reads charges `feature.sheet-cutout-assumed`, and the
+loss text names the assumption (DR-4532).
 
 A protrusion adds material to the part body and a cutout removes material
 from it. The feature stores no target body. A protrusion that is the first
@@ -2317,10 +2396,13 @@ not. Each stream has its own transmit header and node-index space.
 A partition with the path `PARASOLID/CNSTRCT<n>.P_B` has the same envelope and
 node grammar and holds construction bodies (§12.1) apart from the design
 bodies. A document can store it without a primary partition. The decoder
-transfers its bodies as construction bodies. It charges `body.construction` for
-each body with the construction role, and one time for a partition that holds a
-body without that role. These bodies do not enter the count of design bodies
-that §12.2 uses.
+transfers its bodies as construction bodies. It charges `body.construction` one
+time for each body of such a partition, with or without the construction role.
+The note names the node of the body and the position of the partition stream in
+the compound directory, because each partition has its own node-index space. The
+body identity holds that position in the upper 32 bits of its key and the node
+in the lower 32 bits. These bodies do not enter the count of design bodies that
+§12.2 uses.
 
 Other `.P_B` streams of the storage are partitions of another role:
 `SKETCH.P_B` holds sketch geometry, and `STREAM<n>FLAT<m>.P_B` holds a flat
@@ -3143,8 +3225,8 @@ views, charge `drawing.dimension-view-unread`.
 
 ### 14.6. View curve tables
 
-The view curve table stores a counted sequence of variable-size records in
-`CLSID_ViewTable`. The layout tables define the count and record fields.
+The view curve table stores a counted list of curve groups in
+`CLSID_ViewTable`. The layout tables define the counts and record fields.
 The prefix stores three model-box half-extents in model axes, then two
 three-component vectors in model axes: direction from the model toward the
 viewer and view X direction. Each vector has unit length and the vectors
@@ -3152,60 +3234,98 @@ are orthogonal. The decoder accepts length error and absolute dot product
 up to 1e-9. It transfers both vectors to the drawing view. An absent,
 truncated or invalid block charges `drawing.view-direction-unread` and
 `drawing.view-x-direction-unread`.
+
+After the vectors, 10 unresolved bytes precede the `u32` count of prefix entries.
+Each prefix entry has 33 bytes. Its fields remain unresolved.
+The curve group list follows the prefix entries: one unresolved byte and the
+`u32` group count. A part view has one group. An assembly view can have one
+group for each part occurrence.
+
+A curve group starts with an unresolved `u32` group reference, an all-ones
+`u32` marker and the `u32` primary record count. The primary records follow,
+then the `u32` secondary record count and the secondary records.
+Two zero words and a pair count follow, then eight bytes for each pair and one
+zero word. The next group starts at the next byte. The zero words and the pairs
+remain unresolved. A nonzero value in one of these words before the last group
+ends the readable sequence.
+
 Each primary record ends with its u32 model identifier.
 A line record has kind `0x67`, origin coordinates, unit direction, start and
 end parameters, one flag byte and a model identifier. Its endpoints are the
 origin plus the unit direction times each parameter. The unsegmented line record has a fixed length. A secondary counted
 sequence follows the primary sequence. Each secondary entry has a curve
 record and two selector bytes. These bytes can resemble extra line scalars
-when the count and entry boundaries are ignored. Secondary line flag 2
-selects hidden geometry. The model identifier can name a face for a silhouette.
+when the count and entry boundaries are ignored. The model identifier can name a face for a silhouette.
 
 Kind `0x73` stores an ellipse: centre, major radius, major-axis rotation in
-radians, minor/major ratio and flags. Ratio 1 selects a circle. Form 0 or 1
-selects a complete curve. Full conic parameters start at zero and end at one
-turn.
+radians, minor/major ratio and flags. Ratio 1 selects a circle. Its byte
+42 is the final curve selector. Selector 6 selects one arc for each interval,
+and each other value selects a complete curve. Full conic parameters start at
+zero and end at one turn.
 Kind `0x74` stores the same conic fields, a flag, start and end parameters,
 a flag and a model identifier. The conic-header flag selects clockwise
 travel for zero and counterclockwise travel for one. An end parameter across
 the zero-angle boundary is unwrapped in that direction. The intermediate
 parameter selects the circular arc sweep.
 
-Kind `0x7f` stores a pole count, pairs of pole coordinates, an auxiliary word,
-a knot count and expanded double knots. The tail stores an auxiliary double,
+Kind `0x7f` stores a pole count, pairs of pole coordinates, a `u32` weight
+word, the weights, a knot count and expanded double knots. A zero weight word
+selects a polynomial spline without weights. Weight word 1 precedes one
+positive double weight for each pole. The decoder reads another nonzero word
+in the same way and charges `drawing.curve-assumed`. The tail stores an auxiliary double,
 flags, order, polynomial selector, closed selector and model identifier.
-Degree is order minus one. Polynomial selector 1 selects unweighted poles.
-Other weight forms remain unread. The closed selector selects the periodic
+Degree is order minus one. The tail selector `polynomial` is 1 in both weight
+forms. Another selector value remains unread. The closed selector selects the periodic
 NURBS admission route with an assumption loss.
 Coordinates and lengths use view-local metres before placement and scale.
 IR drawing curves use millimetres.
 
-A class-qualified direct reference from a drawing view can select a curve
-table. If that reference is absent and document counts match, the decoder
-pairs tables and drawing views in object-index order. This route charges
-`drawing.curve-owner-assumed`. A decoded view direction or X direction must
-equal the corresponding table vector before curves attach. Unequal counts
-or vectors leave the curves unattached and charge `drawing.curve-owner-unread`.
-The decoder charges an ownership assumption for the direct route. An unknown
-kind ends the readable sequence because its record length is unresolved.
+A `CLSID_JDraftTypedRelation` (§14.4) with a source of class
+`CLSID_ViewTable` and a target of class `CLSID_JDrawingView3d` selects the
+curve table of that view. When no unique relation names the view, a
+class-qualified direct reference from the drawing view can select the table,
+and the decoder charges an ownership assumption. If both are absent and
+document counts match, the decoder pairs tables and drawing views in
+object-index order. This route charges `drawing.curve-owner-assumed`. A decoded
+view direction or X direction must equal the corresponding table vector before
+curves attach. Unequal counts or vectors leave the curves unattached and charge
+`drawing.curve-owner-unread`.
+
+Curves attach also when the view position or scale is unread. The view fields
+charge their own loss codes.
+
+A record of unknown kind or invalid content does not state a usable length. The
+decoder skips it when
+an offset in the following 4096 bytes starts the other declared records of the
+group and the group then reads to its end. A record or a group header must
+follow the offset: a further record of the same list, a secondary record after
+the primary list, or the next group header with its marker and a primary count
+that fits the remaining bytes. Zero words alone are not sufficient.
+`drawing.curve-unread` counts the skipped records. When no such offset exists, that record ends the readable
+sequence.
 The remaining declared entries are counted as skipped. Auxiliary fields and selector semantics charge an assumption loss. Model edge identifiers have no IR drawing curve
 identity field and produce a separate loss.
 
-The final curve selector precedes the model identifier. Selector 6 replaces
-the identifier with a segment count, display bytes, internal parameter
-boundaries and the identifier. The count is at least two. Display byte zero
-selects a drawn interval. A line uses its
-stored start and end parameters. An arc uses its angular limits. A spline
-uses its active knot interval. Each interval retains its display state. For lines, arcs and splines,
-selector 4 retains the complete curve with an assumed undrawn state under
-`drawing.curve-assumed`.
+The final curve selector precedes the model identifier. It has the same values
+in primary and secondary records:
+
+| Selector | Display |
+|---:|---|
+| 1 | drawn, visible edge |
+| 2, 3 | drawn, hidden edge |
+| 4, 10, 11 | not drawn |
+| 6 | one selector for each interval |
+
+The difference between 2 and 3 and the reasons for 4, 10 and 11 remain
+unresolved. The decoder charges `drawing.curve-assumed`. Selector 6 replaces
+the identifier with a segment count, one display byte for each interval,
+internal parameter boundaries and the identifier. The count is at least two. A
+display byte has the values of the table, or zero for an interval that is not
+drawn. A line uses its stored start and end parameters. An arc uses its angular limits.
+A spline uses its active knot interval. An undrawn curve or interval keeps its
+geometry with an undrawn state.
 Spline intervals use knot insertion at both boundaries and retain their
 polynomial geometry.
-
-An extended prefix ends with a four-byte all-ones sentinel before the curve
-count. When the fixed count cannot fit the remaining bytes, the decoder uses
-the first following sentinel as the assumed count boundary and charges
-`drawing.curve-assumed`. The prefix contents remain unresolved.
 
 When display segments are unread and the base curve record is readable,
 the decoder retains that geometry and record boundary. This fallback charges
@@ -3283,7 +3403,7 @@ record. The indices are:
 
 | Index | Variable |
 | ---: | --- |
-| 2 | density |
+| 2 | density in kilograms per cubic metre (§2.3) |
 | 3 | accuracy |
 | 4 | material thickness |
 | 5 | bend radius |

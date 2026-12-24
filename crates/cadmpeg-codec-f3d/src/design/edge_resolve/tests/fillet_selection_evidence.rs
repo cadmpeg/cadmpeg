@@ -9,6 +9,7 @@ use crate::records::topology::construction::{
 };
 use crate::records::topology::fillet::HistoricalBinding;
 use cadmpeg_core::serde_erase::json;
+use std::collections::HashMap;
 
 #[test]
 fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_and_other_evaluation(
@@ -78,7 +79,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
                 parameters: &[],
                 boundaries: &[],
             },
-            &histories,
+            (&histories, &HashMap::new()),
             &mut Vec::new(),
         )
         .map(group_edges::Resolved::into_groups)
@@ -129,7 +130,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
                 parameters: &[],
                 boundaries: &[],
             },
-            &histories,
+            (&histories, &HashMap::new()),
             &mut Vec::new(),
         )
         .map(group_edges::Resolved::into_groups)
@@ -187,7 +188,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
                 parameters: &[],
                 boundaries: &[],
             },
-            &histories,
+            (&histories, &HashMap::new()),
             &mut Vec::new(),
         )
         .map(group_edges::Resolved::into_groups)
@@ -248,7 +249,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
                 parameters: &[],
                 boundaries: &[],
             },
-            &histories,
+            (&histories, &HashMap::new()),
             &mut Vec::new(),
         )
         .map(group_edges::Resolved::into_groups)

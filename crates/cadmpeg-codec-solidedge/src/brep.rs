@@ -259,6 +259,32 @@ pub(crate) fn body_roles(
     (design.len(), construction.len())
 }
 
+/// Charges `body.construction` for each of the admitted `bodies` of a
+/// construction partition that does not state the construction role.
+/// [`project`] charges the bodies that state it.
+pub(crate) fn construction_partition_losses(
+    records: &PrimaryRecords<'_>,
+    stream: u32,
+    displays: &BTreeMap<u32, crate::parts_lite::Entry>,
+    bodies: &[BodyId],
+    losses: &mut Vec<LossNote>,
+) {
+    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+    let roles = role_values(&nodes);
+    let admitted: std::collections::BTreeSet<&BodyId> = bodies.iter().collect();
+    for node in nodes.values().filter(|node| node.kind() == kind::BODY) {
+        let index = node.index();
+        let stated = stated_role(&roles, index, displays)
+            .is_some_and(|(number, _)| number == ROLE_CONSTRUCTION);
+        if !stated && admitted.contains(&body_id(stream, index)) {
+            losses.push(SolidEdgeLossCode::BodyConstruction.note(format!(
+                "the body of node {index} of partition {stream} is a construction body: its \
+                 construction partition holds it without the construction role"
+            )));
+        }
+    }
+}
+
 /// Body role identifiers mapped to their partition-scoped IR identities.
 pub(crate) fn body_keys(records: &PrimaryRecords<'_>, stream: u32) -> BTreeMap<u32, BodyId> {
     let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
@@ -769,7 +795,7 @@ pub(crate) fn project(
         }
         if role == Some(ROLE_CONSTRUCTION) {
             losses.push(SolidEdgeLossCode::BodyConstruction.note(format!(
-                "the body of node {} is a construction body, not design geometry",
+                "the body of node {} of partition {stream} is a construction body, not design geometry",
                 body.index()
             )));
         }

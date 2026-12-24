@@ -7,9 +7,10 @@
 //! back to itself, and a design expression's references are design
 //! references by type, so those two rules hold by construction.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 
 use super::parameters::{node_references, references};
@@ -31,7 +32,6 @@ use crate::design::walk::{ExpressionPlace, Walk};
 use crate::process::groups::ProcessDefinition;
 use crate::products::Storage;
 use crate::report::check::Finding;
-use crate::validate::cycles::cycles;
 
 /// Where one expression occurs.
 #[derive(Clone, Copy)]
@@ -808,20 +808,20 @@ fn check_external_kinds(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) 
 /// Parameter reference cycles through the parameters' own expressions are
 /// Warnings (D6).
 fn check_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
-    let mut graph: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for (&id, parameter) in &index.parameters {
-        let targets = graph.entry(id).or_default();
-        if let ParameterDefinition::Expression(expression) = &parameter.definition {
-            for reference in references(expression) {
-                if let RefTarget::Parameter(target) = &reference.target {
-                    if let Some((&target, _)) = index.parameters.get_key_value(target.as_str()) {
-                        targets.insert(target);
-                    }
-                }
-            }
-        }
-    }
-    for cycle in cycles(&graph) {
+    let graph = index.parameters.iter().map(|(&id, parameter)| {
+        let named = match &parameter.definition {
+            ParameterDefinition::Expression(expression) => references(expression),
+            _ => Vec::new(),
+        };
+        let parameters = named
+            .into_iter()
+            .filter_map(|reference| match &reference.target {
+                RefTarget::Parameter(target) => Some(target.as_str()),
+                RefTarget::External { .. } => None,
+            });
+        (id, parameters)
+    });
+    for cycle in keyed_cycles(graph).sets {
         super::warning(
             findings,
             cycle[0],
