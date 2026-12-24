@@ -152,7 +152,7 @@ normalize_fields! {
         Native(_),
     }
     struct Stations<Q> where Q { points, law: _, chain_start }
-    struct Thicken { faces, thickness: _, boolean, native_options, source_settings }
+    struct Thicken { faces, thickness: _, join: _, boolean, native_options, source_settings }
     struct Thread { face, start, spec, native_options, source_settings }
     enum ThreadLength { ToElement { element, offset: _ }, Full, Blind(_), Standard, Native(_) }
     struct ThreadSpec {
