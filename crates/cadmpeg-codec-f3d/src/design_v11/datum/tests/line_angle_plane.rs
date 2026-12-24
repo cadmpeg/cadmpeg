@@ -337,7 +337,7 @@ fn a_compact_angle_plane_turns_the_reference_normal_of_its_sketch_line() {
         assert!(matches!(axis, PickTarget::SketchEntity(_)), "{label}");
         let note = unchecked.expect(label);
         assert!(
-            note.contains("which is assumed (open item DR-12)"),
+            note.contains("the decoder assumed (open item DR-12)"),
             "{note}"
         );
         let (origin, measured) = parent.expect(label);

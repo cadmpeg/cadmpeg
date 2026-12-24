@@ -3050,10 +3050,13 @@ impl<'a> TopoIndex<'a> {
             };
             let plane = surface.geometry.solved().and_then(solved_plane);
             if held != plane {
-                self.restated_planes
+                let planes = self
+                    .restated_planes
                     .entry(id.to_owned())
-                    .or_insert_with(|| vec![held])
-                    .push(plane);
+                    .or_insert_with(|| vec![held]);
+                if !planes.contains(&plane) {
+                    planes.push(plane);
+                }
             }
         }
         for face in &topology.faces {

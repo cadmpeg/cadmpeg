@@ -85,7 +85,9 @@ fn compact_angle_planes_turn_about_their_sketch_lines(decoded: &DecodeResult) {
     }
     let assumed = decoded.report().losses.iter().filter(|loss| {
         loss.code == crate::loss::F3dLossCode::WorkPlaneInputRolesUnchecked.kind()
-            && loss.message.contains("which is assumed (open item DR-12)")
+            && loss
+                .message
+                .contains("the decoder assumed (open item DR-12)")
     });
     assert_eq!(assumed.count(), expected.len());
 }
