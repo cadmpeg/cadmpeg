@@ -174,7 +174,21 @@ impl Document {
             &mut Vec::new(),
         )
         .unwrap();
-        let owned = super::read(native, &sources, &parameters, &mut losses).unwrap();
+        let scope_histories = crate::history::scope_histories::bind_scope_histories(
+            &native.design_parameter_scopes,
+            &native.design_body_bindings,
+            &native.design_body_recipe_operands,
+            crate::history::edge_recipe_scope::Sources {
+                operands: &native.design_edge_operands,
+                recipes: &native.construction_recipes,
+                tags: &native.persistent_subentity_tags,
+            },
+            &native.asm_histories,
+            &native.design_feature_timelines,
+            &mut Vec::new(),
+        );
+        let owned =
+            super::read(native, &sources, &parameters, &scope_histories, &mut losses).unwrap();
         (owned, losses)
     }
 
@@ -1078,4 +1092,124 @@ fn a_scope_states_the_component_or_the_document_that_owns_its_feature() {
         document.scope(40).product_owner,
         Some(DesignScopeOwner::Document)
     );
+}
+
+/// A history state of `id` with no link metadata; the fixture links its
+/// states from newest to oldest.
+fn history_state(history: &str, state_id: i64, node: i64) -> crate::test_support::history::State {
+    (
+        crate::history_records::AsmDeltaState {
+            id: format!("{history}:state-{state_id}"),
+            parent: history.into(),
+            byte_offset: 0,
+            state_id,
+            version_flag: 1,
+            state_flag: 0,
+            previous_ref: None,
+            next_ref: None,
+            node_index: node,
+            partner_ref: None,
+            owner_ref: 0,
+            bulletin_boards: Vec::new(),
+            records: Vec::new(),
+            transition: None,
+        },
+        None,
+        Vec::new(),
+    )
+}
+
+#[test]
+fn product_history_owner_follows_the_component_that_creates_the_edited_body() {
+    // Component 0's naming space precedes record 20, which creates its body
+    // in history "a" (state 2). Component 1's naming space follows at 30, and
+    // record 40 edits the body of component 0 again (state 2 to 3) after it;
+    // record 50 creates component 1's own body in history "b". The
+    // naming-space position puts record 40 in component 1; the body history
+    // it continues puts it in component 0.
+    let mut document =
+        Document::new([20, 40, 50].map(|record| (record, DesignFeatureKind::Extrude)));
+    for (record, previous, state) in [(20, 1, 2), (40, 2, 3), (50, 1, 5)] {
+        document
+            .scope(record)
+            .try_edit(|draft| {
+                draft.previous_history_state_id = Some(previous);
+                draft.history_state_id = Some(state);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+    }
+    document.native.asm_histories = vec![
+        crate::test_support::history::history(
+            "a".into(),
+            0,
+            None,
+            false,
+            vec![
+                history_state("a", 3, 0),
+                history_state("a", 2, 1),
+                history_state("a", 1, 2),
+            ],
+        ),
+        crate::test_support::history::history(
+            "b".into(),
+            0,
+            None,
+            false,
+            vec![history_state("b", 5, 0), history_state("b", 1, 1)],
+        ),
+    ];
+    assert_eq!(document.owner(20), Some(0));
+    assert_eq!(document.owner(40), Some(0));
+    assert_eq!(document.owner(50), Some(1));
+}
+
+#[test]
+fn an_input_follows_a_feature_its_body_history_moves() {
+    // As above, with component 1's body created at record 32 and record 40 an
+    // extrusion of the sketch of record 35, which follows component 1's
+    // naming space. The body history moves record 40 into component 0, and
+    // the sketch it alone consumes moves with it.
+    let mut document = Document::new([
+        (20, DesignFeatureKind::Extrude),
+        (32, DesignFeatureKind::Extrude),
+        (35, DesignFeatureKind::Sketch),
+        (40, DesignFeatureKind::Extrude),
+    ]);
+    for (record, previous, state) in [(20, 1, 2), (40, 2, 3), (32, 1, 5)] {
+        document
+            .scope(record)
+            .try_edit(|draft| {
+                draft.previous_history_state_id = Some(previous);
+                draft.history_state_id = Some(state);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+    }
+    // The state edit rebuilds the scope, so the profile is set after it.
+    let sketch = document.place(35, 1);
+    document.extrude(40, &sketch);
+    document.native.asm_histories = vec![
+        crate::test_support::history::history(
+            "a".into(),
+            0,
+            None,
+            false,
+            vec![
+                history_state("a", 3, 0),
+                history_state("a", 2, 1),
+                history_state("a", 1, 2),
+            ],
+        ),
+        crate::test_support::history::history(
+            "b".into(),
+            0,
+            None,
+            false,
+            vec![history_state("b", 5, 0), history_state("b", 1, 1)],
+        ),
+    ];
+    assert_eq!(document.owner(40), Some(0));
+    assert_eq!(document.owner(35), Some(0));
+    assert_eq!(document.owner(32), Some(1));
 }

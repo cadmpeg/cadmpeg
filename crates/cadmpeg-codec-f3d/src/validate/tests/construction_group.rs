@@ -421,10 +421,7 @@ fn rib_group_findings(case: RibGroup) -> usize {
             );
             draft.layout_fixture_frame();
             let rib = case.payload.then(|| DesignRibOperation {
-                first_curve: Located {
-                    value: 99,
-                    offset: 0,
-                },
+                curves: Vec::new(),
                 profile_groups: vec![at(case.profile_group)],
                 flipped: Located {
                     value: false,
@@ -434,6 +431,10 @@ fn rib_group_findings(case: RibGroup) -> usize {
                     value: true,
                     offset: 0,
                 },
+                wall_controls: [Located {
+                    value: false,
+                    offset: 0,
+                }; 3],
                 extended: None,
                 depth_owner: None,
                 draft_owner: at(121),
