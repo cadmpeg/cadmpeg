@@ -573,7 +573,7 @@ fn a_limit_of_a_body_states_no_member_slots_where_it_has_several_faces() {
             bodies: &[body],
             sketches: &[sketch(1)],
             entities: &[],
-            arrangements: &Arrangements::default(),
+            trimmed: &TrimmedRegions::within(1.0e-6),
             linear_tolerance: 1.0e-6,
         };
         let selected = read((&[extrusion], &Targets::default()), &[], &sources);
