@@ -886,7 +886,10 @@ pub(crate) enum F3dLossCode {
     HistoryStateHeld,
     /// The state after a timeline item is taken from the chain of the
     /// history that the walk places it in, which its scope tail does not
-    /// state.
+    /// state, or holds a body of a history before the first item of that
+    /// history, which no timeline item is known to make. Where the nearest
+    /// earlier item is unread, that item can make the body, and
+    /// [`Self::HistoryStateUnread`] names the history for the earlier states.
     HistoryStateInferred,
     /// A sketch whose owner no timeline item lists takes the first place of
     /// the history order because the scope tail stores no state of a listed
