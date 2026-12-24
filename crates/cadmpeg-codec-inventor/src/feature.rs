@@ -5760,7 +5760,7 @@ pub(crate) mod tests {
     mod thicken;
 
     use super::{
-        inventory, json_wire, parse_boolean, parse_boundary_patch, parse_chamfer, parse_edge_item,
+        json_wire, parse_boolean, parse_boundary_patch, parse_chamfer, parse_edge_item,
         parse_entity_style_link, parse_feature, parse_fillet_edge_set, parse_label,
         parse_part_operation, parse_pattern_feature, parse_placement, parse_profile_selection,
         parse_rdx_variable, parse_surface_body, parse_terminator, parse_wide_enumeration, ClassId,
