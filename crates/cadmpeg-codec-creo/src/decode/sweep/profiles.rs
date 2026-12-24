@@ -583,6 +583,16 @@ impl ProfileEntity {
         }))
     }
 
+    /// The entity run from its end to its start.
+    fn turned(self) -> Self {
+        Self {
+            reversed: !self.reversed,
+            start: self.end,
+            end: self.start,
+            geometry: self.geometry,
+        }
+    }
+
     pub(in super::super) fn geometry(&self) -> &ProfileGeometry {
         &self.geometry
     }
@@ -707,6 +717,19 @@ impl ValidatedProfile {
             }
         }
         Ok(extrusion_profile_signed_area(ctx, &entities)?.map(|area| Self { entities, area }))
+    }
+
+    /// The profile run the other way round.
+    pub(super) fn turned(self) -> Self {
+        Self {
+            entities: self
+                .entities
+                .into_iter()
+                .rev()
+                .map(ProfileEntity::turned)
+                .collect(),
+            area: self.area.negated(),
+        }
     }
 
     pub(in super::super) fn entities(&self) -> &ExtrusionProfile {

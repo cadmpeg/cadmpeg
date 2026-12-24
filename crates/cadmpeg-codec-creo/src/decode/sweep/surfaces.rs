@@ -473,6 +473,13 @@ pub(in super::super) struct RevolvedSectionCircle {
     radius: f64,
 }
 
+impl RevolvedSectionCircle {
+    /// Whether the circle leaves its section point to the side of `direction`.
+    pub(super) fn leaves_along(&self, direction: Vector3) -> bool {
+        self.axis.cross(self.ref_direction).dot(direction) > 0.0
+    }
+}
+
 impl TryFrom<RevolvedSectionCircle> for CurveGeometry {
     type Error = &'static str;
 

@@ -19,11 +19,11 @@ use super::nurbs::{
 use super::pcurves::{add_extrusion_pcurve, PcurveAdmission};
 use super::profiles::{
     extrusion_cap_pcurve, extrusion_side_uvs, line_pcurve, ordered_extrusion_profiles,
-    oriented_arc_parameterization, resolved_sketch_profiles, ProfileGeometry,
+    oriented_arc_parameterization, resolved_sketch_profiles, ProfileGeometry, ValidatedProfile,
 };
 use crate::container::ContainerScan;
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
-use crate::decode::section::Section;
+use crate::decode::section::{Section, SectionGeometry};
 use crate::decode::sketch_transfer::recipe::feature_is_first_material_operation;
 use crate::lane_refusal::JoinedLaneRecords;
 use crate::vecmath::normalize;
@@ -60,6 +60,18 @@ where
     I: TryFrom<String, Error = cadmpeg_ir::ids::IdentityError>,
 {
     crate::identity::compose_checked(&crate::identity::FEATURE_EXTRUSION, key)
+}
+
+/// The sense of the side face over a profile entity that runs with the
+/// material on its left. The normal of a planar or a ruled side is the
+/// direction of the entity turned to its right, out of the material. The
+/// normal of a cylinder points away from its axis, which lies in the material
+/// only where the arc runs counterclockwise.
+fn side_sense(geometry: &SectionGeometry, reversed: bool) -> Sense {
+    match geometry {
+        SectionGeometry::Arc { .. } | SectionGeometry::Circle { .. } if reversed => Sense::Reversed,
+        _ => Sense::Forward,
+    }
 }
 
 fn push_rejected_extrusion(
@@ -236,6 +248,13 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
             }
             continue;
         };
+        // Every profile runs with the material on its left: the outer profile
+        // counterclockwise and the holes, which wind against it, clockwise.
+        let profiles: Vec<_> = if profiles[0].area() < 0.0 {
+            profiles.into_iter().map(ValidatedProfile::turned).collect()
+        } else {
+            profiles
+        };
         let body_id = extrusion_id!(BodyId, "body");
         if ir.geometry.bodies.iter().any(|body| body.id == body_id) {
             continue;
@@ -337,8 +356,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
             );
             continue;
         }
-        let forward_caps = profiles[0].area() > 0.0;
-
         let region_id = extrusion_id!(RegionId, "region");
         let shell_id = extrusion_id!(ShellId, "shell");
         let bottom_face = extrusion_id!(FaceId, "face:bottom");
@@ -741,7 +758,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 )?;
             }
 
-            let forward_sides = validated.area() > 0.0;
             for (index, entity) in profile.iter().enumerate() {
                 let geometry = entity.geometry();
                 let Some(sketch_geometry) = geometry.to_sketch() else {
@@ -894,11 +910,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         id: copy_id!(face_id),
                         shell: copy_id!(shell_id),
                         surface: surface_id,
-                        sense: if forward_sides {
-                            Sense::Forward
-                        } else {
-                            Sense::Reversed
-                        },
+                        sense: side_sense(&sketch_geometry, entity.reversed()),
                         loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id]),
                         name: None,
                         color: None,
@@ -914,11 +926,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 id: bottom_face,
                 shell: copy_id!(shell_id),
                 surface: bottom_surface,
-                sense: if forward_caps {
-                    Sense::Reversed
-                } else {
-                    Sense::Forward
-                },
+                sense: Sense::Reversed,
                 loops: cadmpeg_ir::topology::FaceLoops::unspecified(bottom_loops),
                 name: None,
                 color: None,
@@ -932,11 +940,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 id: top_face,
                 shell: copy_id!(shell_id),
                 surface: top_surface,
-                sense: if forward_caps {
-                    Sense::Forward
-                } else {
-                    Sense::Reversed
-                },
+                sense: Sense::Forward,
                 loops: cadmpeg_ir::topology::FaceLoops::unspecified(top_loops),
                 name: None,
                 color: None,
