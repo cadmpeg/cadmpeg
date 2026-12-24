@@ -619,6 +619,15 @@ Built through the Fusion API in Fusion `2706.1.17`. Unless noted, a `40 × 40 ×
 | `optimized_symmetric_extent_pattern.f3d` | Quantity `3`, `Extent` `20 mm`, `Symmetric`; copies at `−20, 0, +20 mm` (`−20 mm` lies outside plate) | 1 | `7874.34` | 8 |
 | `two_target_pattern.f3d` | Two plates at `x = 0..40 mm` and `41..81 mm` with one `21 × 4 mm` slot cut through both, patterned along `Y`, quantity `3` at `10 mm`, `Compute Adjust` | 2 | `14800` | 36 |
 
+#### Direction two without a picked entity
+
+Built through the Fusion API in Fusion `2706.1.17`. A `200 × 200 × 5 mm` plate has a `4 mm` hole cut at `(20, 20) mm`. One rectangular pattern repeats the cut with distance type `Extent`. Direction one is the `X` construction axis. Direction two has no picked entity, quantity `6` and distance `50 mm`; Fusion chooses its sense.
+
+| File | Direction one | Copy coordinates (mm) | Volume (mm³) | Faces |
+| --- | --- | --- | ---: | ---: |
+| `pattern_unpicked_direction_two.f3d` | Quantity `1` | `y = 20, 10, 0, −10, −20, −30` | `199842.92` | 10 |
+| `pattern_zero_distance_direction_one.f3d` | Quantity `3` at `0 mm` | `y = 20, 30, 40, 50, 60, 70`, three at each place | `199623.01` | 12 |
+
 #### Symmetric pattern directions
 
 Built through the Fusion API in Fusion `2704.1.53`. A `60 × 40 × 4 mm` plate has a `1 × 6 mm` slot cut `1 mm` deep at `x = 0..1 mm`, `y = −3..3 mm`. One rectangular pattern repeats the cut along `+X` at `5 mm` spacing and `+Y` at `10 mm` spacing.

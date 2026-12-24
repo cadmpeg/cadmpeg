@@ -1347,6 +1347,7 @@ mod null_locus;
 mod null_owner_parameter;
 mod registered_null_locus;
 mod typed_spelling;
+mod unscoped_owner;
 
 #[test]
 fn recipe_reference_unframed_token_integer_uses_the_complete_operand_frame() {
