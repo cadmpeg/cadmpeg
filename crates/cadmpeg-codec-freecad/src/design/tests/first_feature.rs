@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Boolean operation of the first solid feature of a `PartDesign` body.
 
-use super::legacy_picks::MINIMAL_SOLID_BREP;
 use crate::loss::FreecadLossCode;
+use crate::test_support::brep_text::CYLINDER;
 use crate::test_support::test_archive::{archive_entries, assert_valid_document};
 use crate::FcstdCodec;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -223,7 +223,7 @@ fn the_first_active_pad_after_a_suppressed_one_starts_the_body() {
             feature("Pad2", Some("Pad")),
             feature("Pad3", Some("Pad2")),
         ],
-        MINIMAL_SOLID_BREP,
+        CYLINDER.as_bytes(),
     );
     assert_eq!(extrude_op(&result, "Pad"), "new_body");
     assert_eq!(extrude_op(&result, "Pad2"), "new_body");
