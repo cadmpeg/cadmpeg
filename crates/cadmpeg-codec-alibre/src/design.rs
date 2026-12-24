@@ -2,7 +2,7 @@
 //! Projection of the Alibre feature history into the design layer: one scope,
 //! one ordered timeline, one feature for each state, sketches, and parameters.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
