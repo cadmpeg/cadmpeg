@@ -215,7 +215,8 @@ pub(crate) enum RhinoLossCode {
     MeshVertexPrecisionReduced,
     /// Mesh normals are written at reduced (f32) precision.
     MeshNormalPrecisionReduced,
-    /// Standalone support points and curves cannot keep their dependency.
+    /// Standalone support points, curves and surfaces cannot keep their
+    /// dependency.
     WriterSupportGeometryWithheld,
     /// A mesh that displays a body was omitted.
     WriterBodyMeshWithheld,

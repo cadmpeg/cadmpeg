@@ -6,10 +6,10 @@
 //! counterparts. NURBS carriers use `*_WITH_KNOTS`, with complex instances for
 //! rational geometry.
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::PI;
 
 use cadmpeg_ir::geometry::{
-    analytic::ConeSurface,
+    analytic::{unsigned::UnsignedChart, ConeSurface},
     nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3},
     pcurve::PcurveGeometry,
     placement, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
@@ -69,24 +69,15 @@ pub(crate) fn surface_is_supported(surface: &SolvedSurfaceGeometry) -> bool {
 /// semi-angle in `(0, pi/2)`, and a negative one by reversing the axis; a
 /// semi-angle 0 cone is a cylinder over its origin section
 /// ([`zero_angle_cone`]), which a zero section radius makes a line. The
-/// written angle is [`written_half_angle`]; one of magnitude `pi/2` has no
-/// record.
+/// written angle is [`ConeSurface::principal_half_angle`]; one of magnitude
+/// `pi/2` has no record.
 fn cone_is_writable(cone: &ConeSurface) -> bool {
-    let angle = written_half_angle(cone);
+    let angle = cone.principal_half_angle();
     if angle == 0.0 {
         let radius = cone.radius().get();
         return radius > 0.0 && radius * cone.ratio().get() > 0.0;
     }
     angle.abs() < std::f64::consts::FRAC_PI_2
-}
-
-/// The half-angle in `[-pi/2, pi/2]` that states the surface of `cone` in
-/// the same `(u, v)` chart. The section radius `radius + v tan(angle)` repeats
-/// with period `pi` in the angle, so a magnitude above `pi/2` is written as
-/// the angle less a multiple of `pi`.
-pub(crate) fn written_half_angle(cone: &ConeSurface) -> f64 {
-    let angle = cone.half_angle().get();
-    angle - PI * (angle / PI).round()
 }
 
 fn valid_nurbs_surface(n: &NurbsSurface) -> bool {
@@ -101,7 +92,7 @@ fn valid_nurbs_surface(n: &NurbsSurface) -> bool {
 /// Whether `cone` is an elliptical cone: a section with two different radii
 /// that widens or narrows along its axis.
 pub(crate) fn is_elliptical_cone(cone: &ConeSurface) -> bool {
-    cone.ratio().get() != 1.0 && written_half_angle(cone) != 0.0
+    cone.ratio().get() != 1.0 && cone.principal_half_angle() != 0.0
 }
 
 /// `surface` itself when it is an elliptical cone under no placement.
@@ -542,76 +533,11 @@ pub(crate) fn pcurve_placement_bakes(geometry: &PcurveGeometry) -> bool {
         || placement::placed_pcurve(Transform2::identity(), geometry).is_some()
 }
 
-/// The map from a signed carrier's parameters to those of the STEP record
-/// [`surface`] writes for it. Each coordinate maps to `sign * value + offset`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct WrittenChart {
-    sign: [f64; 2],
-    offset: [f64; 2],
-}
-
-impl WrittenChart {
-    /// The chart of the record written for `basis`, when the record states a
-    /// radius or angle of `basis` by its magnitude.
-    ///
-    /// A negative-angle cone is written with its axis reversed, at `(-u, -v)`.
-    /// A negative-radius sphere is written with the magnitude, at `(u + π, -v)`.
-    /// A negative-minor torus is written with the magnitude, at `(u, v + π)`.
-    /// A torus with a reversed parameter frame is written in the standard
-    /// frame, at `(u + π, π − v)`, and then at `(u + π, 2π − v)` when its
-    /// minor radius is negative.
-    pub(crate) fn of(basis: &SolvedSurfaceGeometry) -> Option<Self> {
-        let (sign, offset) = match basis {
-            SolvedSurfaceGeometry::Cone(cone) if written_half_angle(cone) < 0.0 => {
-                ([-1.0, -1.0], [0.0, 0.0])
-            }
-            SolvedSurfaceGeometry::Sphere(sphere) if sphere.radius().get() < 0.0 => {
-                ([1.0, -1.0], [PI, 0.0])
-            }
-            SolvedSurfaceGeometry::Torus(torus) if torus.parameter_frame_reversed() => {
-                let v_offset = if torus.minor_radius().get() < 0.0 {
-                    TAU
-                } else {
-                    PI
-                };
-                ([1.0, -1.0], [PI, v_offset])
-            }
-            SolvedSurfaceGeometry::Torus(torus) if torus.minor_radius().get() < 0.0 => {
-                ([1.0, 1.0], [0.0, PI])
-            }
-            _ => return None,
-        };
-        Some(Self { sign, offset })
-    }
-
-    /// Whether the map reverses the parameter plane, so that the written
-    /// record's `Su × Sv` opposes the carrier's.
-    pub(crate) fn reverses_normal(self) -> bool {
-        self.sign[0] * self.sign[1] < 0.0
-    }
-
-    /// The parameter interval of `axis` in the written chart, and whether its
-    /// direction is reversed.
-    pub(crate) fn range(self, axis: usize, range: [f64; 2]) -> ([f64; 2], bool) {
-        (
-            range.map(|value| self.sign[axis] * value + self.offset[axis]),
-            self.sign[axis] < 0.0,
-        )
-    }
-
-    fn transform(self) -> Option<Transform2> {
-        Transform2::affine([
-            [self.sign[0], 0.0, self.offset[0]],
-            [0.0, self.sign[1], self.offset[1]],
-        ])
-    }
-}
-
-/// Emit a pcurve in the written chart of its surface, without changing the
-/// curve's own parameter or sense.
+/// Emit a pcurve in the parameters of the record [`surface`] writes, without
+/// changing the curve's own parameter or sense.
 pub(crate) fn pcurve_in_chart(
     e: &mut impl StepEmit,
-    chart: WrittenChart,
+    chart: UnsignedChart,
     geometry: &PcurveGeometry,
 ) -> Option<Ref> {
     let map = chart.transform()?;
@@ -757,8 +683,12 @@ fn emit_replicas(
 }
 
 /// Emit the basis carrier under a chain of affine placements.
+///
+/// The record states the [unsigned](SolvedSurfaceGeometry::unsigned) form:
+/// ISO 10303-42 holds positive radii and the `semi_angle` of a
+/// `conical_surface` in `(0, pi/2)`.
 fn basis_surface(e: &mut impl StepEmit, g: &SolvedSurfaceGeometry) -> Option<Ref> {
-    Some(match g {
+    Some(match g.unsigned().0.as_ref() {
         SolvedSurfaceGeometry::Plane(plane_surface) => {
             let origin = plane_surface.origin().get();
             let normal = *plane_surface.frame().axis();
@@ -785,31 +715,23 @@ fn basis_surface(e: &mut impl StepEmit, g: &SolvedSurfaceGeometry) -> Option<Ref
         SolvedSurfaceGeometry::Cone(cone_surface) if !cone_is_writable(cone_surface) => {
             return None;
         }
-        SolvedSurfaceGeometry::Cone(cone_surface) if written_half_angle(cone_surface) == 0.0 => {
+        SolvedSurfaceGeometry::Cone(cone_surface) if cone_surface.half_angle().get() == 0.0 => {
             zero_angle_cone(e, cone_surface)
         }
-        // ISO 10303-42 `conical_surface` holds `semi_angle` in `(0, pi/2)`.
-        // Reversing the axis and angle maps a negative written angle exactly
-        // under the parameter change `(u, v) -> (-u, -v)`.
         SolvedSurfaceGeometry::Cone(cone_surface) => {
             let origin = cone_surface.origin().get();
             let axis = *cone_surface.frame().axis();
             let ref_direction = *cone_surface.frame().reference();
             let radius = cone_surface.radius().get();
-            let half_angle = written_half_angle(cone_surface);
-            let written_axis = if half_angle < 0.0 {
-                axis.reversed()
-            } else {
-                axis
-            };
-            let pl = placement(e, origin, written_axis, ref_direction);
+            let half_angle = cone_surface.half_angle().get();
+            let pl = placement(e, origin, axis, ref_direction);
             e.emit_entity("CONICAL_SURFACE", |out| {
                 out.push_str("'',");
                 push_ref(out, pl);
                 out.push(',');
                 Emitter::push_real(out, radius);
                 out.push(',');
-                Emitter::push_real(out, half_angle.abs());
+                Emitter::push_real(out, half_angle);
             })
         }
         SolvedSurfaceGeometry::Sphere(sphere_surface) => {
@@ -822,7 +744,7 @@ fn basis_surface(e: &mut impl StepEmit, g: &SolvedSurfaceGeometry) -> Option<Ref
                 out.push_str("'',");
                 push_ref(out, pl);
                 out.push(',');
-                Emitter::push_real(out, radius.abs());
+                Emitter::push_real(out, radius);
             })
         }
         SolvedSurfaceGeometry::Torus(torus_surface) => {
@@ -838,7 +760,7 @@ fn basis_surface(e: &mut impl StepEmit, g: &SolvedSurfaceGeometry) -> Option<Ref
                 out.push(',');
                 Emitter::push_real(out, major_radius);
                 out.push(',');
-                Emitter::push_real(out, minor_radius.abs());
+                Emitter::push_real(out, minor_radius);
             })
         }
         SolvedSurfaceGeometry::Nurbs(n) => nurbs_surface(e, n)?,

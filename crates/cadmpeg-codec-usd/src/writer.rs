@@ -47,6 +47,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
@@ -219,7 +220,7 @@ pub(crate) fn plan(
     let cageless = cadmpeg_ir::codec::write::without_cage_bodies(input.ir);
     let written = cageless.as_ref().unwrap_or(input.ir);
     let run_once = |allow_live_stream: bool| -> Result<Option<PlanOutput>, CodecError> {
-        let mut writer = Writer::new(ctx, written, version, input.scene, metres);
+        let mut writer = Writer::new(ctx, written, version, input.scene, metres)?;
         if packaged {
             writer.package = Some(Vec::new());
             writer.assets = input.assets;
@@ -579,6 +580,8 @@ struct Writer<'ir, 'spool> {
     /// The colour and the visibility of the bodies, faces, and meshes.
     display: DisplayIndex<'ir>,
     ir: &'ir CadIr,
+    /// The carriers that no topology uses and that support no other carrier.
+    loose: LooseCarriers<'ir>,
     /// The header version.
     version: &'static str,
     out: Emitter,
@@ -671,7 +674,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         version: &'static str,
         scene: cadmpeg_ir::codec::write::SceneOptions,
         metres: f64,
-    ) -> Self {
+    ) -> Result<Self, CodecError> {
+        let used = UsedCarriers::of(&ir.geometry, WireCarriers::OfTheBody);
+        let loose = LooseCarriers::of(ctx, &ir.geometry, &used, |_| false)?;
         let millimetres_per_unit = metres * MILLIMETRES_PER_METRE;
         let model_axis = model_up_axis(ir);
         let up_axis = scene.up_axis.unwrap_or(model_axis);
@@ -840,8 +845,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 (idx, positions(ir))
             }
         };
-        Self {
+        Ok(Self {
             ir,
+            loose,
             version,
             out: Emitter::default(),
             stream: None,
@@ -907,7 +913,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             turn,
             exact_brep: scene.exact_brep,
             materialx: scene.materialx,
-        }
+        })
     }
 
     /// The placement of a root prim: the turn to the layer's up axis.
@@ -999,7 +1005,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             (None, None) => Vec::new(),
         };
         self.queue_scene(&roots);
-        let (free_curves, free_points) = self.free_carriers();
         let orphans = self
             .ir
             .geometry
@@ -1015,8 +1020,8 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             || (root_prim.is_none()
                 && root_definition
                     .is_some_and(|definition| self.definition_meshes.contains_key(&definition.id)))
-            || !free_curves.is_empty()
-            || !free_points.is_empty();
+            || self.free_curves().next().is_some()
+            || self.free_points().next().is_some();
         let mut names = Names::default();
         let physics = !self.physics.joints.is_empty()
             || !self.ir.model.physical_materials.is_empty()
@@ -2905,52 +2910,41 @@ impl<'ir> Writer<'ir, '_> {
         )
     }
 
-    /// The curves and points no topology uses and no owner supports.
-    fn free_carriers(
+    /// The loose curves.
+    fn free_curves(
         &self,
-    ) -> (
-        Vec<&'ir cadmpeg_ir::geometry::Curve>,
-        Vec<&'ir cadmpeg_ir::topology::Point>,
-    ) {
-        let geometry = &self.ir.geometry;
-        let vertex_points: BTreeSet<_> = geometry
-            .vertices
-            .iter()
-            .map(|vertex| &vertex.point)
-            .collect();
-        let edge_curves: BTreeSet<_> = geometry
-            .edges
-            .iter()
-            .filter_map(|edge| edge.curve())
-            .collect();
-        let independent = |source: Option<&cadmpeg_ir::SourceObjectAssociation>| {
-            source.is_none_or(|source| {
-                source.geometry_role != Some(cadmpeg_ir::SourceGeometryRole::Support)
-            })
-        };
-        let curves = geometry
-            .curves
-            .iter()
-            .filter(|curve| {
-                !edge_curves.contains(&curve.id) && independent(curve.source_object.as_ref())
-            })
-            .collect();
-        let points = geometry
-            .points
-            .iter()
-            .filter(|point| {
-                !vertex_points.contains(&point.id) && independent(point.source_object.as_ref())
-            })
-            .collect();
-        (curves, points)
+    ) -> impl DoubleEndedIterator<Item = &'ir cadmpeg_ir::geometry::Curve> + '_ {
+        let loose = &self.loose;
+        (self.ir.geometry.curves.iter())
+            .filter(move |curve| loose.contains(CarrierRef::Curve(&curve.id)))
+    }
+
+    /// The loose points.
+    fn free_points(&self) -> impl Iterator<Item = &'ir cadmpeg_ir::topology::Point> + '_ {
+        let loose = &self.loose;
+        (self.ir.geometry.points.iter())
+            .filter(move |point| loose.contains(CarrierRef::Point(&point.id)))
     }
 
     /// Writes the free curves as one `NurbsCurves` prim and the free points as
-    /// one `Points` prim.
+    /// one `Points` prim. A composite curve is written as its segments.
     fn free_geometry(&mut self, names: &mut Names) {
-        let (curves, points) = self.free_carriers();
+        let points: Vec<_> = self.free_points().collect();
+        let mut pending: Vec<_> = self.free_curves().rev().collect();
+        let mut met: BTreeSet<_> = pending.iter().map(|curve| &curve.id).collect();
         let mut written = Vec::new();
-        for curve in curves {
+        while let Some(curve) = pending.pop() {
+            if let Some(SolvedCurveGeometry::Composite { segments, .. }) = curve.geometry.solved() {
+                for segment in segments.iter().rev() {
+                    let query = cadmpeg_ir::index::StandardIndex;
+                    match self.index.curves(segment.curve.as_str(), query) {
+                        Some(curve) if met.insert(&curve.id) => pending.push(curve),
+                        Some(_) => {}
+                        None => self.unwritten.free_carriers += 1,
+                    }
+                }
+                continue;
+            }
             match curve_nurbs(
                 curve,
                 curve
@@ -3329,16 +3323,27 @@ impl<'ir> Writer<'ir, '_> {
                 unwritten.curves
             )));
         }
-        let face_surfaces: BTreeSet<_> = geometry.faces.iter().map(|face| &face.surface).collect();
+        let use_curves = geometry
+            .coedges
+            .iter()
+            .filter(|coedge| coedge.use_curve.is_some())
+            .count();
+        if use_curves > 0 {
+            losses.push(UsdLossCode::ExportCarrierNotWritten.note(format!(
+                "{use_curves} coedges state a curve beside the curve of their edge, and it was \
+                 not written"
+            )));
+        }
         let free_surfaces = geometry
             .surfaces
             .iter()
-            .filter(|surface| !face_surfaces.contains(&surface.id))
+            .filter(|surface| self.loose.contains(CarrierRef::Surface(&surface.id)))
             .count();
         if unwritten.free_carriers + free_surfaces > 0 {
             losses.push(UsdLossCode::ExportCarrierNotWritten.note(format!(
                 "{} curves with no line, conic, or NURBS form on a stated or whole range and \
-                 {free_surfaces} surfaces that no face uses were not written",
+                 {free_surfaces} surfaces that no face and no construction uses were not \
+                 written",
                 unwritten.free_carriers
             )));
         }
@@ -3731,7 +3736,8 @@ mod prototype_parity_tests {
                 "1.0",
                 cadmpeg_ir::codec::write::SceneOptions::default(),
                 1.0,
-            );
+            )
+            .unwrap();
             writer.layer_with_workers(workers).0
         };
 
