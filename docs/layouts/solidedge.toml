@@ -5364,6 +5364,92 @@ source = "spec"
 anchor = "stores the `ReferencePlaneObject` identifier 68 bytes after the end of its"
 
 [[record]]
+name = "fast_mirror_seed_list"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns.rs"
+section = "8.1"
+anchor = "A `JMFastMirrorFunction` carrier part stores a variable-length seed list"
+size = 104
+note = "Offsets start after the function name, including its zero byte. Entries repeat at stride 20."
+
+[[record.gap]]
+offset = 0
+size = 88
+note = "Plane slot and other function fields precede the seed list header."
+
+[[record.field]]
+name = "tag"
+offset = 88
+type = "u32"
+value = 0x80000010
+source = "spec"
+anchor = "header `0x80000010` at offset 88"
+
+[[record.field]]
+name = "count"
+offset = 92
+type = "u32"
+source = "spec"
+anchor = "`u32`\nseed count at 92"
+
+[[record.field]]
+name = "mark"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "mark `0x80000000` (or `0x10` when the count is zero) at 96"
+
+[[record.field]]
+name = "first_seed"
+offset = 100
+type = "u32"
+source = "spec"
+anchor = "starting 100 bytes after the"
+
+[[record]]
+name = "fast_pattern_seed_list"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns.rs"
+section = "8.1"
+anchor = "A `JMFastPatternFunction` carrier part stores the same variable-length seed list"
+size = 132
+note = "Offsets start after the function name, including its zero byte. Entries repeat at stride 20."
+
+[[record.gap]]
+offset = 0
+size = 116
+note = "Profile slot and other function fields precede the seed list header."
+
+[[record.field]]
+name = "tag"
+offset = 116
+type = "u32"
+value = 0x80000010
+source = "spec"
+anchor = "header `0x80000010` at\noffset 116"
+
+[[record.field]]
+name = "count"
+offset = 120
+type = "u32"
+source = "spec"
+anchor = "`u32` seed count at 120"
+
+[[record.field]]
+name = "mark"
+offset = 124
+type = "u32"
+source = "spec"
+anchor = "mark `0x80000000` or `0x10` at 124"
+
+[[record.field]]
+name = "first_seed"
+offset = 128
+type = "u32"
+source = "spec"
+anchor = "starting 128 bytes after the name end"
+
+[[record]]
 name = "construction_extrude_slots"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/construction_features.rs"

@@ -1792,6 +1792,46 @@ pub(crate) mod fast_mirror_slots {
     pub(crate) const PLANE: usize = 68;
 }
 
+/// Byte offsets for the `fast_mirror_seed_list` record.
+///
+/// Spec §8.1. Record length 104 B.
+///
+/// ```text
+/// Offsets start after the function name, including its zero byte. Entries repeat at stride 20.
+/// ```
+pub(crate) mod fast_mirror_seed_list {
+    /// Offset of `tag` (`u32`, little-endian). Spec §8.1.
+    pub(crate) const TAG: usize = 88;
+    /// Stated value of `tag` (`u32`). Spec §8.1.
+    pub(crate) const TAG_VALUE: u32 = 0x8000_0010;
+    /// Offset of `count` (`u32`, little-endian). Spec §8.1.
+    pub(crate) const COUNT: usize = 92;
+    /// Offset of `mark` (`u32`, little-endian). Spec §8.1.
+    pub(crate) const MARK: usize = 96;
+    /// Offset of `first_seed` (`u32`, little-endian). Spec §8.1.
+    pub(crate) const FIRST_SEED: usize = 100;
+}
+
+/// Byte offsets for the `fast_pattern_seed_list` record.
+///
+/// Spec §8.1. Record length 132 B.
+///
+/// ```text
+/// Offsets start after the function name, including its zero byte. Entries repeat at stride 20.
+/// ```
+pub(crate) mod fast_pattern_seed_list {
+    /// Offset of `tag` (`u32`, little-endian). Spec §8.1.
+    pub(crate) const TAG: usize = 116;
+    /// Stated value of `tag` (`u32`). Spec §8.1.
+    pub(crate) const TAG_VALUE: u32 = 0x8000_0010;
+    /// Offset of `count` (`u32`, little-endian). Spec §8.1.
+    pub(crate) const COUNT: usize = 120;
+    /// Offset of `mark` (`u32`, little-endian). Spec §8.1.
+    pub(crate) const MARK: usize = 124;
+    /// Offset of `first_seed` (`u32`, little-endian). Spec §8.1.
+    pub(crate) const FIRST_SEED: usize = 128;
+}
+
 /// Byte offsets for the `construction_extrude_slots` record.
 ///
 /// Spec §12.1. Record length 160 B.
