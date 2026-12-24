@@ -194,16 +194,29 @@ fn the_assembly_maps_to_products_placements_meshes_and_appearances() {
             cadmpeg_ir::tessellation::Meshed::definition(definition.id.clone())
         );
     }
+    let property = |definition: usize, name: &str, value: &str| {
+        (
+            AttributeTarget::ProductDefinition(model.product_definitions[definition].id.clone()),
+            name.to_owned(),
+            vec![Some(AttributeValue::String(value.to_owned()))],
+        )
+    };
     assert_eq!(
         model
             .attributes
             .iter()
-            .map(|attribute| (&attribute.target.entity, attribute.values.as_slice()))
+            .map(|attribute| {
+                (
+                    attribute.target.entity.clone(),
+                    attribute.name.clone(),
+                    attribute.values.clone(),
+                )
+            })
             .collect::<Vec<_>>(),
-        [(
-            &AttributeTarget::ProductDefinition(model.product_definitions[0].id.clone()),
-            [Some(AttributeValue::String("TOP-001".to_owned()))].as_slice()
-        )]
+        [
+            property(0, "PART_NUMBER", "TOP-001"),
+            property(2, "MATERIAL", "STEEL"),
+        ]
     );
 
     let turned = model

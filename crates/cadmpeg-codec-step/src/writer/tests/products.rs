@@ -777,7 +777,7 @@ fn writer_places_a_nested_override_in_a_definition_of_its_own() {
 }
 
 #[test]
-fn a_split_definition_steps_over_the_product_id_of_another_definition() {
+fn a_split_definition_steps_over_the_id_of_another_definition() {
     let mut ir = placed_subassembly();
     for (key, number) in [("assembly", "A"), ("other", "A-variant-2")] {
         ir.model
@@ -798,11 +798,11 @@ fn a_split_definition_steps_over_the_product_id_of_another_definition() {
             None,
             None,
         ));
-    let mut ids = record_ids(&write_named(&ir, "Assembly model"), "PRODUCT");
+    let mut ids = record_ids(&write_named(&ir, "Assembly model"), "PRODUCT_DEFINITION");
     ids.sort_unstable();
     assert_eq!(
         ids,
-        ["A", "A-variant-2", "A-variant-3", "Component", "model"]
+        ["A", "A-variant-2", "A-variant-3", "Component", "root"]
     );
 }
 
