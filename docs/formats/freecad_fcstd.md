@@ -810,8 +810,8 @@ the start of the stored edge, and leaves the end unstated where both ends give t
 `F16f`, saved by the same versions, shows `TangentPlane`. `Face1` of its `Pad` is a cylinder of radius
 10 about Z, the vertex is at (0, −10, 0), and the plane has that origin and normal (0, −1, 0). The
 normal is along the outward normal of the face, so the `Tangent` input is not reversed. The object
-that owns the vertex comes after the plane in the `Group` of the Body. The vertex is then a native
-pick with its role, and the decoder charges `feature.operand-not-transferred` for it.
+that owns the vertex comes after the plane in the `Group` of the Body. The input picks the vertex by
+its name within that object, as each element of a reference.
 
 Where the frame does not agree, or a reference is of another kind, the support is one input with no
 role. The loss `feature.operand-not-transferred`, or `design.sketch-support-unread` for a sketch,
