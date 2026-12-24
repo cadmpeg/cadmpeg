@@ -4,7 +4,7 @@ use crate::om::ExpressionUnit;
 use crate::test_support::test_om::global_variable_expressions;
 
 fn evaluate_constant_expression_for_test(text: &str) -> Option<cadmpeg_ir::scalar::FiniteReal> {
-    crate::om::evaluate_constant_expression(text)
+    crate::formula::constant(text)
 }
 
 fn expression_declaration_name_for_test(

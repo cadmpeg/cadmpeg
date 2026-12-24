@@ -2,9 +2,9 @@
 //! Linear and circular Part Studio patterns.
 
 use super::{
-    axis_construction, bound, features, pick, picks, selection, Angle, BTreeMap, Construction,
-    Context, FeatureOperation, FiniteVector3, Length, NativeOptions, PickTarget, Reading, Source,
-    UnitVector3, Value, FULL_TURN_TOLERANCE_RAD,
+    axis_construction, bound, features, kinds, pick, picks, selection, Angle, Construction,
+    Context, Dimension, FeatureOperation, FiniteVector3, Length, NativeOptions, PickTarget,
+    Reading, Source, UnitVector3, Value,
 };
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternMethod, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
@@ -72,8 +72,8 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         };
         PatternLayout::Linear(LinearLayout {
             first,
+            seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
             second,
-            seed_only: None,
         })
     } else {
         let axis = features::load(context.topology, source.ordinal, source.record)?
@@ -84,36 +84,29 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             .map_err(|_| super::Refusal::form("equalSpace is absent"))?;
         let equal = source.flag("equalSpace")?;
         let count = count(source, "instanceCount")?;
-        let centered = source.flag("isCentered")?;
-        if centered {
+        if source.flag("isCentered")? {
             return Err(super::Refusal::form(
                 "centered pattern count and extent are unresolved",
             ));
         }
-        let spacing = if equal
-            && (angle.get().abs() - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE_RAD
-        {
-            Spacing::Fit {
-                count: Some(bound(context.owned(source, "Count"), count)),
-            }
-        } else if equal {
-            Spacing::Span {
-                count: Some(bound(context.owned(source, "Count"), count)),
-                span: Some(bound(context.owned(source, "Angle"), angle)),
-            }
+        let count = Some(bound(context.owned(source, "Count"), count));
+        let angle = Some(bound(context.owned(source, "Angle"), angle));
+        let spacing = if equal {
+            Spacing::Span { count, span: angle }
         } else {
             Spacing::Pitch {
-                count: Some(bound(context.owned(source, "Count"), count)),
-                pitch: Some(bound(context.owned(source, "Angle"), angle)),
+                count,
+                pitch: angle,
             }
         };
+        let mut axis = axis_construction(&axis)?;
+        axis.inputs = inputs(source, "axis")?;
+        if source.flag("oppositeDirection")? {
+            axis = axis.flipped(Dimension::Literal(true));
+        }
         PatternLayout::Circular(CircularLayout {
-            axis: {
-                let mut construction = axis_construction(&axis)?;
-                construction.inputs = inputs(source, "axis", "oppositeDirection")?;
-                construction
-            },
-            angular: run(spacing, centered),
+            axis,
+            angular: PatternRun::new(spacing, Some(RunSides::One)),
             radial: None,
             orientation: Some(InstanceOrientation::Follow),
         })
@@ -147,15 +140,6 @@ fn count(source: &Source<'_>, key: &'static str) -> Reading<u32> {
     })
 }
 
-fn run<Q>(spacing: Spacing<Q>, _centered: bool) -> PatternRun<Q> {
-    PatternRun {
-        spacing,
-        sides: Some(RunSides::One),
-        seed: None,
-        increments: Vec::new(),
-    }
-}
-
 fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Reading<LinearRun> {
     let (direction, distance, instances, opposite, centered) = if second {
         (
@@ -183,25 +167,21 @@ fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Readi
     };
     let resolved = linear_direction(source, context, direction)?;
     source.usage.account(&[direction]);
-    let inputs = inputs(source, direction, opposite)?;
+    let mut direction =
+        Construction::<kinds::Direction>::new(inputs(source, direction)?, Some(resolved));
+    if source.flag(opposite)? {
+        direction = direction.flipped(Dimension::Literal(true));
+    }
     if source.flag(centered)? {
         return Err(super::Refusal::form(
             "centered pattern count and extent are unresolved",
         ));
     }
-    let direction = Construction {
-        inputs,
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: Some(resolved),
-        resolved_in: BTreeMap::new(),
-    };
     let pitch = source.quantity(distance, Length::new)?;
     let count = count(source, instances)?;
     Ok(LinearRun {
         direction,
-        run: run(
+        run: PatternRun::new(
             Spacing::Pitch {
                 count: Some(bound(
                     context.owned(source, if second { "SecondCount" } else { "Count" }),
@@ -212,7 +192,7 @@ fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Readi
                     pitch,
                 )),
             },
-            source.flag(centered)?,
+            Some(RunSides::One),
         ),
     })
 }
@@ -251,16 +231,14 @@ fn linear_direction(
         .ok_or_else(|| "pattern direction is degenerate".into())
 }
 
-fn inputs(
-    source: &Source<'_>,
-    key: &'static str,
-    opposite: &'static str,
-) -> Reading<Vec<super::ConstructionInput>> {
+/// The picks under `key`, whose relation to the direction depends on what
+/// they pick.
+fn inputs(source: &Source<'_>, key: &'static str) -> Reading<Vec<super::ConstructionInput>> {
     Ok(vec![super::ConstructionInput {
         role: None,
         reference: Some(super::InputReference::Picks(picks::selected(source, key)?)),
         value: None,
-        reversed: Some(source.flag(opposite)?),
+        reversed: None,
     }])
 }
 

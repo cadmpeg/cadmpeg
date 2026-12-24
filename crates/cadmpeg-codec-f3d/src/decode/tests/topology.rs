@@ -183,8 +183,15 @@ fn history_topology_decode_matches_full_brep_graph() {
         )
         .expect("frame BREP");
 
-        let full_brep = crate::brep::decode(&ctx, &records, &bytes, "full", crate::ids::ID_FORMAT)
-            .expect("valid BREP tolerances");
+        let full_brep = crate::brep::decode_with_workers(
+            &ctx,
+            &records,
+            &bytes,
+            "full",
+            crate::ids::ID_FORMAT,
+            1,
+        )
+        .expect("valid BREP tolerances");
         let mut full = crate::history::topology_rows::historical_topology_with_tags(&full_brep)
             .expect("topology budget")
             .expect("full topology");

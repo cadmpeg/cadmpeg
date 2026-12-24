@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Material table records, object material bindings, and Brep face styles.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{Appearance, AppearanceTarget};
+use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::AppearanceBindingId;
+use cadmpeg_ir::ids::{AppearanceBindingId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{Color, Face};
+use cadmpeg_ir::topology::{Body, Color, Face};
 
 use crate::loss::RhinoLossCode;
 use crate::RhinoArchiveVersion;
@@ -37,24 +38,6 @@ pub(super) struct ObjectStyle {
 pub(super) struct FaceStyle {
     pub(super) color: Option<Color>,
     pub(super) material_channel: i32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum TargetKey {
-    Body(String),
-    Face(String),
-    Occurrence(String),
-    Tessellation(String),
-    Curve(String),
-    Surface(String),
-    Point(String),
-}
-
-#[derive(Debug, Clone, Copy)]
-struct ResolvedBinding<'a> {
-    binding_id: &'a AppearanceBindingId,
-    appearance: &'a Appearance,
-    visible: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -93,26 +76,19 @@ struct PbrSpec {
 
 /// Planned materials, object/face styles, and applied-binding tracker.
 pub(super) struct MaterialPlan<'a> {
+    display: DisplayIndex<'a>,
     materials: Vec<MaterialSpec>,
     appearance_to_index: HashMap<&'a str, usize>,
-    direct_bindings: BTreeMap<TargetKey, ResolvedBinding<'a>>,
-    definition_bindings: HashMap<&'a str, ResolvedBinding<'a>>,
-    applied_bindings: BTreeSet<String>,
-    omitted_bindings: Vec<(String, String)>,
-    conflicting_bindings: Vec<String>,
+    /// The bindings whose appearance a written object or face shows.
+    applied_bindings: BTreeSet<&'a AppearanceBindingId>,
+    /// The bindings that no 3DM object can hold, each with the reason.
+    omitted_bindings: Vec<(&'a AppearanceBindingId, String)>,
     reduced_appearances: Vec<(String, String)>,
     pub(super) cut_names: Vec<String>,
 }
 
 impl<'a> MaterialPlan<'a> {
     pub(super) fn prepare(ir: &'a CadIr) -> Result<Self, CodecError> {
-        let appearances: HashMap<&str, &Appearance> = ir
-            .model
-            .appearances
-            .iter()
-            .map(|appearance| (appearance.id.as_str(), appearance))
-            .collect();
-
         let mut materials = Vec::new();
         let mut appearance_to_index = HashMap::new();
         let mut reduced_appearances = Vec::new();
@@ -136,91 +112,38 @@ impl<'a> MaterialPlan<'a> {
             materials.push(spec);
         }
 
-        let mut direct_bindings: BTreeMap<TargetKey, ResolvedBinding<'a>> = BTreeMap::new();
-        let mut definition_bindings: HashMap<&'a str, ResolvedBinding<'a>> = HashMap::new();
+        let display = DisplayIndex::of(ir);
         let mut omitted_bindings = Vec::new();
-        let mut conflicting_bindings = Vec::new();
-
         for binding in &ir.model.appearance_bindings {
-            let Some(appearance) = appearances.get(binding.appearance.as_str()).copied() else {
-                omitted_bindings.push((
-                    binding.id.as_str().to_owned(),
-                    format!("references missing appearance {}", binding.appearance),
-                ));
-                continue;
-            };
-            if binding.target.state.is_some() {
-                omitted_bindings.push((
-                    binding.id.as_str().to_owned(),
-                    "targets a non-current evaluated state, which 3DM does not hold".to_owned(),
-                ));
-                continue;
-            }
-            if binding.target.path.is_some() {
-                omitted_bindings.push((
-                    binding.id.as_str().to_owned(),
-                    "targets a nested instance path, which a shared 3DM instance definition does not override".to_owned(),
-                ));
-                continue;
-            }
-            let resolved = ResolvedBinding {
-                binding_id: &binding.id,
-                appearance,
-                visible: binding.visible,
-            };
-            let key = match &binding.target.entity {
-                AppearanceTarget::Definition(def_id) => {
-                    if let Some(existing) = definition_bindings.get(def_id.as_str()) {
-                        if existing.appearance.id != appearance.id
-                            || existing.visible != binding.visible
-                        {
-                            conflicting_bindings.push(binding.id.as_str().to_owned());
-                        }
-                    } else {
-                        definition_bindings.insert(def_id.as_str(), resolved);
-                    }
-                    continue;
-                }
-                AppearanceTarget::Body(id) => TargetKey::Body(id.as_str().to_owned()),
-                AppearanceTarget::Face(id) => TargetKey::Face(id.as_str().to_owned()),
-                AppearanceTarget::Occurrence(id) => TargetKey::Occurrence(id.as_str().to_owned()),
-                AppearanceTarget::Tessellation(id) => {
-                    TargetKey::Tessellation(id.as_str().to_owned())
-                }
-                AppearanceTarget::Curve(id) => TargetKey::Curve(id.as_str().to_owned()),
-                AppearanceTarget::Surface(id) => TargetKey::Surface(id.as_str().to_owned()),
-                AppearanceTarget::Point(id) => TargetKey::Point(id.as_str().to_owned()),
+            let reason = if display.appearance(binding).is_none() {
+                format!("references missing appearance {}", binding.appearance)
+            } else if binding.target.state.is_some() {
+                "targets a non-current evaluated state, which 3DM does not hold".to_owned()
+            } else if binding.target.path.is_some() {
+                "targets a nested instance path, which a shared 3DM instance definition does not \
+                 override"
+                    .to_owned()
+            } else if matches!(
+                binding.target.entity,
                 AppearanceTarget::Edge(_)
-                | AppearanceTarget::Vertex(_)
-                | AppearanceTarget::TriangleGroup { .. }
-                | AppearanceTarget::Record { .. }
-                | AppearanceTarget::Unresolved => {
-                    omitted_bindings.push((
-                        binding.id.as_str().to_owned(),
-                        "targets an entity kind that 3DM does not bind a material to".to_owned(),
-                    ));
-                    continue;
-                }
-            };
-            if let Some(existing) = direct_bindings.get(&key) {
-                if existing.appearance.id != appearance.id || existing.visible != binding.visible {
-                    conflicting_bindings.push(binding.id.as_str().to_owned());
-                } else {
-                    // Identical duplicate binding counts as represented by the kept one.
-                }
+                    | AppearanceTarget::Vertex(_)
+                    | AppearanceTarget::TriangleGroup { .. }
+                    | AppearanceTarget::Record { .. }
+                    | AppearanceTarget::Unresolved
+            ) {
+                "targets an entity kind that 3DM does not bind a material to".to_owned()
             } else {
-                direct_bindings.insert(key, resolved);
-            }
+                continue;
+            };
+            omitted_bindings.push((&binding.id, reason));
         }
 
         Ok(Self {
+            display,
             materials,
             appearance_to_index,
-            direct_bindings,
-            definition_bindings,
             applied_bindings: BTreeSet::new(),
             omitted_bindings,
-            conflicting_bindings,
             reduced_appearances,
             cut_names,
         })
@@ -228,51 +151,47 @@ impl<'a> MaterialPlan<'a> {
 
     /// Whether `point` has an appearance of its own.
     pub(super) fn binds_point(&self, point: &cadmpeg_ir::ids::PointId) -> bool {
-        self.direct_bindings
-            .contains_key(&TargetKey::Point(point.as_str().to_owned()))
+        !self.display.bindings(point).is_empty()
     }
 
-    fn resolve_for_object(
+    /// The first binding on `id`, noted as applied, and the material of its
+    /// appearance.
+    fn apply_binding(
         &mut self,
-        key: &TargetKey,
-        owner_definition: Option<&str>,
-    ) -> Option<ResolvedBinding<'a>> {
-        if let Some(binding) = self.direct_bindings.get(key).copied() {
-            self.applied_bindings
-                .insert(binding.binding_id.as_str().to_owned());
-            return Some(binding);
-        }
-        if let Some(def_id) = owner_definition {
-            if let Some(binding) = self.definition_bindings.get(def_id).copied() {
-                self.applied_bindings
-                    .insert(binding.binding_id.as_str().to_owned());
-                return Some(binding);
-            }
-        }
-        None
+        id: &impl AsRef<Identity>,
+    ) -> Option<(&'a AppearanceBinding, Option<usize>)> {
+        let binding = *self.display.bindings(id).first()?;
+        self.applied_bindings.insert(&binding.id);
+        let material = self.appearance_to_index.get(binding.appearance.as_str());
+        Some((binding, material.copied()))
     }
 
-    /// Resolves display style for a non-Brep object (or Brep without face overrides).
+    /// The style of the object that shows the record `id`, which `owner` owns
+    /// and which states `own_visible` itself. A 3DM object holds one flag, so
+    /// every gate that hides the record clears it.
     pub(super) fn object_style(
         &mut self,
-        key: &TargetKey,
-        owner_definition: Option<&str>,
-        own_color: Option<Color>,
+        id: &impl AsRef<Identity>,
+        owner: Option<&ProductDefinitionId>,
         own_visible: Option<bool>,
     ) -> ObjectStyle {
-        let binding = self.resolve_for_object(key, owner_definition);
-        let material_index = binding
-            .and_then(|b| {
-                self.appearance_to_index
-                    .get(b.appearance.id.as_str())
-                    .copied()
-            })
-            .and_then(|pos| i32::try_from(pos).ok());
-        let color = own_color.or_else(|| binding.and_then(|b| b.appearance.base_color));
-        let visible = own_visible.or_else(|| binding.and_then(|b| b.visible));
+        let look = self
+            .display
+            .stated(id)
+            .or_else(|| self.display.stated(owner?));
+        let bound = self
+            .apply_binding(id)
+            .or_else(|| self.apply_binding(owner?));
+        let visible = if self.display.is_shown(id) {
+            own_visible.or_else(|| bound.and_then(|(binding, _)| binding.visible))
+        } else {
+            Some(false)
+        };
         ObjectStyle {
-            material_index,
-            color,
+            material_index: bound
+                .and_then(|(_, material)| material)
+                .and_then(|at| i32::try_from(at).ok()),
+            color: look.and_then(|look| look.color),
             visible,
             idef_member: false,
         }
@@ -287,51 +206,32 @@ impl<'a> MaterialPlan<'a> {
     pub(super) fn brep_style(
         &mut self,
         scope_id: &str,
-        body_id: &str,
-        owner_definition: Option<&str>,
-        own_color: Option<Color>,
-        own_visible: Option<bool>,
+        body: &Body,
+        owner: Option<&ProductDefinitionId>,
         faces: &[&Face],
     ) -> Result<(ObjectStyle, HashMap<String, FaceStyle>), CodecError> {
-        let mut style = self.object_style(
-            &TargetKey::Body(body_id.to_owned()),
-            owner_definition,
-            own_color,
-            own_visible,
-        );
+        let mut style = self.object_style(&body.id, owner, body.visible);
 
         let mut face_styles = HashMap::new();
-        let mut face_channels: Vec<(String, usize)> = Vec::new();
-        let mut appearance_to_channel: HashMap<String, i32> = HashMap::new();
+        let mut face_channels: Vec<usize> = Vec::new();
+        let mut appearance_to_channel: HashMap<&str, i32> = HashMap::new();
 
         for face in faces {
-            let key = TargetKey::Face(face.id.as_str().to_owned());
-            let binding = self.direct_bindings.get(&key).copied();
-            if let Some(b) = binding {
-                self.applied_bindings
-                    .insert(b.binding_id.as_str().to_owned());
-            }
-            let color = face
-                .color
-                .or_else(|| binding.and_then(|b| b.appearance.base_color));
-            let material_channel = if let Some(b) = binding {
-                if let Some(&mat_idx) = self.appearance_to_index.get(b.appearance.id.as_str()) {
+            let color = self.display.stated(&face.id).and_then(|look| look.color);
+            let material_channel = match self.apply_binding(&face.id) {
+                Some((binding, Some(material))) => {
                     let next_channel = super::native_i32_count(
                         face_channels.len() + 1,
                         "face material channel overflow".into(),
                     )?;
-                    let channel = *appearance_to_channel
-                        .entry(b.appearance.id.as_str().to_owned())
+                    *appearance_to_channel
+                        .entry(binding.appearance.as_str())
                         .or_insert_with(|| {
-                            face_channels.push((b.appearance.id.as_str().to_owned(), mat_idx));
+                            face_channels.push(material);
                             next_channel
-                        });
-                    channel
-                } else {
-                    0
+                        })
                 }
-            } else {
-                0
+                _ => 0,
             };
             if color.is_some() || material_channel > 0 {
                 face_styles.insert(
@@ -348,7 +248,7 @@ impl<'a> MaterialPlan<'a> {
             let channels = face_channels
                 .iter()
                 .enumerate()
-                .map(|(idx, (_, mat_idx))| {
+                .map(|(idx, mat_idx)| {
                     let ch =
                         super::native_i32_count(idx + 1, "face material channel overflow".into())?;
                     Ok((self.materials[*mat_idx].id, ch))
@@ -387,7 +287,7 @@ impl<'a> MaterialPlan<'a> {
                         new_pos,
                         "material count exceeds the Rhino archive index range".into(),
                     )?;
-                    let diffuse = if let Some(c) = own_color {
+                    let diffuse = if let Some(c) = body.color {
                         [
                             super::unit_color_channel(c.r())?,
                             super::unit_color_channel(c.g())?,
@@ -402,7 +302,7 @@ impl<'a> MaterialPlan<'a> {
                         index: new_idx,
                         name: String::new(),
                         diffuse,
-                        transparency: own_color.map_or(0.0, |c| 1.0 - c.a()),
+                        transparency: body.color.map_or(0.0, |c| 1.0 - c.a()),
                         index_of_refraction: 1.0,
                         reflectivity: 0.0,
                         shine: 0.0,
@@ -439,64 +339,33 @@ impl<'a> MaterialPlan<'a> {
                 "appearance {id} is written as a 3DM material without {reason}"
             )));
         }
-        for (id, reason) in self.omitted_bindings {
+        for (id, reason) in &self.omitted_bindings {
             losses.push(
                 RhinoLossCode::WriterRecordOmitted
                     .note(format!("appearance binding {id} is not written: {reason}")),
             );
         }
-        if !self.conflicting_bindings.is_empty() {
-            losses.extend(RhinoLossCode::WriterValueOmitted.listed(
-                "omits conflicting appearance bindings on entities that already hold an earlier binding",
-                self.conflicting_bindings,
-            ));
-        }
-        // Any direct/definition binding whose target entity was never written.
+        let omitted: BTreeSet<&AppearanceBindingId> =
+            self.omitted_bindings.iter().map(|(id, _)| *id).collect();
+        let mut conflicting = Vec::new();
         let mut unapplied = Vec::new();
         for binding in &ir.model.appearance_bindings {
-            let id = binding.id.as_str();
-            if self.applied_bindings.contains(id) {
+            if omitted.contains(&binding.id) || self.applied_bindings.contains(&binding.id) {
                 continue;
             }
-            let already_reported = match &binding.target.entity {
-                AppearanceTarget::Definition(def_id) => self
-                    .definition_bindings
-                    .get(def_id.as_str())
-                    .is_none_or(|kept| kept.binding_id != &binding.id),
-                AppearanceTarget::Body(b) => self
-                    .direct_bindings
-                    .get(&TargetKey::Body(b.as_str().to_owned()))
-                    .is_none_or(|kept| kept.binding_id != &binding.id),
-                AppearanceTarget::Face(f) => self
-                    .direct_bindings
-                    .get(&TargetKey::Face(f.as_str().to_owned()))
-                    .is_none_or(|kept| kept.binding_id != &binding.id),
-                AppearanceTarget::Occurrence(o) => self
-                    .direct_bindings
-                    .get(&TargetKey::Occurrence(o.as_str().to_owned()))
-                    .is_none_or(|kept| kept.binding_id != &binding.id),
-                AppearanceTarget::Tessellation(t) => self
-                    .direct_bindings
-                    .get(&TargetKey::Tessellation(t.as_str().to_owned()))
-                    .is_none_or(|kept| kept.binding_id != &binding.id),
-                AppearanceTarget::Curve(c) => self
-                    .direct_bindings
-                    .get(&TargetKey::Curve(c.as_str().to_owned()))
-                    .is_none_or(|kept| kept.binding_id != &binding.id),
-                AppearanceTarget::Surface(s) => self
-                    .direct_bindings
-                    .get(&TargetKey::Surface(s.as_str().to_owned()))
-                    .is_none_or(|kept| kept.binding_id != &binding.id),
-                AppearanceTarget::Point(p) => self
-                    .direct_bindings
-                    .get(&TargetKey::Point(p.as_str().to_owned()))
-                    .is_none_or(|kept| kept.binding_id != &binding.id),
-                _ => true,
-            };
-            if !already_reported {
-                unapplied.push(id.to_owned());
+            match self.display.first_on_target(binding) {
+                Some(first) if first.id != binding.id => {
+                    if first.appearance != binding.appearance {
+                        conflicting.push(binding.id.as_str().to_owned());
+                    }
+                }
+                _ => unapplied.push(binding.id.as_str().to_owned()),
             }
         }
+        losses.extend(RhinoLossCode::WriterValueOmitted.listed(
+            "omits conflicting appearance bindings on entities that already hold an earlier binding",
+            conflicting,
+        ));
         losses.extend(RhinoLossCode::WriterRecordOmitted.listed(
             "these appearance bindings target entities that were not written and are omitted",
             unapplied,

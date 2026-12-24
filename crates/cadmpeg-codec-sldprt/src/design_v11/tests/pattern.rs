@@ -343,15 +343,13 @@ fn a_full_turn_spreads_the_count_of_a_circular_pattern_over_the_turn() {
             assert!(reference_unread(&layout.axis));
             assert_eq!(
                 layout.angular.spacing,
-                Spacing::Fit {
-                    count: Some(Dimension::Parameter(parameter("D1")))
+                Spacing::Span {
+                    count: Some(Dimension::Parameter(parameter("D1"))),
+                    span: Some(Dimension::Parameter(parameter("D3"))),
                 }
             );
             assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
-            let options = pattern.native_options.iter().collect::<Vec<_>>();
-            assert!(matches!(options.as_slice(),
-                [(name, NativeOption::Angle(Dimension::Parameter(angle)))]
-                    if name.as_str() == "sldprt:D3" && *angle == parameter("D3")));
+            assert!(pattern.native_options.is_empty());
         },
     );
 }
@@ -707,11 +705,12 @@ fn the_count_of_a_pattern_is_an_integer_parameter() {
     let PatternLayout::Circular(layout) = &pattern.layout else {
         panic!("the layout is circular");
     };
-    let Spacing::Fit {
+    let Spacing::Span {
         count: Some(Dimension::Parameter(count)),
+        ..
     } = &layout.angular.spacing
     else {
-        panic!("the count fits the turn");
+        panic!("the count divides the turn");
     };
     let parameter = ir
         .design

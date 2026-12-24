@@ -58,12 +58,12 @@ fn wide_expression_trailer_states_the_driven_and_favorite_flags() {
 }
 
 #[test]
-fn the_first_and_the_fourth_flag_of_the_wide_trailer_stay_uninterpreted() {
-    for (trailer, uninterpreted) in [
-        ([0; 11], false),
-        ([0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0], false),
-        ([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0], true),
-        ([0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0], true),
+fn the_first_flag_of_the_wide_trailer_stays_uninterpreted() {
+    for (trailer, uninterpreted, detached) in [
+        ([0; 11], false, false),
+        ([0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0], false, false),
+        ([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0], true, false),
+        ([0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0], false, true),
     ] {
         let parsed = super::super::parse_design_parameter(&wide_owned(trailer))
             .expect("no decode error")
@@ -72,6 +72,7 @@ fn the_first_and_the_fourth_flag_of_the_wide_trailer_stay_uninterpreted() {
             parsed.trailer_flags.uninterpreted, uninterpreted,
             "{trailer:?}"
         );
+        assert_eq!(parsed.trailer_flags.detached, detached, "{trailer:?}");
         assert!(!parsed.trailer_flags.assumed_driven, "{trailer:?}");
         assert_eq!(parsed.flags.driven, trailer[6] == 1, "{trailer:?}");
         assert_eq!(parsed.flags.favorite, trailer[8] == 1, "{trailer:?}");
@@ -481,4 +482,56 @@ fn document_flag_selects_a_document_parameter_whatever_its_source_kind() {
         ))
         .is_none());
     }
+}
+
+/// Each trailer form that has the fourth flag byte, with that byte set.
+fn fourth_flag_frames(owner: Option<u32>, kind: &str) -> Vec<Vec<u8>> {
+    let mut wide = parameter_record(owner, "1", kind, None, "d4", 1.0);
+    widen_discriminator(&mut wide, 6);
+    let expression_end = if owner.is_some() { 50 } else { 40 } + 4 + 2;
+    wide.splice(
+        expression_end..expression_end + 9,
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+    );
+    let mut frames = vec![
+        discriminated(owner, kind, &[0, 0, 0, 0, 0, 0, 0, 1, 0]),
+        discriminated(owner, kind, &[0, 0, 0, 0, 0, 0, 0, 0, 1, 0]),
+        wide,
+    ];
+    if let Some(owner) = owner {
+        let mut compact = compact_owned_parameter_record(owner, 3, "1", kind, None, "d4", 1.0);
+        compact[41 + 4 + 2 + 3] = 1;
+        frames.push(compact);
+    }
+    frames
+}
+
+/// The fourth flag states that no record holds the parameter. It has that
+/// meaning only where the owner is null or the type table has no such record.
+#[test]
+fn the_fourth_flag_states_a_parameter_that_no_record_holds() {
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let kind = "Angular Dimension-2";
+    // The type table registers record 19 only.
+    for (owner, detached) in [(None, true), (Some(0x5d), true), (Some(19), false)] {
+        for bulk in fourth_flag_frames(owner, kind) {
+            let archive = design_stream_archive(stream, &bulk, &parameter_type_metadata());
+            let decoded = with_scan(&archive, decode_parameters).unwrap();
+            let [parameter] = decoded.parameters.as_slice() else {
+                panic!(
+                    "one parameter of owner {owner:?}: {:?}",
+                    decoded.unparsed.len()
+                );
+            };
+            assert_eq!(parameter.owner_record_index(), owner);
+            assert_eq!(parameter.flags().detached, detached, "{owner:?}");
+            assert_eq!(decoded.trailer_flags.is_empty(), detached, "{owner:?}");
+            assert!(decoded.null_owners.is_empty(), "{owner:?}");
+        }
+    }
+    let document = discriminated(None, "User Parameter", &[0, 0, 0, 0, 0, 0, 0, 0, 1, 1]);
+    let archive = design_stream_archive(stream, &document, &parameter_type_metadata());
+    let decoded = with_scan(&archive, decode_parameters).unwrap();
+    assert!(!decoded.parameters[0].flags().detached);
+    assert_eq!(decoded.trailer_flags.len(), 1);
 }

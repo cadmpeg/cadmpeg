@@ -23,6 +23,7 @@ mod detect;
 mod dialect;
 mod encode;
 mod loss;
+mod open;
 
 use self::dialect::registry_ids::FORMAT;
 

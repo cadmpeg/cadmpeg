@@ -13,7 +13,7 @@ use cadmpeg_asm::history::DeltaStateView;
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token, TokenSlice};
 use cadmpeg_core::decode::{work_units, WorkBudget};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::time::Duration;
 
@@ -1743,7 +1743,7 @@ fn close_carriers(
     }
 }
 
-/// `emit_attributes` follows `ref_at(0)` and `attribute_next`, then scans
+/// The ASM decode follows `ref_at(0)` and `attribute_next`, then scans
 /// attributes whose owner chain reaches an emitted entity. The owner index
 /// reverses it.
 fn close_attributes(
@@ -2034,36 +2034,13 @@ fn container_rows_precollected(
     kept_faces: &[i64],
     bytes: &[u8],
 ) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
-    use cadmpeg_asm::brep::{
-        emit::{emit_attributes, emit_containers, ContainerInputs},
-        AsmBrep, Reachable, WireShellTopology,
-    };
-    let by_index: HashMap<_, _, cadmpeg_ir::index::FastBuildHasher> = records
-        .iter()
-        .copied()
-        .filter_map(|record| {
-            i64::try_from(record.index)
-                .ok()
-                .map(|index| (index, record))
-        })
-        .collect();
-    let mut reach = Reachable::default();
-    reach.faces = kept_faces.iter().copied().collect();
-    let mut out = AsmBrep::default();
-    emit_containers(
+    let out = cadmpeg_asm::brep::emit::emit_container_rows(
         ctx,
-        &mut out,
-        &ContainerInputs {
-            records,
-            shell_bytes: Some(bytes),
-            by_index: &by_index,
-            reach: &reach,
-            wire: &WireShellTopology::default(),
-            stream: "",
-            format: crate::ids::ID_FORMAT,
-        },
+        records,
+        kept_faces,
+        bytes,
+        crate::ids::ID_FORMAT,
     )?;
-    emit_attributes(&mut out, records, &by_index, &reach, crate::ids::ID_FORMAT)?;
     Ok(historical_topology(&out)?.filter(IndexedTopology::ordered))
 }
 
