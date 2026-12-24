@@ -37,6 +37,7 @@ use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::units::FinitePoint3;
 
 mod circular_spacing;
+mod mirror_origin_plane;
 mod named_delete_face;
 mod path_patterns;
 mod pipe;
