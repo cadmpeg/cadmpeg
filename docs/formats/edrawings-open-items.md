@@ -135,9 +135,9 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 ### EDR-22. Drawing sheet `fit width`/`fit height` swap and sheet scale
 **Question.** Do all writers store sheet X width in `fit height` and sheet Y height in `fit width`, and where is a sheet-level scale stored when present?
 
-**Known.** `edrawings.md` §3.12 swaps `fit height` (width) and `fit width` (height) and charges `edrawings/drawings.sheet-size-assumed` because fewer than three sample groups carry those options. No sheet-level scale option was observed; view scale comes from each view's `2dmodel` matrix.
+**Known.** `edrawings.md` §3.12 swaps `fit height` (width) and `fit width` (height) and charges `edrawings/drawings.sheet-size-assumed` because the option names state the opposite axes and no stream field confirms the order. No sheet-level scale option appears; view scale comes from each view's `2dmodel` matrix.
 
-**Need.** Confirm the axis order on sheets from three or more independent sample groups and check whether any writer records a sheet-level scale option.
+**Need.** Save sheets with unequal width and height in landscape and portrait orientation to confirm which option stores the X width and which stores the Y height, and check whether any writer records a sheet-level scale option.
 
 ### EDR-23. Drawing text alignment byte `0xa5` and font `size_units = 6`
 **Question.** Does alignment byte `0xa5` always mean left-baseline, and is font `size_units = 6` always sheet metres even when a view has a non-unit scale?

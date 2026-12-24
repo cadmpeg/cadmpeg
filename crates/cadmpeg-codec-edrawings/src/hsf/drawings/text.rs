@@ -72,7 +72,7 @@ pub(super) fn text_rotation(
             }
         }
     }
-    let base = font_rotation_rad?;
+    let base = font_rotation_rad.unwrap_or(0.0);
     let [dx, dy] = transform.vector_mm(base.cos(), base.sin())?;
     (f64::hypot(dx, dy) > MIN_DIRECTION_LEN).then(|| dy.atan2(dx))
 }

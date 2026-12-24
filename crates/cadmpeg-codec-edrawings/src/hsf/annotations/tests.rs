@@ -1066,21 +1066,126 @@ fn does_not_guess_ambiguous_axis_to_node_link_and_reports_duplicate_images() {
 }
 
 #[test]
-fn charges_assumed_encoding_for_narrow_option_in_dim_r_and_hole_marker() {
+fn charges_assumed_encoding_for_used_narrow_dim_option() {
     let mut s = Stream::new();
-    s.header(2)
+    s.header(2).open("dim_annot").open("dim1").raw(b"U");
+    let opt = b"entitytype=0:,annotdimcategory=2:,mbvname=Caf\xe9";
+    s.raw(&u16::try_from(opt.len()).unwrap().to_le_bytes());
+    s.raw(opt);
+    s.close().close().trailer_and_end();
+
+    let (_, losses) = run_annotations(s, true);
+    let enc_loss = losses
+        .iter()
+        .find(|l| l.code == EdrawingsLossCode::PropertyEncodingAssumed.kind())
+        .expect("expected encoding-assumed loss for used narrow mbvname");
+    assert!(
+        enc_loss.message.starts_with("1 "),
+        "expected count 1, got: {}",
+        enc_loss.message
+    );
+}
+
+#[test]
+fn does_not_charge_assumed_encoding_for_unused_narrow_options() {
+    let mut s = Stream::new();
+    s.header(2).open("animations").open("animation0").raw(b"U");
+    let anim_opt = b"explviewname=Caf\xe9";
+    s.raw(&u16::try_from(anim_opt.len()).unwrap().to_le_bytes());
+    s.raw(anim_opt);
+    s.close()
+        .close()
         .open("dim_annot")
         .open("dim1")
         .user_option("entitytype=0:,annotdimcategory=2:")
         .open("r")
         .raw(b"U");
-    let opt = b"label=\xe9,n=0 0 1,u=1 0 0";
-    s.raw(&u16::try_from(opt.len()).unwrap().to_le_bytes());
-    s.raw(opt);
-    s.close().close().close().trailer_and_end();
+    let r_opt = b"label=\xe9,n=0 0 1,u=1 0 0";
+    s.raw(&u16::try_from(r_opt.len()).unwrap().to_le_bytes());
+    s.raw(r_opt);
+    s.close()
+        .close()
+        .close()
+        .open("hole markers")
+        .open("axis0")
+        .raw(b"U");
+    let hm_opt = b"label=\xe9,diameter=0.010";
+    s.raw(&u16::try_from(hm_opt.len()).unwrap().to_le_bytes());
+    s.raw(hm_opt);
+    s.close().close().trailer_and_end();
 
     let (_, losses) = run_annotations(s, true);
-    assert!(losses
+    assert!(
+        losses
+            .iter()
+            .all(|l| l.code != EdrawingsLossCode::PropertyEncodingAssumed.kind()),
+        "unexpected encoding-assumed loss: {losses:?}"
+    );
+}
+
+#[test]
+fn uses_first_matrix_per_segment_and_reports_extra_in_dim_annot() {
+    let mut flip_first = IDENTITY;
+    flip_first[9] = 0.010;
+    let mut flip_second = IDENTITY;
+    flip_second[9] = 0.005;
+    let mut ts_first = IDENTITY;
+    ts_first[9] = 0.002;
+    let mut ts_second = IDENTITY;
+    ts_second[9] = 0.007;
+    let mut s = Stream::new();
+    s.header(2)
+        .user_option("length=3,angle=0")
+        .open("dim_annot")
+        .open("dim1")
+        .user_option("entitytype=0:,annotdimcategory=2:")
+        .open("flip1")
+        .modelling_matrix(&flip_first)
+        .modelling_matrix(&flip_second)
+        .open("textseg0")
+        .modelling_matrix(&ts_first)
+        .modelling_matrix(&ts_second)
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .close()
+        .close()
+        .separator();
+    side_text_at(&mut s, 0, [0.001, 0.0, 0.0], "10.00");
+    s.separator().trailer_and_end();
+
+    let (ir, losses) = run_annotations(s, true);
+    let pres = ir
+        .model
+        .pmi
         .iter()
-        .any(|l| l.code == EdrawingsLossCode::PropertyEncodingAssumed.kind()));
+        .find_map(|ann| match &ann.definition {
+            PmiDefinition::Presentation(p) => Some(p),
+            _ => None,
+        })
+        .expect("presentation");
+    let origin = match &pres.placement {
+        Some(Placement::Plane { plane, .. }) => {
+            let m = plane.rows();
+            [m[0][3], m[1][3], m[2][3]]
+        }
+        Some(Placement::Point(pt)) => {
+            let p = pt.get();
+            [p.x, p.y, p.z]
+        }
+        other => panic!("unexpected placement: {other:?}"),
+    };
+    // First flip1 (10 mm) composed with first textseg0 (2 mm) + anchor (1 mm) = 13 mm.
+    assert!(
+        (origin[0] - 13.0).abs() < 1e-4,
+        "expected first-matrix origin x=13.0, got {origin:?}"
+    );
+    assert!(
+        losses.iter().any(
+            |l| l.code == EdrawingsLossCode::StructurePlacementIgnored.kind()
+                && l.message.starts_with("2 ")
+        ),
+        "expected 2 ignored extra matrices, got: {losses:?}"
+    );
 }

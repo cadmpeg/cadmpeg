@@ -42,11 +42,11 @@ const LOWEST_QUANT_BITS: u8 = 2;
 /// Maximum bit width allowed for quantized poly-polyline unpacking.
 const HIGHEST_QUANT_BITS: u8 = 31;
 /// Operation name for retained drawing curve allocations.
-const RETAIN_DRAWING: &str = "edrawings_drawing";
+pub(super) const RETAIN_DRAWING: &str = "edrawings_drawing";
 /// Retained bytes charged per 2D curve point (`FiniteVector<2>`).
 const CURVE_POINT_BYTES: u64 = 16;
 /// Retained bytes charged per drawing curve record.
-const CURVE_BYTES: u64 = 64;
+pub(super) const CURVE_BYTES: u64 = 64;
 /// Retained bytes charged per NURBS knot value (`f64`).
 const KNOT_BYTES: u64 = 8;
 /// Retained bytes charged per NURBS control point (`WeightedPole2`).
@@ -132,10 +132,10 @@ impl Affine2D {
     /// Returns `(scale, rotation_rad, position_mm)` if the linear part is a
     /// positive uniform similarity.
     pub(super) fn decompose_view(self) -> Option<(f64, Option<f64>, [f64; 2])> {
-        if !self.is_uniform_similarity() {
+        let [a, b, c, d, _, _] = self.m;
+        if a * d - b * c <= 0.0 || !self.is_uniform_similarity() {
             return None;
         }
-        let [a, b, _, _, _, _] = self.m;
         let scale = f64::hypot(a, b);
         if !scale.is_finite() || scale <= 0.0 {
             return None;
@@ -146,8 +146,8 @@ impl Affine2D {
         Some((scale, rotation, pos))
     }
 
-    /// Returns true if the linear part is a uniform similarity (equal column
-    /// lengths and orthogonal axes, positive determinant).
+    /// Returns true if the linear part is a uniform similarity (equal row
+    /// lengths and orthogonal axes, permitting reflections).
     pub(super) fn is_uniform_similarity(self) -> bool {
         let [a, b, c, d, _, _] = self.m;
         let sx = f64::hypot(a, b);
@@ -155,9 +155,8 @@ impl Affine2D {
         if sx <= 0.0 || sy <= 0.0 {
             return false;
         }
-        let det = a * d - b * c;
         let dot = (a * c + b * d).abs();
-        det > 0.0 && (sx - sy).abs() <= sx * ORTHO_TOLERANCE && dot <= sx * sy * ORTHO_TOLERANCE
+        (sx - sy).abs() <= sx * ORTHO_TOLERANCE && dot <= sx * sy * ORTHO_TOLERANCE
     }
 }
 
