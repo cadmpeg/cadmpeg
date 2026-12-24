@@ -50,6 +50,8 @@ pub(crate) struct CornerFrame {
     pub(crate) gap: Option<f64>,
     /// The shape word and the size of its own corner relief.
     pub(crate) relief: Option<(u32, Option<f64>)>,
+    /// The type version of the record of that relief.
+    pub(crate) relief_version: u32,
     /// Whether the prefix has the zero word of an extension.
     pub(crate) extended: bool,
     /// The number of edge groups that the frame counts.
@@ -63,6 +65,7 @@ impl CornerFrame {
         closure_type: 1,
         gap: None,
         relief: None,
+        relief_version: 1,
         extended: false,
         edges: 2,
     };
@@ -220,7 +223,7 @@ pub(crate) fn f3d_with_corner_closure(smbh: &[u8], frame: CornerFrame) -> Vec<u8
         word(&mut relief, 0);
         word(&mut relief, shape);
         relief.extend_from_slice(&[0; 6]);
-        records.append((CORNER_GUID, 1), RELIEF, &relief, &[]);
+        records.append((CORNER_GUID, frame.relief_version), RELIEF, &relief, &[]);
         if let Some(size) = size {
             let size = length("TwoBendReliefSize", size);
             append_parameter(&mut records, SCOPE, SIZE_OWNER, 1, size);

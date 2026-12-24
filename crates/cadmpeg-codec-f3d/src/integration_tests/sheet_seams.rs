@@ -187,10 +187,19 @@ fn a_corner_closure_states_the_relief_that_replaces_that_of_its_rule() {
 
 #[test]
 fn a_corner_closure_outside_its_grammar_is_not_read() {
-    let (_, sheet, _) = corner(CornerFrame {
-        edges: 3,
-        ..CornerFrame::PLAIN
-    });
-    let typed = sheet.is_some_and(|sheet| sheet["kind"]["kind"] == "corner_seam");
-    assert!(!typed);
+    for frame in [
+        CornerFrame {
+            edges: 3,
+            ..CornerFrame::PLAIN
+        },
+        CornerFrame {
+            relief: Some((2, None)),
+            relief_version: 2,
+            ..CornerFrame::PLAIN
+        },
+    ] {
+        let (_, sheet, _) = corner(frame);
+        let typed = sheet.is_some_and(|sheet| sheet["kind"]["kind"] == "corner_seam");
+        assert!(!typed);
+    }
 }
