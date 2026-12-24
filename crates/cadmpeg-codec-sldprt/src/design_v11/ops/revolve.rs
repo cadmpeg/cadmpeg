@@ -254,27 +254,12 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
             reader.out.revolves.both_ways.push(revolve);
         }
         let second = reader
-            .named_size("Angle2", &ANGLE, |value| {
-                PositiveAngle::new(value).map(Angle::from)
-            })
-            .or_else(|| {
-                reader.named_size("D2", &ANGLE, |value| {
-                    PositiveAngle::new(value).map(Angle::from)
-                })
-            });
+            .named_size("Angle2", &ANGLE, side_angle)
+            .or_else(|| reader.named_size("D2", &ANGLE, side_angle));
         if second.is_none() {
             reader.unread("the second direction of a revolve");
         }
-        let end = if record.parameters.contains_key("Angle") || record.parameters.contains_key("D1")
-        {
-            match reader.turn(sensed) {
-                Some(Span::Between { end, .. }) => end,
-                _ => Box::new(Limit::Unread),
-            }
-        } else {
-            reader.unread("the angle of a revolve");
-            Box::new(Limit::Unread)
-        };
+        let end = reader.first_side(sensed);
         Some(Span::Between {
             start: Box::new(second.map_or(Limit::Unread, Limit::Amount)),
             end,
@@ -314,7 +299,32 @@ pub(in crate::design_v11) fn full_turn(angle: Option<PositiveAngle>) -> bool {
     angle.is_some_and(|angle| (angle.get() - std::f64::consts::TAU).abs() <= EPS_REVOLVE_ANGLE_RAD)
 }
 
+/// The angle of one side of a two-way revolve. A side can turn by zero.
+fn side_angle(value: f64) -> Option<Angle> {
+    Angle::new(value).filter(|angle| angle.get() >= 0.0)
+}
+
 impl<'a> Reader<'a> {
+    /// The first side of a two-way revolve: its dimension `Angle` or `D1`,
+    /// never that of the second side. A first side of zero leaves the turn of
+    /// the second, which has the same sense.
+    fn first_side(&mut self, sensed: bool) -> Box<Limit<Angle>> {
+        let positive = |name| self.value(name, &ANGLE, PositiveAngle::new)?.0;
+        if ["Angle", "D1"].into_iter().find_map(positive).is_some() {
+            if let Some(Span::Between { end, .. }) = self.turn(sensed) {
+                return end;
+            }
+        } else if let Some(zero) = self.zero_angle() {
+            let revolve = (self.feature.id.clone(), self.feature.name.clone());
+            self.out.revolves.sense.push(revolve);
+            self.inferred("definition.operation.value.span");
+            return Box::new(Limit::Amount(zero));
+        } else {
+            self.unread("the angle of a revolve");
+        }
+        Box::new(Limit::Unread)
+    }
+
     /// The span of a revolve, whose record stores its turn sense where it is
     /// `sensed`. A full turn is the same solid in either sense.
     fn turn(&mut self, sensed: bool) -> Option<Span<Angle>> {

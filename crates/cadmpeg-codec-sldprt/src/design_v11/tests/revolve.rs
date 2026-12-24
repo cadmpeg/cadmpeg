@@ -17,6 +17,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, UnitVector3};
@@ -1189,6 +1190,37 @@ fn a_second_angle_alone_turns_the_revolve_both_ways() {
     let (_, _, typed) = typed_timeline_with_read(&part.ir, &part.native, None, objects, &part.read);
     let code = SldprtLossCode::DesignRevolveSecondAngleAssumed;
     assert!(noted(&typed.operations, code).is_some());
+}
+
+/// Each side keeps its own dimension where one of them turns by zero.
+#[test]
+fn a_side_of_zero_does_not_take_the_angle_of_the_other_side() {
+    for (first, second) in [(0.0_f64, 30.0_f64), (30.0, 0.0)] {
+        let dimensions = format!(
+            r#"<Dimension Name="D1">{first}deg</Dimension><Dimension Name="D2">{second}deg</Dimension>"#
+        );
+        let part = part(
+            &dimensions,
+            &with_centreline(),
+            vec![sensed(about_y(), TurnSense::Stored)],
+        );
+        let (revolve, unread) = part.revolve("Revolve1");
+        let Some(Span::Between { start, end }) = revolve.span else {
+            panic!("{:?}", revolve.span)
+        };
+        let named = |limit: &Limit<Angle>, name: &str| {
+            let Limit::Amount(Dimension::Parameter(id)) = limit else {
+                panic!("{limit:?}")
+            };
+            assert!(id.as_str().ends_with(name), "{id:?}");
+        };
+        named(&end, ":0");
+        named(&start, ":1");
+        assert!(!unread.iter().any(|note| note.contains("revolve")));
+        assert!(part
+            .note(SldprtLossCode::DesignRevolveSenseAssumed)
+            .is_some());
+    }
 }
 
 #[test]
