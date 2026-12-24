@@ -924,3 +924,59 @@ fn the_edge_list_of_a_fillet_goes_before_a_scan_with_an_unnamed_edge() {
         assert_eq!(native.count(), usize::from(second == 99 && !listed));
     }
 }
+
+/// Each identifier of a hole scope is that of a body at one feature, from the
+/// last one that changed it back to the one that made it. The identifiers of
+/// one body name that body. A feature that states no Boolean leaves them as
+/// they are.
+#[test]
+fn a_hole_scope_of_identifiers_names_the_body_that_they_run_back_to() {
+    use cadmpeg_ir::design::names::TopoName;
+    use cadmpeg_ir::design::options::Targets;
+    use cadmpeg_ir::design::selection::PickTarget;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Feature Name="Cut" id="43"/><Hole Name="Hole1" id="44"/></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("moICE_c", "Cut", 43), ("moHoleWzd_c", "Hole1", 44)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let id = |name: &str| {
+        let mut records = native.feature_histories[0].features.iter();
+        records
+            .find(|record| record.name == name)
+            .unwrap()
+            .id
+            .clone()
+    };
+    for cuts in [true, false] {
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.hole_bodies.insert(id("Hole1"), vec![102, 101]);
+        let makers = vec![id("Cut"), id("Boss")];
+        objects.hole_makers.insert(id("Hole1"), makers);
+        objects.operations.clear();
+        if cuts {
+            let cut = cadmpeg_ir::design::options::BooleanOp::Cut;
+            objects.operations.insert(id("Cut"), cut);
+        }
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let boss = &timeline_feature(&timeline, "Boss").id;
+        let Operation::Hole(hole) = &timeline_feature(&timeline, "Hole1").definition.operation
+        else {
+            panic!("expected hole")
+        };
+        let Some(Targets::Selected(bodies)) = &hole.targets else {
+            panic!("the hole selects bodies")
+        };
+        let Picks::Named(picks) = &bodies.picks else {
+            panic!("the bodies are named")
+        };
+        assert_eq!(picks.as_slice().len(), if cuts { 1 } else { 2 });
+        let named = matches!(&picks.as_slice()[0].target, PickTarget::Entity(
+            TopoName::Generated { feature, .. }) if feature == boss);
+        assert_eq!(named, cuts);
+        assert_eq!(bodies.native.is_some(), cuts);
+        let code = crate::loss::SldprtLossCode::DesignHoleBodyChainAssumed.kind();
+        let assumed = typed.operations.iter().any(|note| note.code == code);
+        assert_eq!(assumed, cuts);
+    }
+}

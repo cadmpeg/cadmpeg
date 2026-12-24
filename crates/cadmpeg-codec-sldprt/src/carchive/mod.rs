@@ -133,6 +133,8 @@ pub(crate) struct Walk {
     pub(crate) native_body_lists: Vec<reader::V>,
     /// The body identifiers each hole wizard cuts, by its object id.
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
+    /// The identifiers of the bodies that each named feature makes in its body head.
+    pub(crate) made_bodies: Vec<(String, Vec<u32>)>,
     /// The object identifier of each hole whose scope lists bodies, where the list starts, and
     /// its count.
     pub(crate) hole_targets: Vec<(u32, usize, usize)>,
@@ -460,6 +462,10 @@ fn read<'b>(
         }
     }
     let reference_lists = references::lists(&r);
+    let made_bodies = r.made_bodies.iter();
+    let made_bodies = made_bodies
+        .filter_map(|(at, ids)| Some((r.names.get(at)?.clone(), ids.clone())))
+        .collect();
     let known_tags = r
         .known
         .iter()
@@ -518,6 +524,7 @@ fn read<'b>(
         jumped: r.jumped,
         native_body_lists: Arc::unwrap_or_clone(r.native_body_lists),
         hole_scopes: r.hole_scopes,
+        made_bodies,
         hole_targets: r.hole_targets,
         cabinet_tails: r.cabinet_tails,
         block_flags: r.block_flags,

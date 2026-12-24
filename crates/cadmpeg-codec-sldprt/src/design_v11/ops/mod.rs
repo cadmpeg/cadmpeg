@@ -107,6 +107,8 @@ pub(super) struct Out {
     point_starts: Vec<FeatureId>,
     /// The holes that store body identifiers beside the bodies that they name.
     hole_body_ids: Vec<FeatureId>,
+    /// The holes whose bodies the chains of their identifiers give.
+    hole_chains: Vec<FeatureId>,
     /// The holes whose own faces in the stored solid pass through some but
     /// not all of their position-sketch points.
     hole_positions: Vec<FeatureId>,
@@ -191,6 +193,13 @@ impl Out {
                 "{feature}: the 3D position sketch of the hole states no placement plane, so the \
                  one planar face of the stored body that holds every point of that sketch supplies \
                  the start"
+            )));
+        }
+        for feature in &self.hole_chains {
+            notes.push(SldprtLossCode::DesignHoleBodyChainAssumed.note(format!(
+                "{feature}: the scope of the hole names its bodies by identifiers alone, which are \
+                 kept as native text. Assumed: they run from the last feature that changed each \
+                 body back to the one that made it, and that one names the body"
             )));
         }
         for feature in &self.hole_body_ids {

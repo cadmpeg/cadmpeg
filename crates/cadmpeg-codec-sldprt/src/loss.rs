@@ -954,6 +954,9 @@ pub(crate) enum SldprtLossCode {
     /// Sweeps whose section is taken to follow the path without a twist, as no
     /// field that states the law is known.
     DesignSweepLawAssumed,
+    /// Holes whose scope names its bodies by identifiers alone, read as chains
+    /// from the last feature that changed a body back to the one that made it.
+    DesignHoleBodyChainAssumed,
     /// Body deletions without a compact mode field that are taken to delete
     /// their selected bodies, as no other field states whether they keep them.
     DesignBodyRetentionAssumed,
@@ -1583,6 +1586,7 @@ impl SldprtLossCode {
             Self::DesignBodySelectionAssumed => "design.body-selection-assumed",
             Self::DesignHoleBodyIdentifiersNative => "design.hole-body-identifiers-native",
             Self::DesignSweepLawAssumed => "design.sweep-law-assumed",
+            Self::DesignHoleBodyChainAssumed => "design.hole-body-chain-assumed",
             Self::DesignBodyRetentionAssumed => "design.body-retention-assumed",
             Self::DesignExtrudeSecondDepthAssumed => "design.extrude-second-depth-assumed",
             Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
@@ -1967,6 +1971,7 @@ impl SldprtLossCode {
             | Self::DesignBodySelectionAssumed
             | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignSweepLawAssumed
+            | Self::DesignHoleBodyChainAssumed
             | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
@@ -2203,6 +2208,7 @@ impl SldprtLossCode {
             | Self::DesignBodySelectionAssumed
             | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignSweepLawAssumed
+            | Self::DesignHoleBodyChainAssumed
             | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
@@ -2960,6 +2966,7 @@ mod tests {
                 "design.body-selection-assumed",
                 "design.hole-body-identifiers-native",
                 "design.sweep-law-assumed",
+                "design.hole-body-chain-assumed",
                 "design.body-retention-assumed",
                 "design.extrude-second-depth-assumed",
                 "design.extrude-reversal-travel-differs",
