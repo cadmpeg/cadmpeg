@@ -11,6 +11,7 @@ use cadmpeg_ir::draft::ModelDraft;
 use cadmpeg_ir::eval::{finite_or_refusal, ModelSurfaceEvaluator};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
 };
@@ -29,6 +30,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FinitePoint3;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::convert::Infallible;
+use std::sync::OnceLock;
 
 mod inside;
 mod track;
@@ -344,7 +346,8 @@ impl<'entry> SewingWorkspace<'entry> {
         self.points.get(&vertex.point).map(|p| p.position().get())
     }
 
-    /// The surface of a face, to evaluate it.
+    /// The surface of a face, to evaluate it. A surface that the face has for
+    /// itself bounds a shared one, which has the same points.
     fn face_carrier<'a, 'ir>(
         &'a self,
         carrier_index: &'a ModelIndex<'ir>,
@@ -352,10 +355,12 @@ impl<'entry> SewingWorkspace<'entry> {
     ) -> Option<FaceCarrier<'a, 'ir>> {
         let slot = &self.face_slots[face_idx];
         let id = &self.faces[&slot.face_id].surface;
-        match slot.extra_surfaces.get(id) {
-            Some(surface) => Some(FaceCarrier::Staged(carrier_index, &surface.geometry)),
-            None => ModelSurfaceEvaluator::new(carrier_index, id).map(FaceCarrier::Shared),
-        }
+        let own = slot.extra_procedural_surfaces.get(id);
+        let shared = match own.map(ProceduralSurface::definition) {
+            Some(ProceduralSurfaceDefinition::CurveBounded { support, .. }) => support,
+            _ => id,
+        };
+        ModelSurfaceEvaluator::new(carrier_index, shared).map(FaceCarrier)
     }
 
     /// The curve of `edge` in its own direction, with the parameter curves of its
@@ -1029,6 +1034,9 @@ struct EdgeDescriptor {
     start: Point3,
     end: Point3,
     samples: Vec<Point3>,
+    /// The samples of the track of the edge, from the first search for a place on
+    /// it. `None` in the cell where the track has no point.
+    scan: OnceLock<Option<Polyline>>,
     length: f64,
     tol: f64,
     aabb_min: [f64; 3],
@@ -1099,6 +1107,7 @@ fn sample_edge_descriptor(
         start: p_start,
         end: p_end,
         samples,
+        scan: OnceLock::new(),
         length,
         tol,
         aabb_min,
@@ -1520,8 +1529,14 @@ fn points_on_edge<'a, 'ir: 'a>(
             let Some(track) = track_of_edge()? else {
                 return Ok(false);
             };
-            let samples = track.sample(ctx)?;
-            found = samples.map(|samples| (track, samples));
+            let scan = match edge.scan.get() {
+                Some(scan) => scan,
+                None => {
+                    let scan = track.sample(ctx)?;
+                    edge.scan.get_or_init(|| scan)
+                }
+            };
+            found = scan.as_ref().map(|samples| (track, samples));
         }
         let Some((track, samples)) = &found else {
             return Ok(false);

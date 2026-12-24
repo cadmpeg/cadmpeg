@@ -7,13 +7,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv};
 use cadmpeg_ir::eval::foot::{bounded_pcurve_foot, stored_curve_foot, Foot, FootAxis, FootSearch};
-use cadmpeg_ir::eval::{
-    finite_or_refusal, model_surface_point, surface_partials, ModelSurfaceEvaluator,
-    SurfacePartials,
-};
+use cadmpeg_ir::eval::{finite_or_refusal, ModelSurfaceEvaluator, SurfacePartials};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
-use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -49,11 +45,7 @@ pub(super) fn count_to_f64(count: usize) -> Result<f64, CodecError> {
 }
 
 /// The surface of a face.
-pub(super) enum FaceCarrier<'a, 'ir> {
-    /// A surface that the draft of the face states.
-    Staged(&'a ModelIndex<'ir>, &'a SurfaceGeometry),
-    Shared(ModelSurfaceEvaluator<'a, 'ir>),
-}
+pub(super) struct FaceCarrier<'a, 'ir>(pub(super) ModelSurfaceEvaluator<'a, 'ir>);
 
 impl FaceCarrier<'_, '_> {
     pub(super) fn point(
@@ -61,11 +53,7 @@ impl FaceCarrier<'_, '_> {
         ctx: &DecodeContext<'_>,
         [u, v]: [f64; 2],
     ) -> Result<Option<FinitePoint3>, ResourceLimit> {
-        let admission = EvaluationAdmission::Decode(ctx);
-        finite_or_refusal(match self {
-            Self::Staged(index, geometry) => model_surface_point(admission, index, geometry, u, v),
-            Self::Shared(surface) => surface.point(admission, u, v),
-        })
+        finite_or_refusal(self.0.point(EvaluationAdmission::Decode(ctx), u, v))
     }
 
     fn partials(
@@ -73,11 +61,7 @@ impl FaceCarrier<'_, '_> {
         ctx: &DecodeContext<'_>,
         [u, v]: [f64; 2],
     ) -> Result<Option<SurfacePartials<FinitePoint3, FiniteVector3>>, ResourceLimit> {
-        let admission = EvaluationAdmission::Decode(ctx);
-        finite_or_refusal(match self {
-            Self::Staged(_, geometry) => surface_partials(admission, geometry, u, v),
-            Self::Shared(surface) => surface.partials(admission, u, v),
-        })
+        finite_or_refusal(self.0.partials(EvaluationAdmission::Decode(ctx), u, v))
     }
 
     /// The point of the surface at `parameter` of `pcurve`.

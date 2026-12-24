@@ -545,8 +545,52 @@ fn check_disk_in_hole(of_disk: &str, of_hole: &str) {
         child(144, "PLATE", "00000000", "144,1,1,1,19,23;"),
     ];
 
-    let result = decode(owned_test_file(&entities));
+    assert_one_shared_rim(&decode(owned_test_file(&entities)));
+}
 
+/// A disk fills the round hole of a sheet that states no outer boundary, on a
+/// hyperbolic cylinder that has no solved form. The two rims have different
+/// speeds, so their match needs the derivatives of the surface of each face.
+#[test]
+fn a_hole_in_a_sheet_without_an_outer_boundary_is_filled() {
+    let child = |entity_type, form, label, status, parameters: &str| {
+        entity(entity_type, form, label, status, parameters.into())
+    };
+    let root = std::f64::consts::FRAC_1_SQRT_2;
+    let spline = format!(
+        "126,8,2,1,1,0,0,0,0,0,0.55,0.55,0.7,0.7,0.85,0.85,1,1,1,\
+         1,{root},1,{root},1,{root},1,{root},1,\
+         0.75,0.5,0,0.75,0.75,0,0.5,0.75,0,0.25,0.75,0,0.25,0.5,0,\
+         0.25,0.25,0,0.5,0.25,0,0.75,0.25,0,0.75,0.5,0,0,1,0,0,1;"
+    );
+    let entities = [
+        child(
+            104,
+            2,
+            "HYPER",
+            "00010000",
+            "104,0.25,0,-0.1111111111111111,0,0,-1,0,2,0,3.086161269630487,3.525603580931404;",
+        ),
+        child(122, 0, "WALL", "00010000", "122,1,2,0,4;"),
+        child(
+            100,
+            0,
+            "RIM",
+            "00010500",
+            "100,0,0.5,0.5,0.75,0.5,0.75,0.5;",
+        ),
+        child(142, 0, "DISKBND", "00010000", "142,0,3,5,0,1;"),
+        child(144, 0, "DISK", "00000000", "144,3,1,0,7;"),
+        child(126, 0, "RIM", "00010500", &spline),
+        child(142, 0, "HOLE", "00010000", "142,0,3,11,0,1;"),
+        child(144, 0, "PLATE", "00000000", "144,3,0,1,0,13;"),
+    ];
+
+    assert_one_shared_rim(&decode(owned_test_file(&entities)));
+}
+
+/// Asserts that the two faces of the one body of `result` share one edge.
+fn assert_one_shared_rim(result: &cadmpeg_ir::codec::DecodeResult) {
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.bodies.len(), 1, "{:#?}", result.report().losses);
     let shared: Vec<_> = geometry
@@ -558,7 +602,7 @@ fn check_disk_in_hole(of_disk: &str, of_hole: &str) {
         panic!("one edge has two uses: {shared:#?}");
     };
     assert_ne!(disk.sense, hole.sense);
-    // Both faces keep the side of the one plane that they lie on.
+    // Both faces keep the side of the one surface that they lie on.
     assert_eq!(geometry.faces[0].sense, geometry.faces[1].sense);
 }
 
