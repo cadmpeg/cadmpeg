@@ -431,7 +431,7 @@ fn decode_site_suffix(
         ctx,
         &mut decode.ir,
         &mut extras.losses,
-        |ordinal| {
+        |_, ordinal| {
             ProceduralSurfaceId::compose(
                 &cadmpeg_ir::identity_namespace!("sldprt", "brep", "torus-sheet"),
                 ordinal,
