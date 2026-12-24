@@ -83,7 +83,10 @@ fn the_item_of_a_derive_without_a_scope_links_its_source_and_stays_incomplete() 
     let [mark] = marks.as_slice() else {
         panic!("one mark: {marks:#?}");
     };
-    assert_eq!(mark.feature, feature.id);
+    assert_eq!(
+        mark.owner,
+        super::super::exactness::MarkOwner::Feature(feature.id.clone())
+    );
     for code in [
         F3dLossCode::FeatureDerivedSourceAssumed,
         F3dLossCode::FeatureDesignOperandOmitted,

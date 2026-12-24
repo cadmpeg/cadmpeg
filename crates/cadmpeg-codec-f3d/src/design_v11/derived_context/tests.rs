@@ -18,7 +18,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::{CadIr, Exactness};
 
-use super::super::exactness::Mark;
+use super::super::exactness::{Mark, MarkOwner};
 use super::super::timeline::Projected;
 use super::{define, definition, definition_id, index, link_items, linked, unite, Context, Linked};
 use crate::loss::F3dLossCode;
@@ -416,7 +416,7 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
     assert_eq!(
         marks,
         expected.clone().map(|feature| Mark {
-            feature,
+            owner: MarkOwner::Feature(feature),
             field: "value.origin.document".to_owned(),
             exactness: Exactness::Inferred,
         })

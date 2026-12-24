@@ -451,7 +451,10 @@ mod validated {
     fn a_pick_resolved_by_its_witness_is_marked_inferred() {
         let (ir, _, _, marks) = resolve_marked(Some(true));
         assert_eq!(marks.len(), 1);
-        assert_eq!(marks[0].feature, ir.design.features[1].id);
+        assert_eq!(
+            marks[0].owner,
+            crate::design_v11::exactness::MarkOwner::Feature(ir.design.features[1].id.clone())
+        );
         assert_eq!(marks[0].field, "value.face.picks.value.0.resolved");
         assert_eq!(marks[0].exactness, cadmpeg_ir::Exactness::Inferred);
         assert!(resolve_marked(Some(false)).3.is_empty());

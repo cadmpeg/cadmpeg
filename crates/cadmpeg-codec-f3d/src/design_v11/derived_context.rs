@@ -21,7 +21,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::{CadIr, Exactness};
 
-use super::exactness::Mark;
+use super::exactness::{Mark, MarkOwner};
 use super::timeline::Projected;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
@@ -391,7 +391,7 @@ pub(super) fn link_items(
                     .note(format!("feature {}: {}.", feature.id, link.assumed)),
             );
             marks.push(Mark {
-                feature: feature.id.clone(),
+                owner: MarkOwner::Feature(feature.id.clone()),
                 field: link.field.to_owned(),
                 exactness: Exactness::Inferred,
             });

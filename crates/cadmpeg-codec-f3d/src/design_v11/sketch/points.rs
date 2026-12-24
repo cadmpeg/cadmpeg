@@ -10,8 +10,6 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PrincipalEntity;
-use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint2;
 
@@ -55,57 +53,33 @@ impl CurvePoint {
         ctx: &DecodeContext<'_>,
         curve: &PlanarCurve,
     ) -> Result<Option<FinitePoint2>, ResourceLimit> {
-        let end = |[start, end]: [f64; 2]| match self {
-            Self::Start => Some(start),
-            Self::End => Some(end),
-            Self::Center => None,
+        let PlanarCurve::Nurbs(curve) = curve else {
+            // The stored curve has its ends in the order of its record.
+            return Ok(curve
+                .role_point(&self.role(None))
+                .and_then(FinitePoint2::new));
         };
-        Ok(match (curve, self) {
-            (PlanarCurve::Line { start, .. }, Self::Start) => Some(*start),
-            (PlanarCurve::Line { end, .. }, Self::End) => Some(*end),
-            (
-                PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. },
-                Self::Center,
-            ) => Some(*center),
-            (
-                PlanarCurve::Arc {
-                    center,
-                    radius,
-                    start,
-                    end: stop,
-                },
-                _,
-            ) => end([start.get(), stop.get()]).and_then(|angle| {
-                let (sin, cos) = angle.portable_sin_cos();
-                FinitePoint2::new(Point2 {
-                    u: center.u + radius.get() * cos,
-                    v: center.v + radius.get() * sin,
-                })
-            }),
-            (PlanarCurve::Nurbs(curve), _) => {
-                let poles = curve.pole_rows();
-                let knots = curve.knots().as_slice();
-                let domain = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-                    curve.degree(),
-                    knots,
-                    poles.count(),
-                );
-                match domain.and_then(|domain| end(domain.endpoints())) {
-                    Some(parameter) => {
-                        cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
-                            ctx,
-                            curve.degree(),
-                            knots,
-                            &poles.raw_points(),
-                            poles.weights().as_deref(),
-                            parameter,
-                        ))?
-                    }
-                    None => None,
-                }
-            }
-            _ => None,
-        })
+        let poles = curve.pole_rows();
+        let knots = curve.knots().as_slice();
+        let Some(domain) =
+            cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(curve.degree(), knots, poles.count())
+        else {
+            return Ok(None);
+        };
+        let [start, end] = domain.endpoints();
+        let parameter = match self {
+            Self::Start => start,
+            Self::End => end,
+            Self::Center => return Ok(None),
+        };
+        cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
+            ctx,
+            curve.degree(),
+            knots,
+            &poles.raw_points(),
+            poles.weights().as_deref(),
+            parameter,
+        ))
     }
 }
 
