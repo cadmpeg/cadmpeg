@@ -615,6 +615,33 @@ fn set_radius(
     Ok(Some((value, assumed)))
 }
 
+/// Number of consecutive edge-set proxy slots starting at `round_slots::PROXY`
+/// after the function name ending at `end` (§7.3).
+pub(crate) fn round_set_count(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> usize {
+    let mut count = 0_usize;
+    while stride(ROUND_PROXY_AFTER_NAME, count, ROUND_STRIDE)
+        .is_ok_and(|after| is_proxy(cluster, types, object, end, after))
+    {
+        let Some(next) = count.checked_add(1) else {
+            break;
+        };
+        count = next;
+    }
+    count
+}
+
+/// Byte offset after the function name for the radius slot of edge set
+/// `set_index` in a round with `count` sets (§7.3).
+pub(crate) fn round_radius_offset(count: usize, set_index: usize) -> Option<usize> {
+    let slot_index = count.checked_mul(2)?.checked_add(set_index)?;
+    stride(ROUND_RADIUS_AFTER_NAME, slot_index, ROUND_STRIDE).ok()
+}
+
 /// The round of a `JMRoundFunction` feature (§7.3).
 fn round(
     cluster: &Cluster<'_>,
@@ -622,18 +649,7 @@ fn round(
     object: &Object<'_>,
     end: usize,
 ) -> Result<Read, String> {
-    let mut count = 0_usize;
-    while is_proxy(
-        cluster,
-        types,
-        object,
-        end,
-        stride(ROUND_PROXY_AFTER_NAME, count, ROUND_STRIDE)?,
-    ) {
-        count = count
-            .checked_add(1)
-            .ok_or_else(|| "the set count overflows".to_owned())?;
-    }
+    let count = round_set_count(cluster, types, object, end);
     if count == 0 {
         return Err("it names no edge set".to_owned());
     }
@@ -656,14 +672,8 @@ fn round(
                 .ok_or_else(|| "a slot offset overflows".to_owned())?,
             ROUND_STRIDE,
         )?;
-        let radius_at = stride(
-            ROUND_RADIUS_AFTER_NAME,
-            count
-                .checked_mul(2)
-                .and_then(|twice| twice.checked_add(k))
-                .ok_or_else(|| "a slot offset overflows".to_owned())?,
-            ROUND_STRIDE,
-        )?;
+        let radius_at =
+            round_radius_offset(count, k).ok_or_else(|| "a slot offset overflows".to_owned())?;
         let kind = double_slot(cluster, types, object, end, kind_at, "set kind")?;
         let size = if is(kind, SET_CONSTANT_RADIUS) {
             let (radius, assumed) = set_radius(cluster, types, object, end, radius_at)?

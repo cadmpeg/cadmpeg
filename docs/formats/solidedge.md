@@ -1451,13 +1451,13 @@ identifiers after the end of its function name:
 | ---: | --- |
 | 68 | the profile (§5) |
 | 96 | the `CLSID_JMHolePropData` object |
-| 124 | the counterbore depth, a `CLSID_JDim`, or `0` |
+| 124 | the counterbore depth, a `CLSID_JDim` or `Double Value Object`, or `0` |
 | 152 | the countersink angle, a `CLSID_JDim`, or `0` |
 | 208 | the extent kind (§6.2) |
 | 236 | the side (§6.2) |
 | 264 | the depth of a finite hole, a `CLSID_JDim`, or `0` |
-| 460 | the thread depth, a `Double Value Object` or `CLSID_JDim`, or `0` |
-| 488 | the hole diameter, a `Double Value Object` |
+| 460 | the thread depth, a `Double Value Object`, or `0` |
+| 488 | the hole diameter, a `Double Value Object`, or `0` |
 | 516 | the counterbore or countersink diameter, a `Double Value Object`, or `0` |
 
 The decoder reads hole extent kind `14` as `Limit::Next`, with
@@ -4310,9 +4310,10 @@ object, the feature keeps its literal value with no loss.
 
 Parameters carry no declared per-parameter unit (`unit` is omitted), because
 value objects store a quantity code and SI value rather than a display unit.
-Neutral literals use the document authoring unit (§2) when present (else the
-storage unit: `m`, `rad`, `kg`, `m²`, or `m³`), rounded to 15 significant
-digits. Cached parameter values remain in canonical units.
+Neutral literals use the document authoring unit (§2.2) for length and angle
+when present (else `m` and `rad`), and storage units `kg`, `m²`, and `m³` for
+mass, area, and volume, rounded to 15 significant digits. Cached parameter
+values remain in canonical units.
 
 ### 17.2 Variable value objects
 

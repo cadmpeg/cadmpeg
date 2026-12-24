@@ -7381,7 +7381,7 @@ anchor = "| 212 | the sweep angle of a revolved feature |"
 [[record]]
 name = "hole_slots"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/dressup.rs"
+parsed_by = ["crates/cadmpeg-codec-solidedge/src/dressup.rs", "crates/cadmpeg-codec-solidedge/src/variables/links.rs"]
 section = "7.2"
 anchor = "| 96 | the `CLSID_JMHolePropData` object |"
 size = 520
@@ -7421,7 +7421,7 @@ name = "counterbore_depth"
 offset = 124
 type = "u32"
 source = "spec"
-anchor = "| 124 | the counterbore depth, a `CLSID_JDim`, or `0` |"
+anchor = "| 124 | the counterbore depth, a `CLSID_JDim` or `Double Value Object`, or `0` |"
 
 [[record.gap]]
 offset = 128
@@ -7481,7 +7481,7 @@ name = "thread_depth"
 offset = 460
 type = "u32"
 source = "spec"
-anchor = "| 460 | the thread depth, a `Double Value Object` or `CLSID_JDim`, or `0` |"
+anchor = "| 460 | the thread depth, a `Double Value Object`, or `0` |"
 
 [[record.gap]]
 offset = 464
@@ -7493,7 +7493,7 @@ name = "diameter"
 offset = 488
 type = "u32"
 source = "spec"
-anchor = "| 488 | the hole diameter, a `Double Value Object` |"
+anchor = "| 488 | the hole diameter, a `Double Value Object`, or `0` |"
 
 [[record.gap]]
 offset = 492
@@ -7510,7 +7510,7 @@ anchor = "| 516 | the counterbore or countersink diameter, a `Double Value Objec
 [[record]]
 name = "round_slots"
 kind = "byte"
-parsed_by = ["crates/cadmpeg-codec-solidedge/src/dressup.rs", "crates/cadmpeg-codec-solidedge/src/variables.rs"]
+parsed_by = ["crates/cadmpeg-codec-solidedge/src/dressup.rs", "crates/cadmpeg-codec-solidedge/src/variables/links.rs"]
 section = "7.3"
 anchor = "| 72 + 20·k | the `CLSID_JMTopologyProxy` that selects the edges of set `k` |"
 size = 100
