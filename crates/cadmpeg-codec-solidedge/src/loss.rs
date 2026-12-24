@@ -71,6 +71,8 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureBodySourceUnread,
     FeatureOperandsPending,
     FeatureKindUnknown,
+    FeatureStoredBodyUnread,
+    FeatureStoredBodyAssumed,
     FeaturePartCopyAssumed,
     FeaturePartCopyUnread,
     FeatureBooleanTargetAssumed,
@@ -106,13 +108,18 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureProfileCombinationAssumed,
     FeaturePlaneConstructionAssumed,
     FeaturePlaneUnread,
+    FeatureCsysConstructionAssumed,
+    FeatureCsysUnread,
     FeatureHelixThinWallNative,
     FeatureHelixPitchInvalid,
     FeatureHelixTaperSideAssumed,
     FeatureHelixTaperSideUnread,
     FeatureSweepScaleUnread,
     FeatureDressupUnread,
+    FeatureDraftAssumed,
+    FeatureMoveFaceAssumed,
     FeatureThreadUnread,
+    FeatureThreadAssumed,
     FeatureThreadDepthAssumed,
     FeatureSelectionUnread,
     FeaturePatternUnread,
@@ -430,6 +437,13 @@ impl SolidEdgeLossCode {
                 ("feature.part-copy-unread", LossTaxonomy::RecordNotTyped)
             }
             Self::FeatureKindUnknown => ("feature.kind-unknown", LossTaxonomy::RecordNotTyped),
+            Self::FeatureStoredBodyUnread => {
+                ("feature.stored-body-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::FeatureStoredBodyAssumed => (
+                "feature.stored-body-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeatureFolderUnread => (
                 "feature.folder-unread",
                 LossTaxonomy::FeatureHistoryRetained,
@@ -517,7 +531,14 @@ impl SolidEdgeLossCode {
             }
             Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureDraftAssumed => ("feature.draft-assumed", LossTaxonomy::DecodeDiagnostic),
+            Self::FeatureMoveFaceAssumed => {
+                ("feature.move-face-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::FeatureThreadUnread => ("feature.thread-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureThreadAssumed => {
+                ("feature.thread-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::FeatureHoleSideAssumed => {
                 ("feature.hole-side-assumed", LossTaxonomy::DecodeDiagnostic)
             }
@@ -541,6 +562,11 @@ impl SolidEdgeLossCode {
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeaturePlaneUnread => ("feature.plane-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureCsysConstructionAssumed => (
+                "feature.csys-construction-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureCsysUnread => ("feature.csys-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureConstructionOffsetAssumed => (
                 "feature.construction-offset-assumed",
                 LossTaxonomy::DecodeDiagnostic,

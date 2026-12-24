@@ -514,6 +514,16 @@ these groups that are not read.
 
 A `JMPartCopyFunction` reads as a linked stored body under the assumption in §6.6. Unread operands mark the feature unstated. See DR-1017.
 
+`SEDirectEditFeatureAssocFunc` and `JMBodyFeatureAssocFunc` read as stored base
+geometry (`StoredOrigin::Base`). The decoder links each feature to the body
+identifier whose `CLSID_JMPartOwner` `0x84` body record (§12.3) names the
+feature object as creator. It retains the record kind and body key in
+`solidedge:body-kind` and `solidedge:body-key`. When no owner record matches or
+the body key is not decoded in the primary partition, `bodies` stays absent,
+the feature members are marked unstated, and `feature.stored-body-unread` is
+charged. A `CLSID_JMConstruction` object with function `JMBodyFeatureAssocFunc`
+reads as a stored base body with `feature.stored-body-assumed`.
+
 The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word.
 Bit `0x10` set states that the feature is suppressed.
 
@@ -533,6 +543,9 @@ byte. The function names are:
 | `JMHelixProtrusionFunction` | helical protrusion |
 | `JMLoftedProtrusionFunction` | lofted protrusion |
 | `JMHoleFunction` | hole |
+| `JMThreadFunction` | thread |
+| `JMAddDraftAssocFuntionEx` | draft |
+| `SEMoveFaceAssocFunction` | move face |
 | `JMRoundFunction` | round |
 | `JMChamferFunction` | chamfer |
 | `JMThinwallAssocFunctionNew` | thin wall |
@@ -540,6 +553,8 @@ byte. The function names are:
 | `JMFlangeFunction` | sheet-metal flange |
 | `JMMultiFlangeFunction` | sheet-metal flange |
 | `JMBodyStateToggleAssocFunction` | conversion of a construction body to a design body |
+| `SEDirectEditFeatureAssocFunc` | synchronous base body without history |
+| `JMBodyFeatureAssocFunc` | stored base body |
 
 A `CLSID_JMGroup` feature is a mirror copy or a pattern.
 
@@ -547,7 +562,12 @@ A `CLSID_JMGroup` feature is a mirror copy or a pattern.
 
 The `u32` at object offset 12 of a `CLSID_JMGroup` object is its suppressed
 state. The value `1` states that the feature is suppressed and the value `0`
-states that it is not.
+states that it is not. Standalone `CLSID_JProfile` sketches hold `0` at offset
+8 across observed files and carry no suppression state, so the decoder leaves
+`suppressed` absent without charging `feature.suppression-unread`. The
+suppression bit for `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and
+`ReferencePlaneObject` has no confirmed positive case on listed features and
+continues to charge `feature.suppression-unread` (DR-9983).
 
 The last-feature identifier of the navigator (§4.1) is the rollback
 position. The features up to and including that feature are built. The
@@ -1493,6 +1513,33 @@ profile plane and includes the counterbore depth. A tapped hole with no
 selected thread has the type of its hole shape, `2` with a counterbore and `0`
 without one, and it stores `-1` at offsets 1053 and 1061.
 
+A `CLSID_JMPart` feature with function `JMThreadFunction` stores these
+references after the end of its function name (and its `u32` slot count):
+
+| Bytes after the name | Slot | Object |
+| ---: | --- | --- |
+| 60 | single | the `CLSID_JMHolePropData` object with type `5` |
+| 88 | list of 1 | the `CLSID_JMTopologyProxy` that selects the cylindrical face |
+| 120 | list of 1 | a `Double Value Object` direction code |
+| 152 | list of 1 | the start `CLSID_JMTopologyProxy` (edge or vertex) |
+| 184 | single | a `Double Value Object` blind depth in metres, or `0` for full length |
+
+In a `CLSID_JMHolePropData` object of type `5`, offset `88` is `0` for a blind
+thread and `1` for a full-length thread. After the counted ASCII name
+`JMThreadParamsToHoleDataUpdateFunc\0`, a `u32` count of `5` precedes five typed
+reference slots (28 bytes for a single slot, 8 bytes for an empty list,
+12 + 20·`n` bytes for a list of `n` items), followed by 4 bytes, then three
+`f64` diameters in millimetres (major, internal minor, and minor), and a
+`u32`-counted UTF-16LE designation with no terminator. After the designation,
+when the constants `1`, `2`, `1`, three `f64`, `1`, 28 zero bytes, a counted
+UTF-16LE prefix, `0`, `3`, `2`, and 12 bytes follow, the next counted UTF-16LE
+string is the standard name (or empty). The decoder emits `FeatureOperation::Thread`
+with the face proxy, edge start proxy (retaining non-edge start object ids in
+`solidedge:thread-start-object`), internal minor diameter in
+`solidedge:thread-internal-minor-diameter`, and direction code in
+`solidedge:thread-direction`. It charges `feature.thread-assumed` because
+pitch, hand, modeled flag, and the direction code remain unread (DR-9980).
+
 ### 7.3 Rounds
 
 A `CLSID_JMPart` feature with function `JMRoundFunction` holds `n` edge sets.
@@ -1728,6 +1775,39 @@ in metres at object offset 136. The decoder retains each readable operand
 when another operand is unread. An unread factor or origin marks the feature
 as incomplete.
 
+### 7.8 Draft and move face
+
+A `CLSID_JMPart` feature with function `JMAddDraftAssocFuntionEx` (without
+`c`) stores these references after the end of its function name:
+
+| Bytes after the name | Slot | Object |
+| ---: | --- | --- |
+| 60 | list of 1 | a `CLSID_JDim` draft angle in radians |
+| 92 | list of 1 | the drafted `CLSID_JMTopologyProxy` faces |
+| 124 | single | a `Double Value Object` mode code |
+| 152 | single | the neutral `ReferencePlaneObject` (§8.2) |
+
+The decoder emits `FeatureOperation::Draft` with the drafted faces, neutral
+plane, and angle, retains the mode code in `solidedge:draft-mode`, and charges
+`feature.draft-assumed` because the pull direction, angle sign, and mode code
+are unconfirmed (DR-9982).
+
+A `CLSID_JMPart` feature with function `SEMoveFaceAssocFunction` stores these
+references after the end of its function name:
+
+| Bytes after the name | Slot | Object |
+| ---: | --- | --- |
+| 60 | single | the moved `CLSID_JMTopologyProxy` face or faces |
+| 88, 116, 144 | single | optional reference `CLSID_JMTopologyProxy` objects |
+| 172 | single | a `CLSID_JDim` or `Double Value Object` distance in metres |
+| 200, 228, 256, 340, 368, 396 | single | `Double Value Object` mode codes |
+
+The decoder emits `FeatureOperation::MoveFaces` and retains the distance,
+optional reference identifiers, and mode codes in native options. For a nonzero
+distance on a single planar face witness, it emits `TransformStep::Translate`
+along that plane normal; otherwise it emits `TransformStep::Native` with
+unstated members. It charges `feature.move-face-assumed` (DR-9982).
+
 ## 8. Patterns and mirrors
 
 ### 8.1 Pattern features
@@ -1835,7 +1915,39 @@ A reference plane stores a `Double Value Object` identifier at offset 438.
 The referenced scalar is the construction selector.
 Object identifiers at offsets 466, 494
 and 522 select construction parents. A parent can be a reference plane or
-a topology proxy.
+a topology proxy. Those offsets apply when the slot header `(0x10, 0x80000000)`
+lies at offset 430 (older releases). When the slot header lies at offset 433,
+the selector is at offset 441, the three parent slots are at offsets 469, 497
+and 525, the dimension or `Double Value Object` parameter is at offset 553,
+and optional side and mode scalar slots lie at offsets 581 and 609.
+
+A reference plane also stores a unit local X-axis vector as three `f64` at
+offset 61, and a five-point closed coplanar orthogonal display rectangle at
+offsets 102, 126, 150, 174 and 198 (stride 24 bytes, in metres). The decoder
+uses the stored X-axis when it is finite, unit length, and orthogonal to the
+normal within `1e-6`, and records the display width and height in millimetres
+as `solidedge:plane-width` and `solidedge:plane-height` in `source_settings`.
+
+In the offset-441 layout, selector `11` with a first parent, no second parent,
+and a finite offset parameter records `parallel-offset` in
+`solidedge:plane-construction-method`; selector `12` with a first parent, no
+third parent, and a finite angle parameter (modulo half-turn) records `angle`.
+The parameter, side, and mode scalars stay in `solidedge:plane-construction-value`,
+`solidedge:plane-construction-side`, and `solidedge:plane-construction-option`.
+
+A listed `CLSID_JMCoordinateSystem` object stores the counted ASCII name
+`JMCoordinateSystemAssocFunction\0` at offset 204 (ending at 236). Relative to
+that name end, reference target identifiers at +68, +96, and +124 name the
+relative rotation scalars, +152, +180, and +208 name the relative translation
+scalars, +236 names the mode scalar, and +516 names the parent object. At
+offset 1727 the object stores a 13-`f64` world transform: nine row-major
+direction cosines (rows for the X, Y, and Z axes), three origin coordinates in
+metres at offset 1799, and `1.0` at offset 1823. The decoder emits
+`DatumElement::Frame` in millimetres when the rotation is right-handed
+orthonormal within `1e-6` and the trailing word equals `1.0`. It retains the
+parent, scalars, and mode in native options and charges
+`feature.csys-construction-assumed` (DR-9981). An absent or invalid transform
+keeps the feature native with `feature.csys-unread`.
 
 A navigator entry of this class reads as a CADIR v11 datum plane at the
 stored placement when the point is finite and the normal has unit length
@@ -3056,7 +3168,10 @@ are `2c 04 04 01` for a `CLSID_JMGroup` object and `2c 04 02 01` for another
 object. The last block is the GUID `{92DD9660-37B4-11CE-AB4F-08003601C6EB}`. The
 `u32` body record count `c` is at offset `E + 16N + 399`, and the first body
 record starts at offset `E + 16N + 403`. The records follow one another; the
-`u32` value 15 follows the last record.
+`u32` value 15 follows the last record. Synchronous owner objects can also end
+with the `u32` value 31, and can follow the design body record with
+construction records (`kind` = 2) whose tail byte 8 is 2, followed by a `u32`
+byte count and that many ASCII bytes in place of the creator identifier.
 
 A record whose byte 3 is `0x84` starts with this header. All integers are
 little-endian.
