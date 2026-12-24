@@ -15,6 +15,7 @@ use cadmpeg_core::decode::{u64_from_index, WorkBudget};
 
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -44,6 +45,7 @@ use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
+mod bezier;
 mod owned_patch;
 mod parameter_cache;
 pub(crate) mod rolling_ball_patch;
@@ -62,7 +64,6 @@ use crate::families::b5::graph::controls::{
 };
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
 use crate::loss::{identity_statement, CatiaLossCode};
-use crate::math::distance;
 
 const EPS_TORUS_FRAME: f64 = 1.0e-12;
 const EPS_APEX_ALIGNMENT: f64 = 1.0e-12;
@@ -221,36 +222,31 @@ pub(super) fn append_consolidated_revolutions(
             index,
             ProceduralSurfaceId::mint,
         )?;
-        let surface_construction_id = procedural_id.clone();
-        let cache = match &torus_geometry {
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus))) => {
-                SolvedSurfaceGeometry::Torus(*torus)
-            }
-            _ => SolvedSurfaceGeometry::Unknown { record: None },
-        };
+        let unknown = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
         admission.charge()?;
-        ir.geometry.surfaces.push(Surface {
-            id: surface,
-            geometry: SurfaceGeometry::Procedural {
-                construction: surface_construction_id,
-                cache: Some(cache),
-            },
-            source_object: None,
-        });
         admission.charge()?;
-        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-            procedural_id,
-            ProceduralSurfaceDefinition::Revolution(RevolutionSurfaceConstruction::legacy(
-                directrix,
-                (revolution.origin, revolution.axis.into()),
-                revolution.angular_interval,
-                Some(revolution.angular_range),
-                Some(revolution.profile_range),
-                false,
-                None,
-            )),
-            None,
-        ));
+        ir.geometry
+            .add_constructed_surface(
+                Surface {
+                    id: surface,
+                    geometry: torus_geometry.clone().unwrap_or(unknown),
+                    source_object: None,
+                },
+                ProceduralSurface::new(
+                    procedural_id,
+                    ProceduralSurfaceDefinition::Revolution(RevolutionSurfaceConstruction::legacy(
+                        directrix,
+                        (revolution.origin, revolution.axis.into()),
+                        revolution.angular_interval,
+                        Some(revolution.angular_range),
+                        Some(revolution.profile_range),
+                        false,
+                        None,
+                    )),
+                    None,
+                ),
+            )
+            .map_err(cadmpeg_core::CodecError::malformed)?;
         if let Some(geometry) = torus_geometry {
             bindings.push(ConsolidatedRevolutionBinding {
                 geometry,
@@ -554,7 +550,6 @@ pub(super) fn try_decode_freeform_surfaces(
             &selected_object_records,
             &object_frames,
             crate::families::b5::graph::B5GraphScope::Topology,
-            Some(&selection_budget),
             refusal,
         ) {
             Ok(graph) => graph,
@@ -2929,8 +2924,6 @@ enum ConsolidatedCarrierChart<'a> {
     },
     Cone {
         cone: &'a crate::families::b2::records::B2Cone,
-        /// Axial position of the first slant limit on the surface.
-        axial_shift: f64,
     },
     Torus {
         torus: &'a crate::families::b2::records::B2Torus,
@@ -2970,15 +2963,7 @@ struct ConsolidatedStandardFaceBinding {
     inferred_partner: Option<(usize, usize)>,
 }
 
-impl<'a> ConsolidatedCarrierChart<'a> {
-    /// The chart of the cone that `cone` states.
-    fn cone(cone: &'a crate::families::b2::records::B2Cone) -> Self {
-        Self::Cone {
-            cone,
-            axial_shift: 0.0,
-        }
-    }
-
+impl ConsolidatedCarrierChart<'_> {
     pub(super) fn point(&self, [u, v]: [f64; 2]) -> [f64; 2] {
         match self {
             Self::Identity => [u, v],
@@ -2986,11 +2971,14 @@ impl<'a> ConsolidatedCarrierChart<'a> {
             Self::Sphere {
                 construction_radius,
             } => [u / construction_radius, v / construction_radius],
-            Self::Cone { cone, axial_shift } => [
-                u / cone.angular_scale.get(),
-                (v - cone.slant_range.lower()).mul_add(cone.half_angle.get().cos(), *axial_shift),
+            Self::Cone { cone } => [
+                cone.azimuth_sense() * u / cone.angular_scale.get(),
+                (v - cone.slant_range.lower()) * cone.axial_per_slant(),
             ],
-            Self::Torus { torus } => [u / torus.major_scale.get(), v / torus.minor_scale.get()],
+            Self::Torus { torus } => [
+                torus.azimuth_sense() * u / torus.major_scale.get(),
+                v / torus.minor_scale.get(),
+            ],
             Self::RollingBall { arc_length } => [u, v / arc_length],
             Self::Revolution(turn) => [u, turn.parameter_from_even(v)],
             Self::Rigid { linear, offset } => [
@@ -3007,11 +2995,14 @@ impl<'a> ConsolidatedCarrierChart<'a> {
             Self::Sphere {
                 construction_radius,
             } => [u / construction_radius, v / construction_radius],
-            Self::Cone { cone, .. } => [
-                u / cone.angular_scale.get(),
-                v * cone.half_angle.get().cos(),
+            Self::Cone { cone } => [
+                cone.azimuth_sense() * u / cone.angular_scale.get(),
+                v * cone.axial_per_slant(),
             ],
-            Self::Torus { torus } => [u / torus.major_scale.get(), v / torus.minor_scale.get()],
+            Self::Torus { torus } => [
+                torus.azimuth_sense() * u / torus.major_scale.get(),
+                v / torus.minor_scale.get(),
+            ],
             Self::RollingBall { arc_length } => [u, v / arc_length],
             Self::Rigid { linear, .. } => [
                 linear[0][0] * u + linear[0][1] * v,
@@ -3177,14 +3168,11 @@ fn append_resolved_consolidated_surface_curves(
             let curve_index = *curve_indices.get(curve_id)?;
             let CurveGeometry::Procedural {
                 construction,
-                cache: Some(cache),
+                cache: None | Some(SolvedCurveGeometry::Unknown { .. }),
             } = &ir.geometry.curves[curve_index].geometry
             else {
                 return None;
             };
-            if !matches!(cache, SolvedCurveGeometry::Unknown { .. }) {
-                return None;
-            }
             let mut procedure_match = None;
             for &(index, procedure) in procedures.get(construction)? {
                 let ProceduralCurveDefinition::Intersection { context, .. } =
@@ -3414,7 +3402,7 @@ fn append_resolved_consolidated_surface_curves(
                     (*pos, None),
                     crate::families::b2::records::b2_cone_geometry(cone),
                     None,
-                    ConsolidatedCarrierChart::cone(cone),
+                    ConsolidatedCarrierChart::Cone { cone },
                     "consolidated_b2_03_29_cone",
                     cadmpeg_ir::identity_namespace!("catia", "consolidated", "cone"),
                 )
@@ -4233,7 +4221,6 @@ fn pcurve_lift_reaches_endpoints(
     if matches!(surface, SolvedSurfaceGeometry::Unknown { .. }) {
         return Ok(false);
     }
-    // A non-finite lift is measured as a finite one is.
     let lift = |parameter| {
         let uv = match cadmpeg_ir::eval::decode::outer_refusal(
             cadmpeg_ir::eval::decode::pcurve_uv(ctx, pcurve, parameter),
@@ -4252,9 +4239,9 @@ fn pcurve_lift_reaches_endpoints(
     let (Some(start), Some(end)) = (lift(range[0])?, lift(range[1])?) else {
         return Ok(false);
     };
-    let forward = distance(start, endpoints[0]).max(distance(end, endpoints[1]));
-    let reversed = distance(start, endpoints[1]).max(distance(end, endpoints[0]));
-    Ok(forward.min(reversed) <= allowance)
+    Ok(EndMisses::of_known_images([start, end], endpoints)
+        .within(allowance)
+        .is_some())
 }
 
 fn unique_endpoint_pair_match<T>(
@@ -4262,11 +4249,9 @@ fn unique_endpoint_pair_match<T>(
     candidates: impl Iterator<Item = (T, [Point3; 2])>,
 ) -> Option<(T, bool)> {
     const TOLERANCE: f64 = 2e-3;
-    let close = |left: Point3, right: Point3| distance(left, right) < TOLERANCE;
     let mut matches = candidates.filter_map(|(identity, endpoints)| {
-        let forward = close(loci[0], endpoints[0]) && close(loci[1], endpoints[1]);
-        let reversed = close(loci[0], endpoints[1]) && close(loci[1], endpoints[0]);
-        (forward != reversed).then_some((identity, reversed))
+        let sense = EndMisses::new(loci, endpoints).within(TOLERANCE)?.sense()?;
+        Some((identity, sense == Sense::Reversed))
     });
     let winner = matches.next()?;
     matches.next().is_none().then_some(winner)
@@ -4790,7 +4775,6 @@ mod tests {
                 std::slice::from_ref(&record),
                 &[],
                 B5GraphScope::Carriers,
-                None,
                 &mut crate::nurbs::LaneRefusals::new()
             ))
             .expect("parse from records")
@@ -4803,7 +4787,6 @@ mod tests {
                 &[record.clone(), record],
                 &[],
                 B5GraphScope::Carriers,
-                None,
                 &mut crate::nurbs::LaneRefusals::new()
             ))
             .expect("parse from records")

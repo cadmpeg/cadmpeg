@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve, SketchEntity,
     SketchText, TextContent,
 };
-use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::FinitePoint2;
 
@@ -88,23 +88,13 @@ pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
     let anchor_id = SketchEntityId::mint(format!("{id}:anchor")).ok();
     let (Some(content), Some(anchor), Some(anchor_id)) = (content.clone(), anchor, anchor_id)
     else {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("sldprt:text_content"),
+            NativeOption::text(stored.content.as_str()),
+        );
         match content {
-            Some(content) => {
-                native_options.insert(
-                    cadmpeg_ir::codec_name!("sldprt:text_content"),
-                    NativeOption::Text(Dimension::Literal(content)),
-                );
-                out.unplaced_texts.push(id.clone());
-            }
-            None => {
-                if let Some(blank) = BlankText::new(stored.content.clone()) {
-                    native_options.insert(
-                        cadmpeg_ir::codec_name!("sldprt:text_content"),
-                        NativeOption::Blank(blank),
-                    );
-                }
-                out.native_entities.push(id.clone());
-            }
+            Some(_) => out.unplaced_texts.push(id.clone()),
+            None => out.native_entities.push(id.clone()),
         }
         if let Some(font) = font {
             native_options.insert(

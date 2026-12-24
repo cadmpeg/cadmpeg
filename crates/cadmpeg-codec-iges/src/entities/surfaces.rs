@@ -37,9 +37,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{
-    FiniteReal, NonNegativeLength, NonZeroLength, NonZeroReal, PositiveLength, PositiveReal,
-};
+use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
@@ -985,73 +983,6 @@ fn revolution_turn([start, end]: [f64; 2]) -> Option<RationalArc> {
     turn_arc([start, end.min(start + std::f64::consts::TAU)])
 }
 
-fn offset_analytic(geometry: &SurfaceGeometry, distance: f64) -> Option<SurfaceGeometry> {
-    let offset = match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) => {
-            let origin = plane.origin().get();
-            let origin =
-                FinitePoint3::new(origin.translated(*plane.frame().axis().as_raw(), distance))?;
-            SolvedSurfaceGeometry::Plane(cadmpeg_ir::geometry::analytic::PlaneSurface::new(
-                origin,
-                *plane.frame(),
-            ))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
-            let radius = cylinder.radius().get();
-            let radius = PositiveLength::new(radius + distance)?;
-            SolvedSurfaceGeometry::Cylinder(cadmpeg_ir::geometry::analytic::CylinderSurface::new(
-                cylinder.origin(),
-                *cylinder.frame(),
-                radius,
-            ))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)) => {
-            let radius = sphere.radius().get();
-            let radius = NonZeroLength::new(radius + distance)?;
-            SolvedSurfaceGeometry::Sphere(cadmpeg_ir::geometry::analytic::SphereSurface::new(
-                sphere.center(),
-                *sphere.frame(),
-                radius,
-            ))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
-            let minor_radius = torus.minor_radius().get();
-            let minor_radius = NonZeroLength::new(minor_radius + distance)?;
-            SolvedSurfaceGeometry::Torus(cadmpeg_ir::geometry::analytic::TorusSurface::new(
-                torus.center(),
-                *torus.frame(),
-                torus.major_radius(),
-                minor_radius,
-            ))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) if cone.ratio().get() == 1.0 => {
-            let origin = cone.origin().get();
-            let radius = cone.radius().get();
-            let half_angle = cone.half_angle().get();
-            let origin = FinitePoint3::new(
-                origin.translated(*cone.frame().axis().as_raw(), -distance * half_angle.sin()),
-            )?;
-            let radius = NonNegativeLength::new(radius + distance * half_angle.cos())?;
-            SolvedSurfaceGeometry::Cone(cadmpeg_ir::geometry::analytic::ConeSurface::new(
-                origin,
-                *cone.frame(),
-                radius,
-                cone.ratio(),
-                cone.half_angle(),
-            ))
-        }
-        SurfaceGeometry::Solved(
-            SolvedSurfaceGeometry::Cone(_)
-            | SolvedSurfaceGeometry::Nurbs(_)
-            | SolvedSurfaceGeometry::Polygonal(_)
-            | SolvedSurfaceGeometry::Transformed(_)
-            | SolvedSurfaceGeometry::Unknown { .. },
-        )
-        | SurfaceGeometry::Procedural { .. } => return None,
-    };
-    Some(SurfaceGeometry::Solved(offset))
-}
-
 fn offset_indicator_parameters(bounds: Option<cadmpeg_ir::geometry::RecordBounds>) -> [f64; 2] {
     bounds
         .and_then(|bounds| match bounds.get() {
@@ -1092,11 +1023,10 @@ fn indicator_normal(
             ))?
         }
         None => {
-            // A support with no procedural entry takes `model_surface_mapping`'s
-            // direct arm: `surface_partials` on the carrier geometry with zero
-            // offset and unit scales. Building the whole `ModelIndex` to serve
-            // that one arena lookup is the bulk of this function's cost, so the
-            // carrier is resolved here instead. The reverse scan is deliberate:
+            // A support with no procedural entry is evaluated from its solved
+            // geometry. Building the whole `ModelIndex` to serve that one arena
+            // lookup is the bulk of this function's cost, so the carrier is
+            // resolved here instead. The reverse scan is deliberate:
             // the index maps an arena through a `HashMap` where a repeated
             // identity is won by the last entry, and directory sequence numbers
             // come straight from the card, so duplicate ids are not excluded.
@@ -1149,7 +1079,6 @@ fn indicator_orientation(
     }
 }
 
-const TYPE128_PARALLEL_THRESHOLD: usize = 64;
 const TYPE128_CHUNK: usize = 16;
 
 struct StagedType128 {
@@ -2905,25 +2834,11 @@ pub(super) fn project(
             }
             Ok(())
         };
-    if type128_entries.len() < TYPE128_PARALLEL_THRESHOLD {
-        for entry in type128_entries {
-            let (entry_losses, staged) =
-                stage_type128_entry(entry, &entries, &records, global, ctx)?;
-            commit_type128(entry_losses, staged)?;
-        }
-    } else {
-        let chunks: Vec<&[&DirectoryEntry]> = type128_entries.chunks(TYPE128_CHUNK).collect();
-        let results = ctx.map_ordered(&chunks, |ctx, chunk| {
-            chunk
-                .iter()
-                .map(|entry| stage_type128_entry(entry, &entries, &records, global, ctx))
-                .collect::<Result<Vec<_>, CodecError>>()
-        });
-        for chunk_result in results {
-            for (entry_losses, staged) in chunk_result? {
-                commit_type128(entry_losses, staged)?;
-            }
-        }
+    let staged = ctx.try_map_chunks(&type128_entries, TYPE128_CHUNK, |ctx, entry| {
+        stage_type128_entry(entry, &entries, &records, global, ctx)
+    })?;
+    for (entry_losses, staged) in staged {
+        commit_type128(entry_losses, staged)?;
     }
 
     // No `ModelIndex` can be hoisted out of this loop: every accepted offset
@@ -3038,7 +2953,11 @@ pub(super) fn project(
             continue;
         };
         let signed_distance = distance * orientation;
-        let Some(geometry) = offset_analytic(&support.geometry, signed_distance) else {
+        let Some(geometry) = support
+            .geometry
+            .solved()
+            .and_then(|solved| solved.analytic_offset(signed_distance))
+        else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -3047,44 +2966,13 @@ pub(super) fn project(
             );
             continue;
         };
-        let regular = match &geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => true,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)) => {
-                let radius = sphere_surface.radius().get();
-                radius > 0.0
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-                torus_surface.minor_radius().get() > 0.0
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-                let radius = cone_surface.radius().get();
-                radius > 0.0
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => true,
-            SurfaceGeometry::Solved(
-                SolvedSurfaceGeometry::Nurbs(_)
-                | SolvedSurfaceGeometry::Polygonal(_)
-                | SolvedSurfaceGeometry::Transformed(_)
-                | SolvedSurfaceGeometry::Unknown { .. },
-            )
-            | SurfaceGeometry::Procedural { .. } => false,
-        };
-        if !regular {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Undecoded,
-                format_args!("offset collapses or reverses the analytic carrier"),
-            );
-            continue;
-        }
         let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
         sequences.record_surface(&surface_id, entry.sequence);
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
         ir.geometry.surfaces.push(Surface {
             id: surface_id.clone(),
-            geometry,
+            geometry: SurfaceGeometry::Solved(geometry),
             source_object: Some(source_object(entry)?),
         });
 

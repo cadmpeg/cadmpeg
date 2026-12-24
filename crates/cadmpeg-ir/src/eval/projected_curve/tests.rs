@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::document::CadIr;
-use crate::geometry::analytic::{
-    ConeSurface, CylinderSurface, EllipseCurve, PlaneSurface, SphereSurface,
-};
+use crate::geometry::analytic::EllipseCurve;
 use crate::geometry::curve_payloads::SpatialOffsetCurveConstruction;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::{Curve, CurveGeometry, ProceduralCurve};
@@ -11,51 +9,6 @@ use crate::ids::{CurveId, ProceduralCurveId};
 
 fn close(actual: Option<FinitePoint3>, expected: Point3) {
     assert!(actual.unwrap().get().distance(expected) < 1.0e-12);
-}
-
-#[test]
-fn analytic_normal_projections() {
-    let origin = Point3::new(0.0, 0.0, 0.0);
-    let axis = Vector3::new(0.0, 0.0, 1.0);
-    let reference = Vector3::new(1.0, 0.0, 0.0);
-    let plane =
-        SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(origin, axis, reference).unwrap());
-    let cylinder = SolvedSurfaceGeometry::Cylinder(
-        CylinderSurface::try_new(origin, axis, reference, 2.0).unwrap(),
-    );
-    let sphere = SolvedSurfaceGeometry::Sphere(
-        SphereSurface::try_new(origin, axis, reference, 2.0).unwrap(),
-    );
-    let cone = SolvedSurfaceGeometry::Cone(
-        ConeSurface::try_new(
-            origin,
-            axis,
-            reference,
-            0.0,
-            1.0,
-            std::f64::consts::FRAC_PI_4,
-        )
-        .unwrap(),
-    );
-    for t in [0.0_f64, 0.25, 1.0, 2.0] {
-        let point = Point3::new(3.0 * t.cos(), 3.0 * t.sin(), 1.0);
-        close(project(&plane, point), Point3::new(point.x, point.y, 0.0));
-        close(
-            project(&cylinder, point),
-            Point3::new(2.0 * t.cos(), 2.0 * t.sin(), 1.0),
-        );
-        let scale = 2.0 / 10.0_f64.sqrt();
-        close(
-            project(&sphere, point),
-            Point3::new(point.x * scale, point.y * scale, scale),
-        );
-        close(
-            project(&cone, point),
-            Point3::new(2.0 * t.cos(), 2.0 * t.sin(), 2.0),
-        );
-    }
-    assert!(project(&sphere, origin).is_none());
-    assert!(project(&cylinder, origin).is_none());
 }
 
 #[test]
@@ -82,6 +35,64 @@ fn planar_line_and_circle_offsets() {
         );
     }
     assert!(offset(Point3::new(0.0, 0.0, 0.0), normal, normal, 1.0).is_none());
+}
+
+#[test]
+fn a_projection_onto_a_cone_ends_at_the_plane_of_the_apex() {
+    use crate::geometry::analytic::ConeSurface;
+    use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use crate::geometry::surface_curves::ProjectionTail;
+    use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use crate::ids::SurfaceId;
+
+    let mut ir = CadIr::empty();
+    let source = CurveId::mint("test:projection:curve#source").unwrap();
+    let support = SurfaceId::mint("test:projection:surface#cone").unwrap();
+    let up = Vector3::new(0.0, 0.0, 1.0);
+    // The source runs along the axis at the distance 3. The apex is at z = 0.
+    let line = LineCurve::try_new(Point3::new(3.0, 0.0, 0.0), up).unwrap();
+    let cone = ConeSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        up,
+        Vector3::new(1.0, 0.0, 0.0),
+        0.0,
+        1.0,
+        std::f64::consts::FRAC_PI_4,
+    );
+    ir.geometry.curves.push(Curve {
+        id: source.clone(),
+        source_object: None,
+        parameter_range: None,
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+    });
+    ir.geometry.surfaces.push(Surface {
+        id: support.clone(),
+        source_object: None,
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone.unwrap())),
+    });
+    let side = |surface| IntcurveSupportSide {
+        surface,
+        pcurve: None,
+    };
+    let context = IntcurveSupportContext::try_new(
+        [side(Some(support)), side(None)],
+        [-1.0, 1.0],
+        std::array::from_fn(|_| Vec::new()),
+    );
+    let payload = ProjectionCurvePayload::try_new(
+        context.unwrap(),
+        false,
+        source,
+        ProjectionTail::EarlyClose { flag: false },
+        None,
+    )
+    .unwrap();
+    let index = ModelIndex::build(&ir);
+    let projected =
+        |height| projection_point(EvaluationAdmission::Standard, &index, &payload, height);
+    close(projected(1.0).ok(), Point3::new(2.0, 0.0, 2.0));
+    close(projected(0.0).ok(), Point3::new(1.5, 0.0, 1.5));
+    assert!(matches!(projected(-1.0), Err(EvaluationFailure::NoValue)));
 }
 
 #[test]

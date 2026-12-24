@@ -145,146 +145,44 @@ fn maps_linear_pcurves_to_exact_analytic_carriers() {
         2.0,
     ));
 
+    let carrier = |surface: &SurfaceGeometry, endpoints| {
+        let Some(CurveGeometry::Solved(curve)) = linear_pcurve_carrier(surface, endpoints) else {
+            return None;
+        };
+        Some(curve)
+    };
+    let radius = |surface: &SurfaceGeometry, endpoints| match carrier(surface, endpoints) {
+        Some(SolvedCurveGeometry::Circle(circle)) => circle.radius().get(),
+        other => panic!("circle carrier: {other:?}"),
+    };
+    let line = |surface: &SurfaceGeometry, endpoints| match carrier(surface, endpoints) {
+        Some(SolvedCurveGeometry::Line(line)) => line,
+        other => panic!("line carrier: {other:?}"),
+    };
+
+    let diagonal = line(&plane, [[1.0, 2.0], [3.0, 4.0]]);
+    assert_eq!(diagonal.origin().get(), Point3::new(1.0, 2.0, 0.0));
+    // A ruling starts at the first endpoint and runs toward increasing v.
+    let axis = Vector3::new(0.0, 0.0, 1.0);
+    for endpoints in [[[1.0, 2.0], [1.0, 4.0]], [[1.0, 2.0], [1.0, -4.0]]] {
+        let ruling = line(&cylinder, endpoints);
+        assert_eq!(ruling.origin().z, 2.0);
+        assert_eq!(*ruling.direction().as_raw(), axis);
+        let ruling = line(&cone, endpoints);
+        assert_eq!(ruling.origin().z, 2.0);
+        assert!(ruling.direction().as_raw().dot(axis) > 0.0);
+    }
+    assert_eq!(radius(&cylinder, [[1.0, 2.0], [2.0, 2.0]]), 2.0);
+    assert_eq!(radius(&cylinder, [[1.0, 2.0], [2.0, 2.0 + 1.0e-12]]), 2.0);
     assert!(matches!(
-        ({
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                &[],
-                &arena,
-                &cadmpeg_core::decode::DecodePolicy::service(),
-            )
-            .expect("root");
-            linear_pcurve_carrier(&ctx, &plane, [[1.0, 2.0], [3.0, 4.0]])
-        })
-        .expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_)))
+        carrier(&cone, [[1.0, 2.0], [2.0, 2.0]]),
+        Some(SolvedCurveGeometry::Ellipse(ellipse))
+            if ellipse.major_radius().get() > ellipse.minor_radius().get()
     ));
-    assert!(matches!(
-        ({
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                &[],
-                &arena,
-                &cadmpeg_core::decode::DecodePolicy::service(),
-            )
-            .expect("root");
-            linear_pcurve_carrier(&ctx, &cylinder, [[1.0, 2.0], [1.0, 4.0]])
-        })
-        .expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_)))
-    ));
-    assert!(matches!(
-        (
-            {
-                let arena
-                = cadmpeg_core::decode::DecodeArena::new(); let (ctx, _)
-                    = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                        &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
-                    ) .expect("root"); linear_pcurve_carrier(
-                        &ctx, &cylinder, [[1.0, 2.0], [2.0, 2.0]]
-                    )
-            }
-        ).expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)))
-    if {
-        let radius = circle_curve.radius().get();
-        radius == 2.0
-    }));
-    assert!(matches!(
-        ({
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                &[],
-                &arena,
-                &cadmpeg_core::decode::DecodePolicy::service(),
-            )
-            .expect("root");
-            linear_pcurve_carrier(&ctx, &cone, [[1.0, 2.0], [1.0, 4.0]])
-        })
-        .expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_)))
-    ));
-    assert!(matches!(
-        (
-            {
-                let arena
-                = cadmpeg_core::decode::DecodeArena::new(); let (ctx, _)
-                    = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                        &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
-                    ) .expect("root"); linear_pcurve_carrier(
-                        &ctx, &cylinder, [[1.0, 2.0], [2.0, 2.0 + 1.0e-12]]
-                    )
-            }
-        ).expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)))
-    if {
-        let radius = circle_curve.radius().get();
-        radius == 2.0
-    }));
-    assert!(matches!(
-        (
-            {
-                let arena
-                = cadmpeg_core::decode::DecodeArena::new(); let (ctx, _)
-                    = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                        &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
-                    ) .expect("root"); linear_pcurve_carrier(
-                        &ctx, &cone, [[1.0, 2.0], [2.0, 2.0]]
-                    )
-            }
-        ).expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)))
-            if {
-                let major_radius = ellipse_curve.major_radius().get();
-    let minor_radius = ellipse_curve.minor_radius().get();
-                major_radius > minor_radius
-            }));
-    assert!(({
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .expect("root");
-        linear_pcurve_carrier(&ctx, &cylinder, [[1.0, 2.0], [2.0, 4.0]])
-    })
-    .expect("build the linear pcurve carrier")
-    .is_none());
-    assert!(matches!(
-        (
-            {
-                let arena
-                = cadmpeg_core::decode::DecodeArena::new(); let (ctx, _)
-                    = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                        &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
-                    ) .expect("root"); linear_pcurve_carrier(
-                        &ctx, &sphere, [[1.0, 2.0], [1.0, 4.0]]
-                    )
-            }
-        ).expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)))
-    if {
-        let radius = circle_curve.radius().get();
-        radius == 2.0
-    }));
-    assert!(matches!(
-        (
-            {
-                let arena
-                = cadmpeg_core::decode::DecodeArena::new(); let (ctx, _)
-                    = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                        &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
-                    ) .expect("root"); linear_pcurve_carrier(
-                        &ctx, &sphere, [[1.0, 0.25], [2.0, 0.25]]
-                    )
-            }
-        ).expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)))
-    if {
-        let radius = circle_curve.radius().get();
-        (radius - 2.0 * 0.25_f64.cos()).abs() <= EPS_LATITUDE_RADIUS
-    }));
+    assert!(carrier(&cylinder, [[1.0, 2.0], [2.0, 4.0]]).is_none());
+    assert_eq!(radius(&sphere, [[1.0, 2.0], [1.0, 4.0]]), 2.0);
+    let latitude = radius(&sphere, [[1.0, 0.25], [2.0, 0.25]]);
+    assert!((latitude - 2.0 * 0.25_f64.cos()).abs() <= EPS_LATITUDE_RADIUS);
 
     let torus = SurfaceGeometry::Solved(torus_geometry(
         [0.0, 0.0, 0.0],
@@ -293,40 +191,8 @@ fn maps_linear_pcurves_to_exact_analytic_carriers() {
         3.0,
         1.0,
     ));
-    assert!(matches!(
-        (
-            {
-                let arena
-                = cadmpeg_core::decode::DecodeArena::new(); let (ctx, _)
-                    = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                        &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
-                    ) .expect("root"); linear_pcurve_carrier(
-                        &ctx, &torus, [[0.5, 0.0], [0.5, 1.0]]
-                    )
-            }
-        ).expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)))
-    if {
-        let radius = circle_curve.radius().get();
-        radius == 1.0
-    }));
-    assert!(matches!(
-        (
-            {
-                let arena
-                = cadmpeg_core::decode::DecodeArena::new(); let (ctx, _)
-                    = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                        &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
-                    ) .expect("root"); linear_pcurve_carrier(
-                        &ctx, &torus, [[0.5, 0.0], [1.0, 0.0]]
-                    )
-            }
-        ).expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)))
-    if {
-        let radius = circle_curve.radius().get();
-        radius == 4.0
-    }));
+    assert_eq!(radius(&torus, [[0.5, 0.0], [0.5, 1.0]]), 1.0);
+    assert_eq!(radius(&torus, [[0.5, 0.0], [1.0, 0.0]]), 4.0);
 }
 
 #[test]

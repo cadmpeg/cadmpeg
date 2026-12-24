@@ -128,7 +128,7 @@ impl Stream {
     /// The component of each scope, where the one scope is a `kind`.
     fn components(&self, kind: DesignFeatureKind) -> Vec<Option<u32>> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+        let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
         crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, options);
         zip.start_file(STREAM, options).unwrap();
         zip.write_all(&self.bytes()).unwrap();

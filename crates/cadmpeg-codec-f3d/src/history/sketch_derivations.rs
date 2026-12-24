@@ -2339,7 +2339,7 @@ pub(crate) fn resolve_edge_source<'a>(
             let [face] = slots.as_slice() else {
                 return None;
             };
-            let edges = boundary_index.boundaries.get(face)?;
+            let edges = boundary_index.boundaries.get(*face)?;
             Some((
                 *face,
                 edges
@@ -2373,7 +2373,7 @@ pub(crate) fn resolve_edge_source<'a>(
     }
     let mut shared: Option<HashSet<i64>> = None;
     for face in &unique_faces {
-        let Some(edges) = boundary_index.boundaries.get(face) else {
+        let Some(edges) = boundary_index.boundaries.get(*face) else {
             return Ok(None);
         };
         let live: HashSet<i64> = edges

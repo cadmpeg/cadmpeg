@@ -187,7 +187,7 @@ fn unread_paths_of(records: &[Vec<u8>]) -> usize {
     use std::io::{Cursor, Write};
 
     let (bulk, meta) = path_stream(records);
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(DESIGN_BULK, stored).unwrap();

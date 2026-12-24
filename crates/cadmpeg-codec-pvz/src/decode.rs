@@ -23,7 +23,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::SourceFidelity;
 
-use crate::loss::{give_up_cause, PvzLossCode};
+use crate::loss::PvzLossCode;
 use crate::ol::PackageResidue;
 use crate::package::Package;
 use crate::pvs::Structure;
@@ -37,18 +37,18 @@ pub(crate) const MAX_OCCURRENCES: usize = 100_000;
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
     let package = Package::open(ctx, root)?;
     let structure_member = package.structure(ctx)?;
-    let classification = crate::dialect::classify(structure_member);
+    let (matched, dialect_loss) = crate::dialect::classify(structure_member);
     let mut losses: Vec<_> = package
         .recovery_loss()
         .into_iter()
-        .chain(classification.loss())
+        .chain(dialect_loss)
         .collect();
     let attributes = BTreeMap::from([(
         cadmpeg_core::nonblank_const!(ATTRIBUTE_STRUCTURE_MEMBER),
         package.structure_name().to_owned(),
     )]);
     let mut ir = CadIr::decoded(SourceMeta::classified(
-        DialectLayers::of(classification.into_matched()),
+        DialectLayers::of(matched),
         attributes,
     ));
     let mut geometry_transferred = false;
@@ -81,15 +81,18 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                      geometry members was placed",
                     package.geometry_names().len()
                 ));
-                given_up.push(ctx.give_up_part(part, give_up_cause(&error), error)?);
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
             }
         }
     }
     let mut source_fidelity =
         SourceFidelity::with_annotations(annotations, Sha256Digest::digest(root.window()));
-    for part in given_up {
-        losses.push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-    }
+    losses.extend(GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+    )?);
     Ok(Decoded {
         ir,
         body: {
@@ -120,7 +123,7 @@ fn give_up_member(
     if let Some(owner) = owner {
         part = part.contained_in(owner);
     }
-    ctx.give_up_part(part, give_up_cause(&error), error)
+    ctx.give_up_part(part, Cause::Unreadable, error)
 }
 
 /// One expanded geometry member and its name in the package.
@@ -324,10 +327,11 @@ fn exact_geometry(
             if let Some(owner) = owner {
                 part = part.contained_in(owner.clone());
             }
+            let cause = Cause::Unreadable.of(&error);
             given_up.push(ctx.give_up_part(
                 part,
-                give_up_cause(&error),
-                CodecError::malformed(format_args!(
+                cause,
+                cause.error(format!(
                     "the exact-geometry stream did not decode into B-rep: {error}; the member \
                      keeps its tessellation"
                 )),

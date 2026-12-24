@@ -10,6 +10,7 @@ use cadmpeg_core::CodecError;
 
 use crate::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
+use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
     indexed_design_record_header as indexed_header, paste_context_owner_tail as context_tail,
     paste_typed_context_owner_tail as typed_context_tail,
@@ -20,8 +21,6 @@ use crate::records::feature::occurrence_transfer::{
     DesignPasteOwner, COMPONENT_TYPE, CONTEXT_TYPE, OWNER_TYPE,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-
-type Types<'a> = crate::design::decode::meta::StreamTypes<'a>;
 
 /// The type versions whose layouts [`owners`] reads.
 const CONTEXT_VERSION: u32 = 2;
@@ -51,7 +50,7 @@ pub(super) fn paired_owner(bytes: &[u8], paired: usize, index: u32) -> Option<u6
 pub(super) fn context_owner(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     context: u32,
     (context_at, paired): (usize, usize),
 ) -> Option<DesignPasteOwner> {
@@ -92,7 +91,11 @@ pub(super) fn context_owner(
 
 /// The component of each owner collection of a stream. One context at most
 /// stands directly before a collection.
-fn owners(bytes: &[u8], records: &IndexedRecordOffsets, types: &Types<'_>) -> HashMap<u64, u32> {
+fn owners(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    types: &StreamTypes<'_>,
+) -> HashMap<u64, u32> {
     let mut owners = HashMap::new();
     for (&context, &(kind, version)) in types {
         if !kind.eq_ignore_ascii_case(CONTEXT_TYPE) || version != CONTEXT_VERSION {

@@ -445,13 +445,11 @@ pub(crate) mod operation_pose {
             losses: &mut Vec<LossNote>,
         ) -> Option<OperationPose> {
             let entries = self.by_target.get(&(stream.to_owned(), target))?;
-            let tables = entries.iter().filter(|(_, pose)| pose.is_some()).count();
-            if tables != 0 && entries.iter().all(|(path, _)| self.is_superseded(id, path)) {
-                losses.push(F3dLossCode::OperationPoseSuperseded.note(format!(
-                    "occurrence {id}: the path of each of {tables} operation table(s) omits an outer containing occurrence; the poses are assumed to be older than the present container and stay native (DR-1244)"
-                )));
+            if let Some(superseded) = self.superseded(id, entries) {
+                losses.push(superseded);
                 return None;
             }
+            let tables = entries.iter().filter(|(_, pose)| pose.is_some()).count();
             let selected = self.select(id, entries, exact);
             if selected.is_none() && tables != 0 {
                 losses.push(F3dLossCode::OperationPoseNative.note(format!(
@@ -469,6 +467,19 @@ pub(crate) mod operation_pose {
             })
         }
 
+        /// The loss of the tables `entries` of the occurrence `id` where one of
+        /// them states a pose and the path of each is superseded.
+        fn superseded(&self, id: &str, entries: &[TargetPathEntry<'_>]) -> Option<LossNote> {
+            let tables = entries.iter().filter(|(_, pose)| pose.is_some()).count();
+            (tables != 0 && entries.iter().all(|(path, _)| self.is_superseded(id, path))).then(
+                || {
+                    F3dLossCode::OperationPoseSuperseded.note(format!(
+                        "occurrence {id}: the path of each of {tables} operation table(s) omits an outer containing occurrence; the poses are assumed to be older than the present container and stay native (DR-1244)"
+                    ))
+                },
+            )
+        }
+
         /// The table of an occurrence that its component-path record places.
         fn overruled(
             &self,
@@ -478,10 +489,11 @@ pub(crate) mod operation_pose {
             losses: &mut Vec<LossNote>,
         ) -> Option<OperationPose> {
             let entries = self.by_target.get(&(stream.to_owned(), target))?;
-            losses.push(F3dLossCode::OperationPoseNative.note(format!("occurrence {id}: its local component-path selector takes precedence over its operation table")));
-            if entries.iter().all(|(path, _)| self.is_superseded(id, path)) {
+            if let Some(superseded) = self.superseded(id, entries) {
+                losses.push(superseded);
                 return None;
             }
+            losses.push(F3dLossCode::OperationPoseNative.note(format!("occurrence {id}: its local component-path selector takes precedence over its operation table")));
             self.select(id, entries, false).map(|pose| OperationPose {
                 overruled: true,
                 ..pose.clone()
@@ -955,12 +967,14 @@ pub(crate) mod operation_pose {
                 .iter()
                 .any(|pose| !contained_pose_is_nested(pose));
             if contained || selection.own_path_places(r) {
-                if r.placement_source.as_ref().is_some_and(|s| {
+                if let Some(entries) = r.placement_source.as_ref().and_then(|s| {
                     selection
                         .by_target
-                        .contains_key(&(s.stream.clone(), s.carrier_record_index))
+                        .get(&(s.stream.clone(), s.carrier_record_index))
                 }) {
-                    losses.push(F3dLossCode::OperationPoseNative.note(format!("occurrence {}: component-path selectors take precedence over its operation table", r.id)));
+                    losses.push(selection.superseded(&r.id, entries).unwrap_or_else(|| {
+                        F3dLossCode::OperationPoseNative.note(format!("occurrence {}: component-path selectors take precedence over its operation table", r.id))
+                    }));
                     overruled.insert(r.id.clone());
                 }
                 continue;

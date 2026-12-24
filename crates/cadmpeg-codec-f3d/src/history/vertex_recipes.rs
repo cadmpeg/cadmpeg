@@ -410,7 +410,7 @@ pub(super) fn boundary_vertices_for_faces(
 ) -> Option<HashSet<i64>> {
     let mut vertices = HashSet::new();
     for face in faces {
-        let edges = index.boundaries.get(&face)?;
+        let edges = index.boundaries.get(face)?;
         for edge_slot in edges {
             let [start, end] = edge_endpoints.get(edge_slot).copied().flatten()?;
             if !index.vertices.contains(&start) || !index.vertices.contains(&end) {

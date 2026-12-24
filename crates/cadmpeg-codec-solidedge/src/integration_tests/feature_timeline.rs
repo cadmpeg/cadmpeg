@@ -544,6 +544,7 @@ fn rollback_of(
 #[test]
 fn full_decode_states_rollback_from_the_navigator_last_feature() {
     use cadmpeg_ir::design::container::{Container, Rollback};
+    use cadmpeg_ir::design::refs::{Member, Position};
     use test_support::Feature;
 
     let features = [
@@ -570,9 +571,20 @@ fn full_decode_states_rollback_from_the_navigator_last_feature() {
     assert!(!loss_codes(&result)
         .iter()
         .any(|code| code == "feature.rollback-unread"));
-    // An identifier that no listed feature carries states no rollback and a loss.
+    // An identifier that no listed feature carries states no rollback and a
+    // loss. The part's bodies are the state after the timeline.
     let result = decode(test_support::feature_document_last(&features, Some(99)));
     assert_eq!(rollback_of(&result), None);
+    let (timeline, _) = timeline_of(&result);
+    let [scope] = result.ir().design.scopes.as_slice() else {
+        panic!("the part has one design scope");
+    };
+    let states: Vec<_> = scope.current.iter().map(|state| &state.at).collect();
+    assert_eq!(
+        states,
+        [&Position::After(Member::Container(timeline.id().clone()))]
+    );
+    assert_eq!(scope.unstated, None);
     assert_eq!(
         loss_codes(&result)
             .iter()
