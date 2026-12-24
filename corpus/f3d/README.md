@@ -619,6 +619,16 @@ Placed through the Fusion UI in Fusion `2706.1.17`; the dialog `Length` is `Dist
 | `box_neg.f3d` | root `XY`, `Height -10`, new body | `x 0..30, y 0..20, z −10..0` | `6000` |
 | `join_box.f3d` | top face of a `40 × 30 × 10` block, `10 × 8 × 5`, join | block `z 0..15` | `12400` |
 | `box_edited.f3d` | root `XY`, `30 × 20 × 10`, then `DistanceX 24`, `DistanceY 36`, `DistanceZ 12` | `x −6..30, y 0..24, z 0..12` | `10368` |
+| `box_join_two.f3d` | root `XY`, corners `(15, 5)` and `(35, 25)`, `Height 10`, join of two `20 × 30 × 10` blocks at `x 0..20` and `30..50` | body `x 0..50, y 0..30, z 0..10` | `14000` |
+
+### Pipes
+
+Built through the Fusion API in Fusion `2706.1.17`.
+
+| File | Pipe | Volume (mm³) |
+| --- | --- | ---: |
+| `pipe_cut.f3d` | circular section `6 mm` along a straight `30 mm` path through a `40 × 30 × 10` block, cut | block `11717.2567` |
+| `pipe_intersect.f3d` | circular section `6 mm` along a straight `30 mm` path through a `40 × 30 × 10` block, intersect | block `282.7433` |
 
 ### Cylinder primitives
 

@@ -3182,7 +3182,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Question.** Which timeline item ends a hidden body that a `Combine`, `SurfaceStitch`, or join `Extrude` selects, when the consumed run of that scope omits the body, no companion `RemoveBody` scope of it names the body, and no other timeline item is known to consume it?
 
-**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" gives the consumed runs of the `Extrude`, `Combine`, and `SurfaceStitch` scopes and the conditions that put the body outside the current model. A consumed run omits a body that its scope keeps. A `SurfaceStitch` keeps no input surface: its consumed run or a companion `RemoveBody` scope names each one. A `Loft`, `Revolve`, `BoxPrimitive`, or `DeleteFace` scope can store a consumed run, and the decoder does not read it.
+**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" gives the consumed runs of the `Extrude`, `Combine`, `SurfaceStitch`, solid primitive, `CoilPrimitive`, and `Pipe` scopes and the conditions that put the body outside the current model. A consumed run omits a body that its scope keeps. A `SurfaceStitch` keeps no input surface: its consumed run or a companion `RemoveBody` scope names each one. A `Loft`, `Revolve`, or `DeleteFace` scope can store a consumed run, and the decoder does not read it.
 
 **Need.** The consumed runs of the other scope families, and a design whose hidden body is omitted by every one of these runs, with the bodies that Fusion shows after each item.
 
