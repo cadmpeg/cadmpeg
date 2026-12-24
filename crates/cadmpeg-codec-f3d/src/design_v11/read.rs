@@ -2454,22 +2454,25 @@ impl<'a> Read<'a> {
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
     ) -> Option<Vector3> {
-        if let Some(limit) = Self::limit_face(scope, group) {
-            self.limit_reach(limit, None)?;
-            let placement = limit.target.placement_in(&limit.own)?;
-            let normal = placement.apply_normal(plane_outward(&limit.face)?)?;
-            return Some(*normal.as_raw());
-        }
         Some(self.plane_face(scope, group)?.1)
     }
 
     /// A point and the outward normal of the one plane face that `group`
-    /// selects.
+    /// selects, in the frame of the component of `scope`.
     pub(super) fn plane_face(
         &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
     ) -> Option<(Point3, Vector3)> {
+        if let Some(limit) = Self::limit_face(scope, group) {
+            self.limit_reach(limit, None)?;
+            let placement = limit.target.placement_in(&limit.own)?;
+            let (point, normal) = plane_outward(&limit.face)?;
+            return Some((
+                placement.apply_point(point)?.get(),
+                *placement.apply_normal(normal)?.as_raw(),
+            ));
+        }
         let [member] = group.members() else {
             return None;
         };
@@ -2477,11 +2480,7 @@ impl<'a> Read<'a> {
             return None;
         };
         let state = scope.previous_history_state_id()?;
-        let face = Self::input(scope, state, DesignGroupEntity::Face, slot)?;
-        let Some(InlineSurface::Plane(plane)) = &face.witness.surface else {
-            return None;
-        };
-        Some((plane.origin().get(), plane_outward(face)?))
+        plane_outward(Self::input(scope, state, DesignGroupEntity::Face, slot)?)
     }
 
     /// The geometry of the entity `slot` of `state`.
@@ -2816,17 +2815,14 @@ impl<'a> Read<'a> {
     }
 }
 
-/// The outward normal of a face with a plane surface.
-fn plane_outward(face: &DesignInputEntity) -> Option<Vector3> {
+/// A point and the outward normal of a face with a plane surface.
+fn plane_outward(face: &DesignInputEntity) -> Option<(Point3, Vector3)> {
     let Some(InlineSurface::Plane(plane)) = &face.witness.surface else {
         return None;
     };
     let normal = Vector3::from(*plane.frame().axis());
-    Some(if face.reversed {
-        normal.scale(-1.0)
-    } else {
-        normal
-    })
+    let sense = if face.reversed { -1.0 } else { 1.0 };
+    Some((plane.origin().get(), normal.scale(sense)))
 }
 
 /// A pick of `target`, named by the index of its operand record.

@@ -848,6 +848,14 @@ fn extent(
                 Some(_) if stored_reversed && !order.reversed => {
                     Some("between its two target planes, against its stored direction reversal")
                 }
+                Some(_)
+                    if targets
+                        .iter()
+                        .flatten()
+                        .any(|group| other_component::is_placed_by_name(group, source)) =>
+                {
+                    Some("between its two target planes, of which one is in another component and no stored cap confirms it at the stored placements")
+                }
                 Some(_) => None,
             };
             if let Some(reading) = assumed {
@@ -902,6 +910,13 @@ fn extent(
                 None => Some("by its stored direction reversal: its target is not read as a plane that the whole profile meets on one side of its start plane"),
                 Some(to) if to.by_offset => {
                     Some("to its target plane as its offset moves it across the start plane")
+                }
+                Some(_)
+                    if faces
+                        .end()
+                        .is_some_and(|group| other_component::is_placed_by_name(group, source)) =>
+                {
+                    Some("to its target in another component, which no stored cap confirms at the stored placements")
                 }
                 Some(_) => None,
             };

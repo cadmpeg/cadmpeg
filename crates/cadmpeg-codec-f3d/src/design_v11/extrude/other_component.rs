@@ -85,6 +85,12 @@ pub(super) fn state(
         .push("the stored placement of the component of a target of the extent");
 }
 
+/// Whether the face of another component that `group` selects has its place by
+/// its name alone: no stored cap confirms the face at the stored placements.
+pub(super) fn is_placed_by_name(group: &Group, source: &Source<'_>) -> bool {
+    Read::limit_face(source.scope, group).is_some_and(|limit| limit.by_own_name)
+}
+
 /// The frame that `placement` moves the model frame to.
 pub(super) fn frame(placement: Transform) -> Option<FrameValue> {
     let axis = |x, y, z| UnitVector3::new(placement.apply_vector(Vector3::new(x, y, z))?.get());

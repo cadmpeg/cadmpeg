@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{absent_start_group, Group, Measure, Measures, EPS_PARALLEL};
+use super::{absent_start_group, other_component, Group, Measure, Measures, EPS_PARALLEL};
 use crate::design::extrude_travel::LimitGroups;
 use crate::design::profile_select::face_profile_sets::side_is_stated;
 use crate::design_v11::body::Source;
@@ -92,8 +92,9 @@ pub(super) fn between(
 
 /// Whether the one target of a two-sided extrusion with another extent lies on
 /// its own side of the start, with and without its offset: the first side runs
-/// in the direction that `reversed` states, and the second side against it. An
-/// extrusion of another form holds no such target.
+/// in the direction that `reversed` states, and the second side against it. A
+/// target of another component that has its place by its name alone is on no
+/// known side. An extrusion of another form holds no such target.
 pub(super) fn on_sides(
     reversed: bool,
     prologue: DesignExtrudePrologue,
@@ -111,6 +112,12 @@ pub(super) fn on_sides(
         ) => 1,
         _ => return true,
     };
+    if faces
+        .end()
+        .is_some_and(|group| other_component::is_placed_by_name(group, source))
+    {
+        return false;
+    }
     let sign = if reversed == (side == 0) { -1.0 } else { 1.0 };
     Heights::read(prologue, measures, faces, source)
         .and_then(|heights| heights.target(faces.end(), side))

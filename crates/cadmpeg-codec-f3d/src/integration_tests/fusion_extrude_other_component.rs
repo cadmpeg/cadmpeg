@@ -12,6 +12,7 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::test_support::design_facts::{feature, operation, wire};
 use crate::test_support::native_fixture::f3d_native;
 use crate::F3dCodec;
 
@@ -107,4 +108,27 @@ fn an_extrude_ends_at_a_face_in_the_frame_of_the_component_that_holds_it() {
     assert_eq!((limit.own.keys.len(), limit.target.keys.len()), (1, 1));
     let placement = limit.target.placement.rows()[2][3];
     assert!((placement - 0.7).abs() < 1e-12, "{placement}");
+}
+
+/// The Extrude starts at z 0 with the profile normal +Z. The face lies at z 0
+/// in its component and at z 7 in the component of the Extrude.
+#[test]
+fn an_extrude_runs_toward_the_placed_face_of_another_component() {
+    let bytes = include_bytes!("../../../../corpus/f3d/extrude_to_moved_component.f3d");
+    let result = F3dCodec
+        .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
+        .expect("decode the corpus file");
+    let ir = wire(result.ir());
+    let extrude = operation(feature(&ir, "ExtTo"), "extrude");
+    assert_eq!(extrude["direction"]["kind"], "profile_normal", "{extrude}");
+    assert_eq!(
+        extrude["direction"]["reversed"]["value"], false,
+        "{extrude}"
+    );
+    let assumed = F3dLossCode::FeatureExtrudeTargetDirectionAssumed.kind();
+    let losses = &result.report().losses;
+    assert!(
+        losses.iter().all(|loss| loss.code != assumed),
+        "{losses:#?}"
+    );
 }

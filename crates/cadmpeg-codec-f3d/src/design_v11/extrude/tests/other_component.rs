@@ -196,3 +196,58 @@ fn the_offset_of_a_target_in_an_unknown_occurrence_stays_an_option() {
     assert!(stated.lost("the side of a target offset"));
     assert_eq!(target(limits(&stated).1).1, None);
 }
+
+const DIRECTION: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
+
+/// The target plane is at z 8 in its component. The placements of the two
+/// components put it at z 15 or at z -12 in the component of the Extrude, and it
+/// gives the direction for both values of the stored reversal. The direction is
+/// charged where the face has its place by its name alone.
+#[test]
+fn the_direction_and_the_offset_follow_the_placed_target_plane() {
+    for (z, expected, offset) in [(1.7, false, negated(0)), (-1.0, true, parameter(0))] {
+        for (stored, by_own_name) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut document = to_other_component(10.0 * z);
+            let extrusion = document.records.design_parameter_scopes[0]
+                .extrude_mut()
+                .unwrap();
+            extrusion.extrude_prologue = super::stored(Form {
+                reversed: stored,
+                ..to(DesignExtrudeExtent::OneSidedToFace)
+            })
+            .extrude_prologue;
+            let limit = &mut extrusion.extrude_limit_faces[0];
+            limit.target = place("2", z);
+            limit.by_own_name = by_own_name;
+            let stated = length(document, "Side1Offset", 2.0).stated();
+            let case = format!("{z} {stored} {by_own_name}");
+            assert_eq!(reversed(&stated), Some(expected), "{case}");
+            assert_eq!(stated.noted(DIRECTION), by_own_name, "{case}");
+            let held = target(limits(&stated).1).1;
+            assert_eq!(held, Some(&LimitOffset::Distance(offset.clone())), "{case}");
+        }
+    }
+}
+
+/// The confirmed place of a face holds for the state of the Extrude, also where
+/// the component moved after it.
+#[test]
+fn a_later_move_of_the_target_component_leaves_the_direction() {
+    let stated = to_other_component(-30.0).stated();
+    assert!(stated.lost(STORED));
+    assert_eq!(reversed(&stated), Some(false));
+    assert!(!stated.noted(DIRECTION));
+}
+
+#[test]
+fn a_target_in_an_unknown_occurrence_gives_no_direction() {
+    let mut document = to_other_component(-10.0);
+    document.records.design_parameter_scopes[0]
+        .extrude_mut()
+        .unwrap()
+        .extrude_limit_faces[0]
+        .target = place("3", -1.0);
+    let stated = document.stated();
+    assert_eq!(reversed(&stated), Some(false));
+    assert!(stated.noted(DIRECTION));
+}
