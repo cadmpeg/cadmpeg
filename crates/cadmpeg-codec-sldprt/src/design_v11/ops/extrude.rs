@@ -523,6 +523,7 @@ impl Reader<'_> {
             sketch
                 .zip(direction)
                 .and_then(|(sketch, direction)| self.first_travel(sketch, direction))
+                .map(|travel| (*travel.as_raw()).into())
         });
         let along = offset.span.zip(travel).and_then(|(span, travel)| {
             let cosine = span[0] * travel[0] + span[1] * travel[1] + span[2] * travel[2];
@@ -537,11 +538,10 @@ impl Reader<'_> {
             self.unread(STARTS_AT);
             return None;
         };
-        let distance = match distance {
-            distance if along => distance,
-            Dimension::Literal(value) => Dimension::Literal(Length::new(-value.get())?),
-            Dimension::Parameter(parameter) => Dimension::Negated(parameter),
-            Dimension::Negated(parameter) => Dimension::Parameter(parameter),
+        let distance = if along {
+            distance
+        } else {
+            distance.opposite(Length::negated)
         };
         Some(ExtrudeOrigin::Offset(distance))
     }
@@ -583,7 +583,7 @@ impl Reader<'_> {
     fn offset_limits(
         &mut self,
         span: &mut Span<Length>,
-        travel: Option<[f64; 3]>,
+        travel: Option<UnitVector3>,
         native_options: &mut NativeOptions,
     ) {
         let Span::Between { start, end } = span else {
@@ -598,11 +598,7 @@ impl Reader<'_> {
             let read = self.context.read;
             let points = name.map_or_else(Vec::new, |name| read.measured(self.record, name));
             let shown = travel.zip(name).and_then(|(travel, name)| {
-                let travel = if side == 0 {
-                    travel
-                } else {
-                    travel.map(|part| -part)
-                };
+                let travel = if side == 0 { travel } else { travel.negated() };
                 if !points.is_empty() {
                     return offset_witness::measured(&points, travel);
                 }
@@ -616,18 +612,17 @@ impl Reader<'_> {
                 // The solid shows the side, not the record.
                 self.inferred("definition.operation.value.span");
             }
-            let signed = shown.and_then(|shown| {
-                let signed = match distance.clone() {
-                    distance if shown.beyond => distance,
-                    Dimension::Literal(value) => Dimension::Literal(Length::new(-value.get())?),
-                    Dimension::Parameter(parameter) => Dimension::Negated(parameter),
-                    Dimension::Negated(parameter) => Dimension::Parameter(parameter),
+            let signed = shown.map(|shown| {
+                let signed = if shown.beyond {
+                    distance.clone()
+                } else {
+                    distance.clone().opposite(Length::negated)
                 };
-                Some(if shown.translated {
+                if shown.translated {
                     LimitOffset::Translated(signed)
                 } else {
                     LimitOffset::Distance(signed)
-                })
+                }
             });
             match (&mut **limit, signed) {
                 (Limit::ToGeometry { offset, .. }, Some(signed)) => {
@@ -680,11 +675,10 @@ impl Reader<'_> {
             .get();
         let narrows = super::draft_witness::narrows(self, travel, radians, adds)?;
         self.inferred("definition.operation.value.draft");
-        let end = match angle {
-            angle if narrows => angle,
-            Dimension::Literal(value) => Dimension::Literal(Angle::new(-value.get())?),
-            Dimension::Parameter(parameter) => Dimension::Negated(parameter),
-            Dimension::Negated(parameter) => Dimension::Parameter(parameter),
+        let end = if narrows {
+            angle
+        } else {
+            angle.opposite(Angle::negated)
         };
         Some(ExtrudeDraft {
             end: Some(end),
@@ -696,22 +690,18 @@ impl Reader<'_> {
 
     /// The unit travel of the first direction of an extrude of the profile
     /// `sketch` with `direction`, in model coordinates.
-    fn first_travel(&self, sketch: &SketchId, direction: &ExtrudeDirection) -> Option<[f64; 3]> {
+    fn first_travel(&self, sketch: &SketchId, direction: &ExtrudeDirection) -> Option<UnitVector3> {
         match direction {
             ExtrudeDirection::ProfileNormal { reversed } => {
-                let sense = match reversed {
-                    None | Some(Dimension::Literal(false)) => 1.0,
-                    Some(Dimension::Literal(true)) => -1.0,
-                    Some(_) => return None,
-                };
                 let (_, normal, _) = self.context.stored.get(sketch)?.frame?;
-                let normal = normal.get();
-                Some([sense * normal.x, sense * normal.y, sense * normal.z])
+                let normal = UnitVector3::normalized(normal.get())?;
+                match reversed {
+                    None | Some(Dimension::Literal(false)) => Some(normal),
+                    Some(Dimension::Literal(true)) => Some(normal.negated()),
+                    Some(_) => None,
+                }
             }
-            ExtrudeDirection::Along { direction, .. } => {
-                let direction = cadmpeg_ir::math::Vector3::from(direction.resolved?);
-                Some([direction.x, direction.y, direction.z])
-            }
+            ExtrudeDirection::Along { direction, .. } => direction.resolved,
         }
     }
 
