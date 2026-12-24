@@ -1134,7 +1134,7 @@ fn an_object_record_with_a_null_class_wrapper_is_an_empty_object() {
     let mut body = short_chunk(archive, 0x8200_0071, 1);
     body.extend(null_wrapper);
     body.extend(short_chunk(archive, 0x8200_007f, 0));
-    let bytes = long_chunk(archive, 0x2000_8070, &body);
+    let bytes = crc_chunk(archive, 0x2000_8070, &body);
     let chunk = crate::chunks::chunk_at(&bytes, 0, bytes.len(), archive, false).expect("record");
     let record = crate::container::Record::long(chunk.typecode, chunk.range(), chunk.body());
 
