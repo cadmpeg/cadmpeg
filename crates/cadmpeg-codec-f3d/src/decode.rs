@@ -1007,38 +1007,51 @@ fn report_unparsed_parameter_owners(report: &mut DecodeBody, count: usize) {
     }
 }
 
-/// The native records of the Emboss features that state their profile, their
-/// face, and the depth that raises or sinks the profile.
-fn stated_embosses(
-    features: &[cadmpeg_ir::design::feature::Feature],
-) -> std::collections::HashSet<&str> {
-    use cadmpeg_ir::design::feature::FeatureOperation;
+/// Whether `emboss` states its profile, its face, and the depth that raises or
+/// sinks the profile.
+fn states_operands(emboss: &cadmpeg_ir::design::ops::dressup::Emboss) -> bool {
     use cadmpeg_ir::design::ops::dressup::EmbossEffect;
     use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks};
 
     let located = |pick: &Picked| {
         pick.resolved.is_some() || !matches!(pick.target, PickTarget::Native { .. })
     };
-    features
+    let named = |picks: &Picks| matches!(picks, Picks::Named(members) if members.as_slice().iter().all(located));
+    named(&emboss.profile.picks)
+        && emboss.face.as_ref().is_some_and(|face| named(&face.picks))
+        && matches!(
+            emboss.effect,
+            EmbossEffect::Emboss { depth: Some(_) } | EmbossEffect::Engrave { depth: Some(_) }
+        )
+}
+
+/// Counts the Emboss features that leave an operand unstated. The operands
+/// exist only after the design projection, so a decode calls this after it.
+pub(crate) fn report_unstated_embosses(
+    ir: &CadIr,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let count = ir
+        .design
+        .features
         .iter()
-        .filter_map(|feature| {
-            let FeatureOperation::Emboss(emboss) = &feature.definition.operation else {
-                return None;
-            };
-            let Picks::Named(profile) = &emboss.profile.picks else {
-                return None;
-            };
-            let Picks::Named(face) = &emboss.face.as_ref()?.picks else {
-                return None;
-            };
-            let deep = matches!(
-                emboss.effect,
-                EmbossEffect::Emboss { depth: Some(_) } | EmbossEffect::Engrave { depth: Some(_) }
-            );
-            (deep && profile.as_slice().iter().all(located) && face.as_slice().iter().all(located))
-                .then_some(feature.native_ref.as_ref()?.as_str())
+        .filter(|feature| {
+            matches!(
+                &feature.definition.operation,
+                cadmpeg_ir::design::feature::FeatureOperation::Emboss(emboss)
+                    if !states_operands(emboss)
+            )
         })
-        .collect()
+        .count();
+    if count != 0 {
+        push_loss_vec(
+            losses,
+            F3dLossCode::FeatureScopePayloadUninterpreted,
+            format_args!(
+                "{count} Emboss feature(s) do not state their profile, their face, or their depth."
+            ),
+        );
+    }
 }
 
 /// The stream and record of each paste object whose owned `Base Feature`
@@ -1069,7 +1082,6 @@ fn report_design_projection_gaps(
     report: &mut DecodeBody,
     native: &F3dNative,
     sketches: &crate::design::sketches::Sketches,
-    features: &[cadmpeg_ir::design::feature::Feature],
 ) -> Result<(), CodecError> {
     let gaps = design_projection_gaps(native, sketches)?;
     let history_budget_skips = native
@@ -1211,11 +1223,10 @@ fn report_design_projection_gaps(
         }
         Ok(())
     };
-    let stated_embosses = stated_embosses(features);
     let mut uninterpreted_scopes = 0;
     let stated_pastes = stated_paste_objects(&native.design_parameter_scopes);
     for scope in &native.design_parameter_scopes {
-        if !stated_embosses.contains(scope.id.as_str())
+        if scope.kind() != crate::records::feature::scope::DesignFeatureKind::Emboss
             && !is_stated_paste(&stated_pastes, scope)
             && scope.occurrence_transfer.is_none()
             && scope.occurrence_transfer_intent.is_none()
@@ -2852,7 +2863,6 @@ impl<'a> F3dDecodeSession<'a> {
                             &mut self.report,
                             &self.native,
                             &self.sketches,
-                            &self.ir.design.features,
                         )?;
                     }
                 }
@@ -2893,12 +2903,7 @@ impl<'a> F3dDecodeSession<'a> {
                 self.report.losses.extend(inputs.occurrence_losses);
                 let mesh_projection = inputs.mesh_projection;
                 if projected && history {
-                    report_design_projection_gaps(
-                        &mut self.report,
-                        &self.native,
-                        &self.sketches,
-                        &self.ir.design.features,
-                    )?;
+                    report_design_projection_gaps(&mut self.report, &self.native, &self.sketches)?;
                 }
                 ctx.admit_entities(
                     u64_from_index(self.ir.entity_count()),
@@ -3352,6 +3357,9 @@ fn project_document(
         projected.line_endpoints,
     );
     refresh_parameter_unit_loss(ctx, token, &decoded.ir, &mut decoded.body.losses)?;
+    if ctx.wants(Product::ModelingHistory) {
+        report_unstated_embosses(&decoded.ir, &mut decoded.body.losses);
+    }
     decoded.source_fidelity.attach_native_unknown_records(
         &mut decoded.ir,
         "f3d",
