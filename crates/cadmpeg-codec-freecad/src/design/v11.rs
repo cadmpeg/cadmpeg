@@ -52,6 +52,7 @@ use crate::native::joint::JointRecord;
 use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord};
 use crate::product::{ProductNodes, UnresolvedLink};
 
+mod bindings;
 mod component_mirror;
 mod component_pattern;
 mod joints;
@@ -85,6 +86,10 @@ pub(crate) struct Document<'a> {
 /// scope's `unproduced` bodies are stated once the root owns its bodies
 /// ([`state_unproduced`]).
 ///
+/// Returns the loss of each object with a binding that no design parameter
+/// holds, by the object. The caller charges it where the process records do not
+/// read the object's bindings either.
+///
 /// # Errors
 ///
 /// A resource refusal while the restatements are stated.
@@ -96,7 +101,7 @@ pub(crate) fn project(
     assembly: &Assembly<'_>,
     stored_sketches: &sketches::StoredSketches,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<(String, LossNote)>, CodecError> {
     let objects = &document.graph.objects;
     let properties = &document.graph.properties;
     let source = Source::of(objects, properties);
@@ -236,6 +241,11 @@ pub(crate) fn project(
         &operations::index(&parameters),
         losses,
     );
+    let unheld = bindings::unheld(
+        [&document.read.parameters, &joints.parameters],
+        objects,
+        properties,
+    );
     let design_scope = |current| DesignScope {
         definition,
         roots,
@@ -248,13 +258,13 @@ pub(crate) fn project(
     };
     if !ctx.wants(Product::ModelingHistory) {
         if features.is_empty() && parameters.is_empty() {
-            return Ok(());
+            return Ok(unheld);
         }
         ir.design.containers = containers;
         ir.design.features = features;
         ir.design.parameters = parameters;
         ir.design.scopes.push(design_scope(current));
-        return Ok(());
+        return Ok(unheld);
     }
     let bodies = objects
         .iter()
@@ -299,7 +309,7 @@ pub(crate) fn project(
         );
     }
     if features.is_empty() && parameters.is_empty() {
-        return Ok(());
+        return Ok(unheld);
     }
     let scope = sketches::Scope {
         ctx,
@@ -425,7 +435,7 @@ pub(crate) fn project(
         });
     }
     ir.design.scopes.push(design_scope(current));
-    Ok(())
+    Ok(unheld)
 }
 
 /// List as unproduced each body that a definition the scope spans owns and
