@@ -8057,7 +8057,7 @@ pub(super) fn point_on_sketch_curve(
     match curve {
         PlanarCurve::Point(position) => point_distance(point, position.get()) <= tolerance,
         PlanarCurve::Line { start, end } => {
-            point_segment_distance(point, (start.get(), end.get())) <= tolerance
+            point_chord_distance(point, (start.get(), end.get())) <= tolerance
         }
         PlanarCurve::Circle { center, radius } => {
             (point_distance(point, center.get()) - radius.get()).abs() <= tolerance
