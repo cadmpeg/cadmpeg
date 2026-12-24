@@ -256,6 +256,40 @@ fn every_level_can_use_alternating_nesting_only_for_a_whole_single_face() {
 }
 
 #[test]
+fn one_level_can_use_alternating_nesting_only_without_an_island() {
+    let definition = definition(vec![]);
+    let rule = Some(LoopNesting::OneLevel);
+    let ring = |name: &str, center, radius| circle(name, center, radius);
+    let plate = arrange(&[
+        ring("outer", (0.0, 0.0), 5.0),
+        ring("left", (-2.0, 0.0), 1.0),
+        ring("right", (2.0, 0.0), 1.0),
+        ring("apart", (20.0, 0.0), 1.0),
+    ]);
+    assert_eq!(
+        plate
+            .taken_as_alternate(&whole(), &definition, rule)
+            .unwrap(),
+        plate.taken(&whole()).unwrap()
+    );
+    let nested = arrange(&[
+        ring("outer", (0.0, 0.0), 5.0),
+        ring("hole", (0.0, 0.0), 3.0),
+        ring("island", (0.0, 0.0), 1.0),
+    ]);
+    assert!(nested
+        .taken_as_alternate(&whole(), &definition, rule)
+        .is_err());
+    let picked = entities(&["outer", "hole"]);
+    assert_eq!(
+        nested
+            .taken_as_alternate(&picked, &definition, rule)
+            .unwrap(),
+        nested.taken(&picked).unwrap()
+    );
+}
+
+#[test]
 fn loop_indices_select_stored_boundaries_not_face_numbers() {
     let arrangement = arrange(&[
         circle("inner", (0.0, 0.0), 1.0),

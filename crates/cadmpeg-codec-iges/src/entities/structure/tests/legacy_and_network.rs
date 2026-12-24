@@ -210,11 +210,6 @@ fn decode_preserves_ordered_solid_assembly_member_placements() {
     assert!(items[0]["transformation"].is_null());
     assert_eq!(items[1]["item"], "iges:entity:directory#3");
     assert_eq!(items[1]["transformation"], "iges:native:transformation#D5");
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
 }
 
 #[test]

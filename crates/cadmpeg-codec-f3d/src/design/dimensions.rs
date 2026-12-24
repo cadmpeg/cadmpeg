@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Project dimension constraint relations.
 
+use crate::bytes::property_block::PropertyBlock;
 use crate::design::constraints::scalar_close;
-use crate::design::decode::property_block::PropertyBlock;
 use crate::design::geometry::{angle_in_sweep, point_on_sketch_curve, sketch_entity_endpoints};
 use crate::design::parameters::{design_dimension_unit, design_length};
 use crate::design::sketches::{
@@ -4695,7 +4695,9 @@ pub(super) fn exact_coincident_loci(
                 loci.push((SketchLocus::Entity(entity.id().clone()), position.get()));
             }
             SketchGeometry::Curve(
-                PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. },
+                PlanarCurve::Circle { center, .. }
+                | PlanarCurve::Arc { center, .. }
+                | PlanarCurve::Ellipse { center, .. },
             ) => {
                 loci.push((SketchLocus::Center(entity.id().clone()), center.get()));
             }

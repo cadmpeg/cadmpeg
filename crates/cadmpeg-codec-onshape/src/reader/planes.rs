@@ -3,6 +3,7 @@ use cadmpeg_core::json;
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
@@ -11,7 +12,6 @@ use super::operation::Operation;
 use super::refusal::{Cause, Reading, Refusal};
 use super::{features, sketch, topology, Mapping};
 
-const MATRIX_PERPENDICULAR_TOLERANCE: f64 = 64.0 * f64::EPSILON;
 const MATRIX_ROTATION_TOLERANCE: f64 = 64.0 * f64::EPSILON;
 
 pub(super) fn map(
@@ -260,32 +260,19 @@ pub(super) fn sketch_plane(row: &Value) -> Mapping<Value> {
             .filter(|n| n.is_finite())
             .ok_or("the sketch attachment matrix needs finite numbers")
     };
-    if [scalar(zx)?, scalar(zy)?, scalar(zz)?, scalar(one)?] != [0.0, 0.0, 0.0, 1.0] {
-        return Err("the sketch attachment matrix has an invalid homogeneous row".into());
-    }
     let x = [scalar(xx)?, scalar(xy)?, scalar(xz)?];
     let y = [scalar(yx)?, scalar(yy)?, scalar(yz)?];
     let normal = [scalar(nx)?, scalar(ny)?, scalar(nz)?];
-    let expected_y = topology::cross(normal, x);
-    if x.into_iter()
-        .zip(normal)
-        .map(|(a, b)| a * b)
-        .sum::<f64>()
-        .abs()
-        > MATRIX_PERPENDICULAR_TOLERANCE
-        || y.into_iter()
-            .zip(expected_y)
-            .any(|(a, b)| (a - b).abs() > MATRIX_ROTATION_TOLERANCE)
-        || [x, y, normal].into_iter().any(|axis| {
-            (axis.into_iter().map(|n| n * n).sum::<f64>() - 1.0).abs() > MATRIX_ROTATION_TOLERANCE
-        })
-    {
-        return Err("the sketch attachment matrix needs an orthonormal rotation".into());
-    }
-    Ok(
-        json!({"origin":topology::point([scalar(ox)?,scalar(oy)?,scalar(oz)?]),
-        "normal":topology::point(normal),"x":topology::point(x)}),
-    )
+    let origin = [scalar(ox)?, scalar(oy)?, scalar(oz)?];
+    let [first, second, third] =
+        std::array::from_fn(|row| [x[row], y[row], normal[row], origin[row]]);
+    let last = [scalar(zx)?, scalar(zy)?, scalar(zz)?, scalar(one)?];
+    Transform::from_matrix([first, second, third, last])
+        .ok_or("the sketch attachment matrix has an invalid homogeneous row")?
+        .nearest_rigid(MATRIX_ROTATION_TOLERANCE)
+        .ok_or("the sketch attachment matrix needs an orthonormal rotation")?;
+    Ok(json!({"origin":topology::point(origin),
+        "normal":topology::point(normal),"x":topology::point(x)}))
 }
 
 #[cfg(test)]

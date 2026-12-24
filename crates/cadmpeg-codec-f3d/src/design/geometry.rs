@@ -54,6 +54,9 @@ mod curve_pieces;
 mod detached_curves;
 pub(super) mod loop_nesting;
 pub(super) mod member_loop_union;
+pub(super) mod ring_assumptions;
+
+use ring_assumptions::RingAssumptions;
 
 pub(crate) use detached_curves::detached_curves;
 
@@ -134,6 +137,8 @@ pub(crate) struct ProfileGeometryWork {
     cap_carrier_assumed_selections: Cell<usize>,
     spatial_transition_assumed: Cell<bool>,
     spatial_transition_assumed_selections: Cell<usize>,
+    shortest_loop_assumed: Cell<bool>,
+    shortest_loop_assumed_selections: Cell<usize>,
     hole_boundary_inferred_selections: Cell<usize>,
     region_hole_inferred_selections: Cell<usize>,
     crossing_runs_assumed: Cell<bool>,
@@ -147,6 +152,9 @@ pub(crate) struct ProfileGeometryWork {
     /// The builds this work has charged, with the work of each.
     paid_builds: RefCell<PaidBuilds>,
 }
+
+/// The assumptions of an open selection that its caller can take back.
+pub(crate) type AssumedFlags = [bool; 14];
 
 type PaidBuilds = FastMap<(ArrangementMode, ArrangementKey), usize>;
 
@@ -378,7 +386,7 @@ pub(super) struct ProfileForks {
 
 pub(super) struct SelectionWork {
     join_envelope_limit: Option<usize>,
-    counts: [usize; 24],
+    counts: [usize; 25],
     arrangement: usize,
     crossing: usize,
     /// The builds that `arrangement` counts, with the work of each.
@@ -428,7 +436,7 @@ impl ProfileGeometryWork {
         })
     }
 
-    fn counters(&self) -> [&Cell<usize>; 24] {
+    fn counters(&self) -> [&Cell<usize>; 25] {
         [
             &self.crossing_run_skipped_selections,
             &self.arrangement_skipped_selections,
@@ -448,6 +456,7 @@ impl ProfileGeometryWork {
             &self.cap_outline_assumed_selections,
             &self.cap_carrier_assumed_selections,
             &self.spatial_transition_assumed_selections,
+            &self.shortest_loop_assumed_selections,
             &self.hole_boundary_inferred_selections,
             &self.region_hole_inferred_selections,
             &self.crossing_runs_assumed_selections,
@@ -597,6 +606,8 @@ impl ProfileGeometryWork {
             cap_carrier_assumed_selections: Cell::new(0),
             spatial_transition_assumed: Cell::new(false),
             spatial_transition_assumed_selections: Cell::new(0),
+            shortest_loop_assumed: Cell::new(false),
+            shortest_loop_assumed_selections: Cell::new(0),
             hole_boundary_inferred_selections: Cell::new(0),
             region_hole_inferred_selections: Cell::new(0),
             crossing_runs_assumed: Cell::new(false),
@@ -1119,7 +1130,7 @@ impl ProfileGeometryWork {
         self.region_hole_inferred_selections.set(counts.1);
     }
 
-    pub(crate) fn assumed_flags(&self) -> [bool; 13] {
+    pub(crate) fn assumed_flags(&self) -> AssumedFlags {
         [
             self.crossing_loop_assumed.get(),
             self.loop_flags_assumed.get(),
@@ -1134,10 +1145,11 @@ impl ProfileGeometryWork {
             self.piece_partition_assumed.get(),
             self.coincident_circle_piece_assumed.get(),
             self.later_curve_boundary_assumed.get(),
+            self.shortest_loop_assumed.get(),
         ]
     }
 
-    pub(crate) fn set_assumed_flags(&self, flags: [bool; 13]) {
+    pub(crate) fn set_assumed_flags(&self, flags: AssumedFlags) {
         self.crossing_loop_assumed.set(flags[0]);
         self.loop_flags_assumed.set(flags[1]);
         self.coincident_direction_assumed.set(flags[2]);
@@ -1151,6 +1163,7 @@ impl ProfileGeometryWork {
         self.piece_partition_assumed.set(flags[10]);
         self.coincident_circle_piece_assumed.set(flags[11]);
         self.later_curve_boundary_assumed.set(flags[12]);
+        self.shortest_loop_assumed.set(flags[13]);
     }
 
     /// The number of assumptions that the closed selections made.
@@ -1170,6 +1183,7 @@ impl ProfileGeometryWork {
             &self.cap_outline_assumed_selections,
             &self.cap_carrier_assumed_selections,
             &self.spatial_transition_assumed_selections,
+            &self.shortest_loop_assumed_selections,
             &self.hole_boundary_inferred_selections,
             &self.region_hole_inferred_selections,
             &self.composed_profile_groups,
@@ -1194,7 +1208,7 @@ impl ProfileGeometryWork {
 
     /// Each flag that the open selection can set, with the count of closed
     /// selections that set it.
-    fn selection_flags(&self) -> [(&Cell<bool>, &Cell<usize>); 19] {
+    fn selection_flags(&self) -> [(&Cell<bool>, &Cell<usize>); 20] {
         [
             (
                 &self.crossing_run_skipped,
@@ -1272,6 +1286,10 @@ impl ProfileGeometryWork {
                 &self.spatial_transition_assumed,
                 &self.spatial_transition_assumed_selections,
             ),
+            (
+                &self.shortest_loop_assumed,
+                &self.shortest_loop_assumed_selections,
+            ),
         ]
     }
 
@@ -1305,6 +1323,12 @@ impl ProfileGeometryWork {
 
     pub(crate) fn note_coincident_direction_assumed(&self) {
         self.coincident_direction_assumed.set(true);
+    }
+
+    /// Whether the open selection depends on the member flags of an edge of
+    /// coincident curves.
+    pub(super) fn coincident_direction_assumed(&self) -> bool {
+        self.coincident_direction_assumed.get()
     }
 
     /// Record that the open selection took regions from the faces a cut
@@ -1379,6 +1403,12 @@ impl ProfileGeometryWork {
     /// spatial Sketch frame that the Extrude transition did not certify.
     pub(crate) fn note_spatial_transition_assumed(&self) {
         self.spatial_transition_assumed.set(true);
+    }
+
+    /// Record that the open selection took the loop with the fewest curves for
+    /// a picked curve that several profile loops use.
+    pub(crate) fn note_shortest_loop_assumed(&self) {
+        self.shortest_loop_assumed.set(true);
     }
 
     /// One loss for each cap that made a closed selection skip a search.
@@ -1489,6 +1519,12 @@ impl ProfileGeometryWork {
         if spatial_transition != 0 {
             losses.push(F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
                 "{spatial_transition} extrude profile selection(s) stated the spatial profiles that the stored selection of a spatial Sketch frame names, or the one profile of the Sketch. The Extrude transition did not certify the stored spatial selection: its far caps were not compared with the union of the profiles (DR-780)."
+            )));
+        }
+        let shortest_loop = self.shortest_loop_assumed_selections.get();
+        if shortest_loop != 0 {
+            losses.push(F3dLossCode::FeatureProfileShortestLoopAssumed.note(format!(
+                "{shortest_loop} extrude profile selection(s) pick a Sketch curve that several profile loops use, and no history state selects one of the loops. The loop with the fewest curves was taken."
             )));
         }
         let hole_inferred = self.hole_boundary_inferred_selections.get();
@@ -2762,10 +2798,11 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
     )?;
     Ok(selected.map(|mut selected| {
         selected.unnamed_split_ignored = true;
-        selected.assumptions.island_absence |= full_faces.iter().any(|face| {
+        let possible = full_faces.iter().any(|face| {
             face.excluded_island == ExcludedIsland::Possible
                 || face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
         });
+        selected.assumptions |= RingAssumptions::ISLAND_ABSENCE.when(possible);
         selected
     }))
 }
@@ -2960,10 +2997,7 @@ fn match_member_rings(
     let mut alternatives = None;
     let mut outers = Vec::new();
     let mut holes = Vec::new();
-    let mut joined_rings = 0usize;
-    let mut crossing_runs = false;
-    let mut coincident = false;
-    let mut coincident_circle_piece = false;
+    let mut assumptions = RingAssumptions::NONE;
     let mut identity_unique = true;
     for (ring_index, members) in rings.iter().enumerate() {
         let mut found = None;
@@ -3020,7 +3054,8 @@ fn match_member_rings(
                     ring.has_curves(members)
                 };
                 identity_matches += usize::from(has_curves);
-                coincident |= ring.shared_fragments() != 0 && has_curves;
+                assumptions |=
+                    RingAssumptions::COINCIDENT.when(ring.shared_fragments() != 0 && has_curves);
                 let ring_matched = if counted_coincident {
                     has_curves
                 } else {
@@ -3063,7 +3098,7 @@ fn match_member_rings(
                     if !holds {
                         continue;
                     }
-                    coincident_circle_piece |= used_twin_pi;
+                    assumptions |= RingAssumptions::COINCIDENT_CIRCLE_PIECE.when(used_twin_pi);
                 }
                 if found.is_some() {
                     return Ok(None);
@@ -3072,12 +3107,12 @@ fn match_member_rings(
             }
             if found.is_some() {
                 identity_unique &= identity_matches == 1;
-                crossing_runs |= crossing;
+                assumptions |= RingAssumptions::CROSSING_RUNS.when(crossing);
                 break;
             }
         }
         let (face, hole, joined) = geometric!(found);
-        joined_rings += usize::from(joined);
+        assumptions |= RingAssumptions::PIECE_PARTITION.when(joined);
         match hole {
             None if !outers.contains(&face) => outers.push(face),
             Some(hole) if !holes.contains(&(face, hole)) => holes.push((face, hole)),
@@ -3088,12 +3123,11 @@ fn match_member_rings(
         return Ok(None);
     }
     let mut regions = Vec::new();
-    let mut island_absence = false;
     for face_index in outers {
         let face = &faces[face_index];
         match face.excluded_island {
             ExcludedIsland::Present => return Ok(None),
-            ExcludedIsland::Possible => island_absence = true,
+            ExcludedIsland::Possible => assumptions |= RingAssumptions::ISLAND_ABSENCE,
             ExcludedIsland::Absent => {}
         }
         let islands = geometric!(face.holes.as_ref());
@@ -3114,20 +3148,10 @@ fn match_member_rings(
         ));
     }
     Ok(Some(MemberRingRegions {
-        multiplicity: if crossing_runs {
-            MemberRingMultiplicity::CrossingRuns
-        } else {
-            MemberRingMultiplicity::Fragments
-        },
         unnamed_split_ignored: false,
         identity_unique,
         regions,
-        assumptions: MemberRingAssumptions {
-            coincident,
-            island_absence,
-            coincident_circle_piece,
-        },
-        joined_rings,
+        assumptions,
     }))
 }
 
@@ -3146,33 +3170,12 @@ struct MemberRings<'a> {
     later: &'a HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
 }
 
-enum MemberRingMultiplicity {
-    Fragments,
-    CrossingRuns,
-}
-
 /// The regions that counted member rings select.
 pub(super) struct MemberRingRegions {
-    multiplicity: MemberRingMultiplicity,
     pub(super) unnamed_split_ignored: bool,
     pub(super) identity_unique: bool,
     pub(super) regions: Vec<crate::design::profiles::SketchProfileRegion>,
-    pub(super) assumptions: MemberRingAssumptions,
-    /// The number of rings that matched a joined face ring through the
-    /// member-list piece partition.
-    pub(super) joined_rings: usize,
-}
-
-/// The selection assumptions that the loss policy charges.
-pub(super) struct MemberRingAssumptions {
-    /// Keep coincident-edge matches for the selection loss policy.
-    pub(super) coincident: bool,
-    /// Whether a curve outside the arrangement can lie inside a selected
-    /// face, so that its region assumes that the curve makes no island in it.
-    pub(super) island_absence: bool,
-    /// Whether a coincident twin circle took an assumed node at angle pi
-    /// that canceled across adjacent pieces.
-    pub(super) coincident_circle_piece: bool,
+    pub(super) assumptions: RingAssumptions,
 }
 
 impl MemberRingRegions {
@@ -3180,8 +3183,13 @@ impl MemberRingRegions {
         allow_assumptions || !self.unnamed_split_ignored
     }
 
-    pub(super) fn crossing_runs_assumed(&self) -> bool {
-        matches!(self.multiplicity, MemberRingMultiplicity::CrossingRuns)
+    /// The assumptions that the selection rests on. A reading that allows
+    /// none takes coincident curves by their identities, where these alone
+    /// match one ring.
+    pub(super) fn assumed(&self, allow_assumptions: bool) -> RingAssumptions {
+        let by_identity = !allow_assumptions && self.identity_unique;
+        self.assumptions
+            .without(RingAssumptions::COINCIDENT.when(by_identity))
     }
 }
 
@@ -5768,7 +5776,8 @@ fn bridge_marks(
     let adj_len = offsets[node_count];
     let mut adj = ctx.alloc_filled(adj_len, (0usize, 0usize), "f3d arrangement adjacency")?;
     let mut fill = offsets[..node_count].to_vec();
-    for (edge_index, [a, b]) in edges.clone().enumerate() {
+    let edge_count = edges.len();
+    for (edge_index, [a, b]) in edges.enumerate() {
         if a == b {
             continue;
         }
@@ -5782,7 +5791,7 @@ fn bridge_marks(
 
     let mut tin = ctx.alloc_filled(node_count, UNVISITED, "f3d arrangement entry times")?;
     let mut low = ctx.alloc_filled(node_count, 0usize, "f3d arrangement low links")?;
-    let mut bridges = ctx.alloc_filled(edges.len(), false, "f3d arrangement bridge marks")?;
+    let mut bridges = ctx.alloc_filled(edge_count, false, "f3d arrangement bridge marks")?;
     let mut timer = 0usize;
     let mut stack: Vec<(usize, Option<usize>, usize)> = Vec::new();
 

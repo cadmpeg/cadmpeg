@@ -35,7 +35,7 @@ use crate::design::sketches::{
     SpatialSketchConstraintDefinition as Kind, SpatialSketchGeometry as Geometry,
 };
 use crate::loss::F3dLossCode;
-use cadmpeg_core::collections::unique_values;
+use cadmpeg_core::decode::unique_index;
 
 /// State `stored` as the sketch of `owner`, a selection of its records
 /// anchored at `at`. A dimension binds the design parameter of the scope that
@@ -112,7 +112,7 @@ pub(super) fn restate(
             .iter()
             .filter_map(|entity| Some((entity.id(), class(&entity.geometry)?)))
             .collect(),
-        records: unique_values(
+        records: unique_index(
             stored
                 .entities
                 .iter()

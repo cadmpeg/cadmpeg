@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Exact NURBS surfaces of a profile curve that turns about an axis or moves
+//! along a straight path.
+//!
+//! The profile keeps its parameter, and that parameter is `u`. A caller whose
+//! chart states the profile second transposes the surface.
+
+use super::arc::{ArcPole, RationalArc};
+use super::{
+    admit_weight, NurbsCurve, NurbsError, NurbsPoleGrid, NurbsPoles3, NurbsSurface,
+    NurbsSurfaceAxis, WeightedPole3,
+};
+use crate::math::{Point3, Vector3};
+use crate::scalar::NonZeroReal;
+use crate::units::{FinitePoint3, UnitVector3};
+
+/// The squared distance from the axis, in square millimetres, within which a
+/// profile pole lies on the axis of a revolution.
+const AXIS_POLE_DISTANCE_SQUARED: f64 = 1.0e-24;
+
+impl NurbsSurface {
+    /// The surface that `profile` sweeps about the line through `origin`
+    /// along `axis`. `u` is the profile parameter, and `v` is the spline
+    /// parameter of `turn`: a parameter-space curve that states the angle
+    /// goes through an [`ArcChart`](crate::eval::arc_chart::ArcChart).
+    ///
+    /// The surface keeps the periodic flag of the profile, and `turn_periodic`
+    /// states the flag of `v`. A pole on the axis stays one point for the whole
+    /// turn.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a pole that is not finite and a product of weights that
+    /// underflows.
+    pub fn revolved(
+        profile: &NurbsCurve,
+        origin: Point3,
+        axis: UnitVector3,
+        turn: RationalArc,
+        turn_periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        let axis = *axis.as_raw();
+        let arc: Vec<ArcPole> = turn.poles().collect();
+        let row = |pole: FinitePoint3, weight: NonZeroReal| {
+            let pole = pole.get();
+            let center = origin.translated(axis, pole.vector_from(origin).dot(axis));
+            let radial = pole.vector_from(center);
+            let radial = if radial.dot(radial) <= AXIS_POLE_DISTANCE_SQUARED {
+                Vector3::new(0.0, 0.0, 0.0)
+            } else {
+                radial
+            };
+            let center = [center.x, center.y, center.z];
+            let [x, y] = [radial, axis.cross(radial)].map(<[f64; 3]>::from);
+            arc.iter()
+                .enumerate()
+                .map(|(index, turned)| {
+                    Ok(WeightedPole3 {
+                        point: Point3::from(turned.on(center, x, y)),
+                        weight: admit_weight("poles", index, weight.get() * turned.weight.get())?,
+                    })
+                })
+                .collect::<Result<Vec<_>, NurbsError>>()
+        };
+        let rows = match profile.pole_rows() {
+            NurbsPoles3::Polynomial { points } => points
+                .iter()
+                .map(|point| row(*point, NonZeroReal::ONE))
+                .collect::<Result<_, _>>()?,
+            NurbsPoles3::Rational { points } => points
+                .iter()
+                .map(|pole| row(pole.point, pole.weight))
+                .collect::<Result<_, _>>()?,
+        };
+        Self::new(
+            NurbsSurfaceAxis::new(
+                profile.degree(),
+                profile.knots().clone(),
+                profile.periodic(),
+            ),
+            NurbsSurfaceAxis::new(2, turn.knots(), turn_periodic),
+            NurbsPoleGrid::Rational { rows },
+            false,
+        )
+    }
+
+    /// The surface `profile(u) + v·direction`, with `v` in `range`. The surface
+    /// keeps the periodic flag of the profile.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a pole that is not finite and a range that does not increase.
+    pub fn extruded(
+        profile: &NurbsCurve,
+        direction: Vector3,
+        range: [f64; 2],
+    ) -> Result<Self, NurbsError> {
+        let [start, end] = range;
+        if start.partial_cmp(&end) != Some(std::cmp::Ordering::Less) {
+            return Err(NurbsError::Structure(format!(
+                "the path from {start} to {end} does not increase"
+            )));
+        }
+        let moved = |pole: FinitePoint3| range.map(|v| pole.get().translated(direction, v));
+        let poles = match profile.pole_rows() {
+            NurbsPoles3::Polynomial { points } => NurbsPoleGrid::Polynomial {
+                rows: points.iter().map(|pole| moved(*pole).to_vec()).collect(),
+            },
+            NurbsPoles3::Rational { points } => NurbsPoleGrid::Rational {
+                rows: points
+                    .iter()
+                    .map(|&WeightedPole3 { point, weight }| {
+                        moved(point)
+                            .map(|point| WeightedPole3 { point, weight })
+                            .to_vec()
+                    })
+                    .collect(),
+            },
+        };
+        Self::new(
+            NurbsSurfaceAxis::new(
+                profile.degree(),
+                profile.knots().clone(),
+                profile.periodic(),
+            ),
+            NurbsSurfaceAxis::new(1, vec![start, start, end, end], false),
+            poles,
+            false,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests;

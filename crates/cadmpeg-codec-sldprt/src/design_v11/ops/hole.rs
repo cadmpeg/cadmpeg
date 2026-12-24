@@ -1256,7 +1256,7 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
                 let profile = sketch
                     .and_then(|sketch| Some((sketch, hole_profile(context, sketch)?.into_hole())));
                 let family = || context.read.hole_data(hole).family.value();
-                thread_major_diameter(hole, profile, family)
+                thread_major_diameter(hole, profile.as_ref(), family)
             })
             .collect::<Vec<_>>();
         threads.dedup_by(|(later, major), (kept, shown)| {

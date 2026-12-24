@@ -2,7 +2,6 @@
 //! Chart functions of class-`0x9b` p-curves, and the rational arcs that state
 //! circles, ellipses, and plane sections in the chart of a face.
 
-use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, PlaneSurface};
 use cadmpeg_ir::geometry::pcurve::{
@@ -490,30 +489,14 @@ impl E5Arc {
         let (first, last) = (*breaks.first()?, *breaks.last()?);
         let middle = (first + last) * 0.5;
         let sign = combine(self.weight, [1.0, middle.cos(), middle.sin()]).signum();
-        let mut bases = vec![[1.0, first.cos(), first.sin()]];
-        let mut knots = vec![first; 3];
-        for pair in breaks.windows(2) {
-            let span = pair[1] - pair[0];
-            let count = (span / std::f64::consts::FRAC_PI_2).ceil();
-            if !span.is_finite() || span <= 0.0 || count > crate::MAX_EXACT_ARC_SPANS {
-                return None;
-            }
-            let count = truncate_f64_to_usize(count).filter(|count| *count > 0)?;
-            let step = span / f64_from_index(count)?;
-            for index in 0..count {
-                let start = pair[0] + f64_from_index(index)? * step;
-                let end = if index + 1 == count {
-                    pair[1]
-                } else {
-                    start + step
-                };
-                let middle = (start + end) * 0.5;
-                bases.push([(step * 0.5).cos(), middle.cos(), middle.sin()]);
-                bases.push([1.0, end.cos(), end.sin()]);
-                knots.extend([end; 2]);
-            }
-        }
-        knots.push(last);
+        let (poles, knots) = crate::nurbs::arc_through_breaks(breaks, |angle| angle)?;
+        let bases = poles
+            .iter()
+            .map(|pole| {
+                let weight = pole.weight.get();
+                [weight, weight * pole.x, weight * pole.y]
+            })
+            .collect::<Vec<_>>();
         let weights = bases
             .iter()
             .map(|basis| Some(sign * combine(self.weight, *basis)).filter(|weight| *weight > 0.0))

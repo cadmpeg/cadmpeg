@@ -26,6 +26,7 @@ pub mod geometry;
 pub mod given_up;
 pub mod key_maps;
 mod line_pcurves;
+pub mod loss;
 mod predecode;
 pub mod records;
 mod sheet_components;
@@ -43,7 +44,7 @@ use crate::nurbs::proc_curve::ProceduralCurveConstruction;
 use crate::nurbs::proc_surface::DecodedProceduralSurface;
 use crate::sab::Record;
 use cadmpeg_core::decode::ScratchContext;
-use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
+use cadmpeg_ir::attributes::SourceAttribute;
 use cadmpeg_ir::geometry::{
     pcurve::{Pcurve, PcurveGeometry},
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, Surface, SurfaceGeometry,
@@ -65,7 +66,6 @@ use self::annotations::{
     emit_annotation_records_dense, emit_unknown_annotation_records_dense, AnnotationDenseInputs,
     AnnotationRecord,
 };
-use self::attributes::attribute_owner;
 use self::emit::{
     count_other_records_dense, emit_attributes_dense, emit_carrier_records_dense,
     emit_coedges_dense, emit_containers_dense, emit_edges_dense, emit_faces_dense,
@@ -403,7 +403,7 @@ impl AsmBrep {
         self.order = None;
         macro_rules! append_vecs {
             ($($field:ident),+ $(,)?) => {
-                $((self.$field).append(&mut other.$field);)+
+                $(append_vec(&mut self.$field, &mut other.$field);)+
             };
         }
         append_vecs!(
@@ -442,6 +442,16 @@ impl AsmBrep {
             approximated_procedural_curve_edges,
         );
         self.stats.merge(&other.stats);
+    }
+}
+
+/// Moves the elements of `from` to the end of `to`, without a copy where
+/// `to` is empty.
+pub fn append_vec<T>(to: &mut Vec<T>, from: &mut Vec<T>) {
+    if to.is_empty() {
+        std::mem::swap(to, from);
+    } else {
+        to.append(from);
     }
 }
 
@@ -498,11 +508,11 @@ struct Carriers {
 /// Record indices reached from kept faces by the shell/loop/coedge walk,
 /// grouped by entity kind. Every emit pass filters `records` against these
 /// sets so only reachable entities appear in the output.
+#[cfg(test)]
 #[derive(Default)]
-pub struct Reachable {
+struct Reachable {
     neutral: bool,
-    /// Face slots admitted by the face pass.
-    pub faces: FastSet<i64>,
+    faces: FastSet<i64>,
     loops: FastSet<i64>,
     coedges: FastSet<i64>,
     edges: FastSet<i64>,
@@ -522,7 +532,7 @@ pub struct Reachable {
 /// Wire-edge and free-vertex reachability collected per shell during the
 /// topology walk, consumed when emitting shell containers.
 #[derive(Default)]
-pub struct WireShellTopology {
+struct WireShellTopology {
     wire_edges_by_shell: FastMap<i64, Vec<i64>>,
     free_vertices_by_shell: FastMap<i64, Vec<i64>>,
     saved_free_edges: Vec<i64>,
@@ -1148,13 +1158,7 @@ fn decode_graph_with_workers(
                 format,
             };
             if matches!(purpose, Purpose::Inspect(_)) {
-                emit_unknown_annotation_records_dense(
-                    ctx,
-                    &mut out,
-                    records,
-                    &ann_inputs,
-                    &mut id_cache,
-                )?;
+                emit_unknown_annotation_records_dense(ctx, &mut out, records, &ann_inputs)?;
             } else if keep {
                 let emit = if reach_bits.neutral {
                     emit_annotation_records_dense::<true>
@@ -1178,55 +1182,6 @@ fn decode_graph_with_workers(
     out.mark(units::Pass::End, 0);
 
     Ok(out)
-}
-
-#[derive(Default)]
-struct AttributeChains {
-    resolved: FastMap<i64, Option<AttributeTarget>>,
-    path: Vec<i64>,
-}
-
-impl AttributeChains {
-    fn resolve(
-        &mut self,
-        mut owner: i64,
-        mut step: impl FnMut(i64) -> Result<AttributeTarget, Option<i64>>,
-    ) -> Option<AttributeTarget> {
-        let target = loop {
-            if let Some(cached) = self.resolved.get(&owner) {
-                break cached.clone();
-            }
-            // An unfinished visit resolves to no target if the chain cycles.
-            self.resolved.insert(owner, None);
-            self.path.push(owner);
-            match step(owner) {
-                Ok(target) => break Some(target),
-                Err(Some(next)) => owner = next,
-                Err(None) => break None,
-            }
-        };
-        for index in self.path.drain(..) {
-            self.resolved.insert(index, target.clone());
-        }
-        target
-    }
-}
-
-fn inherited_attribute_target<S: std::hash::BuildHasher>(
-    owner: i64,
-    by_index: &HashMap<i64, &Record, impl std::hash::BuildHasher>,
-    targets: &HashMap<i64, AttributeTarget, S>,
-    chains: &mut AttributeChains,
-) -> Option<AttributeTarget> {
-    chains.resolve(owner, |index| {
-        targets.get(&index).cloned().ok_or_else(|| {
-            let attribute = by_index.get(&index)?;
-            if !attribute.is_attribute() {
-                return None;
-            }
-            attribute_owner(attribute)
-        })
-    })
 }
 
 #[cfg(test)]

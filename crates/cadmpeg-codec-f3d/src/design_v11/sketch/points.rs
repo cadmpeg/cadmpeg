@@ -11,15 +11,13 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::stated_relation::{CurvePoint, EntityClass, Place, SketchPlaces};
-use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::Incidence;
 use crate::design::sketches::{runs_clockwise, SketchEntity as Stored};
 use crate::loss::F3dLossCode;
-use cadmpeg_core::collections::unique_values;
+use cadmpeg_core::decode::unique_index;
 
 /// The role of `point` of `curve` in the neutral model, which ends an arc
 /// that runs clockwise where its record starts it.
@@ -38,57 +36,31 @@ fn position_on(
     curve: &PlanarCurve,
     point: CurvePoint,
 ) -> Result<Option<FinitePoint2>, ResourceLimit> {
-    let end = |[start, end]: [f64; 2]| match point {
-        CurvePoint::Start => Some(start),
-        CurvePoint::End => Some(end),
-        CurvePoint::Center => None,
+    let PlanarCurve::Nurbs(curve) = curve else {
+        // The stored curve has its ends in the order of its record.
+        return Ok(curve.role_point(&point.role()).and_then(FinitePoint2::new));
     };
-    Ok(match (curve, point) {
-        (PlanarCurve::Line { start, .. }, CurvePoint::Start) => Some(*start),
-        (PlanarCurve::Line { end, .. }, CurvePoint::End) => Some(*end),
-        (
-            PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. },
-            CurvePoint::Center,
-        ) => Some(*center),
-        (
-            PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end: stop,
-            },
-            _,
-        ) => end([start.get(), stop.get()]).and_then(|angle| {
-            let (sin, cos) = angle.portable_sin_cos();
-            FinitePoint2::new(Point2 {
-                u: center.u + radius.get() * cos,
-                v: center.v + radius.get() * sin,
-            })
-        }),
-        (PlanarCurve::Nurbs(curve), _) => {
-            let poles = curve.pole_rows();
-            let knots = curve.knots().as_slice();
-            let domain = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-                curve.degree(),
-                knots,
-                poles.count(),
-            );
-            match domain.and_then(|domain| end(domain.endpoints())) {
-                Some(parameter) => {
-                    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
-                        ctx,
-                        curve.degree(),
-                        knots,
-                        &poles.raw_points(),
-                        poles.weights().as_deref(),
-                        parameter,
-                    ))?
-                }
-                None => None,
-            }
-        }
-        _ => None,
-    })
+    let poles = curve.pole_rows();
+    let knots = curve.knots().as_slice();
+    let Some(domain) =
+        cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(curve.degree(), knots, poles.count())
+    else {
+        return Ok(None);
+    };
+    let [start, end] = domain.endpoints();
+    let parameter = match point {
+        CurvePoint::Start => start,
+        CurvePoint::End => end,
+        CurvePoint::Center => return Ok(None),
+    };
+    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
+        ctx,
+        curve.degree(),
+        knots,
+        &poles.raw_points(),
+        poles.weights().as_deref(),
+        parameter,
+    ))
 }
 
 /// The point that a relation names on a curve: the point entity there, and
@@ -134,7 +106,7 @@ impl<'a> Points<'a> {
                 .iter()
                 .map(|entity| (entity.id(), *entity))
                 .collect(),
-            records: unique_values(
+            records: unique_index(
                 entities
                     .iter()
                     .filter_map(|entity| Some((entity.native_ref.as_deref()?, *entity))),

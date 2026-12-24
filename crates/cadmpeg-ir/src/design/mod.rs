@@ -43,4 +43,4 @@ pub mod units;
 pub mod walk;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

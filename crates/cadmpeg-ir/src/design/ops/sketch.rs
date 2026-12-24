@@ -36,6 +36,7 @@ use crate::design::selection::{BoundaryUse, OrderedSelection, PrincipalEntity, S
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
 use crate::ids::Identity;
+use crate::math::{portable::Portable, Point2};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use crate::topology::IncreasingParameterInterval;
 use crate::transform::Transform2;
@@ -615,6 +616,46 @@ pub enum PlanarCurve {
     Spatial(SpatialCurve),
 }
 
+impl PlanarCurve {
+    /// The point that `role` names on the curve: an end of a segment or an
+    /// arc, or the center of a circle, an arc, an ellipse, or a hyperbola.
+    /// `None` for every other role, and for an end of another curve.
+    #[must_use]
+    pub fn role_point(&self, role: &DefiningRole) -> Option<Point2> {
+        match (self, role) {
+            (Self::Line { start, .. }, DefiningRole::Start) => Some(start.get()),
+            (Self::Line { end, .. }, DefiningRole::End) => Some(end.get()),
+            (
+                Self::Circle { center, .. }
+                | Self::Arc { center, .. }
+                | Self::Ellipse { center, .. }
+                | Self::Hyperbola { center, .. },
+                DefiningRole::Center,
+            ) => Some(center.get()),
+            (
+                Self::Arc {
+                    center,
+                    radius,
+                    start,
+                    end,
+                },
+                DefiningRole::Start | DefiningRole::End,
+            ) => {
+                let angle = if matches!(role, DefiningRole::Start) {
+                    start.get()
+                } else {
+                    end.get()
+                };
+                Some(Point2 {
+                    u: radius.get().mul_add(angle.portable_cos(), center.u),
+                    v: radius.get().mul_add(angle.portable_sin(), center.v),
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
 /// The axes of an ellipse. Its point at the parameter `t` is the center plus
 /// `radii[0]` times `cos t` along the direction at `angle`, plus `radii[1]`
 /// times `sin t` along that direction turned a quarter counterclockwise.
@@ -645,6 +686,17 @@ impl EllipseAxes {
             angle: self.angle + quarter,
             radii: [self.radii[1], self.radii[0]],
             range: self.range.map(|range| range.map(|end| end - quarter)),
+        }
+    }
+
+    /// The direction of the larger radius when `first` is the direction of
+    /// the first axis.
+    #[must_use]
+    pub fn major_direction(self, first: UnitVector2) -> UnitVector2 {
+        if self.is_minor_first() {
+            first.quarter_turn()
+        } else {
+            first
         }
     }
 }

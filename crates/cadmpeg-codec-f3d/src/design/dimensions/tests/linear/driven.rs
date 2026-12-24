@@ -296,8 +296,7 @@ fn the_parameter_of_a_driven_dimension_states_it_is_driven() {
                     ..Default::default()
                 },
                 &mut Vec::new(),
-            )
-            .unwrap();
+            );
             let [parameter] = parameters.as_slice() else {
                 panic!("one parameter: {parameters:?}")
             };
