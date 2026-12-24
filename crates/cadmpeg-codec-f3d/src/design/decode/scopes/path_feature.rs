@@ -2,7 +2,8 @@
 //! Exact path-feature construction scopes.
 
 use super::fixed_parameters::{
-    referenced_revolve_angle_owner, to_object_revolve_owner, unique_revolve_angle_owner,
+    opposite_revolve_angle_owner, referenced_revolve_angle_owner, to_object_revolve_owner,
+    unique_revolve_angle_owner,
 };
 use super::parameter_scope::parameter_scope_payload_length;
 use super::shared_frames::exact_fixed_scalar;
@@ -22,6 +23,7 @@ use crate::layout::short_six_lane_sweep_controls as short_sweep;
 use crate::layout::six_lane_sweep_controls as six_lane_sweep;
 use crate::layout::standard_loft_operation_prefix as standard_loft;
 use crate::layout::standard_sweep_prologue as standard_sweep;
+use crate::layout::symmetric_boolean_revolve_prologue as symmetric_boolean;
 use crate::layout::three_flag_compact_loft_operation_prefix as three_flag_compact_loft;
 use crate::layout::three_flag_standard_loft_operation_prefix as three_flag_standard_loft;
 use crate::layout::two_lane_sweep_controls as two_lane_sweep;
@@ -127,6 +129,80 @@ fn two_sided_revolve_construction(
             reversed: false,
         },
     ))
+}
+
+/// Token-independent frame length of a Symmetric Boolean `Revolve` scope
+/// without a Project Axis flag.
+const SYMMETRIC_BOOLEAN_REVOLVE_LENGTH: u64 = 388;
+
+/// A Symmetric fixed-angle `Revolve` scope that joins, cuts or intersects, in
+/// the frame without a Project Axis flag. Its two owners hold one angle, or a
+/// full turn and zero.
+fn symmetric_boolean_revolve_construction(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    parameter_owners: &[DesignParameterOwner],
+    start: usize,
+) -> Option<path_features::DesignRevolveConstruction> {
+    if design_feature_family(&scope.kind())? != DesignFeatureFamily::Revolve
+        || parameter_scope_payload_length(scope) != Some(SYMMETRIC_BOOLEAN_REVOLVE_LENGTH)
+        || scope.reference_members().len() != 9
+        || bytes.get(start + symmetric_boolean::MARKER) != Some(&1)
+        || View::u32_le_at(bytes, start + symmetric_boolean::ZERO_VALUE) != Some(0)
+        || View::u32_le_at(bytes, start + symmetric_boolean::EXTENT_KIND) != Some(2)
+        || bytes.get(start + symmetric_boolean::DIRECTION_KIND) != Some(&0)
+        || bytes.get(start + symmetric_boolean::SYMMETRIC) != Some(&1)
+        || bytes.get(start + symmetric_boolean::TWO_SIDES) != Some(&0)
+    {
+        return None;
+    }
+    let operation_offset = start + symmetric_boolean::OPERATION;
+    let operation = extrude_operation_at(bytes, operation_offset)
+        .filter(|operation| *operation != DesignExtrudeOperation::NewBody)?;
+    let solid = match bytes.get(start + symmetric_boolean::SOLID)? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let angle_record_index =
+        marked_record_reference(bytes, start + symmetric_boolean::ANGLE_REFERENCE_MARKER)?;
+    let opposite_record_index = marked_record_reference(
+        bytes,
+        start + symmetric_boolean::OPPOSITE_ANGLE_REFERENCE_MARKER,
+    )?;
+    let angle = unique_revolve_angle_owner(scope, parameter_owners, Some(angle_record_index), 0)?;
+    let opposite = opposite_revolve_angle_owner(scope, parameter_owners, opposite_record_index)?;
+    let travel = cadmpeg_ir::scalar::PositiveAngle::new(angle.evaluated_value().get())?;
+    let against = opposite.evaluated_value().get();
+    let (opposite_angle, second_side) = if against == travel.get() {
+        let side = path_features::DesignRevolveSecondSide {
+            symmetric: true,
+            angle: travel,
+            angle_record_index: opposite_record_index,
+            angle_offset: opposite.evaluated_value_offset(),
+        };
+        (None, Some(side))
+    } else if against == 0.0 && (travel.get() - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE
+    {
+        let zero = Located {
+            value: opposite_record_index,
+            offset: opposite.evaluated_value_offset(),
+        };
+        (Some(zero), None)
+    } else {
+        return None;
+    };
+    Some(path_features::DesignRevolveConstruction {
+        operation,
+        operation_offset: u64::try_from(operation_offset).ok()?,
+        travel: path_features::DesignRevolveTravel::Angle(travel),
+        angle_record_index,
+        angle_offset: angle.evaluated_value_offset(),
+        opposite_angle,
+        second_side,
+        solid: Some(solid),
+        reversed: false,
+    })
 }
 
 /// Largest difference from `2π` at which a referenced angle is a full turn.
@@ -842,6 +918,11 @@ pub(super) fn exact_path_feature_construction(
     };
     if let Some(construction) = two_sided_revolve_construction(bytes, scope, parameter_owners) {
         return Some(construction);
+    }
+    if let Some(construction) =
+        symmetric_boolean_revolve_construction(bytes, scope, parameter_owners, start)
+    {
+        return Some(DesignPathFeatureConstruction::Revolve(construction));
     }
     if let Some(construction) =
         referenced_angle_revolve_construction(bytes, scope, parameter_owners, start)
