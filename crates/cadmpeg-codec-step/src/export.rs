@@ -4292,8 +4292,8 @@ impl<'a> Builder<'a> {
             if !self.curve_refs.contains_key(curve.id.as_str())
                 && !self.point_loop_curves.contains(curve.id.as_str())
                 && !self.loose.contains(CarrierRef::Curve(&curve.id))
-                && !(self.consumed_curves.contains(curve.id.as_str())
-                    && !used.contains(CarrierRef::Curve(&curve.id)))
+                && (used.contains(CarrierRef::Curve(&curve.id))
+                    || !self.consumed_curves.contains(curve.id.as_str()))
             {
                 self.unwritten_geometry_carriers
                     .insert(curve.id.as_str().to_owned());
