@@ -1677,6 +1677,13 @@ fn patch_nurbs_surface_record(
     ] {
         refuse_shape_change(record, what, changed)?;
     }
+    for (offset, degree) in layout
+        .degree_value_offsets
+        .into_iter()
+        .zip([surface.u_degree(), surface.v_degree()])
+    {
+        AsmEditSet::patch_degree(bytes, record.offset + offset, stream_width, degree)?;
+    }
     AsmEditSet::patch_knot_structure(
         bytes,
         record.offset,
@@ -1691,13 +1698,6 @@ fn patch_nurbs_surface_record(
         surface.v_knots(),
         stream_width,
     )?;
-    for (offset, degree) in layout
-        .degree_value_offsets
-        .into_iter()
-        .zip([surface.u_degree(), surface.v_degree()])
-    {
-        AsmEditSet::patch_degree(bytes, record.offset + offset, stream_width, degree)?;
-    }
     if let Some(periodic) = edit.periodic {
         for (offset, periodic) in layout.periodic_value_offsets.into_iter().zip(periodic) {
             let at = record.offset + offset;
@@ -1774,6 +1774,8 @@ fn patch_nurbs_curve_record(
         "rational form",
         discriminant(layout.curve.pole_rows()) != discriminant(curve.pole_rows()),
     )?;
+    let degree_at = record.offset + layout.degree_value_offset;
+    AsmEditSet::patch_degree(bytes, degree_at, stream_width, curve.degree())?;
     AsmEditSet::patch_knot_structure(
         bytes,
         record.offset,
@@ -1781,8 +1783,6 @@ fn patch_nurbs_curve_record(
         curve.knots(),
         stream_width,
     )?;
-    let degree_at = record.offset + layout.degree_value_offset;
-    AsmEditSet::patch_degree(bytes, degree_at, stream_width, curve.degree())?;
     if let Some(periodic) = edit.periodic {
         let periodic = if periodic { 2i64 } else { 0i64 };
         let periodic_at = record.offset + layout.periodic_value_offset;
@@ -1948,6 +1948,8 @@ fn patch_nurbs_pcurve_record(
         "rational form",
         layout.rational() != nurbs.weights().is_some(),
     )?;
+    let at = scope.start + layout.degree_value_offset;
+    AsmEditSet::patch_degree(bytes, at, stream_width, nurbs.degree())?;
     AsmEditSet::patch_knot_structure(
         bytes,
         scope.start,
@@ -1955,8 +1957,6 @@ fn patch_nurbs_pcurve_record(
         nurbs.knots(),
         stream_width,
     )?;
-    let at = scope.start + layout.degree_value_offset;
-    AsmEditSet::patch_degree(bytes, at, stream_width, nurbs.degree())?;
     if let Some(periodic) = edit.periodic() {
         let value = if periodic { 2i64 } else { 0i64 };
         let at = scope.start + layout.periodic_value_offset;
