@@ -272,16 +272,18 @@ pub(in crate::design_v11) fn apply_plane_starts(
 }
 
 /// State the radius law of each variable fillet whose blend in `geometry`
-/// proves it, and mark it in `annotations` as derived. `makers` holds the
-/// position in `features` of the feature that made each face.
+/// proves it, and mark it in `annotations` as derived. `parameters` states the
+/// radii, and `makers` holds the position in `features` of the feature that made
+/// each face.
 pub(in crate::design_v11) fn apply_radius_laws(
     features: &mut [Feature],
+    parameters: &[DesignParameter],
     makers: &HashMap<&FaceId, usize>,
     geometry: &Topology,
     annotations: &mut Annotations,
 ) -> Result<(), CodecError> {
-    let stated =
-        radius_law::apply(features, makers, geometry).map_err(CodecError::ResourceLimit)?;
+    let stated = radius_law::apply(features, parameters, makers, geometry)
+        .map_err(CodecError::ResourceLimit)?;
     let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
     for (feature, field) in stated {
         builder.derived_field(&feature, field);

@@ -155,14 +155,18 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         owner_entity: 3,
     })
     .unwrap();
-    let group = DesignNewComponent::try_new(
-        format!("{stream}:design-new-component#100"),
-        100,
-        10,
-        11,
-        200,
-        12,
-    )
+    let group = DesignNewComponent {
+        id: format!("{stream}:design-new-component#100"),
+        byte_offset: 100,
+        record_index: 10,
+        rows: Vec::new(),
+        step_record_index: 11,
+        step_byte_offset: 200,
+        occurrence_record_index: 12,
+        no_result: false,
+        rolled_back: false,
+    }
+    .admit()
     .unwrap();
     let mut cut = super::super::body::tests::scope_at(
         DesignFeatureKind::try_from("CutPaste".to_owned()).unwrap(),

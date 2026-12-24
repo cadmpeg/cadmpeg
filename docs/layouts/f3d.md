@@ -359,6 +359,22 @@ Parsed by:
 | 21 | 11 | `leading_reference` | `bytes[11]` | little | spec | a marked record reference occurs at offset 21 |
 | 32 | 4 | `vertex_count` | `u32` | little | spec | A u32 vertex count at offset 32 |
 
+## `design_decal_placement_typed_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 76 B
+
+Assumed prefix through the vertex count of a record with typed references (DR-484). The counted f32 pairs start at byte 76.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/decal.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | derived | Assumed for a record with typed references (DR-484). |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | derived | Assumed for a record with typed references (DR-484). |
+| 21 | 51 | `leading_reference` | `bytes[51]` | little | derived | A typed local reference has 51 bytes in place of eleven (DR-484). |
+| 72 | 4 | `vertex_count` | `u32` | little | derived | The count follows the 51-byte leading reference at offset 21 (DR-484). |
+
 ## `design_decal_image_asset_record`
 
 Spec §3.1 · layout: byte offsets · size: 30 B
@@ -4085,6 +4101,25 @@ Offsets are relative to the primary indexed header. The first GUID follows the c
 | 151 | 6 | `scope_reference_field` | `bytes[6]` | little | spec | with six zero bytes |
 | 157 | 4 | `history_state` | `u32` | little | spec | the current history-state u32 at offset 157 names the committed state |
 | 161 | 4 | `kind_length` | `u32` | little | spec | u32 kind length at offset 161 |
+
+## `base_feature_property_zero_body`
+
+Spec §3.1 · layout: byte offsets · size: 86 B
+
+Offsets are relative to the primary indexed header. The fields after the shared-metadata marker are those of base_feature_wide_shifted_zero_body, each 49 bytes later.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/base_feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | The property zero-body form stores a property block: offsets 11 through 19 are zero |
+| 20 | 54 | `property_block` | `bytes[54]` | little | spec | the property block at offset 20 has one entry named `TagBodyBasedOnFaces` |
+| 74 | 4 | `zero_run_4` | `bytes[4]` | little | spec | bytes 74 through 77 are zero |
+| 78 | 1 | `zero_body_marker` | `u8` | little | spec | byte 78 is `u8 1` |
+| 79 | 6 | `zero_run_6` | `bytes[6]` | little | spec | bytes 79 through 84 are zero |
+| 85 | 1 | `shared_metadata_marker` | `u8` | little | spec | The shared-metadata marker is at offset 85 |
 
 ## `base_feature_result_body_entry`
 
@@ -7941,41 +7976,21 @@ Unstated regions:
 
 ## `new_component_group_prefix`
 
-Spec §3.1 · layout: byte offsets · size: 36 B
+Spec §3.1 · layout: byte offsets · size: 21 B
 
-The prefix ends after the local occurrence-step reference; the group continues.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/new_component.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Fourteen zero bytes follow its eleven-byte indexed header |
-| 25 | 11 | `step_reference` | `bytes[11]` | little | spec | a marked local reference to its occurrence step starts at offset 25 |
-
-Unstated regions:
-
-- `11..25` (14 B): The bytes before the occurrence-step reference are zero.
-
-## `new_component_group_prefix_flagged`
-
-Spec §3.1 · layout: byte offsets · size: 40 B
-
-The prefix ends after the local occurrence-step reference; the group continues.
+The prefix ends after the flag; the row list follows.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/new_component.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A flagged group has nine zero bytes after its indexed header |
-| 20 | 1 | `extension_flag` | `u8` | little | spec | `u8 1` at offset 20 · value `1` |
-| 29 | 11 | `step_reference` | `bytes[11]` | little | spec | the marked step reference, which starts at offset 29 |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Nine zero bytes follow its eleven-byte indexed header |
+| 20 | 1 | `flag` | `u8` | little | spec | a flag byte `0` or `1` is at offset 20 |
 
 Unstated regions:
 
 - `11..20` (9 B): Nine zero bytes follow the indexed header.
-- `21..29` (8 B): Eight zero bytes follow the extension flag.
 
 ## `derived_instance_relation_310_57`
 
@@ -9234,7 +9249,7 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 196 B
 
-Offsets are relative to the u32 feature ordinal that begins the fixed scope tail after the LP-UTF16 kind.
+Offsets are relative to the u32 feature ordinal that begins the fixed scope tail after the LP-UTF16 kind. In a `Base Feature` scope that a paste object owns, a 51-byte typed reference to the object stands at offset 194 in place of the null reference slot, and the size is 246.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs`

@@ -2,14 +2,16 @@
 //! The radius law of a variable fillet: the law that each specimen states, and
 //! one changed copy of `P04d` for each condition of the proof that can fail.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::names::{GenerationRole, TopoName};
 use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
 use cadmpeg_ir::design::ops::shared::Interpolation;
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::blend_rails::BlendRails;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -18,16 +20,17 @@ use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{EdgeCarrier, ParameterInterval};
 
-use super::history::{has_loss, operation};
+use super::history::{face_of_name, has_loss, operation};
 use super::{decode, specimens, BOX_HALF_X, BOX_HALF_Y, BOX_HEIGHT, P04D};
 use crate::autograph::Autograph;
 use crate::design::mint;
 use crate::history::{End, Feature, History, Operation};
 use crate::loss::AlibreLossCode;
-use crate::radius_law::is_linear;
+use crate::radius_law::{prove, Radius, Stored};
 use crate::selections::Selections;
 
 const LAW_FIELD: &str = "definition.operation.value.sets.0.section.size.value.law";
+const START_FIELD: &str = "definition.operation.value.sets.0.section.size.value.chain_start";
 
 /// The records of the `AUTOGRAPH_DATA` stream of `P04d`.
 const RECORDS: [&str; 8] = [
@@ -46,13 +49,12 @@ const BLEND_RECORD: &str = "#6{512,0,2,0,7,F[{513,0,0[#2][#3]}]}";
 fn a_specimen_states_a_linear_radius_where_its_blend_proves_it() {
     let mut seen = 0;
     for (name, bytes) in specimens() {
-        let law = match name {
-            "P04d" | "P04e" | "varfillet_forward" | "varfillet_reversed" => {
-                Some(Interpolation::Linear)
-            }
-            "varfillet_revolve" => None,
-            _ => continue,
-        };
+        if !matches!(
+            name,
+            "P04d" | "P04e" | "varfillet_forward" | "varfillet_reversed" | "varfillet_revolve"
+        ) {
+            continue;
+        }
         seen += 1;
         let result = decode(bytes);
         let FeatureOperation::Fillet(fillet) = operation(result.ir(), "VarFillet3") else {
@@ -64,19 +66,29 @@ fn a_specimen_states_a_linear_radius_where_its_blend_proves_it() {
         let Some(FilletSize::Variable(stations)) = &section.size else {
             panic!("{name}: variable radius");
         };
-        assert_eq!(stations.law, law, "{name}");
-        assert_eq!(
-            has_loss(&result, AlibreLossCode::HistoryVariableFilletLawUnproven),
-            law.is_none(),
+        assert_eq!(stations.law, Some(Interpolation::Linear), "{name}");
+        assert!(
+            !has_loss(&result, AlibreLossCode::HistoryVariableFilletLawUnproven),
             "{name}"
         );
         let annotations =
             cadmpeg_core::serde_erase::json::to_value(&result.source_fidelity().annotations)
                 .unwrap();
+        let annotations = annotations.to_string();
+        assert!(annotations.contains(LAW_FIELD), "{name}: a derived law");
+        // The records give the start of an edge of an extrusion, and only the
+        // blend gives that of the revolution.
         assert_eq!(
-            annotations.to_string().contains(LAW_FIELD),
-            law.is_some(),
-            "{name}: the law is a derived field"
+            annotations.contains(START_FIELD),
+            name == "varfillet_revolve",
+            "{name}"
+        );
+        assert!(
+            !has_loss(
+                &result,
+                AlibreLossCode::HistoryVariableFilletDirectionAssumed
+            ),
+            "{name}"
         );
     }
     assert_eq!(seen, 5);
@@ -86,10 +98,19 @@ fn p04d() -> CadIr {
     decode(P04D).ir().clone()
 }
 
+/// The radii at attributes 3 and 4 of the fillet of `P04d`.
+const RADII: [f64; 2] = [1.0, 3.0];
+
 /// What the proof states for the fillet of `ir`, with the face records
-/// `records` and the edges `signatures`, where the extrusion is a feature
-/// before the fillet if `after_extrusion`.
-fn proven(ir: &CadIr, records: &[&str], signatures: &[&str], after_extrusion: bool) -> bool {
+/// `records`, the edges `signatures`, and the stored radii `radii`, where the
+/// extrusion is a feature before the fillet if `after_extrusion`.
+fn shown(
+    ir: &CadIr,
+    records: &[&str],
+    signatures: &[&str],
+    after_extrusion: bool,
+    radii: [f64; 2],
+) -> Result<Radius, &'static str> {
     let mut stream = Vec::new();
     for record in records {
         stream.extend_from_slice(&u32::try_from(record.len()).unwrap().to_le_bytes());
@@ -130,15 +151,24 @@ fn proven(ir: &CadIr, records: &[&str], signatures: &[&str], after_extrusion: bo
         .iter()
         .map(|signature| (*signature).to_owned())
         .collect::<Vec<_>>();
-    is_linear(
+    let stored = Stored {
+        fillet: &features[1],
+        earlier: &features[..usize::from(after_extrusion)],
+        signatures: &signatures,
+        radii,
+    };
+    prove(
         &BlendRails::new(&ir.geometry),
         &selections,
-        &signatures,
-        &features[1],
-        &features[..usize::from(after_extrusion)],
+        stored,
         ir.tolerances.linear.get(),
     )
     .unwrap()
+}
+
+/// Whether the proof states a law for the stored radii of `P04d`.
+fn proven(ir: &CadIr, records: &[&str], signatures: &[&str], after_extrusion: bool) -> bool {
+    shown(ir, records, signatures, after_extrusion, RADII).is_ok()
 }
 
 /// What the proof states for `ir` with the records of `P04d`.
@@ -246,9 +276,82 @@ fn the_unchanged_specimen_and_straight_rails_prove_a_linear_radius() {
 }
 
 #[test]
-fn a_smooth_rail_proves_no_law() {
+fn a_rail_level_at_both_ends_proves_a_smooth_radius() {
     let smooth = [1.0, 1.0, 3.0, 3.0];
-    assert!(!proven_as_stored(&with_rails(&smooth, &smooth, BOX_HEIGHT)));
+    let ir = with_rails(&smooth, &smooth, BOX_HEIGHT);
+    let radius = shown(&ir, &RECORDS, &["#0"], true, RADII).unwrap();
+    assert_eq!(radius.law, Interpolation::Smooth);
+}
+
+/// The faces of the body at the corner `start`, by the names of `ir`.
+fn corner_faces(ir: &CadIr, start: &Picked) -> BTreeSet<FaceId> {
+    let PickTarget::Entity(TopoName::Meeting { faces, .. }) = &start.target else {
+        panic!("a corner")
+    };
+    let faces = faces.iter().map(|face| face_of_name(ir, face).unwrap());
+    faces.cloned().collect()
+}
+
+#[test]
+fn the_start_is_the_end_with_the_first_stored_radius() {
+    let ir = p04d();
+    let caps = |radii| {
+        let radius = shown(&ir, &RECORDS, &["#0"], true, radii).unwrap();
+        let PickTarget::Entity(TopoName::Meeting { faces, .. }) = radius.start.unwrap().target
+        else {
+            panic!("a corner")
+        };
+        assert_eq!(faces.len(), 3);
+        let roles = faces.into_iter().filter_map(|face| match face {
+            TopoName::Generated { role, .. } => role,
+            _ => None,
+        });
+        roles
+            .filter(|role| *role != GenerationRole::Side)
+            .collect::<Vec<_>>()
+    };
+    // The cap on the sketch plane has the radius 1, and the far cap 3.
+    assert_eq!(caps([1.0, 3.0]), [GenerationRole::Start]);
+    assert_eq!(caps([3.0, 1.0]), [GenerationRole::End]);
+}
+
+#[test]
+fn a_blend_without_the_stored_radii_proves_no_law() {
+    let ir = p04d();
+    for radii in [[1.0, 2.0], [3.0, 3.0]] {
+        assert!(shown(&ir, &RECORDS, &["#0"], true, radii).is_err());
+    }
+}
+
+#[test]
+fn the_blend_beside_a_cylinder_shows_its_start_at_the_smaller_radius() {
+    let (_, bytes) = specimens()
+        .into_iter()
+        .find(|(name, _)| *name == "varfillet_revolve")
+        .unwrap();
+    let result = decode(bytes);
+    let ir = result.ir();
+    let FeatureOperation::Fillet(fillet) = operation(ir, "VarFillet3") else {
+        panic!("fillet");
+    };
+    let [FilletSet::Edges { section, .. }] = fillet.sets.as_slice() else {
+        panic!("one edge set");
+    };
+    let Some(FilletSize::Variable(stations)) = &section.size else {
+        panic!("variable radius");
+    };
+    let Picks::Named(picks) = &stations.chain_start.as_ref().unwrap().picks else {
+        panic!("a named corner");
+    };
+    let [start] = picks.as_slice() else {
+        panic!("one corner");
+    };
+    // Attribute 3 is 1 mm. In the STEP export the border on the plane lies
+    // `20 - sqrt(360)` from the edge at the height 10, which is the radius 1,
+    // and `20 - sqrt(320)` at the height 0, which is the radius 2. The face at
+    // the height 10 has the record `#1`.
+    let expected = ["[#1]", "[#2]", "[#4]"].map(|records| face_of(ir, records));
+    assert_eq!(corner_faces(ir, start), BTreeSet::from(expected));
 }
 
 #[test]

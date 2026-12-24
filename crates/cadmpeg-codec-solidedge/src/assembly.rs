@@ -736,7 +736,7 @@ pub(crate) fn project(
     let mut occurrence_designs = BTreeMap::new();
     for id in ids.into_iter().filter(|id| snapshot.lists(*id)) {
         if stale.contains(&id) {
-            losses.push(SolidEdgeLossCode::AssemblyPatternUnread.note(format!(
+            losses.push(SolidEdgeLossCode::AssemblyPatternCopyExcluded.note(format!(
                 "reference object {id:#x} is a stale pattern copy; it is not an occurrence and \
                  is not transferred"
             )));

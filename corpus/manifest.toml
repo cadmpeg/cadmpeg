@@ -5567,6 +5567,54 @@ sha256 = "c93f661f5c170d57155c0c1fafd0d7cc9348e2f1f2b5b56b067938e9875e7b68"
 notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box at (20, 10, 0) and a cylinder; sketches S1 to S5 on offset, offset-from-face, angle, midplane and tangent construction planes, S6 on the box top face, and S2b on the face-offset plane after its offset changed from 5 to 8 mm. Each sketch origin is the foot of the perpendicular from the design origin to its plane."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.0.2-A02a.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.0.2"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "86b2f88fe068b2a1028ba52acfd351fc53503cefdfe3c43cd2182e14b5721243"
+notes = "CC0 recipe A02a. An assembly of two linked files that are not in the corpus, with a Distance joint between the end face of a pad and a face of a revolution, distance 0; the references start at the assembly."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.0.2-A02b.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.0.2"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "a9feb3a1a511b463921d7b1ab3fb39d1ed308018d4e6468a8cd088d31a7a42d6"
+notes = "CC0 recipe A02b. An assembly of two linked files that are not in the corpus, with a Distance joint between the end face of a pad and a face of a revolution, distance 5 mm; the references start at the assembly."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.1.4-A02a.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "afb68622498e9d8d1ec13bb1322f50d3499d3f0fafb74a84e9df013f12c8d9ce"
+notes = "CC0 recipe A02a. An assembly of two linked files that are not in the corpus, with a Distance joint between the end face of a pad and a face of a revolution, distance 0."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.1.4-A02b.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "74bc4a122ec01d6227e892e812adeb1a04be21c39855904a7dd8883860682868"
+notes = "CC0 recipe A02b. An assembly of two linked files that are not in the corpus, with a Distance joint between the end face of a pad and a face of a revolution, distance 5 mm."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/polar_arrays.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
@@ -5817,6 +5865,18 @@ acquisition_date = "2026-12-23"
 license = "CC0-1.0"
 sha256 = "82fccd6e17edb45650150713043c094517e611f7967545f9dfec84a59fb20c28"
 notes = "CC0 recipe S03b, SheetMetal add-on. S03a with a square corner relief of size 4."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.1.4-S03e.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "e55fe9fdc2cd456b77f71235921f7e62fe06d99b9fd50c7ead94e5e56e8b47d2"
+notes = "CC0 recipe S03e, SheetMetal add-on. S03a with a miter gap of 0.8."
 
 [[file]]
 filename = "freecad_fcstd/fixtures/recipes/1.1.4-S05a.FCStd"

@@ -171,6 +171,9 @@ pub(crate) struct ExactProfiles {
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
     /// The modeled threads that the walk of each lane read.
     threads: HashMap<String, Vec<crate::carchive::reader::WalkedThread>>,
+    /// The names of the flat patterns that the walk of each lane read, each
+    /// with the list of its fixed face.
+    flat_faces: HashMap<String, Vec<(String, Vec<u32>)>>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
     /// The suppression flag fields the walk of each lane read.
     pub(crate) flag_fields: HashMap<String, super::suppression::WalkedFields>,
@@ -490,6 +493,22 @@ impl ExactProfiles {
             .iter()
             .filter(|sweep| sweep.name == name);
         sweeps.next().filter(|_| sweeps.next().is_none())
+    }
+
+    /// Keep the fixed faces of the flat patterns the walk of the lane `lane`
+    /// read.
+    pub(crate) fn insert_flat_faces(&mut self, lane: &str, faces: Vec<(String, Vec<u32>)>) {
+        self.flat_faces.insert(lane.to_owned(), faces);
+    }
+
+    /// The list of the fixed face of the flat pattern named `name` that the
+    /// walk of the lane `lane` read. A stream can hold the object of one flat
+    /// pattern more than once; the objects then name one face.
+    pub(crate) fn flat_face(&self, lane: &str, name: &str) -> Option<&Vec<u32>> {
+        let faces = self.flat_faces.get(lane)?.iter();
+        let mut faces = faces.filter(|(flat, _)| flat == name);
+        let (_, list) = faces.next()?;
+        faces.all(|(_, other)| other == list).then_some(list)
     }
 
     /// Keep the modeled threads the walk of the lane `lane` read.

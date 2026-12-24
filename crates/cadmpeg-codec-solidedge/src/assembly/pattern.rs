@@ -357,28 +357,29 @@ const COPY_ROLE: u8 = 0x40;
 
 /// The reference objects that are not occurrences (§9.14): the references with
 /// the copy role that no copy object, the first of its index in its pattern,
-/// names.
+/// names. A pattern whose layout does not read excludes no reference.
 pub(super) fn stale_references(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeSet<u32> {
     let mut live = BTreeSet::new();
     let mut repeated = BTreeSet::new();
-    // False once a copy list or a listed copy does not read: a reference that
-    // no read copy names can then still be a copy's.
+    // False once a layout, a copy list or a listed copy does not read: a
+    // reference that no read copy names can then still be a copy's.
     let mut complete = true;
     for pattern in cluster
         .objects()
         .filter(|object| types.class_name(object.form, object.flags) == Some(PATTERN_CLASS))
     {
-        let circular = matches!(
-            pattern_layout(cluster, types, &pattern),
-            Ok(PatternLayout::Circular(_))
-        );
+        // The layout states what the indices count, so without it no index
+        // repeats another.
+        let layout = pattern_layout(cluster, types, &pattern).ok();
+        complete &= layout.is_some();
+        let circular = matches!(layout, Some(PatternLayout::Circular(_)));
         let Some(copies) = listed_copies(cluster, types, &pattern, circular) else {
             complete = false;
             continue;
         };
         for copy in copies {
             match copy.read {
-                Ok((reference, _)) if copy.instance => live.insert(reference),
+                Ok((reference, _)) if layout.is_none() || copy.instance => live.insert(reference),
                 Ok((reference, _)) => repeated.insert(reference),
                 Err(_) => {
                     complete = false;

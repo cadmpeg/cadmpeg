@@ -48,6 +48,7 @@ mod fast_index_and_lpt;
 mod later_curve_boundary;
 mod loft_sketch_profile_binding;
 mod native_profile_picks;
+mod only_profile;
 mod resolution_rules;
 mod revolve_axis;
 mod selection_fixtures;

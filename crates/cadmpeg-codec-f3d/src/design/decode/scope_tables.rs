@@ -21,7 +21,7 @@ const PERSISTENT_ID_TABLE_TYPE: &str = "5D89B935-3F04-4CAB-81F5-E7B309E7E13F";
 const LINKED_SCOPE_TABLE_TYPE: &str = "12D00AC0-B828-48C8-9740-80C4D992DB65";
 const RESULT_OWNER_TYPE: &str = "493A89BA-E146-498D-9033-2783FE727AF4";
 const TIMELINE_CONTEXT_TYPE: &str = "C3423E04-7E85-4B44-8E31-A5FA9C100052";
-const RESULT_COMPANION_TYPE: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
+pub(super) const RESULT_COMPANION_TYPE: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 /// The base type of the records that a scope owns. Its version 2 adds one
 /// byte to each of them.
 pub(super) const SCOPE_MEMBER_TYPE: &str = "A0A15D26-1F3B-4120-A3F1-9CDDA189AB74";
@@ -34,7 +34,7 @@ const ZERO_RUN: usize = 10;
 const RESULT_RUNS: usize = 5;
 const SKETCH_RUN: usize = 3;
 /// The width of the shortest reference.
-const REFERENCE_LEN: usize = 11;
+pub(super) const REFERENCE_LEN: usize = 11;
 
 /// The scope record of each persistent identity of a Design stream.
 pub(crate) type PersistentIdentities = BTreeMap<u64, u32>;
@@ -72,15 +72,51 @@ pub(super) fn member_byte_of_version(version: u32) -> Option<bool> {
     }
 }
 
-/// A cursor over one record of a segment whose type table is `types`.
-struct Fields<'a> {
-    bytes: &'a [u8],
-    at: usize,
-    types: &'a HashMap<u64, &'a str>,
+/// The types that the type table of a segment registers for each record.
+pub(super) struct RegisteredTypes<'a>(HashMap<u64, Vec<&'a str>>);
+
+impl<'a> RegisteredTypes<'a> {
+    pub(super) fn new(meta: &'a MetaStream) -> Self {
+        let mut types = HashMap::<u64, Vec<&str>>::new();
+        for row in &meta.types {
+            for &entity in row.entities.values() {
+                types
+                    .entry(entity)
+                    .or_default()
+                    .push(row.type_guid.as_str());
+            }
+        }
+        Self(types)
+    }
+
+    pub(super) fn has(&self, record: u64, guid: &str) -> bool {
+        self.0
+            .get(&record)
+            .is_some_and(|types| types.iter().any(|found| found.eq_ignore_ascii_case(guid)))
+    }
 }
 
-impl Fields<'_> {
-    fn zeros(&mut self, len: usize) -> Option<()> {
+/// A cursor over one record of a segment whose type table is `types`.
+pub(super) struct Fields<'a> {
+    pub(super) bytes: &'a [u8],
+    pub(super) at: usize,
+    pub(super) types: &'a RegisteredTypes<'a>,
+    /// Whether a reference with an inline type GUID was read.
+    pub(super) inline_type: bool,
+}
+
+impl<'a> Fields<'a> {
+    /// The fields of `record` after its indexed header.
+    pub(super) fn after_header(record: &'a [u8], types: &'a RegisteredTypes<'a>) -> Self {
+        Self {
+            bytes: record,
+            at: header::LEN,
+            types,
+            inline_type: false,
+        }
+    }
+
+    pub(super) fn zeros(&mut self, len: usize) -> Option<()> {
         let end = self.at.checked_add(len)?;
         self.bytes
             .get(self.at..end)?
@@ -89,26 +125,34 @@ impl Fields<'_> {
             .then(|| self.at = end)
     }
 
-    fn byte(&mut self) -> Option<u8> {
+    pub(super) fn byte(&mut self) -> Option<u8> {
         let byte = *self.bytes.get(self.at)?;
         self.at += 1;
         Some(byte)
     }
 
-    fn u32(&mut self) -> Option<u32> {
+    pub(super) fn u32(&mut self) -> Option<u32> {
         let value = View::u32_le_at(self.bytes, self.at)?;
         self.at += 4;
         Some(value)
     }
 
-    fn u64(&mut self) -> Option<u64> {
+    pub(super) fn u64(&mut self) -> Option<u64> {
         let value = View::u64_le_at(self.bytes, self.at)?;
         self.at += 8;
         Some(value)
     }
 
+    pub(super) fn flag(&mut self) -> Option<bool> {
+        match self.byte()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+
     /// A u32 count of elements of at least `width` bytes each.
-    fn count(&mut self, width: usize) -> Option<usize> {
+    pub(super) fn count(&mut self, width: usize) -> Option<usize> {
         let count = self.u32()?;
         bounded_len(
             u64::from(count),
@@ -119,35 +163,34 @@ impl Fields<'_> {
 
     /// A reference to a record of the same segment, whose registered type an
     /// inline type GUID repeats.
-    fn reference(&mut self) -> Option<u64> {
+    pub(super) fn reference(&mut self) -> Option<u64> {
         let (target, inline) = take_reference(self.bytes, &mut self.at)?.into_local()?;
+        self.inline_type |= inline.is_some();
         inline
             .is_none_or(|guid| self.is_type(target, guid))
             .then_some(target)
     }
 
-    fn is_type(&self, record: u64, guid: &str) -> bool {
-        self.types
-            .get(&record)
-            .is_some_and(|found| found.eq_ignore_ascii_case(guid))
+    pub(super) fn is_type(&self, record: u64, guid: &str) -> bool {
+        self.types.has(record, guid)
     }
 
-    fn reference_to(&mut self, guid: &str) -> Option<u64> {
+    pub(super) fn reference_to(&mut self, guid: &str) -> Option<u64> {
         let target = self.reference()?;
         self.is_type(target, guid).then_some(target)
     }
 
-    fn scope(&mut self) -> Option<u32> {
+    pub(super) fn scope(&mut self) -> Option<u32> {
         u32::try_from(self.reference()?).ok()
     }
 
-    fn link(&mut self) -> Option<String> {
+    pub(super) fn link(&mut self) -> Option<String> {
         let (guid, end) = lp_utf16_bounded(self.bytes, self.at, 36..=36)?;
         self.at = end;
         Some(guid)
     }
 
-    fn end(&self) -> Option<()> {
+    pub(super) fn end(&self) -> Option<()> {
         (self.at == self.bytes.len()).then_some(())
     }
 }
@@ -227,10 +270,8 @@ fn result_sketches(
         return None;
     }
     fields.zeros(ZERO_RUN - 1)?;
-    match fields.byte()? {
-        0 => {}
-        1 => fields.zeros(4)?,
-        _ => return None,
+    if fields.flag()? {
+        fields.zeros(4)?;
     }
     fields.zeros(4 * usize::try_from(version).ok()?)?;
     let scope = fields.scope()?;
@@ -249,9 +290,7 @@ fn result_sketches(
     if member_byte && fields.byte()? != SCOPE_MEMBER_BYTE {
         return None;
     }
-    if !matches!(fields.byte()?, 0 | 1) {
-        return None;
-    }
+    fields.flag()?;
     fields.zeros(1)?;
     fields.reference_to(RESULT_COMPANION_TYPE)?;
     fields.zeros(1)?;
@@ -314,12 +353,7 @@ fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, Code
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(_) => return Ok(out),
     };
-    let mut types = HashMap::new();
-    for row in &meta.types {
-        for entity in row.entities.values() {
-            types.insert(*entity, row.type_guid.as_str());
-        }
-    }
+    let types = RegisteredTypes::new(meta);
     let member_byte = stores_member_byte(meta);
     let mut identities = Vec::new();
     let mut linked = Vec::new();
@@ -329,11 +363,7 @@ fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, Code
             let Some(record) = index.record(entity, tag) else {
                 continue;
             };
-            let fields = Fields {
-                bytes: record.members,
-                at: header::LEN,
-                types: &types,
-            };
+            let fields = Fields::after_header(record.members, &types);
             let guid = row.type_guid.as_str();
             if guid.eq_ignore_ascii_case(PERSISTENT_ID_TABLE_TYPE) {
                 identities.push(persistent_identities(fields, row.version));

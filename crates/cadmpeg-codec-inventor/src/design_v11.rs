@@ -588,6 +588,7 @@ fn node_operation(
         NodeKind::Feature(_) | NodeKind::FlatPattern => {
             Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
                 kind: SheetMetalKind::FlatPattern { fixed: None },
+                allowance: None,
                 native_options: BTreeMap::default(),
                 source_settings: BTreeMap::default(),
             })))
