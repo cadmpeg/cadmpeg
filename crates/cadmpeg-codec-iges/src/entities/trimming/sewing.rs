@@ -32,6 +32,9 @@ const EDGE_SAMPLES: usize = 12;
 const EDGE_SAMPLES_F64: f64 = 12.0;
 const SPLIT_SCAN_SAMPLES: usize = 32;
 const SPLIT_SCAN_SAMPLES_F64: f64 = 32.0;
+/// How far a curve can leave the chord between two scan samples, relative to
+/// the length of the chord.
+const SCAN_CHORD_BULGE: f64 = 0.25;
 const PCURVE_SCAN_SAMPLES: usize = 32;
 const PCURVE_SCAN_SAMPLES_F64: f64 = 32.0;
 
@@ -689,15 +692,26 @@ fn split_edges_at_shared_vertices(
             min_z = min_z.min(p.z);
             max_z = max_z.max(p.z);
         }
-        let lo_idx = dedup_points.partition_point(|p| p.x < min_x - sew_tol);
-        let hi_idx = dedup_points.partition_point(|p| p.x <= max_x + sew_tol);
+        let near_chord = |chord: f64| sew_tol * 2.0 + chord * SCAN_CHORD_BULGE;
+        let reach = if is_line {
+            sew_tol
+        } else {
+            near_chord(
+                samples
+                    .windows(2)
+                    .map(|w| w[0].1.distance(w[1].1))
+                    .fold(0.0, f64::max),
+            )
+        };
+        let lo_idx = dedup_points.partition_point(|p| p.x < min_x - reach);
+        let hi_idx = dedup_points.partition_point(|p| p.x <= max_x + reach);
 
         let mut split_params = Vec::<(f64, Point3)>::new();
         for &target in &dedup_points[lo_idx..hi_idx] {
-            if target.y < min_y - sew_tol
-                || target.y > max_y + sew_tol
-                || target.z < min_z - sew_tol
-                || target.z > max_z + sew_tol
+            if target.y < min_y - reach
+                || target.y > max_y + reach
+                || target.z < min_z - reach
+                || target.z > max_z + reach
             {
                 continue;
             }
@@ -735,7 +749,7 @@ fn split_edges_at_shared_vertices(
             let mut best_win: Option<(usize, f64)> = None;
             for (w_idx, win) in samples.windows(2).enumerate() {
                 let d = point_segment_distance(target, win[0].1, win[1].1);
-                if d <= sew_tol * 2.0 + win[0].1.distance(win[1].1) * 0.25
+                if d <= near_chord(win[0].1.distance(win[1].1))
                     && best_win.is_none_or(|(_, bd)| d < bd)
                 {
                     best_win = Some((w_idx, d));
