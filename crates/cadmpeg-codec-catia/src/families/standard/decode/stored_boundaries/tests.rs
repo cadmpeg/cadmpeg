@@ -37,7 +37,6 @@ fn read(vertices: u8, rows: &[(&[u32], [usize; 2])], faces: &[&[&[u32]]]) -> Sto
     let table = BoundTable::bind(&table, &spine, &positions).expect("bound table");
     let uses = RowUses::read(&spine, &table, &owners);
     uses.into_boundaries(spine, &positions, &table)
-        .expect("bounded boundaries")
         .expect("closed boundaries")
 }
 
