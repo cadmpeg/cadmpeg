@@ -207,8 +207,9 @@ impl CarrierEquation {
     }
 
     /// The distance from `point`, positive outside, and the radius that a
-    /// relative tolerance is a part of. On a cone it is the radius at the
-    /// height of the point. A plane has none.
+    /// relative tolerance is a part of. On a cone it is the larger one of the
+    /// radius at the height of the point, which is zero at the apex, and the
+    /// reference radius. A plane has none.
     pub(in crate::decode) fn distance_and_radius(
         self,
         point: [f64; 3],
@@ -253,7 +254,7 @@ impl CarrierEquation {
                 let axis = unit_direction(cone.axis)?;
                 let form = form(cone.origin, axis, cone.ref_direction, profile);
                 let height = point.vector_from(form.origin).dot(form.z);
-                (form, form.radius_at(height).abs())
+                (form, form.radius_at(height).abs().max(cone.radius))
             }
             Self::Sphere(sphere) => {
                 let profile = RevolvedProfile::Circular {
