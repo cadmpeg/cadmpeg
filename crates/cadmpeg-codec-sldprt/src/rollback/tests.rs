@@ -179,7 +179,10 @@ fn the_current_mark_at_the_last_record_is_the_end() {
     );
     assert_eq!(
         join(&marks, &records(&[5, 8, 11]), &held[..2]),
-        Reading::Unread(Unread::HolderUnresolved { current: 11 }),
+        Reading::Unread(Unread::HolderUnresolved {
+            current: 11,
+            later: false
+        }),
         "the End reading names the feature that holds the last record"
     );
 }
@@ -227,7 +230,10 @@ fn marks_that_fix_no_position_name_their_reason() {
     );
     assert_eq!(
         join(&chain(&[8, 1]), &records(&[8, 21, 24]), &walk),
-        Reading::Unread(Unread::HolderUnresolved { current: 8 })
+        Reading::Unread(Unread::HolderUnresolved {
+            current: 8,
+            later: true
+        })
     );
     assert_eq!(
         join(&chain(&[8, 1]), &[], &walk),

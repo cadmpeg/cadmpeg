@@ -10,6 +10,7 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
@@ -155,6 +156,11 @@ fn records(design: &Design) -> BTreeSet<String> {
 /// Writes the edited document `ir` of `source`, checks that the part decodes
 /// as `ir` and states no dropped edit, and returns it decoded.
 fn carried(ir: &CadIr, source: &DecodeResult) -> (ExportReport, DecodeResult) {
+    carried_as(ir, source, &ir.design)
+}
+
+/// [`carried`], with a part that decodes as `design`.
+fn carried_as(ir: &CadIr, source: &DecodeResult, design: &Design) -> (ExportReport, DecodeResult) {
     let (report, bytes) = write(ir, source.source_fidelity());
     assert!(
         matches!(report.write_path(), WritePath::Patched { .. }),
@@ -162,7 +168,7 @@ fn carried(ir: &CadIr, source: &DecodeResult) -> (ExportReport, DecodeResult) {
     );
     assert_eq!(dropped(&report), Vec::<&str>::new());
     let written = decode(bytes);
-    let (expected, read) = (records(&ir.design), records(&written.ir().design));
+    let (expected, read) = (records(design), records(&written.ir().design));
     assert_eq!(
         read.difference(&expected).collect::<Vec<_>>(),
         Vec::<&String>::new(),
@@ -374,7 +380,13 @@ fn a_suppression_of_a_nist_part_is_written_and_marks_the_solid_stale() {
         .unwrap();
     suppressed.suppressed = Some(Dimension::Literal(true));
     let id = suppressed.id.clone();
-    let (report, written) = carried(&ir, source);
+    let mut design = ir.design.clone();
+    for container in &mut design.containers {
+        if let Container::Ordered { rollback, .. } = container {
+            assert_eq!(rollback.take(), Some(Rollback::End));
+        }
+    }
+    let (report, written) = carried_as(&ir, source, &design);
     assert!(
         report
             .losses
