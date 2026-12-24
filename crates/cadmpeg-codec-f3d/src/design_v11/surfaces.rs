@@ -8,7 +8,9 @@ use cadmpeg_ir::design::construction::{kinds, Construction, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NameKind;
-use cadmpeg_ir::design::ops::body::{Extract, Kept, PieceForm, Split, SplitMode, SplitTool};
+use cadmpeg_ir::design::ops::body::{
+    Extract, Kept, PieceForm, ReverseBodies, Split, SplitMode, SplitTool,
+};
 use cadmpeg_ir::design::ops::shared::Law;
 use cadmpeg_ir::design::ops::surface::{
     DirectionRelation, Extend, ExtendLimit, ExtendMethod, FaceReference, ImplicitSection,
@@ -19,7 +21,7 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, NativeOption, NativeOptions, SheetOutput, SolidOutput, Solidify,
 };
 use cadmpeg_ir::design::selection::{
-    Fragment, PickDomain, PickTarget, Picked, Picks, SelectionRule, SetSelection,
+    Fragment, NativeOwner, PickDomain, PickTarget, Picked, Picks, SelectionRule, SetSelection,
 };
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::math::Vector3;
@@ -28,7 +30,9 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::body::{self, input, Source, MM_PER_CM};
 use super::{read, selections};
-use crate::design::feature_project::reverse_normal::unverified_bodies;
+use crate::design::feature_project::reverse_normal::{
+    foreign_bodies, foreign_records, unverified_bodies,
+};
 use crate::design::feature_project::unstitch::known_unstitch_frame;
 use crate::loss::F3dLossCode;
 use crate::records::feature::body_ops::{
@@ -583,43 +587,85 @@ pub(super) fn silhouette(
     }))
 }
 
+/// Whether the operand record of `pick` names no sketch, datum or origin
+/// entity.
+fn can_be_body(pick: &Picked) -> bool {
+    match &pick.target {
+        PickTarget::Native { within } => !matches!(
+            within,
+            Some(NativeOwner::Sketch(_) | NativeOwner::SpatialSketch(_))
+        ),
+        _ => false,
+    }
+}
+
 /// A reversal of the normals of the bodies of the scope's group.
 pub(super) fn reverse_normal(
     stored: Option<&DesignReverseNormalOperation>,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
     const BODIES: &str = "the reversed bodies";
-    let (bodies, group) = match stored {
-        Some(stored) => {
-            let record = stored.body_group.value;
-            let group = source.read.group_at(source.scope, record);
-            (source.listed([record], BODIES), group)
+    let group = match stored {
+        Some(stored) => source
+            .read
+            .group_at(source.scope, stored.body_group.value)
+            .filter(|group| !group.members().is_empty()),
+        None => source.group(DesignOperandRole::BODIES_A),
+    };
+    let types = source.read.index.design_types;
+    let mut foreign =
+        group.is_some_and(|group| !foreign_bodies(source.scope, group, types).is_empty());
+    let bodies: SetSelection = match (stored, group) {
+        (Some(_), Some(group)) => source.listed([group.record_index], BODIES),
+        (Some(stored), None) => {
+            let references = source.scope.reference_members().values().skip(1);
+            let references = references.copied().collect::<Vec<_>>();
+            if !references.is_empty() {
+                source.assume(
+                    F3dLossCode::FeatureReverseNormalBodyUnverified,
+                    format_args!(
+                        "the body group {} gives no member, and the later references {references:?} of the scope are taken as its members",
+                        stored.body_group.value
+                    ),
+                );
+            }
+            foreign = !foreign_records(source.scope, references.iter().copied(), types).is_empty();
+            source.records(references, BODIES)
         }
-        None => {
-            let group = source.group(DesignOperandRole::BODIES_A);
-            (source.members(group, BODIES), group)
-        }
+        (None, group) => source.members(group, BODIES),
+    };
+    foreign |= match &bodies.picks {
+        Picks::Named(picks) => picks.as_slice().iter().any(|pick| !can_be_body(pick)),
+        Picks::Unread | Picks::Rule { .. } => false,
     };
     let unverified = group.map_or_else(Vec::new, |group| {
-        unverified_bodies(source.scope, group, source.read.index.design_types)
+        unverified_bodies(source.scope, group, types)
     });
     if !unverified.is_empty() {
         source.assume(
             F3dLossCode::FeatureReverseNormalBodyUnverified,
             format_args!(
-                "the group members {unverified:?} are read as whole bodies, and the type table registers no whole-body record for them"
+                "the type table registers no whole-body record for the group members {unverified:?}{}",
+                if foreign { "" } else { ", which are read as whole bodies" }
             ),
         );
     }
-    FeatureOperation::Native {
-        kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
-        marker: None,
-        native_options: NativeOptions::from([(
-            cadmpeg_ir::codec_name!("f3d:bodies"),
-            NativeOption::Selection(bodies),
-        )]),
-        source_settings: NativeOptions::new(),
+    if stored.is_none() || foreign {
+        return FeatureOperation::Native {
+            kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
+            marker: None,
+            native_options: NativeOptions::from([(
+                cadmpeg_ir::codec_name!("f3d:bodies"),
+                NativeOption::Selection(bodies),
+            )]),
+            source_settings: NativeOptions::new(),
+        };
     }
+    FeatureOperation::ReverseBodies(Box::new(ReverseBodies {
+        bodies,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
 }
 
 /// A copy of the bodies whose entity ids end in the stored source suffixes.
