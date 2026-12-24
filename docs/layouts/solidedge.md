@@ -79,6 +79,33 @@ Parsed by:
 | 2 | 2 | `form` | `u16` | little | spec | \| 2 \| `u16` form, equal to the item's form word shifted right by 6 \| |
 | 4 | 4 | `object_id` | `u32` | little | spec | \| 4 \| `u32` object identifier, equal to the item's identifier \| |
 
+## `cluster_table_header`
+
+Spec §3.1 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/psm.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `magic` | `bytes[4]` | little | spec | \| 0 \| ASCII `clst` \| `clst` \| · value `"clst"` |
+| 4 | 4 | `entry_count` | `u32` | little | spec | \| 4 \| `u32` entry count `E` \| \| |
+| 8 | 4 | `marker` | `u32` | little | spec | \| 8 \| `u32` marker \| `16` \| · value `16` |
+
+## `cluster_table_entry`
+
+Spec §3.1 · layout: byte offsets · size: 11 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/psm.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `name_len` | `u32` | little | spec | \| 0 \| `u32` stream-name byte length `n` \| even, at least `2` \| |
+| 4 | 1 | `flag` | `u8` | little | spec | \| 4 \| `u8` entry flag \| `1` \| · value `1` |
+| 5 | 2 | `index` | `u16` | little | spec | \| 5 \| `u16` entry index \| `0` through `E` − 1 \| |
+| 7 | 4 | `cluster_count` | `u32` | little | spec | \| 7 \| `u32` cluster count `C` \| \| |
+
 ## `type_table_section_header`
 
 Spec §3.2 · layout: byte offsets · size: 20 B

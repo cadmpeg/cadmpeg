@@ -102,7 +102,7 @@ fn factors_and_origin_survive_an_unresolved_body_and_invalid_axis() {
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "body"),
         cadmpeg_ir::identity_key!("synthetic"),
     );
-    let keys = BTreeMap::from([(101, body.clone())]);
+    let keys = BTreeMap::from([(101, body)]);
     let mut resolved_losses = Vec::new();
     project(
         &cluster,
@@ -120,10 +120,12 @@ fn factors_and_origin_survive_an_unresolved_body_and_invalid_axis() {
     let Picks::Named(members) = &operation.bodies.picks else {
         panic!("expected body key");
     };
-    assert_eq!(
-        members.as_slice()[0].resolved,
-        Some(vec![EntityRef::Body(body)])
-    );
+    assert_eq!(members.as_slice()[0].resolved, None);
+    let report = cadmpeg_ir::validate::validate_neutral(&ir).expect("validate scale feature");
+    assert!(!report
+        .findings
+        .iter()
+        .any(|finding| finding.rule.as_str() == "design.resolved-without-stored-state"));
 
     assert_eq!(losses.len(), 2);
     assert!(losses
