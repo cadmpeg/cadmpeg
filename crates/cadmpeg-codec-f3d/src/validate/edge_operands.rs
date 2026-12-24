@@ -116,7 +116,8 @@ pub(super) fn validate_edge_operands<'a>(
             header.byte_offset == operand.byte_offset() && header.class_tag == operand.class_tag
         }) && (operand
             .next_record_index
-            .checked_sub(operand.record_index())
+            .checked_sub(operand.recipe_record_index())
+            .and_then(|delta| delta.checked_add(3))
             .is_some_and(|delta| {
                 scope.map_or(delta == 4, |scope| {
                     design::decode::operands::edge_operands::edge_recipe_terminal_delta_admitted(
