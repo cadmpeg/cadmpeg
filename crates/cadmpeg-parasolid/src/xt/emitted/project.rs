@@ -36,6 +36,7 @@ use crate::xt::emitted::lane_refusal::LaneRefusals;
 use crate::xt::emitted::replay_solves::ReplaySolves;
 use crate::xt::identity::{XtIdentityKind, XtScopeRole};
 use crate::xt::policy::{EmittedProjectionHost, IdentityCandidate, XtKeySources, XtProjectionSite};
+use cadmpeg_ir::eval::edge_range::{conic_angle_within, is_full_turn};
 use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::units::FinitePoint3;
@@ -185,21 +186,6 @@ pub(crate) fn mint<T: From<Identity>>(
 /// Poles a NURBS cache samples per span when it inverts an edge end.
 pub(crate) const NURBS_CACHE_SAMPLES_PER_SPAN: usize = 8;
 
-/// An angular range moved by whole turns so it starts within `[0, τ)`, the
-/// canonical phase of a circle or ellipse. A trim may store an arc on any
-/// equivalent branch, such as one ending at the seam from below as
-/// `[-1.47, 0]`; whole turns name the same points.
-pub(crate) fn periodic_phase([start, end]: [f64; 2]) -> [f64; 2] {
-    let tau = std::f64::consts::TAU;
-    let mut phase = start.rem_euclid(tau);
-    // `rem_euclid` can round a value just below zero up to exactly `τ`.
-    if phase >= tau {
-        phase = 0.0;
-    }
-    let shift = phase - start;
-    [phase, end + shift]
-}
-
 /// The looser of two acceptance tolerances.
 ///
 /// Two independently derived bounds gate the same acceptance, and the
@@ -272,43 +258,6 @@ where
     Ok(objective(parameter)?.map(|distance| (parameter, distance)))
 }
 
-/// The angle of `point` on a circle or ellipse carrier in `[0, 2π)`, when
-/// `point` lies within `allowance` of the carrier.
-pub(crate) fn carrier_angle(
-    geometry: &CurveGeometry,
-    point: cadmpeg_ir::math::Point3,
-    allowance: f64,
-) -> Option<f64> {
-    let (center, frame, major, minor) = match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => (
-            circle.center().get(),
-            circle.frame(),
-            circle.radius().get(),
-            circle.radius().get(),
-        ),
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)) => (
-            ellipse.center().get(),
-            ellipse.frame(),
-            ellipse.major_radius().get(),
-            ellipse.minor_radius().get(),
-        ),
-        _ => return None,
-    };
-    let reference = *frame.reference().as_raw();
-    let binormal = *frame.binormal().as_raw();
-    let offset = point.vector_from(center);
-    let x = offset.dot(reference) / major;
-    let y = offset.dot(binormal) / minor;
-    let radius = x.hypot(y);
-    if radius.is_nan() || radius <= 0.0 {
-        return None;
-    }
-    let nearest = center
-        .translated(reference, major * x / radius)
-        .translated(binormal, minor * y / radius);
-    (point.distance(nearest) <= allowance).then(|| periodic_phase([y.atan2(x); 2])[0])
-}
-
 /// The range of a compact circle or ellipse edge from its vertex angles and
 /// marker (spec §7.2), and whether the marker reverses it. `allowances` bound
 /// how far each vertex may lie off the carrier.
@@ -320,9 +269,12 @@ pub(crate) fn conic_edge_range(
     closed: bool,
 ) -> Option<([f64; 2], bool)> {
     let tau = std::f64::consts::TAU;
+    let CurveGeometry::Solved(conic) = geometry else {
+        return None;
+    };
     let (start_angle, end_angle) = (
-        carrier_angle(geometry, start, allowances[0])?,
-        carrier_angle(geometry, end, allowances[1])?,
+        conic_angle_within(conic, start, allowances[0])?,
+        conic_angle_within(conic, end, allowances[1])?,
     );
     if closed {
         return Some(([start_angle, start_angle + tau], marker_reversed));
@@ -895,8 +847,7 @@ fn ordered_on_workers<I: Sync, T: Send>(
     Ok(results)
 }
 
-/// Tolerance in radians for a circle or ellipse edge range that spans a full
-/// turn.
+/// Angle in radians within which a full-turn range starts at its vertex.
 const PERIODIC_FULL_TURN_TOLERANCE: f64 = 1.0e-9;
 
 /// The full-turn edge ranges one phasing pass moves.
@@ -942,15 +893,13 @@ pub(crate) fn phase_full_turn_edge_ranges(
             continue;
         }
         let stated = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
-        if stated.is_some_and(|[start, end]| {
-            ((end - start).abs() - tau).abs() > PERIODIC_FULL_TURN_TOLERANCE
-        }) {
+        if stated.is_some_and(|[start, end]| !is_full_turn(end - start)) {
             continue;
         }
         let Some(curve_id) = edge.curve() else {
             continue;
         };
-        let (Some(geometry), Some(&(point, bound))) = (
+        let (Some(CurveGeometry::Solved(geometry)), Some(&(point, bound))) = (
             curves.get(curve_id),
             edge.start().and_then(|vertex| vertex_points.get(vertex)),
         ) else {
@@ -958,7 +907,7 @@ pub(crate) fn phase_full_turn_edge_ranges(
         };
         let Some(phase) = points
             .get(point)
-            .and_then(|point| carrier_angle(geometry, *point, bound))
+            .and_then(|point| conic_angle_within(geometry, *point, bound))
         else {
             continue;
         };
@@ -2278,10 +2227,10 @@ pub(crate) fn derive_spherical_pcurves_with_lookup(
             };
             let longitude = equator.dot(tangent).atan2(equator.dot(u_reference));
             let phase = reference.dot(v_reference).atan2(reference.dot(equator));
-            let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(*circle_curve));
+            let circle = SolvedCurveGeometry::Circle(*circle_curve);
             let angle = |vertex: Option<&VertexId>| {
                 let point = vertex_points.get(vertex?)?.position().get();
-                carrier_angle(&circle, point, f64::INFINITY)
+                conic_angle_within(&circle, point, f64::INFINITY)
             };
             let vertex_angles = angle(edge.start()).zip(angle(edge.end()));
             let interval = meridian_interval(

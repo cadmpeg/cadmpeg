@@ -3,6 +3,7 @@
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::document::procedural::ProceduralAdmission;
+use cadmpeg_ir::eval::edge_range::{arc_runs_forward, conic_offsets};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 
 pub(super) mod arc_bounds;
@@ -467,17 +468,12 @@ pub(super) fn witness_arc_end(start: f64, short_end: f64, witness: f64) -> Optio
         return None;
     }
     let long_end = short_end - delta.signum() * std::f64::consts::TAU;
-    let contains = |end: f64| {
-        (-2..=2).any(|turn| {
-            let witness = witness + f64::from(turn) * std::f64::consts::TAU;
-            witness > start.min(end) && witness < start.max(end)
-        })
-    };
-    match (contains(short_end), contains(long_end)) {
-        (true, false) => Some(short_end),
-        (false, true) => Some(long_end),
-        _ => None,
-    }
+    let forward = arc_runs_forward(start, short_end, witness, 0.0)?;
+    Some(if forward == (delta > 0.0) {
+        short_end
+    } else {
+        long_end
+    })
 }
 
 pub(super) fn witnessed_surface_circle_end(
@@ -1184,42 +1180,13 @@ pub(super) fn standard_analytic_curve_angle(
     geometry: &CurveGeometry,
     point: Point3,
 ) -> Option<f64> {
-    let (center, first, second, first_radius, second_radius) = match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-            let center = circle_curve.center().get();
-            let axis = circle_curve.frame().axis().as_raw();
-            let ref_direction = circle_curve.frame().reference().as_raw();
-            let radius = circle_curve.radius().get();
-            (
-                center,
-                *ref_direction,
-                axis.cross(*ref_direction),
-                radius,
-                radius,
-            )
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
-            let center = ellipse_curve.center().get();
-            let axis = ellipse_curve.frame().axis().as_raw();
-            let major_direction = ellipse_curve.frame().reference().as_raw();
-            let major_radius = ellipse_curve.major_radius().get();
-            let minor_radius = ellipse_curve.minor_radius().get();
-            (
-                center,
-                *major_direction,
-                axis.cross(*major_direction),
-                major_radius,
-                minor_radius,
-            )
-        }
-        _ => return None,
+    let CurveGeometry::Solved(conic) = geometry else {
+        return None;
     };
-    let offset = point.vector_from(center);
-    let first_component = offset.dot(first) / first_radius;
-    let second_component = offset.dot(second) / second_radius;
-    let residual = first_component * first_component + second_component * second_component - 1.0;
+    let [cosine, sine] = conic_offsets(conic, point)?;
+    let residual = cosine * cosine + sine * sine - 1.0;
     (residual.is_finite() && residual.abs() <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE)
-        .then(|| second_component.atan2(first_component))
+        .then(|| sine.atan2(cosine))
 }
 
 pub(super) fn standard_analytic_curve_parameter_range(
@@ -1235,7 +1202,8 @@ pub(super) fn standard_analytic_curve_parameter_range(
         if let Some(witness) = witness {
             standard_analytic_curve_angle(geometry, witness)?;
         }
-        return Some([0.0, std::f64::consts::TAU]);
+        let turn = [start_angle, start_angle + std::f64::consts::TAU];
+        return crate::nurbs::canonical_periodic_range(turn);
     }
     let start = start_angle;
     let short_end = unwrap_angle(end_angle, start);
