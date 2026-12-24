@@ -111,6 +111,7 @@ fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
                 tags,
             },
             &histories,
+            &[],
             &mut Vec::new(),
         )
     };
