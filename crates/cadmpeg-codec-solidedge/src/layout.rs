@@ -80,6 +80,40 @@ pub(crate) mod object_frame {
     pub(crate) const OBJECT_ID: usize = 4;
 }
 
+/// Byte offsets for the `cluster_table_header` record.
+///
+/// Spec §3.1. Record length 12 B.
+pub(crate) mod cluster_table_header {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 12;
+    /// Stated value of `magic` (`bytes[4]`). Spec §3.1.
+    pub(crate) const MAGIC_VALUE: [u8; 4] = *b"clst";
+    /// Offset of `entry_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ENTRY_COUNT: usize = 4;
+    /// Offset of `marker` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const MARKER: usize = 8;
+    /// Stated value of `marker` (`u32`). Spec §3.1.
+    pub(crate) const MARKER_VALUE: u32 = 0x0000_0010;
+}
+
+/// Byte offsets for the `cluster_table_entry` record.
+///
+/// Spec §3.1. Record length 11 B.
+pub(crate) mod cluster_table_entry {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 11;
+    /// Offset of `name_len` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const NAME_LEN: usize = 0;
+    /// Offset of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG: usize = 4;
+    /// Stated value of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG_VALUE: u8 = 1;
+    /// Offset of `index` (`u16`, little-endian). Spec §3.1.
+    pub(crate) const INDEX: usize = 5;
+    /// Offset of `cluster_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CLUSTER_COUNT: usize = 7;
+}
+
 /// Byte offsets for the `type_table_section_header` record.
 ///
 /// Spec §3.2. Record length 20 B.

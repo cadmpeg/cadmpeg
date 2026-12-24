@@ -91,12 +91,12 @@ parameters fixed.
 
 ### DR-1259. Navigator final state word
 
-**Question.** How does the final word encode saved feature state, and what does
-the optional 32-byte tail store?
+**Question.** How does the final word encode saved feature state, and what do
+the optional 8-byte, 12-byte and 32-byte tails store?
 
-**Known.** The final word follows the counted navigator entry pairs. The proposed reading uses a baseline of non-folder item count plus one, adds following items for suppression, subtracts recompute failures, and retains increments after unsuppression. Its relation to rollback and repeated saves needs confirmation.
+**Known.** The final word follows the counted navigator entry pairs. The proposed reading uses a baseline of non-folder item count plus one, adds following items for suppression, subtracts recompute failures, and retains increments after unsuppression. Its relation to rollback and repeated saves needs confirmation. An 8-byte tail stores two equal non-zero `CLSID_JProfileSet` object identifiers; a 12-byte tail appends one further `u32` word after that pair.
 
-**Need.** Establish the fields of the optional tail with controlled saves.
+**Need.** Establish the fields of the optional tails with controlled saves.
 Save a document with one feature suppressed, move the rollback position, then save each without an edit. Compare the final words before and after unsuppression, repeated suppression, SaveAs and save in place.
 
 ### DR-1258. Type declaration relation word

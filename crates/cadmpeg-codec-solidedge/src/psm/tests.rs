@@ -316,3 +316,143 @@ fn older_feature_classes_use_canonical_names() {
         );
     }
 }
+
+fn cluster_table_bytes(entries: &[(u8, u16, &[u32], &str)], marker: u32) -> Vec<u8> {
+    let mut out = b"clst".to_vec();
+    out.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
+    out.extend_from_slice(&marker.to_le_bytes());
+    for &(flag, index, cids, name) in entries {
+        let mut utf16: Vec<u16> = name.encode_utf16().collect();
+        utf16.push(0);
+        let name_len = u32::try_from(utf16.len() * 2).unwrap();
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.push(flag);
+        out.extend_from_slice(&index.to_le_bytes());
+        out.extend_from_slice(&u32::try_from(cids.len()).unwrap().to_le_bytes());
+        for &cid in cids {
+            out.extend_from_slice(&cid.to_le_bytes());
+        }
+        for unit in utf16 {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+    }
+    out
+}
+
+fn space_map_bytes(items: &[(usize, u32, u16, u16)], free: &[u16]) -> Vec<u8> {
+    let mut out = b"sseg".to_vec();
+    out.extend_from_slice(&u16::try_from(items.len()).unwrap().to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&u16::try_from(free.len()).unwrap().to_le_bytes());
+    for &serial in free {
+        out.extend_from_slice(&serial.to_le_bytes());
+    }
+    for &(offset, id, form, flags) in items {
+        out.extend_from_slice(&16_u16.to_le_bytes());
+        out.extend_from_slice(&u32::try_from(offset).unwrap().to_le_bytes());
+        out.extend_from_slice(&id.to_le_bytes());
+        out.extend_from_slice(&(form << 6).to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&flags.to_le_bytes());
+    }
+    out
+}
+
+#[test]
+fn cluster_table_lists_assigned_clusters_and_rejects_malformed_tables() {
+    let valid = cluster_table_bytes(
+        &[
+            (1, 0, &[0, 3, 4], "PSMcluster0"),
+            (1, 1, &[1], "Dynamic Attributes Metadata"),
+            (1, 2, &[2], "Unclustered Dynamic Attributes"),
+        ],
+        16,
+    );
+    assert_eq!(super::cluster_zero_ids(&valid), Some(vec![0, 3, 4]));
+    assert_eq!(
+        super::space_map_stream(0).as_deref(),
+        Some("PSMspacemap/0x00000000")
+    );
+    assert_eq!(
+        super::space_map_stream(3).as_deref(),
+        Some("PSMspacemap/0x00006000")
+    );
+
+    let mut bad_magic = valid.clone();
+    bad_magic[0] = b'x';
+    assert!(super::cluster_zero_ids(&bad_magic).is_none());
+    let mut trailing = valid.clone();
+    trailing.push(0);
+    assert!(super::cluster_zero_ids(&trailing).is_none());
+    for len in 0..valid.len() {
+        assert!(super::cluster_zero_ids(&valid[..len]).is_none());
+    }
+    let bad_marker = cluster_table_bytes(&[(1, 0, &[0], "PSMcluster0")], 15);
+    assert!(super::cluster_zero_ids(&bad_marker).is_none());
+    let bad_flag = cluster_table_bytes(&[(2, 0, &[0], "PSMcluster0")], 16);
+    assert!(super::cluster_zero_ids(&bad_flag).is_none());
+    let bad_index = cluster_table_bytes(&[(1, 1, &[0], "PSMcluster0")], 16);
+    assert!(super::cluster_zero_ids(&bad_index).is_none());
+    let dup_cid = cluster_table_bytes(&[(1, 0, &[0, 0], "PSMcluster0")], 16);
+    assert!(super::cluster_zero_ids(&dup_cid).is_none());
+    let empty_cids = cluster_table_bytes(&[(1, 0, &[], "PSMcluster0")], 16);
+    assert!(super::cluster_zero_ids(&empty_cids).is_none());
+    let missing_c0 = cluster_table_bytes(&[(1, 0, &[1], "Other")], 16);
+    assert!(super::cluster_zero_ids(&missing_c0).is_none());
+    let interior_nul = cluster_table_bytes(&[(1, 0, &[0], "PSM\0cluster0")], 16);
+    assert!(super::cluster_zero_ids(&interior_nul).is_none());
+}
+
+#[test]
+fn cluster_parse_many_spans_multiple_space_maps_and_tracks_free_lists() {
+    let id_c0_a = 1_u32;
+    let id_c0_b = 2_u32;
+    let id_c3 = (3_u32 << 13) | 5;
+    let mut bytes = 0x6c90_f544_u32.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&3_u32.to_le_bytes());
+    let off_a = bytes.len();
+    bytes.extend_from_slice(&0x5151_u16.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&id_c0_a.to_le_bytes());
+    bytes.extend_from_slice(&[0xaa; 4]);
+    let off_b = bytes.len();
+    bytes.extend_from_slice(&0x5151_u16.to_le_bytes());
+    bytes.extend_from_slice(&2_u16.to_le_bytes());
+    bytes.extend_from_slice(&id_c0_b.to_le_bytes());
+    bytes.extend_from_slice(&[0xbb; 6]);
+    let off_c3 = bytes.len();
+    bytes.extend_from_slice(&0x5151_u16.to_le_bytes());
+    bytes.extend_from_slice(&3_u16.to_le_bytes());
+    bytes.extend_from_slice(&id_c3.to_le_bytes());
+    bytes.extend_from_slice(&[0xcc; 5]);
+
+    let map0 = SpaceMap::parse(&space_map_bytes(
+        &[(off_a, id_c0_a, 1, 0), (off_b, id_c0_b, 2, 0)],
+        &[9],
+    ))
+    .unwrap();
+    let map3 = SpaceMap::parse(&space_map_bytes(&[(off_c3, id_c3, 3, 0)], &[7])).unwrap();
+    assert!(Cluster::parse(&bytes, &map0).is_none());
+
+    let maps = vec![(0, map0.clone()), (3, map3.clone())];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
+    let ids: Vec<u32> = cluster.objects().map(|obj| obj.id).collect();
+    assert_eq!(ids, vec![id_c0_a, id_c0_b, id_c3]);
+    assert_eq!(&cluster.object(id_c3).unwrap().bytes[8..], &[0xcc; 5]);
+    assert!(cluster.is_freed(9));
+    assert!(cluster.is_freed((3 << 13) | 7));
+    assert!(!cluster.is_freed(7));
+    assert!(!cluster.is_freed((1 << 13) | 9));
+
+    let dup_cluster = vec![(0, map0.clone()), (0, map0.clone())];
+    assert!(Cluster::parse_many(&bytes, &dup_cluster).is_none());
+    let wrong_cid = vec![(0, map0.clone()), (4, map3)];
+    assert!(Cluster::parse_many(&bytes, &wrong_cid).is_none());
+    let mut bad_count = bytes.clone();
+    bad_count[4..8].copy_from_slice(&2_u32.to_le_bytes());
+    assert!(Cluster::parse_many(&bad_count, &maps).is_none());
+    let dup_off_map = SpaceMap::parse(&space_map_bytes(&[(off_b, id_c3, 3, 0)], &[])).unwrap();
+    assert!(Cluster::parse_many(&bytes, &[(0, map0), (3, dup_off_map)]).is_none());
+}
