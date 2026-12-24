@@ -25,7 +25,6 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength, PositiveReal};
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
