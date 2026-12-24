@@ -84,11 +84,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::OperationFamily;
-use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
 use cadmpeg_ir::design::refs::{Member, Position};
@@ -104,10 +103,12 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use self::records::Records;
 use crate::design::features;
 use crate::loss::F3dLossCode;
+use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::derived_base::derived_base_result_scopes;
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::ScopeJoint;
+use crate::records::recipes::DesignComponentNamingSpace;
 use crate::records::topology::construction::DesignUnresolvedMemberReason;
 
 fn unresolved_reason(reason: DesignUnresolvedMemberReason) -> UnresolvedPickReason {
@@ -351,13 +352,14 @@ pub(crate) fn project_with_states(
                 &crate::design::parameters::Inputs {
                     parameters: &records.design_parameters,
                     owners: &records.design_parameter_owners,
+                    companions: &records.design_parameter_companions,
                     scopes: scope_records,
                     ordinals,
                     annotation_frames: &records.design_dimension_annotation_frames,
                     presentation_frames: &records.design_dimension_presentation_frames,
                 },
                 &mut Vec::new(),
-            )?;
+            );
             &merged_parameters
         }
     };
@@ -416,6 +418,7 @@ pub(crate) fn project_with_states(
             }
         }
     }
+    paste_tails(&records.design_feature_timelines, &mut tails);
     let listing = documents.keys().cloned().collect::<BTreeSet<_>>();
     let mut scopes = BTreeMap::new();
     let mut hosted = Vec::new();
@@ -485,15 +488,15 @@ pub(crate) fn project_with_states(
     let owners = stored
         .iter()
         .filter_map(|feature| {
-            let owner = owning_definition(&ir.model.product_definitions, feature.scope)?;
+            let owner = owning_definition(
+                &ir.model.product_definitions,
+                &records.design_component_naming_spaces,
+                feature.scope,
+            )?;
             Some((feature.id.clone(), owner))
         })
         .collect::<HashMap<_, _>>();
-    let unstated = unstated_components(
-        scope_records,
-        &records.design_body_bindings,
-        &ir.model.product_definitions,
-    );
+    let unstated = unstated_components(scope_records);
     // Joint projection needs the component assignments before parameter
     // selection. Report placement losses after parameters and configuration
     // cells, in the document's original diagnostic order.
@@ -516,6 +519,21 @@ pub(crate) fn project_with_states(
         &places,
         timelines,
         scopes.values().flat_map(|(_, projected)| &projected.items),
+    );
+    let stated = parameters::with_sketch_owners(
+        stated,
+        &places,
+        &crate::design::parameters::sketch_owners(
+            &records.design_parameter_owners,
+            &records.design_dimension_annotation_frames,
+        ),
+        &sketch::owners(
+            &records.design_sketch_placements,
+            &stored,
+            scopes
+                .values()
+                .flat_map(|(_, projected)| &projected.features),
+        ),
     );
     let stated = stated.as_ref();
     let joints = joint_inputs(
@@ -646,7 +664,7 @@ pub(crate) fn project_with_states(
     let component_places = joint::Places::new(
         &ir.model.product_definitions,
         &ir.model.occurrences,
-        crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+        &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
     );
     let mut index = read::Index::new(
         records,
@@ -700,13 +718,10 @@ pub(crate) fn project_with_states(
         );
         let bodiless = bodies.is_empty();
         let (current, unproduced) = match projected.containers.first() {
-            Some(Container::Ordered {
-                id,
-                members,
-                rollback,
-                ..
-            }) => {
-                let at = rollback_position(id, members, rollback.as_ref());
+            Some(timeline @ Container::Ordered { id, members, .. }) => {
+                let at = timeline
+                    .rollback_position()
+                    .unwrap_or_else(|| Position::After(Member::Container(id.clone())));
                 if !bodiless || (retain_member_scopes && !prefix.is_empty()) {
                     let scope = states::Scope {
                         definition: definition.clone(),
@@ -983,6 +998,7 @@ pub(crate) fn project_with_states(
                     }
                 }
             }
+            paste_tails(&records.design_feature_timelines, &mut tails);
             let projection =
                 states::project(ctx, token, ir, (records, walk), &root, &tails, losses)?;
             (carried, projected_ends) = (projection.carried, projection.projected_ends);
@@ -1138,6 +1154,7 @@ pub(crate) struct StateTailsIndex<'a> {
     derived: HashMap<(&'a str, u32), &'a DesignParameterScope>,
     thread_results: HashMap<(&'a str, u32), &'a DesignParameterScope>,
     entries: Vec<(&'a str, u32, &'a DesignParameterScope)>,
+    timelines: &'a [DesignFeatureTimeline],
 }
 
 impl<'a> StateTailsIndex<'a> {
@@ -1185,6 +1202,7 @@ impl<'a> StateTailsIndex<'a> {
             derived,
             thread_results,
             entries,
+            timelines: &records.design_feature_timelines,
         }
     }
 
@@ -1223,7 +1241,42 @@ impl<'a> StateTailsIndex<'a> {
                 },
             );
         }
+        paste_tails(self.timelines, &mut out);
         out
+    }
+}
+
+/// Gives each paste object of `timelines` the state, the preceding state and
+/// the history of the `Base Feature` scope that its tail links. An object that
+/// stores a state of its own keeps it, and a linked scope that stores no
+/// state, or one that it flags as no result, gives none. An object whose own
+/// tail flags no result takes none.
+fn paste_tails<'a>(timelines: &'a [DesignFeatureTimeline], tails: &mut states::Tails<'a>) {
+    for timeline in timelines {
+        let Some(stream) = crate::ids::native_stream(timeline.id()) else {
+            continue;
+        };
+        for paste in timeline.pastes() {
+            let item = (stream, paste.record_index);
+            let own = tails.get(&item).copied();
+            let flags = own
+                .and_then(|own| own.flags)
+                .or_else(|| timeline.item_tail(paste.record_index).copied());
+            if flags.is_some_and(|flags| flags.no_result) {
+                continue;
+            }
+            let stated = tails
+                .get(&(stream, paste.scope_record_index))
+                .copied()
+                .filter(|scope| {
+                    scope.state.is_some() && !scope.flags.is_some_and(|flags| flags.no_result)
+                });
+            let Some(scope) = stated.filter(|_| own.is_none_or(|own| own.state.is_none())) else {
+                continue;
+            };
+            let linked = own.map_or(scope.linked, |own| own.linked);
+            tails.insert(item, states::Tail { linked, ..scope });
+        }
     }
 }
 
@@ -1308,7 +1361,10 @@ fn unread_scope(
         else {
             continue;
         };
-        let built = built_prefix(members, rollback.as_ref()).unwrap_or(members);
+        let built = rollback
+            .as_ref()
+            .and_then(|rollback| rollback.built(members))
+            .unwrap_or(members);
         let mut features = built.iter().filter_map(|member| {
             let Member::Feature(feature) = member else {
                 return None;
@@ -1334,19 +1390,6 @@ fn unread_scope(
             "scope {definition}: the states after features {} are not stated: they lie in a timeline after the first of the scope.",
             later.into_iter().collect::<Vec<_>>().join(", ")
         )));
-    }
-}
-
-fn built_prefix<'a>(members: &'a [Member], rollback: Option<&Rollback>) -> Option<&'a [Member]> {
-    match rollback? {
-        Rollback::End => Some(members),
-        Rollback::Before(marker) => {
-            let built = members
-                .iter()
-                .position(|member| member == marker)
-                .unwrap_or(members.len());
-            Some(&members[..built])
-        }
     }
 }
 
@@ -1385,7 +1428,12 @@ fn joint_inputs<'a>(
             Some((
                 scope.id.as_str(),
                 joint::Source {
-                    owner: owning_definition(&model.product_definitions, scope).and_then(|owner| {
+                    owner: owning_definition(
+                        &model.product_definitions,
+                        &records.design_component_naming_spaces,
+                        scope,
+                    )
+                    .and_then(|owner| {
                         model
                             .product_definitions
                             .iter()
@@ -1415,7 +1463,7 @@ fn joint_inputs<'a>(
         joint::Places::new(
             &model.product_definitions,
             &model.occurrences,
-            crate::design::assembly::operand_keys::OperandKeys::new(
+            &crate::tree::operand_keys::OperandKeys::new(
                 &records.design_component_occurrences,
                 &records.xref_references,
                 scopes,
@@ -1452,73 +1500,16 @@ fn member_component(
         .then(|| owner.clone())
 }
 
-/// The scopes whose features leave the component unstated: Base Feature,
-/// `CutPaste` and Component Insert scopes, except a Base Feature whose stored
-/// bodies the definition that owns the scope holds (§5.1), which the body
-/// membership of that definition states.
-fn unstated_components<'a>(
-    scopes: &'a [crate::records::feature::scope::DesignParameterScope],
-    bindings: &[crate::records::bodies::DesignBodyBinding],
-    definitions: &[ProductDefinition],
-) -> BTreeSet<&'a str> {
+/// The scopes whose features leave the component unstated: Component Insert
+/// scopes (CADIR §5.1).
+fn unstated_components(
+    scopes: &[crate::records::feature::scope::DesignParameterScope],
+) -> BTreeSet<&str> {
     scopes
         .iter()
-        .filter(|scope| {
-            matches!(
-                scope.kind_name(),
-                "Base Feature" | "CutPaste" | "Component Insert"
-            )
-        })
-        .filter(|scope| {
-            !owning_definition(definitions, scope).is_some_and(|owner| {
-                bound_base_bodies(scope, bindings)
-                    .is_some_and(|bodies| held_by(&bodies, &owner, definitions))
-            })
-        })
+        .filter(|scope| scope.kind_name() == "Component Insert")
         .map(|scope| scope.id.as_str())
         .collect()
-}
-
-/// The bodies that the body entities of a Base Feature scope bind, where the
-/// scope names at least one entity and every entity binds one body.
-fn bound_base_bodies(
-    scope: &crate::records::feature::scope::DesignParameterScope,
-    bindings: &[crate::records::bodies::DesignBodyBinding],
-) -> Option<Vec<BodyId>> {
-    let crate::records::feature::scope::DesignScopePayload::BaseFeature(Some(stored)) =
-        scope.payload()
-    else {
-        return None;
-    };
-    let stream = crate::ids::native_stream(&scope.id)?;
-    let bodies = stored
-        .body_entity_suffixes()
-        .map(|suffix| {
-            let mut bound = bindings
-                .iter()
-                .filter(|binding| {
-                    binding.entity_suffix == suffix
-                        && crate::ids::native_stream(binding.id()) == Some(stream)
-                })
-                .map(|binding| binding.body.as_ref());
-            let first = bound.next()??;
-            bound.all(|body| body == Some(first)).then(|| first.clone())
-        })
-        .collect::<Option<Vec<_>>>()?;
-    (!bodies.is_empty()).then_some(bodies)
-}
-
-/// Whether the definition `owner` holds every one of `bodies`.
-fn held_by(
-    bodies: &[BodyId],
-    owner: &ProductDefinitionId,
-    definitions: &[ProductDefinition],
-) -> bool {
-    !bodies.is_empty()
-        && definitions
-            .iter()
-            .find(|definition| &definition.id == owner)
-            .is_some_and(|definition| bodies.iter().all(|body| definition.bodies.contains(body)))
 }
 
 fn settle_projected_components(
@@ -1647,23 +1638,6 @@ fn settle_components(
     }
 }
 
-/// The position of the rollback marker of the timeline `id`: after its last
-/// built member, or at its start when it builds none; `After(Container(id))`
-/// where the rollback is unstated.
-fn rollback_position(
-    id: &ContainerId,
-    members: &[Member],
-    rollback: Option<&Rollback>,
-) -> Position {
-    let Some(built) = built_prefix(members, rollback) else {
-        return Position::After(Member::Container(id.clone()));
-    };
-    built
-        .last()
-        .cloned()
-        .map_or_else(|| Position::Start(id.clone()), Position::After)
-}
-
 /// The document prefix of the archive member that places each archive
 /// member, keyed by the member's document prefix; empty for a member that the
 /// root document places.
@@ -1707,9 +1681,13 @@ fn host<T>(scopes: &BTreeMap<String, T>, placers: &Placers, prefix: &str) -> Str
 
 /// The definition of `definitions` that the feature of `scope` belongs to. The
 /// definition of a document holds what its root component holds where the two
-/// are one definition.
+/// are one definition: a document whose Design stream binds a component naming
+/// space. `ComponentNamingSpaceUnbound` names the assumption where the stream
+/// binds one and registers another component. A root document whose stream binds
+/// none names no component.
 fn owning_definition(
     definitions: &[ProductDefinition],
+    naming_spaces: &[DesignComponentNamingSpace],
     scope: &DesignParameterScope,
 ) -> Option<ProductDefinitionId> {
     let prefix = crate::ids::document_prefix(crate::ids::native_stream(&scope.id)?);
@@ -1719,7 +1697,14 @@ fn owning_definition(
             .any(|definition| definition.id == *id)
             .then(|| id.clone())
             .or_else(|| scope_definition(definitions, prefix)),
-        DesignScopeOwner::Document if prefix.is_empty() => None,
+        DesignScopeOwner::Document
+            if prefix.is_empty()
+                && !naming_spaces.iter().any(|space| {
+                    crate::ids::native_stream(&space.id) == crate::ids::native_stream(&scope.id)
+                }) =>
+        {
+            None
+        }
         DesignScopeOwner::Document => scope_definition(definitions, prefix),
     }
 }

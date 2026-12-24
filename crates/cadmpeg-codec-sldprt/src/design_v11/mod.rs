@@ -82,7 +82,7 @@ use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
 pub(crate) use names::{faces_of, Persistent};
-pub(crate) use parameters::{bare_display_number, displayed_length, DisplayedLength};
+pub(crate) use parameters::{bare_display_number, display_body, displayed_length, DisplayedLength};
 pub(crate) use units::{length_places, length_unit};
 
 /// What the decoder reads of a part's operations from more than their
@@ -385,16 +385,6 @@ pub(crate) fn project(
             skipped.count()
         )));
     }
-    for feature in timeline
-        .features
-        .iter()
-        .filter(|feature| sheet_metal::is_flat(feature))
-    {
-        losses.push(SldprtLossCode::DesignFlatPatternFixedUnread.note(format!(
-            "feature {}: the flat-pattern fixed face is not resolved.",
-            feature.id
-        )));
-    }
     for folder in &timeline.folders {
         if sheet_metal::folder_has_flat(&timeline, folder) {
             losses.push(SldprtLossCode::DesignFlatPatternFolderSplit.note(
@@ -691,6 +681,11 @@ pub(crate) fn project(
     );
     let mut sketches = typed.sketches;
     let names = typed.names;
+    let fixed = |feature: &Feature| {
+        let record = operands.record(feature)?;
+        operands.flat_face(record).cloned()
+    };
+    losses.extend(sheet_metal::fix_faces(&mut timeline, fixed, &names));
     let mut inferred = typed.inferred;
     let mut group = group(std::mem::take(&mut sketches.outside));
     if let Some((_, members)) = &mut group {
@@ -940,6 +935,7 @@ pub(crate) fn project(
             if !stale {
                 states::between::apply_radius_laws(
                     &mut timeline.features,
+                    &parameters,
                     &makers,
                     &ir.geometry,
                     &mut between.annotations,
@@ -953,6 +949,7 @@ pub(crate) fn project(
             let settled = states::booleans::settle(
                 &mut timeline.features,
                 &states::booleans::Settled {
+                    scope: &definition,
                     evaluations: states
                         .evaluations
                         .iter()
@@ -961,6 +958,7 @@ pub(crate) fn project(
                     configuration: configurations.active.as_ref(),
                     current: (&at, &bodies),
                 },
+                &ctx.policy().limits,
                 &mut unread,
                 |feature| {
                     let native = feature

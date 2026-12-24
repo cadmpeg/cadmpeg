@@ -25,8 +25,9 @@ use crate::design::ids::ConfigurationId;
 use crate::design::refs::{ConfigurationRef, StateRef};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{OccurrencePath, StepRef};
+use crate::display::{item_record, target_record, DisplayIndex};
 use crate::document::{Design, Topology};
-use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use crate::presentation::{hidden_layers, PresentationItem};
 use crate::products::{NestedOverride, Occurrence, ProductDefinition};
 use crate::references::InstanceTarget;
@@ -163,25 +164,20 @@ fn names_path(entry: &NestedOverride, below: &[&OccurrenceId]) -> bool {
     occurrence_ids(&entry.path).is_some_and(|ids| ids == below)
 }
 
-/// The presentation item that names the same record as an appearance
-/// target, where one does.
-fn same_record(item: &PresentationItem, entity: &AppearanceTarget) -> bool {
-    match (item, entity) {
-        (PresentationItem::Body { body }, AppearanceTarget::Body(id)) => body == id,
-        (PresentationItem::Face { face }, AppearanceTarget::Face(id)) => face == id,
-        (PresentationItem::Edge { edge }, AppearanceTarget::Edge(id)) => edge == id,
-        (PresentationItem::Vertex { vertex }, AppearanceTarget::Vertex(id)) => vertex == id,
-        (PresentationItem::Point { point }, AppearanceTarget::Point(id)) => point == id,
-        (PresentationItem::Curve { curve }, AppearanceTarget::Curve(id)) => curve == id,
-        (PresentationItem::Surface { surface }, AppearanceTarget::Surface(id)) => surface == id,
-        (PresentationItem::Tessellation { tessellation }, AppearanceTarget::Tessellation(id)) => {
-            tessellation == id
-        }
-        (PresentationItem::PointCloud { point_cloud }, AppearanceTarget::Record { arena, id }) => {
-            arena.as_str() == "point_clouds" && point_cloud.as_ref() == id
-        }
-        _ => false,
+/// The record of `target`, where [`DisplayIndex`] answers for it: the target
+/// names no instance and no state, and no edge or vertex, whose body colours it
+/// only where the body has no faces.
+fn in_display_index(target: &InstanceTarget<AppearanceTarget>) -> Option<&Identity> {
+    if target.path.is_some()
+        || target.state.is_some()
+        || matches!(
+            target.entity,
+            AppearanceTarget::Edge(_) | AppearanceTarget::Vertex(_)
+        )
+    {
+        return None;
     }
+    target_record(&target.entity)
 }
 
 impl CadIr {
@@ -220,6 +216,9 @@ impl CadIr {
     }
 
     /// Whether the instance is suppressed or a definition it uses is inactive.
+    /// An instance of an occurrence that does not exist in the current state
+    /// ([`CadIr::rolled_back_occurrences`]) is suppressed where `target`
+    /// states no state.
     ///
     /// # Errors
     ///
@@ -238,6 +237,12 @@ impl CadIr {
                 }
             }
             if let Some((levels, ids)) = resolver.levels(path)? {
+                if target.state.is_none() {
+                    let absent = self.rolled_back_occurrences();
+                    if ids.iter().any(|id| absent.contains(id)) {
+                        return Ok(true);
+                    }
+                }
                 for (at, level) in levels.iter().enumerate() {
                     if resolver.resolve_level(&levels, &ids, at)?.suppressed == Some(true)
                         || self.definition_inactive(level.prototype)
@@ -401,6 +406,9 @@ impl CadIr {
         &self,
         target: &InstanceTarget<AppearanceTarget>,
     ) -> Result<bool, EditError> {
+        if let Some(record) = in_display_index(target) {
+            return Ok(DisplayIndex::of(self).is_shown(record));
+        }
         if let Some(path) = &target.path {
             if let Some(resolved) = PathResolver::of(self).resolve_path(path)? {
                 if resolved
@@ -482,8 +490,11 @@ impl CadIr {
                         })
                 }
                 entity => {
-                    entities.iter().any(|named| same_record(entity, named))
-                        && matches_state(&item.state, &item.path)
+                    item_record(entity).is_some_and(|id| {
+                        entities
+                            .iter()
+                            .any(|named| target_record(named) == Some(id))
+                    }) && matches_state(&item.state, &item.path)
                         && (item.path.is_none() || item.path == target.path)
                 }
             };
@@ -504,6 +515,9 @@ impl CadIr {
         &self,
         target: &InstanceTarget<AppearanceTarget>,
     ) -> Result<Option<Color>, EditError> {
+        if let Some(record) = in_display_index(target) {
+            return Ok(DisplayIndex::of(self).color(record));
+        }
         let state = self.display_state(target)?;
         let topology = self.state_topology(state.as_ref())?;
         let own = |entity: &AppearanceTarget| match entity {

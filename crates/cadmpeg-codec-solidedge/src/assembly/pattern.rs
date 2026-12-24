@@ -195,14 +195,40 @@ fn pattern_layout(
     Ok(layout)
 }
 
-/// The occurrence a copy object names and the copy's instance index.
+/// One copy of a pattern's copy list (§9.14).
+struct ListedCopy {
+    id: u32,
+    /// The occurrence the copy names and its instance index, or why the copy
+    /// does not read.
+    read: Result<(u32, [u32; 2]), String>,
+    /// Whether the copy is an instance: the first copy of its index, where the
+    /// index is not the seed's.
+    instance: bool,
+}
+
+/// The copies that `pattern` lists, in stored order. A circular pattern
+/// indexes its copies by the first index alone.
+fn listed_copies(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    pattern: &Object<'_>,
+    circular: bool,
+) -> Option<Vec<ListedCopy>> {
+    let mut seen = BTreeSet::from([[0, 0]]);
+    let copies = copy_list(pattern.bytes)?.into_iter().map(|id| {
+        let read = read_copy(cluster, types, id, circular);
+        let instance = read.as_ref().is_ok_and(|(_, index)| seen.insert(*index));
+        ListedCopy { id, read, instance }
+    });
+    Some(copies.collect())
+}
+
 fn read_copy(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     id: u32,
     circular: bool,
-    one_row: bool,
-) -> Result<(u32, Vec<i32>), String> {
+) -> Result<(u32, [u32; 2]), String> {
     let copy = cluster
         .object(id)
         .filter(|found| types.class_name(found.form, found.flags) == Some(COPY_CLASS))
@@ -210,16 +236,21 @@ fn read_copy(
     let reference = word(&copy, asm_pattern_occurrence::REFERENCE, "reference")?;
     let first = word(&copy, asm_pattern_occurrence::FIRST_INDEX, "first index")?;
     let second = word(&copy, asm_pattern_occurrence::SECOND_INDEX, "second index")?;
+    Ok((reference, [first, if circular { 0 } else { second }]))
+}
+
+/// The coordinates of the instance index `[first, second]` in a pattern of one
+/// or two runs.
+fn coordinates([first, second]: [u32; 2], two_runs: bool) -> Result<Vec<i32>, String> {
     let mut coordinates =
         vec![i32::try_from(first).map_err(|_| "the first index is too large".to_owned())?];
-    if one_row && second != 0 {
-        return Err("a pattern of one row states a second index".to_owned());
-    }
-    if !circular && !one_row {
+    if two_runs {
         coordinates
             .push(i32::try_from(second).map_err(|_| "the second index is too large".to_owned())?);
+    } else if second != 0 {
+        return Err("a pattern of one row states a second index".to_owned());
     }
-    Ok((reference, coordinates))
+    Ok(coordinates)
 }
 
 /// The component pattern of the pattern object `object`.
@@ -236,7 +267,7 @@ fn read_pattern(
         .ok_or_else(|| format!("the seed {seed_object:#x} is not a stated occurrence"))?;
     let layout = pattern_layout(cluster, types, object)?;
     let circular = matches!(layout, PatternLayout::Circular(_));
-    let one_row = matches!(&layout, PatternLayout::Linear(linear) if linear.second.is_none());
+    let two_runs = matches!(&layout, PatternLayout::Linear(linear) if linear.second.is_some());
     let mut native_options = NativeOptions::new();
     let layout = if let PatternLayout::Circular(circle) = layout {
         let Spacing::Pitch {
@@ -261,12 +292,14 @@ fn read_pattern(
     } else {
         layout
     };
-    let listed = copy_list(object.bytes).ok_or_else(|| "the copy list does not read".to_owned())?;
+    let listed = listed_copies(cluster, types, object, circular)
+        .ok_or_else(|| "the copy list does not read".to_owned())?;
     let mut instances = Vec::new();
-    let mut indices = BTreeSet::new();
     let mut unstated = None;
-    for id in listed {
-        let (reference, coordinates) = match read_copy(cluster, types, id, circular, one_row) {
+    for ListedCopy { id, read, instance } in listed {
+        let read =
+            read.and_then(|(reference, index)| Ok((reference, coordinates(index, two_runs)?)));
+        let (reference, coordinates) = match read {
             Ok(copy) => copy,
             Err(reason) => {
                 losses.push(note(format!(
@@ -276,9 +309,7 @@ fn read_pattern(
                 continue;
             }
         };
-        if coordinates.iter().all(|&coordinate| coordinate == 0)
-            || !indices.insert(coordinates.clone())
-        {
+        if !instance {
             losses.push(note(format!(
                 "the copy {id:#x} repeats instance index {coordinates:?}; it is left out of the \
                  pattern"
@@ -324,62 +355,46 @@ fn read_pattern(
 
 /// The role byte of a copy's reference (§9.2).
 const COPY_ROLE: u8 = 0x40;
-/// The class of an occurrence.
-const REFERENCE_CLASS: &str = "CLSID_JAsmReference";
 
 /// The reference objects that are not occurrences (§9.14): the references with
 /// the copy role that no copy object, the first of its index in its pattern,
-/// names.
+/// names. A pattern whose layout does not read excludes no reference.
 pub(super) fn stale_references(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeSet<u32> {
     let mut live = BTreeSet::new();
     let mut repeated = BTreeSet::new();
-    // False once a copy list or a listed copy does not read: a reference that
-    // no read copy names can then still be a copy's.
+    // False once a layout, a copy list or a listed copy does not read: a
+    // reference that no read copy names can then still be a copy's.
     let mut complete = true;
     for pattern in cluster
         .objects()
         .filter(|object| types.class_name(object.form, object.flags) == Some(PATTERN_CLASS))
     {
-        let Some(list) = copy_list(pattern.bytes) else {
+        // The layout states what the indices count, so without it no index
+        // repeats another.
+        let layout = pattern_layout(cluster, types, &pattern).ok();
+        complete &= layout.is_some();
+        let circular = matches!(layout, Some(PatternLayout::Circular(_)));
+        let Some(copies) = listed_copies(cluster, types, &pattern, circular) else {
             complete = false;
             continue;
         };
-        // A circular pattern keys its copies by the first index alone, as
-        // `read_pattern` does; a pattern whose layout does not read keys them
-        // by both.
-        let circular = matches!(
-            pattern_layout(cluster, types, &pattern),
-            Ok(PatternLayout::Circular(_))
-        );
-        let mut seen = BTreeSet::new();
-        for id in list {
-            let Some(copy) = cluster
-                .object(id)
-                .filter(|found| types.class_name(found.form, found.flags) == Some(COPY_CLASS))
-            else {
-                complete = false;
-                continue;
+        for copy in copies {
+            match copy.read {
+                Ok((reference, _)) if layout.is_none() || copy.instance => live.insert(reference),
+                Ok((reference, _)) => repeated.insert(reference),
+                Err(_) => {
+                    complete = false;
+                    false
+                }
             };
-            let (Ok(reference), Ok(first), Ok(second)) = (
-                word(&copy, asm_pattern_occurrence::REFERENCE, "reference"),
-                word(&copy, asm_pattern_occurrence::FIRST_INDEX, "first index"),
-                word(&copy, asm_pattern_occurrence::SECOND_INDEX, "second index"),
-            ) else {
-                complete = false;
-                continue;
-            };
-            let key = (first, if circular { 0 } else { second });
-            if key != (0, 0) && seen.insert(key) {
-                live.insert(reference);
-            } else {
-                repeated.insert(reference);
-            }
         }
     }
     cluster
         .objects()
         .filter(|object| {
-            types.class_name(object.form, object.flags) == Some(REFERENCE_CLASS)
+            types
+                .class_name(object.form, object.flags)
+                .is_some_and(|name| super::REFERENCE_CLASSES.contains(&name))
                 && object.bytes.get(assembly_reference::ROLE) == Some(&COPY_ROLE)
                 && !live.contains(&object.id)
                 && (complete || repeated.contains(&object.id))

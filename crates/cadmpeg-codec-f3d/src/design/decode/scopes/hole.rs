@@ -8,6 +8,7 @@ use super::point_direction::{
 use crate::bytes::finite_reals_at;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::lp_utf16_bounded;
+use crate::bytes::property_block::{Property, PropertyBlock, PropertyValue};
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::hole;
@@ -24,7 +25,6 @@ use crate::records::identity::Located;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::HashMap;
 
 /// Type GUID of the direct persistent face selection carried by a `Hole`.
 const HOLE_FACE_SELECTION_TYPE_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
@@ -66,7 +66,7 @@ pub(in crate::design::decode) fn exact_hole_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     required_scope_kind: &scope::DesignFeatureKind,
 ) -> Result<Option<ExactHole>, CodecError> {
     if &scope.kind() != required_scope_kind {
@@ -193,7 +193,7 @@ fn hole_locations(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Vec<DesignHoleLocation> {
     scope
         .reference_members()
@@ -253,7 +253,7 @@ fn hole_locations(
 fn reconstructed_plane(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     selection: u32,
 ) -> Option<DesignHolePlane> {
     if stream_types.get(&u64::from(selection)) != Some(&(HOLE_FACE_SELECTION_TYPE_GUID, 1)) {
@@ -366,11 +366,20 @@ fn hole_extent_payload(
     if bytes.get(at) != Some(&0) {
         return None;
     }
-    let prologue = super::parameter_scope::read_payload_prologue(bytes, at, bytes.len())?;
-    if prologue.property_count != u32::from(prologue.saved_hole_depth.is_some()) {
-        return None;
-    }
-    let mut cursor = prologue.end;
+    let properties = PropertyBlock::read(bytes, at.checked_add(1)?)?;
+    let saved_non_distance_depth = match properties.find("SavedHoleDepthInNonDistanceExtentsCase") {
+        Some(Property {
+            value: PropertyValue::Real(depth),
+            value_at,
+            ..
+        }) => Some(crate::records::identity::Located {
+            value: cadmpeg_ir::scalar::FiniteReal::try_from(depth).ok()?,
+            offset: u64::try_from(value_at).ok()?,
+        }),
+        Some(_) => return None,
+        None => None,
+    };
+    let mut cursor = properties.end();
     let leading_word = if layout.leading_word {
         let value = View::u32_le_at(bytes, cursor)?;
         let offset = u64::try_from(cursor).ok()?;
@@ -405,7 +414,7 @@ fn hole_extent_payload(
         let [1, 1, ..] = bytes.get(cursor..)? else {
             return None;
         };
-        if prologue.saved_hole_depth.is_some() {
+        if saved_non_distance_depth.is_some() {
             return None;
         }
         None
@@ -413,7 +422,7 @@ fn hole_extent_payload(
     Some(hole::DesignHoleExtent {
         leading_word,
         extent_control,
-        saved_non_distance_depth: prologue.saved_hole_depth,
+        saved_non_distance_depth,
         direction_control,
         standard,
         hole_type,
@@ -488,7 +497,7 @@ fn exact_hole_face_selection(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     record: Option<u32>,
 ) -> Option<DesignHoleFaceSelection> {
     let mut candidate = None;
@@ -546,7 +555,7 @@ fn exact_hole_face_selection(
                 primary_identity_offset: frame.primary_identity_offset,
                 secondary: frame.secondary,
                 historical_face_candidates: Vec::new(),
-                placement_face_slot: None,
+                placement_face: None,
                 next_record_index: frame.next_record_index,
                 next_byte_offset: frame.next_byte_offset,
             };

@@ -66,6 +66,7 @@ fn hem_design(thickness: f64, form: HemForm) -> CadIr {
             side: Some(NormalSide::Along),
             rule: Some(rule_id.clone()),
         },
+        allowance: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     })));
@@ -79,6 +80,7 @@ fn hem_design(thickness: f64, form: HemForm) -> CadIr {
                 position: Some(BendPosition::AtEdge),
                 rule: Some(rule_id),
             }),
+            allowance: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         }));

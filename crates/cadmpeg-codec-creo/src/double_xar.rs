@@ -305,6 +305,29 @@ fn model_slots(
     Ok((slots.logical.checked_sub(bounding_begin) == Some(6)).then_some(()))
 }
 
+/// The active length unit name from a unit-system section's `string_xar`
+/// heap: the string that follows `Offset` in the name table.
+pub(crate) fn unit_length_name(data: &[u8]) -> Option<String> {
+    let offset = unique_label(data, STRINGS)?;
+    let count_offset = offset.checked_add(STRINGS.len())?;
+    if data.get(count_offset) != Some(&0xf8) {
+        return None;
+    }
+    let (count, mut cursor) = crate::psb::complete_compact_int(data, count_offset.checked_add(1)?)?;
+    let count = usize::try_from(count).ok()?;
+    let mut names = Vec::new();
+    for _ in 0..count {
+        let rest = data.get(cursor..)?;
+        let length = rest.iter().position(|&byte| byte == 0)?;
+        let name = std::str::from_utf8(rest.get(..length)?).ok()?;
+        cursor = cursor.checked_add(length)?.checked_add(1)?;
+        names.push(name);
+    }
+    let index = names.iter().position(|&name| name == "Offset")?;
+    let name = *names.get(index.checked_add(1)?)?;
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 pub(crate) fn tables(
     ctx: &DecodeContext<'_>,
     section: &str,
@@ -312,7 +335,7 @@ pub(crate) fn tables(
 ) -> Result<Vec<DoubleXarTable>, CodecError> {
     let heap = match section {
         "Model_L05P" | "Model_L05_PX" => Heap::Model,
-        "UnitSystemDef_L03" => Heap::Units,
+        "UnitSystemDef_L03" | "ND:0:UnitSystemDef_L03:1" => Heap::Units,
         _ => return Ok(Vec::new()),
     };
     let Some((offset, declared, mut view)) = counted_array(data, TABLE) else {
@@ -464,6 +487,32 @@ mod tests {
             }
             assert!(decode("Unowned", &bytes).is_empty());
         }
+        let bytes = framed(
+            10,
+            &[
+                0x07, 0x18, 0x0f, 0x18, 0x2f, 0x8f, 0x40, 0x18, 0x0f, 0x2d, 0x71, 0x12, 0x66, 0x66,
+                0x66, 0x66, 0x66, 0x0f, 0x18,
+            ],
+        );
+        assert_eq!(decode("ND:0:UnitSystemDef_L03:1", &bytes).len(), 1);
+    }
+
+    #[test]
+    fn unit_length_name_follows_offset_in_the_string_heap() {
+        let unit = [
+            0x07, 0x18, 0x0f, 0x18, 0x2f, 0x8f, 0x40, 0x18, 0x0f, 0x2d, 0x71, 0x12, 0x66, 0x66,
+            0x66, 0x66, 0x66, 0x0f, 0x18,
+        ];
+        let mut bytes = framed(10, &unit);
+        bytes.push(0xf8);
+        bytes.push(5);
+        for name in ["root", "Name", "Offset", "in", "Expression"] {
+            bytes.extend_from_slice(name.as_bytes());
+            bytes.push(0);
+        }
+        assert_eq!(super::unit_length_name(&bytes).as_deref(), Some("in"));
+        let empty = framed(10, &unit);
+        assert_eq!(super::unit_length_name(&empty), None);
     }
 
     #[test]

@@ -20,6 +20,7 @@ mod body_history;
 mod hem_carriers;
 mod record_framing;
 mod surface_patch;
+mod two_clause_binding;
 mod work_geometry;
 
 /// A coil scope whose body recipe operand 21 selects model body

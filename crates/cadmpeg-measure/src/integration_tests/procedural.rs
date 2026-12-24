@@ -303,7 +303,7 @@ fn a_rolling_ball_blend_on_a_nurbs_floor_measures_a_quarter_cylinder() {
 
 /// The canal chart of the only face of `ir`.
 fn only_canal<'ir>(
-    owners: &crate::owners::Owners<'ir>,
+    owners: &crate::owners::Owners<'_, 'ir>,
 ) -> crate::canonical::surface::canal::CanalChart<'ir> {
     use crate::canonical::placement::Placement;
     use crate::canonical::surface::Chart;
@@ -459,7 +459,7 @@ fn fillet_with_wavy_curve() -> CadIr {
 /// The last curve of `owners`' document inverted onto `chart` over
 /// `[0, π/2]`, as a loop.
 fn last_curve_loop<'ir>(
-    owners: &crate::owners::Owners<'ir>,
+    owners: &crate::owners::Owners<'_, 'ir>,
     chart: &crate::canonical::surface::Chart<'ir>,
 ) -> crate::boundary::ResolvedLoop<'ir> {
     use std::sync::Arc;
@@ -506,7 +506,7 @@ fn last_curve_loop<'ir>(
 /// `converging`, and where it is `failing`, at which the integral fails
 /// after nodes evaluated ahead.
 fn assert_ahead_matches_in_order<'ir>(
-    owners: &crate::owners::Owners<'ir>,
+    owners: &crate::owners::Owners<'_, 'ir>,
     chart: &crate::canonical::surface::Chart<'ir>,
     boundary: &dyn Fn() -> crate::boundary::ResolvedLoop<'ir>,
     [converging, failing]: [f64; 2],

@@ -741,11 +741,10 @@ mod tests {
         Neutral, Node,
     };
     use cadmpeg_ir::design::ids::{ArrangementId, EvaluationId};
-    use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor};
+    use cadmpeg_ir::design::units::{Quantity, Unit};
     use cadmpeg_ir::report::Severity;
     use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_test_support::solidcraft::solidcraft_text;
-    use std::num::NonZeroI8;
 
     fn ir() -> CadIr {
         crate::test_support::design_ir(&crate::test_support::box_document("solidcraft/87"))
@@ -795,10 +794,7 @@ mod tests {
         assert_eq!(lowered.parameters[0].expression, "10 mm");
         assert_eq!(lowered.parameters[0].unit, Some("mm"));
 
-        ir.design.parameters[0].unit = Some(Unit(vec![UnitFactor {
-            symbol: UnitSymbol::In,
-            power: NonZeroI8::new(1).unwrap(),
-        }]));
+        ir.design.parameters[0].unit = Some(Unit::from(UnitSymbol::In));
         ir.design.parameters[0].value = Some(number(3.0));
         let lowered = lower(&ir).unwrap();
         assert_eq!(

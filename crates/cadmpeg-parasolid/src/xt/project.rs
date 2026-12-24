@@ -13,6 +13,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::edge_range::canonical_periodic_range;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{
@@ -31,7 +32,8 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex,
+    Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop, Point, Region, Shell,
+    Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
@@ -882,22 +884,14 @@ pub(crate) fn emit_topology(
             curve_indices.insert(curve.id.clone(), index);
         }
     }
-    let mut procedural_owners: Lookup<&ProceduralCurveId, (usize, &CurveId)> = Lookup::default();
-    for curve in &ir.geometry.curves {
-        if let Some(construction) = curve.geometry.procedural_construction() {
-            procedural_owners
-                .entry(construction)
-                .and_modify(|(count, _)| *count += 1)
-                .or_insert((1, &curve.id));
-        }
-    }
+    let procedural_owners = ir.geometry.procedural_curve_owners();
     let mut procedural_curve_ids: Membership<CurveId> = Membership::default();
     let mut curve_cache_tolerances: Lookup<CurveId, f64> = Lookup::default();
     for procedural in &ir.geometry.procedural_curves {
-        if let Some((1, owner)) = procedural_owners.get(&procedural.id) {
-            procedural_curve_ids.insert((*owner).clone());
+        if let Some(owner) = procedural_owners.get(procedural.id.as_str()) {
+            procedural_curve_ids.insert(owner.clone());
             if let Some(tolerance) = procedural.cache_fit_tolerance() {
-                curve_cache_tolerances.insert((*owner).clone(), tolerance.get());
+                curve_cache_tolerances.insert(owner.clone(), tolerance.get());
             }
         }
     }
@@ -3171,15 +3165,25 @@ fn ring_edge_refusal(
         } => solved,
         CurveGeometry::Procedural { cache: None, .. } => return None,
     };
+    let once = traverses_closed_curve_once(solved, range)?;
+    (!once).then_some("has a range that does not traverse its closed curve once")
+}
+
+/// Whether `range` traverses the closed curve `solved` exactly once, in either
+/// direction. `None` when the curve is not closed.
+///
+/// A circle or ellipse can start its turn at any angle, and the ends of such a
+/// range are each rounded, so its sweep is compared with a full turn within
+/// [`EPS_CONIC_FULL_TURN_SWEEP`].
+fn traverses_closed_curve_once(solved: &SolvedCurveGeometry, range: [f64; 2]) -> Option<bool> {
     let domain = solved.closed_traversal_range()?.endpoints();
     let [low, high] = [range[0].min(range[1]), range[0].max(range[1])];
-    let once = match solved {
+    Some(match solved {
         SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            high > low && high - low == domain[1] - domain[0]
+            high > low && (high - low - (domain[1] - domain[0])).abs() <= EPS_CONIC_FULL_TURN_SWEEP
         }
         _ => [low, high] == domain,
-    };
-    (!once).then_some("has a range that does not traverse its closed curve once")
+    })
 }
 
 /// The range over which a vertexless ring EDGE traverses its B-curve once,
@@ -3987,8 +3991,10 @@ fn orient_edge_range_for_geometry_with_budget(
             if !(0.0..=std::f64::consts::TAU + EPS_CONIC_FULL_TURN_SWEEP).contains(&sweep) {
                 return Ok(None);
             }
-            let start = range[0].rem_euclid(std::f64::consts::TAU);
-            [start, start + sweep]
+            match canonical_periodic_range(range, IncreasingParameterInterval::TURN, 0.0) {
+                Some(range) => range,
+                None => return Ok(None),
+            }
         }
         _ => range,
     };

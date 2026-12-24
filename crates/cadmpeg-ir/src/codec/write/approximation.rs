@@ -48,7 +48,7 @@ const MAX_EXACT_CURVE_WORK: usize = 1 << 26;
 // resource-cap: MAX_STRICT_CURVE_WORK = N
 const MAX_STRICT_CURVE_WORK: usize = 1 << 26;
 /// Share of the model linear tolerance that one sampled carrier may use.
-const TOLERANCE_FRACTION: f64 = 0.25;
+pub(crate) const TOLERANCE_FRACTION: f64 = 0.25;
 /// Relative slack for a trim parameter at the end of a sampled domain.
 const DOMAIN_SLACK_RELATIVE: f64 = 1.0e-9;
 /// Probe fractions inside each patch. The end fractions lie on knot lines.
@@ -1007,6 +1007,7 @@ fn fit_surface(
     let Grid {
         rows,
         knots: [u_knots, v_knots],
+        ..
     } = sample(
         [
             Axis::new(ranges[0], &breaks[0], seeds[0])?,
@@ -1475,11 +1476,11 @@ fn fit_exact_intersection(
     };
     // Keep repeated projections within a fit local to its worker. Sharing
     // the store between unrelated curves serializes every projection.
-    let fit = Arc::<SupportFeet>::default().scope(|| {
+    Arc::<SupportFeet>::default().scope(|| {
         crate::eval::with_section_memo(|| {
             let mut fit = None;
             for (attempt, &(tolerance, work)) in attempts.iter().enumerate() {
-                let mut evaluate = |u: f64, _: f64| {
+                let mut evaluate = |u: f64| {
                     let point = keep_refusal(
                         &evaluation.refusal,
                         evaluation
@@ -1507,18 +1508,12 @@ fn fit_exact_intersection(
                     evaluation.settle(1);
                     point.map(crate::units::FinitePoint3::get)
                 };
-                let fitted = sample(
-                    [
-                        Axis::new(range, &[], SEED_PATCHES)?,
-                        Axis::new([0.0, 1.0], &[], 1)?,
-                    ],
-                    true,
-                    tolerance,
-                    budget,
-                    &mut evaluate,
-                );
-                if let Some(grid) = fitted {
-                    fit = Some((grid, free_form && attempt > 0));
+                let axis = Axis::new(range, &[], SEED_PATCHES)?;
+                if let Some((curve, _)) = fit_curve(axis, tolerance, budget, &mut evaluate) {
+                    fit = Some(CurveFit {
+                        curve: SolvedCurveGeometry::Nurbs(curve),
+                        relaxed: free_form && attempt > 0,
+                    });
                     break;
                 }
                 if evaluation.ahead.as_ref().is_some_and(|drawn| {
@@ -1529,24 +1524,6 @@ fn fit_exact_intersection(
             }
             fit
         })
-    });
-    let (
-        Grid {
-            rows,
-            knots: [knots, _],
-        },
-        relaxed,
-    ) = fit?;
-    let points: Vec<_> = rows
-        .into_iter()
-        .filter_map(|row| row.first().copied())
-        .collect();
-    let count = points.len();
-    let fitted = NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points }, false).ok()?;
-    budget.poles = budget.poles.checked_sub(count)?;
-    Some(CurveFit {
-        curve: SolvedCurveGeometry::Nurbs(fitted),
-        relaxed,
     })
 }
 
@@ -1600,27 +1577,16 @@ fn sample_curve_with_limit(
     if let Some(exact) = exact_projection_or_offset(index, procedural.definition(), range) {
         return Some(exact);
     }
-    if matches!(
-        procedural.definition(),
-        ProceduralCurveDefinition::Projection(_) | ProceduralCurveDefinition::Offset(_)
-    ) {
-        return certified::fit(
-            index,
-            procedural.definition(),
-            range,
-            tolerance,
-            evaluation,
-            budget,
-            owner,
-        );
+    if let ProceduralCurveDefinition::Projection(payload) = procedural.definition() {
+        return certified::fit(index, payload, range, tolerance, evaluation, budget, owner);
     }
-    if let Some(exact) = spline_through_plane(index, procedural.definition(), range, evaluation)
+    if let Some(exact) = spline_through_plane(index, procedural.definition(), range)
         .or_else(|| isocurve_of_spline_surface(index, procedural.definition(), evaluation))
         .or_else(|| isocurve_of_linear_sweep(index, procedural.definition()))
     {
         return Some(SolvedCurveGeometry::Nurbs(exact));
     }
-    let mut evaluate = |u: f64, _: f64| {
+    let mut evaluate = |u: f64| {
         let point = keep_refusal(
             &evaluation.refusal,
             evaluation
@@ -1634,19 +1600,40 @@ fn sample_curve_with_limit(
     };
     // A uniform fit cannot converge across a corner that falls between its samples, so
     // supply known corner parameters as axis breaks.
-    let breaks = curve_corner_parameters(procedural.definition(), range);
+    let axis = match procedural.definition().plane_offset() {
+        Some(offset) => {
+            let source = index.curves(offset.source.as_str(), StandardIndex)?;
+            let knots = source.geometry.solved().map(distinct_knots);
+            Axis::over_spans(range, &knots.unwrap_or_default())?
+        }
+        None => Axis::new(
+            range,
+            &curve_corner_parameters(procedural.definition(), range),
+            SEED_PATCHES,
+        )?,
+    };
+    let (curve, _) = fit_curve(axis, tolerance, budget, &mut evaluate)?;
+    Some(SolvedCurveGeometry::Nurbs(curve))
+}
+
+/// The clamped cubic that follows `evaluate` along `axis` within `tolerance`, and the largest
+/// distance measured between the two.
+fn fit_curve(
+    axis: Axis,
+    tolerance: f64,
+    budget: &mut FitBudget,
+    evaluate: &mut dyn FnMut(f64) -> Option<Point3>,
+) -> Option<(NurbsCurve, f64)> {
     let Grid {
         rows,
         knots: [knots, _],
+        miss,
     } = sample(
-        [
-            Axis::new(range, &breaks, SEED_PATCHES)?,
-            Axis::new([0.0, 1.0], &[], 1)?,
-        ],
+        [axis, Axis::new([0.0, 1.0], &[], 1)?],
         true,
         tolerance,
         budget,
-        &mut evaluate,
+        &mut |u, _| evaluate(u),
     )?;
     let points: Vec<_> = rows
         .into_iter()
@@ -1655,7 +1642,35 @@ fn sample_curve_with_limit(
     let count = points.len();
     let curve = NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points }, false).ok()?;
     budget.poles = budget.poles.checked_sub(count)?;
-    Some(SolvedCurveGeometry::Nurbs(curve))
+    Some((curve, miss))
+}
+
+/// [`fit_curve`] over the spans of `range` between `breaks`, with a budget for one curve.
+pub(crate) fn follow_spans(
+    range: [f64; 2],
+    breaks: &[f64],
+    tolerance: f64,
+    evaluate: &mut dyn FnMut(f64) -> Option<Point3>,
+) -> Option<(NurbsCurve, f64)> {
+    fit_curve(
+        Axis::over_spans(range, breaks)?,
+        tolerance,
+        &mut FitBudget::new(MAX_SAMPLES, MAX_POLES),
+        evaluate,
+    )
+}
+
+/// The knots of the spline that gives `curve` its parameter, each once.
+pub(crate) fn distinct_knots(curve: &SolvedCurveGeometry) -> Vec<f64> {
+    match curve {
+        SolvedCurveGeometry::Nurbs(nurbs) => {
+            let mut knots = nurbs.knots().as_slice().to_vec();
+            knots.dedup();
+            knots
+        }
+        SolvedCurveGeometry::Transformed(placed) => distinct_knots(placed.basis()),
+        _ => Vec::new(),
+    }
 }
 
 /// The exact spline of a parameter-space spline on a plane. A plane is affine in its parameters,
@@ -1664,7 +1679,6 @@ fn spline_through_plane(
     index: &ModelIndex<'_>,
     definition: &ProceduralCurveDefinition,
     range: [f64; 2],
-    evaluation: &FitEvaluation<'_>,
 ) -> Option<NurbsCurve> {
     let ProceduralCurveDefinition::SurfaceCurve {
         family:
@@ -1681,14 +1695,10 @@ fn spline_through_plane(
     if other.surface.is_some() || other.pcurve.is_some() {
         return None;
     }
-    let surface = side.surface.as_ref()?;
-    let carrier = index.surfaces(surface.as_str(), StandardIndex)?;
-    if !matches!(
-        carrier.geometry.solved(),
-        Some(SolvedSurfaceGeometry::Plane(_))
-    ) {
+    let carrier = index.surfaces(side.surface.as_ref()?.as_str(), StandardIndex)?;
+    let Some(SolvedSurfaceGeometry::Plane(plane)) = carrier.geometry.solved() else {
         return None;
-    }
+    };
     let PcurveGeometry::Nurbs { nurbs } = &side.pcurve.as_ref()?.geometry else {
         return None;
     };
@@ -1696,40 +1706,7 @@ fn spline_through_plane(
     if knots.first() != Some(&range[0]) || knots.last() != Some(&range[1]) {
         return None;
     }
-    let on_plane = |u: f64, v: f64| {
-        keep_refusal(
-            &evaluation.refusal,
-            evaluation
-                .admission()
-                .within_work_slice(&evaluation.work, |admission| {
-                    model_surface_point_by_id(admission, index, surface, u, v)
-                }),
-        )
-        .map(crate::units::FinitePoint3::get)
-    };
-    let origin = on_plane(0.0, 0.0)?;
-    let along_u = on_plane(1.0, 0.0)?;
-    let along_v = on_plane(0.0, 1.0)?;
-    let points = nurbs
-        .pole_rows()
-        .raw_points()
-        .into_iter()
-        .map(|pole| {
-            Point3::new(
-                origin.x + (along_u.x - origin.x) * pole.u + (along_v.x - origin.x) * pole.v,
-                origin.y + (along_u.y - origin.y) * pole.u + (along_v.y - origin.y) * pole.v,
-                origin.z + (along_u.z - origin.z) * pole.u + (along_v.z - origin.z) * pole.v,
-            )
-        })
-        .collect();
-    NurbsCurve::from_lanes(
-        nurbs.degree(),
-        knots.to_vec(),
-        points,
-        nurbs.pole_rows().weights(),
-        nurbs.periodic(),
-    )
-    .ok()
+    nurbs.lift(|uv| plane.point(uv)).ok()
 }
 
 /// The parameters inside `range` where the parameter-space spline of a surface curve has only
@@ -2367,7 +2344,8 @@ fn spine_blend_face_domain(
 }
 
 /// The parameter domain of a rail curve: its stated range, its solved
-/// B-spline domain, or the hull of its edge ranges.
+/// B-spline domain, the hull of its edge ranges, or the domain of the curve that
+/// it is offset from.
 fn curve_domain(
     index: &ModelIndex<'_>,
     edges: &CurveEdges<'_>,
@@ -2391,11 +2369,11 @@ fn curve_domain(
     {
         return Some(context.parameter_range().endpoints());
     }
-    if let Some(definition) = index
+    let definition = index
         .procedural_curves_for_curve(curve.as_str(), StandardIndex)
         .and_then(|curves| curves.first())
-        .map(|curve| curve.definition())
-    {
+        .map(|curve| curve.definition());
+    if let Some(definition) = definition {
         match definition {
             ProceduralCurveDefinition::Projection(payload) => {
                 return Some(payload.context().parameter_range().endpoints());
@@ -2414,6 +2392,15 @@ fn curve_domain(
         .iter()
         .filter_map(|edge| edge.param_range().map(crate::units::FiniteVector::get))
         .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
+        .or_else(|| {
+            let source =
+                index.curves(definition?.plane_offset()?.source.as_str(), StandardIndex)?;
+            source
+                .geometry
+                .solved()?
+                .closed_traversal_range()
+                .map(crate::topology::IncreasingParameterInterval::endpoints)
+        })
 }
 
 fn exact_projection_or_offset(
@@ -2421,9 +2408,8 @@ fn exact_projection_or_offset(
     definition: &ProceduralCurveDefinition,
     range: [f64; 2],
 ) -> Option<SolvedCurveGeometry> {
-    use crate::eval::projected_curve::{offset, project};
-    use crate::geometry::analytic::{CircleCurve, LineCurve};
-    use crate::geometry::curve_offsets::{CurveOffsetRange, OffsetSide};
+    use crate::eval::projected_curve::project;
+    use crate::geometry::analytic::LineCurve;
     match definition {
         ProceduralCurveDefinition::Projection(payload) => {
             let mut supports = payload
@@ -2508,50 +2494,15 @@ fn exact_projection_or_offset(
                 _ => None,
             }
         }
-        ProceduralCurveDefinition::Offset(payload) => {
-            if matches!(payload.range(), Some(CurveOffsetRange::Variable { .. })) {
-                return None;
-            }
-            let OffsetSide::PlaneNormal { normal } = payload.side() else {
-                return None;
-            };
-            let source = index
-                .curves(payload.source().as_str(), StandardIndex)?
-                .geometry
-                .solved()?;
-            match source {
-                SolvedCurveGeometry::Line(line) => {
-                    let origin = offset(
-                        line.origin().get(),
-                        *line.direction().as_raw(),
-                        normal.get(),
-                        payload.distance().get(),
-                    )?;
-                    Some(SolvedCurveGeometry::Line(LineCurve::new(
-                        origin,
-                        line.direction(),
-                    )))
-                }
-                SolvedCurveGeometry::Circle(circle) => {
-                    let polarity = normal.get().dot(*circle.frame().axis().as_raw());
-                    if polarity.abs() != 1.0 {
-                        return None;
-                    }
-                    let radius = circle.radius().get() - polarity * payload.distance().get();
-                    Some(SolvedCurveGeometry::Circle(
-                        CircleCurve::try_new(
-                            circle.center().get(),
-                            *circle.frame().axis().as_raw(),
-                            *circle.frame().reference().as_raw(),
-                            radius,
-                        )
-                        .ok()?,
-                    ))
-                }
-                _ => None,
-            }
+        _ => {
+            let offset = definition.plane_offset()?;
+            offset.solve(
+                index
+                    .curves(offset.source.as_str(), StandardIndex)?
+                    .geometry
+                    .solved()?,
+            )
         }
-        _ => None,
     }
 }
 
@@ -2563,6 +2514,8 @@ use linear_sweep::LinearSweep;
 struct Grid {
     rows: Vec<Vec<Point3>>,
     knots: [Vec<f64>; 2],
+    /// The largest distance between the carrier and the points at its probes.
+    miss: f64,
 }
 
 /// A grid count as a real; counts stay far below 2^53.
@@ -2612,6 +2565,8 @@ impl Patch {
 /// order. Each patch refines on its own, so a fit spends samples only where its probes miss.
 struct Axis {
     patches: Vec<Patch>,
+    /// The most patches the axis may have. No span may have more than [`MAX_PATCHES`].
+    limit: usize,
 }
 
 impl Axis {
@@ -2619,14 +2574,30 @@ impl Axis {
     /// increasing order, sharing `seed` patches. An axis with as many breaks
     /// as the patch limit has one span.
     fn new(range: [f64; 2], breaks: &[f64], seed: usize) -> Option<Self> {
-        if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
-            return None;
-        }
         let breaks: &[f64] = if breaks.len() < MAX_PATCHES {
             breaks
         } else {
             &[]
         };
+        Self::divided(range, breaks, seed, MAX_PATCHES)
+    }
+
+    /// The spans of `range` between those of the increasing `breaks` that lie strictly inside
+    /// it, sharing [`SEED_PATCHES`]. Each span may have [`MAX_PATCHES`], so a long spline
+    /// has as many patches as its spans need.
+    fn over_spans(range: [f64; 2], breaks: &[f64]) -> Option<Self> {
+        let inside: Vec<f64> = breaks
+            .iter()
+            .copied()
+            .filter(|parameter| *parameter > range[0] && *parameter < range[1])
+            .collect();
+        Self::divided(range, &inside, SEED_PATCHES, usize::MAX)
+    }
+
+    fn divided(range: [f64; 2], breaks: &[f64], seed: usize, limit: usize) -> Option<Self> {
+        if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
+            return None;
+        }
         let count = (seed / (breaks.len() + 1)).max(1);
         let ends: Vec<f64> = std::iter::once(range[0])
             .chain(breaks.iter().copied())
@@ -2643,6 +2614,7 @@ impl Axis {
                     })
                 })
                 .collect(),
+            limit,
         })
     }
 
@@ -2650,9 +2622,11 @@ impl Axis {
         self.patches.len()
     }
 
-    /// Whether a patch is finer than the patch limit allows a whole span to be.
+    /// Whether the axis has more patches than its limit, or a patch is finer than the patch
+    /// limit allows a whole span to be.
     fn too_fine(&self) -> bool {
-        self.patches.iter().any(|patch| patch.count > MAX_PATCHES)
+        self.patch_count() > self.limit
+            || self.patches.iter().any(|patch| patch.count > MAX_PATCHES)
     }
 
     /// The parameters at thirds of each patch and at the end of the axis.
@@ -2791,7 +2765,7 @@ fn sample(
     };
     loop {
         let patches = axes.each_ref().map(Axis::patch_count);
-        if patches.iter().any(|&count| count > MAX_PATCHES) || axes.iter().any(Axis::too_fine) {
+        if axes.iter().any(Axis::too_fine) {
             return None;
         }
         let width = 3 * patches[0] + 1;
@@ -2836,6 +2810,7 @@ fn sample(
         };
         let mut grow: [HashSet<usize>; 2] = Default::default();
         let mut interior: [HashSet<usize>; 2] = Default::default();
+        let mut miss = 0.0_f64;
         for (u_index, u_patch) in axes[0].patches.iter().copied().enumerate() {
             for (v_index, &v_patch) in v_patches.iter().enumerate() {
                 for along_u in PROBES {
@@ -2848,6 +2823,7 @@ fn sample(
                         let fit = patch(&rows, 3 * u_index, 3 * v_index, along_u, along_v, curve)?;
                         let residual = fit.distance(exact);
                         if residual.is_finite() && residual <= tolerance {
+                            miss = miss.max(residual);
                             continue;
                         }
                         let on_v_knot = curve || along_v == 0.0 || along_v == 1.0;
@@ -2871,6 +2847,7 @@ fn sample(
                 return Some(Grid {
                     rows,
                     knots: axes.each_ref().map(Axis::knots),
+                    miss,
                 });
             }
             let [u_interior, v_interior] = interior;

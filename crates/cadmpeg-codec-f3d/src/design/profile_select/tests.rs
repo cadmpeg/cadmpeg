@@ -40,6 +40,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use std::collections::{HashMap, HashSet};
 
+mod coincident_losses;
 mod counted_regions;
 mod crossing_loops;
 mod duplicate_identities;
@@ -47,6 +48,7 @@ mod fast_index_and_lpt;
 mod later_curve_boundary;
 mod loft_sketch_profile_binding;
 mod native_profile_picks;
+mod only_profile;
 mod resolution_rules;
 mod revolve_axis;
 mod selection_fixtures;
@@ -1041,7 +1043,7 @@ fn historical_points_on_profile_boundaries_are_ambiguous() {
 fn historical_selection_preserves_first_member_region_order() {
     let region = |outer| SketchProfileRegion::loops(outer, Vec::new()).unwrap();
     assert_eq!(
-        crate::design::profile_select::ordered_unique_profile_selections([
+        crate::design::profile_select::ordered_unique_profile_selections(&[
             Some(
                 crate::design::profile_select::ResolvedProfileSelection::Regions(vec![region(3,)]),
             ),
@@ -1064,7 +1066,7 @@ fn historical_selection_preserves_first_member_region_order() {
         )
     );
     assert_eq!(
-        crate::design::profile_select::ordered_unique_profile_selections([
+        crate::design::profile_select::ordered_unique_profile_selections(&[
             Some(
                 crate::design::profile_select::ResolvedProfileSelection::Regions(vec![region(3,)]),
             ),
@@ -1874,4 +1876,121 @@ fn precomputed_arrangements_match_serial() {
         }
         assert_eq!(batch_losses, serial_losses);
     });
+}
+
+#[test]
+fn historical_face_points_and_sole_key_match_sorted_and_unsorted_tables() {
+    use crate::history_records::{
+        AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPoint,
+        AsmHistoricalRelation, AsmHistoricalTopology,
+    };
+
+    let sorted = AsmHistoricalTopology {
+        faces: vec![10, 11],
+        face_surfaces: vec![
+            AsmHistoricalCarrierBinding {
+                entity: 10,
+                carrier: 100,
+            },
+            AsmHistoricalCarrierBinding {
+                entity: 11,
+                carrier: 101,
+            },
+            AsmHistoricalCarrierBinding {
+                entity: 11,
+                carrier: 102,
+            },
+        ]
+        .into(),
+        face_loops: vec![AsmHistoricalRelation {
+            owner_ref: 10,
+            member_refs: vec![20],
+        }]
+        .into(),
+        loop_coedges: vec![AsmHistoricalRelation {
+            owner_ref: 20,
+            member_refs: vec![30, 31],
+        }]
+        .into(),
+        coedge_topology: vec![
+            AsmHistoricalCoedge {
+                coedge: 30,
+                owner_loop: 20,
+                edge: 40,
+                next: 31,
+                previous: 31,
+                radial_next: 30,
+            },
+            AsmHistoricalCoedge {
+                coedge: 31,
+                owner_loop: 20,
+                edge: 41,
+                next: 30,
+                previous: 30,
+                radial_next: 31,
+            },
+        ]
+        .into(),
+        edge_vertices: vec![
+            AsmHistoricalEdge {
+                edge: 40,
+                start_vertex: 50,
+                end_vertex: 50,
+            },
+            AsmHistoricalEdge {
+                edge: 41,
+                start_vertex: 51,
+                end_vertex: 51,
+            },
+        ]
+        .into(),
+        vertex_points: vec![
+            AsmHistoricalCarrierBinding {
+                entity: 50,
+                carrier: 60,
+            },
+            AsmHistoricalCarrierBinding {
+                entity: 51,
+                carrier: 61,
+            },
+        ]
+        .into(),
+        point_positions: vec![
+            AsmHistoricalPoint {
+                point: 60,
+                position: Point3::new(0.0, 0.0, 0.0),
+            },
+            AsmHistoricalPoint {
+                point: 61,
+                position: Point3::new(2.0, 0.0, 0.0),
+            },
+        ]
+        .into(),
+        ..AsmHistoricalTopology::default()
+    };
+
+    let mut unsorted = sorted.clone();
+    unsorted.face_surfaces.reverse();
+    unsorted.coedge_topology.reverse();
+    unsorted.edge_vertices.reverse();
+    unsorted.vertex_points.reverse();
+    unsorted.point_positions.reverse();
+
+    assert!(sorted.face_surfaces.is_sorted_by_primary_key());
+    assert!(!unsorted.face_surfaces.is_sorted_by_primary_key());
+
+    assert_eq!(
+        super::historical_face_points(10, &sorted),
+        super::historical_face_points(10, &unsorted)
+    );
+    assert_eq!(
+        super::historical_face_all_points(10, &sorted),
+        super::historical_face_all_points(10, &unsorted)
+    );
+    for face in [10, 11, 99] {
+        assert_eq!(
+            super::sole_by_primary_key(&sorted.face_surfaces, face).map(|r| r.carrier),
+            super::sole_by_primary_key(&unsorted.face_surfaces, face).map(|r| r.carrier)
+        );
+    }
 }

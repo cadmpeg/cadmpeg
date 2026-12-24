@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    ChannelAddressing, ColorAddressing, MeshColors, Strip, Strips, Tessellation,
+    ChannelAddressing, ColorAddressing, MeshColors, MeshProperty, Strip, Strips, Tessellation,
     TessellationChannel, TessellationError, TessellationId, TessellationMesh,
     TessellationTextureAssignment, TessellationTriangleGroup, TessellationWire,
     TextureCoordinateAddressing, TextureCoordinates,
@@ -988,4 +988,63 @@ fn a_tessellation_states_what_it_is_under_of() {
     let mut legacy = json::to_value(mesh()).unwrap();
     legacy["body"] = cadmpeg_core::json!("test:mesh:body#0");
     assert!(json::from_value::<Tessellation>(legacy).is_err());
+}
+
+#[test]
+fn a_tessellation_names_each_property_it_states() {
+    assert_eq!(mesh().stated_properties().count(), 0);
+    let channel = TessellationChannel::new(
+        ChannelAddressing::Vertex {},
+        4,
+        crate::codec_name!("test:channel"),
+        None,
+        vec![0; 16],
+    )
+    .unwrap();
+    let list = mesh().mesh().clone();
+    let full = mesh()
+        .with_mesh(list, vec![channel])
+        .and_then(|mesh| mesh.with_chordal_deflection(Some(0.1)))
+        .and_then(|mesh| mesh.with_feature_edges(vec![[0, 1]]))
+        .and_then(|mesh| mesh.with_triangle_groups(vec![group(None, vec![0, 1])]))
+        .and_then(|mesh| mesh.with_texture_assignments(vec![assignment(None, vec![0])]))
+        .and_then(|mesh| {
+            mesh.with_texture_coordinates(vec![coordinates(
+                "st",
+                TextureCoordinateAddressing::Vertex,
+                4,
+            )])
+        })
+        .and_then(|mesh| mesh.with_colors(Some(colors(ColorAddressing::Vertex, 4))))
+        .unwrap();
+    assert_eq!(
+        full.stated_properties().collect::<Vec<_>>(),
+        [
+            MeshProperty::ChordalDeflection,
+            MeshProperty::FeatureEdges,
+            MeshProperty::TriangleGroups,
+            MeshProperty::TextureAssignments,
+            MeshProperty::TextureCoordinates,
+            MeshProperty::Channels,
+            MeshProperty::Colors,
+        ]
+    );
+
+    let strip = TessellationMesh::Strips {
+        strips: Strips::new(vec![Strip::new(square()).unwrap()]).unwrap(),
+    };
+    let corners = TessellationMesh::from_corner_lanes(
+        square(),
+        mesh().triangles(),
+        Some(vec![Vector3::new(0.0, 0.0, 1.0); 6]),
+    )
+    .unwrap();
+    for (rows, property) in [
+        (strip, MeshProperty::Strips),
+        (corners, MeshProperty::CornerNormals),
+    ] {
+        let id = TessellationId::mint("test:mesh:tessellation#1").unwrap();
+        let mesh = Tessellation::new(id, rows, Vec::new()).unwrap();
+        assert_eq!(mesh.stated_properties().collect::<Vec<_>>(), [property]);
+    }
 }

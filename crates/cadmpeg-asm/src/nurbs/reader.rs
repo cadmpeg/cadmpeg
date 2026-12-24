@@ -66,31 +66,6 @@ impl ReadPoles3 {
     ) -> Option<NurbsPoleGrid> {
         fn transpose<T: Clone>(flat: &[T], u_count: usize, v_count: usize) -> Option<Vec<Vec<T>>> {
             (flat.len() == u_count.checked_mul(v_count)?).then_some(())?;
-            (0..u_count)
-                .map(|u| {
-                    (0..v_count)
-                        .map(|v| flat.get(v.checked_mul(u_count)?.checked_add(u)?).cloned())
-                        .collect::<Option<Vec<_>>>()
-                })
-                .collect()
-        }
-        match self {
-            Self::Polynomial(points) => Some(NurbsPoleGrid::Polynomial {
-                rows: transpose(&points, u_count, v_count)?,
-            }),
-            Self::Rational(points) => Some(NurbsPoleGrid::Rational {
-                rows: transpose(&points, u_count, v_count)?,
-            }),
-        }
-    }
-
-    pub(super) fn into_counted_transposed_grid(
-        self,
-        u_count: usize,
-        v_count: usize,
-    ) -> Option<NurbsPoleGrid> {
-        fn transpose<T: Clone>(flat: &[T], u_count: usize, v_count: usize) -> Option<Vec<Vec<T>>> {
-            (flat.len() == u_count.checked_mul(v_count)?).then_some(())?;
             let mut rows = Vec::with_capacity(u_count);
             for u in 0..u_count {
                 let mut row = Vec::with_capacity(v_count);
@@ -138,14 +113,6 @@ pub(super) enum BsplineMarker {
 }
 
 impl BsplineMarker {
-    /// Encoded identifier length, including its tag and length byte.
-    pub(super) fn byte_len(self) -> usize {
-        match self {
-            Self::Nubs => NUBS_MARKER.len(),
-            Self::Nurbs => NURBS_MARKER.len(),
-        }
-    }
-
     /// Doubles per model-space control point.
     pub(super) fn cp_dims(self) -> usize {
         match self {
@@ -204,102 +171,11 @@ pub(super) fn marker_positions(b: &[u8]) -> Vec<usize> {
     out
 }
 
-/// Positions of the `nubs`/`nurbs` markers `b` itself owns, in order: those
-/// outside every construction nested within `b`. A leading `0x0f` is `b`'s own
-/// scope opening and is not counted as nesting.
-///
-/// A scope's members and the members of the constructions it nests are
-/// indistinguishable to a raw byte scan, so a scan that ignores nesting reports
-/// a nested support's cache as the scope's own.
-///
-/// A `0x10` with no open scope is a malformed stream and is refused: pinning
-/// the depth at zero would make every later marker read as one `b` owns.
-fn owned_marker_positions(b: &[u8], int_width: RefWidth) -> Option<Vec<usize>> {
-    let (out, balanced) = walk_owned_markers(b, int_width);
-    balanced.then_some(out)
-}
-
-impl crate::nurbs::subtypes::SubtypeScope<'_> {
-    /// Byte offsets of the B-spline markers the scope itself owns, relative to
-    /// the scope's own start.
-    ///
-    /// Total: the unbalanced stream that [`owned_marker_positions`] refuses is
-    /// a state this type cannot hold.
-    pub(super) fn owned_marker_positions(&self, int_width: RefWidth) -> Vec<usize> {
-        walk_owned_markers(self.bytes(), int_width).0
-    }
-}
-
-/// The owned-marker walk, with the balance it observed.
-///
-/// The second element is `false` when the walk met a `0x10` that no `0x0f` in
-/// `b` matches. A balanced scope always answers `true`.
-fn walk_owned_markers(b: &[u8], int_width: RefWidth) -> (Vec<usize>, bool) {
-    let mut out = Vec::new();
-    let mut depth = 0usize;
-    // The scope's own leading `0x0f` is skipped, so the close that matches it
-    // is the one close this walk admits at depth zero.
-    let mut outer = usize::from(b.first() == Some(&0x0f));
-    let mut pos = outer;
-    while pos < b.len() {
-        match b[pos] {
-            0x0f => depth += 1,
-            0x10 => match depth.checked_sub(1) {
-                Some(next) => depth = next,
-                None => match outer.checked_sub(1) {
-                    Some(next) => outer = next,
-                    None => return (out, false),
-                },
-            },
-            _ => {
-                if depth == 0 && marker_at(b, pos).is_some() {
-                    out.push(pos);
-                }
-            }
-        }
-        match crate::nurbs::subtypes::next_token(b, pos, int_width) {
-            Some(next) => pos = next,
-            None => return (out, false),
-        }
-    }
-    (out, depth == 0 && outer == 0)
-}
-
-/// Positions of the B-spline markers owned by a complete record's unique
-/// cache-bearing outer construction.
-///
-/// Record slices can contain auxiliary outer definitions before the carrier
-/// construction. Enter every non-reference outer scope and admit its markers
-/// only when exactly one such scope owns markers. Multiple cache-bearing outer
-/// scopes are ambiguous and therefore not writable.
-pub(super) fn construction_marker_positions(b: &[u8], int_width: RefWidth) -> Option<Vec<usize>> {
-    let candidates = crate::nurbs::subtypes::owned_subtype_defs(b, int_width)?
-        .into_iter()
-        .filter(|(_, name)| *name != b"ref")
-        .filter_map(|(start, _)| {
-            let scope = crate::nurbs::subtypes::subtype_span(b, start, int_width)?;
-            let positions = scope
-                .owned_marker_positions(int_width)
-                .into_iter()
-                .map(|position| start + position)
-                .collect::<Vec<_>>();
-            (!positions.is_empty()).then_some(positions)
-        })
-        .collect::<Vec<_>>();
-    if candidates.is_empty() {
-        return owned_marker_positions(b, int_width);
-    }
-    if candidates.len() != 1 {
-        return Some(Vec::new());
-    }
-    candidates.into_iter().next()
-}
-
 /// Bounds for the shared ASM NURBS knot expansion check.
 // resource-cap: MAX_NURBS_POLES = 2
 const MAX_NURBS_POLES: usize = 100_000;
 // resource-cap: MAX_NURBS_DEGREE = 1
-const MAX_NURBS_DEGREE: usize = 20;
+pub(crate) const MAX_NURBS_DEGREE: usize = 20;
 // resource-cap: MAX_EXPANDED_NURBS_KNOTS = 2
 const MAX_EXPANDED_NURBS_KNOTS: usize = MAX_NURBS_POLES + MAX_NURBS_DEGREE + 1;
 
@@ -339,61 +215,6 @@ pub(super) fn checked_knot_layout(
 pub struct KnotLayout {
     /// Payload offsets for unique knot values.
     pub value_offsets: Vec<usize>,
-}
-
-/// Read a knot table of `n` `(knot, multiplicity)` pairs, returning the expanded
-/// clamped knot vector and pole count `sum(mult) - (degree - 1)`.
-pub(super) fn read_knots(
-    b: &[u8],
-    pos: &mut usize,
-    n: usize,
-    degree: i64,
-    int_width: RefWidth,
-) -> Option<(Vec<f64>, usize, KnotLayout)> {
-    let pair_bytes = 9 + 1 + int_width.bytes();
-    if n > b.len().checked_sub(*pos)? / pair_bytes {
-        return None;
-    }
-    let mut knots = Vec::new();
-    let mut mults = Vec::new();
-    let mut value_offsets = Vec::new();
-    for _ in 0..n {
-        if *b.get(*pos)? != 0x06 {
-            return None;
-        }
-        value_offsets.push(*pos + 1);
-        knots.push(View::f64_le_at(b, *pos + 1)?);
-        *pos += 9;
-        mults.push(take_tagged_int(b, pos, 0x04, int_width)?);
-    }
-    let expansion = checked_knot_layout(&mults, degree)?;
-    let mut expanded = Vec::new();
-    for (index, (kv, multiplicity)) in knots.iter().zip(&mults).enumerate() {
-        let run_length = usize::try_from(*multiplicity).ok()?
-            + usize::from(index == 0 || index + 1 == mults.len());
-        for _ in 0..run_length {
-            expanded.push(*kv);
-        }
-    }
-    Some((expanded, expansion.n_poles, KnotLayout { value_offsets }))
-}
-
-/// Read `count` control points in the marker-selected form at `*pos`. Returns the
-/// scaled `(x, y, z)` positions and, for rational blocks, the weights.
-pub(super) fn read_control_points(
-    b: &[u8],
-    pos: &mut usize,
-    count: usize,
-    marker: BsplineMarker,
-) -> Option<ReadPoles3> {
-    collect_poles(count, marker, || {
-        if *b.get(*pos)? != 0x06 {
-            return None;
-        }
-        let value = View::f64_le_at(b, *pos + 1)?;
-        *pos += 9;
-        Some(value)
-    })
 }
 
 /// Collect `count` control points in the marker-selected form from the doubles
@@ -562,26 +383,6 @@ pub(super) fn take_native_vec3(bytes: &[u8], position: &mut usize, tag: u8) -> O
     let values = View::f64s_le_at(bytes, *position + 1)?;
     *position += 25;
     Some(values)
-}
-
-#[cfg(test)]
-mod marker_ownership_tests {
-    use super::{owned_marker_positions, NUBS_MARKER};
-    use crate::kernel_header::RefWidth;
-
-    #[test]
-    fn raw_marker_walk_refuses_unclosed_own_and_nested_scopes() {
-        let mut bytes = vec![0x0f];
-        bytes.extend_from_slice(NUBS_MARKER);
-        assert_eq!(owned_marker_positions(&bytes, RefWidth::Four), None);
-        bytes.push(0x10);
-        assert_eq!(
-            owned_marker_positions(&bytes, RefWidth::Four),
-            Some(vec![1])
-        );
-        bytes.push(0x0f);
-        assert_eq!(owned_marker_positions(&bytes, RefWidth::Four), None);
-    }
 }
 
 #[cfg(test)]

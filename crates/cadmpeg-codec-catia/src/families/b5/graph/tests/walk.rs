@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::families::b5::graph::collect_object_stream_frames;
 use crate::families::b5::graph::controls::{B5EdgeTerminalControl, B5VertexIncidenceControl};
 use crate::families::b5::graph::propagate_vertex_points;
 use crate::families::b5::graph::tests::{object_stream_pcurve, parse_extrusion_surface};
 use crate::families::b5::graph::topology_surface_references;
 use crate::families::b5::graph::{
     admit_dependency_records, face_loop_owner_counts, framed_records, implicit_pcurve_bindings,
-    is_referenced_geometry_class, object_stream_frames, object_stream_populations,
-    object_stream_run_ranges, parameter_incidence, parse, parse_edge, parse_flat,
-    parse_from_records, parse_supported_surface, parse_vertex_incidence_link, records,
-    records_from_frames, select_object_stream_population,
+    is_referenced_geometry_class, object_stream_populations, parameter_incidence, parse,
+    parse_edge, parse_flat, parse_from_records, parse_supported_surface,
+    parse_vertex_incidence_link, records, records_from_frames, select_object_stream_population,
     supported_surface_parameters_match_carrier, supported_surface_pcurves_match, surface_node,
     targeted_geometry_graph, topology_carriers_from_frames, topology_root_run_ranges,
     topology_runs, typed_class_21_pcurves, typed_class_21_pcurves_from_records, typed_edge_records,
@@ -22,7 +20,8 @@ use crate::families::b5::graph::{
     B5IncidenceLane, B5Record, B5SupportedSurface, B5SupportedSurfaceParameters, B5Surface,
     B5VertexIncidenceLink,
 };
-use crate::families::b5::graph::{B5GraphScope, B5Vertices, ObjectFrame};
+use crate::families::b5::graph::{B5GraphScope, B5Vertices};
+use crate::families::object_frames::{object_stream_frames, ObjectFrame};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 fn parse_extrusion_directrix(
@@ -268,186 +267,12 @@ fn a8_class21_scan_ignores_marker_shaped_nested_payload() {
     peer.extend_from_slice(&child_payload);
     wrapper.extend_from_slice(&peer);
 
-    let pcurves =
-        super::super::spline_pcurve::a8_pcurves(&wrapper, &collect_object_stream_frames(&wrapper));
+    let pcurves = super::super::spline_pcurve::a8_pcurves(
+        &wrapper,
+        &object_stream_frames(&wrapper).collect::<Vec<_>>(),
+    );
     assert_eq!(pcurves.len(), 1);
     assert_eq!(pcurves[0].object_id, 9);
-}
-
-#[test]
-fn object_stream_frame_walk_descends_only_into_a8_b5_children() {
-    let b5 = |class: u8, object_id: u32, payload: &[u8]| {
-        let mut frame = vec![
-            0xb5,
-            0x03,
-            class,
-            u8::try_from(payload.len()).expect("fixture value fits u8"),
-        ];
-        frame.extend_from_slice(&object_id.to_le_bytes());
-        frame.extend_from_slice(payload);
-        frame
-    };
-    let nested_b5 = b5(0x5e, 7, &[0x00]);
-    let mut wrapper = vec![0xa8, 0x03, 0x34];
-    wrapper.extend_from_slice(
-        &u32::try_from(nested_b5.len())
-            .expect("small wrapper payload")
-            .to_le_bytes(),
-    );
-    wrapper.extend_from_slice(&8u32.to_le_bytes());
-    wrapper.extend_from_slice(&nested_b5);
-
-    let mut nested_a8 = vec![0xa8, 0x03, 0x21];
-    nested_a8.extend_from_slice(&1u32.to_le_bytes());
-    nested_a8.extend_from_slice(&10u32.to_le_bytes());
-    nested_a8.push(0x00);
-    let peer_b5 = b5(0x5e, 9, &nested_a8);
-    wrapper.extend_from_slice(&peer_b5);
-
-    let frames = object_stream_frames(&wrapper).collect::<Vec<_>>();
-    assert_eq!(
-        frames
-            .iter()
-            .map(|frame| (frame.family, frame.class, frame.object_id))
-            .collect::<Vec<_>>(),
-        vec![(0xa8, 0x34, 8), (0xb5, 0x5e, 7), (0xb5, 0x5e, 9)]
-    );
-}
-
-#[test]
-fn object_stream_frame_walk_ignores_marker_shaped_a8_payload_bytes() {
-    let mut nested_b5 = vec![0xb5, 0x03, 0x5e, 0x01];
-    nested_b5.extend_from_slice(&7u32.to_le_bytes());
-    nested_b5.push(0x00);
-
-    let mut payload = vec![0x00; 4];
-    payload.extend_from_slice(&nested_b5);
-    let mut wrapper = vec![0xa8, 0x03, 0x34];
-    wrapper.extend_from_slice(
-        &u32::try_from(payload.len())
-            .expect("small wrapper payload")
-            .to_le_bytes(),
-    );
-    wrapper.extend_from_slice(&8u32.to_le_bytes());
-    wrapper.extend_from_slice(&payload);
-
-    assert_eq!(
-        object_stream_frames(&wrapper)
-            .map(|frame| (frame.family, frame.class, frame.object_id))
-            .collect::<Vec<_>>(),
-        vec![(0xa8, 0x34, 8)]
-    );
-}
-
-#[test]
-fn object_stream_frame_walk_requires_a_length_closed_a8_child_run() {
-    let mut nested_b5 = vec![0xb5, 0x03, 0x5e, 0x01];
-    nested_b5.extend_from_slice(&7u32.to_le_bytes());
-    nested_b5.push(0x00);
-    let mut wrapper = vec![0xa8, 0x03, 0x34];
-    let payload_len = nested_b5.len() + 1;
-    wrapper.extend_from_slice(
-        &u32::try_from(payload_len)
-            .expect("small wrapper payload")
-            .to_le_bytes(),
-    );
-    wrapper.extend_from_slice(&8u32.to_le_bytes());
-    wrapper.extend_from_slice(&nested_b5);
-    wrapper.push(0x00);
-
-    assert_eq!(
-        object_stream_frames(&wrapper)
-            .map(|frame| (frame.family, frame.class, frame.object_id))
-            .collect::<Vec<_>>(),
-        vec![(0xa8, 0x34, 8)]
-    );
-}
-
-#[test]
-fn object_stream_frame_walk_ignores_marker_shaped_inline_surface_poles() {
-    let mut bytes = crate::test_support::test_a5a8::a8_surface_stream();
-    let mut nested_b5 = vec![0xb5, 0x03, 0x5e, 0x01];
-    nested_b5.extend_from_slice(&7u32.to_le_bytes());
-    nested_b5.push(0x00);
-    bytes[11 + 100..11 + 100 + nested_b5.len()].copy_from_slice(&nested_b5);
-
-    assert_eq!(
-        object_stream_frames(&bytes)
-            .map(|frame| (frame.family, frame.class, frame.object_id))
-            .collect::<Vec<_>>(),
-        vec![(0xa8, 0x34, 0xdeca_fbad)]
-    );
-}
-
-#[test]
-fn object_stream_frame_walk_descends_after_inline_surface_poles() {
-    let mut bytes = crate::test_support::test_a5a8::a8_surface_stream();
-    let mut nested_b5 = vec![0xb5, 0x03, 0x5e, 0x01];
-    nested_b5.extend_from_slice(&7u32.to_le_bytes());
-    nested_b5.push(0x00);
-    bytes.extend_from_slice(&nested_b5);
-    let payload_len = u32::try_from(bytes.len() - 11).expect("small surface payload");
-    bytes[3..7].copy_from_slice(&payload_len.to_le_bytes());
-
-    assert_eq!(
-        object_stream_frames(&bytes)
-            .map(|frame| (frame.family, frame.class, frame.object_id))
-            .collect::<Vec<_>>(),
-        vec![(0xa8, 0x34, 0xdeca_fbad), (0xb5, 0x5e, 7)]
-    );
-}
-
-#[test]
-fn object_stream_frame_walk_descends_after_inline_surface_tail() {
-    let mut bytes = crate::test_support::test_a5a8::a8_inline_tail_surface_stream();
-    let mut nested_b5 = vec![0xb5, 0x03, 0x5e, 0x01];
-    nested_b5.extend_from_slice(&7u32.to_le_bytes());
-    nested_b5.push(0x00);
-    bytes.extend_from_slice(&nested_b5);
-    let payload_len = u32::try_from(bytes.len() - 11).expect("small surface payload");
-    bytes[3..7].copy_from_slice(&payload_len.to_le_bytes());
-
-    assert_eq!(
-        object_stream_frames(&bytes)
-            .map(|frame| (frame.family, frame.class, frame.object_id))
-            .collect::<Vec<_>>(),
-        vec![(0xa8, 0x34, 0xdeca_fbad), (0xb5, 0x5e, 7)]
-    );
-}
-
-#[test]
-fn object_stream_runs_end_at_non_frame_bytes() {
-    let frame = |object_id: u32| {
-        let mut bytes = vec![0xb5, 0x03, 0x5e, 0x01];
-        bytes.extend_from_slice(&object_id.to_le_bytes());
-        bytes.push(0x00);
-        bytes
-    };
-    let first = frame(7);
-    let second = frame(9);
-    let mut bytes = first.clone();
-    bytes.push(0xff);
-    bytes.extend_from_slice(&second);
-
-    assert_eq!(
-        object_stream_run_ranges(&bytes),
-        vec![0..first.len(), first.len() + 1..bytes.len()]
-    );
-}
-
-#[test]
-fn object_stream_runs_cross_complete_vertex_allocations() {
-    let mut bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
-    crate::test_support::test_b5::append_b5_record(&mut bytes, 0x5e, 900, &[]);
-
-    assert_eq!(object_stream_run_ranges(&bytes), vec![0..bytes.len()]);
-}
-
-#[test]
-fn object_stream_runs_include_complete_inline_surface_frames() {
-    let bytes = crate::test_support::test_b5::a8_inline_surface_stream_with_native_vertex_chain();
-
-    assert_eq!(object_stream_run_ranges(&bytes), vec![0..bytes.len()]);
 }
 
 #[test]
@@ -1370,29 +1195,6 @@ fn dependency_closure_admits_each_identity_once_through_back_references() {
 }
 
 #[test]
-fn collected_object_frames_match_the_frame_scan() {
-    let bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
-    let admitted = collect_object_stream_frames(&bytes);
-    let scanned = object_stream_frames(&bytes).collect::<Vec<_>>();
-    assert_eq!(admitted.len(), scanned.len());
-    assert!(admitted.iter().zip(scanned).all(|(left, right)| {
-        (
-            left.start,
-            left.end,
-            left.family,
-            left.class,
-            left.object_id,
-        ) == (
-            right.start,
-            right.end,
-            right.family,
-            right.class,
-            right.object_id,
-        )
-    }));
-}
-
-#[test]
 fn single_closed_triangle_stream_is_selected_as_the_population() {
     let bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
     let selected =
@@ -1587,14 +1389,8 @@ fn class_5d_record_yields_a_typed_vertex_incidence_link() {
 
 #[test]
 fn surface_reference_pulls_its_frame_into_the_dependency_closure() {
-    let bytes = [0u8; 9];
-    let frame = ObjectFrame {
-        start: 0,
-        end: bytes.len(),
-        family: 0xb5,
-        class: 0x18,
-        object_id: 9,
-    };
+    let bytes = [0xb5, 0x03, 0x18, 1, 9, 0, 0, 0, 0];
+    let frame = ObjectFrame::at(&bytes, 0).expect("a class-18 frame");
     let record = B5Record {
         offset: 0,
         family: 0xb5,
