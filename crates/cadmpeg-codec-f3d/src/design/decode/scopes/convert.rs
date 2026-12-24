@@ -3,14 +3,14 @@
 
 use super::parameter_scope::ParameterScopeSources;
 use super::point_data::POINT_DATA_TYPE_GUID;
-use super::sheet_metal_rule::{local, rule_values, typed, Types, RULE_GUID};
+use super::sheet_metal_rule::{local, rule_values, typed, Types};
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::geometric_relationship::SELECTION_TYPE;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 use crate::records::feature::sheet_metal::convert::{DesignConvertOperation, DesignConvertRule};
-use crate::records::sheet_metal_settings::CONVERT_GUID;
+use crate::records::sheet_metal_settings::{CONVERT_GUID, RULE_GUID};
 use cadmpeg_core::decode::View;
 
 /// The end of the name of a rule that a conversion makes.

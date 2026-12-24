@@ -14,8 +14,10 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::{model_point, sketch_frame};
@@ -159,12 +161,12 @@ fn native_options(profiles: &[u32], sketches: &[&Sketch]) -> Option<NativeOption
 
 /// Whether two frames lie on one plane with one normal direction.
 fn same_plane(base: &FrameValue, other: &FrameValue) -> bool {
-    let (normal, turned) = (Vector3::from(base.z_axis), Vector3::from(other.z_axis));
-    let (from, to) = (base.origin.get(), other.origin.get());
-    let between = Vector3::new(to.x - from.x, to.y - from.y, to.z - from.z);
-    normal.dot(turned) > 0.0
-        && normal.cross(turned).norm() <= EPS_PARALLEL_SINE
-        && normal.dot(between).abs() <= EPS_COPLANAR_MM
+    parallel::planes(
+        (base.origin.get(), base.z_axis),
+        (other.origin.get(), other.z_axis),
+        EPS_PARALLEL_SINE,
+    )
+    .is_some_and(|(sense, distance)| sense == Sense::Forward && distance.abs() <= EPS_COPLANAR_MM)
 }
 
 /// `curve` of the frame `from` in the coordinates of the frame `to`, which
@@ -219,8 +221,7 @@ fn in_frame(curve: &PlanarCurve, from: &FrameValue, to: &FrameValue) -> Option<P
 
 /// One closed loop of the curves of a run.
 struct Loop {
-    /// The profiles whose curves the loop holds. Empty for the loop that
-    /// surrounds the run.
+    /// The profiles whose curves the loop holds.
     profiles: BTreeSet<usize>,
     /// The smallest loop around this one.
     parent: Option<usize>,
@@ -289,80 +290,24 @@ fn loops(
     sketch: &SketchId,
     profile_of: &BTreeMap<SketchEntityId, usize>,
 ) -> Option<Vec<Loop>> {
-    // With a circle around the run, loops that touch from outside are a
-    // pinched hole of its face.
-    let mut curves = entities
-        .iter()
-        .filter(|entity| {
-            !matches!(
-                entity.definition,
-                EntityDefinition::Free(PlanarCurve::Point(_))
-            )
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    curves.push(surrounding(&curves)?);
-    let arrangement = Arrangement::new(&curves, sketch).ok()?;
-    let faces = arrangement.faces().ok()?.faces();
-    let mut loop_of = BTreeMap::new();
-    let mut loops = Vec::new();
-    for (index, face) in faces.iter().enumerate() {
-        if face.pinched || !face.open.is_empty() {
-            return None;
-        }
-        let mut profiles = BTreeSet::<usize>::new();
-        for part in &face.outer {
-            if part.fragment.is_some()
-                || part.doubled
-                || loop_of.insert(&part.entity, index).is_some()
-            {
-                return None;
-            }
-            profiles.extend(profile_of.get(&part.entity));
-        }
-        loops.push(Loop {
-            profiles,
-            parent: None,
-        });
-    }
-    if loop_of.len() != curves.len() {
+    let arrangement = Arrangement::new(entities, sketch).ok()?;
+    if arrangement.faces().ok()?.pinched_outside() {
         return None;
     }
-    for (index, face) in faces.iter().enumerate() {
-        for part in face.holes.iter().flatten() {
-            loops[*loop_of.get(&part.entity)?].parent = Some(index);
-        }
-    }
-    Some(loops)
-}
-
-/// A circle about the sketch origin that no curve of `curves` reaches.
-fn surrounding(curves: &[SketchEntity<Planar>]) -> Option<SketchEntity<Planar>> {
-    let from_origin = |point: &FinitePoint2| point.get().u.hypot(point.get().v);
-    let mut reach = 0.0_f64;
-    for entity in curves {
-        let EntityDefinition::Free(curve) = &entity.definition else {
-            return None;
-        };
-        reach = reach.max(match curve {
-            PlanarCurve::Line { start, end } => from_origin(start).max(from_origin(end)),
-            PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. } => {
-                from_origin(center) + radius.get()
-            }
-            _ => return None,
-        });
-    }
-    Some(SketchEntity {
-        id: SketchEntityId::compose(
-            &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_surrounding"),
-            0_u32,
-        ),
-        definition: EntityDefinition::Free(PlanarCurve::Circle {
-            center: FinitePoint2::new(Point2 { u: 0.0, v: 0.0 })?,
-            radius: PositiveLength::new(2.0 * reach + 1.0)?,
-        }),
-        ..curves.first()?.clone()
-    })
+    let loops = arrangement.whole_loops()?;
+    Some(
+        loops
+            .iter()
+            .map(|held| Loop {
+                profiles: held
+                    .uses
+                    .iter()
+                    .filter_map(|usage| profile_of.get(&usage.entity).copied())
+                    .collect(),
+                parent: held.parent,
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
