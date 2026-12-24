@@ -107,3 +107,36 @@ fn a_current_constructive_feature_does_not_get_a_base_feature_alias() {
     .unwrap();
     assert!(out.is_empty());
 }
+
+#[test]
+fn a_current_linked_feature_has_an_explicit_after_state() {
+    use cadmpeg_ir::design::feature::{Link, StoredOrigin};
+    let mut design = design(&["paste"], "paste", vec![body("1", None)]);
+    design.ir.design.features[0].definition.operation = FeatureOperation::Stored {
+        bodies: Some(vec![design.ir.geometry.bodies[0].id.clone()]),
+        tessellations: Vec::new(),
+        origin: StoredOrigin::Linked(Box::new(Link {
+            source: None,
+            document: None,
+            transform: None,
+            scale: None,
+            associative: None,
+            state: None,
+            native_ref: None,
+        })),
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    };
+    let mut out = Vec::new();
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::current_base(ctx, &design.ir, &design.scope, &mut out)
+    })
+    .unwrap();
+    let [after] = out.as_slice() else {
+        panic!("one state")
+    };
+    assert_eq!(after.of, Evaluated::State(design.scope.at.clone()));
+    let content = after.content.as_ref().unwrap();
+    assert_eq!(content.base, StateBase::Current(design.scope.at.clone()));
+    assert_eq!(content.delta, StateDelta::default());
+}
