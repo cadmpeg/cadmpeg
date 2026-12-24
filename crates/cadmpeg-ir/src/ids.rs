@@ -1418,6 +1418,75 @@ impl Identity {
         let key = key.into();
         Self(joined(&composed_parts(namespace, &key)))
     }
+
+    /// Compose an identity from a pre-validated [`AdmittedPrefix`] and a
+    /// decimal `i64` key without re-running grammar validation per call.
+    #[must_use]
+    pub fn compose_admitted_i64(prefix: &AdmittedPrefix, index: i64) -> Self {
+        let prefix_bytes = prefix.0.as_bytes();
+        let mut digits = [0_u8; 20];
+        let mut d_pos = digits.len();
+        let neg = index < 0;
+        let mut abs = index.unsigned_abs();
+        loop {
+            d_pos -= 1;
+            let rem = u8::try_from(abs % 10).unwrap_or(0);
+            digits[d_pos] = b'0' + rem;
+            abs /= 10;
+            if abs == 0 {
+                break;
+            }
+        }
+        if neg {
+            d_pos -= 1;
+            digits[d_pos] = b'-';
+        }
+        let digit_bytes = &digits[d_pos..];
+        if let Some(total) = prefix_bytes
+            .len()
+            .checked_add(digit_bytes.len())
+            .filter(|&n| n <= 128)
+        {
+            let mut buf = [0_u8; 128];
+            buf[..prefix_bytes.len()].copy_from_slice(prefix_bytes);
+            buf[prefix_bytes.len()..total].copy_from_slice(digit_bytes);
+            if let Ok(text) = std::str::from_utf8(&buf[..total]) {
+                debug_assert!(is_valid_identity(text));
+                return Self(Arc::from(text));
+            }
+        }
+        let mut out = String::with_capacity(prefix_bytes.len() + digit_bytes.len());
+        out.push_str(&prefix.0);
+        if let Ok(digit_str) = std::str::from_utf8(digit_bytes) {
+            out.push_str(digit_str);
+        }
+        debug_assert!(is_valid_identity(&out));
+        Self(Arc::from(out))
+    }
+}
+
+/// Pre-formatted `<format>:<scope>:<kind>#` prefix carrying the grammar proof
+/// of [`IdentityNamespace`] for zero-revalidation identity composition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdmittedPrefix(String);
+
+impl AdmittedPrefix {
+    /// Format an admitted prefix from `namespace`.
+    #[must_use]
+    pub fn from_namespace(namespace: &IdentityNamespace) -> Self {
+        Self(format!(
+            "{}:{}:{}#",
+            namespace.format(),
+            namespace.scope(),
+            namespace.kind()
+        ))
+    }
+
+    /// Borrow the formatted `<format>:<scope>:<kind>#` text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// The text pieces of `<format>:<scope>:<kind>#<key>`.

@@ -1661,12 +1661,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     );
     crate::design::revolutions::orient(
         &mut revolutions,
-        &sketches.planar,
-        &sketches.entities,
-        (
-            geometry.tolerances.linear.get(),
-            geometry.tolerances.angular.get(),
-        ),
+        &design.design_construction_operand_groups,
+        &sketch_resolution,
     );
     let mesh_records = crate::design::decode::mesh_operations::read(
         ctx,
@@ -1858,6 +1854,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     crate::history::input_states::bind_direct_hole_start_faces(
         &design.design_parameter_scopes,
         &mut design.design_face_operands,
+        &design.asm_histories,
+        &scope_histories,
+    );
+    crate::history::silhouette_cut::bind(
+        &mut design.design_parameter_scopes,
         &design.asm_histories,
         &scope_histories,
     );

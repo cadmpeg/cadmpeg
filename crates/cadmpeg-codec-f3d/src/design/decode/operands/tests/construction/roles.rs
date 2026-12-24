@@ -58,6 +58,7 @@ fn class_296_two_sided_to_faces_role_0x12_is_a_face_group_only_in_its_exact_scop
                 side_extent_discriminators: [2, 0],
                 side_extent_discriminator_offsets: [1115, 1287],
                 extent: Some(DesignExtrudeExtent::TwoSidedToFaces),
+                distance_tail: None,
                 direction_face_extend_offsets: [1030, 1034],
                 direction_reversed: false,
                 direction_reversed_offset: 1038,
