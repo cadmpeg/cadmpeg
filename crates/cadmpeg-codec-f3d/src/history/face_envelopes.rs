@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Retain conservative geometry envelopes for transition certificates.
 
+use crate::history_records::fast_map::FastMap;
 use crate::history_records::AsmHistoricalEnvelope;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
-use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 use std::hash::Hash;
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
 fn index<'a, K: Eq + Hash + 'a, V: 'a>(
     rows: impl Iterator<Item = (&'a K, &'a V)>,

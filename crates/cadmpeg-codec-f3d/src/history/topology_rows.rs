@@ -2,6 +2,7 @@
 //! Historical topology rows, shell ranks, and body design links.
 
 use super::body_closures::stable_ref;
+use crate::history_records::fast_map::FastMap;
 use crate::history_records::keyed_rows::KeyedRows;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
@@ -11,9 +12,7 @@ use crate::history_records::{
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
-use std::collections::{BTreeMap, HashMap};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+use std::collections::BTreeMap;
 
 /// Smallest radial slope of a cone row, and the largest departure of its
 /// cross-section ratio from one.

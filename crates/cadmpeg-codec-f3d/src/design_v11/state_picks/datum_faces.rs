@@ -14,10 +14,9 @@ use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Members, PickTarget, Picks};
-use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::geometry::{parallel, InlineSurface};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::Exactness;
 
 use super::{integer_native_record, EntityKind, FeatureWalker, LiveState, Mark, MarkOwner};
@@ -31,10 +30,6 @@ pub(super) fn evaluated(parameters: &[DesignParameter]) -> HashMap<&ParameterId,
             _ => None,
         })
         .collect()
-}
-
-fn between(from: Point3, to: Point3) -> Vector3 {
-    Vector3::new(to.x - from.x, to.y - from.y, to.z - from.z)
 }
 
 impl FeatureWalker<'_, '_> {
@@ -182,19 +177,15 @@ impl FeatureWalker<'_, '_> {
         let [face] = faces else {
             return false;
         };
-        let direction = Vector3::from(axis.direction);
-        let parallel =
-            |other: Vector3| direction.cross(other).norm() <= self.angular_tolerance.portable_sin();
+        let sine = self.angular_tolerance.portable_sin();
+        let line = (axis.origin.get(), axis.direction);
         match input.role.as_ref().map(|role| &role.relation) {
             Some(Relation::Perpendicular) => self
                 .states
                 .topo
                 .face_oriented_plane(face)
-                .is_some_and(|(origin, normal)| {
-                    parallel(normal)
-                        && between(origin, axis.origin.get()).dot(normal).abs()
-                            <= self.linear_tolerance
-                }),
+                .and_then(|plane| parallel::planes(plane, line, sine))
+                .is_some_and(|(_, distance)| distance.abs() <= self.linear_tolerance),
             Some(Relation::AxisOf) => {
                 let (origin, frame) = match self.states.topo.face_surface(face) {
                     Some((InlineSurface::Cylinder(cylinder), _)) => {
@@ -203,25 +194,21 @@ impl FeatureWalker<'_, '_> {
                     Some((InlineSurface::Cone(cone), _)) => (cone.origin(), *cone.frame()),
                     _ => return false,
                 };
-                parallel(Vector3::from(*frame.axis()))
-                    && between(origin.get(), axis.origin.get())
-                        .cross(direction)
-                        .norm()
-                        <= self.linear_tolerance
+                parallel::lines(line, (origin.get(), *frame.axis()), sine)
+                    .is_some_and(|(_, distance)| distance <= self.linear_tolerance)
             }
             _ => false,
         }
     }
 
     fn plane_fits(&self, plane: &PlaneValue, input: &ConstructionInput, faces: &[&FaceId]) -> bool {
-        let normal = Vector3::from(plane.normal);
         let face = |face: &FaceId| self.states.topo.face_oriented_plane(face);
         match (input.role.as_ref().map(|role| &role.relation), faces) {
             (Some(Relation::Midway), [first, second]) => {
+                let sine = self.angular_tolerance.portable_sin();
                 let distance = |id: &FaceId| {
-                    let (origin, face_normal) = face(id)?;
-                    (normal.cross(face_normal).norm() <= self.angular_tolerance.portable_sin())
-                        .then(|| between(plane.origin.get(), origin).dot(normal))
+                    parallel::planes((plane.origin.get(), plane.normal), face(id)?, sine)
+                        .map(|(_, distance)| distance)
                 };
                 distance(first)
                     .zip(distance(second))
@@ -241,6 +228,7 @@ impl FeatureWalker<'_, '_> {
                 let Some((value, (_, face_normal))) = value.zip(face(only)) else {
                     return false;
                 };
+                let (normal, face_normal) = (plane.normal.as_raw(), *face_normal.as_raw());
                 let expected = value.abs().rem_euclid(std::f64::consts::PI);
                 let found = normal
                     .cross(face_normal)

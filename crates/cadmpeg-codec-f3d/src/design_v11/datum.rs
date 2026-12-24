@@ -679,19 +679,13 @@ fn plane_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
                 source.records([first], "the face of the plane"),
                 Some((Subject::Whole, Relation::Tangent)),
             ),
-            body::input(
-                source.records([second], "the point of the plane"),
-                Some((Subject::Whole, Relation::Coincident)),
-            ),
+            ConstructionInput::coincident(source.records([second], "the point of the plane")),
         ]
     } else {
         [first, second]
             .into_iter()
             .map(|record| {
-                body::input(
-                    source.records([record], "an edge of the plane"),
-                    Some((Subject::Whole, Relation::Coincident)),
-                )
+                ConstructionInput::coincident(source.records([record], "an edge of the plane"))
             })
             .collect()
     };
@@ -813,7 +807,7 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
             Some(pick) => source.selection(vec![pick], "the axis of the plane"),
             None => source.records([*axis], "the axis of the plane"),
         };
-        Ok((ANGLE_REF_TYPE, vec![body::input(axis, Some((Subject::Whole, Relation::Coincident))), ConstructionInput {
+        Ok((ANGLE_REF_TYPE, vec![ConstructionInput::coincident(axis), ConstructionInput {
             value: Some(ScalarDimension::Angle(Dimension::Parameter(angle))),
             ..body::input(selections::unread(), Some((Subject::Whole, Relation::Angle)))
         }], Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, taken as the axis, and no parent-plane selection, so the parent remains unread and the relation is not checked against the solved frame".to_owned())))
@@ -1085,7 +1079,7 @@ fn angle_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
                 (None, None) => position == 0,
             };
             if linear {
-                body::input(reference, Some((Subject::Whole, Relation::Coincident)))
+                ConstructionInput::coincident(reference)
             } else {
                 ConstructionInput {
                     value: Some(ScalarDimension::Angle(Dimension::Parameter(angle.clone()))),
@@ -1318,12 +1312,7 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
         Some(construction) => construction
             .inputs()
             .iter()
-            .map(|vertex| {
-                body::input(
-                    read::record(vertex.record_index()),
-                    Some((Subject::Whole, Relation::Coincident)),
-                )
-            })
+            .map(|vertex| ConstructionInput::coincident(read::record(vertex.record_index())))
             .collect(),
         None => {
             let rule = match plane_rule(source) {

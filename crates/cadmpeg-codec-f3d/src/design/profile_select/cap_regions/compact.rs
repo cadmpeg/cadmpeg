@@ -11,6 +11,7 @@ use super::{
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::history_records::fast_map::FastSet;
 use crate::history_records::AsmHistoricalTopology;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::CodecError;
@@ -18,8 +19,6 @@ use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{HashMap, HashSet};
-
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 mod two_sided;
 
