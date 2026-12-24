@@ -39,6 +39,7 @@ pub(crate) struct ParsedLevel {
     pub(crate) strips: Vec<Strip<ShadedVertex<Point3, Vector3>>>,
     pub(crate) uvs: Vec<FinitePoint2>,
     pub(crate) all_have_uv: bool,
+    pub(crate) uv_faces: usize,
     pub(crate) grouped: FaceGroups,
     pub(crate) owner_ids: BTreeSet<u32>,
     pub(crate) all_have_owner_id: bool,
@@ -112,6 +113,7 @@ pub(crate) fn parse_level(bytes: &[u8]) -> Result<ParsedLevel, String> {
         strips: Vec::new(),
         uvs: Vec::new(),
         all_have_uv: true,
+        uv_faces: 0,
         grouped: BTreeMap::new(),
         owner_ids: BTreeSet::new(),
         all_have_owner_id: true,
@@ -288,6 +290,8 @@ fn parse_face(
     }
     if has_per_vertex_colors {
         out.color_lane_faces += 1;
+    } else {
+        out.uv_faces += 1;
     }
 
     let pos_at = body_start + 12;

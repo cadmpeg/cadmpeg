@@ -4796,7 +4796,8 @@ Otherwise the cache is emitted as a display tessellation (`Meshed::Display`)
 and the decoder adds `display.mesh-face-unbound`. A document without a
 transferred B-rep body still emits its stored caches as display tessellations.
 
-A non-zero `style_word` with top byte `0x80` selects a library style key and
+A `style_word` of `0` carries no own face style and binds no appearance. A
+non-zero `style_word` with top byte `0x80` selects a library style key and
 binds to the face (or to the triangle group when the face is unbound). A
 `style_word` with upper half `0x4006` encodes a 4-bit OBGR colour and opacity
 in its low 16 bits: bits `12..15` are opacity (`1.0 - transparency = o / 15`),
@@ -4804,7 +4805,10 @@ bits `8..11` are blue, bits `4..7` are green, and bits `0..3` are red. When
 that key is present in the style library, the decoder emits the library record
 without loss. When it is absent from the library, the decoder divides each
 4-bit nibble by `15.0` and adds `display.face-style-assumed` for the
-quantization choice. A `0x80xxxxxx` key absent from the library adds
+quantization choice. A `0x80xxxxxx` key absent from the library or a non-zero
+`style_word` with another prefix adds `display.stream-unread`. When a cache
+contains no valid triangle strips or omits per-vertex texture coordinates
+because not every face supplies valid UVs, the decoder adds
 `display.stream-unread`.
 
 ## 17. Document variables and formulas
@@ -4920,8 +4924,13 @@ record offset `6` (`0x4000` for output port `0`, `0x8000` for input ports
 
 Formula texts prefixed with `0E` are variable expressions whose `$1`, `$2`,
 ... tokens refer to input ports `1`, `2`, ... (an optional `=` follows
-`0E`). Texts prefixed with `0M` link non-variable objects outside variable
-equations.
+`0E`). Texts prefixed with `0M` link a `CLSID_JMembassy` object (holding a
+UTF-16LE numeric text value or an inter-part link with a cached `f64` value in
+metres, source variable name, and source document path) to a `CLSID_JDim` or
+`Double Value Object` output, including named variables in the `Name Manager
+object`. When a named variable is driven by a `0M` relation, the decoder keeps
+its cached value as a literal expression and adds
+`parameters.expression-unread`.
 
 The decoder emits named entries from the `Name Manager object` and omits
 owner-tag `1` groups `3`, `5`, `7`, and `8`, owner-tag `0` `Double Value
