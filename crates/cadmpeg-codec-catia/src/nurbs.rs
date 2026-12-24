@@ -960,7 +960,8 @@ impl LaneRefusals {
     pub(crate) fn push_free_curve_limits(&mut self, source_offset: usize) {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryParameterRangeInvalid.note(format!(
-                "The limits of the spline record at source offset {source_offset} do not                  select an increasing range of its knots. Its curve has no wire edge."
+                "The limits of the spline record at source offset {source_offset} do not \
+                 select an increasing range of its knots. Its curve has no wire edge."
             )),
         );
     }
