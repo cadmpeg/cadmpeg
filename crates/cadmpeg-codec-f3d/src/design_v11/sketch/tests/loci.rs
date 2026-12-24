@@ -53,7 +53,7 @@ fn a_clockwise_arc_is_stated_counterclockwise_and_its_ends_change_roles() {
     let mut model = model();
     let arc = SketchGeometry::arc(
         Point2::new(0.0, 0.0),
-        Length::new(30.0).unwrap(),
+        Length::new(40.0).unwrap(),
         Angle::new(0.0).unwrap(),
         Angle::new(-1.5).unwrap(),
     );
@@ -87,7 +87,7 @@ fn a_clockwise_arc_is_stated_counterclockwise_and_its_ends_change_roles() {
     let EntityDefinition::Free(PlanarCurve::Point(position)) = &point.definition else {
         panic!("a point");
     };
-    assert_eq!(position.get(), Point2::new(30.0, 0.0));
+    assert_eq!(position.get(), Point2::new(40.0, 0.0));
     assert_eq!(point.roles, vec![role("arc", DefiningRole::End)]);
 }
 
