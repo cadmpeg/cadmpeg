@@ -61,7 +61,7 @@ fn patch_at_the_pole([west, east]: [f64; 2], first: usize, trimmed: bool) -> (Ca
         &mut ir,
         &[place(west, -FRAC_PI_2), place(west, TOP), place(east, TOP)],
     );
-    let pole = push_point_side(&mut ir, "pole", "patch", 0);
+    let pole = push_point_side(&mut ir, "pole", "patch", "0");
     push_line_pcurve(&mut ir, "pole", [0.0, -FRAC_PI_2], [1.0, 0.0], None);
     let down = push_side(
         &mut ir,
@@ -179,7 +179,7 @@ fn a_pole_edge_on_a_collapsed_pole_row_runs_along_that_row() {
         let mut ring: Vec<_> = (0..3)
             .map(|side| push_polygon_side(&mut ir, "triangle", &corners, side))
             .collect();
-        ring.push(push_point_side(&mut ir, "pole", "triangle", 0));
+        ring.push(push_point_side(&mut ir, "pole", "triangle", "0"));
         ring.rotate_left(first);
         let loop_id = push_loop(&mut ir, "triangle", "triangle", ring);
         let loops = FaceLoops::classified(loop_id, Vec::new());

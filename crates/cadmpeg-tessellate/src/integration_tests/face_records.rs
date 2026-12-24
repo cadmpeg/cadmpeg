@@ -65,13 +65,8 @@ pub(super) fn push_side<K: ToString>(
 
 /// Appends the edge and coedge `key`, which has no curve and both ends at the
 /// vertex `corner`, the coedge in the loop `owner`, and returns the coedge.
-pub(super) fn push_point_side(
-    ir: &mut CadIr,
-    key: &str,
-    owner: &str,
-    corner: impl ToString,
-) -> CoedgeId {
-    let corner: VertexId = id(VertexId::mint, "vertex", &corner.to_string());
+pub(super) fn push_point_side(ir: &mut CadIr, key: &str, owner: &str, corner: &str) -> CoedgeId {
+    let corner: VertexId = id(VertexId::mint, "vertex", corner);
     ir.geometry.edges.push(Edge {
         id: id(EdgeId::mint, "edge", key),
         carrier: EdgeCarrier::Free,

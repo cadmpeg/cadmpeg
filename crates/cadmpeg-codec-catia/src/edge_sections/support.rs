@@ -572,7 +572,11 @@ fn still_intervals(nurbs: &NurbsSurface) -> [Vec<Still>; 2] {
     let (u_count, v_count) = (nurbs.u_count(), nurbs.v_count());
     let moves = |from: [usize; 2], to: [usize; 2]| {
         let pole = |[u, v]: [usize; 2]| nurbs.pole(u, v).map(cadmpeg_ir::units::FinitePoint3::get);
-        let weight = |[u, v]: [usize; 2]| nurbs.weight(u, v).map_or(1.0, |weight| weight.get());
+        let weight = |[u, v]: [usize; 2]| {
+            nurbs
+                .weight(u, v)
+                .map_or(1.0, cadmpeg_ir::scalar::NonZeroReal::get)
+        };
         let (before, after) = (weight(from), weight(to));
         pole(from)
             .zip(pole(to))
