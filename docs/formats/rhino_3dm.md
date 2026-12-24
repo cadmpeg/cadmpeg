@@ -488,6 +488,8 @@ class-data chunk, zero or more class-userdata chunks, and the class-end chunk.
 After the class reader consumes its known fields, unread bytes through the
 class-data boundary are skipped. A class UUID selects the class grammar; it
 does not supply a common grammar for classes outside the built-in registry.
+A null wrapper, in an object record as elsewhere, holds only the class UUID
+chunk with the nil UUID, without class-data or class-end chunks.
 
 ### 6.5 Object-type filter bitfield
 
