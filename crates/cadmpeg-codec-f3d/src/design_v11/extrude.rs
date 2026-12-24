@@ -1514,7 +1514,7 @@ pub(super) fn resolve_symmetric_measures(
                 if let Some(Span::Symmetric { measure, .. }) = &mut extrude.span {
                     *measure = Some(measured);
                     marks.push(super::exactness::Mark {
-                        feature: fid,
+                        owner: super::exactness::MarkOwner::Feature(fid),
                         field: "value.span.measure".to_owned(),
                         exactness: Exactness::Derived,
                     });

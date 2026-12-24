@@ -1374,8 +1374,14 @@ pub(crate) const PROFILE_OWNERS: &[&str] = &[
     "moExtruThin_c",
     "moICE_c",
     "moCut_c",
+    "moBossThin_c",
+    "moCutThin_c",
+    "moExtruRefSurface_c",
     "moRevolution_c",
     "moRevCut_c",
+    "moRevolutionThin_c",
+    "moRevCutThin_c",
+    "moRevolvRefSurf_c",
     "moHelix_c",
 ];
 
