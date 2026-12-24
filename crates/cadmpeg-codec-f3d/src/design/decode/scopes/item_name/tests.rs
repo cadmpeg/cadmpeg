@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
-
 use super::*;
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
@@ -100,7 +98,10 @@ fn joint_record(joint: Joint<'_>) -> Vec<u8> {
 fn joint_name(joint: Joint<'_>, kind: DesignFeatureKind) -> Option<DesignItemName> {
     let bytes = joint_record(joint);
     let scope = DesignParameterScope::empty("f3d:scope#30", kind, SCOPE);
-    let types = HashMap::from([(u64::from(JOINT), (JOINT_TYPE_GUID, joint.version))]);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([(
+        u64::from(JOINT),
+        (JOINT_TYPE_GUID, joint.version),
+    )]);
     read(&bytes, &IndexedRecordOffsets::build(&bytes), &scope, &types)
 }
 
@@ -242,7 +243,8 @@ fn relation_name(
     (guid, version): (&str, u32),
 ) -> Option<DesignItemName> {
     let scope = DesignParameterScope::empty("f3d:scope#30", kind, SCOPE);
-    let types = HashMap::from([(u64::from(JOINT), (guid, version))]);
+    let types =
+        crate::design::decode::meta::StreamTypes::from_iter([(u64::from(JOINT), (guid, version))]);
     read(bytes, &IndexedRecordOffsets::build(bytes), &scope, &types)
 }
 

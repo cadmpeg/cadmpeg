@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
 use std::ops::RangeInclusive;
 
 use cadmpeg_core::decode::View;
@@ -28,7 +27,7 @@ pub(super) fn read(
     source: View<'_>,
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignLinkedMotions> {
     let has_type = |index: u32, guid: &str, versions: RangeInclusive<u32>| {
         types

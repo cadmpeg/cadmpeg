@@ -104,13 +104,14 @@ fn tolerant_coedge_extension_retains_the_release_band() {
             )
             .unwrap();
             assert!(out.tolerant_coedge_parameters.len() <= 1);
+            let count = |kind| out.stats.other_record_kinds.get(kind).copied().unwrap_or(0);
             (
                 out.tolerant_coedge_parameters
                     .first()
                     .map(|parameters| parameters.extension.clone()),
                 (
-                    out.stats.tcoedge_extensions_unsettled(),
-                    out.stats.tcoedge_extension_tails_unread(),
+                    count(crate::brep::stats::TCOEDGE_EXTENSION_UNSETTLED),
+                    count(crate::brep::stats::TCOEDGE_EXTENSION_TAIL_UNREAD),
                 ),
             )
         };

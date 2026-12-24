@@ -10,7 +10,7 @@ use serde_json::Value as Json;
 
 use super::EditError;
 use crate::design::configuration::{
-    Arrangement, DesignConfiguration, Overrides, OwnValues, ParameterOverride, Stated,
+    Arrangement, DesignConfiguration, Overrides, ParameterCaches, ParameterOverride, Stated,
 };
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureDefinition};
@@ -117,20 +117,6 @@ impl Design {
     }
 }
 
-/// A parameter's cache where `levels` are the parameter overrides that apply,
-/// nearest first: the value of the nearest that states the parameter, else the
-/// parameter's own value where `own_holds`.
-pub(super) fn level_value<'a>(
-    record: &'a DesignParameter,
-    levels: &[&'a ParameterOverrides],
-    own_holds: impl FnOnce() -> bool,
-) -> Option<&'a ParameterValue> {
-    match levels.iter().find_map(|level| level.get(&record.id)) {
-        Some(entry) => entry.value.as_ref(),
-        None => own_holds().then_some(record.value.as_ref()).flatten(),
-    }
-}
-
 /// The first parameter and the first parameter program of each id.
 pub(super) struct ParameterRecords<'a> {
     parameters: HashMap<&'a ParameterId, &'a DesignParameter>,
@@ -168,15 +154,13 @@ impl<'a> ParameterRecords<'a> {
         levels: &[&'a ParameterOverrides],
         stated: Stated,
     ) -> Option<&'a ParameterValue> {
-        level_value(record, levels, || {
-            OwnValues::new(
-                stated,
-                &|target| levels.iter().any(|level| level.contains_key(target)),
-                &|target| self.parameter(target),
-                &|program| self.program(program),
-            )
-            .hold(&record.id)
-        })
+        ParameterCaches::new(
+            stated,
+            &|target| levels.iter().find_map(|level| level.get(target)),
+            &|target| self.parameter(target),
+            &|program| self.program(program),
+        )
+        .of(record)
     }
 }
 
@@ -221,37 +205,22 @@ impl CadIr {
             Some(configuration) => self.design.configuration_chain(configuration)?,
             None => Vec::new(),
         };
-        let levels: Vec<&ParameterOverrides> = chain
-            .iter()
-            .map(|level| &level.overrides.parameters)
-            .collect();
-        Ok(self.cache_over(record, &levels, Stated::of(&chain)))
-    }
-
-    /// A parameter's cache where `levels` are the parameter overrides that
-    /// apply, nearest first, and `stated` what else they state: the value of
-    /// the nearest that states the parameter, else the parameter's own value
-    /// where it holds there ([`OwnValues`]).
-    fn cache_over<'a>(
-        &'a self,
-        record: &'a DesignParameter,
-        levels: &[&'a ParameterOverrides],
-        stated: Stated,
-    ) -> Option<&'a ParameterValue> {
-        level_value(record, levels, || {
-            OwnValues::new(
-                stated,
-                &|target| levels.iter().any(|level| level.contains_key(target)),
-                &|target| self.design_parameter(target).ok(),
-                &|program| {
-                    self.design
-                        .programs
-                        .iter()
-                        .find(|candidate| &candidate.id == program)
-                },
-            )
-            .hold(&record.id)
-        })
+        Ok(ParameterCaches::new(
+            Stated::of(&chain),
+            &|target| {
+                chain
+                    .iter()
+                    .find_map(|level| level.overrides.parameters.get(target))
+            },
+            &|target| self.design_parameter(target).ok(),
+            &|program| {
+                self.design
+                    .programs
+                    .iter()
+                    .find(|candidate| &candidate.id == program)
+            },
+        )
+        .of(record))
     }
 
     /// The configuration that the current geometry holds for a definition's

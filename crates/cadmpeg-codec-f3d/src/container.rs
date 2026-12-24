@@ -30,8 +30,8 @@ use cadmpeg_ir::ContainerSummary;
 use cadmpeg_ir::StreamName;
 use std::sync::Arc;
 
-use cadmpeg_asm::kernel_header::{BinaryHeader, KernelHeader};
-use cadmpeg_asm::{acis_header, asm_header};
+use cadmpeg_asm::asm_header;
+use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily, KernelHeader};
 
 use crate::dialect::F3dDialect;
 use crate::history_records::framing::HistoryHeaderIndex;
@@ -189,24 +189,45 @@ pub(crate) enum KernelFraming {
         /// Encoding-independent header metadata.
         header: KernelHeader,
         /// Family selected by the text terminator.
-        terminator: cadmpeg_asm::sat::Terminator,
+        terminator: KernelFamily,
     },
 }
 
 impl KernelFraming {
+    /// The framing that the header of a binary stream states, without the
+    /// boundary of its construction history.
+    fn of_header(bytes: &[u8]) -> Option<Self> {
+        BinaryHeader::parse(bytes).map(|header| match header.family {
+            KernelFamily::Asm => Self::Asm {
+                header,
+                solved_record_limit: None,
+            },
+            KernelFamily::Acis => Self::Acis(header),
+        })
+    }
+
+    /// The framing of a binary stream.
+    pub(crate) fn of_stream(bytes: &[u8]) -> Option<Self> {
+        let mut framing = Self::of_header(bytes)?;
+        if let Self::Asm {
+            header,
+            solved_record_limit,
+        } = &mut framing
+        {
+            *solved_record_limit = header.solved_record_limit(bytes);
+        }
+        Some(framing)
+    }
+
     /// Borrow this owned framing as the shared dialect-classification input.
     pub(crate) fn as_header_ref(&self) -> cadmpeg_asm::dialect::KernelHeaderRef<'_> {
         match self {
-            Self::Asm { header, .. } => cadmpeg_asm::dialect::KernelHeaderRef::Asm(header),
-            Self::Acis(header) => cadmpeg_asm::dialect::KernelHeaderRef::Acis(header),
-            Self::Text { header, terminator } => match terminator {
-                cadmpeg_asm::sat::Terminator::Asm => {
-                    cadmpeg_asm::dialect::KernelHeaderRef::TextAsm(header)
-                }
-                cadmpeg_asm::sat::Terminator::Acis => {
-                    cadmpeg_asm::dialect::KernelHeaderRef::TextAcis(header)
-                }
-            },
+            Self::Asm { header, .. } | Self::Acis(header) => {
+                cadmpeg_asm::dialect::KernelHeaderRef::Binary(header)
+            }
+            Self::Text { header, terminator } => {
+                cadmpeg_asm::dialect::KernelHeaderRef::Text(*terminator, header)
+            }
         }
     }
 
@@ -1082,16 +1103,13 @@ pub(crate) fn scan_for_projection<'a, 'h: 'a>(
 const EMPTY_HISTORY_TAIL: &[u8; 13] = b"\x0d\x0bdelta_state";
 
 pub(crate) fn has_non_empty_history(buf: &[u8]) -> bool {
-    if !asm_header::has_asm_magic(buf) {
-        return false;
-    }
     let Some(header) = asm_header::parse(buf) else {
         return false;
     };
     if !header.metadata.has_history_partition() {
         return false;
     }
-    let boundary = asm_header::solved_record_limit_with_header(buf, &header);
+    let boundary = header.solved_record_limit(buf);
     boundary.and_then(|limit| buf.get(limit..)) != Some(EMPTY_HISTORY_TAIL.as_slice())
 }
 
@@ -1125,16 +1143,8 @@ fn inspect_brep(buf: &[u8]) -> InspectedBrep {
 }
 
 fn inspect_brep_metadata(buf: &[u8]) -> InspectedBrep {
-    let kernel = if asm_header::has_asm_magic(buf) {
-        asm_header::parse(buf).map(|header| KernelFraming::Asm {
-            solved_record_limit: None,
-            header,
-        })
-    } else {
-        acis_header::parse(buf).map(KernelFraming::Acis)
-    };
     InspectedBrep {
-        kernel,
+        kernel: KernelFraming::of_header(buf),
         sha: Sha256Digest::from_bytes([0; 32]),
         empty_history: false,
         history_boundary: None,
@@ -1143,14 +1153,7 @@ fn inspect_brep_metadata(buf: &[u8]) -> InspectedBrep {
 }
 
 fn inspect_brep_history(buf: &[u8]) -> InspectedBrep {
-    let kernel = if asm_header::has_asm_magic(buf) {
-        asm_header::parse(buf).map(|header| KernelFraming::Asm {
-            solved_record_limit: asm_header::solved_record_limit_with_header(buf, &header),
-            header,
-        })
-    } else {
-        acis_header::parse(buf).map(KernelFraming::Acis)
-    };
+    let kernel = KernelFraming::of_stream(buf);
     let history_boundary = kernel.as_ref().and_then(KernelFraming::solved_record_limit);
     let empty_history =
         history_boundary.and_then(|limit| buf.get(limit..)) == Some(EMPTY_HISTORY_TAIL.as_slice());
@@ -1164,14 +1167,7 @@ fn inspect_brep_history(buf: &[u8]) -> InspectedBrep {
 }
 
 fn inspect_brep_with_header(buf: &[u8], cache_history_header: bool) -> InspectedBrep {
-    let kernel = if asm_header::has_asm_magic(buf) {
-        asm_header::parse(buf).map(|header| KernelFraming::Asm {
-            solved_record_limit: asm_header::solved_record_limit_with_header(buf, &header),
-            header,
-        })
-    } else {
-        acis_header::parse(buf).map(KernelFraming::Acis)
-    };
+    let kernel = KernelFraming::of_stream(buf);
     let sha = cadmpeg_ir::hash::digest::Sha256Digest::digest(buf);
     let history_boundary = kernel.as_ref().and_then(KernelFraming::solved_record_limit);
 

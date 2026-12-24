@@ -20,7 +20,7 @@ use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
-use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::FinitePoint3;
@@ -200,13 +200,7 @@ fn a_dimension_another_configuration_stores_apart_is_an_override_of_it() {
         panic!("a literal: {literal:#?}");
     };
     assert!((value.get() - 50.0).abs() < EPS_VALUE);
-    assert_eq!(
-        *unit,
-        Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Mm,
-            power: std::num::NonZeroI8::new(1).unwrap(),
-        }])
-    );
+    assert_eq!(*unit, UnitSymbol::Mm.into());
     let Some(ParameterValue::Number(cached)) = &literal.value else {
         panic!("a number: {literal:#?}");
     };
@@ -265,7 +259,7 @@ fn number(value: f64) -> ParameterValue {
 
 fn millimetres(value: f64) -> Expression {
     Expression::Neutral(Neutral(
-        crate::design_v11::parameters::number_node(value, Some(UnitSymbol::Mm)).unwrap(),
+        Node::literal(value, UnitSymbol::Mm.into()).unwrap(),
     ))
 }
 
@@ -375,7 +369,7 @@ fn a_missing_intermediate_sample_uses_its_inherited_expression() {
     c.id =
         cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#dependent-C").unwrap();
     c.name = Some(cadmpeg_core::nonblank_literal!("C"));
-    let step = crate::design_v11::parameters::number_node(1.0, Some(UnitSymbol::Mm)).unwrap();
+    let step = Node::literal(1.0, UnitSymbol::Mm.into()).unwrap();
     c.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::add(
         Node::Reference(ParameterRef {
             target: RefTarget::Parameter(b.id.clone()),

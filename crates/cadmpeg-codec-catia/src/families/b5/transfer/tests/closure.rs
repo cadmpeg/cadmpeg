@@ -26,6 +26,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, SurfaceId, UnknownId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -929,15 +930,20 @@ fn exact_revolution_builders_reject_unbounded_subdivision_counts() {
         false,
     )
     .expect("valid revolution profile");
+    let axis = (Point3::new(0.0, 0.0, 0.0), UnitVector3::Z_AXIS);
+    let quarters = |count: f64| {
+        crate::nurbs::bounded_arc([0.0, count * std::f64::consts::FRAC_PI_2], [0.0, 1.0])
+    };
+    assert!(crate::nurbs::bounded_arc([0.0, 1.0e300], [0.0, 1.0]).is_none());
+    let turn = quarters(4096.0).expect("a turn of the most spans");
     assert!(revolve_nurbs(
         &profile,
-        [0.0; 3],
-        [0.0, 0.0, 1.0],
-        [[0.0, 1.0e300], [0.0, 1.0]],
+        axis,
+        turn,
         &"test record",
         &mut crate::nurbs::LaneRefusals::new(),
     )
-    .is_none());
+    .is_some());
     let mut wide_knots = vec![0.0; 123];
     wide_knots.extend([1.0, 1.0]);
     let wide_profile = NurbsCurve::from_lanes(
@@ -950,9 +956,8 @@ fn exact_revolution_builders_reject_unbounded_subdivision_counts() {
     .expect("valid wide revolution profile");
     assert!(revolve_nurbs(
         &wide_profile,
-        [0.0; 3],
-        [0.0, 0.0, 1.0],
-        [[0.0, 4096.0 * std::f64::consts::FRAC_PI_2], [0.0, 1.0]],
+        axis,
+        turn,
         &"test record",
         &mut crate::nurbs::LaneRefusals::new(),
     )

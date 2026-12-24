@@ -6,6 +6,7 @@ use super::nurbs::{oriented_sketch_nurbs_curve, sketch_nurbs_curve, sketch_nurbs
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
 use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::{
     nurbs::NurbsCurve, pcurve::PcurveGeometry, CurveGeometry, SolvedCurveGeometry,
 };
@@ -197,122 +198,33 @@ pub(in super::super) fn circular_pcurve(
     end_angle: f64,
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
-) -> Result<Option<PcurveGeometry>, cadmpeg_core::CodecError> {
+) -> Option<PcurveGeometry> {
     // resource-cap: MAX_CIRCULAR_PCURVE_SEGMENTS = 2
     const MAX_CIRCULAR_PCURVE_SEGMENTS: u32 = 100_000;
-    let span = end_angle - start_angle;
-    let count = (span.abs() / std::f64::consts::FRAC_PI_2).ceil().max(1.0);
-    if !count.is_finite() || count > f64::from(MAX_CIRCULAR_PCURVE_SEGMENTS) {
+    let Some(arc) = RationalArc::circular([start_angle, end_angle], [0.0, 1.0])
+        .filter(|arc| arc.spans() <= MAX_CIRCULAR_PCURVE_SEGMENTS)
+    else {
         refusal.note(
             format_args!("creo circular pcurve record for {record}"),
             &format_args!(
-                "the arc span needs more than {MAX_CIRCULAR_PCURVE_SEGMENTS} quarter-turn segments"
+                "the arc is empty or needs more than {MAX_CIRCULAR_PCURVE_SEGMENTS} quarter-turn segments"
             ),
         );
-        return Ok(None);
-    }
-    let segment_count = cadmpeg_core::convert::truncate_f64_to_usize(count).ok_or_else(|| {
-        cadmpeg_core::CodecError::malformed("Creo circular pcurve segments overflows")
-    })?;
-    let step = span
-        / cadmpeg_core::convert::f64_from_index(segment_count).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed(
-                "Creo pcurve segment index cannot be represented exactly",
-            )
-        })?;
-    let mut control_points = Vec::new();
-    let mut weights = Vec::new();
-    for segment in 0..segment_count {
-        let first = start_angle
-            + cadmpeg_core::convert::f64_from_index(segment).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed(
-                    "Creo pcurve segment index cannot be represented exactly",
-                )
-            })? * step;
-        let second = first + step;
-        let middle = 0.5 * (first + second);
-        let middle_weight = (0.5 * step).cos();
-        if segment == 0 {
-            control_points.push(Point2::new(
-                center[0] + radius * first.cos(),
-                center[1] + radius * first.sin(),
-            ));
-            weights.push(1.0);
-        }
-        control_points.push(Point2::new(
-            center[0] + radius * middle.cos() / middle_weight,
-            center[1] + radius * middle.sin() / middle_weight,
-        ));
-        weights.push(middle_weight);
-        control_points.push(Point2::new(
-            center[0] + radius * second.cos(),
-            center[1] + radius * second.sin(),
-        ));
-        weights.push(1.0);
-    }
-    let mut knots = Vec::new();
-    knots.extend([0.0; 3]);
-    for boundary in 1..segment_count {
-        knots.extend(
-            [cadmpeg_core::convert::f64_from_index(boundary).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed(
-                    "Creo pcurve segment index cannot be represented exactly",
-                )
-            })? / cadmpeg_core::convert::f64_from_index(segment_count).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed(
-                    "Creo pcurve segment index cannot be represented exactly",
-                )
-            })?; 2],
-        );
-    }
-    knots.extend([1.0; 3]);
-    let mut weighted = Vec::new();
-    let nurbs = (|| -> Result<cadmpeg_ir::geometry::pcurve::PcurveNurbs, cadmpeg_ir::geometry::nurbs::NurbsError> {
-        use cadmpeg_ir::geometry::nurbs::KnotVector;
-        use cadmpeg_ir::geometry::pcurve::{PcurveNurbsPoles, WeightedPole2};
-        use cadmpeg_ir::scalar::NonZeroReal;
-        use cadmpeg_ir::units::FinitePoint2;
-
-        for (index, &weight) in weights.iter().enumerate() {
-            if NonZeroReal::new(weight).is_none() {
-                return Err(cadmpeg_ir::geometry::nurbs::NurbsError::UnusableWeight {
-                    field: "pcurve poles".to_owned(),
-                    index,
-                    weight,
-                });
-            }
-        }
-        for (index, (point, weight)) in control_points.into_iter().zip(weights).enumerate() {
-            let Some(point) = FinitePoint2::new(point) else {
-                return Err(cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                    "control_points contains a non-finite point".to_owned(),
-                ));
-            };
-            let Some(admitted_weight) = NonZeroReal::new(weight) else {
-                return Err(cadmpeg_ir::geometry::nurbs::NurbsError::UnusableWeight {
-                    field: "pcurve poles".to_owned(),
-                    index,
-                    weight,
-                });
-            };
-            weighted.push(WeightedPole2 { point, weight: admitted_weight });
-        }
-        let knots = KnotVector::new(knots)?;
-        cadmpeg_ir::geometry::pcurve::PcurveNurbs::new(
-            2,
-            knots,
-            PcurveNurbsPoles::Rational { points: weighted },
-            false,
-        )
-    })();
+        return None;
+    };
+    let nurbs = arc.pcurve(
+        Point2::new(center[0], center[1]),
+        Point2::new(radius, 0.0),
+        Point2::new(0.0, radius),
+    );
     match nurbs {
-        Ok(nurbs) => Ok(Some(PcurveGeometry::Nurbs { nurbs })),
+        Ok(nurbs) => Some(PcurveGeometry::Nurbs { nurbs }),
         Err(error) => {
             refusal.note(
                 format_args!("creo circular pcurve record for {record}"),
                 &error,
             );
-            Ok(None)
+            None
         }
     }
 }
@@ -324,7 +236,7 @@ pub(in super::super) fn extrusion_cap_pcurve(
     end: [f64; 2],
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
-) -> Result<Option<PcurveGeometry>, cadmpeg_core::CodecError> {
+) -> Option<PcurveGeometry> {
     match geometry {
         SectionGeometry::Arc {
             center,
@@ -363,10 +275,8 @@ pub(in super::super) fn extrusion_cap_pcurve(
                 refusal,
             )
         }
-        SectionGeometry::Nurbs { .. } => {
-            Ok(sketch_nurbs_pcurve(geometry, reversed, record, refusal))
-        }
-        _ => Ok(line_pcurve(start, end)),
+        SectionGeometry::Nurbs { .. } => sketch_nurbs_pcurve(geometry, reversed, record, refusal),
+        _ => line_pcurve(start, end),
     }
 }
 

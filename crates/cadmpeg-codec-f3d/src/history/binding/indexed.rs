@@ -838,7 +838,7 @@ mod tests {
             token: "face".into(),
             token_integer: 0,
             discriminator: 0,
-            design_references: vec![8],
+            design_references: vec![8].into(),
             ordinal,
         };
         let mut newer = AsmHistoricalTopology {

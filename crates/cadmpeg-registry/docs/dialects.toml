@@ -1699,7 +1699,7 @@ seam = "structurally identified and read with a verified band's record grammar; 
 witness = "code:crates/cadmpeg-asm/src/dialect.rs:63"
 
 [[dialect]]
-# `sat::Terminator::Asm` (crates/cadmpeg-asm/src/sat.rs:27-33). The text branch
+# `KernelFamily::Asm` (crates/cadmpeg-asm/src/kernel_header.rs). The text branch
 # is decided by the TERMINATOR line, not the header: `End-of-ASM-data`.
 # Modern save formats use this terminator and the modern subtype spellings.
 id = "acis:text-asm"
@@ -1708,7 +1708,7 @@ discriminants = { header_line_1 = "four integer fields", terminator = "End-of-AS
 witness = "code:crates/cadmpeg-asm/src/dialect.rs"
 
 [[dialect]]
-# `sat::Terminator::Acis` (sat.rs:27-33), terminator `End-of-ACIS-data`. Save
+# `KernelFamily::Acis`, terminator `End-of-ACIS-data`. Save
 # format 700 streams use this terminator, store no `asmheader` record, and
 # use three topology record layouts with fewer fields. The code reaches those
 # layouts by token shape rather than by comparing 700

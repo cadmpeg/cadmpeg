@@ -50,24 +50,14 @@ pub(super) fn state(
         resolved_in: BTreeMap::new(),
     };
     let span = match &read.extent {
-        ReadRevolveExtent::OneSided(angular) => Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(limit(angular, stating, "Angle")),
-        },
-        ReadRevolveExtent::TwoSided { first, second } => Span::Between {
-            start: Box::new(limit(second, stating, "Angle2")),
-            end: Box::new(limit(first, stating, "Angle")),
-        },
+        ReadRevolveExtent::OneSided(angular) => Span::one_side(limit(angular, stating, "Angle")),
+        ReadRevolveExtent::TwoSided { first, second } => Span::between(
+            limit(second, stating, "Angle2"),
+            limit(first, stating, "Angle"),
+        ),
         ReadRevolveExtent::Symmetric(angular) => match limit(angular, stating, "Angle") {
-            Limit::Amount(amount) => Span::Symmetric {
-                amount: Some(amount),
-                measure: Some(SymmetricMeasure::Total),
-                limit: None,
-            },
-            limit => Span::Between {
-                start: Box::new(limit.clone()),
-                end: Box::new(limit),
-            },
+            Limit::Amount(amount) => Span::symmetric(amount, SymmetricMeasure::Total),
+            limit => Span::between(limit.clone(), limit),
         },
     };
     let mut native_options = BTreeMap::new();
