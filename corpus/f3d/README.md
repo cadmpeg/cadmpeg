@@ -300,6 +300,8 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `split_face_origin_axis.f3d` | `40 × 30 × 10 mm` block; a Split Face of the top face with a Sketch circle of radius `5 mm` on a plane `20 mm` above `XY`, projected along the Z origin axis |
 | `ruled_origin_axis.f3d` | Surface over `x = 0..40 mm`, `z = 0..20 mm` at `y = 0`; a Ruled Surface of `5 mm` along the Y origin axis on its edge at `z = 20 mm` |
 | `silhouette_split_turned_component.f3d` | Component `A`, turned `180°` about `X` and moved to `(50, 0, 0) mm`, with a sphere of radius `8 mm`; a Silhouette Split of the sphere into solid bodies along the Z origin axis of `A`. The body that keeps its name is at `z = 0..8 mm` in `A` |
+| `ruled_direction_sibling_component.f3d` | Component `B`, turned `90°` about `X` and moved to `(50, 0, 0) mm`, and component `C`, turned `90°` about `Y` and moved to `(100, 0, 0) mm`; in `B` a Ruled Surface of `10 mm` along the edge of the box of `C` on the Z axis of `C`. The new face is at `x = 70..80 mm`, `y = -15..0 mm`, `z = 0` in the root component, so it runs along X of the root component and of `B` |
+| `split_face_direction_sibling_component.f3d` | The same components; in `B` a Split Face of a `20 mm` cube with a Sketch circle of radius `5 mm`, projected along the edge of the box of `C` on the X axis of `C`. Fusion reports a reference failure and splits the faces at `x = 50 mm` and `x = 70 mm` of the root component, along X of `B` |
 
 ### Coils
 

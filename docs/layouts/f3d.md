@@ -1484,6 +1484,20 @@ Parsed by:
 | 94 | 24 | `tangent_point_data` | `f64[3]` | little | spec | a tangent triple at offset `94` |
 | 118 | 4 | `input_count` | `u32` | little | spec | the counted input-reference count at offset `118` |
 
+## `point_direction_frame_references`
+
+Spec §3.1 · layout: byte offsets · size: 22 B
+
+Offsets are relative to the end of the counted input run, when both references are present.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/point_direction.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `owner_locator` | `bytes[11]` | little | spec | the first starts at the end of the run |
+| 11 | 11 | `source_locator` | `bytes[11]` | little | spec | the second eleven bytes later |
+
 ## `design_hole_direct_selection_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 40 B

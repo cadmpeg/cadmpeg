@@ -24,8 +24,7 @@ use cadmpeg_ir::design::selection::{
     Fragment, NativeOwner, PickDomain, PickTarget, Picked, Picks, SelectionRule, SetSelection,
 };
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength};
+use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::body::{self, input, Source, MM_PER_CM};
@@ -436,10 +435,8 @@ fn direction(
     source: &mut Source<'_>,
 ) -> Construction<kinds::Direction> {
     let direction = stored.direction.as_ref();
-    let resolved = direction.and_then(|direction| {
-        let [x, y, z] = direction.vector.map(FiniteReal::get);
-        UnitVector3::normalized(Vector3::new(x, y, z))
-    });
+    let resolved =
+        direction.and_then(|direction| source.owner_vector(direction.vector, &direction.frame));
     let selector = selected_direction(
         direction.map(|direction| direction.selector_record_index),
         direction.and_then(|direction| direction.selection.as_ref()),
@@ -573,10 +570,10 @@ pub(super) fn silhouette(
         .filter(|group| group.scope_reference_ordinal == 2);
     let targets = source.members(group, "the split body");
     let selector = source.scope.reference_members().values().nth(1).copied();
-    let resolved = stored.carrier.as_ref().and_then(|carrier| {
-        let [x, y, z] = carrier.direction.map(FiniteReal::get);
-        UnitVector3::normalized(Vector3::new(x, y, z))
-    });
+    let resolved = stored
+        .carrier
+        .as_ref()
+        .and_then(|carrier| source.owner_vector(carrier.direction, &carrier.frame));
     let selection = stored
         .carrier
         .as_ref()

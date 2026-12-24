@@ -1574,6 +1574,30 @@ sha256 = "3c6e5263640817c4057bf2e3271e1b4e0a7d58ffce36d3813e13dc9b254b09ca"
 notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block; a Split Face of its top face with a Sketch circle of r5 mm on a plane 20 mm above XY, projected along the Z origin axis."
 
 [[file]]
+filename = "f3d/split_face_direction_sibling_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "84669d28e9ecb8c9ef4bb6fd49c93ec44f44aa550d7a43c55aeb4f337610f963"
+notes = "CC0 Fusion API save. Component B, turned 90 degrees about X and moved to (50, 0, 0) mm, and component C, turned 90 degrees about Y and moved to (100, 0, 0) mm; in B a Split Face of a 20 mm cube with a Sketch circle of r5 mm, projected along the edge of the box of C on the X axis of C. Fusion reports a reference failure for the split."
+
+[[file]]
+filename = "f3d/ruled_direction_sibling_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "363087a3e1e7670fd5104545ca4cb0f7aa8bcd387ece226e2fdff975add6c4d2"
+notes = "CC0 Fusion API save. Component B, turned 90 degrees about X and moved to (50, 0, 0) mm, and component C, turned 90 degrees about Y and moved to (100, 0, 0) mm; in B a Ruled Surface of 10 mm along the 12 mm edge of the box of C on the Z axis of C."
+
+[[file]]
 filename = "f3d/ruled_origin_axis.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

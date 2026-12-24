@@ -2,7 +2,7 @@
 //! Surface operations: stitch, extend, offset, trim, rule and patch.
 
 use crate::records::{
-    feature::scope::DesignWorkPlaneInputSelection,
+    feature::direction_frame::DesignDirectionFrame, feature::scope::DesignWorkPlaneInputSelection,
     feature::work_geometry::POINT_DIRECTION_TYPE_GUID, identity::NonEmptyVec,
     mesh::DesignRelaxedGuidText, references::DesignClassTag,
     topology::construction::DesignConstructionOperandGroup,
@@ -631,8 +631,11 @@ pub(crate) struct DesignRuledSurfaceDirection {
     pub(crate) carrier_record_index: u32,
     /// Selection record that the carrier names as its input.
     pub(crate) selector_record_index: u32,
-    /// Direction vector in the frame of the component that owns the scope.
+    /// Direction vector as stored, in `frame`.
     pub(crate) vector: [FiniteReal; 3],
+    /// Frame of the vector.
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub(crate) frame: DesignDirectionFrame,
     /// Selection record of the direction, when it stores one persistent identity
     /// alone.
     #[serde(

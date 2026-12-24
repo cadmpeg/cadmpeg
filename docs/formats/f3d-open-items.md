@@ -4641,6 +4641,23 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** The decoder retains the vector, complete reference qualifiers, and the readable prefix of an incomplete input run in a typed along-vector method. The native payload distinguishes a complete run from an unavailable or truncated run. External targets do not select same-numbered local records. `feature.design-operand-omitted` records the unavailable neutral source; an incomplete local reference partition also records DR-572.
 
+### DR-4642. Frame of a solved direction outside the settled locator forms
+
+**Question.** Which frame has the solved vector of a point-direction record in these forms?
+
+- An along-vector `SplitFace` whose first locator names an operation table.
+- A `SilhouetteSplit` or a `SurfaceRuled` whose first locator has a null construction reference.
+- A record with one null reference and one locator, or with a locator that is not a wide version-5 locator.
+- A record of type version 1 or 2 that does not store two null references after its input run.
+
+**Known.** `f3d.md` §3.1 "After the counted input run, a version-4 point-direction record stores two nullable references" gives the frame for the other forms.
+
+**Need.** A Split Face along an axis of the root component and along an edge of a turned sibling component, made in the dialog in a turned component, with the resulting edges. A Ruled Surface and a Silhouette Split in a component whose occurrence transform is not available to the feature. Version-1 and version-2 records in a turned component.
+
+**Conflict.** None.
+
+**Note.** For the first form the decoder turns the vector by the poses of the two locators, and it charges `feature.direction-frame-assumed` when this changes the vector. For the other forms it states the stored vector in the frame of the component that owns the scope and charges the same code.
+
 ### DR-572. Incomplete SplitFace reference partitions
 
 **Question.** How do additional ordered references outside the tool group, target group, and decoded along-vector references affect a SplitFace operation?

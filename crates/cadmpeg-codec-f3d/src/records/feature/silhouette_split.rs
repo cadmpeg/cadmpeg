@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::direction_frame::DesignDirectionFrame;
 use super::scope::DesignWorkPlaneInputSelection;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,9 @@ pub(crate) struct DesignSilhouetteDirection {
     pub(crate) position: [FiniteReal; 3],
     pub(crate) direction: [FiniteReal; 3],
     pub(crate) reference_type: u32,
+    /// Frame of the position and vector.
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub(crate) frame: DesignDirectionFrame,
     /// Selection record of the direction, when it stores one persistent identity
     /// alone.
     #[serde(

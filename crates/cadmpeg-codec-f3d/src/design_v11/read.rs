@@ -2007,10 +2007,11 @@ impl<'a> Read<'a> {
     }
 
     /// The pick of the selector at `record` of a direction whose solved vector
-    /// is `vector`, and whether the vector points against the picked entity.
-    /// `selection` is the one persistent identity of the selector: an origin
-    /// entity, a Work Plane, or a Work Axis of the component that owns `scope`,
-    /// whose frame holds the vector. Another selector is a pick of its record.
+    /// is `vector`, in the frame of the component that owns `scope`, and
+    /// whether the vector points against the picked entity. `selection` is the
+    /// one persistent identity of the selector: an origin entity, a Work Plane,
+    /// or a Work Axis of that component. Another selector is a pick of its
+    /// record.
     pub(super) fn direction_pick(
         &self,
         scope: &'a DesignParameterScope,

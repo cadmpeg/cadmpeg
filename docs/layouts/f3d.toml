@@ -4682,6 +4682,29 @@ source = "spec"
 anchor = "the counted input-reference count at offset `118`"
 
 [[record]]
+name = "point_direction_frame_references"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/point_direction.rs"
+kind = "byte"
+section = "3.1"
+anchor = "After the counted input run, a version-4 point-direction record stores two nullable references."
+size = 22
+note = "Offsets are relative to the end of the counted input run, when both references are present."
+
+[[record.field]]
+name = "owner_locator"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "the first starts at the end of the run"
+
+[[record.field]]
+name = "source_locator"
+offset = 11
+type = "bytes[11]"
+source = "spec"
+anchor = "the second eleven bytes later"
+
+[[record]]
 name = "design_hole_direct_selection_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes.rs"
 kind = "byte"

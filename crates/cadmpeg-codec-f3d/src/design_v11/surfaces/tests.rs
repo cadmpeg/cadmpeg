@@ -6,6 +6,7 @@ use crate::design_v11::body::tests::{
     referring, scope, work_plane, Document, Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
+use crate::records::feature::direction_frame::DesignDirectionFrame;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
@@ -21,7 +22,8 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection};
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
 const BODIES: DesignOperandRole = DesignOperandRole::BODIES_A;
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
@@ -493,6 +495,7 @@ fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfa
             carrier_record_index: 130,
             selector_record_index: 131,
             vector: [0.0, 2.0, 0.0].map(crate::test_support::real),
+            frame: DesignDirectionFrame::Owner,
             selection: None,
         }),
     }
@@ -634,6 +637,37 @@ fn a_ruled_surface_along_a_direction_names_the_entity_that_gives_it() {
     );
     let stored = ruling(DesignRuledSurfaceMethod::Direction, false);
     assert!(ruled_surface(stored, true).lost("the direction"));
+}
+
+#[test]
+fn a_ruled_surface_turns_its_direction_into_the_frame_of_its_component() {
+    use crate::test_support::direction_frame::located_direction;
+    let unplaced = DesignDirectionFrame::Unplaced {
+        owner: 140,
+        source: 141,
+    };
+    for (frame, expected, assumed) in [
+        (DesignDirectionFrame::Owner, [0.0, 0.0, 1.0], false),
+        (located_direction(), [1.0, 0.0, 0.0], false),
+        (unplaced, [0.0, 0.0, 1.0], true),
+        (DesignDirectionFrame::Unread, [0.0, 0.0, 1.0], true),
+    ] {
+        let mut stored = ruling(DesignRuledSurfaceMethod::Direction, true);
+        let direction = stored.direction.as_mut().unwrap();
+        direction.vector = [0.0, 0.0, 2.0].map(real);
+        direction.frame = frame;
+        let stated = ruled_surface(stored, true);
+        let (LineMode::Direction { direction, .. }, _) = line(&stated) else {
+            panic!("expected a direction")
+        };
+        let resolved = Vector3::from(direction.resolved.unwrap());
+        let turn = resolved - Vector3::from(expected);
+        assert!(turn.norm() < 1.0e-12, "{resolved:?}");
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureDirectionFrameAssumed),
+            assumed
+        );
+    }
 }
 
 /// The target of the direction pick of a ruled surface along `vector` whose
@@ -950,6 +984,7 @@ fn outlined(mode_word: u32, body_ordinal: u32) -> Stated {
                 position: [FiniteReal::ZERO; 3],
                 direction: [0.0, 0.0, 2.0].map(real),
                 reference_type: 7,
+                frame: DesignDirectionFrame::Owner,
                 selection: None,
             }),
         });

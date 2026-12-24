@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::records::feature::direction_frame::{DesignDirectionFrame, DesignDirectionLocator};
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::ReferenceRun;
+use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::test_support::indexed_header;
 use cadmpeg_core::serde_erase::json;
 
@@ -179,4 +181,130 @@ fn silhouette_split_keeps_the_mode_when_the_carrier_input_is_cross_segment() {
     let operation = read(&bytes, &records, &scope, &types(), &mut losses).unwrap();
     assert_eq!(operation.mode_word, 1);
     assert!(operation.carrier.is_none());
+}
+
+const OWNER_LOCATOR: u32 = 10;
+const SOURCE_LOCATOR: u32 = 11;
+const OPERATION_TABLE: u32 = 20;
+const LOCATOR_TYPE: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
+/// A quarter turn about X and a movement along X.
+const TURNED: [[f64; 4]; 4] = [
+    [1.0, 0.0, 0.0, 5.0],
+    [0.0, 0.0, -1.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+/// Append a version-5 operand-path locator with the u32 `prefix` at offset 39.
+fn push_locator(
+    bytes: &mut Vec<u8>,
+    record: u32,
+    prefix: u32,
+    table: Option<u32>,
+    pose: Option<[[f64; 4]; 4]>,
+) {
+    indexed_header(bytes, *b"329", record);
+    bytes.extend_from_slice(&[0; 28]);
+    bytes.extend_from_slice(&prefix.to_le_bytes());
+    bytes.extend_from_slice(&[0; 13]);
+    match table {
+        Some(table) => push_local(bytes, table),
+        None => bytes.push(0),
+    }
+    bytes.push(u8::from(pose.is_none()));
+    for value in pose.iter().flatten().flatten() {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.push(0);
+    push_local(bytes, SCOPE);
+    push_local(bytes, 7);
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 2]);
+}
+
+/// The direction of a carrier that names `references` after its input. The
+/// locator of the owner has `prefix`, `table` and the pose [`TURNED`] where it
+/// names a table. The other locator has the identity pose.
+fn direction_with(
+    references: [Option<u32>; 2],
+    prefix: u32,
+    table: Option<u32>,
+) -> DesignSilhouetteDirection {
+    let (mut bytes, scope) = fixture(0, false, GROUP, SELECTOR);
+    let (_, end) = IndexedRecordOffsets::build(&bytes)
+        .frames(CARRIER)
+        .next()
+        .unwrap();
+    let mut slots = Vec::new();
+    for reference in references {
+        match reference {
+            Some(record) => push_local(&mut slots, record),
+            None => slots.push(0),
+        }
+    }
+    bytes.splice(end..end, slots);
+    push_locator(
+        &mut bytes,
+        OWNER_LOCATOR,
+        prefix,
+        table,
+        table.map(|_| TURNED),
+    );
+    push_locator(&mut bytes, SOURCE_LOCATOR, 3, Some(OPERATION_TABLE), None);
+    indexed_header(&mut bytes, *b"257", SOURCE_LOCATOR + 1);
+    let mut types = types();
+    for locator in [OWNER_LOCATOR, SOURCE_LOCATOR] {
+        types.insert(u64::from(locator), (LOCATOR_TYPE, 5));
+    }
+    let records = IndexedRecordOffsets::build(&bytes);
+    let mut losses = Vec::new();
+    let operation = read(&bytes, &records, &scope, &types, &mut losses).unwrap();
+    assert!(losses.is_empty());
+    operation.carrier.unwrap()
+}
+
+#[test]
+fn the_two_references_after_the_input_give_the_frame_of_the_direction() {
+    let both = [Some(OWNER_LOCATOR), Some(SOURCE_LOCATOR)];
+    let locator = |record_index, pose| Box::new(DesignDirectionLocator { record_index, pose });
+    let located = DesignDirectionFrame::Located {
+        owner: locator(OWNER_LOCATOR, TURNED.try_into().unwrap()),
+        source: locator(SOURCE_LOCATOR, SketchPlacementMatrix::IDENTITY),
+    };
+    let unplaced = DesignDirectionFrame::Unplaced {
+        owner: OWNER_LOCATOR,
+        source: SOURCE_LOCATOR,
+    };
+    let table = Some(OPERATION_TABLE);
+    for (references, prefix, table, expected) in [
+        ([None, None], 3, table, DesignDirectionFrame::Owner),
+        (both, 3, table, located.clone()),
+        (both, 2, table, located),
+        (both, 3, None, unplaced),
+        (both, 9, table, DesignDirectionFrame::Unread),
+        (
+            [Some(OWNER_LOCATOR), None],
+            3,
+            table,
+            DesignDirectionFrame::Unread,
+        ),
+        (
+            [None, Some(SOURCE_LOCATOR)],
+            3,
+            table,
+            DesignDirectionFrame::Unread,
+        ),
+        ([Some(99); 2], 3, table, DesignDirectionFrame::Unread),
+    ] {
+        let direction = direction_with(references, prefix, table);
+        assert_eq!(direction.frame, expected);
+        for (value, stored) in direction.direction.iter().zip([2.5, 0.0, 0.0]) {
+            assert!((value.get() - stored).abs() < EPS_CARRIER_COORDINATE);
+        }
+        let wire = json::to_value(&direction).unwrap();
+        assert_eq!(
+            json::from_value::<DesignSilhouetteDirection>(wire).unwrap(),
+            direction
+        );
+    }
 }

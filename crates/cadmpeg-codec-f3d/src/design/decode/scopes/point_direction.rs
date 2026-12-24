@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::parameter_scope::payload_prologue;
+use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
 use crate::bytes::finite_reals_at;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::utf16::Utf16View;
 use crate::bytes::Reference;
 use crate::bytes::{take_reference, take_reference_lossless};
+use crate::design::assembly::RigidGroupLocatorLayout;
+use crate::layout::{
+    assembly_locator_prefix_three as prefix_three, assembly_locator_prefix_two as prefix_two,
+    assembly_wide_operand_path_locator as wide_locator,
+};
 use crate::loss::F3dLossCode;
 use crate::metastream::next_indexed_record_offset;
+use crate::records::feature::direction_frame::{DesignDirectionFrame, DesignDirectionLocator};
 use crate::records::feature::hole::DesignHoleTangentPoint;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::identity::Located;
+use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -38,6 +46,8 @@ pub(in crate::design::decode) struct PointDirectionCarrier<'a> {
     pub(super) input_count: Option<Located<u32>>,
     pub(super) inputs: Vec<Located<Reference<&'a str, Utf16View<'a>>>>,
     pub(in crate::design::decode) inputs_complete: bool,
+    /// The two nullable references after a complete input run.
+    frame_references: Option<[Option<u32>; 2]>,
 }
 
 impl PointDirectionCarrier<'_> {
@@ -52,6 +62,98 @@ impl PointDirectionCarrier<'_> {
             })
         })
     }
+
+    /// The frame of the position and vector of this carrier of type version
+    /// `version`. `locate` gives the header offset and the registered type of a
+    /// record.
+    pub(super) fn frame<'t>(
+        &self,
+        bytes: &[u8],
+        version: u32,
+        locate: impl Fn(u32) -> Option<(usize, (&'t str, u32))>,
+    ) -> DesignDirectionFrame {
+        let read = |record_index| {
+            let (start, registered) = locate(record_index)?;
+            locator_at(bytes, start, record_index, registered)
+        };
+        let frame = || match self.frame_references? {
+            [None, None] => Some(DesignDirectionFrame::Owner),
+            [Some(owner), Some(source)] if version == 4 => {
+                let source_pose = read(source)?.pose?;
+                Some(match read(owner)? {
+                    LocatorFrame { pose: Some(pose) } => DesignDirectionFrame::Located {
+                        owner: Box::new(DesignDirectionLocator {
+                            record_index: owner,
+                            pose,
+                        }),
+                        source: Box::new(DesignDirectionLocator {
+                            record_index: source,
+                            pose: source_pose,
+                        }),
+                    },
+                    LocatorFrame { pose: None } => DesignDirectionFrame::Unplaced { owner, source },
+                })
+            }
+            _ => None,
+        };
+        frame().unwrap_or(DesignDirectionFrame::Unread)
+    }
+}
+
+/// What a version-5 operand-path locator states of its component: the pose in
+/// the root component, or none where it names no operation table.
+struct LocatorFrame {
+    pose: Option<SketchPlacementMatrix>,
+}
+
+fn locator_at(
+    bytes: &[u8],
+    start: usize,
+    record_index: u32,
+    registered: (&str, u32),
+) -> Option<LocatorFrame> {
+    exact_indexed_header_at(bytes, start, record_index)?;
+    let end = next_indexed_record_offset(bytes, start.checked_add(1)?)?;
+    let record = bytes.get(start..end)?;
+    let layout = RigidGroupLocatorLayout::admit_assemble(Some(registered), record.len())
+        .filter(|layout| layout.wide)?;
+    let zero = |from: usize, to: usize| {
+        record
+            .get(from..to)
+            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
+    };
+    if !zero(wide_locator::ZERO_RUN_28, wide_locator::PREFIX_WORD)
+        || !matches!(
+            View::u32_le_at(record, wide_locator::PREFIX_WORD)?,
+            prefix_two::WORD_VALUE | prefix_three::WORD_VALUE
+        )
+        || !zero(wide_locator::ZERO_RUN_13, layout.construction_reference)
+        || record.get(layout.construction_reference) != Some(&u8::from(!layout.null_construction))
+        || record.get(layout.identity_flag) != Some(&u8::from(layout.transform.is_none()))
+    {
+        return None;
+    }
+    let pose = match (layout.null_construction, layout.transform) {
+        (true, None) => None,
+        (true, Some(_)) => return None,
+        (false, None) => Some(SketchPlacementMatrix::IDENTITY),
+        (false, Some(transform)) => Some(rigid_transform_at(record, transform)?),
+    };
+    Some(LocatorFrame { pose })
+}
+
+/// The two nullable local references at `cursor`.
+fn frame_references(bytes: &[u8], mut cursor: usize) -> Option<[Option<u32>; 2]> {
+    let mut next = || {
+        let reference = take_reference(bytes, &mut cursor)?;
+        if matches!(reference, Reference::Null) {
+            return Some(None);
+        }
+        let (target, _) = reference.local()?;
+        let target = u32::try_from(target).ok().filter(|target| *target != 0)?;
+        Some(Some(target))
+    };
+    Some([next()?, next()?])
 }
 
 pub(super) fn point_direction_input_loss(
@@ -146,6 +248,7 @@ pub(in crate::design::decode) fn point_direction_carrier_at<'a>(
             return Ok(None);
         };
         carrier.tail_length = tail_length;
+        carrier.frame_references = frame_references(body, cursor);
     }
     carrier.inputs = inputs;
     Ok(Some(carrier))
@@ -215,6 +318,7 @@ fn point_direction_prefix_at(
         input_count: None,
         inputs: Vec::new(),
         inputs_complete: false,
+        frame_references: None,
     };
     if matches!(boundary, PointDirectionBoundary::Indexed(_))
         && (carrier.direction.is_none()
