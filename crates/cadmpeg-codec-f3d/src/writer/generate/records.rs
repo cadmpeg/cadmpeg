@@ -14,6 +14,7 @@ use cadmpeg_ir::ids::CoedgeId;
 
 use super::{
     index::NativeGenerationIndex,
+    metastream::{GeneratedMetaStream, SegmentHeader},
     native_bytes::{native_f64, native_i64, native_ref},
     native_geometry::native_nurbs_curve,
     presentation::GeneratedDesignRegistry,
@@ -1112,100 +1113,33 @@ pub(super) fn encode_design_metastream(
     let written = bulk
         .map(EncodedDesignBulkStream::written)
         .unwrap_or_default();
-    let primary_records = bulk.map_or(&[][..], |bulk| bulk.primary_records.as_slice());
-
-    // A generated segment writes the modern header shape, the type table, and
-    // the primary offsets captured while writing its sibling BulkStream.
-    let mut out = Vec::new();
-    native_lp_ascii(&mut out, "Design")?;
-    out.extend_from_slice(&0u32.to_le_bytes());
-    native_lp_utf16(&mut out, GENERATED_ASSET_GUID)?;
-    out.extend_from_slice(&1234u32.to_le_bytes());
-    out.extend_from_slice(&[0; 12]);
-    native_lp_ascii(&mut out, "FusionDesignSegmentType")?;
-    native_lp_ascii(&mut out, "Fusion")?;
-    out.extend_from_slice(&1u32.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    let type_count = u32::try_from(registry.types.len()).map_err(|_| {
-        CodecError::NotImplemented("Design MetaStream registers more than u32::MAX types".into())
-    })?;
-    out.extend_from_slice(&type_count.to_le_bytes());
-    let mut next_entity_id = 1u64;
-    for design_type in &registry.types {
-        native_lp_ascii(&mut out, design_type.type_guid.as_str())?;
-        match &design_type.base_type_guid {
-            Some(base) => {
-                native_lp_ascii(&mut out, base.as_str())?;
-            }
-            None => out.extend_from_slice(&0u32.to_le_bytes()),
-        }
-        out.extend_from_slice(&design_type.version.to_le_bytes());
-        if crate::bytes::is_guid_relaxed(&design_type.module) {
-            return Err(CodecError::NotImplemented(format!(
-                "Design type module name is GUID-shaped: {}",
-                design_type.module
-            )));
-        }
-        native_lp_ascii(&mut out, &design_type.module)?;
-        let entity_ids = design_type
-            .entity_ids
-            .iter()
-            .filter(|entity_id| written.contains(entity_id))
-            .collect::<Vec<_>>();
-        let count = u32::try_from(entity_ids.len()).map_err(|_| {
-            CodecError::NotImplemented("Design type owns more than u32::MAX entities".into())
-        })?;
-        out.extend_from_slice(&count.to_le_bytes());
-        for entity_id in entity_ids {
-            out.extend_from_slice(&entity_id.to_le_bytes());
-            let next = entity_id.checked_add(1).ok_or_else(|| {
-                CodecError::Malformed("generated Design next entity id overflows".into())
-            })?;
-            if next > next_entity_id {
-                next_entity_id = next;
-            }
-        }
-    }
-    // Named-entity list, primary record index, and secondary index.
-    out.extend_from_slice(&0u32.to_le_bytes());
-    let record_count = u32::try_from(primary_records.len()).map_err(|_| {
-        CodecError::NotImplemented("Design primary index exceeds u32::MAX records".into())
-    })?;
-    out.extend_from_slice(&record_count.to_le_bytes());
-    let registered_entities = registry
+    let types = registry
         .types
         .iter()
-        .flat_map(|design_type| design_type.entity_ids.iter().copied())
-        .collect::<std::collections::BTreeSet<_>>();
-    let mut indexed_entities = std::collections::BTreeSet::new();
-    let mut previous_offset = None;
-    for record in primary_records {
-        if !registered_entities.contains(&record.entity_id) {
-            return Err(CodecError::malformed(format_args!(
-                "generated Design primary entity {} has no type registration",
-                record.entity_id
-            )));
-        }
-        if !indexed_entities.insert(record.entity_id) {
-            return Err(CodecError::malformed(format_args!(
-                "generated Design primary entity {} is indexed more than once",
-                record.entity_id
-            )));
-        }
-        if previous_offset.is_some_and(|previous| previous >= record.bulk_offset) {
-            return Err(CodecError::Malformed(
-                "generated Design primary offsets are not strictly increasing".into(),
-            ));
-        }
-        previous_offset = Some(record.bulk_offset);
-        out.extend_from_slice(&record.entity_id.to_le_bytes());
-        out.extend_from_slice(&record.bulk_offset.to_le_bytes());
+        .map(|row| row.listing(&written))
+        .collect::<Vec<_>>();
+    let highest = types.iter().flat_map(|row| &row.entity_ids).max();
+    let next_entity = highest.map_or(Ok(1), |id| {
+        id.checked_add(1).ok_or_else(|| {
+            CodecError::Malformed("generated Design next entity id overflows".into())
+        })
+    })?;
+    GeneratedMetaStream {
+        header: SegmentHeader {
+            name: "Design",
+            id: 0,
+            generation: [0; 3],
+            type_name: "FusionDesignSegmentType",
+            type_code: 1,
+        },
+        types: &types,
+        named: &[],
+        primary: bulk.map_or(&[], |bulk| &bulk.primary_records),
+        secondary: &[],
+        next_entity,
     }
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&next_entity_id.to_le_bytes());
-    // Trailing flag and empty property block.
-    out.extend_from_slice(&[0; 8]);
-    Ok(Some(out))
+    .encode()
+    .map(Some)
 }
 
 fn encode_browser_nodes(
@@ -1230,11 +1164,7 @@ fn encode_browser_nodes(
     Ok(())
 }
 
-/// Asset GUID written into a generated Design `MetaStream`, which has no source
-/// asset to name.
-const GENERATED_ASSET_GUID: &str = "00000000-0000-0000-0000-000000000000";
-
-fn native_lp_ascii(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
+pub(super) fn native_lp_ascii(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
     if !value.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err(CodecError::NotImplemented(
             "Design MetaStream strings must contain printable ASCII".into(),
@@ -1248,7 +1178,7 @@ fn native_lp_ascii(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
     Ok(())
 }
 
-fn native_lp_utf16(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
+pub(super) fn native_lp_utf16(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
     let units = value.encode_utf16().collect::<Vec<_>>();
     let length = u32::try_from(units.len())
         .map_err(|_| CodecError::NotImplemented("Design UTF-16 string exceeds u32::MAX".into()))?;

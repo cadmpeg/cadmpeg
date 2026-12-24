@@ -450,6 +450,15 @@ fn along_vector_survives_malformed_or_truncated_input_references() {
     }
 }
 
+#[test]
+fn a_carrier_without_inputs_is_not_complete() {
+    let (mut bytes, meta) = with_carrier_input(&[]);
+    bytes[213..217].copy_from_slice(&0_u32.to_le_bytes());
+    let operation = decode_registered_carrier(&bytes, &meta);
+    assert!(operation.direction.is_some());
+    assert!(!operation.inputs_complete);
+}
+
 fn with_carrier_input(reference: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let mut bytes = carrier_bytes(false);
     bytes.splice(217..228, reference.iter().copied());

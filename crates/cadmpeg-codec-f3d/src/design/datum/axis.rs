@@ -6,6 +6,7 @@ use crate::records::feature::work_axes::{
     AxisEndpointReading, AxisReference, AxisReferenceRun, DesignWorkAxisCandidate,
     DesignWorkAxisSource,
 };
+use crate::records::feature::work_geometry::PointDirectionVersion;
 use cadmpeg_ir::design::construction::{
     AxisValue, ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
@@ -297,7 +298,7 @@ pub(crate) fn read(
     ) && candidate
         .version
         .value()
-        .is_some_and(|version| !matches!(version, 1 | 4));
+        .is_some_and(|version| PointDirectionVersion::new(*version).is_none());
     let origin = values(&candidate.origin);
     let displacement = values(&candidate.displacement);
     let mut geometry = true;
