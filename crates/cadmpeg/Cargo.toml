@@ -21,6 +21,7 @@ path = "src/main.rs"
 [features]
 # Registry ids are the feature names. `fcstd` enables the FreeCAD codec crate.
 default = [
+  "cadmpeg-registry/default",
   "fcstd",
   "f3d",
   "inventor",
@@ -101,6 +102,9 @@ tikv-jemallocator.workspace = true
 sigpipe.workspace = true
 
 [dev-dependencies]
+cadmpeg-parasolid = { workspace = true, features = ["test-support"] }
+cadmpeg-asm = { workspace = true, features = ["test-support"] }
+cadmpeg-test-features.workspace = true
 cadmpeg-codec-solidcraft.workspace = true
 cadmpeg-measure = { workspace = true, features = ["test-support"] }
 assert_cmd.workspace = true

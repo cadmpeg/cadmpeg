@@ -137,3 +137,37 @@ that identify the side of the travel.
 **Known.** `crates/cadmpeg-codec-freecad/src/design/v11/omissions.rs:74` emits `fcstd/feature.output-not-stated` when a feature names output bodies that no design state identifies as its own.
 
 **Need.** Saved parametric documents containing sketches and features whose output bodies trigger `fcstd/feature.output-not-stated`, identifying whether those shapes represent standalone intermediate results, tip aliases, or non-body helpers.
+
+## SM-01. Lengths, bend positions, and reliefs of a sheet-metal wall with no stored example
+
+**Question.** Which line do the `LengthSpec` values `Leg` and `Tangential` measure from, where do `BendType` `Thickness Outside` and `Offset` start the bend, and what outline does a cut `Round` relief have?
+
+**Known.** The enumerations of an `SMBendWall` object store these labels: `LengthSpec` 0 `Leg`, 1 `Outer Sharp`, 2 `Inner Sharp`, 3 `Tangential`; `BendType` 0 `Material Outside`, 1 `Material Inside`, 2 `Thickness Outside`, 3 `Offset`; `reliefType` 0 `Rectangle`, 1 `Round`. Stored shapes establish `LengthSpec` 1 and 2, `BendType` 0 and 1, and a cut relief of type 0, at angles of 60 and 90 degrees. The decoder tests the rules for these values on each wall at other angles. `reliefType` 1 occurs only where no gap is set, so no relief is cut.
+
+**Need.** Saved walls with `LengthSpec` 0 and 3 at an angle other than 90 degrees, with `BendType` 2, with `BendType` 3 and a nonzero `offset`, with angles above 90 degrees, and with `reliefType` 1 and a nonzero `gap1`.
+
+**Conflict.** None.
+
+**Note.** These walls remain native and emit `fcstd/feature.sheet-metal-wall-not-transferred`.
+
+## SM-02. Walls with a contour sketch
+
+**Question.** Which lengths of the wall does the sketch that `Sketch` links give, and on which side and towards which end does the wall apply them?
+
+**Known.** With `Sketch` set, the first leg ends short of `length`, where a second bend starts. In the stored form the sketch turns away from the plate and the second leg of the shape turns over the plate, so the wall does not take the positions of the sketch lines. `LengthList` and `bendAList` name side entries. With `radius` 1, thickness 2, `Material Inside`, and `Outer Sharp`, a section of 20 up and 10 outward stores lengths 17 and 7 and angles 90 and −90. The outer faces of the first and second legs meet 17 from the outer face of the plate, and the second leg ends 13 from there, over the plate.
+
+**Need.** Saved walls whose sketches differ in one line length, one angle, and one direction, and walls with `sketchflip` and `sketchinvert` set.
+
+**Conflict.** None.
+
+**Note.** Such a wall remains native. The neutral `Flange.outline` is drawn in the plane of one wall and does not state a second bend.
+
+## SM-03. Options of a sheet-metal base wall and fold with no stored example
+
+**Question.** Which body do a base wall with `Reverse`, `MidPlane`, or `BendSide` `Inside` or `Middle`, and a fold with another `Position` or `angle`, have?
+
+**Known.** The stored base walls have `Reverse` and `MidPlane` `false` and `BendSide` `Outside`. The stored folds have `angle` 90 and `Position` 3. The decoder does not read these settings as the result: it takes the extent, the sides, and the fixed side from the stored body.
+
+**Need.** Saved base walls and folds that differ in one of these settings.
+
+**Conflict.** None.

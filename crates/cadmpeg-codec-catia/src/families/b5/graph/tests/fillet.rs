@@ -1,8 +1,7 @@
 use super::super::{
-    parse_supported_surface, supported_surface_parameters_match_carrier,
+    parse_supported_surface, supported_surface_parameters_match_carrier, B5Record,
     B5SupportedSurfaceParameters, B5Surface,
 };
-use crate::families::b5::graph::tests::b5_record;
 
 #[test]
 fn fillet_control_domains_and_positive_zero_are_required() {
@@ -11,7 +10,13 @@ fn fillet_control_domains_and_positive_zero_are_required() {
     payload.extend_from_slice(&[0x03, 0x05]);
     payload.extend_from_slice(&0.0f64.to_le_bytes());
     payload.extend_from_slice(&[0x01, 0x05]);
-    let record = b5_record(0x37, 7, payload);
+    let record = B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x37,
+        object_id: 7,
+        payload,
+    };
     for (slot, invalid) in [
         (0, 0x15),
         (1, 0x01),
@@ -31,6 +36,40 @@ fn fillet_control_domains_and_positive_zero_are_required() {
     let mut negative_zero = record.clone();
     negative_zero.payload[18..26].copy_from_slice(&(-0.0f64).to_le_bytes());
     assert!(parse_supported_surface(&negative_zero).is_none());
+}
+
+#[test]
+fn a_wide_fillet_tail_states_the_compact_controls() {
+    let mut payload = vec![0x85, 0x82, 0x83, 0x84, 0x85, 0x86];
+    for word in [4_u16, 1] {
+        payload.extend_from_slice(&word.to_le_bytes());
+    }
+    payload.extend_from_slice(&2.5f64.to_le_bytes());
+    for word in [1_u16, 0xffff] {
+        payload.extend_from_slice(&word.to_le_bytes());
+    }
+    payload.extend_from_slice(&0.0f64.to_le_bytes());
+    for word in [0_u16, 1] {
+        payload.extend_from_slice(&word.to_le_bytes());
+    }
+    let mut record = B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x37,
+        object_id: 7,
+        payload,
+    };
+    let surface = parse_supported_surface(&record).expect("wide fillet");
+    assert_eq!(surface.carrier_surface, 2);
+    assert_eq!(
+        surface.parameters,
+        B5SupportedSurfaceParameters::Radius {
+            controls: [0x11, 0x05, 0x05, 0x03, 0x01, 0x05],
+            construction_radius: crate::test_support::test_b5::positive_length(2.5),
+        }
+    );
+    record.payload[18] = 2;
+    assert!(parse_supported_surface(&record).is_none());
 }
 
 #[test]
@@ -73,5 +112,36 @@ fn fillet_sphere_closure_matches_contact_order_and_latitude() {
         assert!(!supported_surface_parameters_match_carrier(
             &invalid, &sphere
         ));
+    }
+    for (order, closure, range, radius, accepted) in [
+        (0x01, 0x11, [-std::f64::consts::FRAC_PI_2, -0.0], 1.0, true),
+        (0x05, 0x09, [-std::f64::consts::FRAC_PI_2, -0.1], 1.0, true),
+        (
+            0x05,
+            0x09,
+            [-0.7, std::f64::consts::FRAC_PI_2],
+            1.0 + 2.0e-6,
+            true,
+        ),
+        (
+            0x05,
+            0x09,
+            [-0.7, std::f64::consts::FRAC_PI_2],
+            1.0 + 1.0e-4,
+            false,
+        ),
+    ] {
+        let mut sphere = sphere(crate::test_support::test_b5::positive_length(radius));
+        if let B5Surface::Sphere { latitude_range, .. } = &mut sphere {
+            *latitude_range = crate::test_support::test_b5::increasing(range);
+        }
+        let parameters = B5SupportedSurfaceParameters::Radius {
+            controls: [0x0d, 0x05, 0x03, 0x05, order, closure],
+            construction_radius: crate::test_support::test_b5::positive_length(1.0),
+        };
+        assert_eq!(
+            supported_surface_parameters_match_carrier(&parameters, &sphere),
+            accepted
+        );
     }
 }

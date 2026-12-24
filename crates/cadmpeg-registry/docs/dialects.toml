@@ -856,10 +856,10 @@ witness = "corpus:crates/cadmpeg-codec-catia/tests/golden/fixtures/zero_entity_c
 
 [[dialect]]
 # `Variant::FloatPackedInnerNoFbb` (variant.rs:25), the `(Some(_), Some(_))`
-# arm reached only when `census.fbb_runs == 0` (container.rs:1278).
+# arm and the arm of a face run that no grammar admits.
 id = "catia:float-packed-inner-no-fbb"
-title = "CATIA V5 float-packed inner body with no FBB spine"
-discriminants = { inner_v5_cfv2 = "present", brep_streams = "present", fbb_runs = "0" }
+title = "CATIA V5 float-packed inner body with no admitted FBB spine"
+discriminants = { inner_v5_cfv2 = "present", brep_streams = "present", fbb_runs = "0, or no admitted edge table and no closed point-run solid", coherent_e5 = "false" }
 seam = "object-stream b5/a8 records carry topology; surface-kind markers only in the pure-marker case"
 witness = "corpus:crates/cadmpeg-codec-catia/tests/golden/fixtures/freeform_b5_topology.catpart"
 
@@ -871,6 +871,15 @@ title = "CATIA V5 inner body without a BREP directory"
 discriminants = { inner_v5_cfv2 = "present", brep_streams = "absent", coherent_e5 = "false" }
 seam = "the body occupies the contiguous region before the directory instead of a catalogued stream"
 witness = "corpus:crates/cadmpeg-codec-catia/tests/golden/fixtures/inner_no_directory_b2_cylinder.catpart"
+
+[[dialect]]
+# `Variant::NoGeometryStore`: an `Unknown` layout whose outer stream declares
+# its containers and whose streams hold no geometry form.
+id = "catia:no-geometry-store"
+title = "CATIA V5 document without a geometry store"
+discriminants = { inner_v5_cfv2 = "absent", coherent_e5 = "false", a9_03_records = "0", container_declarations = "present" }
+seam = "no stream holds a B-rep form; the design containers are the complete content"
+witness = "spec:docs/formats/catia.md section 1"
 
 [[dialect]]
 id = "catia:unknown"

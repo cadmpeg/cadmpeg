@@ -143,6 +143,8 @@ pub(crate) struct ExactProfiles {
     /// Where the walk of each lane read a thin wall spec, and its wall type, in
     /// stream order.
     thin_walls: HashMap<String, Vec<(usize, u32)>>,
+    /// The counted lists of references that the walk of each lane read.
+    reference_lists: HashMap<String, Vec<crate::carchive::references::ReferenceList>>,
     /// The chamfers that the walk of each lane read.
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
     /// What the components of the references of each lane name, with the
@@ -230,6 +232,32 @@ impl ExactProfiles {
     /// Keep the thin wall specs that the walk of the lane `lane` read.
     pub(crate) fn insert_thin_walls(&mut self, lane: &str, walls: Vec<(usize, u32)>) {
         self.thin_walls.insert(lane.to_owned(), walls);
+    }
+
+    /// Keep the counted lists of references that the walk of the lane `lane`
+    /// read.
+    pub(crate) fn insert_reference_lists(
+        &mut self,
+        lane: &str,
+        lists: Vec<crate::carchive::references::ReferenceList>,
+    ) {
+        self.reference_lists.insert(lane.to_owned(), lists);
+    }
+
+    /// The counted lists of references in `span` of the lane `lane`, in stream
+    /// order.
+    pub(crate) fn reference_lists(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::references::ReferenceList] {
+        let lists = self
+            .reference_lists
+            .get(lane)
+            .map_or(&[][..], Vec::as_slice);
+        let first = lists.partition_point(|list| list.at < span.start);
+        let last = lists.partition_point(|list| list.at < span.end);
+        lists.get(first..last).unwrap_or_default()
     }
 
     /// The wall type of the one thin wall spec in `span` of the lane `lane`.

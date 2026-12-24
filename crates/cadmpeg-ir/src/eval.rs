@@ -38,7 +38,7 @@ use crate::scalar::{
     NonZeroReal, PositiveReal, SegmentPosition, UnitCosine,
 };
 use crate::topology::{IncreasingParameterInterval, ParameterInterval};
-use crate::transform::Transform;
+use crate::transform::{Transform, Turn};
 use crate::units::{FinitePoint2, FiniteVector, UnitVector3};
 use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
@@ -59,6 +59,9 @@ pub mod decode;
 
 /// Polynomial B-spline approximation of native helix paths.
 pub mod helix_nurbs;
+
+/// Circular sections of a rolling-ball jet.
+pub mod jet_section;
 
 mod analytic_partials;
 mod basis;
@@ -93,6 +96,7 @@ pub use basis::differentiate_window_const;
 use basis::fill_bspline_basis;
 use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
+use jet_section::rolling_ball_jet_section;
 use near_point::{nurbs_surface_point_with_hint, refine_nurbs_surface_parameters};
 use polyline::{polyline_point, polyline_samples, polyline_tangent};
 use rational::{finite_lanes, Homogeneous};
@@ -4232,35 +4236,6 @@ fn subset_source_parameter(
     })
 }
 
-/// The admitted revolution axis scaled by the reciprocal of its length. The
-/// admission holds the length within `1e-9` of one without rescaling, and the
-/// rotation needs unit length to rounding.
-fn unit_length_axis(direction: UnitVector3) -> Vector3 {
-    let direction = *direction.as_raw();
-    scale_vector(direction, 1.0 / direction.norm())
-}
-
-fn rotate_vector_about_axis(vector: Vector3, axis: Vector3, angle: f64) -> Vector3 {
-    let cosine = angle.portable_cos();
-    let sine = angle.portable_sin();
-    vector_sum(&[
-        (cosine, vector),
-        (sine, axis.cross(vector)),
-        (axis.dot(vector) * (1.0 - cosine), axis),
-    ])
-}
-
-/// `point` rotated by `angle` about the unit `axis` through `axis_origin`.
-fn revolved_point(point: Point3, axis_origin: Point3, axis: Vector3, angle: f64) -> Point3 {
-    offset(
-        axis_origin,
-        &[(
-            1.0,
-            rotate_vector_about_axis(point_displacement(point, axis_origin), axis, angle),
-        )],
-    )
-}
-
 /// The point of a directrix revolved about an axis, or why it has none. A
 /// directrix point outside the finite range leaves the surface there, at the
 /// point its revolution reaches.
@@ -4276,10 +4251,10 @@ fn model_axis_revolution_point(
     if !angle.is_finite() {
         return Err(EvaluationFailure::NoValue);
     }
-    let axis = unit_length_axis(axis_direction);
+    let turn = Turn::new(axis_direction, angle);
     let point = model_curve_point_by_id(admission, index, directrix, parameter)
-        .map_err(|failure| failure.map(|point| revolved_point(point, axis_origin, axis, angle)))?;
-    admit_point(revolved_point(point.get(), axis_origin, axis, angle))
+        .map_err(|failure| failure.map(|point| turn.point(axis_origin, point)))?;
+    admit_point(turn.point(axis_origin, point.get()))
 }
 
 /// The jet of a directrix revolved about an axis, or why its point has none.
@@ -4298,22 +4273,19 @@ fn model_axis_revolution_jet(
     if !angle.is_finite() {
         return Err(EvaluationFailure::NoValue);
     }
-    let axis = unit_length_axis(axis_direction);
+    let turn = Turn::new(axis_direction, angle);
+    let axis = turn.axis();
     let differential = model_curve_differential_by_id_inner(admission, index, directrix, parameter)
-        .map_err(|failure| failure.map(|point| revolved_point(point, axis_origin, axis, angle)))?;
-    let rotated = rotate_vector_about_axis(
-        point_displacement(differential.point.get(), axis_origin),
-        axis,
-        angle,
-    );
+        .map_err(|failure| failure.map(|point| turn.point(axis_origin, point)))?;
+    let rotated = turn.vector(differential.point.get().vector_from(axis_origin));
     let point = admit_point(offset(axis_origin, &[(1.0, rotated)]))?;
     let du = axis.cross(rotated);
     let rotated_tangent = differential
         .tangent
-        .map(|tangent| rotate_vector_about_axis(tangent.get(), axis, angle));
+        .map(|tangent| turn.vector(tangent.get()));
     let rotated_acceleration = differential
         .acceleration
-        .map(|acceleration| rotate_vector_about_axis(acceleration.get(), axis, angle));
+        .map(|acceleration| turn.vector(acceleration.get()));
     Ok(SurfaceJet::formed(
         point,
         rotated_tangent.map(|tangent| [du, tangent]),
@@ -4798,15 +4770,15 @@ fn model_native_revolution_point(
     )?;
     let (angle, _) = native_revolution_angle(construction, angular_parameter)?;
     let axis_origin = construction.axis_origin().get();
-    let axis = unit_length_axis(construction.axis_direction());
+    let turn = Turn::new(construction.axis_direction(), angle);
     let point = model_curve_differential_point_by_id_inner(
         admission,
         index,
         construction.directrix(),
         carrier.parameter.get(),
     )
-    .map_err(|failure| failure.map(|point| revolved_point(point, axis_origin, axis, angle)))?;
-    admit_point(revolved_point(point.get(), axis_origin, axis, angle))
+    .map_err(|failure| failure.map(|point| turn.point(axis_origin, point)))?;
+    admit_point(turn.point(axis_origin, point.get()))
 }
 
 /// The jet of a native revolution, or why its point has none. Each partial
@@ -6077,150 +6049,10 @@ fn rolling_ball_jet_transverse_point(
     s: f64,
     variable_radius: bool,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
-    let no_value = EvaluationFailure::NoValue;
-    let unreached = EvaluationFailure::NonFinite(UNREACHED_POINT);
-    let ProceduralSurfaceDefinition::RollingBallJet(jet) = definition else {
-        return Err(no_value);
-    };
-    let degree = jet.degree();
-    let stations = jet.stations();
-    if degree != 5
-        || stations
-            .iter()
-            .skip(1)
-            .take(stations.len() - 2)
-            .any(|station| !matches!(station.multiplicity, 3 | 6))
-        || !t.is_finite()
-        || !s.is_finite()
-    {
-        return Err(no_value);
+    if !s.is_finite() {
+        return Err(EvaluationFailure::NoValue);
     }
-    let radius = stations[0]
-        .site
-        .first_limit
-        .distance(stations[0].site.center.get());
-    if stations.iter().any(|station| {
-        let site = &station.site;
-        let first_radius = site.first_limit.distance(site.center.get());
-        let second_radius = site.second_limit.distance(site.center.get());
-        second_radius <= 0.0
-            || (!variable_radius
-                && (first_radius - radius).abs()
-                    > ROLLING_BALL_JET_RADIUS_TOLERANCE
-                        * first_radius.abs().max(radius.abs()).max(1.0))
-    }) {
-        return Err(no_value);
-    }
-    let span = stations
-        .partition_point(|station| station.knot.get() < t)
-        .max(1)
-        - 1;
-    if span + 1 >= stations.len() {
-        return Err(no_value);
-    }
-    let interval =
-        IncreasingParameterInterval::between(stations[span].knot, stations[span + 1].knot)
-            .ok_or(no_value)?;
-    let (span_factor, doubled) = interval.span_factors();
-    let span_factors = [span_factor, if doubled { 2.0 } else { 1.0 }];
-    let fraction = match FiniteReal::new(t)
-        .ok_or(no_value)?
-        .segment_position(stations[span].knot, stations[span + 1].knot)
-    {
-        SegmentPosition::Within(fraction) => fraction.get(),
-        SegmentPosition::Outside | SegmentPosition::Degenerate => return Err(no_value),
-    };
-    let first = &stations[span].site;
-    let second = &stations[span + 1].site;
-    let first_limit = rolling_ball_jet_interpolate_point(
-        [first.first_limit.get(), second.first_limit.get()],
-        [
-            first.first_derivative.first_limit.get(),
-            second.first_derivative.first_limit.get(),
-        ],
-        [
-            first.second_derivative.first_limit.get(),
-            second.second_derivative.first_limit.get(),
-        ],
-        fraction,
-        span_factors,
-    );
-    let second_limit = rolling_ball_jet_interpolate_point(
-        [first.second_limit.get(), second.second_limit.get()],
-        [
-            first.first_derivative.second_limit.get(),
-            second.first_derivative.second_limit.get(),
-        ],
-        [
-            first.second_derivative.second_limit.get(),
-            second.second_derivative.second_limit.get(),
-        ],
-        fraction,
-        span_factors,
-    );
-    let center = rolling_ball_jet_interpolate_point(
-        [first.center.get(), second.center.get()],
-        [
-            first.first_derivative.center.get(),
-            second.first_derivative.center.get(),
-        ],
-        [
-            first.second_derivative.center.get(),
-            second.second_derivative.center.get(),
-        ],
-        fraction,
-        span_factors,
-    );
-    let angle = rolling_ball_jet_interpolate_scalar(
-        [first.angle.get(), second.angle.get()],
-        [
-            first.first_derivative.angle.get(),
-            second.first_derivative.angle.get(),
-        ],
-        [
-            first.second_derivative.angle.get(),
-            second.second_derivative.angle.get(),
-        ],
-        fraction,
-        span_factors,
-    );
-    // An interpolated channel reads NaN only where its value overflowed.
-    if !angle.is_finite() {
-        return Err(unreached);
-    }
-    let first_radius = first_limit.vector_from(center);
-    let radius = if variable_radius {
-        first_limit.distance(center)
-    } else {
-        radius
-    };
-    if radius <= 0.0 || !radius.is_finite() {
-        return Err(no_value);
-    }
-    let first_direction = first_radius.scale(1.0 / radius);
-    let first_direction_squared = first_direction.dot(first_direction);
-    if !first_direction_squared.is_finite() {
-        return Err(unreached);
-    }
-    if first_direction_squared <= f64::EPSILON {
-        return Err(no_value);
-    }
-    if angle.abs() <= ROLLING_BALL_JET_PINCH_ANGLE_TOLERANCE
-        && first_limit.distance(second_limit) <= ROLLING_BALL_JET_RADIUS_TOLERANCE * radius
-    {
-        return admit_point(first_limit);
-    }
-    let second_radius = second_limit.vector_from(center);
-    let second_direction = FiniteVector3::new(
-        second_radius
-            - first_direction.scale(second_radius.dot(first_direction) / first_direction_squared),
-    )
-    .ok_or(unreached)?
-    .unit_nonzero()
-    .ok_or(no_value)?;
-    let radial = first_direction.scale((s * angle).portable_cos())
-        + second_direction.scale((s * angle).portable_sin());
-    admit_point(center.translated(radial, radius))
+    rolling_ball_jet_section(definition, t, variable_radius)?.transverse_point(s)
 }
 
 fn rolling_ball_jet_interpolate_point(
