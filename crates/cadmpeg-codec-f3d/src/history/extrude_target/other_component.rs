@@ -266,7 +266,7 @@ impl Inputs<'_> {
                         .is_none_or(|flags| !flags.no_result && !flags.rolled_back);
                     (commits && (is_item || holds)).then_some(id)
                 }
-                None if !is_item && bound.is_some() => None,
+                _ if !is_item && bound.is_some() => None,
                 _ => continue,
             };
             last = Some(match last {

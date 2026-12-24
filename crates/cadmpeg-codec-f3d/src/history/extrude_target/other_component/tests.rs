@@ -436,6 +436,17 @@ fn a_scope_of_a_created_component_without_a_state_leaves_the_state_open() {
     }
 }
 
+/// The history of the component holds the states 2 and 3.
+#[test]
+fn a_scope_of_a_created_component_with_an_unknown_state_leaves_the_state_open() {
+    let known = (created_scope(10, 3), Some("a"));
+    let unknown = (created_scope(11, 5), None);
+    let created = [CREATING_ITEM, EXTRUDE_RECORD];
+    for sources in [vec![known.clone(), unknown.clone()], vec![unknown, known]] {
+        assert!(run_created(&sources, created).is_empty());
+    }
+}
+
 #[test]
 fn a_scope_of_a_created_component_without_a_current_result_leaves_the_state_open() {
     let created = [CREATING_ITEM, EXTRUDE_RECORD];
