@@ -20,7 +20,7 @@ use crate::design_read::configurations::Configuration;
 use crate::history::configuration::configuration_lane_assignments;
 use crate::records::FeatureInputScalarRole;
 use crate::resolved_features::relation_geometry::is_reference_relation_parameter;
-use crate::resolved_features::scalars::FeatureObjectNames;
+use crate::resolved_features::scalars::FeatureObjects;
 use crate::writer::patch_active_configuration_xml;
 
 /// The value of `parameter` that `own` states: the cache, else the value of
@@ -258,23 +258,15 @@ impl Patcher<'_> {
             .iter()
             .map(|name| (name.id.as_str(), name.value.as_str()))
             .collect::<HashMap<_, _>>();
-        let object_names = FeatureObjectNames::new(&lane.names);
-        let mut starts = self
-            .native
-            .feature_histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .filter_map(|feature| object_names.of(feature).map(|name| (name.offset, feature)))
-            .collect::<Vec<_>>();
-        starts.sort_by_key(|(offset, _)| *offset);
+        let objects = FeatureObjects::new(&self.native.feature_histories, lane);
+        let starts = objects.in_order();
         let mut candidates = HashMap::new();
         for (at, scalar) in lane.scalars.iter().enumerate() {
-            let next = starts.partition_point(|(offset, _)| *offset < scalar.offset);
-            if next == 0
-                || starts
-                    .get(next)
-                    .is_some_and(|(offset, _)| *offset == scalar.offset)
-            {
+            let Ok(offset) = usize::try_from(scalar.offset) else {
+                continue;
+            };
+            let next = objects.before(offset).len();
+            if next == 0 || starts.get(next).is_some_and(|(start, _)| *start == offset) {
                 continue;
             }
             let Some(&name) = names.get(scalar.name.as_str()) else {

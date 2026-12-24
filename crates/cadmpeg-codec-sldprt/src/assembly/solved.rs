@@ -21,9 +21,9 @@ const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 const INSTANCE_CLASSES: [&[u8]; 2] = [b"uoTempSubAssemblySHDData_c", b"uoTempAssemblySHDData_c"];
 /// The bit of an object tag that marks a reference to a declared class.
 const CLASS_REFERENCE_BIT: u16 = 0x8000;
-/// Largest difference in millimetres between two readings of one translation.
+/// Largest distance in millimetres between two readings of one translation.
 const EPS_SAME_TRANSLATION_MM: f64 = 1e-6;
-/// Largest difference between two readings of one rotation coefficient.
+/// Largest distance between two readings of one rotated axis.
 const EPS_SAME_ROTATION: f64 = 1e-9;
 
 /// The instance names on the path from the root model to one instance.
@@ -154,22 +154,7 @@ fn record_placement(view: &mut View<'_>) -> Option<Transform> {
 
 /// Whether two readings of one placement agree.
 fn same_placement(left: Transform, right: Transform) -> bool {
-    left.affine_rows()
-        .iter()
-        .zip(right.affine_rows())
-        .all(|(left, right)| {
-            left.iter()
-                .zip(right)
-                .enumerate()
-                .all(|(column, (left, right))| {
-                    let limit = if column == 3 {
-                        EPS_SAME_TRANSLATION_MM
-                    } else {
-                        EPS_SAME_ROTATION
-                    };
-                    (left - right).abs() <= limit
-                })
-        })
+    left.agrees_with(right, EPS_SAME_TRANSLATION_MM, EPS_SAME_ROTATION)
 }
 
 /// The instances of one assembly instance whose placements, or whose

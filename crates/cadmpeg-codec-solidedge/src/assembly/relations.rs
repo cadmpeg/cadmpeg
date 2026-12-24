@@ -39,12 +39,10 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::OccurrenceId;
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use serde::Serialize;
 
 use crate::extents::MM_PER_M;
@@ -110,8 +108,6 @@ const ENTRY_MARK: u8 = 0;
 const OPPOSED_FLAG: u32 = 0x2;
 /// High byte of a point relation's flags, the byte a range limit changes (§9.9).
 const POINT_RANGE_BYTE: u32 = 0xFF00_0000;
-/// Largest deviation of a stored `1` from `1`.
-const EPS_UNIT: f64 = 1e-9;
 /// Largest deviation of a ground relation's placement from the occurrence's.
 const EPS_SAME_PLACEMENT: f64 = 1e-9;
 
@@ -235,16 +231,7 @@ fn ground_connector(
     frame: Transform,
     occurrence: Option<OccurrenceId>,
 ) -> Result<JointConnector, CodecError> {
-    let [r0, r1, r2] = frame.affine_rows();
-    let column = |c: usize| UnitVector3::normalized(Vector3::new(r0[c], r1[c], r2[c]));
-    let resolved = (|| {
-        Some(FrameValue {
-            origin: FinitePoint3::new(Point3::new(r0[3], r1[3], r2[3]))?,
-            x_axis: column(0)?,
-            y_axis: column(1)?,
-            z_axis: column(2)?,
-        })
-    })();
+    let resolved = FrameValue::from_transform(&frame);
     let mut inputs = Vec::new();
     if let Some(occurrence) = occurrence {
         inputs.push(ConstructionInput {
@@ -483,43 +470,15 @@ fn ground(placements: &Placements, object: &Object<'_>) -> Result<Relation, Stri
     }
     let reference = word(bytes, assembly_ground::REFERENCE)?;
     let placed = operand(placements, reference)?;
-    let mut rotation = [0.0_f64; 9];
-    for (index, value) in rotation.iter_mut().enumerate() {
-        let at = index
-            .checked_mul(8)
-            .and_then(|offset| offset.checked_add(assembly_ground::ROTATION))
-            .ok_or("the rotation offset overflows")?;
-        *value = real(bytes, at)?;
-    }
-    let mut translation = [0.0_f64; 3];
-    for (index, value) in translation.iter_mut().enumerate() {
-        let at = index
-            .checked_mul(8)
-            .and_then(|offset| offset.checked_add(assembly_ground::TRANSLATION))
-            .ok_or("the translation offset overflows")?;
-        *value = real(bytes, at)?;
-    }
-    if (real(bytes, assembly_ground::UNIT)? - 1.0).abs() > EPS_UNIT {
-        return Err("the word after the translation is not 1".into());
-    }
-    let r = [
-        [rotation[0], rotation[1], rotation[2]],
-        [rotation[3], rotation[4], rotation[5]],
-        [rotation[6], rotation[7], rotation[8]],
-    ];
-    // CADIR rows are the columns of the stored rotation (§9.2).
-    let frame = if super::proper_rotation(&r) {
-        Transform::affine(std::array::from_fn(|j| {
-            [r[0][j], r[1][j], r[2][j], translation[j] * MM_PER_M]
-        }))
-    } else {
-        None
-    };
+    let frame = super::rigid(super::stored_matrix(
+        bytes,
+        assembly_ground::ROTATION,
+        assembly_ground::TRANSLATION,
+        assembly_ground::UNIT,
+    )?);
     let mismatch = placed.transform.is_some_and(|transform| {
-        let rows = transform.affine_rows();
-        !(0..3).all(|j| {
-            (0..3).all(|i| (rows[j][i] - rotation[i * 3 + j]).abs() <= EPS_SAME_PLACEMENT)
-                && (rows[j][3] - translation[j] * MM_PER_M).abs() <= EPS_SAME_PLACEMENT
+        !frame.is_some_and(|frame| {
+            transform.agrees_with(frame, EPS_SAME_PLACEMENT, EPS_SAME_PLACEMENT)
         })
     });
     Ok(Relation {

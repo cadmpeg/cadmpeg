@@ -230,6 +230,7 @@ pub(super) fn thicken(
                     ThickenSide::Reverse => WallSide::Inside,
                 }),
             }),
+            join: None,
             boolean: None,
             native_options,
             source_settings: NativeOptions::new(),

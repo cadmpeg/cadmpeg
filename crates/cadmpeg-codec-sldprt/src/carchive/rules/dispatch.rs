@@ -2,7 +2,7 @@ use super::{
     bitmap, chamfer, config, contact, ctx, endspec, favhandle, feature, idrep, macrofeature,
     refdim, refs, sheetmetal, sketch, RuleFn,
 };
-use crate::carchive::reader::{Reader, Res, Stop, V};
+use crate::carchive::reader::{Reader, Res, V};
 
 /// The rule for objects of `class`.
 pub(crate) fn rule(class: &str) -> Option<RuleFn> {
@@ -583,7 +583,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moUnitsTable_c" => |r| config::units_table(r),
         "moVelocityUnits_c" => |r| config::unit(r),
         "moVertexRef_c" => |r| refs::vertexref(r),
-        "moWeldmentFeature_c" => |r| feature::weldmentfeature(r),
+        "moWeldmentFeature_c" => |r| either(r, feature::weldment, feature::framedfeature),
         "moVisualProperties_c" => |r| config::visual_body(r),
         "moVolumeUnits_c" => |r| config::unit(r),
         "moWireContact_c" => |r| sketch::wirecontact(r),
@@ -689,13 +689,8 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
 /// The value of `first` at the reader's position, or, where `first` refuses
 /// the bytes, the value of `second` read from the same position.
 fn either(r: &mut Reader<'_>, first: RuleFn, second: RuleFn) -> Res<V> {
-    let snapshot = r.snapshot();
-    match first(r) {
-        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
-        Err(_) => {
-            r.restore(snapshot);
-            second(r)
-        }
-        ok => ok,
+    match r.attempt(first)? {
+        Ok(value) => Ok(value),
+        Err(_) => second(r),
     }
 }

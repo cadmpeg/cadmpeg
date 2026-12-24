@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput};
 use cadmpeg_ir::design::selection::PickTarget;
-use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{parallel, SurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
@@ -25,7 +25,7 @@ use super::super::typed::{counted_note, listed, named, profile_differs, profile_
 use super::picks::coincident;
 use super::sizes::ANGLE;
 use super::swept::{source_boolean, Profiles, SourceBoolean};
-use super::{axis_of_surface, Reader};
+use super::Reader;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::assembly::is_supplemental_config_lane;
@@ -628,7 +628,15 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
         .filter(|entity| &entity.sketch == sketch && entity.construction != Some(true))
         .collect::<Vec<_>>();
     let mut found: Option<AxisValue> = None;
-    for (point, unit) in context.surfaces.iter().filter_map(revolution_axis) {
+    let axes = context
+        .surfaces
+        .iter()
+        .filter_map(|surface| match &surface.geometry {
+            SurfaceGeometry::Solved(surface) => surface.revolution_axis(),
+            SurfaceGeometry::Procedural { .. } => None,
+        });
+    for (point, unit) in axes {
+        let point = point.get();
         let direction = *unit.as_raw();
         if axis_in_plane(point, direction, origin, normal) != Some(true) {
             continue;
@@ -638,10 +646,12 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
             direction,
         };
         if found.as_ref().is_some_and(|axis| {
-            let along = axis.direction.as_raw().cross(direction).norm();
-            along <= EPS_REVOLVE_ANGLE_RAD
-                && line.distance(Vector3::new(axis.origin.x, axis.origin.y, axis.origin.z))
-                    <= LINEAR_RESOLUTION_MM
+            parallel::lines(
+                (point, unit),
+                (axis.origin.get(), axis.direction),
+                EPS_REVOLVE_ANGLE_RAD,
+            )
+            .is_some_and(|(_, distance)| distance <= LINEAR_RESOLUTION_MM)
         }) {
             continue;
         }
@@ -662,16 +672,6 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
         });
     }
     found
-}
-
-/// The axis of a surface of revolution: a point on it and its direction.
-fn revolution_axis(
-    surface: &Surface,
-) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::units::UnitVector3)> {
-    let SurfaceGeometry::Solved(solved) = &surface.geometry else {
-        return None;
-    };
-    axis_of_surface(solved)
 }
 
 /// A sketch's plane in model space.

@@ -35,7 +35,7 @@ struct ThickenFrame<'a> {
     thickness_record_index: u32,
     flags: [u8; 2],
     boolean: Option<crate::records::feature::direct_face::DesignThickenBoolean>,
-    prologue_flag: Option<(usize, u8)>,
+    rounded_corners: Option<bool>,
 }
 
 pub(super) fn exact_thicken_operation(
@@ -65,18 +65,13 @@ pub(super) fn exact_thicken_operation(
             scope.id, frame.thickness_record_index
         )));
     }
-    if let Some((at, 1)) = frame.prologue_flag {
-        losses.push(crate::loss::F3dLossCode::FeatureThickenFlagsAssumed.note(format!(
-            "Thicken scope {} assumes prologue flag byte 01 at byte {at} preserves its decoded result, symmetry, tangent chain and signed thickness (DR-313).",
-            scope.id
-        )));
-    }
     Ok(Some(DesignThickenOperation {
         signed_thickness: scalar.as_ref().map(|value| value.value),
         thickness_record_index: frame.thickness_record_index,
         thickness_offset: scalar.map(|value| value.value_offset),
         symmetric: frame.flags[0] == 1,
         tangent_chain: frame.flags[1] == 1,
+        rounded_corners: frame.rounded_corners,
         group_record_indices,
         identity_record_indices,
         boolean: frame.boolean,
@@ -106,14 +101,15 @@ fn thicken_frame<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<Th
         }
         _ => return None,
     };
-    let (operation_at, prologue_flag) = if matches!(View::u32_le_at(bytes, prologue_end)?, 1..=4) {
+    let (operation_at, rounded_corners) = if matches!(View::u32_le_at(bytes, prologue_end)?, 1..=4)
+    {
         (prologue_end, None)
     } else {
-        let flag = *bytes.get(prologue_end)?;
-        if flag > 1 {
+        let corner = *bytes.get(prologue_end)?;
+        if corner > 1 {
             return None;
         }
-        (prologue_end.checked_add(1)?, Some((prologue_end, flag)))
+        (prologue_end.checked_add(1)?, Some(corner == 1))
     };
     let operation = View::u32_le_at(bytes, operation_at)?;
     if !matches!(operation, 1..=4) {
@@ -193,7 +189,7 @@ fn thicken_frame<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<Th
         thickness_record_index,
         flags,
         boolean,
-        prologue_flag,
+        rounded_corners,
     })
 }
 
@@ -553,6 +549,7 @@ pub(super) fn exact_shell_wall_slots(
             outward_offset,
             wall_slots,
             prefix_flag: prefix_flag.map(|(flag, _, _)| flag),
+            group_record_index: Some(frame.group),
             auxiliary_references: frame.auxiliary,
         },
     ))

@@ -62,7 +62,7 @@ pub(super) fn bind(
 
 /// Add `options` to those of `operation`.
 pub(super) fn hold(operation: &mut FeatureOperation, options: NativeOptions) {
-    if let Some(held) = native_options(operation) {
+    if let Some(held) = operation.native_options_mut() {
         held.extend(options);
     }
 }
@@ -111,39 +111,6 @@ fn stored((id, kind): &(ParameterId, ScalarKind)) -> NativeOption {
         ScalarKind::Real => NativeOption::Real(Dimension::Parameter(id)),
         ScalarKind::Integer => NativeOption::Integer(Dimension::Parameter(id)),
     }
-}
-
-/// The options of an operation whose operands have some.
-pub(in crate::design_v11) fn native_options(
-    operation: &mut FeatureOperation,
-) -> Option<&mut NativeOptions> {
-    Some(match operation {
-        FeatureOperation::Datum(of) => &mut of.native_options,
-        FeatureOperation::Extrude(of) => &mut of.native_options,
-        FeatureOperation::Revolve(of) => &mut of.native_options,
-        FeatureOperation::Sweep(of) => &mut of.native_options,
-        FeatureOperation::ImplicitSweep(of) => &mut of.native_options,
-        FeatureOperation::Loft(of) => &mut of.native_options,
-        FeatureOperation::TransformBodies(of) => &mut of.native_options,
-        FeatureOperation::Pattern(of) => &mut of.native_options,
-        FeatureOperation::Patch(of) => &mut of.native_options,
-        FeatureOperation::Knit(of) => &mut of.native_options,
-        FeatureOperation::Extract(of) => &mut of.native_options,
-        FeatureOperation::Extend(of) => &mut of.native_options,
-        FeatureOperation::Offset(of) => &mut of.native_options,
-        FeatureOperation::Split(of) => &mut of.native_options,
-        FeatureOperation::Fillet(of) => &mut of.native_options,
-        FeatureOperation::Chamfer(of) => &mut of.native_options,
-        FeatureOperation::SheetMetal(of) => &mut of.native_options,
-        FeatureOperation::Hole(of) => &mut of.native_options,
-        FeatureOperation::Thread(of) => &mut of.native_options,
-        FeatureOperation::Curve(of) => &mut of.native_options,
-        FeatureOperation::TemplateInstance(of) => &mut of.native_options,
-        FeatureOperation::Stored { native_options, .. }
-        | FeatureOperation::Unresolved { native_options, .. }
-        | FeatureOperation::Native { native_options, .. } => native_options,
-        _ => return None,
-    })
 }
 
 fn state(
