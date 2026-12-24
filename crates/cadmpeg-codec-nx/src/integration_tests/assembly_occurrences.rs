@@ -6,7 +6,10 @@ use crate::test_support::decode_prt;
 use crate::test_support::nx_arena;
 
 use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, Storage};
+use cadmpeg_ir::transform::Turn;
+use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
 use crate::loss::NxLossCode;
@@ -51,13 +54,20 @@ fn placement_atom(value: f64) -> Vec<u8> {
 }
 
 fn placement_with_translation(uuid: &str, translation: [f64; 3]) -> Vec<u8> {
-    let mut frame = crate::layout::assembly_placement_prefix::MAGIC_VALUE.to_vec();
+    let mut rows = Vec::new();
     for (row, value) in translation.into_iter().enumerate() {
         for column in 0..3 {
-            frame.push(u8::from(row == column));
+            rows.push(u8::from(row == column));
         }
-        frame.extend(placement_atom(value));
+        rows.extend(placement_atom(value));
     }
+    placement_with_rows(uuid, &rows)
+}
+
+/// The placement frame of the atoms of the first three matrix rows.
+fn placement_with_rows(uuid: &str, rows: &[u8]) -> Vec<u8> {
+    let mut frame = crate::layout::assembly_placement_prefix::MAGIC_VALUE.to_vec();
+    frame.extend(rows);
     frame.extend([0, 0, 0, 1, 1, 0xf0, 0, 0, 0]);
     append_fastload_string(&mut frame, 3, "instance");
     append_fastload_string(&mut frame, 3, uuid);
@@ -113,6 +123,10 @@ fn two_placement_file(om_section: Option<Vec<u8>>, placement_count: usize) -> Ve
             [12.5 + offset, -3.25, 40.0],
         ));
     }
+    file_with_part(part)
+}
+
+fn file_with_part(part: Vec<u8>) -> Vec<u8> {
     prt_with_named_payloads(&[
         ("/Root/UG_PART/UG_PART", part),
         (
@@ -120,6 +134,41 @@ fn two_placement_file(om_section: Option<Vec<u8>>, placement_count: usize) -> Ve
             fastload_structure_with_two_same_prototype_uses(FRAME_UUID),
         ),
     ])
+}
+
+#[test]
+fn a_frame_rotation_within_the_limit_gives_a_rigid_occurrence() {
+    const HALF: [u8; 4] = [0x50, 0, 0, 0];
+    const MINUS_HALF: [u8; 4] = [0xd0, 0, 0, 0];
+    /// A made-up entry: the cosine of a twelfth of a turn, larger by about
+    /// `3e-5`.
+    const COSINE: [u8; 4] = [0x50, 0x0b, 0xb6, 0xb6];
+    let rows = [
+        &COSINE[..],
+        &MINUS_HALF,
+        &[0, 0],
+        &HALF,
+        &COSINE,
+        &[0, 0],
+        &[0, 0, 1, 0],
+    ]
+    .concat();
+    let mut part = offset_only_indexed_om_section();
+    for _ in 0..2 {
+        part.extend(placement_with_rows(FRAME_UUID, &rows));
+    }
+    let result = decode(file_with_part(part));
+
+    let exact = Turn::new(UnitVector3::Z_AXIS, std::f64::consts::FRAC_PI_6)
+        .transform(Point3::new(0.0, 0.0, 0.0))
+        .expect("a rotation");
+    let occurrences = component_occurrences(&result);
+    assert_eq!(occurrences.len(), 2);
+    for occurrence in occurrences {
+        let placement = occurrence.transform.expect("a placement");
+        assert!(placement.is_proper_rigid());
+        assert!(placement.agrees_with(exact.into(), 0.0, 5.0e-5));
+    }
 }
 
 #[test]

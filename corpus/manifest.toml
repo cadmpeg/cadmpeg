@@ -1358,6 +1358,18 @@ sha256 = "6920486095a467cc29763829efccc8f75962e83f1f0dbb42c2c5b242d8799637"
 notes = "CC0 Fusion API save. One Copy/Paste Bodies of three boxes of one component into a new component."
 
 [[file]]
+filename = "f3d/cut_paste_body_into_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "eac5ba3cb11c25530b46c7edfbc22b39df1d834578a38f2e300c7b80f6e6c41a"
+notes = "CC0 Fusion API save. One Cut/Paste Bodies moves a 20 x 20 x 10 mm box of the root into a component whose occurrence is at y = +40 mm."
+
+[[file]]
 filename = "f3d/reverse_normal_revolve.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -1694,6 +1706,30 @@ sha256 = "b5a549fa9fead89ca30354e4e244dde882b81cd73e6ec4448a1cabf12045c352"
 notes = "CC0 Fusion API save. The surface Loft of reverse_normal_loft_control.f3d, then Reverse Normal of the Loft body."
 
 [[file]]
+filename = "f3d/loft_body_edge.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "ba268e2b8bff6c422ce570b655e88078edbaffe956e664a0a57c64227014d725"
+notes = "CC0 Fusion API save. A cylinder of r10 mm and height 20 mm, and a Loft that joins it, from its top edge to a circle of r5 mm on a plane 35 mm above XY; both end conditions Free."
+
+[[file]]
+filename = "f3d/ruled_sheet_edge.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "8a0c7ce6ed28ef0e19124b348115aa1853c1745aaaf95d69fcd2f0ee31cba929"
+notes = "CC0 Fusion API save. A 40 x 20 mm surface on XZ and a Ruled Surface of 5 mm, normal to it, along its free top edge."
+
+[[file]]
 filename = "f3d/suppressed_two_instances.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -1704,6 +1740,18 @@ acquisition_date = "2026-11-16"
 license = "CC0-1.0"
 sha256 = "85048575deb24785afc4a7cdf15bd6e50fe9a55bc8ca94a99000538fc4260c0a"
 notes = "CC0 Fusion save, built through the API and edited in the Fusion UI. Rectangular pattern of a cut feature, quantity 5 at 6 mm, elements 1 and 3 suppressed in the Fusion UI; Fusion keeps the copies at 0, 12 and 24 mm."
+
+[[file]]
+filename = "f3d/sweep_sheet_edge.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "0886fd909573ffad52120574085abd1abd872e1736c748ec02064228c5c4a608"
+notes = "CC0 Fusion API save. A 40 x 20 mm surface on XZ; a New Body Sweep of a Sketch circle of r2 mm along the free edge of the surface at z = 20 mm."
 
 [[file]]
 filename = "f3d/suppressed_grid_middle.f3d"
@@ -1862,6 +1910,18 @@ sha256 = "aba3c408e54115eec24411ad1dc1556204f1d73a072a96ffd4c0cee474eac94a"
 notes = "CC0 Fusion API save. One Mesh Tessellate of one 20 mm box, giving one mesh body."
 
 [[file]]
+filename = "f3d/tessellate_quads.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "ddf5e431418747c85de93ca4f2652faa73f2f04585497709542330ac6574d10e"
+notes = "CC0 Fusion API save. One Mesh Tessellate with quads of one cylinder of 20 mm diameter and 20 mm height, giving one mesh body of triangles and quads."
+
+[[file]]
 filename = "f3d/tessellate_reduce.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -1884,6 +1944,18 @@ acquisition_date = "2026-11-21"
 license = "CC0-1.0"
 sha256 = "a6ebb991b7b624f321d0db705824533282199d3703a587a1a33186dbbdfdcc27"
 notes = "CC0 Fusion API save. One default Mesh Tessellate of one 20 mm box, then one Convert Mesh, giving one B-rep body."
+
+[[file]]
+filename = "f3d/thicken_corner_rounded.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "f2ff3ea9c69a1bb9331811f9378f1ad370c63e071bad63e8337adf05e43a6327"
+notes = "CC0 Fusion API save. The four side faces of an open 40 x 30 x 10 mm surface box thickened 2 mm outward with rounded corners."
 
 [[file]]
 filename = "f3d/combine_pattern_copies.f3d"
@@ -4090,6 +4162,30 @@ sha256 = "cc09f30f0fcdb789433efe6deb54ca0f9f3bf6a7064a2fc9d1874a524cef62b8"
 notes = "CC0 Fusion API save. As occurrence_ground_default.f3d with isGrounded of A:1 turned on, which adds the timeline item Pin1."
 
 [[file]]
+filename = "f3d/occurrence_ground_pin_suppressed.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "5b5c212bce1e1a4006e14589dc2d7f08821301daa46df22eed34bdad69a3ea66"
+notes = "CC0 Fusion API save. The components of occurrence_ground_default.f3d, neither occurrence grounded to its parent. B:1 is pinned by the timeline item Pin1, and Pin1 is suppressed."
+
+[[file]]
+filename = "f3d/occurrence_ground_pin_nested.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "0f3d8fe2f1ddcc56aa52771f50c9d24f6ca0084f4c803a568f95b3dfdc3b54d1"
+notes = "CC0 Fusion API save. Component S holds P:1 and Q:1. A:1 and P:1 are pinned, and Q:1 is grounded to its parent. A rigid as-built joint connects P:1 to Q:1, and a rigid joint from Q:1 to A:1 that needs S:1 to move by 30 mm fails with a conflict."
+
+[[file]]
 filename = "f3d/join_absorbs_new_body_base.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -4474,6 +4570,18 @@ sha256 = "5874c995b700371272736f52049b5b9e65e5a85691ef3d3fd5e4b5d379cba524"
 notes = "CC0 Fusion API save. An open chain of three lines on XY, (0, 0) to (10, 0) to (10, 10) to (40, 10) mm, extruded New Body one side 5 mm as a 1 mm thin wall at Side1. 250 mm³, x 0..40, y -1..10 mm."
 
 [[file]]
+filename = "f3d/component_only_body_removed.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "61d37c98cc306728f74609dda3be0b58f077379d93722a77a6fbab6ed55b1a0b"
+notes = "CC0 Fusion API save. Component C holds one extruded box, and a Remove deletes that body. C has one occurrence and no body."
+
+[[file]]
 filename = "f3d/component_insert_moved_by_joint.f3z"
 format = "f3d"
 dialect = "f3d:f3z-multi-document"
@@ -4676,6 +4784,42 @@ acquisition_date = "2026-12-16"
 license = "CC0-1.0"
 sha256 = "822584ee8db911e68d9c8d886e97feab21c34c4b2730d5c19e1eebc8cfa9c9b5"
 notes = "CC0 Fusion API save. 40 x 30 x 20 mm box shelled 2 mm inside with the top and bottom faces removed and tangent chaining off."
+
+[[file]]
+filename = "f3d/trim_circle_inside.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "c42cf82d5f7e1c5fa81fb2bdf0b915f17579b56ae20f4d63f9efe329bc3ed431"
+notes = "CC0 Fusion API save. A 40 x 20 mm surface on XZ; a Trim with a Sketch circle of r5 mm at (20, 0, 10) mm as tool removes the disc inside the circle."
+
+[[file]]
+filename = "f3d/trim_circle_then_plane.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "8ad49eeefaf023da708bf1df580d82d8a14126a7502ef199c4ee04d0ed0f6019"
+notes = "CC0 Fusion API save. A 40 x 20 mm surface on XZ; a Trim with a Sketch circle of r12 mm at its center removes the part at low x, and a second Trim with a construction plane 10 mm above XY removes the part of the remaining face above the plane."
+
+[[file]]
+filename = "f3d/trim_plane_upper.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "42d54c8e2b067e51d26a8c0e4ba5ea5f6f7857b75989760d7f2c207434f6e6b7"
+notes = "CC0 Fusion API save. A 40 x 20 mm surface on XZ; a Trim with a construction plane 8 mm above XY as tool removes the part above the plane."
 
 [[file]]
 filename = "f3d/chamfer_two_distances.f3d"

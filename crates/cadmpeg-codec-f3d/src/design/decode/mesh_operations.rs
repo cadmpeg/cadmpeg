@@ -331,6 +331,7 @@ pub(crate) fn read(
                     owners: parsed.owners,
                     operand_count: parsed.operand_count,
                     operands,
+                    quads: parsed.quads,
                     refinement: parsed.refinement,
                     deviations: deviations
                         .into_iter()
