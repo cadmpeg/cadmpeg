@@ -812,6 +812,8 @@ joins at most 16. Each literal fragment enters the string dictionary in stream
 order. A dotted result also enters that dictionary, once, after its last
 fragment. Type names share the string dictionary. Admitted type
 names are `Query`, `QueryType`, `EntityType` and `Id`.
+A completed value enters the value dictionary for `R`, except a Boolean
+value. `T` and `F` take no index in that dictionary.
 
 Each completed scalar, array or map enters the value dictionary after its
 children. A reference reuses that stored value and charges its expanded

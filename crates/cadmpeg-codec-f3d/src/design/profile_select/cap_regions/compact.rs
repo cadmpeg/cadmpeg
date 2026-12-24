@@ -4,9 +4,9 @@
 use super::super::ResolvedProfileSelection;
 use super::{
     changed_planes_with_gaps, covered_regions, distance, face_cap, intervals_cover, oriented_loops,
-    outlines_agree, parallel_plane, sample_regions, Agreement, Cap, HistoricalTopologyIndex,
-    ParallelPlane, Piece, PlaneFrame, PlaneSides, Step, PARALLEL_CAP, SIDE_OFFSET,
-    STRAIGHT_CARRIER,
+    outlines_agree, parallel_plane, sample_regions, Agreement, Cap, CapPlane,
+    HistoricalTopologyIndex, ParallelPlane, Piece, PlaneFrame, PlaneSides, Step, PARALLEL_CAP,
+    SIDE_OFFSET, STRAIGHT_CARRIER,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
@@ -642,7 +642,7 @@ pub(in crate::design::profile_select) fn added_candidate(
         &frame,
         &step.after,
         &faces.inserted,
-        Some(far),
+        CapPlane::At(far),
         resolution.linear_tolerance,
     ) else {
         return Ok(None);
@@ -656,7 +656,7 @@ pub(in crate::design::profile_select) fn added_candidate(
         ..resolution
     };
     let Some(ResolvedProfileSelection::Regions(regions)) =
-        super::cap_profile_selection(sketch, scoped, state_ids, None, Some(far))?
+        super::cap_profile_selection(sketch, scoped, state_ids, None, CapPlane::At(far))?
     else {
         return Ok(None);
     };

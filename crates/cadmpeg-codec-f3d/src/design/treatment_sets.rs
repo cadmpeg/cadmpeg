@@ -481,9 +481,20 @@ pub(crate) fn bevels<'a>(
                 records,
             )
         }
-        (None, Some(fixed)) => paired(&[fixed_bevel(fixed)], &groups),
-        (None, None) => paired(&by_order(records), &groups),
+        (None, Some(fixed)) => unreversed(stored, paired(&[fixed_bevel(fixed)], &groups)),
+        (None, None) => unreversed(stored, paired(&by_order(records), &groups)),
     }
+}
+
+/// The sets of a scope without a set list, read as not reversed where the
+/// prefix of the scope stores the specification.
+fn unreversed<'a>(stored: &DesignChamferScope, mut sets: Vec<BevelSet<'a>>) -> Vec<BevelSet<'a>> {
+    if stored.specification.is_some() {
+        for set in &mut sets {
+            set.reversed = Some(false);
+        }
+    }
+    sets
 }
 
 /// The size that the scalar lanes of a scope give.

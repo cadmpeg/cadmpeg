@@ -241,8 +241,8 @@ fn group<T>(
     map
 }
 
-fn ordered_rows<T>(rows: &[T], key: impl Fn(&T) -> i64) -> bool {
-    rows.windows(2).all(|pair| key(&pair[0]) <= key(&pair[1]))
+fn ordered_rows<T>(rows: &crate::history_records::SharedVec<T>, key: impl Fn(&T) -> i64) -> bool {
+    rows.is_sorted_by_key(key)
 }
 
 fn strictly_sorted_slice(keys: &[i64]) -> bool {
@@ -255,23 +255,25 @@ fn write_family<T: Clone>(
     current: &mut FamilyMap<T>,
     slots: &mut SlotTable,
     gen: u32,
-    rows: &[T],
+    rows: &crate::history_records::SharedVec<T>,
     key: impl Fn(&T) -> i64,
     family: Families,
 ) {
-    for run in rows.chunk_by(|left, right| key(left) == key(right)) {
-        let slot = key(&run[0]);
-        let Some(idx) = slots.get(slot) else {
-            continue;
-        };
-        if slots.marks[idx] != gen {
-            continue;
-        }
-        if slots.written[idx] & family == 0 {
-            current.set_slice(idx, run);
-            slots.written[idx] |= family;
-        } else {
-            current.extend_slice(idx, run);
+    for page in rows.pages() {
+        for run in page.chunk_by(|left, right| key(left) == key(right)) {
+            let slot = key(&run[0]);
+            let Some(idx) = slots.get(slot) else {
+                continue;
+            };
+            if slots.marks[idx] != gen {
+                continue;
+            }
+            if slots.written[idx] & family == 0 {
+                current.set_slice(idx, run);
+                slots.written[idx] |= family;
+            } else {
+                current.extend_slice(idx, run);
+            }
         }
     }
 }
@@ -619,13 +621,14 @@ macro_rules! indexed_topology {
                             {
                                 $container += 1;
                             }
-                            let c_start = $container;
+                            let mut c_buf = Vec::new();
                             while $container < part.$container.len()
                                 && $ckey(&part.$container[$container]) == key
                             {
+                                c_buf.push(part.$container[$container].clone());
                                 $container += 1;
                             }
-                            let $container = &part.$container[c_start..$container];
+                            let $container = c_buf.as_slice();
                             if !$container.is_empty() {
                                 let bit = 1 << $cbit;
                                 written |= bit;
@@ -724,13 +727,14 @@ macro_rules! indexed_topology {
                             {
                                 $entity += 1;
                             }
-                            let e_start = $entity;
+                            let mut e_buf = Vec::new();
                             while $entity < part.$entity.len()
                                 && $ekey(&part.$entity[$entity]) == key
                             {
+                                e_buf.push(part.$entity[$entity].clone());
                                 $entity += 1;
                             }
-                            let $entity = &part.$entity[e_start..$entity];
+                            let $entity = e_buf.as_slice();
                             if !$entity.is_empty() {
                                 let bit = 1 << $ebit;
                                 written |= bit;
@@ -842,9 +846,9 @@ mod tests {
             ordinal,
         };
         let mut newer = AsmHistoricalTopology {
-            faces: vec![1],
-            surfaces: vec![10, 10, 20],
-            curves: vec![40, 40],
+            faces: vec![1].into(),
+            surfaces: vec![10, 10, 20].into(),
+            curves: vec![40, 40].into(),
             persistent_subentity_tags: vec![tag(0), tag(1)].into(),
             ..Default::default()
         };
@@ -899,14 +903,14 @@ mod tests {
     #[test]
     fn sparse_edit_preserves_other_slots() {
         let mut indexed = IndexedTopology::from(AsmHistoricalTopology {
-            surfaces: vec![10, 20, 30],
+            surfaces: vec![10, 20, 30].into(),
             ..Default::default()
         });
         let keys = [20];
         assert_eq!(indexed.project(&keys, false).surfaces, vec![20]);
         indexed.replace(
             AsmHistoricalTopology {
-                surfaces: vec![20, 20],
+                surfaces: vec![20, 20].into(),
                 ..Default::default()
             },
             &keys,
@@ -919,12 +923,12 @@ mod tests {
     #[test]
     fn replace_keeps_every_row_of_an_unsorted_part() {
         let mut indexed = IndexedTopology::from(AsmHistoricalTopology {
-            surfaces: vec![10, 20, 30],
+            surfaces: vec![10, 20, 30].into(),
             ..Default::default()
         });
         indexed.replace(
             AsmHistoricalTopology {
-                surfaces: vec![20, 10, 20],
+                surfaces: vec![20, 10, 20].into(),
                 ..Default::default()
             },
             &[10, 20],
@@ -936,15 +940,15 @@ mod tests {
     #[test]
     fn replace_keeps_the_other_half_of_a_slot() {
         let mut indexed = IndexedTopology::from(AsmHistoricalTopology {
-            faces: vec![5],
-            surfaces: vec![5],
-            bodies: vec![5],
+            faces: vec![5].into(),
+            surfaces: vec![5].into(),
+            bodies: vec![5].into(),
             ..Default::default()
         });
         let keys = [5];
         indexed.replace(
             AsmHistoricalTopology {
-                surfaces: vec![5],
+                surfaces: vec![5].into(),
                 ..Default::default()
             },
             &keys,
@@ -962,9 +966,9 @@ mod tests {
     #[test]
     fn replace_diff_matches_project_replace_across_steps_and_restamps() {
         let initial = AsmHistoricalTopology {
-            faces: vec![-5, 10, 1_000_000],
-            surfaces: vec![-5, 20, 20, 30],
-            bodies: vec![1, 50],
+            faces: vec![-5, 10, 1_000_000].into(),
+            surfaces: vec![-5, 20, 20, 30].into(),
+            bodies: vec![1, 50].into(),
             shell_faces: vec![AsmHistoricalRelation {
                 owner_ref: 3,
                 member_refs: vec![10, 1_000_000],
@@ -978,13 +982,13 @@ mod tests {
         let steps = vec![
             (
                 AsmHistoricalTopology {
-                    faces: vec![10, 1_000_000],
-                    surfaces: vec![20, 30],
+                    faces: vec![10, 1_000_000].into(),
+                    surfaces: vec![20, 30].into(),
                     ..Default::default()
                 },
                 vec![-5, 10, 20, 30, 1_000_000],
                 AsmHistoricalTopology {
-                    bodies: vec![1, 50],
+                    bodies: vec![1, 50].into(),
                     shell_faces: vec![AsmHistoricalRelation {
                         owner_ref: 3,
                         member_refs: vec![10],
@@ -998,13 +1002,13 @@ mod tests {
             ),
             (
                 AsmHistoricalTopology {
-                    faces: vec![10, 40],
-                    surfaces: vec![30, 30],
+                    faces: vec![10, 40].into(),
+                    surfaces: vec![30, 30].into(),
                     ..Default::default()
                 },
                 vec![10, 30, 40, 1_000_000],
                 AsmHistoricalTopology {
-                    bodies: vec![1, 50],
+                    bodies: vec![1, 50].into(),
                     shell_faces: vec![AsmHistoricalRelation {
                         owner_ref: 3,
                         member_refs: vec![10],
@@ -1121,14 +1125,14 @@ mod tests {
     #[test]
     fn replace_diff_handles_unsorted_part_fallback() {
         let mut indexed = IndexedTopology::from(AsmHistoricalTopology {
-            surfaces: vec![10, 20, 30],
+            surfaces: vec![10, 20, 30].into(),
             ..Default::default()
         });
         let mut prior = AsmHistoricalTopology::default();
         let mut older = AsmHistoricalTopology::default();
         indexed.replace_diff(
             AsmHistoricalTopology {
-                surfaces: vec![20, 10, 20],
+                surfaces: vec![20, 10, 20].into(),
                 ..Default::default()
             },
             &[10, 20],

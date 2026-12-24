@@ -555,7 +555,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "2[mm]"
+                "text": "0.078740157480315[in]"
               }
             }
           },
@@ -577,12 +577,6 @@
           },
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 2.0
@@ -596,7 +590,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "15[mm]"
+                "text": "0.590551181102362[in]"
               }
             }
           },
@@ -686,12 +680,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 15.0
@@ -2144,6 +2132,7 @@
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -2381,7 +2370,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state E1: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "state E1: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -2393,7 +2382,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -2756,7 +2745,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "8707b310eaff4cb044b1633f060205f85449542f9193a73f13d1896eacc3e2c8",
+    "content_digest": "4a9f7e0bd61f602fbece06b8482d598d91d9be4b3847b0a87c68ecbdb86eba01",
     "decode_digest": "a2d5b839460a8e33cd680fe58d5c48a436e6d3964538a51edb591f83bb6725ee",
     "file_digests": {},
     "retained_records": {},

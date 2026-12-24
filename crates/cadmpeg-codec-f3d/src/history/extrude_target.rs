@@ -55,8 +55,12 @@ pub(crate) fn bind(
 ) -> Result<(Targets, Vec<LossNote>), CodecError> {
     let mut targets = Targets::new();
     let mut losses = Vec::new();
+    let mut recipe_cache =
+        crate::history_records::fast_map::FastMap::<(usize, usize), FaceRecipeIndex>::default();
     for extrusion in extrusions {
-        if let Some(target) = reconciled(extrusion, sketches, input, &mut losses)? {
+        if let Some(target) =
+            reconciled(extrusion, sketches, input, &mut recipe_cache, &mut losses)?
+        {
             targets.insert(extrusion.scope.id.clone(), target);
         }
     }
@@ -68,6 +72,7 @@ fn reconciled(
     extrusion: &Extrusion<'_>,
     sketches: &[Sketch],
     input: &mut Inputs<'_>,
+    recipe_cache: &mut crate::history_records::fast_map::FastMap<(usize, usize), FaceRecipeIndex>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<Target>, CodecError> {
     let Extrusion {
@@ -162,10 +167,16 @@ fn reconciled(
         [slot] if stands => Some(slot),
         _ => None,
     };
-    let recipes = (named.len() > 1).then(|| FaceRecipeIndex::new(&before));
-    if let (Some(recipes), Some(slot)) = (&recipes, sole_retained) {
-        if recipes.binds_face(operand, slot) {
-            return Ok(None);
+    let recipe_key = (state.history, state.previous);
+    let has_multi_named = named.len() > 1;
+    if has_multi_named {
+        let recipes = recipe_cache
+            .entry(recipe_key)
+            .or_insert_with(|| FaceRecipeIndex::new(&before));
+        if let Some(slot) = sole_retained {
+            if recipes.binds_face(operand, slot) {
+                return Ok(None);
+            }
         }
     }
     let admitted = |slot: &i64| named.is_empty() || named.contains(slot);
@@ -262,10 +273,14 @@ fn reconciled(
             "Extrude termination {} selects {selection} by the names of the first prefix operand of its recipe; no complete face boundary confirms the selection, and {caps}.", operand.id
         ))
     };
-    let own = recipes.as_ref().and_then(|recipes| {
-        let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-        recipes.resolve_own_name(operand, &before, &work).ok()?
-    });
+    let own = if has_multi_named {
+        recipe_cache.get(&recipe_key).and_then(|recipes| {
+            let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+            recipes.resolve_own_name(operand, &before, &work).ok()?
+        })
+    } else {
+        None
+    };
     if let Some(slot) = sole_retained {
         if selected == Some(slot) {
             OwnNameFace::settle(input.own_names, &operand.id);
@@ -273,7 +288,11 @@ fn reconciled(
         }
         if selected.is_none() && (named.len() == 1 || own == Some(slot)) {
             if contradicting.is_some()
-                && (recipes.is_some() || !FaceRecipeIndex::new(&before).binds_face(operand, slot))
+                && (has_multi_named
+                    || !recipe_cache
+                        .entry(recipe_key)
+                        .or_insert_with(|| FaceRecipeIndex::new(&before))
+                        .binds_face(operand, slot))
             {
                 OwnNameFace::settle(input.own_names, &operand.id);
                 losses.push(assumed(&format!("preceding face {slot}")));
@@ -288,13 +307,15 @@ fn reconciled(
     }
     OwnNameFace::settle(input.own_names, &operand.id);
     let selected = selected.or_else(|| {
-        let slot = match &recipes {
-            Some(recipes) => own.or_else(|| {
+        let slot = if has_multi_named {
+            let recipes = recipe_cache.get(&recipe_key)?;
+            own.or_else(|| {
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
                 let closest = recipes.closest_named_faces(operand, &named, &work).ok()?;
                 equal_target(&closest, &retained, &before, tolerances)
-            })?,
-            None => named.first().copied()?,
+            })?
+        } else {
+            named.first().copied()?
         };
         losses.push(assumed(&format!("preceding face {slot}")));
         Some(slot)

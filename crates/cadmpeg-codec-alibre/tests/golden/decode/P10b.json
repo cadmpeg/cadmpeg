@@ -2630,6 +2630,7 @@
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -2904,7 +2905,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -3375,7 +3376,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "280942a57fc7d2a6a0598920ba3e15b3a57347aa5eedd9396442aa916ad8e550",
+    "content_digest": "05b2219793bfe652e1cc46f399f12c3d594d22aa4811bdb2b533ba764345f6f0",
     "decode_digest": "2601c128d7c1ce4c9e98125766216f27a1301960bb8f235d1831b92769ed246d",
     "file_digests": {},
     "retained_records": {},

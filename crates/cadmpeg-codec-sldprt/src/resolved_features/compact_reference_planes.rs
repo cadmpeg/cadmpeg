@@ -890,12 +890,24 @@ fn matrix_frame_record(bytes: &[u8]) -> Option<(usize, PlaneFrame, bool, bool)> 
     })
 }
 
+/// Whether the word after the time stamp of a component frame record is zero,
+/// or the handle of an object that the stream wrote before: the plane that the
+/// feature number names. A handle has bit 15 clear.
+fn plane_handle(bytes: &[u8]) -> bool {
+    const TAG: u16 = 0x8000;
+    let word = View::u16_le_at(bytes, component_frame::RESERVED);
+    let source = View::u32_le_at(bytes, component_frame::SOURCE);
+    word.is_some_and(|word| word == 0 || (word & TAG == 0 && source != Some(0)))
+}
+
 /// The first frame of a component frame record with a matrix, whatever
 /// follows it: the reserved fields and the selector zero, the matrix-present
 /// byte `1`, a row-major orthonormal right-handed matrix `M` whose columns
 /// are the u-axis, v-axis and normal, a translation `t` and the scale `1`.
 fn first_frame(bytes: &[u8]) -> Option<PlaneFrame> {
-    if bytes.get(component_frame::RESERVED..component_frame::MATRIX_PRESENT) != Some(&[0; 6])
+    if !plane_handle(bytes)
+        || bytes.get(component_frame::RESERVED + 2..component_frame::MATRIX_PRESENT)
+            != Some(&[0; 4])
         || bytes.get(component_frame::MATRIX_PRESENT) != Some(&1)
         || View::f64_le_at(bytes, component_frame::SCALE) != Some(1.0)
     {
@@ -943,7 +955,8 @@ fn axes_frame(matrix: [f64; 9], translation: [f64; 3]) -> Option<PlaneFrame> {
 /// with the origin `-t` for its translation `t`.
 fn offset_front_frame(bytes: &[u8]) -> Option<PlaneFrame> {
     if View::u32_le_at(bytes, offset_front::SOURCE)? == 0
-        || bytes.get(offset_front::RESERVED..offset_front::TRANSLATION) != Some(&[0; 7])
+        || !plane_handle(bytes)
+        || bytes.get(offset_front::RESERVED + 2..offset_front::TRANSLATION) != Some(&[0; 5])
         || View::f64_le_at(bytes, offset_front::SCALE) != Some(1.0)
     {
         return None;
