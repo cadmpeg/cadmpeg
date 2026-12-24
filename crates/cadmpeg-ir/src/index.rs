@@ -3,6 +3,7 @@
 
 pub(crate) mod identities;
 
+use identities::{hash_str, FlatStrMap};
 use std::collections::HashMap;
 
 pub use identities::{FastBuildHasher, IdentityHasher};
@@ -62,25 +63,34 @@ fn charge_identity_found<P: IndexQuery>(
 
 /// Borrowed identity text mapped to its first inserted value.
 struct BorrowedIdentityIndex<'ir, V> {
-    slots: HashMap<&'ir str, V, FastBuildHasher>,
+    slots: FlatStrMap<'ir, V>,
 }
 
 impl<'ir, V> BorrowedIdentityIndex<'ir, V> {
     #[cfg(test)]
     fn new() -> Self {
         Self {
-            slots: HashMap::default(),
+            slots: FlatStrMap::new(),
         }
     }
 
     fn with_capacity(capacity: usize) -> Self {
         Self {
-            slots: HashMap::with_capacity_and_hasher(capacity, FastBuildHasher::default()),
+            slots: FlatStrMap::with_capacity(capacity),
         }
     }
 
     fn entry(&mut self, identity: &'ir str, value: impl FnOnce() -> V) -> &mut V {
-        self.slots.entry(identity).or_insert_with(value)
+        self.slots.entry_or_insert_with(identity, value)
+    }
+
+    fn entry_with_hash(
+        &mut self,
+        identity: &'ir str,
+        hash: u64,
+        value: impl FnOnce() -> V,
+    ) -> &mut V {
+        self.slots.entry_or_insert_with_hash(identity, hash, value)
     }
 
     fn get<P: IndexQuery>(
@@ -100,12 +110,30 @@ impl<'ir, V> BorrowedIdentityIndex<'ir, V> {
         Ok(Some(value))
     }
 
+    fn get_with_hash<P: IndexQuery>(
+        &self,
+        identity: &str,
+        hash: u64,
+        query: &P,
+        operation: &'static str,
+    ) -> Result<Option<&V>, P::Error> {
+        query.work(identity_text_work(identity), operation)?;
+        query.work(1, operation)?;
+        let Some(value) = self.slots.get_with_hash(identity, hash) else {
+            return Ok(None);
+        };
+        query.work(1, operation)?;
+        query.work(1, operation)?;
+        query.work(identity_text_work(identity), operation)?;
+        Ok(Some(value))
+    }
+
     fn identities(&self) -> impl Iterator<Item = &'ir str> + '_ {
-        self.slots.keys().copied()
+        self.slots.keys()
     }
 }
 
-type IdentityIndex<'a> = HashMap<&'a str, usize, FastBuildHasher>;
+type IdentityIndex<'a> = FlatStrMap<'a, usize>;
 
 /// The identities of a model's entities and, when indexed, its native records,
 /// split into shards that separate threads build.
@@ -115,13 +143,11 @@ struct IdentityUniverse<'ir> {
     distinct: bool,
 }
 
-impl<'ir> IdentityUniverse<'ir> {
-    fn shard(&self, identity: &str) -> &BorrowedIdentityIndex<'ir, IdentityOwner> {
-        &self.shards[shard_of(identity, self.shards.len())]
-    }
-
+impl IdentityUniverse<'_> {
     fn owner(&self, identity: &str) -> Option<&IdentityOwner> {
-        self.shard(identity).slots.get(identity)
+        let hash = hash_str(identity);
+        let shard = shard_of_hash(hash, self.shards.len());
+        self.shards[shard].slots.get_with_hash(identity, hash)
     }
 }
 
@@ -131,17 +157,18 @@ const PARALLEL_UNIVERSE: usize = 1 << 16;
 /// The shards of a large identity universe, built on up to as many threads.
 const UNIVERSE_SHARDS: usize = 4;
 
-/// The shard of `identity` among `count`: its last eight bytes, mixed by a
-/// multiplication so that the shards hold about as many identities each.
-fn shard_of(identity: &str, count: usize) -> usize {
-    let bytes = identity.as_bytes();
-    let tail = bytes.len().checked_sub(8).map_or(bytes, |at| &bytes[at..]);
-    let mut word = [0_u8; 8];
-    word[8 - tail.len()..].copy_from_slice(tail);
-    // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
-    let mixed = u64::from_ne_bytes(word).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
-    let shard = u64::try_from(count).map_or(0, |count| (mixed * count) >> 32);
-    usize::try_from(shard).unwrap_or(0)
+/// The shard of `hash` among `count` shards.
+#[inline]
+fn shard_of_hash(hash: u64, count: usize) -> usize {
+    if count <= 1 {
+        return 0;
+    }
+    if count.is_power_of_two() {
+        let mask = cadmpeg_core::decode::u64_from_index(count - 1);
+        return usize::try_from((hash >> 56) & mask).unwrap_or(0);
+    }
+    let count_u64 = cadmpeg_core::decode::u64_from_index(count);
+    usize::try_from(((hash >> 32) * count_u64) >> 32).unwrap_or(0)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -167,7 +194,7 @@ pub(crate) fn public_result<T>(value: Result<T, std::convert::Infallible>) -> T 
 }
 
 fn build_identity_index<T: EntitySchema>(entities: &[T]) -> IdentityIndex<'_> {
-    let mut index = HashMap::with_capacity_and_hasher(entities.len(), FastBuildHasher::default());
+    let mut index = FlatStrMap::with_capacity(entities.len());
     for (slot, entity) in entities.iter().enumerate() {
         index.insert(entity.identity(), slot);
     }
@@ -530,14 +557,13 @@ macro_rules! define_model_index {
                 // One shard of the universe, and the number of its identities
                 // before the staged ones.
                 let build = |shard: usize| {
-                    let mut identities = BorrowedIdentityIndex {
-                        slots: HashMap::with_capacity_and_hasher(slots.div_ceil(count), FastBuildHasher::default()),
-                    };
+                    let mut identities = BorrowedIdentityIndex::with_capacity(slots.div_ceil(count));
                     $(for entity in &self.ir.$home.$field {
                         let identity = entity.identity();
-                        if shard_of(identity, count) != shard { continue; }
+                        let hash = hash_str(identity);
+                        if shard_of_hash(hash, count) != shard { continue; }
                         let declared = IdentityOwner::neutral(entity);
-                        let owner = identities.entry(identity, || declared);
+                        let owner = identities.entry_with_hash(identity, hash, || declared);
                         if owner.kind != declared.kind { owner.kind = None; }
                     })*
                     if !self.include_native {
@@ -545,15 +571,18 @@ macro_rules! define_model_index {
                     }
                     self.native_view().for_each(|_, _, records| {
                         for record in records.records() {
-                            if shard_of(record.id(), count) == shard {
-                                identities.entry(record.id(), IdentityOwner::default).native = true;
+                            let identity = record.id();
+                            let hash = hash_str(identity);
+                            if shard_of_hash(hash, count) == shard {
+                                identities.entry_with_hash(identity, hash, IdentityOwner::default).native = true;
                             }
                         }
                     });
                     let recorded = identities.slots.len();
                     for &identity in &self.additional_native_identities {
-                        if shard_of(identity, count) == shard {
-                            identities.entry(identity, IdentityOwner::default);
+                        let hash = hash_str(identity);
+                        if shard_of_hash(hash, count) == shard {
+                            identities.entry_with_hash(identity, hash, IdentityOwner::default);
                         }
                     }
                     (identities, recorded)
@@ -592,7 +621,10 @@ macro_rules! define_model_index {
 
             /// Returns whether any neutral or native entity owns `identity`.
             pub fn contains<P: IndexQuery>(&self, identity: &str, query: P) -> P::Output<bool> {
-                query.finish(self.identity_universe().shard(identity).get(identity, &query, "model identity universe query").map(|value| value.is_some()))
+                let universe = self.identity_universe();
+                let hash = hash_str(identity);
+                let shard = shard_of_hash(hash, universe.shards.len());
+                query.finish(universe.shards[shard].get_with_hash(identity, hash, &query, "model identity universe query").map(|value| value.is_some()))
             }
 
             /// Iterates every neutral and native identity.
