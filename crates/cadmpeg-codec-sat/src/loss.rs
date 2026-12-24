@@ -50,6 +50,8 @@ pub(crate) enum SatLossCode {
     /// A face states no loop on a plane, cylinder, or cone; the face is
     /// stated partial.
     TopologyFaceBoundaryUnstated,
+    /// Faces state no surface record. They are not in the document.
+    TopologyFacesNotEmitted,
     /// A body-owned source wire cannot use the IR's shell ownership.
     TopologyWireOwnerUnprojected,
     /// A framed record has no leading source-name component.
@@ -94,6 +96,7 @@ impl SatLossCode {
             Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
             Self::EdgeToleranceUnresolved => "edge.tolerance-unresolved",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
             Self::TopologyWireOwnerUnprojected => "topology.wire-owner-unprojected",
             Self::SourceRecordNameUnresolved => "source.record-name-unresolved",
             Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
@@ -113,6 +116,7 @@ impl SatLossCode {
     const fn severity(self) -> Severity {
         match self {
             Self::GeometryFramedWithoutCarriers => Severity::Blocking,
+            Self::TopologyFacesNotEmitted => Severity::Error,
             Self::GeometryProceduralSurfaceUntyped
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryProceduralCurveUndecoded
@@ -156,7 +160,9 @@ impl SatLossCode {
             }
             Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
-            Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
+            Self::TopologyFaceBoundaryUnstated | Self::TopologyFacesNotEmitted => {
+                LossTaxonomy::TopologyNotTransferred
+            }
             Self::SourceRecordExtensionsUnprojected => LossTaxonomy::GeometryNotTransferred,
             Self::SourceConcatenatedStreamsRecovered
             | Self::HeaderMetadataNoncanonical
@@ -262,6 +268,7 @@ mod tests {
                 "vertex.tolerance-unresolved",
                 "edge.tolerance-unresolved",
                 "topology.face-boundary-unstated",
+                "topology.faces-not-emitted",
                 "topology.wire-owner-unprojected",
                 "source.record-name-unresolved",
                 "source.record-extensions-unprojected",

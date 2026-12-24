@@ -286,7 +286,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Conflict.** In a two-point reading, carrier inputs can fail to resolve as points, and resolved points can disagree with the separately stored line. In either case, readable points retain unknown roles and a named assumption identifies use of the stored line. Independently eligible legacy and registered sibling carriers remain separate readings. Competition leaves the neutral construction unresolved.
 
-**Note.** Nonzero point parameters retain a named stored-line assumption and unknown rules retain `feature.work-axis-rule-unassigned`. `refType` 16 states both inputs `Whole` `Coincident`, `refType` 8 its input `Whole` `Coincident`, `refType` 6 its input `Whole` `AxisOf`, and `refType` 19 its input `Whole` `Perpendicular`, when the carrier states its stored line with zero point parameters (with any point parameters for `refType` 19), a zero leading-block byte, and no damaged member, and its complete run holds that many distinct same-segment inputs read in full, each without an inline class other than the recipe selection and none naming a point-data record of the carrier. These charge `feature.work-axis-input-roles-unchecked` when an input names no entity, or several, that agree with the stored line: an input without an inline class is assumed to be a recipe selection. The authored construction semantics of the other rules remain unassigned. `feature.work-axis-leading-block-layout-assumed` retains the prior bounded one-byte leading-block reading. `feature.work-axis-unsupported-version-legacy-layout-assumed` distinguishes an unsupported modern revision from an unregistered legacy carrier. `feature.work-axis-legacy-layout-assumed` identifies fixed-layout admission independently of dynamic class spellings. The binding of WorkAxis inputs through entering states charges `feature.datum-referenced-face-assumed` or `feature.datum-recipe-assumed` when the solved line does not prove the face, and `feature.datum-element-unresolved` when an input stays native. Partial carriers retain actual unreadable-part records and source images; endpoint tolerance is an explicitly reported hypothesis.
+**Note.** Nonzero point parameters retain a named stored-line assumption and unknown rules retain `feature.work-axis-rule-unassigned`. `refType` 16 states both inputs `Whole` `Coincident`, `refType` 8 its input `Whole` `Coincident`, `refType` 6 its input `Whole` `AxisOf`, and `refType` 19 its input `Whole` `Perpendicular`, when the carrier states its stored line with zero point parameters (with any point parameters for `refType` 19), a zero leading-block byte, and no damaged member, and its complete run holds that many distinct same-segment inputs read in full, each without an inline class other than the recipe selection and none naming a point-data record of the carrier. These charge `feature.work-axis-input-roles-unchecked` when an input names no entity, or several, that agree with the stored line: an input without an inline class is assumed to be a recipe selection. The authored construction semantics of the other rules remain unassigned. `feature.work-axis-leading-block-layout-assumed` retains the prior bounded one-byte leading-block reading. `feature.work-axis-unsupported-version-legacy-layout-assumed` distinguishes an unsupported modern revision from an unregistered legacy carrier. `feature.work-axis-legacy-layout-assumed` identifies fixed-layout admission independently of dynamic class spellings. The binding of WorkAxis inputs through entering states charges `feature.datum-referenced-face-assumed` or `feature.datum-recipe-assumed` when the solved line does not prove the face, and `feature.datum-element-unresolved` when an input stays native. An input stays native when the entering state holds both a named face of a body and the same face of its copy. Partial carriers retain actual unreadable-part records and source images; endpoint tolerance is an explicitly reported hypothesis.
 
 ### DR-284. Compact sketch-profile tail flags
 
@@ -1902,6 +1902,16 @@ The first closing reference run identifies a direct contained child by its local
 
 **Note.** Both fallback cases report `assembly.joint-motion-assumed-rigid`.
 
+### DR-4684. Zero and sense of the motion values of a displaced joint
+
+**Question.** From which position of the two connector frames, and in which sense, are the limits, the rest and the driven value of a joint measured?
+
+**Known.** `f3d.md` "Assembly operands" gives the mate equation `C0 = C1 * T(X, Y, Z) * Rz(angle) * F`. For opposed frames without an offset, a driven rotation turns the second frame by its value, right-handed about the z axis of the first. An opposed slider whose range starts at zero can rest at its Z offset, outside the range measured from coincident frames, so its range is measured from the offset position. In the equation, a motion value that adds to the offset moves aligned frames in the opposite sense.
+
+**Need.** A slider and a revolute joint with aligned frames, a nonzero offset on the free axis, two unequal limits and a driven value, saved with the parts at the driven position. A revolute joint with an X offset, saved at two angles, shows through which of the two origins its axis goes.
+
+**Note.** The decoder states the limits and the rest as stored, without the offset and without a change of sign.
+
 ## 3. Material assets
 
 ### MA-04. Texture map-channel values
@@ -2718,6 +2728,30 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** A selection by this operand reports `feature.surface-delete-face-first-operand-assumed`.
 
+### DR-4704. Several changed faces of a simple face recipe in an OffsetFaces group
+
+**Question.** Which faces does an `OffsetFaces` member with a `face_recipe_data` recipe select when the operation changes several fully named faces, or when no face of the preceding state is fully named?
+
+**Known.** `f3d.md` §3.1 "**Simple face recipe of a removed or offset face.**" gives the rules that select one face. A split of the selected face leaves fragments with equal names. The transitions also update a neighbour face whose boundary the operation trims.
+
+**Need.** Saves that offset one of two fragments of a split face, both fragments, and a face that a later edit of an earlier feature splits, each with the member recipe and the changed faces recorded.
+
+**Conflict.** None.
+
+**Note.** The motion of a group with one member gives its selection. In a larger group, the decoder keeps the changed faces that the motion of the group selects, or each changed face of the set where the motion selects none of them. It reports `feature.offset-faces-candidates-assumed` where this leaves several faces or a face that no motion of the group selects.
+
+### DR-4704A. Extrude limit face outside the input state
+
+**Question.** Which component and which state hold the face that an `Extrude` geometry limit names when the history of the `Extrude` holds a face with a part of its names and the input state omits that face?
+
+**Known.** A second history can hold a face with every Design reference of prefix operand zero of the recipe. The history of the `Extrude` then holds a copy of the body whose faces carry fewer of these references. The surface of the copied face is not the surface that ends the `Extrude`.
+
+**Need.** Saves of a component whose `Extrude` ends at a face of a body in a second component, with the second component placed at the identity, at a translation, and at a rotation, and with the body copied into the first component before and after a change of the selected face.
+
+**Conflict.** None.
+
+**Note.** The pick stays native without a witness and reports `feature.extrude-limit-face-unresolved`. The direction-reversal byte gives the direction of the `Extrude` under `feature.extrude-target-direction-assumed`. The outward normal of the copied face gives the side of a nonzero target offset under `feature.extrude-target-offset-assumed`. DR-326 holds the same question for a start face.
+
 ### DR-170. Unresolved DeleteFace operand bindings
 
 **Question.** When the transition deletes more faces than the group has members, which deleted faces does the group select? When it deletes as many faces as the group has members, does each member select a face of its own, and which one? Which native rules bind DeleteFace operands with an empty live prefix-face lane, repeated edge-incidence matches, or a prefix-fragment face fan that fails the live topology match?
@@ -2860,7 +2894,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
-**Note.** When a consumed body of the same BREP is in every stored state that holds the slot, the decoder leaves the slot out of the pick and reports `feature.consumed-body-slot-assumed`.
+**Note.** When a consumed body is one of the owners that the stored topology gives, or a consumed body of the same BREP is in every stored state that holds the slot, the decoder leaves the slot out of the pick and reports `feature.consumed-body-slot-assumed`.
 
 ### DR-560. Prologue of a Combine with an expanded named tail
 
@@ -3004,7 +3038,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Question.** What does the flag byte of the marked null reference in a `Base Feature` result-body envelope state?
 
-**Known.** `f3d.md` §3.1 "A `Base Feature` scope records a result-body snapshot" gives the marked null reference of the ordinary form. Ordinary frames written by earlier releases store `0`. A 318-byte class-348/257 ordinary frame can store `1` and repeat its passive reference. One-body 331-byte ordinary frames from the current Fusion release, whose body is built in place, store `1` and repeat their body entity suffix. A 316-byte class-368/258 suffix result-body frame, whose body is a copy of a body in a referenced design, stores `1`. The decoder reads the result runs of a flagged ordinary or suffix result-body frame as the ordinary result set and reports `feature.base-feature-null-flag-assumed`. Layout record `base_feature_wide_zero_body` in [the layout tables](../layouts/f3d.md) defines offsets 21 through 35 of the 262-byte wide zero-body form as zero; offsets 20 through 30 there have the layout of a marked null reference. A 262-byte wide zero-body frame can store `1` at offset 29 with equal current and preceding history states, or `0`. A 275-byte wide zero-body frame that holds a mesh body stores `1` at offset 29. The decoder keeps the wide zero-body frames with flag `1` as unbound stored-body scopes.
+**Known.** `f3d.md` §3.1 "A `Base Feature` scope records a result-body snapshot" gives the marked null reference of the ordinary form. Ordinary frames written by earlier releases store `0`. A 318-byte class-348/257 ordinary frame can store `1` and repeat its passive reference. One-body 331-byte ordinary frames from the current Fusion release, whose body is built in place, store `1` and repeat their body entity suffix. A 316-byte class-368/258 suffix result-body frame, whose body is a copy of a body in a referenced design, stores `1`. The count field of the inline-typed ordinary form stores a flag byte `0` or `1` before its count. A one-body inline-typed frame can store `1` and repeat its first run. The decoder reads the result runs of a flagged ordinary, inline-typed or suffix result-body frame as the ordinary result set and reports `feature.base-feature-null-flag-assumed`. Layout record `base_feature_wide_zero_body` in [the layout tables](../layouts/f3d.md) defines offsets 21 through 35 of the 262-byte wide zero-body form as zero; offsets 20 through 30 there have the layout of a marked null reference. A 262-byte wide zero-body frame can store `1` at offset 29 with equal current and preceding history states, or `0`. A 275-byte wide zero-body frame that holds a mesh body stores `1` at offset 29. The decoder keeps the wide zero-body frames with flag `1` as unbound stored-body scopes.
 
 **Need.** Saves of one design that differ only in this byte, for example across Fusion releases or design options.
 
@@ -3144,9 +3178,9 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 ### DR-4445A. Item that ends a hidden body that every read consumed run omits
 
-**Question.** Which timeline item ends a hidden body that a `Combine` or join `Extrude` selects, when the consumed run of that scope omits the body and no other timeline item is known to consume it?
+**Question.** Which timeline item ends a hidden body that a `Combine`, `SurfaceStitch`, or join `Extrude` selects, when the consumed run of that scope omits the body, no companion `RemoveBody` scope of it names the body, and no other timeline item is known to consume it?
 
-**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" gives the consumed runs of the `Extrude` and `Combine` scopes and the conditions that put the body outside the current model. A consumed run omits a body that its scope keeps. A `Loft`, `Revolve`, `BoxPrimitive`, or `DeleteFace` scope can store a consumed run, and the decoder does not read it.
+**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" gives the consumed runs of the `Extrude`, `Combine`, and `SurfaceStitch` scopes and the conditions that put the body outside the current model. A consumed run omits a body that its scope keeps. A `SurfaceStitch` keeps no input surface: its consumed run or a companion `RemoveBody` scope names each one. A `Loft`, `Revolve`, `BoxPrimitive`, or `DeleteFace` scope can store a consumed run, and the decoder does not read it.
 
 **Need.** The consumed runs of the other scope families, and a design whose hidden body is omitted by every one of these runs, with the bodies that Fusion shows after each item.
 
@@ -3906,7 +3940,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** What does start-support byte `2` mean for an `Extrude` scope that stores no start-face group?
 
-**Known.** `f3d.md` §3.1 gives start-support byte `2` as a selected-face start that stores a `ProfileOffset` and a profile-from-entity reference. A selected-face start adds one role-`0x0000001100000000` start group; a role-`0x0000000500000000` group is a start-face group only when the start support is selected face. A new-body `Extrude` scope exists with start-support byte `2`, one-sided distance extent, and a `ProfileOffset` owner, whose reference table holds three fixed scalar lanes, one further record, the profile group, and its profile. It stores no start group of any role. Its reference slots and frame length are those of an offset-profile-plane new-body scope with the same reference count. Selected-face start scopes of other operations store the start group. A one-sided to-face `Extrude` scope with start-support byte `2` stores one role-`0x0000001100000000` face group, which its seventh reference slot names, and a `ProfileOffset` reference in its first slot. When the seventh reference slot names the single face group, the decoder reads that group as the termination and the start as the offset profile plane, and reports `feature.extrude-start-face-absent-assumed`. A single face group that the seventh slot does not name is the start group.
+**Known.** `f3d.md` §3.1 gives start-support byte `2` as a selected-face start that stores a `ProfileOffset` and a profile-from-entity reference. A selected-face start adds one role-`0x0000001100000000` start group; a role-`0x0000000500000000` group is a start-face group only when the start support is selected face. A new-body `Extrude` scope exists with start-support byte `2`, one-sided distance extent, and a `ProfileOffset` owner, whose reference table holds three fixed scalar lanes, one further record, the profile group, and its profile. It stores no start group of any role. Its reference slots and frame length are those of an offset-profile-plane new-body scope with the same reference count. Selected-face start scopes of other operations store the start group. A one-sided to-face `Extrude` scope with start-support byte `2` stores one role-`0x0000001100000000` face group, which its seventh reference slot names, and a `ProfileOffset` reference in its first slot. When the seventh reference slot names the single face group, the decoder reads that group as the termination and the start as the offset profile plane, and reports `feature.extrude-start-face-absent-assumed`. A one-sided through-all Cut scope with start-support byte `2` and a `ProfileOffset` of zero can store one role-`0x0000000500000000` group, whose members are body-recipe operands and which its seventh slot names. The decoder reads that group as the bodies of the side and the start as the offset profile plane, with the same loss. The stored result agrees with a start at the profile plane. The decoder reads the seventh-slot group as the bodies of a through-all side also where it cannot read a member, and as the start group where the group has role `0x0000001100000000` or a member is a face-recipe or entity-selection operand. A single face group that the seventh slot does not name is the start group.
 
 **Need.** Saves of a new-body `Extrude` that start from a selected face, from an offset plane, and from a selected face that is later deleted, each with the start-support byte and the scope reference table recorded.
 
@@ -4080,6 +4114,18 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Note.** The decoder keeps each nonzero field in the native scope record and as a native option of the feature. It reads control prefix `1`, and control word `2` with other side extents or in the typed-reference and legacy shifted spellings, as through all, and charges `feature.extrude-side-control-assumed`. It charges the same loss for a block with thin flag `1` behind a nonzero control field of the second side. A field with a value outside `f3d.md` §3.1 leaves a reference-aware prologue unread on the first side, and on the second side with target option `1`. On the second side with target option `0` or in a typed-reference scope, and on the first side of a legacy shifted prologue, the decoder keeps the value and charges the same loss.
 
+### DR-4586. Prefix byte before the operation of an Extrude
+
+**Question.** What does the second prefix byte of an `Extrude` scope of type version `8` encode? Does the value `1` change the meaning of the operation fields that follow it?
+
+**Known.** `f3d.md` §3.1 "An `Extrude` scope of type version `5` through `8` stores" gives the two prefix bytes of type version `8`. The second one is `0` or `1` and stands immediately before the operation. With an absent property block and an absent construction-group reference it is at scope offset 23 and the operation is at offset 24. With an eleven-byte construction-group reference behind an empty property block it is at offset 37, where `f3d.md` §3.1 calls it a marker byte, and the operation is at offset 38. The operation, direction, face-extend, start, and extent fields have the same places and value ranges behind both values.
+
+**Need.** Two saves of one `Extrude` that differ in this byte, with the Extrude setting that differs between them.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the fields behind the byte `1` with the meaning that they have behind the byte `0`. It charges `feature.extrude-prefix-byte-assumed` for an operation at offset 24, and keeps the marker byte at offset 37 in the native scope record.
+
 ### DR-4683. Target option and second extent word of a legacy Extrude
 
 **Question.** What does a nonzero target option of a through-next or through-all side encode in the shifted and compact legacy `Extrude` layouts? What does a nonzero word 13 bytes after the first-side extent of a one-sided form encode, and a word greater than `1` there in a symmetric distance form?
@@ -4174,7 +4220,7 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Question.** Which face does a bounded-face recipe of an earlier boundary select when several preceding faces carry the names of its own face, or when no face of the history of its feature carries them?
 
-**Known.** `f3d.md` §3.1 "**Own face of a bounded-face recipe.**" gives the reading of a recipe that covers an earlier boundary, by the names of prefix operand zero, for `Extrude` profile, start, and termination members and for `DeleteFace` members. The decoder assumes that a face keeps these names across a boundary change, and that the named face which agrees with more nodes and complete names than each other named face is the selected face. For the profile of a Join or a Cut that starts at the profile plane it assumes that, of the pieces of a split face, the one piece that the transition deletes is the selected face when the transition keeps the piece that agrees with more nodes. For every other `Extrude`, the transition does not show the piece. Two named faces can bind the same nodes, or one can bind a node that the other does not while the other repeats a name in full. Every prefix operand of a recipe can have an empty face lane in the history of its feature while the face tags of another history of the document carry the names of these operands. The selected face is then a face of a body of another component.
+**Known.** `f3d.md` §3.1 "**Own face of a bounded-face recipe.**" gives the reading of a recipe that covers an earlier boundary, by the names of prefix operand zero, for `Extrude` profile, start, and termination members and for `DeleteFace` members. The decoder assumes that a face keeps these names across a boundary change, and that the named face which agrees with more nodes and complete names than each other named face is the selected face. Where the nodes of an `Extrude` start or termination recipe bind the complete boundary of a different face, the decoder selects the named face when the stored states support it alone, and else the bound face. `feature.extrude-face-recipe-bound-face-assumed` reports a bound face that the states do not support alone. For the profile of a Join or a Cut that starts at the profile plane it assumes that, of the pieces of a split face, the one piece that the transition deletes is the selected face when the transition keeps the piece that agrees with more nodes. For every other `Extrude`, the transition does not show the piece. Two named faces can bind the same nodes, or one can bind a node that the other does not while the other repeats a name in full. Every prefix operand of a recipe can have an empty face lane in the history of its feature while the face tags of another history of the document carry the names of these operands. The selected face is then a face of a body of another component.
 
 A two-sided termination stores two bounded-face recipes with the same Design reference. One program has five nodes, of which four have a parsed two-clause structure. The other has four parsed two-clause nodes; its first prefix operand names a face slot whose preceding loop has eight edges. Its aggregate candidate lane contains four side faces. A further termination program has eight parsed nodes and two empty prefix-face lanes. Two further programs have five nodes each, including a node with one side clause, which binds a closed boundary edge (`f3d.md` §3.1). Their remaining candidates include several preceding faces.
 
@@ -4985,13 +5031,13 @@ A role-`0x4` group at the start of the ordered-reference table can thus hold bod
 
 ### DR-819. Opaque word in a distance Extrude
 
-**Question.** What does a nonzero opaque distance word encode? What does a nonzero word at the end of the distance tail of a typed one-sided or two-sided distance form encode? Does a thin-wall block with thin flag `1` keep its place behind the word in a scope with eleven-byte references?
+**Question.** What does a nonzero opaque distance word encode? What does a nonzero word at the end of the distance tail of a one-sided or two-sided distance form encode? Does a thin-wall block with thin flag `1` keep its place behind the word in a scope with eleven-byte references?
 
-**Known.** Scopes with this word store a solid operation, a profile-plane start, and fixed distance and taper carriers. The reading of the legacy shifted layouts takes the word with every start. The word occurs in one-sided distance forms, and in symmetric distance forms whose tail holds a measurement. A typed two-sided distance form with face-extend option `2` stores `2` in this field and `2` in the place of its measurement word. The same form with face-extend option `0` stores `0` in both. A typed one-sided distance form stores `0` or `2` in the place of its measurement word, also with target option `0`. In every typed form, the word is nonzero only when the word that ends the distance tail is nonzero. A Join transition inserts an end cap at the stored distance. A Cut transition opens the material between the start plane and the existing end cap within the stored travel.
+**Known.** Scopes with this word store a solid operation, a profile-plane start, and fixed distance and taper carriers. The reading of the legacy shifted layouts takes the word with every start. The word occurs in one-sided distance forms, and in symmetric distance forms whose tail holds a measurement. A two-sided distance form with face-extend option `2` stores `2` in this field and `2` in the place of its measurement word. The same form with face-extend option `0` stores `0` in both. A typed one-sided distance form stores `0` or `2` in the place of its measurement word, also with target option `0`. In every typed form, the word is nonzero only when the word that ends the distance tail is nonzero. A Join transition inserts an end cap at the stored distance. A Cut transition opens the material between the start plane and the existing end cap within the stored travel.
 
-**Need.** Paired saves that vary this word and identify the Extrude setting or record that supplies it. A typed two-sided save for each face-extend option. A thin Extrude with this word in a scope with eleven-byte references.
+**Need.** Paired saves that vary this word and identify the Extrude setting or record that supplies it. A two-sided save for each face-extend option. A thin Extrude with this word in a scope with eleven-byte references.
 
-**Note.** The decoder retains the word and its offset. It also reads a typed one-sided or two-sided distance form that stores target option `0` and a nonzero last word, and retains the last word when the side-two taper slot is absent or names a scope member. Another taper slot leaves the last word unread and uncharged. Neutral projection uses the stored distances and reports `feature.extrude-opaque-distance-word-assumed`. In a scope with eleven-byte references, the decoder reads the thin-wall block in its usual place behind the word. A block with thin flag `1` charges the same loss again, and a block that does not read charges `feature.extrude-wall-block-unparsed`.
+**Note.** The decoder retains the word and its offset. It also reads a typed one-sided or two-sided distance form that stores target option `0` and a nonzero last word, and retains the last word when the side-two taper slot is absent or names a scope member. Another taper slot leaves the last word unread and uncharged. Neutral projection uses the stored distances and reports `feature.extrude-opaque-distance-word-assumed`. In a scope of a type version after `6` with eleven-byte references, the decoder reads the thin-wall block in its usual place behind the word. A block with thin flag `1` charges the same loss again, and a block that does not read charges `feature.extrude-wall-block-unparsed`.
 
 ### DR-880. Typed timeline-owned Base Feature body pairing
 

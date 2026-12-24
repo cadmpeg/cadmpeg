@@ -687,7 +687,10 @@ position. The features up to and including that feature are built. The
 listed features after it are rolled back. When the identifier is the last
 listed feature, no feature is rolled back. The navigator order gives this
 position even when the referenced object is unreadable: decoded features
-after that entry are rolled back. The `CLSID_JMPartOwner` object
+after that entry are rolled back. When the identifier names no entry of the
+navigator, the decoder charges `feature.rollback-unread` and states no
+rollback: the stored bodies are the state after the timeline, at a rollback
+that is not stated (cadir-v11.md §5.3). The `CLSID_JMPartOwner` object
 stores the same position: after the ASCII text
 `JMTransmigrateAssocFunction` and its zero byte, the `u32` values at offsets
 60, 64 and 68 are `16`, `0x80000000` and the identifier of the last built
@@ -1354,6 +1357,9 @@ loss text names the assumption (DR-4541).
 A protrusion adds material to the part body and a cutout removes material
 from it. The feature stores no target body. A protrusion that is the first
 function or pattern feature in the feature order (§4) creates the part body.
+A suppressed feature makes no body, so the first protrusion that is not
+suppressed also creates it when all earlier features of these kinds are
+suppressed.
 
 ### 6.2 Extent kind and side
 
@@ -2575,6 +2581,9 @@ after that size word. A reader can take a site's document path from
 `Attachments` when the site's `JSite<N>/\x01Ole` stream is absent or
 unreadable.
 
+A site states one external product definition. Where its link does not read,
+the definition has no path and states `unstated: members`.
+
 ### 9.4 Occurrence structure list
 
 The stream `Preview/Structure/IOT` lists the occurrences that take part in
@@ -2661,6 +2670,12 @@ An object of class `CLSID_JAsmGroundConstraint` or `JAsmGroundConstraint` stores
 The values at offsets 12, 84 and 108 equal the placement words of the
 grounded occurrence (§9.2). An occurrence has a ground relation if and only
 if its state word is `2`. An assembly can ground several occurrences.
+
+A ground relation is the grounding of its occurrence and no joint. Where the
+relation and the state word disagree, the state word holds and the decode adds
+`assembly.ground-disagrees`. An occurrence whose state word is none of `1`, `2`
+and `4` is grounded where it has a ground relation, and an occurrence whose
+placement words do not read takes the placement of its ground relation.
 
 ### 9.7 Placement relations
 

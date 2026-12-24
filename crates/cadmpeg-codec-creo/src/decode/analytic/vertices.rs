@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::container::ContainerScan;
@@ -20,8 +20,7 @@ use super::super::surfaces::intersection_resolve::{
 
 use super::edges::{nonperiodic_nurbs_endpoint_points, planar_conic_equation, PlanarConicEquation};
 use super::equations::{
-    common_plane_conic_parameters, plane_intersection_line, CarrierEquation, PlaneConicEquation,
-    PlaneEquation,
+    common_plane_conic_parameters, CarrierEquation, PlaneConicEquation, PlaneEquation,
 };
 use super::pcurves::{
     cap_ruling_zero_stations, directed_pcurve_points, pcurve_edge_endpoint_evidence_with_carriers,
@@ -351,29 +350,12 @@ fn conic_conic_intersections(
     let Some(second_equation) = planar_conic_equation(second) else {
         return Ok(Vec::new());
     };
-    let normal_cross = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(first_equation.normal)
-            .cross(cadmpeg_ir::math::Vector3::from(second_equation.normal)),
-    );
-    if dot(normal_cross, normal_cross) > 1e-18 {
-        let Some((origin, direction)) = plane_intersection_line(
-            PlaneEquation {
-                origin: first_equation.origin,
-                normal: first_equation.normal,
-            },
-            PlaneEquation {
-                origin: second_equation.origin,
-                normal: second_equation.normal,
-            },
-        ) else {
-            return Ok(Vec::new());
-        };
-        let Ok(line) = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::from(origin),
-            Vector3::from(direction),
-        ) else {
-            return Ok(Vec::new());
-        };
+    let [first_plane, second_plane] =
+        [&first_equation, &second_equation].map(|equation| PlaneEquation {
+            origin: equation.origin,
+            normal: equation.normal,
+        });
+    if let Some(line) = first_plane.line_with(second_plane) {
         let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(line));
         let mut points = line_conic_intersections(&line, first);
         points.retain(|point| curve_contains_points(second, [*point, *point]));
@@ -643,7 +625,7 @@ pub(in crate::decode) fn solve_topological_vertices(
         }
         pcurve_constraints.push((vertices, points, ordered, complete, authoritative));
     }
-    let zero_stations = cap_ruling_zero_stations(ctx, scan, ir, source_carriers)?;
+    let zero_stations = cap_ruling_zero_stations(scan, ir, source_carriers);
     let mut partial_points = Vec::new();
     if !zero_stations.is_empty() {
         for row in &topology_rows {

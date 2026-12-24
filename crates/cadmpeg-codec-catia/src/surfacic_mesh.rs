@@ -20,7 +20,7 @@ use crate::display_mesh::TopologyIndex;
 use crate::face_carrier::FaceCarrier;
 use crate::families::standard::point_run::parse_count;
 use crate::loss::CatiaLossCode;
-use crate::surface_distance::{box_holds, point_box, solved_distance, vertex_rounding};
+use crate::surface_distance::{box_holds, point_box, vertex_rounding};
 use crate::visualization_table::{TrimChain, VisualizationTable, VisualizationTables};
 
 // resource-cap: MAX_VERTICES = 2
@@ -43,14 +43,13 @@ const E5_FACE: &str = "catia:e5:face#";
 /// transferred faces each withhold only the mesh that fails. Returns whether
 /// the tables of `source` were emitted or reported.
 pub(crate) fn attach(
-    ctx: &DecodeContext<'_>,
     tables: &VisualizationTables,
     source: &[u8],
     ir: &mut CadIr,
     report: &mut DecodeBody,
-) -> Result<bool, cadmpeg_core::CodecError> {
+) -> bool {
     if !ir.model.tessellations.is_empty() {
-        return Ok(false);
+        return false;
     }
     let mut unread = 0u64;
     let mut read = Vec::new();
@@ -68,7 +67,7 @@ pub(crate) fn attach(
         }
     }
     let held = if stored_vertices_on_mesh(source, &read) {
-        meshes_hold_faces(ctx, ir, &read)?
+        meshes_hold_faces(ir, &read)
     } else {
         vec![false; read.len()]
     };
@@ -88,7 +87,7 @@ pub(crate) fn attach(
                 .with_count(unread),
         );
     }
-    Ok(unread > 0 || !ir.model.tessellations.is_empty())
+    unread > 0 || !ir.model.tessellations.is_empty()
 }
 
 /// The display meshes that bind to the transferred faces of an E5 part.
@@ -781,14 +780,10 @@ fn mesh_holds(tessellation: &Tessellation) -> bool {
 /// none does, the meshes of those groups fail. A face with fewer than three
 /// distinct loop vertices, or with a carrier other than an analytic surface,
 /// is not evidence.
-fn meshes_hold_faces(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    meshes: &[Tessellation],
-) -> Result<Vec<bool>, cadmpeg_core::decode::ResourceLimit> {
+fn meshes_hold_faces(ir: &CadIr, meshes: &[Tessellation]) -> Vec<bool> {
     let mut holds = vec![true; meshes.len()];
     if ir.geometry.faces.is_empty() {
-        return Ok(holds);
+        return holds;
     }
     let mut points: Vec<Point3> = Vec::new();
     let mut groups: Vec<(usize, BTreeSet<usize>)> = Vec::new();
@@ -848,7 +843,7 @@ fn meshes_hold_faces(
         let candidates = candidates.unwrap_or_default();
         let mut displayed = candidates.is_empty();
         for &group in &candidates {
-            if points_on_surface(ctx, surface, groups[group].1.iter().map(|&at| points[at]))? {
+            if points_on_surface(surface, groups[group].1.iter().map(|&at| points[at])) {
                 displayed = true;
                 break;
             }
@@ -859,7 +854,7 @@ fn meshes_hold_faces(
             }
         }
     }
-    Ok(holds)
+    holds
 }
 
 const fn is_analytic(solved: &SolvedSurfaceGeometry) -> bool {
@@ -892,122 +887,14 @@ fn has_three_distinct(points: &[Point3]) -> bool {
 }
 
 fn points_on_surface(
-    ctx: &DecodeContext<'_>,
     surface: &SolvedSurfaceGeometry,
-    points: impl Iterator<Item = Point3>,
-) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
-    for point in points {
-        let allowance = INCIDENCE_MM + vertex_rounding(point);
-        if analytic_distance(ctx, surface, point)?.is_none_or(|distance| distance > allowance) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// Distance of `point` from a surface that has a closed-form inverse.
-pub(crate) fn analytic_distance(
-    ctx: &DecodeContext<'_>,
-    solved: &SolvedSurfaceGeometry,
-    point: Point3,
-) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
-    match solved {
-        SolvedSurfaceGeometry::Plane(plane) => Ok(plane_distance(plane, point)),
-        SolvedSurfaceGeometry::Cylinder(cylinder) => Ok(cylinder_distance(cylinder, point)),
-        SolvedSurfaceGeometry::Sphere(sphere) => Ok(sphere_distance(sphere, point)),
-        SolvedSurfaceGeometry::Torus(torus) => Ok(torus_distance(torus, point)),
-        SolvedSurfaceGeometry::Cone(cone) if cone.ratio().get() == 1.0 => {
-            if let Some(distance) = circular_cone_distance(cone, point) {
-                Ok(Some(distance))
-            } else {
-                solved_distance(ctx, solved, point)
-            }
-        }
-        SolvedSurfaceGeometry::Cone(_) | SolvedSurfaceGeometry::Transformed(_) => {
-            solved_distance(ctx, solved, point)
-        }
-        SolvedSurfaceGeometry::Nurbs(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => Ok(None),
-    }
-}
-
-fn plane_distance(
-    plane: &cadmpeg_ir::geometry::analytic::PlaneSurface,
-    point: Point3,
-) -> Option<f64> {
-    let origin = plane.origin().get();
-    let normal = *plane.frame().axis().as_raw();
-    let distance = point.vector_from(origin).dot(normal).abs();
-    distance.is_finite().then_some(distance)
-}
-
-fn axis_height_radial(
-    origin: Point3,
-    axis: cadmpeg_ir::math::Vector3,
-    point: Point3,
-) -> (f64, f64) {
-    let offset = point.vector_from(origin);
-    let height = offset.dot(axis);
-    let radial = cadmpeg_ir::math::Vector3::new(
-        offset.x - height * axis.x,
-        offset.y - height * axis.y,
-        offset.z - height * axis.z,
-    )
-    .norm();
-    (height, radial)
-}
-
-fn cylinder_distance(
-    cylinder: &cadmpeg_ir::geometry::analytic::CylinderSurface,
-    point: Point3,
-) -> Option<f64> {
-    let (_, radial) = axis_height_radial(
-        cylinder.origin().get(),
-        *cylinder.frame().axis().as_raw(),
-        point,
-    );
-    let distance = (radial - cylinder.radius().get()).abs();
-    distance.is_finite().then_some(distance)
-}
-
-fn sphere_distance(
-    sphere: &cadmpeg_ir::geometry::analytic::SphereSurface,
-    point: Point3,
-) -> Option<f64> {
-    let distance = (point.distance(sphere.center().get()) - sphere.radius().get().abs()).abs();
-    distance.is_finite().then_some(distance)
-}
-
-fn torus_distance(
-    torus: &cadmpeg_ir::geometry::analytic::TorusSurface,
-    point: Point3,
-) -> Option<f64> {
-    let (height, radial) =
-        axis_height_radial(torus.center().get(), *torus.frame().axis().as_raw(), point);
-    let (major, minor) = (torus.major_radius().get(), torus.minor_radius().get().abs());
-    // A tube wider than the ring has an inner sheet across the axis.
-    let distance = [radial - major, radial + major]
-        .map(|arm| (arm.hypot(height) - minor).abs())
-        .into_iter()
-        .fold(f64::INFINITY, f64::min);
-    distance.is_finite().then_some(distance)
-}
-
-fn circular_cone_distance(
-    cone: &cadmpeg_ir::geometry::analytic::ConeSurface,
-    point: Point3,
-) -> Option<f64> {
-    let half = cone.half_angle().get();
-    let tangent = half.tan();
-    if !tangent.is_finite() {
-        return None;
-    }
-    let (height, radial) =
-        axis_height_radial(cone.origin().get(), *cone.frame().axis().as_raw(), point);
-    let section = (cone.radius().get() + height * tangent).abs();
-    let distance = (radial - section).abs() * half.cos().abs();
-    distance.is_finite().then_some(distance)
+    mut points: impl Iterator<Item = Point3>,
+) -> bool {
+    points.all(|point| {
+        surface
+            .signed_distance(point)
+            .is_some_and(|distance| distance.abs() <= INCIDENCE_MM + vertex_rounding(point))
+    })
 }
 
 fn stored_vertices_on_mesh(main: &[u8], tessellations: &[Tessellation]) -> bool {
@@ -1184,10 +1071,7 @@ fn cell_coord(value: f64) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        analytic_distance, attach, points_on_surface, read_e5, Point3, SolvedSurfaceGeometry,
-        INCIDENCE_MM,
-    };
+    use super::{attach, points_on_surface, read_e5, Point3, SolvedSurfaceGeometry, INCIDENCE_MM};
     use crate::families::standard::trim_packet::handle_width;
     use crate::visualization_table::VisualizationTables;
     use cadmpeg_ir::codec::DecodeBody;
@@ -1195,61 +1079,6 @@ mod tests {
     use cadmpeg_ir::report::decode::DecodeTransfer;
 
     use crate::loss::CatiaLossCode;
-
-    #[test]
-    fn a_cone_measures_points_at_and_behind_its_apex() {
-        let cone = SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-                1.0,
-                std::f64::consts::FRAC_PI_4,
-            )
-            .expect("cone"),
-        );
-        for (point, expected) in [
-            (Point3::new(0.0, 0.0, -1.0), 0.0),
-            (Point3::new(0.0, 0.0, 0.0), std::f64::consts::FRAC_1_SQRT_2),
-            (Point3::new(2.0, 0.0, 1.0), 0.0),
-            (Point3::new(1.0, 0.0, -2.0), 0.0),
-        ] {
-            let distance = crate::test_support::with_service_context(|ctx| {
-                analytic_distance(ctx, &cone, point)
-            })
-            .expect("measure")
-            .expect("distance");
-            assert!((distance - expected).abs() <= 1e-12, "{point:?}");
-        }
-    }
-
-    #[test]
-    fn a_torus_wider_than_its_ring_measures_both_sheets() {
-        let torus = SolvedSurfaceGeometry::Torus(
-            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-                5.0,
-            )
-            .expect("torus"),
-        );
-        for (point, expected) in [
-            (Point3::new(7.0, 0.0, 0.0), 0.0),
-            (Point3::new(3.0, 0.0, 0.0), 0.0),
-            (Point3::new(1.0, 0.0, 4.0), 0.0),
-            (Point3::new(3.5, 0.0, 0.0), 0.5),
-        ] {
-            let distance = crate::test_support::with_service_context(|ctx| {
-                analytic_distance(ctx, &torus, point)
-            })
-            .expect("measure")
-            .expect("distance");
-            assert!((distance - expected).abs() <= 1e-12, "{point:?}");
-        }
-    }
 
     fn report() -> DecodeBody {
         DecodeBody::new(DecodeTransfer::at(
@@ -1277,7 +1106,7 @@ mod tests {
                 .expect("E5 display")
                 .is_some_and(|display| display.emit(ir, report))
         } else {
-            attach(&ctx, &tables, bytes, ir, report).expect("surfacic attach")
+            attach(&tables, bytes, ir, report)
         }
     }
 
@@ -2370,12 +2199,7 @@ mod tests {
             )
             .expect("plane"),
         );
-        let lies_on = |point: Point3| {
-            crate::test_support::with_service_context(|ctx| {
-                points_on_surface(ctx, &plane, std::iter::once(point))
-            })
-            .expect("service work budget")
-        };
+        let lies_on = |point: Point3| points_on_surface(&plane, std::iter::once(point));
         // One binary32 step along the plane normal, near and far.
         let far = 40_000.0;
         let step = crate::surface_distance::binary32_spacing(far);

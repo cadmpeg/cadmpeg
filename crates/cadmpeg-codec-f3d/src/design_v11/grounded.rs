@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::scope::OccurrenceDesign;
 use cadmpeg_ir::design::selection::{
     Anchor, OccurrencePath, PathStep, PickContext, PickTarget, Picked, SetSelection, StepRef,
 };
@@ -139,13 +138,7 @@ pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote
             scope
                 .occurrences
                 .entry(occurrence.clone())
-                .or_insert_with(|| OccurrenceDesign {
-                    configuration: None,
-                    arrangements: Vec::new(),
-                    grounded: None,
-                    flexible: None,
-                    parameters: BTreeMap::new(),
-                })
+                .or_default()
                 .grounded = Some(*grounded);
         }
     }

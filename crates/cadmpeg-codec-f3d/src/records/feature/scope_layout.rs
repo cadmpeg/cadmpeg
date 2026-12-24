@@ -145,6 +145,19 @@ pub(crate) fn fixed_tail_previous_history_offset(
     }
 }
 
+/// The offset of the preceding history-state identity in a plain tail with a
+/// custom label, where the tail is `unlabeled` bytes long without the code
+/// units of the label. The offset also omits them. The tail stores no
+/// associated and no closing reference.
+pub(crate) fn labeled_tail_previous_history_offset(unlabeled: usize) -> Option<usize> {
+    match unlabeled {
+        72 | 76 => Some(30),
+        77 | 78 => Some(31),
+        87 | 88 => Some(41),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct OrdinaryRigidGroupTail {
     pub(crate) previous_history: usize,

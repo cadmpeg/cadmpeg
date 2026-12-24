@@ -9,8 +9,7 @@ use super::{
 };
 use crate::design::geometry::{
     boundary_use_carrier_indexed, boundary_use_samples_indexed, detached_curves,
-    entities_share_carrier, point_in_polygon, profile_nesting, sketch_geometry_parameter_range,
-    BoundaryCarrier,
+    entities_share_carrier, profile_nesting, sketch_geometry_parameter_range, BoundaryCarrier,
 };
 use crate::design::profiles::{
     PlanarProfileRef, RegionRing, SketchProfileBoundaryUse, SketchProfileRegion,
@@ -23,7 +22,7 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::math::planar::polygon_area_twice;
+use cadmpeg_ir::math::planar::{encloses, polygon_area_twice};
 use cadmpeg_ir::math::Point2;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
@@ -817,7 +816,7 @@ fn own_regions(
                         && size(&rings[*other]) > size(&rings[index])
                         && rings[*other]
                             .first()
-                            .is_some_and(|ring| point_in_polygon(point, ring))
+                            .is_some_and(|ring| encloses(ring.iter().copied(), point))
                 })
                 .min_by(|a, b| size(&rings[*a]).total_cmp(&size(&rings[*b])))
         };
@@ -1197,7 +1196,7 @@ fn area_and_length(
 fn in_rings(point: Point2, rings: &[Vec<Point2>]) -> bool {
     rings
         .iter()
-        .filter(|ring| point_in_polygon(point, ring))
+        .filter(|ring| encloses(ring.iter().copied(), point))
         .count()
         % 2
         == 1

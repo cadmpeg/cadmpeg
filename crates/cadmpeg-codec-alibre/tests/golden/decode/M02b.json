@@ -799,7 +799,7 @@
                     "kind": "input"
                   },
                   "native": [
-                    "alibre:m0@topology-signature:#0"
+                    "alibre:topology-signature:#0"
                   ],
                   "picks": {
                     "kind": "named",
@@ -2353,7 +2353,7 @@
                       "kind": "input"
                     },
                     "native": [
-                      "alibre:m0@topology-signature:#0"
+                      "alibre:topology-signature:#0"
                     ],
                     "picks": {
                       "kind": "named",
@@ -8563,9 +8563,12 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "2f092bc418268b5fea456db314849e364265dd69e7cf434f28a5012913904df7",
+    "content_digest": "9c81c4c47074a8273079364ba42da172edf833dfadcb67a00438a56c77355c3f",
     "decode_digest": "6a371f3283b1d682938234521183a10af7dba505b1ad955df0917a2b0cc21314",
-    "file_digests": {},
+    "file_digests": {
+      "alibre:xref:product-definition#m0": "12957dc3b1666b015a74c36b5b7f92a6cd229b64f263fcc2776022f26dd01b0a",
+      "alibre:xref:product-definition#m1": "894c87f8bfdf52eedf3c1ec56cb94c3e6bf94b663c6bcd5bf4abf660aef4393f"
+    },
     "retained_records": {},
     "unrepresented": []
   }

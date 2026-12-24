@@ -7,6 +7,7 @@ use cadmpeg_ir::eval::nurbs_domain_knots;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
@@ -1024,16 +1025,10 @@ fn curve_orientation(
     else {
         return Ok(None);
     };
-    let evaluated = [start, end];
-    let direct = evaluated[0].distance(endpoints[0]) <= MODEL_POINT_TOLERANCE.get()
-        && evaluated[1].distance(endpoints[1]) <= MODEL_POINT_TOLERANCE.get();
-    let reversed = evaluated[0].distance(endpoints[1]) <= MODEL_POINT_TOLERANCE.get()
-        && evaluated[1].distance(endpoints[0]) <= MODEL_POINT_TOLERANCE.get();
-    Ok(match (direct, reversed) {
-        (true, false) => Some(false),
-        (false, true) => Some(true),
-        _ => None,
-    })
+    Ok(EndMisses::new([start.get(), end.get()], endpoints)
+        .within(MODEL_POINT_TOLERANCE.get())
+        .and_then(EndOrder::sense)
+        .map(|sense| sense == Sense::Reversed))
 }
 
 fn increasing_range(parameters: [f64; 2]) -> Option<[f64; 2]> {

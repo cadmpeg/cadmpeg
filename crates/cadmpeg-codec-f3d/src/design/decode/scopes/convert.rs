@@ -3,7 +3,8 @@
 
 use super::parameter_scope::ParameterScopeSources;
 use super::point_data::POINT_DATA_TYPE_GUID;
-use super::sheet_metal_rule::{local, rule_values, typed, Types};
+use super::sheet_metal_rule::{local, rule_values, typed};
+use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::geometric_relationship::SELECTION_TYPE;
 use crate::records::feature::scope::{
@@ -17,7 +18,7 @@ use cadmpeg_core::decode::View;
 const RULE_NAME_END: &str = "(Convert)";
 const INDEXED_HEADER: usize = 11;
 
-fn is_type(types: &Types<'_>, index: u32, guid: &str) -> bool {
+fn is_type(types: &StreamTypes<'_>, index: u32, guid: &str) -> bool {
     types
         .get(&u64::from(index))
         .is_some_and(|(found, _)| found.eq_ignore_ascii_case(guid))
@@ -27,7 +28,7 @@ fn is_type(types: &Types<'_>, index: u32, guid: &str) -> bool {
 fn recipe<'a>(
     bytes: &'a [u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     selection: u32,
 ) -> Option<&'a [u8]> {
     let (guid, version) = types.get(&u64::from(selection))?;
@@ -60,7 +61,7 @@ fn recipe<'a>(
 fn point_pick_repeats_first_face(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     scope: &DesignParameterScope,
 ) -> bool {
     let members = scope
@@ -83,7 +84,7 @@ fn point_pick_repeats_first_face(
 fn rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
     scope: &DesignParameterScope,
 ) -> Option<DesignConvertRule> {
@@ -130,7 +131,7 @@ fn rule(
 pub(super) fn bind(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
     scopes: &mut [DesignParameterScope],
 ) {

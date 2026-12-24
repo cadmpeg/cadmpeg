@@ -14,10 +14,10 @@ use std::rc::Rc;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::layout::{pvs_header, pvs_stream_entry_head as stream_entry};
-use crate::loss::{give_up_cause, PvzLossCode};
+use crate::loss::PvzLossCode;
 use crate::read::{at, record};
 use atom::StringPool;
 use element::Element;
@@ -406,35 +406,21 @@ fn read_binary(
         match stream.kind {
             stream_type::STRING_POOL | stream_type::STRUCTURE => {}
             stream_type::PROPERTIES => {
-                let applied = expand(ctx, stream)
-                    .and_then(|expanded| Element::read_stream(ctx, expanded))
-                    .and_then(|root| {
-                        properties::apply(
-                            &stream.name,
-                            &root,
-                            &pool,
-                            &mut definitions,
-                            &mut residue,
-                        )
-                    });
-                match applied {
-                    Ok(()) => {}
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(error) => {
-                        let mut part = Part::at(
-                            "pvz",
-                            "pvs-stream",
-                            u64_from_index(stream.payload.start().abs_diff(member.start())),
-                            stream.payload.window(),
-                            [ArenaClass::Model],
-                        )
-                        .in_stream(crate::ids::member_stream_name(name));
-                        if !stream.name.is_empty() {
-                            part = part.named(stream.name.as_str());
-                        }
-                        given_up.push(ctx.give_up_part(part, give_up_cause(&error), error)?);
-                    }
+                let mut part = Part::at(
+                    "pvz",
+                    "pvs-stream",
+                    u64_from_index(stream.payload.start().abs_diff(member.start())),
+                    stream.payload.window(),
+                    [ArenaClass::Model],
+                )
+                .in_stream(crate::ids::member_stream_name(name));
+                if !stream.name.is_empty() {
+                    part = part.named(stream.name.as_str());
                 }
+                ctx.decode_part(part, Cause::Unreadable, &mut given_up, || {
+                    let root = Element::read_stream(ctx, expand(ctx, stream)?)?;
+                    properties::apply(&stream.name, &root, &pool, &mut definitions, &mut residue)
+                })?;
             }
             other => residue.skipped_streams.push(format!(
                 "stream {:?} of undefined type {other} ({} stored bytes) was not decoded",

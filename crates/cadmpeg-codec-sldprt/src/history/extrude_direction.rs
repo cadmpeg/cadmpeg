@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::math::planar::ray_crosses;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::tessellation::Tessellation;
@@ -630,12 +631,7 @@ fn evidence(
                     }
                     let coedge = coedges.get(cid)?;
                     let edge = edges.get(&coedge.edge)?;
-                    let ends = edge.ends.as_ref()?;
-                    let (a, b) = if coedge.sense == Sense::Reversed {
-                        (&ends.end, &ends.start)
-                    } else {
-                        (&ends.start, &ends.end)
-                    };
+                    let (a, b) = edge.ends.as_ref()?.along(coedge.sense);
                     let ap = transform.apply_point(*points.get(vertices.get(a)?)?)?.get();
                     let bp = transform.apply_point(*points.get(vertices.get(b)?)?)?.get();
                     cap.vertices.extend([ap, bp]);
@@ -814,10 +810,7 @@ impl Cap {
                 {
                     return true;
                 }
-                if (a.v > p.v) != (b.v > p.v) && p.u < (b.u - a.u) * (p.v - a.v) / (b.v - a.v) + a.u
-                {
-                    inside = !inside;
-                }
+                inside ^= ray_crosses(p, a, b);
             }
         }
         inside

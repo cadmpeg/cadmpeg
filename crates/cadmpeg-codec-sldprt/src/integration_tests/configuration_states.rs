@@ -277,12 +277,6 @@ fn a_part_written_without_its_source_holds_the_active_configuration_alone() {
         .map(|configuration| &configuration.id)
         .filter(|id| Some(*id) != active.as_ref())
         .map(ToString::to_string)
-        .chain(
-            ir.design
-                .evaluations
-                .iter()
-                .map(|evaluation| evaluation.id.to_string()),
-        )
     {
         assert!(
             losses.iter().any(|loss| {
@@ -292,6 +286,14 @@ fn a_part_written_without_its_source_holds_the_active_configuration_alone() {
             "{id}: {losses:#?}"
         );
     }
+    assert!(!ir.design.evaluations.is_empty());
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted"
+                && loss.message.contains("`design.evaluations`")
+        }),
+        "{losses:#?}"
+    );
 }
 
 /// The two configurations of [`two_configurations`], with the partition of
@@ -399,7 +401,7 @@ fn an_edit_beside_a_coarser_configuration_patches_the_active_partition() {
     let mut partitions = outer_header();
     partitions.extend(make_block(0x20, "Contents/Config-0-Partition", &first));
     partitions.extend(make_block(0x21, "Contents/Config-1-Partition", &second));
-    let mut result = decode(two_configurations_of(partitions));
+    let mut result = decode(native_envelope_fixture(&two_configurations_of(partitions)));
     assert_eq!(
         Some(result.ir().tolerances.linear),
         cadmpeg_parasolid::precision::linear_precision(1.0e-6)

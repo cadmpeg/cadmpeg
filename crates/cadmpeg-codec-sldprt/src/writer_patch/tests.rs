@@ -46,7 +46,7 @@ fn native_patch_edits_nurbs_surfaces_beside_untyped_surfaces() {
 
     let decoded = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
+            &mut Cursor::new(native_envelope_fixture(&sldprt_with_body(&body))),
             &DecodeOptions::default(),
         )
         .unwrap();
@@ -169,7 +169,10 @@ fn native_patch_edits_points_without_dropping_untyped_surfaces() {
     let mut source = sldprt_with_body(&body);
     source.extend(make_block(0x21, "Contents/Config-0-Deltas", &deltas));
     let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
     let moved = decoded.ir_mut().geometry.points[1].position().get();
@@ -232,7 +235,7 @@ fn native_patch_falls_back_for_a_moved_point_with_no_source_position() {
         .unwrap();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let input = SourceInput::new(image);
-    let source = Some(input.image(&ctx).unwrap());
+    let source = Some((input.image(&ctx).unwrap(), decoded.ir()));
     let mut moved = decoded.ir().clone();
     let point = &mut moved.geometry.points[1];
     let position = point.position().get();
@@ -293,7 +296,7 @@ fn native_patch_edits_analytic_carriers_beside_untyped_surfaces() {
 
     let decoded = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
+            &mut Cursor::new(native_envelope_fixture(&sldprt_with_body(&body))),
             &DecodeOptions::default(),
         )
         .unwrap();
@@ -527,7 +530,7 @@ fn opaque_curve_is_retained_and_does_not_block_point_edits() {
     let body = nodes.stream_body();
     let decoded = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
+            &mut Cursor::new(native_envelope_fixture(&sldprt_with_body(&body))),
             &DecodeOptions::default(),
         )
         .unwrap();
@@ -676,50 +679,57 @@ fn native_patch_refuses_a_baseline_its_own_decoder_refuses() {
     );
 }
 
+/// The patch replaces the positions and the carrier values of the partition.
+/// An edit of anything else of the B-rep beside a carrier that a new partition
+/// cannot hold must leave the patch, or the file would keep the stored value.
 #[test]
-fn partition_graph_comparison_includes_pcurve_geometry_and_face_colours() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let pcurve = cadmpeg_ir::geometry::pcurve::Pcurve {
-        id: "test:model:pcurve#patch".try_into().unwrap(),
-        geometry: cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                cadmpeg_ir::math::Point2::new(1.0, 0.0),
+fn a_partition_patch_declines_an_edit_that_it_does_not_write() {
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+
+    let decoded = EditableDecodeResult::from(
+        SldprtCodec
+            .decode(
+                &mut Cursor::new(sldprt_with_body(&untyped_triangle_body())),
+                &DecodeOptions::default(),
             )
             .unwrap(),
-        ),
-        metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-    };
-    ir.geometry.pcurves.push(pcurve);
-    let native = crate::brep::site::Brep {
-        bodies: ir.geometry.bodies.clone(),
-        regions: ir.geometry.regions.clone(),
-        shells: ir.geometry.shells.clone(),
-        faces: ir.geometry.faces.clone(),
-        loops: ir.geometry.loops.clone(),
-        coedges: ir.geometry.coedges.clone(),
-        edges: ir.geometry.edges.clone(),
-        vertices: ir.geometry.vertices.clone(),
-        points: ir.geometry.points.clone(),
-        surfaces: ir.geometry.surfaces.clone(),
-        curves: ir.geometry.curves.clone(),
-        pcurves: ir.geometry.pcurves.clone(),
-        ..crate::brep::site::Brep::default()
-    };
-    assert!(super::same_graph(&ir, &native));
-    let baseline = ir.clone();
-    ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
-        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-            cadmpeg_ir::math::Point2::new(2.0, 0.0),
-            cadmpeg_ir::math::Point2::new(1.0, 0.0),
-        )
-        .unwrap(),
     );
-    assert!(!super::same_graph(&ir, &native));
-    ir = baseline;
-    ir.geometry.faces[0].color =
-        Some(cadmpeg_ir::topology::Color::new(0.2, 0.3, 0.4, 1.0).unwrap());
-    assert!(!super::same_graph(&ir, &native));
+    let records = crate::source_records(decoded.ir(), decoded.source_fidelity()).unwrap();
+    let annotations = &decoded.source_fidelity().annotations;
+    let image = records
+        .iter()
+        .find(|record| record.id.as_str() == crate::SOURCE_IMAGE_ID)
+        .and_then(|record| record.data)
+        .unwrap();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let input = SourceInput::new(image);
+    let source = Some((input.image(&ctx).unwrap(), decoded.ir()));
+    let patched = |edit: &dyn Fn(&mut cadmpeg_ir::document::Topology)| {
+        let mut ir = decoded.ir().clone();
+        edit(&mut ir.geometry);
+        super::patch_partition(&ir, annotations, source, 0.001, &ctx)
+            .unwrap()
+            .is_some()
+    };
+    let tolerance = cadmpeg_ir::scalar::PositiveLength::new(0.5);
+
+    assert!(patched(&|_| ()));
+    assert!(!patched(&|geometry| geometry.edges[0].tolerance = tolerance));
+    assert!(!patched(
+        &|geometry| geometry.vertices[0].tolerance = tolerance
+    ));
+    assert!(!patched(&|geometry| geometry.faces[0].tolerance = tolerance));
+    assert!(!patched(&|geometry| {
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record }) =
+            &mut geometry.surfaces[0].geometry
+        else {
+            panic!("the fixture has an untyped surface");
+        };
+        *record = match record {
+            Some(_) => None,
+            None => Some("test:model:unknown#edited".try_into().unwrap()),
+        };
+    }));
 }
 
 #[test]
@@ -744,7 +754,7 @@ fn native_partition_patch_refuses_changed_face_colours_and_pcurves() {
         .unwrap();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let input = SourceInput::new(image);
-    let source = Some(input.image(&ctx).unwrap());
+    let source = Some((input.image(&ctx).unwrap(), decoded.ir()));
     assert!(
         super::patch_partition(decoded.ir(), annotations, source, 0.001, &ctx)
             .unwrap()
@@ -822,7 +832,11 @@ fn every_pass_of_a_write_patches_against_one_partition_decode() {
             .find(|record| record.id.as_str() == crate::SOURCE_IMAGE_ID)
             .and_then(|record| record.data)
             .map(SourceInput::new);
-        let source = input.as_ref().map(|input| input.image(&ctx)).transpose()?;
+        let source = input
+            .as_ref()
+            .map(|input| input.image(&ctx))
+            .transpose()?
+            .map(|image| (image, decoded.ir()));
         (0..count)
             .map(|_| {
                 super::patch_partition(decoded.ir(), annotations, source, 0.001, &ctx)
