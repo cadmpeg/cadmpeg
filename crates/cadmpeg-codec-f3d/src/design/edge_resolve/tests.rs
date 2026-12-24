@@ -25,6 +25,7 @@ use crate::records::topology::edge_identity::DesignEdgeIdentityOperand;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::ids::EdgeId;
+use std::collections::HashMap;
 
 fn identity(record_index: u32, candidates: &[(i64, f64)]) -> DesignEdgeIdentityOperand {
     json::from_value(cadmpeg_core::json!({
@@ -170,7 +171,7 @@ fn a_group_takes_the_edges_that_its_records_show() {
                 parameters: &[],
                 boundaries: &[],
             },
-            &[],
+            (&[], &HashMap::new()),
             &mut Vec::new(),
         )
     })
