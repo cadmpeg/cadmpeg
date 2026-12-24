@@ -131,11 +131,11 @@ pub(crate) fn resolve(
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
-    let resolved = resolve_scopes(ir, None, records, std::slice::from_ref(request))?;
-    Ok(resolved
-        .into_iter()
-        .flat_map(|picks| picks.settle(marks, losses))
-        .collect())
+    let mut cleared = BTreeSet::new();
+    for picks in resolve_scopes(ir, None, records, std::slice::from_ref(request))? {
+        cleared.extend(picks.settle(marks, losses));
+    }
+    Ok(cleared)
 }
 
 /// Resolve the picks of each scope of `requests` in `ir`, on the idle worker
