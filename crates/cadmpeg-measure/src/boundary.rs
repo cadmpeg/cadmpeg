@@ -14,6 +14,7 @@ pub(crate) mod piece;
 use crate::FastMap;
 use std::sync::Arc;
 
+use cadmpeg_ir::geometry::periods::{joint, pole_travel};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::loop_order::LoopOrderError;
 use cadmpeg_ir::topology::{Coedge, Face, Loop, LoopBoundary, Sense};
@@ -409,7 +410,7 @@ impl<'ir> FaceFrame<'_, 'ir> {
                 if let Some(previous) = pieces.last() {
                     let from = previous.end_uv(eval, self.chart)?;
                     let to = piece.start_uv(eval, self.chart)?;
-                    piece.shift = lift(periods, from, to);
+                    piece.shift = joint(from, to, periods).shift;
                     let to = piece.start_uv(eval, self.chart)?;
                     let end = previous.end_point(eval)?;
                     let ends = JunctionEnds {
@@ -580,12 +581,11 @@ impl<'ir> FaceFrame<'_, 'ir> {
             arrival > 0.0
         };
         let period = std::f64::consts::TAU;
-        let keeping = match declared_normal(self.face, Some(self.chart)) {
-            NormalReading::Reversed => -1.0,
-            _ => 1.0,
-        };
-        let direction = if upper { -keeping } else { keeping };
-        let amount = (direction * jump).rem_euclid(period);
+        let reversed = matches!(
+            declared_normal(self.face, Some(self.chart)),
+            NormalReading::Reversed
+        );
+        let (direction, amount) = pole_travel(0.0, jump, upper, reversed);
         let allowance = self
             .owners
             .ir
@@ -906,12 +906,4 @@ fn close_through_singular_line(pieces: &mut [Piece<'_>], net_shift: &mut [i32; 2
         }
     }
     net_shift[0] = 0;
-}
-
-/// The period multiples that bring `to` nearest `from`.
-fn lift(periods: [Option<f64>; 2], from: [f64; 2], to: [f64; 2]) -> [f64; 2] {
-    std::array::from_fn(|direction| match periods[direction] {
-        Some(period) => ((from[direction] - to[direction]) / period).round() * period,
-        None => 0.0,
-    })
 }

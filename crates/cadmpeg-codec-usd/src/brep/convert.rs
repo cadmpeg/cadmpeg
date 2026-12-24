@@ -14,7 +14,10 @@ use super::{
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
 use cadmpeg_core::parallelism::{Ordered, Schedule};
+use cadmpeg_ir::geometry::nurbs::sides::{NaturalBoundary, SIDE_CORNERS};
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::reflected_knots;
 
@@ -477,6 +480,9 @@ fn exact_points(
         .iter()
         .filter_map(|index| brep.loops.get(*index))
     {
+        let mut walk = LoopWalk::new(std::array::from_fn(|axis| {
+            (axis < periodic_axes(surface)).then_some(std::f64::consts::TAU)
+        }));
         let mut end: Option<[f64; 2]> = None;
         let mut begin: Option<[f64; 2]> = None;
         let mut u_span = EMPTY;
@@ -505,26 +511,17 @@ fn exact_points(
                 tolerance,
                 analytic,
             )?;
-            let start = *samples.first()?;
+            let ends = [*samples.first()?, *samples.last()?];
             let first = if oriented.orientation {
                 range[0]
             } else {
                 range[1]
             };
-            pole |= on_axis(surface, evaluate(curve, first)?);
-            let shift = match end {
-                Some(end) if !on_axis(surface, evaluate(curve, first)?) => {
-                    std::array::from_fn(|axis| {
-                        if axis < periodic_axes(surface) {
-                            ((end[axis] - start[axis]) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU
-                        } else {
-                            0.0
-                        }
-                    })
-                }
-                _ => [0.0; 2],
-            };
+            if on_axis(surface, evaluate(curve, first)?) {
+                pole = true;
+                walk.break_off();
+            }
+            let shift = walk.step(ends).shift;
             if shift != [0.0; 2] {
                 samples = shifted(&samples, shift);
                 turns.push((*index, shift));
@@ -1029,15 +1026,8 @@ fn face_box(
     let full = [0.0, std::f64::consts::TAU];
     let latitude = [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2];
     let missing = || format!("face {face} has no parameter range");
-    let (band, mut turns) = torus_band::tube_band(
-        brep,
-        face,
-        surface,
-        converted,
-        tolerance,
-        turns,
-        exact_loops.as_deref(),
-    )?;
+    let (band, mut turns) =
+        torus_band::tube_band(brep, face, surface, turns, exact_loops.as_deref())?;
     let v_torus = if band.is_none() {
         exact_loops
             .as_deref()
@@ -1499,10 +1489,7 @@ fn inverse(surface: &AnalyticSurface, point: V3, guide: [f64; 2]) -> Option<[f64
     let d = sub(point, origin);
     let (dx, dy, dz) = (dot(d, x_axis), dot(d, y_axis), dot(d, z_axis));
     let radial = dx.portable_hypot(dy);
-    let branch = |angle: f64, near: f64| {
-        let turns = ((near - angle) / std::f64::consts::TAU).round();
-        angle + turns * std::f64::consts::TAU
-    };
+    let branch = |angle: f64, near: f64| nearest_turn(angle, near, std::f64::consts::TAU);
     let param = |position: usize| surface.params.get(position).copied();
     // A section of negative radius has at `u` the point opposite to the one
     // that a positive radius has there.
@@ -2726,7 +2713,7 @@ fn oriented_pcurve(
             && edge.curve.is_some_and(|(_, curve)| {
                 out.nurbs_curves
                     .get(curve)
-                    .is_some_and(|curve| collapsed(curve, out.tolerance))
+                    .is_some_and(|curve| curve.collapsed(out.tolerance))
             })
     });
     if collapsed_edge {
@@ -2855,15 +2842,6 @@ fn boundary_curve(
     })
 }
 
-/// Whether every control point of `curve` lies within `tolerance` of its
-/// first.
-fn collapsed(curve: &NurbsCurveRecord<3>, tolerance: f64) -> bool {
-    curve.points.iter().all(|point| {
-        let gap = sub(*point, curve.points[0]);
-        dot(gap, gap).sqrt() <= tolerance
-    })
-}
-
 /// Cell coordinates below this keep the rounding of a cell far below one
 /// cell, so that two points within the tolerance lie in adjacent cells.
 const GRID_REACH: f64 = 1_099_511_627_776.0;
@@ -2949,26 +2927,13 @@ fn boundary_loop(
     let surface = brep.nurbs_surfaces.get(face).cloned().ok_or_else(refused)?;
     let domain = surface_domain(&surface).ok_or_else(refused)?;
     let tolerance = brep.tolerance;
-    // The sides in counterclockwise order about N: (axis, high end of the
-    // other direction, runs forward along its axis).
-    let sides = [
-        (0, false, true),
-        (1, true, true),
-        (0, true, false),
-        (1, false, false),
-    ];
-    let curves: Vec<NurbsCurveRecord<3>> = sides
-        .iter()
-        .map(|(axis, high, _)| boundary_curve(&surface, *axis, *high))
+    // The free axis of each side and whether it lies at the high end of the
+    // other one.
+    let curves: Vec<NurbsCurveRecord<3>> = [(0, false), (1, true), (0, true), (1, false)]
+        .into_iter()
+        .map(|(axis, high)| boundary_curve(&surface, axis, high))
         .collect::<Option<_>>()
         .ok_or_else(refused)?;
-    let same = |a: &NurbsCurveRecord<3>, b: &NurbsCurveRecord<3>| {
-        a.points.len() == b.points.len()
-            && a.points.iter().zip(&b.points).all(|(p, q)| {
-                let gap = sub(*p, *q);
-                dot(gap, gap).sqrt() <= tolerance
-            })
-    };
     let mut vertex = |brep: &mut Brep, point: V3| -> usize {
         if let Some(found) = grid.first_near(&brep.vertices, point) {
             return found;
@@ -2977,58 +2942,44 @@ fn boundary_loop(
         brep.vertices.len() - 1
     };
     let same_sense = brep.faces[face].same_sense;
-    // The record loop goes counterclockwise about the outward normal: the
-    // sides in reverse when the face normal opposes N.
-    let order: [usize; 4] = if same_sense {
-        [0, 1, 2, 3]
-    } else {
-        [3, 2, 1, 0]
-    };
+    let boundary = NaturalBoundary::new(
+        std::array::from_fn(|side| curves[side].collapsed(tolerance)),
+        std::array::from_fn(|side| curves[side].same_side(&curves[side + 2], tolerance)),
+        same_sense,
+    );
     let mut edges: [Option<usize>; 4] = [None; 4];
-    for position in order {
-        let curve = &curves[position];
-        if collapsed(curve, tolerance) {
-            continue;
-        }
-        let opposite = (position + 2) % 4;
-        if let Some(seam) = edges[opposite].filter(|_| same(curve, &curves[opposite])) {
-            edges[position] = Some(seam);
-            continue;
-        }
-        let start = vertex(brep, *curve.points.first().ok_or_else(refused)?);
-        let end = vertex(brep, *curve.points.last().ok_or_else(refused)?);
-        let range = [
-            *curve.knots.get(curve.order - 1).ok_or_else(refused)?,
-            *curve.knots.get(curve.points.len()).ok_or_else(refused)?,
-        ];
-        brep.nurbs_curves.push(curve.clone());
-        brep.edges.push(super::EdgeRecord {
-            vertices: [start, end],
-            curve: Some((Catalog::Nurbs, brep.nurbs_curves.len() - 1)),
-            range,
-            same_sense: true,
-            tolerance: None,
-        });
-        edges[position] = Some(brep.edges.len() - 1);
-    }
     let [u, v] = domain;
     let corners = [[u[0], v[0]], [u[1], v[0]], [u[1], v[1]], [u[0], v[1]]];
     let mut oriented = Vec::new();
-    for position in order {
-        let (_, _, forward) = sides[position];
-        let Some(edge) = edges[position] else {
-            continue;
+    for used in boundary.uses() {
+        let edge = if let Some(seam) = edges[used.edge] {
+            seam
+        } else {
+            let curve = &curves[used.edge];
+            let start = vertex(brep, *curve.points.first().ok_or_else(refused)?);
+            let end = vertex(brep, *curve.points.last().ok_or_else(refused)?);
+            let range = [
+                *curve.knots.get(curve.order - 1).ok_or_else(refused)?,
+                *curve.knots.get(curve.points.len()).ok_or_else(refused)?,
+            ];
+            brep.nurbs_curves.push(curve.clone());
+            brep.edges.push(super::EdgeRecord {
+                vertices: [start, end],
+                curve: Some((Catalog::Nurbs, brep.nurbs_curves.len() - 1)),
+                range,
+                same_sense: true,
+                tolerance: None,
+            });
+            *edges[used.edge].insert(brep.edges.len() - 1)
         };
         let pcurve = trimmed.then(|| {
-            let (start, end) = (corners[position], corners[(position + 1) % 4]);
-            let (from, to) = if same_sense {
-                (start, end)
-            } else {
-                (end, start)
-            };
+            let mut points = SIDE_CORNERS[used.side].map(|corner| corners[corner]);
+            if !used.forward {
+                points.reverse();
+            }
             brep.nurbs_pcurves.push(NurbsCurveRecord {
                 order: 2,
-                points: vec![from, to],
+                points: points.to_vec(),
                 weights: vec![1.0, 1.0],
                 knots: vec![0.0, 0.0, 1.0, 1.0],
                 form: Form::Open,
@@ -3037,7 +2988,7 @@ fn boundary_loop(
         });
         brep.oriented_edges.push(super::OrientedEdgeRecord {
             edge,
-            orientation: forward == same_sense,
+            orientation: used.forward,
             pcurve,
         });
         oriented.push(brep.oriented_edges.len() - 1);

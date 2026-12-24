@@ -32,6 +32,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{
@@ -1279,18 +1280,7 @@ fn planar_point_is_strictly_inside(point: [f64; 2], ring: &SimpleRing) -> bool {
             return false;
         }
     }
-    let mut inside = false;
-    for segment in ring.points().windows(2) {
-        let [left, right] = [segment[0], segment[1]];
-        if (left[1] > point[1]) != (right[1] > point[1]) {
-            let crossing =
-                left[0] + (right[0] - left[0]) * (point[1] - left[1]) / (right[1] - left[1]);
-            if point[0] < crossing {
-                inside = !inside;
-            }
-        }
-    }
-    inside
+    encloses(ring.interior().iter().copied(), point)
 }
 
 /// The points that [`linear_boundary_rings`] validates in `space`: those of

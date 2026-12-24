@@ -15,6 +15,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::periods::{joint, LoopWalk};
 use cadmpeg_ir::geometry::procedural_curves::{
     CompoundCurveConstruction, ProceduralCurveDefinition,
 };
@@ -976,30 +977,6 @@ fn coedge_pcurve(
     }))
 }
 
-/// The parameter periods of a surface's u and v directions: 2π for an
-/// analytic angle, the knot domain for a periodic NURBS direction.
-fn surface_periods(surface: &SolvedSurfaceGeometry) -> [Option<f64>; 2] {
-    use std::f64::consts::TAU;
-    match surface {
-        SolvedSurfaceGeometry::Cylinder(_)
-        | SolvedSurfaceGeometry::Cone(_)
-        | SolvedSurfaceGeometry::Sphere(_) => [Some(TAU), None],
-        SolvedSurfaceGeometry::Torus(_) => [Some(TAU), Some(TAU)],
-        SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            let domain = nurbs_surface_domain(nurbs);
-            let period = |periodic: bool, [lo, hi]: [f64; 2]| {
-                let span = hi - lo;
-                (periodic && span.is_finite() && span > 0.0).then_some(span)
-            };
-            domain.map_or([None, None], |(u, v)| {
-                [period(nurbs.u_periodic(), u), period(nurbs.v_periodic(), v)]
-            })
-        }
-        SolvedSurfaceGeometry::Transformed(placed) => surface_periods(placed.basis()),
-        _ => [None, None],
-    }
-}
-
 /// The trims of one loop of a face, in loop order, with what directs them.
 struct LoopTrims<'a, 'b> {
     coedges: &'a [&'b Coedge],
@@ -1086,18 +1063,11 @@ fn close_loop_by_periods(
             None => return Ok(None),
         }
     }
-    for index in 1..splines.len() {
-        let [_, previous] = spline_ends(&splines[index - 1]);
-        let [start, _] = spline_ends(&splines[index]);
-        let mut shift = [0.0; 2];
-        for axis in 0..2 {
-            let gap = previous[axis] - start[axis];
-            if let Some(period) = periods[axis] {
-                shift[axis] = (gap / period).round() * period;
-            }
-        }
+    let mut walk = LoopWalk::new(periods);
+    for spline in &mut splines {
+        let shift = walk.step(spline_ends(spline)).shift;
         if shift != [0.0; 2] {
-            splines[index] = splines[index].shifted(shift);
+            *spline = spline.shifted(shift);
         }
     }
     Ok(loop_meets(&splines, periods).then_some(splines))
@@ -1159,13 +1129,8 @@ fn place_closed_loops(
             parameter_bounds(&placed_splines),
             parameter_bounds(&splines),
         ) {
-            for axis in 0..2 {
-                if let Some(period) = periods[axis] {
-                    let gap = reference[axis][0].midpoint(reference[axis][1])
-                        - bounds[axis][0].midpoint(bounds[axis][1]);
-                    shift[axis] = (gap / period).round() * period;
-                }
-            }
+            let middle = |bounds: [[f64; 2]; 2]| bounds.map(|[lo, hi]| lo.midpoint(hi));
+            shift = joint(middle(reference), middle(bounds), periods).shift;
         }
         let splines = if shift == [0.0; 2] {
             splines
@@ -2307,7 +2272,8 @@ pub(super) fn convert_scope(
             if let Some(reason) = projected.refusals.get(face.id.as_str()) {
                 return Err(reason.clone());
             }
-            let periods = solved_surface(&surface.geometry).map_or([None, None], surface_periods);
+            let periods = solved_surface(&surface.geometry)
+                .map_or([None, None], SolvedSurfaceGeometry::parameter_periods);
             if rule == PcurveRule::Rebuilt
                 && periods != [None, None]
                 && !projected.hulls.contains_key(face.id.as_str())

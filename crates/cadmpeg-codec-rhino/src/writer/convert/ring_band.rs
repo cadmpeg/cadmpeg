@@ -11,7 +11,7 @@ use std::f64::consts::TAU;
 use std::ops::Range;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{periods, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::topology::Sense;
 
 use super::{
@@ -108,33 +108,18 @@ pub(super) fn ring_band(
     let [ring_a, ring_b] = rings.as_slice() else {
         return Ok(RingBand::NotRings);
     };
-    let slack = TAU * DOMAIN_END_SLACK;
-    let lower_first = match (ring_a.3, ring_b.3) {
-        (Some(above_a), Some(above_b)) if above_a == above_b => return Ok(RingBand::SameSide),
-        (Some(true), _) | (_, Some(false)) => true,
-        (Some(false), _) | (_, Some(true)) => false,
-        (None, None) => {
-            let gap = (ring_b.2 - ring_a.2).rem_euclid(TAU);
-            if gap > slack && gap < TAU - slack {
-                return Ok(RingBand::Assumed {
-                    rings: [ring_a.1.to_owned(), ring_b.1.to_owned()],
-                });
-            }
-            true
-        }
-    };
-    let (lower, upper) = if lower_first {
-        (ring_a, ring_b)
-    } else {
-        (ring_b, ring_a)
-    };
-    let rise = upper.2 - lower.2;
-    let mut turns = (1.0 - rise / TAU).floor();
-    if rise + turns * TAU <= slack {
-        turns += 1.0;
-    }
-    Ok(RingBand::Upper {
-        index: upper.0,
-        turns,
-    })
+    let heights = [ring_a.2, ring_b.2];
+    let above = [ring_a.3, ring_b.3];
+    Ok(
+        match periods::ring_band(heights, above, TAU, TAU * DOMAIN_END_SLACK) {
+            periods::RingBand::SameSide => RingBand::SameSide,
+            periods::RingBand::Undecided => RingBand::Assumed {
+                rings: [ring_a.1.to_owned(), ring_b.1.to_owned()],
+            },
+            periods::RingBand::Above { lower, turns } => RingBand::Upper {
+                index: rings[1 - lower].0,
+                turns,
+            },
+        },
+    )
 }

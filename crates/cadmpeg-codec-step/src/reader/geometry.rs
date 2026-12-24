@@ -2118,7 +2118,7 @@ pub(super) fn decode(
             for ((range, sense), domain) in parameter_ranges
                 .iter_mut()
                 .zip([u_sense, v_sense])
-                .zip(surface_periodic_domains(solved_geometry))
+                .zip(solved_geometry.periodic_domains())
             {
                 if let Some(domain) = domain {
                     if sense && range[1] < range[0] {
@@ -5968,32 +5968,6 @@ fn directrix_geometry_parameter_scale(
         SolvedCurveGeometry::Degenerate(_)
         | SolvedCurveGeometry::Composite { .. }
         | SolvedCurveGeometry::Unknown { .. } => Ok(None),
-    }
-}
-
-pub(super) fn surface_periodic_domains(geometry: &SolvedSurfaceGeometry) -> [Option<[f64; 2]>; 2] {
-    match geometry {
-        SolvedSurfaceGeometry::Cylinder(_)
-        | SolvedSurfaceGeometry::Cone(_)
-        | SolvedSurfaceGeometry::Sphere(_) => [Some([0.0, std::f64::consts::TAU]), None],
-        SolvedSurfaceGeometry::Torus(_) => [
-            Some([0.0, std::f64::consts::TAU]),
-            Some([0.0, std::f64::consts::TAU]),
-        ],
-        SolvedSurfaceGeometry::Nurbs(surface) => [
-            surface
-                .u_periodic()
-                .then(|| knot_domain(surface.u_degree(), surface.u_knots(), surface.u_count()))
-                .flatten(),
-            surface
-                .v_periodic()
-                .then(|| knot_domain(surface.v_degree(), surface.v_knots(), surface.v_count()))
-                .flatten(),
-        ],
-        SolvedSurfaceGeometry::Transformed(placed) => surface_periodic_domains(placed.basis()),
-        SolvedSurfaceGeometry::Plane(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => [None, None],
     }
 }
 

@@ -12,6 +12,7 @@ use cadmpeg_ir::geometry::analytic::SphereSurface;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -31,7 +32,8 @@ use cadmpeg_ir::CadIr;
 use super::closed_surfaces;
 use super::closed_surfaces::spindle::Spindle;
 use super::edge_split;
-use super::implicit_outer::{self, OuterBound};
+use super::implicit_outer::OuterBound;
+use super::natural_bound;
 use super::pcurves;
 use super::{
     single_vertex, will_emit_procedural_curve, will_emit_procedural_surface, FastMap, FastSet,
@@ -620,15 +622,15 @@ impl<'a> ModelTables<'a> {
             else {
                 continue;
             };
-            let periods = pcurves::surface_periods(surface);
-            if periods != [None, None] {
-                candidates.push((face, periods));
+            let walk = LoopWalk::on(surface);
+            if walk.periods() != [None, None] {
+                candidates.push((face, walk));
             }
         }
         let mut shifts = FastMap::default();
         let eval_face = |ctx: &DecodeContext<'_>,
                          face: &'a Face,
-                         periods: [Option<f64>; 2]|
+                         walk: &LoopWalk|
          -> Result<Vec<(&'a str, [f64; 2])>, ResourceLimit> {
             let mut local = Vec::new();
             for loop_id in face.loops.stated() {
@@ -646,7 +648,7 @@ impl<'a> ModelTables<'a> {
                 for (coedge_id, shift) in lp
                     .coedges()
                     .iter()
-                    .zip(pcurves::loop_period_shifts(&ends, periods))
+                    .zip(pcurves::loop_period_shifts(&ends, walk.clone()))
                 {
                     if shift != [0.0, 0.0] {
                         local.push((coedge_id.as_str(), shift));
@@ -657,10 +659,10 @@ impl<'a> ModelTables<'a> {
         };
         let mut committed = 0usize;
         if workers >= 2 && candidates.len() >= 2 && context.resource_refusal().is_none() {
-            let forks = context.fork_each(workers, &candidates, |fork_ctx, &(face, periods)| {
+            let forks = context.fork_each(workers, &candidates, |fork_ctx, (face, walk)| {
                 support_feet
                     .scope(|| {
-                        cadmpeg_ir::eval::with_section_memo(|| eval_face(fork_ctx, face, periods))
+                        cadmpeg_ir::eval::with_section_memo(|| eval_face(fork_ctx, face, walk))
                     })
                     .ok()
             });
@@ -677,8 +679,8 @@ impl<'a> ModelTables<'a> {
         if committed < candidates.len() {
             support_feet.scope(|| {
                 cadmpeg_ir::eval::with_section_memo(|| {
-                    for &(face, periods) in &candidates[committed..] {
-                        for (coedge_id, shift) in eval_face(context, face, periods)? {
+                    for (face, walk) in &candidates[committed..] {
+                        for (coedge_id, shift) in eval_face(context, face, walk)? {
                             shifts.insert(coedge_id, shift);
                         }
                     }
@@ -1363,7 +1365,7 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     if let Some(OuterBound::Rectangle(rectangle)) = s.tables().implicit_outer_bounds.get(face_id) {
         let rectangle = rectangle.clone();
         let Some(bound) =
-            implicit_outer::emit_parameter_rectangle(s.emitter(), &rectangle, surf_ref, bound_flag)
+            natural_bound::emit_natural_bound(s.emitter(), &rectangle, surf_ref, bound_flag)
         else {
             s.topology_relation_loss(
                 format!("face:{face_id}:implicit-outer"),

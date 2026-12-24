@@ -826,3 +826,18 @@ fn a_vertex_grid_finds_the_first_vertex_of_a_scan() {
         }
     }
 }
+
+/// The two arcs share a control polygon and part by 1.25 at their middles.
+#[test]
+fn two_sides_with_one_polygon_and_other_weights_are_not_one_seam() {
+    let side = |weights: [f64; 3]| NurbsCurveRecord {
+        order: 3,
+        points: vec![[0.0, 0.0, 0.0], [5.0, 5.0, 0.0], [10.0, 0.0, 0.0]],
+        weights: weights.to_vec(),
+        knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        form: Form::Open,
+    };
+    let plain = side([1.0; 3]);
+    assert!(plain.same_side(&side([2.0; 3]), 1.0e-6));
+    assert!(!plain.same_side(&side([1.0, 3.0, 1.0]), 1.0e-6));
+}

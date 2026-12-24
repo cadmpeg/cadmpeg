@@ -19,6 +19,7 @@
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::eval::{pcurve_point_and_tangent, EvaluationFailure};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
+use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::PcurveUse;
 
@@ -673,10 +674,7 @@ impl<'ir> UseFrame<'_, 'ir> {
             else {
                 return Err(mismatch("the pcurve image leaves the edge's 3D curve"));
             };
-            let lifted = match period {
-                Some(period) => found + ((previous - found) / period).round() * period,
-                None => found,
-            };
+            let lifted = nearest_lift(found, previous, period);
             let reached = curve.point(eval, lifted)?;
             farthest = farthest.max(reached.distance(point));
             let speed = curve.tangent(eval, lifted)?.norm();

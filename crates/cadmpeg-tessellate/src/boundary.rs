@@ -14,6 +14,7 @@ use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id, nurbs_curve_p
 use cadmpeg_ir::geometry::{PlacedCurve, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
@@ -766,7 +767,7 @@ fn junction_closure(
     let mut snapped = [0.0; 2];
     for axis in 0..2 {
         if let Some(period) = periods[axis] {
-            snapped[axis] = (closure[axis] / period).round() * period;
+            snapped[axis] = whole_periods(closure[axis], period);
         }
         let gap = closure[axis] - snapped[axis];
         if gap.abs() > JUNCTION_GAP_RATIO * extent[axis].max(extent[1 - axis]) {

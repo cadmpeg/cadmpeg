@@ -59,6 +59,53 @@ pub(crate) fn unit_square_patch() -> SolvedSurfaceGeometry {
     )
 }
 
+/// The patch of degree one in both parameters whose pole rows along `u` are
+/// `rows`, the row at `v = index` at the height `index`.
+fn polyhedral_patch(rows: &[[[f64; 2]; 4]]) -> SolvedSurfaceGeometry {
+    let count = rows.len();
+    let poles = (0..4)
+        .map(|along| {
+            rows.iter()
+                .enumerate()
+                .map(|(row, points)| {
+                    let [x, y] = points[along];
+                    Point3::new(x, y, index_value(row))
+                })
+                .collect()
+        })
+        .collect();
+    let axis = |count: usize| {
+        let inner = (0..count).map(index_value);
+        let last = index_value(count - 1);
+        let knots = std::iter::once(0.0).chain(inner).chain([last]).collect();
+        NurbsSurfaceAxis::new(1, knots, false)
+    };
+    SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::new(
+            axis(4),
+            axis(count),
+            NurbsPoleGrid::from_lanes(poles, None).expect("pole grid"),
+            false,
+        )
+        .expect("polyhedral patch"),
+    )
+}
+
+fn index_value(index: usize) -> f64 {
+    cadmpeg_core::convert::f64_from_index(index).expect("small index")
+}
+
+/// The patch between the rows `low` and `high`, one unit apart.
+pub(crate) fn ruled_patch(low: [[f64; 2]; 4], high: [[f64; 2]; 4]) -> SolvedSurfaceGeometry {
+    polyhedral_patch(&[low, high])
+}
+
+/// The patch from the point `tip` over the row `middle` to a point above
+/// `tip`.
+pub(crate) fn spindle_patch(middle: [[f64; 2]; 4], tip: [f64; 2]) -> SolvedSurfaceGeometry {
+    polyhedral_patch(&[[tip; 4], middle, [tip; 4]])
+}
+
 /// A sheet with one face of `sense` on a curve-bounded surface over
 /// `support` whose outer boundary is implicit. Its one loop is the hole
 /// square of [`HOLE_SIDE`], wound so the face lies outside it.

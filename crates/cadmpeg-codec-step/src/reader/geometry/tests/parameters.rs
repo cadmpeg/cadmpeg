@@ -4,7 +4,7 @@ use crate::parse::Value;
 use crate::reader::geometry::{
     conic_irreducible_offset, curve_endpoint_seed, decode_pcurve_geometry,
     directrix_geometry_parameter_scale, edge_parameter_range, infer_edge_parameter_ranges,
-    pcurve_trim_parameter, si_prefix, surface_parameter_scales_for_step, surface_periodic_domains,
+    pcurve_trim_parameter, si_prefix, surface_parameter_scales_for_step,
     trimmed_curve_parameter_range, trimmed_pcurve_parameterization, unit_scale_mm,
     unit_scale_radians,
 };
@@ -116,7 +116,7 @@ fn periodic_nurbs_surface_parameter_periods_keep_usize_counts() {
         Some([0.0, 2.0])
     );
     assert_eq!(
-        surface_periodic_domains(&SolvedSurfaceGeometry::Nurbs(surface)),
+        surface.periodic_domains(),
         [Some([0.0, 2.0]), Some([0.0, 1.0])]
     );
 }

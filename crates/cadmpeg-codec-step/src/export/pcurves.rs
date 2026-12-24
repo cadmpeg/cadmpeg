@@ -8,13 +8,15 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, WeightedPole2,
 };
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::placement::compose_2d;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::transform::Transform2;
 use cadmpeg_ir::units::FinitePoint2;
+
+use super::PcurveEnds;
 
 /// Relative tolerance for a use range to state the edge range unchanged.
 const EPS_PARAMETER_RANGE_MATCH: f64 = 1.0e-9;
@@ -252,67 +254,25 @@ pub(super) fn bounded_spline_use(geometry: &PcurveGeometry, edge: &Edge) -> Opti
         .then_some(range)
 }
 
-/// The parameter periods of a surface's u and v directions. An analytic
-/// angle parameter has period 2π; a periodic NURBS direction has its knot
-/// domain as period.
-pub(super) fn surface_periods(surface: &SolvedSurfaceGeometry) -> [Option<f64>; 2] {
-    match surface {
-        SolvedSurfaceGeometry::Cylinder(_)
-        | SolvedSurfaceGeometry::Cone(_)
-        | SolvedSurfaceGeometry::Sphere(_) => [Some(TAU), None],
-        SolvedSurfaceGeometry::Torus(_) => [Some(TAU), Some(TAU)],
-        SolvedSurfaceGeometry::Nurbs(nurbs) => [
-            nurbs
-                .u_periodic()
-                .then(|| knot_domain(nurbs.u_knots().as_slice(), nurbs.u_degree()))
-                .flatten(),
-            nurbs
-                .v_periodic()
-                .then(|| knot_domain(nurbs.v_knots().as_slice(), nurbs.v_degree()))
-                .flatten(),
-        ],
-        _ => [None, None],
-    }
-}
-
-fn knot_domain(knots: &[f64], degree: u32) -> Option<f64> {
-    let degree = usize::try_from(degree).ok()?;
-    let start = *knots.get(degree)?;
-    let end = *knots.get(knots.len().checked_sub(degree.checked_add(1)?)?)?;
-    let span = end - start;
-    (span.is_finite() && span > 0.0).then_some(span)
-}
-
 /// The whole-period shift of each pcurve in a loop, given each pcurve's
-/// parameter-space start and end in loop order. Each pcurve after the first
-/// moves by whole periods so that it starts where the previous one ends. A
-/// pcurve that no whole-period shift joins to its predecessor keeps its place.
-pub(super) fn loop_period_shifts(
-    ends: &[([f64; 2], [f64; 2])],
-    periods: [Option<f64>; 2],
-) -> Vec<[f64; 2]> {
-    let mut shifts = vec![[0.0; 2]; ends.len()];
-    for index in 1..ends.len() {
-        let previous_end = [
-            ends[index - 1].1[0] + shifts[index - 1][0],
-            ends[index - 1].1[1] + shifts[index - 1][1],
-        ];
-        let start = ends[index].0;
-        let mut shift = [0.0; 2];
-        let mut joined = true;
-        for axis in 0..2 {
-            let gap = previous_end[axis] - start[axis];
-            if let Some(period) = periods[axis] {
-                shift[axis] = (gap / period).round() * period;
-            }
-            let tolerance = EPS_LOOP_JOIN * periods[axis].unwrap_or(1.0).max(1.0);
-            joined &= (gap - shift[axis]).abs() <= tolerance;
-        }
-        if joined {
-            shifts[index] = shift;
-        }
-    }
-    shifts
+/// parameter-space start and end in loop order and the `walk` of the loop
+/// before its first use. A pcurve that no whole-period shift joins to its
+/// predecessor keeps its place.
+pub(super) fn loop_period_shifts(ends: &[PcurveEnds], mut walk: LoopWalk) -> Vec<[f64; 2]> {
+    let periods = walk.periods();
+    ends.iter()
+        .map(|&(start, end)| {
+            let ends = [start, end];
+            let joint = walk.joint(ends);
+            let joined = (0..2).all(|axis| {
+                let tolerance = EPS_LOOP_JOIN * periods[axis].unwrap_or(1.0).max(1.0);
+                joint.gap[axis].abs() <= tolerance
+            });
+            let shift = if joined { joint.shift } else { [0.0; 2] };
+            walk.advance(ends, shift);
+            shift
+        })
+        .collect()
 }
 
 /// `geometry` moved by `shift` in parameter space. Only spline pcurves move.

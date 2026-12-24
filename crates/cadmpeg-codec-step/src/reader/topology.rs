@@ -25,6 +25,7 @@ use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::eval::pcurve_tangent;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::geometry::periods::{joint, unwrap_lane};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{
@@ -32,6 +33,7 @@ use cadmpeg_ir::ids::{
     PointId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::planar::polygon_area_twice;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
@@ -48,7 +50,6 @@ use crate::parse::{Exchange, RawRecord, Value};
 
 use self::admissions::{pcurve_admission_note, PcurveAdmission};
 use super::claims::Claims;
-use super::geometry::surface_periodic_domains;
 use super::groups::NonemptyGroup;
 use super::index::CarrierIndex;
 use super::StageOutcome;
@@ -2230,9 +2231,7 @@ fn boundary_parameter_area(
     segments: &[BoundarySegment],
     sources: CurveBoundedSources<'_, '_>,
 ) -> Result<Option<f64>, CodecError> {
-    let periods =
-        surface_periodic_domains(support).map(|domain| domain.map(|[low, high]| high - low));
-    let mut uvs: Vec<[f64; 2]> = Vec::new();
+    let mut uvs: Vec<Point2> = Vec::new();
     for segment in segments {
         for step in 0..BOUNDARY_WINDING_SAMPLES {
             let fraction = index_fraction(step, BOUNDARY_WINDING_SAMPLES);
@@ -2258,32 +2257,19 @@ fn boundary_parameter_area(
             else {
                 return Ok(None);
             };
-            let mut uv = [uv.get().u, uv.get().v];
-            if let Some(previous) = uvs.last() {
-                for axis in 0..2 {
-                    if let Some(period) = periods[axis] {
-                        uv[axis] += ((previous[axis] - uv[axis]) / period).round() * period;
-                    }
-                }
-            }
-            uvs.push(uv);
+            uvs.push(uv.get());
         }
     }
+    let periods = support.parameter_periods();
+    unwrap_lane(periods, &mut uvs);
     let (Some(first), Some(last)) = (uvs.first(), uvs.last()) else {
         return Ok(None);
     };
-    for axis in 0..2 {
-        if let Some(period) = periods[axis] {
-            if (last[axis] - first[axis]).abs() > period / 2.0 {
-                return Ok(None);
-            }
-        }
+    let around = joint((*first).into(), (*last).into(), periods).shift;
+    if around != [0.0; 2] {
+        return Ok(None);
     }
-    let mut area = 0.0;
-    for (current, next) in uvs.iter().zip(uvs.iter().cycle().skip(1)) {
-        area += current[0] * next[1] - next[0] * current[1];
-    }
-    Ok(Some(area))
+    Ok(polygon_area_twice(&uvs).map(cadmpeg_ir::scalar::FiniteReal::get))
 }
 
 /// Stages one ring loop over `segments`. Consecutive segments share the
@@ -5323,7 +5309,7 @@ fn pcurve_selection_seeds(
     if let Some((origin, direction)) = geometry.line_parameters(ctx)? {
         if let Some(domain) = surface
             .solved()
-            .and_then(|surface| surface_periodic_domains(surface)[0])
+            .and_then(|surface| surface.periodic_domains()[0])
         {
             if direction.u != 0.0 {
                 for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
@@ -5335,7 +5321,7 @@ fn pcurve_selection_seeds(
         }
         if let Some(domain) = surface
             .solved()
-            .and_then(|surface| surface_periodic_domains(surface)[1])
+            .and_then(|surface| surface.periodic_domains()[1])
         {
             if direction.v != 0.0 {
                 for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
