@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The shape that is written for the faces and the edges of a neutral body.
+
+use std::io::Cursor;
+
+use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::{
+    CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, SurfaceGeometry,
+};
+use cadmpeg_ir::ids::ProceduralCurveId;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
+use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
+
+use crate::FcstdCodec;
+
+/// The topology that `ir` reads back with.
+fn read_back(ir: &CadIr) -> Topology {
+    let mut bytes = Vec::new();
+    FcstdCodec
+        .plan(EncodeInput::new(ir, None))
+        .expect("the body is written")
+        .write_to(&mut bytes)
+        .expect("the archive is written");
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("the archive reads back");
+    let topology = decoded.ir().geometry.clone();
+    assert_eq!(topology.bodies.len(), 1);
+    topology
+}
+
+/// The cylinder solid with its side bulged onto `surface` through both circles.
+fn barrel(surface: SolvedSurfaceGeometry, sense: Sense) -> CadIr {
+    let mut ir = solid_cylinder();
+    let side = ir
+        .geometry
+        .faces
+        .iter_mut()
+        .find(|face| face.name.as_deref() == Some("side"))
+        .expect("the side");
+    side.sense = sense;
+    let id = side.surface.clone();
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .find(|surface| surface.id == id)
+        .expect("the side's surface")
+        .geometry = SurfaceGeometry::Solved(surface);
+    ir
+}
+
+#[test]
+fn a_face_on_a_signed_sphere_or_torus_is_written_on_the_positive_one_with_the_same_outside() {
+    let center = Point3::new(0.0, 0.0, CYLINDER_HEIGHT / 2.0);
+    let axis = Vector3::new(0.0, 0.0, 1.0);
+    let reference = Vector3::new(1.0, 0.0, 0.0);
+    let radius = CYLINDER_RADIUS.hypot(CYLINDER_HEIGHT / 2.0);
+    let sphere = |radius| {
+        SolvedSurfaceGeometry::Sphere(
+            SphereSurface::try_new(center, axis, reference, radius).expect("a sphere"),
+        )
+    };
+    let major = CYLINDER_RADIUS / 2.0;
+    let minor = (CYLINDER_RADIUS - major).hypot(CYLINDER_HEIGHT / 2.0);
+    let torus = |minor, reversed| {
+        let torus = TorusSurface::try_new(center, axis, reference, major, minor).expect("a torus");
+        SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
+            torus.center(),
+            *torus.frame(),
+            torus.major_radius(),
+            torus.minor_radius(),
+            reversed,
+        ))
+    };
+    for (signed, sense, positive) in [
+        (sphere(-radius), Sense::Reversed, sphere(radius)),
+        (torus(minor, true), Sense::Reversed, torus(minor, false)),
+        (torus(-minor, true), Sense::Reversed, torus(minor, false)),
+        (torus(-minor, false), Sense::Forward, torus(minor, false)),
+    ] {
+        let read = read_back(&barrel(signed.clone(), sense));
+        assert!(read
+            .surfaces
+            .iter()
+            .any(|surface| surface.geometry.solved() == Some(&positive)));
+        assert_eq!(
+            read,
+            read_back(&barrel(positive, Sense::Forward)),
+            "{signed:?}"
+        );
+    }
+}
+
+#[test]
+fn an_edge_on_a_constructed_curve_is_written_on_its_solved_curve() {
+    let solved = solid_cylinder();
+    let mut constructed = solid_cylinder();
+    for (index, curve) in constructed.geometry.curves.iter_mut().enumerate() {
+        let CurveGeometry::Solved(cache) = curve.geometry.clone() else {
+            panic!("the cylinder states solved curves");
+        };
+        let construction = ProceduralCurveId::mint(format!("test:model:procedural-curve#{index}"))
+            .expect("identity grammar");
+        constructed
+            .geometry
+            .procedural_curves
+            .push(ProceduralCurve::new(
+                construction.clone(),
+                ProceduralCurveDefinition::Exact { cache: None },
+            ));
+        curve.geometry = CurveGeometry::Procedural {
+            construction,
+            cache: Some(cache),
+        };
+    }
+    assert_eq!(read_back(&constructed), read_back(&solved));
+}
+
+#[test]
+fn a_control_character_that_a_name_loses_is_reported() {
+    let mut ir = solid_cylinder();
+    let mut export = |name: &str| {
+        ir.geometry.bodies[0].name = Some(name.to_owned());
+        FcstdCodec
+            .plan(EncodeInput::new(&ir, None))
+            .expect("the body is written")
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.message.contains("control characters in Body0.Label"))
+            .count()
+    };
+    assert_eq!(export("A\tB"), 0);
+    assert_eq!(export("A\u{1}B"), 1);
+}

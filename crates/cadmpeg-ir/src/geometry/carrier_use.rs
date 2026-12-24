@@ -6,13 +6,18 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use super::{Curve, ProceduralCurve, ProceduralSurface, Surface};
+use super::pcurve::Pcurve;
+use super::{
+    Curve, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+};
 use crate::appearance::AppearanceTarget;
 use crate::document::{CadIr, Topology};
 use crate::ids::Identity;
 use crate::index::FastBuildHasher;
 use crate::presentation::PresentationItem;
 use crate::schema::rewrite::typed::RewriteIdentities;
+use crate::schema::EntitySchema;
+use crate::topology::body_reach::{composite_segments, stated_support, ReachedIds};
 use crate::unknown::UnknownRecord;
 
 /// One use of a carrier, by the identity of the carrier.
@@ -92,7 +97,7 @@ pub enum Carrier<'a> {
 }
 
 impl<'a> Carrier<'a> {
-    fn id(self) -> &'a Identity {
+    pub(crate) fn id(self) -> &'a Identity {
         match self {
             Self::Surface(row) => row.id.as_ref(),
             Self::Curve(row) => row.id.as_ref(),
@@ -101,18 +106,135 @@ impl<'a> Carrier<'a> {
         }
     }
 
-    fn visit_references(
+    /// Visits each identity that the geometry or the definition names. A
+    /// placement names none, so the depth of the walk does not grow with the
+    /// placements of a carrier.
+    pub(crate) fn visit_references(
         self,
         ctx: &DecodeContext<'_>,
         visit: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
         match self {
-            Self::Surface(row) => row.geometry.visit_identity_references(ctx, visit),
-            Self::Curve(row) => row.geometry.visit_identity_references(ctx, visit),
+            Self::Surface(row) => {
+                if let Some(construction) = row.geometry.procedural_construction() {
+                    visit(construction.as_str())?;
+                }
+                (row.geometry.solved().map(SolvedSurfaceGeometry::unplaced))
+                    .map_or(Ok(()), |solved| {
+                        solved.visit_identity_references(ctx, visit)
+                    })
+            }
+            Self::Curve(row) => {
+                if let Some(construction) = row.geometry.procedural_construction() {
+                    visit(construction.as_str())?;
+                }
+                (row.geometry.solved().map(SolvedCurveGeometry::unplaced))
+                    .map_or(Ok(()), |solved| {
+                        solved.visit_identity_references(ctx, visit)
+                    })
+            }
             Self::ProceduralSurface(row) => row.definition().visit_identity_references(ctx, visit),
             Self::ProceduralCurve(row) => row.definition().visit_identity_references(ctx, visit),
         }
     }
+}
+
+/// Adds to `reached` the constructions, surfaces, curves and parameter-space
+/// curves of `geometry` that the carriers in it name, through any number of
+/// steps: the construction of a procedural carrier, what a construction is
+/// built from, the segments of a composite curve and the support that a
+/// parameter-space curve states.
+///
+/// # Errors
+///
+/// Propagates the nesting refusal of the reference walk.
+pub fn reach_named_carriers<'a>(
+    ctx: &DecodeContext<'_>,
+    geometry: &'a Topology,
+    reached: &mut ReachedIds<'a>,
+) -> Result<(), CodecError> {
+    #[derive(Clone, Copy)]
+    enum Row<'a> {
+        Carrier(Carrier<'a>),
+        Pcurve(&'a Pcurve),
+    }
+    let rows: HashMap<&'a str, Row<'a>, FastBuildHasher> = (geometry.surfaces.iter())
+        .map(Carrier::Surface)
+        .chain(geometry.curves.iter().map(Carrier::Curve))
+        .chain(
+            geometry
+                .procedural_surfaces
+                .iter()
+                .map(Carrier::ProceduralSurface),
+        )
+        .chain(
+            geometry
+                .procedural_curves
+                .iter()
+                .map(Carrier::ProceduralCurve),
+        )
+        .map(|carrier| (carrier.id().as_str(), Row::Carrier(carrier)))
+        .chain(
+            geometry
+                .pcurves
+                .iter()
+                .map(|pcurve| (pcurve.id.as_str(), Row::Pcurve(pcurve))),
+        )
+        .collect();
+    let mut pending: Vec<Row<'a>> = rows
+        .iter()
+        .filter(|(id, _)| reached.contains(*id))
+        .map(|(_, row)| *row)
+        .collect();
+    while let Some(row) = pending.pop() {
+        let mut visit = |id: &str| {
+            if let Some((&id, row)) = rows.get_key_value(id) {
+                if reached.insert(id) {
+                    pending.push(*row);
+                }
+            }
+            Ok(())
+        };
+        match row {
+            Row::Carrier(carrier) => carrier.visit_references(ctx, &mut visit)?,
+            Row::Pcurve(pcurve) => {
+                if let Some(support) = stated_support(pcurve) {
+                    visit(support.as_str())?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Visits the identity of each carrier of `geometry` that another carrier is
+/// built from: what a construction or a parameter-space curve names, and the
+/// segments of a composite curve.
+///
+/// # Errors
+///
+/// Propagates the refusal of `visit` and of the reference walk.
+pub(crate) fn visit_supports(
+    ctx: &DecodeContext<'_>,
+    geometry: &Topology,
+    visit: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    for segment in (geometry.curves.iter())
+        .filter_map(|curve| composite_segments(&curve.geometry))
+        .flat_map(|segments| segments.iter())
+    {
+        visit(segment.curve.as_str())?;
+    }
+    for surface in &geometry.procedural_surfaces {
+        surface.visit_references(ctx, visit)?;
+    }
+    for curve in &geometry.procedural_curves {
+        curve.visit_references(ctx, visit)?;
+    }
+    for pcurve in &geometry.pcurves {
+        pcurve.visit_references(ctx, visit)?;
+    }
+    Ok(())
 }
 
 /// The arena of a carrier.

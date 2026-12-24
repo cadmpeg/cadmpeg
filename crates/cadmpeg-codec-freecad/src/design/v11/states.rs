@@ -30,12 +30,13 @@ type HashMap<K, V> = std::collections::HashMap<K, V, FastBuildHasher>;
 type HashSet<T> = std::collections::HashSet<T, FastBuildHasher>;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::edit::{EditError, ExtentIndex};
-use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
+use cadmpeg_ir::design::evaluation::{BaseChain, Evaluation, StateBase, StateContent, StateDelta};
 use cadmpeg_ir::design::feature::{builds_tool_body, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -355,6 +356,7 @@ pub(crate) fn state(
                     continue;
                 }
                 let mut current = Base::current(
+                    ctx,
                     extent_index(&extents, &ir.geometry)?,
                     current_state.at.clone(),
                     &current_state.bodies,
@@ -443,6 +445,7 @@ pub(crate) fn state(
                     return Ok(None);
                 };
                 Ok(Some(Base::current(
+                    ctx,
                     extent_index(&extents, &ir.geometry)?,
                     current.at.clone(),
                     &current.bodies,
@@ -485,13 +488,20 @@ pub(crate) fn state(
                     continue;
                 }
                 ctx.charge_entities(1, "state a FreeCAD Body state")?;
-                let (reference, resolved) = base.take().map_or_else(
-                    || (StateBase::Empty, Resolved::default()),
-                    |base| (base.reference, base.resolved),
+                let id = evaluation_id(key)?;
+                let (mut chain, resolved) = base.take().map_or_else(
+                    || {
+                        let limits = &ctx.policy().limits;
+                        (
+                            BaseChain::new(StateBase::Empty, 0, limits),
+                            Resolved::default(),
+                        )
+                    },
+                    |base| (base.chain, base.resolved),
                 );
+                let reference = chain.link(id.clone())?;
                 let snapshot = snapshot(ctx, topology, resolved)?;
                 let of = Evaluated::State(Position::After(Member::Feature(feature.clone())));
-                let id = evaluation_id(key)?;
                 let state_names = element_names_for_state(
                     payload.payload.property.as_str(),
                     &maps_by_property,
@@ -499,7 +509,7 @@ pub(crate) fn state(
                     &snapshot.id_map,
                     &snapshot.resolved.records,
                 )?;
-                let delta_names = diff_names(&base_names, &state_names);
+                let delta_names = StateDelta::entries_between(&state_names, &base_names);
                 selections.push((feature.clone(), snapshot.selection_ids));
                 let state = StateRef {
                     configuration: None,
@@ -514,7 +524,7 @@ pub(crate) fn state(
                 );
                 payload_states.insert((*key).to_owned());
                 evaluations.push(Evaluation {
-                    id: id.clone(),
+                    id,
                     scope: design.scope.clone(),
                     configuration: None,
                     of,
@@ -531,7 +541,7 @@ pub(crate) fn state(
                     native_ref: native_record_id(payload.payload.property.clone()),
                 });
                 base = Some(Base {
-                    reference: StateBase::Evaluation(id),
+                    chain,
                     resolved: snapshot.resolved,
                 });
                 base_names = state_names;
@@ -844,24 +854,6 @@ fn element_names_for_state(
     Ok(entries)
 }
 
-fn diff_names(
-    base: &BTreeMap<EntityRef, NameEntry>,
-    current: &BTreeMap<EntityRef, NameEntry>,
-) -> BTreeMap<EntityRef, Option<NameEntry>> {
-    let mut delta = BTreeMap::new();
-    for (entity, entry) in current {
-        if base.get(entity) != Some(entry) {
-            delta.insert(entity.clone(), Some(entry.clone()));
-        }
-    }
-    for entity in base.keys() {
-        if !current.contains_key(entity) {
-            delta.insert(entity.clone(), None);
-        }
-    }
-    delta
-}
-
 fn mint_entity(indexed_name: &str, id: &str) -> Result<EntityRef, CodecError> {
     match indexed_name {
         "Face" => Ok(EntityRef::Face(
@@ -1083,18 +1075,6 @@ fn shown_curve(geometry: &CurveGeometry) -> Result<&SolvedCurveGeometry, &CurveG
     geometry.solved().ok_or(geometry)
 }
 
-/// A shown geometry as a key states it.
-struct Shown<'a, S, G>(Result<&'a S, &'a G>);
-
-impl<S: Serialize, G: Serialize> Serialize for Shown<'_, S, G> {
-    fn serialize<W: serde::Serializer>(&self, serializer: W) -> Result<W::Ok, W::Error> {
-        match self.0 {
-            Ok(solved) => serializer.serialize_newtype_variant("Shown", 0, "solved", solved),
-            Err(geometry) => serializer.serialize_newtype_variant("Shown", 1, "full", geometry),
-        }
-    }
-}
-
 /// The carrier that produces each procedural construction, by construction:
 /// the carrier whose geometry names it.
 #[derive(Default)]
@@ -1161,7 +1141,7 @@ struct Resolved {
 
 /// A stored state a later state is based on.
 struct Base {
-    reference: StateBase,
+    chain: BaseChain,
     resolved: Resolved,
 }
 
@@ -1169,6 +1149,7 @@ impl Base {
     /// The extent of the current state at `at`: its bodies and the records
     /// that `extents`, the index of the current geometry, reaches from them.
     fn current(
+        ctx: &DecodeContext<'_>,
         extents: &ExtentIndex<'_>,
         at: Position,
         bodies: &[BodyId],
@@ -1176,7 +1157,7 @@ impl Base {
         let mut records = extents.records(bodies).map_err(CodecError::malformed)?;
         records.finalize();
         Ok(Self {
-            reference: StateBase::Current(at),
+            chain: BaseChain::new(StateBase::Current(at), 0, &ctx.policy().limits),
             resolved: Resolved {
                 keys: BaseKeyCache::default(),
                 records,
@@ -1460,6 +1441,9 @@ fn snapshot(
 /// Rows of one fork of [`Restate::arena`].
 const RESTATE_CHUNK: usize = 256;
 
+/// Records of an arena that one worker keys by content at a time.
+const KEY_CHUNK: usize = 256;
+
 /// The rewrite of the rows of one snapshot to the ids of its state.
 struct Restate<'s, 'c> {
     ctx: &'s DecodeContext<'c>,
@@ -1662,7 +1646,8 @@ fn named<T: Carrier>(
 trait Carrier: Record + Sized {
     /// Append to `key` what matching compares of the record of `side`: its
     /// wire value but its id and `source_object`, and the constructions that
-    /// produce it.
+    /// produce it. A carrier states its construction without the id, which
+    /// pairs only through the carrier.
     fn content(&self, _side: &Side<'_>, key: &mut Key<'_>) -> Result<(), CodecError> {
         key.value(self, &["id", "source_object"])
     }
@@ -1686,7 +1671,7 @@ impl Carrier for Edge {}
 
 impl Carrier for Surface {
     fn content(&self, side: &Side<'_>, key: &mut Key<'_>) -> Result<(), CodecError> {
-        key.value(&Shown(shown(&self.geometry)), &[])?;
+        key.value(&self.geometry.solved(), &[])?;
         match side.surface_producers.get(self.id.as_str()) {
             Some(construction) => {
                 key.tag(b'(');
@@ -1708,10 +1693,7 @@ impl Carrier for Surface {
 
 impl Carrier for Curve {
     fn content(&self, side: &Side<'_>, key: &mut Key<'_>) -> Result<(), CodecError> {
-        key.value(
-            &(Shown(shown_curve(&self.geometry)), &self.parameter_range),
-            &[],
-        )?;
+        key.value(&(self.geometry.solved(), &self.parameter_range), &[])?;
         match side.curve_producers.get(self.id.as_str()) {
             Some(construction) => {
                 key.tag(b'(');
@@ -1865,7 +1847,7 @@ impl BaseKeyCache {
         macro_rules! fill {
             ($($arena:ident),*) => {$( {
                 let missing = side.records.$arena.iter().filter(|row| !self.0.contains_key(row.record_identity())).collect::<Vec<_>>();
-                let keys = crate::parallel::ordered_fine(&missing, |row| {
+                let keys = Schedule::default().map_chunks(&missing, KEY_CHUNK, |row| {
                     let mut key = Key::new(&unmapped, None);
                     row.content(side, &mut key).map(|()| key.finish().0)
                 });
@@ -1945,7 +1927,7 @@ fn pair_by_content<'a, T: Carrier + Sync>(
         .collect::<Vec<_>>();
     let keyed = {
         let map = &*map;
-        crate::parallel::ordered_fine(&due_now, |&index| {
+        Schedule::default().map_chunks(&due_now, KEY_CHUNK, |&index| {
             let mut key = Key::recording_misses(map);
             rows[index]
                 .content(side, &mut key)
@@ -2150,7 +2132,7 @@ fn couple<'a>(
     let sinks = [nodes.len(), nodes.len() + 1];
     let mut colors = Vec::with_capacity(nodes.len() + 2);
     let mut successors = Vec::with_capacity(nodes.len() + 2);
-    let keyed = crate::parallel::ordered_fine(&nodes, |&(_, _, value, new)| {
+    let keyed = Schedule::default().map_chunks(&nodes, KEY_CHUNK, |&(_, _, value, new)| {
         let open = |id: &str| {
             place.get(&(new, id)).copied().or_else(|| {
                 place
@@ -2271,21 +2253,7 @@ fn restate_references(
     let before = ir.model.appearance_bindings.len();
     let mut restated = Vec::with_capacity(before);
     for mut binding in std::mem::take(&mut ir.model.appearance_bindings) {
-        let target = match &binding.target.entity {
-            AppearanceTarget::Body(id) => Some(id.as_str()),
-            AppearanceTarget::Face(id) => Some(id.as_str()),
-            AppearanceTarget::Edge(id) => Some(id.as_str()),
-            AppearanceTarget::Vertex(id) => Some(id.as_str()),
-            AppearanceTarget::Surface(id) => Some(id.as_str()),
-            AppearanceTarget::Curve(id) => Some(id.as_str()),
-            AppearanceTarget::Point(id) => Some(id.as_str()),
-            AppearanceTarget::Tessellation(id)
-            | AppearanceTarget::TriangleGroup {
-                tessellation: id, ..
-            } => Some(id.as_str()),
-            _ => None,
-        };
-        let Some(entity) = target.filter(|id| away(id)) else {
+        let Some(entity) = binding.target.entity.record_id().filter(|id| away(id)) else {
             restated.push(binding);
             continue;
         };

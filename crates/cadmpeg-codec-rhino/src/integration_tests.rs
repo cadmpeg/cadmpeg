@@ -321,7 +321,7 @@ fn a_rotated_extrusion_cap_pcurve_is_the_planar_projection_the_writer_checks() {
     let mismatches = report
         .losses
         .iter()
-        .filter(|loss| loss.message.contains("planar C3 projection"))
+        .filter(|loss| loss.message.contains("pcurve"))
         .map(|loss| loss.message.clone())
         .collect::<Vec<_>>();
     assert!(mismatches.is_empty(), "{mismatches:?}");
@@ -409,6 +409,36 @@ fn recovery_pipeline_keeps_malformed_records_atomic_and_later_objects_decodable(
     crate::objects::tests::attribute_userdata_recovers_after_malformed_bounded_record();
     crate::objects::tests::malformed_bounded_object_is_retained_and_later_point_decodes();
     crate::container::tests::structural_framing_errors_keep_diagnostics();
+}
+
+#[test]
+fn application_text_states_no_control_character_and_no_blank_attribute() {
+    let archive = ArchiveVersion::V8;
+    let mut application = vec![0x10];
+    for text in ["ap\u{1}p", "", "details"] {
+        application.extend(utf16_bytes(text));
+    }
+    let result = decode(minimal_document(
+        "80",
+        &[
+            table(
+                archive,
+                0x1000_0014,
+                &[crc_chunk(archive, 0x2000_8024, &application)],
+            ),
+            table(archive, 0x1000_0015, &[]),
+            table(archive, 0x1000_0013, &[]),
+        ],
+    ));
+    let source = result.ir().source.as_ref().expect("source metadata");
+    assert_eq!(source.attributes["application_name"], "app");
+    assert_eq!(source.attributes.get("application_url"), None);
+    assert_eq!(source.attributes["application_details"], "details");
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::RhinoLossCode::HeaderControlsOmitted.kind()));
 }
 
 #[test]

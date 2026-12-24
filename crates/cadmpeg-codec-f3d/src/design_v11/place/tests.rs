@@ -4,6 +4,7 @@ use super::super::body::tests::{occurrence, scope, Document};
 use super::*;
 use crate::records::feature::assembly_features::DesignPlacedOccurrences;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_ir::design::container::Rollback;
 use cadmpeg_ir::ids::OccurrenceId;
 
 fn placing(kind: DesignFeatureKind, keys: &[&str], unjoined: &[u64]) -> DesignParameterScope {
@@ -246,15 +247,16 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         (group_id.clone(), (stream.to_owned(), 10)),
         (cut_id.clone(), (stream.to_owned(), 30)),
     ]);
-    let container = |members| Container::Ordered {
+    let container_at = |members, rollback| Container::Ordered {
         id: cadmpeg_ir::design::ids::ContainerId::mint("f3d:model:container#timeline").unwrap(),
         name: None,
         kind: OrderedKind::Timeline,
         members,
         folders: Vec::new(),
-        rollback: None,
+        rollback,
         placement: None,
     };
+    let container = |members| container_at(members, None);
 
     let mut features = initial.clone();
     let containers = [container(vec![
@@ -309,6 +311,30 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         .get(&cut_id),
         Some(&occurrence_id)
     );
+
+    // A cut-and-paste after the rollback names its occurrence, also where
+    // the item that creates the occurrence is unread.
+    let groups = records.design_new_components.clone();
+    for read in [true, false] {
+        if !read {
+            records.design_new_components.clear();
+        }
+        let cut = Member::Feature(cut_id.clone());
+        let containers = [container_at(
+            vec![Member::Feature(group_id.clone()), cut.clone()],
+            Some(Rollback::Before(cut)),
+        )];
+        let moved = creations(
+            &mut initial.clone(),
+            &containers,
+            &items,
+            &records,
+            &places,
+            &spanned,
+        );
+        assert_eq!(moved.get(&cut_id), Some(&occurrence_id), "{read}");
+    }
+    records.design_new_components = groups;
 
     records.design_parameter_scopes[0]
         .occurrence_transfer_intent

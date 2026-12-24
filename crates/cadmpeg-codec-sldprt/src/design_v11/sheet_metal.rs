@@ -21,6 +21,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::order::keep_folders;
 use super::parameters::Entries;
 use super::swept::Context;
 use super::tree::Timeline;
@@ -602,35 +603,17 @@ pub(super) fn folded_count(timeline: &Timeline, built: usize) -> usize {
         .count()
 }
 
+/// The folders over the folded members. A folder that holds a flat-pattern
+/// member spans both timelines and is absent.
 pub(super) fn folded_folders(timeline: &Timeline) -> Vec<Folder> {
-    let positions = timeline
-        .features
-        .iter()
-        .enumerate()
-        .filter(|(_, feature)| !is_flat(feature))
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
-    timeline
-        .folders
-        .iter()
-        .filter_map(|folder| {
-            if folder_has_flat(timeline, folder) {
-                return None;
-            }
-            let start = usize::try_from(folder.first).ok()?;
-            let end = usize::try_from(folder.last).ok()?;
-            let first = positions.iter().position(|index| *index >= start)?;
-            let last = positions.iter().rposition(|index| *index <= end)?;
-            if first > last {
-                return None;
-            }
-            Some(Folder {
-                name: folder.name.clone(),
-                first: u32::try_from(first).ok()?,
-                last: u32::try_from(last).ok()?,
-            })
-        })
-        .collect()
+    let (folders, _) = keep_folders(
+        timeline
+            .folders
+            .iter()
+            .filter(|folder| !folder_has_flat(timeline, folder)),
+        timeline.features.iter().map(|feature| !is_flat(feature)),
+    );
+    folders
 }
 
 pub(super) fn flat_timeline(timeline: &Timeline) -> Option<Container> {

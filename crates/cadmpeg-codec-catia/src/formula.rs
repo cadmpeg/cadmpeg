@@ -13,7 +13,7 @@ use cadmpeg_ir::design::edit::{cache_value, evaluate, EvalError, Value};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -774,15 +774,8 @@ fn native_option(name: &str, value: NativeOption) -> Option<(CodecName, NativeOp
     ))
 }
 
-fn text_value(text: &str) -> Option<NativeOption> {
-    match NonBlankString::new(text.to_owned()) {
-        Some(text) => Some(NativeOption::Text(Dimension::Literal(text))),
-        None => BlankText::new(text.to_owned()).map(NativeOption::Blank),
-    }
-}
-
 fn native_text(name: &str, text: &str) -> Option<(CodecName, NativeOption)> {
-    native_option(name, text_value(text)?)
+    native_option(name, NativeOption::text(text))
 }
 
 fn native_integer(name: &str, value: i32) -> Option<(CodecName, NativeOption)> {

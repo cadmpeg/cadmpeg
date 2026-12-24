@@ -54,7 +54,7 @@
 //! - Chaining through an intermediate proves nothing about the endpoints.
 //!   Compare the two values the question names.
 
-use serde_json::Value;
+use serde_json::{Number, Value};
 
 /// Relative tolerance for a fractional number in a semantic comparison.
 ///
@@ -71,6 +71,10 @@ pub const FLOAT_TOLERANCE: f64 = 1.0e-12;
 /// non-finite pairs disagree.
 #[must_use]
 pub fn floats_agree(left: f64, right: f64) -> bool {
+    floats_agree_within(left, right, FLOAT_TOLERANCE)
+}
+
+fn floats_agree_within(left: f64, right: f64, tolerance: f64) -> bool {
     if left == right {
         return true;
     }
@@ -78,7 +82,22 @@ pub fn floats_agree(left: f64, right: f64) -> bool {
         return false;
     }
     let magnitude = left.abs().max(right.abs()).max(1.0);
-    (left - right).abs() <= FLOAT_TOLERANCE * magnitude
+    (left - right).abs() <= tolerance * magnitude
+}
+
+/// Whether two JSON numbers are one value.
+///
+/// Two fractional numbers agree as [`floats_agree`] says, within `tolerance`.
+/// A whole number is a count or an index, which nothing rounds: it agrees only
+/// with itself.
+#[must_use]
+pub fn numbers_agree(left: &Number, right: &Number, tolerance: f64) -> bool {
+    match (left.as_f64(), right.as_f64()) {
+        (Some(left_float), Some(right_float)) if left.is_f64() && right.is_f64() => {
+            floats_agree_within(left_float, right_float, tolerance)
+        }
+        _ => left == right,
+    }
 }
 
 /// Compares two JSON values structurally, tolerating only last-place
@@ -481,19 +500,7 @@ fn walk(left: &Value, right: &Value, path: &mut String) -> Result<(), String> {
             Ok(())
         }
         (Value::Number(left_number), Value::Number(right_number)) => {
-            // Only a pair of fractional numbers can carry platform libm
-            // disagreement. Counts, indices, and versions serialize as integers
-            // and must match exactly, as must a value that changed between an
-            // integer and a fractional form.
-            let agree = match (left_number.as_f64(), right_number.as_f64()) {
-                (Some(left_float), Some(right_float))
-                    if left_number.is_f64() && right_number.is_f64() =>
-                {
-                    floats_agree(left_float, right_float)
-                }
-                _ => left_number == right_number,
-            };
-            if agree {
+            if numbers_agree(left_number, right_number, FLOAT_TOLERANCE) {
                 Ok(())
             } else {
                 Err(disagreement(
@@ -552,8 +559,8 @@ mod tests {
     use serde_json::Value;
 
     use super::{
-        fixed_ascii_card_texts_agree, floats_agree, is_fixed_ascii_card_text, texts_agree,
-        values_agree, FLOAT_TOLERANCE,
+        fixed_ascii_card_texts_agree, floats_agree, is_fixed_ascii_card_text, numbers_agree,
+        texts_agree, values_agree, FLOAT_TOLERANCE,
     };
 
     /// The two values one conical face produces on Linux against Windows and
@@ -626,6 +633,19 @@ mod tests {
         let right = format!("{{\"v\": {WINDOWS_CONE_V:?}}}");
         assert_ne!(left, right);
         assert!(agree(&left, &right).is_ok());
+    }
+
+    #[test]
+    fn a_tolerance_covers_fractional_numbers_and_no_whole_number() {
+        let agree = |left: &str, right: &str| {
+            let number = |text| serde_json::from_str(text).expect("a JSON number");
+            numbers_agree(&number(left), &number(right), 1.0e-9)
+        };
+        assert!(agree("2000000000.5", "2000000001.5"));
+        assert!(!agree("2000000000.5", "2000000005.5"));
+        assert!(!agree("2000000000", "2000000001"));
+        assert!(!agree("1", "1.0"));
+        assert!(agree("7", "7"));
     }
 
     #[test]

@@ -6,7 +6,9 @@
 //! or a user parameter. `Host` names the feature that takes a parameter of a
 //! companion scope with no timeline item. The feature of a timeline item
 //! without a parameter scope owns the parameters whose owner records the item
-//! names. Another model parameter whose owner
+//! names. The feature that holds a sketch owns the parameter of a dimension
+//! whose owner record has no scope and whose frame names the sketch; the
+//! parameter takes no position. Another model parameter whose owner
 //! is unresolved or is a feature with no timeline item, a parameter with a
 //! blank name, and a parameter of a document with no scope of its own are no
 //! parameters of the design, and one loss per class names them. Its value is
@@ -65,6 +67,14 @@ pub(crate) struct OwnerPlace {
     pub(super) ordinal: u32,
     pub(super) owner_index: u32,
     pub(super) evaluated: FiniteReal,
+}
+
+impl OwnerPlace {
+    /// Whether the owner record stores no parameter scope, so that its list and
+    /// its ordinal are zero sentinels.
+    fn is_unscoped(&self) -> bool {
+        self.list.1 == 0
+    }
 }
 
 /// The [`OwnerPlace`] of each owned native parameter, by the native
@@ -143,6 +153,36 @@ pub(super) fn with_item_owners<'a, 'b>(
         .collect()
 }
 
+/// `stated` with the feature that holds a sketch as the owner of each
+/// parameter whose owner record has no scope and whose dimension frames name
+/// that sketch. `named` gives the sketch of the owner records, and `sketches`
+/// the feature of the sketches, both by stream.
+pub(super) fn with_sketch_owners<'a>(
+    stated: Cow<'a, [Parameter]>,
+    places: &HashMap<String, OwnerPlace>,
+    named: &HashMap<(&str, u32), u32>,
+    sketches: &HashMap<(&str, u64), &FeatureId>,
+) -> Cow<'a, [Parameter]> {
+    if named.is_empty() {
+        return stated;
+    }
+    let mut stated = stated.into_owned();
+    for parameter in &mut stated {
+        if matches!(parameter.owner, Owner::Feature(_)) {
+            continue;
+        }
+        let feature = places.get(&parameter.record).and_then(|place| {
+            let stream = place.list.0.as_str();
+            let sketch = named.get(&(stream, place.owner_index))?;
+            sketches.get(&(stream, u64::from(*sketch)))
+        });
+        if let Some(&feature) = feature {
+            parameter.owner = Owner::Feature(feature.clone());
+        }
+    }
+    Cow::Owned(stated)
+}
+
 /// The parameters of the scopes keyed by document prefix in `scopes`.
 /// `features` holds the ids of the scopes' features. A parameter owned by a
 /// document's parameter scope, the root's or a referenced design's, is a user
@@ -152,8 +192,9 @@ pub(super) fn with_item_owners<'a, 'b>(
 /// user parameters. One loss per class in `losses` names these parameters and
 /// those with a blank name, which the design omits. A parameter of a feature
 /// takes the local ordinal of its owner record as its position,
-/// where the owner records of all the feature's parameters belong to one
-/// parameter scope and state distinct local ordinals. A parameter whose owner
+/// where the owner records of all the feature's parameters that have a scope
+/// belong to one parameter scope and state distinct local ordinals. A parameter
+/// whose owner record has no scope takes no position. A parameter whose owner
 /// is a Thread with no timeline item, where that Thread is the one that names
 /// a Hole of the timeline and every Thread of its stream is decoded, belongs
 /// to that Hole and takes no position. A placement parameter of a joint origin
@@ -283,9 +324,15 @@ pub(crate) fn project(
             joint_origins.join(" ")
         )));
     }
+    let unplaced = |parameter: &Parameter| {
+        moved(parameter)
+            || places
+                .get(&parameter.record)
+                .is_some_and(OwnerPlace::is_unscoped)
+    };
     let mut lists = HashMap::<_, Vec<Option<&OwnerPlace>>>::new();
     for (parameter, scope, owner, _) in &scoped {
-        if let Some(owner) = owner.as_ref().filter(|_| !moved(parameter)) {
+        if let Some(owner) = owner.as_ref().filter(|_| !unplaced(parameter)) {
             lists
                 .entry((*scope, *owner))
                 .or_default()
@@ -311,7 +358,7 @@ pub(crate) fn project(
         .map(|(parameter, scope, owner, name)| {
             let mut record = record(parameter, (*scope).clone(), *owner, name.clone());
             record.position = owner
-                .filter(|owner| !moved(parameter) && listed.contains(&(*scope, *owner)))
+                .filter(|owner| !unplaced(parameter) && listed.contains(&(*scope, *owner)))
                 .and_then(|_| places.get(&parameter.record))
                 .map(|place| place.ordinal);
             record

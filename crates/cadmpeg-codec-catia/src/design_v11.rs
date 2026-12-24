@@ -13,8 +13,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::ExternalDocument;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
@@ -102,7 +102,10 @@ pub(crate) fn project<'n>(
                 .is_ok_and(|feature| operations.contains(&feature))
         });
     }
-    let definition = root_definition(ctx, ir)?;
+    let definition = ir
+        .root_definition(ctx, root_definition_id(), ExternalDocument::default())?
+        .id
+        .clone();
     parameters::project(ctx, ir, records.parameters, &definition)?;
     parameters::programs(ctx, ir, records.programs, &definition)?;
     let active_configuration = match records.table {
@@ -181,14 +184,9 @@ pub(crate) fn project<'n>(
     }
     ctx.charge_entities(1, "project the CATIA v11 scope")?;
     ir.design.scopes.push(DesignScope {
-        definition,
         roots,
         active_configuration,
-        active_arrangements: BTreeSet::default(),
-        occurrences: BTreeMap::default(),
-        current: Vec::new(),
-        unproduced: BTreeSet::default(),
-        unstated: None,
+        ..DesignScope::new(definition)
     });
     Ok(selected)
 }
@@ -296,9 +294,7 @@ pub(crate) fn state_unproduced(
     let Some(scope) = ir.design.scopes.first() else {
         return Ok(losses);
     };
-    let spanned = ir.spanned_definitions(&scope.definition);
-    let unproduced =
-        ir.unproduced_bodies(scope, |definition| spanned.contains(definition.as_str()));
+    let unproduced = ir.unproduced_bodies(scope);
     if unproduced.is_empty() {
         return Ok(losses);
     }
@@ -353,68 +349,12 @@ fn stored_losses(ir: &CadIr, by_count: &[FeatureId]) -> Vec<LossNote> {
     .collect()
 }
 
-/// The transferred bodies of `scope` and the definitions it spans that
-/// `current` leaves out.
-pub(crate) fn unproduced_bodies(
-    ir: &CadIr,
-    scope: &ProductDefinitionId,
-    current: &BTreeSet<&BodyId>,
-) -> BTreeSet<BodyId> {
-    let spanned = ir.spanned_definitions(scope);
-    let geometry = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| &body.id)
-        .collect::<BTreeSet<_>>();
-    ir.model
-        .product_definitions
-        .iter()
-        .filter(|definition| spanned.contains(definition.id.as_str()))
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|instance| &instance.bodies),
-            )
-        })
-        .filter(|body| geometry.contains(body) && !current.contains(body))
-        .cloned()
-        .collect()
-}
-
-/// The part's root definition: the `File` definition with no source that no
-/// occurrence places, stated here where the decode states none.
-fn root_definition(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-) -> Result<ProductDefinitionId, CodecError> {
-    let placed = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| &occurrence.prototype)
-        .collect::<BTreeSet<_>>();
-    if let Some(root) = ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|definition| definition.is_root() && !placed.contains(&definition.id))
-    {
-        return Ok(root.id.clone());
-    }
-    ctx.charge_entities(1, "state the CATIA root definition")?;
-    let id = ProductDefinitionId::compose(
+/// The id of the document's root definition.
+pub(crate) fn root_definition_id() -> ProductDefinitionId {
+    ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("catia", "model", "product-definition"),
         cadmpeg_ir::identity_key!("root"),
-    );
-    ir.model.product_definitions.push(ProductDefinition::root(
-        id.clone(),
-        ExternalDocument::default(),
-    ));
-    ir.model.product_definitions.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(id)
+    )
 }
 
 #[cfg(test)]

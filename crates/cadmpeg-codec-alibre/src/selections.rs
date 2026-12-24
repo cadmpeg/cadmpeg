@@ -674,6 +674,7 @@ mod tests {
             (
                 Operation::Loft {
                     sections: vec![0, 1],
+                    attributes: Vec::new(),
                 },
                 9,
             ),

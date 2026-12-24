@@ -391,19 +391,25 @@ fn a_written_stream_walks_by_the_transmit_field_lists() {
     assert!(widths(12).is_some());
 }
 
+/// The example cube whose first coedge runs along a line pcurve over [0, 1].
 fn pcurve_model() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
     use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
     use cadmpeg_ir::topology::PcurveUse;
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
+    let mut ends = crate::test_support::pcurve::first_coedge_ends(&ir).expect("the coedge ends");
+    if ir.geometry.coedges[0].sense == cadmpeg_ir::topology::Sense::Reversed {
+        ends.reverse();
+    }
+    let [start, end] = ends;
     let pcurve_id =
         cadmpeg_ir::ids::PcurveId::mint("test:model:pcurve#line").expect("identity grammar");
     ir.geometry.pcurves.push(Pcurve {
         id: pcurve_id.clone(),
         geometry: PcurveGeometry::Line(
             LinePcurve::try_new(
-                cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                cadmpeg_ir::math::Point2::new(10.0, 0.0),
+                start,
+                cadmpeg_ir::math::Point2::new(end.u - start.u, end.v - start.v),
             )
             .expect("line pcurve"),
         ),
@@ -887,119 +893,155 @@ fn every_written_node_frames_under_the_base_schema() {
 /// Tolerance of a parameter-space coordinate evaluated on a written circle.
 const CIRCLE_UV_TOLERANCE: f64 = 1.0e-12;
 
+/// Check that the written B-spline of `geometry`, the harmonic curve
+/// `center + cos t axes[0] + sin t axes[1]`, has four quarter arcs from `start`
+/// and the point of the curve at each mapped angle of the turn.
+fn assert_written_turn(
+    geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
+    center: [f64; 2],
+    axes: [[f64; 2]; 2],
+    start: f64,
+) {
+    let turn = std::f64::consts::TAU;
+    let (nurbs, parameters) =
+        super::reference_spline(geometry, &"turn", [start, start + turn], &profile())
+            .expect("a written turn");
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let expected: Vec<f64> = [0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0]
+        .into_iter()
+        .map(|index| start + index * quarter)
+        .collect();
+    let knots = nurbs.knots().as_slice();
+    assert_eq!(knots.len(), expected.len());
+    assert!(knots
+        .iter()
+        .zip(&expected)
+        .all(|(knot, expected)| (knot - expected).abs() <= CIRCLE_UV_TOLERANCE));
+    let written = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs {
+        nurbs: nurbs.into_owned(),
+    };
+    for step in 0..=16_u8 {
+        let angle = start + turn * f64::from(step) / 16.0;
+        let expected = [0, 1]
+            .map(|lane| center[lane] + angle.cos() * axes[0][lane] + angle.sin() * axes[1][lane]);
+        let point = cadmpeg_ir::eval::decode::pcurve_uv(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &written,
+            parameters.written(angle),
+        )
+        .expect("a pcurve point");
+        assert!(
+            (point.u - expected[0]).abs() <= CIRCLE_UV_TOLERANCE
+                && (point.v - expected[1]).abs() <= CIRCLE_UV_TOLERANCE,
+            "start {start}, angle {angle}: {point:?} != {expected:?}"
+        );
+    }
+}
+
 #[test]
 fn quarter_arcs_evaluate_the_circle_at_the_mapped_angle() {
-    use super::{quarter_arcs, PcurveParameters};
+    use cadmpeg_ir::geometry::pcurve::{CirclePcurve, PcurveGeometry};
     use cadmpeg_ir::math::Point2;
 
     let center = [0.5, -2.0];
     let axes = [[0.6, 0.8], [-0.8, 0.6]];
     let radius = 3.0;
     let quarter = std::f64::consts::FRAC_PI_2;
+    let [x_axis, y_axis] = axes.map(|[u, v]| Point2::new(u, v));
+    let circle = PcurveGeometry::Circle(
+        CirclePcurve::try_new(Point2::new(center[0], center[1]), x_axis, y_axis, radius)
+            .expect("a circle"),
+    );
     for start in [0.0, -quarter, 3.0 * quarter] {
-        let arcs = quarter_arcs(start, 4).expect("four quarter arcs");
-        let [cosine, sine] = axes.map(|axis| axis.map(|value| radius * value));
-        let (points, weights): (Vec<Point2>, Vec<f64>) = arcs
-            .poles()
-            .map(|pole| {
-                let [u, v] = pole.on(center, cosine, sine);
-                (Point2::new(u, v), pole.weight.get())
-            })
-            .unzip();
-        let knots: Vec<f64> = [0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0]
-            .into_iter()
-            .map(|index| start + index * quarter)
-            .collect();
-        let parameters = PcurveParameters::QuarterArcs(arcs);
-        for step in 0..=16_u8 {
-            let angle = start + std::f64::consts::TAU * f64::from(step) / 16.0;
-            let expected = [
-                center[0] + radius * (angle.cos() * axes[0][0] + angle.sin() * axes[1][0]),
-                center[1] + radius * (angle.cos() * axes[0][1] + angle.sin() * axes[1][1]),
-            ];
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let policy = cadmpeg_core::decode::DecodePolicy::service();
-            let (ctx, _) =
-                cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-                    .expect("a decode context");
-            let point = cadmpeg_ir::eval::nurbs_pcurve_uv(
-                &ctx,
-                2,
-                &knots,
-                &points,
-                Some(&weights),
-                parameters.written(angle),
-            )
-            .expect("a circle point")
-            .get();
-            assert!(
-                (point.u - expected[0]).abs() <= CIRCLE_UV_TOLERANCE
-                    && (point.v - expected[1]).abs() <= CIRCLE_UV_TOLERANCE,
-                "start {start}, angle {angle}: {point:?} != {expected:?}"
-            );
-        }
+        let scaled = axes.map(|axis| axis.map(|value| radius * value));
+        assert_written_turn(&circle, center, scaled, start);
     }
-}
-
-/// Evaluate a parameter-space B-spline at `parameter`.
-fn written_pcurve_uv(
-    degree: u32,
-    knots: &[f64],
-    poles: &[([f64; 2], f64)],
-    rational: bool,
-    parameter: f64,
-) -> cadmpeg_ir::math::Point2 {
-    use cadmpeg_ir::math::Point2;
-
-    let (points, weights): (Vec<Point2>, Vec<f64>) = poles
-        .iter()
-        .map(|([u, v], weight)| (Point2::new(*u, *v), *weight))
-        .unzip();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("a decode context");
-    cadmpeg_ir::eval::nurbs_pcurve_uv(
-        &ctx,
-        degree,
-        knots,
-        &points,
-        rational.then_some(weights.as_slice()),
-        parameter,
-    )
-    .expect("a pcurve point")
-    .get()
 }
 
 #[test]
 fn quarter_arcs_evaluate_a_skew_harmonic_curve_at_the_mapped_angle() {
-    use super::{quarter_arcs, PcurveParameters};
+    use cadmpeg_ir::geometry::pcurve::{HarmonicPcurve, PcurveGeometry};
+    use cadmpeg_ir::math::Point2;
 
     let center = [1.5, 0.25];
     let axes = [[2.0, 0.5], [-0.3, 0.7]];
     let quarter = std::f64::consts::FRAC_PI_2;
+    let [cosine, sine] = axes.map(|[u, v]| Point2::new(u, v));
+    let harmonic = PcurveGeometry::Harmonic(
+        HarmonicPcurve::try_new(Point2::new(center[0], center[1]), cosine, sine)
+            .expect("a harmonic curve"),
+    );
     for start in [0.0, -quarter, 2.0 * quarter] {
-        let arcs = quarter_arcs(start, 4).expect("four quarter arcs");
-        let poles: Vec<_> = arcs
-            .poles()
-            .map(|pole| (pole.on(center, axes[0], axes[1]), pole.weight.get()))
-            .collect();
-        let knots: Vec<f64> = [0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0]
-            .into_iter()
-            .map(|index| start + index * quarter)
-            .collect();
-        let parameters = PcurveParameters::QuarterArcs(arcs);
-        for step in 0..=16_u8 {
-            let angle = start + std::f64::consts::TAU * f64::from(step) / 16.0;
-            let expected = [
-                center[0] + angle.cos() * axes[0][0] + angle.sin() * axes[1][0],
-                center[1] + angle.cos() * axes[0][1] + angle.sin() * axes[1][1],
-            ];
-            let point = written_pcurve_uv(2, &knots, &poles, true, parameters.written(angle));
+        assert_written_turn(&harmonic, center, axes, start);
+    }
+}
+
+#[test]
+fn a_harmonic_curve_is_written_from_the_quarter_angle_below_its_use() {
+    let quarter = std::f64::consts::FRAC_PI_2;
+    for (extent, first, arcs) in [
+        ([0.1, 0.2], 0.0, 4.0),
+        ([-0.1, 0.2], -1.0, 4.0),
+        ([0.1, 0.1 + std::f64::consts::TAU], 0.0, 5.0),
+        ([2.0 * quarter, 10.0 * quarter], 2.0, 8.0),
+    ] {
+        assert_eq!(
+            super::quarter_range(extent),
+            Some([first * quarter, first * quarter + arcs * quarter])
+        );
+    }
+    assert_eq!(super::quarter_range([0.1, 8.0 * quarter + 0.1]), None);
+}
+
+/// A placed line and a placed circle are B-splines as their bases are.
+#[test]
+fn a_placed_pcurve_is_written_through_its_placement() {
+    use cadmpeg_ir::geometry::pcurve::{CirclePcurve, LinePcurve, PcurveGeometry, PlacedPcurve};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::transform::Transform2;
+
+    let line = PcurveGeometry::Line(
+        LinePcurve::try_new(Point2::new(1.0, 2.0), Point2::new(0.5, -1.0)).expect("a line"),
+    );
+    let circle = PcurveGeometry::Circle(
+        CirclePcurve::try_new(
+            Point2::new(1.0, 2.0),
+            Point2::new(1.0, 0.0),
+            Point2::new(0.0, 1.0),
+            2.0,
+        )
+        .expect("a circle"),
+    );
+    for basis in [line, circle] {
+        let placed = PcurveGeometry::Transformed(
+            PlacedPcurve::try_new(
+                Box::new(basis),
+                Transform2::affine([[0.0, -2.0, 3.0], [1.0, 0.0, 4.0]]).expect("a finite map"),
+            )
+            .expect("a placed pcurve"),
+        );
+        let (nurbs, parameters) =
+            super::reference_spline(&placed, &"placed", [0.25, 1.25], &profile())
+                .expect("a written placed pcurve");
+        let written = PcurveGeometry::Nurbs {
+            nurbs: nurbs.into_owned(),
+        };
+        for parameter in [0.25, 0.5, 1.25] {
+            let [expected, actual] = [
+                (&placed, parameter),
+                (&written, parameters.written(parameter)),
+            ]
+            .map(|(geometry, parameter)| {
+                cadmpeg_ir::eval::decode::pcurve_uv(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                    geometry,
+                    parameter,
+                )
+                .expect("a pcurve point")
+            });
             assert!(
-                (point.u - expected[0]).abs() <= CIRCLE_UV_TOLERANCE
-                    && (point.v - expected[1]).abs() <= CIRCLE_UV_TOLERANCE,
-                "start {start}, angle {angle}: {point:?} != {expected:?}"
+                (expected.u - actual.u).abs() <= CIRCLE_UV_TOLERANCE
+                    && (expected.v - actual.v).abs() <= CIRCLE_UV_TOLERANCE
             );
         }
     }

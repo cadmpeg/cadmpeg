@@ -105,7 +105,7 @@ fn the_patch_reads_the_archive_in_the_write_session() {
             &ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &edited,
-            &source,
+            &crate::writer::KeptArchive::new(&source, &arena),
             &mut Vec::new(),
             &mut Vec::new(),
             &mut Vec::new(),

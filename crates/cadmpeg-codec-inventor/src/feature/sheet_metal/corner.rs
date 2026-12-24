@@ -573,17 +573,10 @@ fn option(
     value: String,
 ) -> Result<(), CodecError> {
     use cadmpeg_ir::design::names::CodecName;
-    use cadmpeg_ir::design::options::{BlankText, NativeOption};
+    use cadmpeg_ir::design::options::NativeOption;
     let key = CodecName::new(&cadmpeg_core::codec_id!("inventor"), name)
         .ok_or_else(|| CodecError::malformed("Inventor corner option name is invalid"))?;
-    let option = match cadmpeg_core::text::NonBlankString::new(value.clone()) {
-        Some(value) => NativeOption::Text(Dimension::Literal(value)),
-        None => NativeOption::Blank(
-            BlankText::new(value)
-                .ok_or_else(|| CodecError::malformed("Inventor corner option text is invalid"))?,
-        ),
-    };
-    options.insert(key, option);
+    options.insert(key, NativeOption::text(value));
     Ok(())
 }
 

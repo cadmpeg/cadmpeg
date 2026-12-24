@@ -2,6 +2,9 @@
 //! Views, drawings, and view-dependent presentation relationships.
 
 use super::geometry::{entry_transform, ProjectionOutcome};
+use super::properties::{
+    attached_properties, attached_property, property_value, PropertyRead, PropertyValue,
+};
 
 use crate::directory::{DirectoryEntry, Subordinate, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
@@ -119,71 +122,6 @@ fn clipping_plane_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bo
         }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum DrawingPropertyValue<'a> {
-    Name(&'a [u8]),
-    Size(FiniteVector<2>),
-    Units(i64, &'a [u8]),
-}
-
-pub(crate) fn drawing_property_value(
-    form: i64,
-    record: &ParameterRecord,
-) -> Option<DrawingPropertyValue<'_>> {
-    match form {
-        15 => (record.integer(1) == Some(1))
-            .then(|| record.string(2).filter(|value| !value.is_empty()))
-            .flatten()
-            .map(DrawingPropertyValue::Name),
-        16 => {
-            if record.integer(1) != Some(2) {
-                return None;
-            }
-            let size = [record.number(2)?, record.number(3)?];
-            FiniteVector::new(size).map(DrawingPropertyValue::Size)
-        }
-        17 => {
-            let units = record.integer(2).filter(|value| (1..=11).contains(value))?;
-            let name = record.string(3).filter(|value| !value.is_empty())?;
-            (record.integer(1) == Some(2)).then_some(DrawingPropertyValue::Units(units, name))
-        }
-        _ => None,
-    }
-}
-
-fn conflicting_drawing_property_forms(
-    record: &ParameterRecord,
-    form: i64,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
-    trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
-) -> bool {
-    let Some(groups) = trailing_pointer_analysis
-        .get(&record.directory_sequence)
-        .and_then(|analysis| match analysis {
-            TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-            _ => None,
-        })
-    else {
-        return false;
-    };
-    let mut values = groups
-        .properties()
-        .iter()
-        .copied()
-        .filter(|sequence| {
-            directory
-                .get(sequence)
-                .is_some_and(|entry| entry.entity_type == 406 && entry.form == form)
-        })
-        .filter_map(|sequence| records.get(&sequence))
-        .filter_map(|record| drawing_property_value(form, record));
-    let Some(first) = values.next() else {
-        return false;
-    };
-    values.any(|value| value != first)
-}
-
 /// Checks each view, drawing, and view relationship, and returns in
 /// `pending` the view and sheet records of those that it admits.
 pub(super) fn project(
@@ -212,16 +150,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let valid = if entry.form == 16 {
-            record.integer(1) == Some(2) && (2..=3).all(|index| record.number(index).is_some())
-        } else {
-            record.integer(1) == Some(2)
-                && record
-                    .integer(2)
-                    .is_some_and(|value| matches!(value, 1..=11))
-                && record.string(3).is_some_and(|value| !value.is_empty())
-        };
-        if valid {
+        if property_value(entry.form, record).is_some() {
             decoded.insert(entry.sequence);
         } else {
             super::push_entity_finding(
@@ -244,13 +173,11 @@ pub(super) fn project(
             );
             continue;
         };
+        let properties = attached_properties(trailing_pointer_analysis, record.directory_sequence);
         for form in [15, 16, 17] {
-            if conflicting_drawing_property_forms(
-                record,
-                form,
-                &entries,
-                &records,
-                trailing_pointer_analysis,
+            if matches!(
+                attached_property(properties, form, &entries, &records),
+                PropertyRead::Conflicting
             ) {
                 super::push_attributed_loss(
                     &mut losses,
@@ -965,15 +892,6 @@ fn view_scale(
     scale
 }
 
-/// What the drawing properties of one form that a drawing names state.
-enum PropertyRead<'r> {
-    Absent,
-    Value(DrawingPropertyValue<'r>),
-    Conflicting,
-    Unreadable,
-    PointersUnread,
-}
-
 /// What a Type 404 drawing reads besides its own record.
 struct Drawings<'a> {
     records: &'a BTreeMap<u32, &'a ParameterRecord>,
@@ -1003,38 +921,16 @@ impl Drawings<'_> {
         }
     }
 
-    /// What the drawing properties of form `form` that `record` names state.
-    /// A property that does not read is not a candidate, as in the native
-    /// drawing arena.
-    fn property<'r>(&'r self, record: &ParameterRecord, form: i64) -> PropertyRead<'r> {
-        let Some(properties) = self.properties(record) else {
-            return PropertyRead::PointersUnread;
-        };
-        let values = properties
-            .iter()
-            .filter(|sequence| {
-                self.entries
-                    .get(sequence)
-                    .is_some_and(|entry| entry.entity_type == 406 && entry.form == form)
-            })
-            .map(|sequence| {
-                self.records
-                    .get(sequence)
-                    .and_then(|record| drawing_property_value(form, record))
-            })
-            .collect::<Vec<_>>();
-        let mut valid = values.iter().flatten();
-        match (values.is_empty(), valid.next()) {
-            (true, _) => PropertyRead::Absent,
-            (false, None) => PropertyRead::Unreadable,
-            (false, Some(first)) => {
-                if valid.all(|value| value == first) {
-                    PropertyRead::Value(*first)
-                } else {
-                    PropertyRead::Conflicting
-                }
-            }
-        }
+    /// What the drawing properties of form `form` that `record` names state, or
+    /// `None` where its property pointers do not read.
+    fn property(&self, record: &ParameterRecord, form: i64) -> Option<PropertyRead<'_>> {
+        let properties = self.properties(record)?;
+        Some(attached_property(
+            properties,
+            form,
+            self.entries,
+            self.records,
+        ))
     }
 
     /// The millimetre length of the drawing-space unit of `record`: that of
@@ -1047,8 +943,11 @@ impl Drawings<'_> {
         losses: &mut Vec<LossNote>,
     ) -> Option<f64> {
         let reason = match self.property(record, 17) {
-            PropertyRead::Absent => return Some(global.unit_mm()),
-            PropertyRead::Value(DrawingPropertyValue::Units(flag, name)) => {
+            Some(PropertyRead::Absent) => return Some(global.unit_mm()),
+            Some(PropertyRead::Value {
+                value: PropertyValue::Units(flag, name),
+                ..
+            }) => {
                 let factor = crate::global::drawing_unit_factor_mm(flag, name);
                 if factor.is_some() {
                     return factor;
@@ -1056,15 +955,15 @@ impl Drawings<'_> {
                 "the drawing-units property names no known unit; the view placements and the \
                  size are not stated"
             }
-            PropertyRead::Value(_) | PropertyRead::Unreadable => {
+            Some(PropertyRead::Value { .. } | PropertyRead::Unreadable) => {
                 "the drawing names no drawing-units property that reads; the view placements \
                  and the size are not stated"
             }
-            PropertyRead::Conflicting => {
+            Some(PropertyRead::Conflicting) => {
                 "the drawing names drawing-units properties that do not state one unit; the view \
                  placements and the size are not stated"
             }
-            PropertyRead::PointersUnread => {
+            None => {
                 "the property pointers of the drawing do not read; the view placements, the size, \
                  and the name are not stated"
             }
@@ -1164,7 +1063,10 @@ fn project_sheets(
             );
         }
         let size = match drawings.property(record, 16) {
-            PropertyRead::Value(DrawingPropertyValue::Size(size)) => unit.and_then(|factor| {
+            Some(PropertyRead::Value {
+                value: PropertyValue::Size(size),
+                ..
+            }) => unit.and_then(|factor| {
                 let [width, height] = size.get();
                 let (width, height) = (width * factor, height * factor);
                 let size = PositiveLength::new(width)
@@ -1199,9 +1101,10 @@ fn project_sheets(
             }),
         );
         drawing.name = match drawings.property(record, 15) {
-            PropertyRead::Value(DrawingPropertyValue::Name(name)) => {
-                Some(String::from_utf8_lossy(name).into_owned())
-            }
+            Some(PropertyRead::Value {
+                value: PropertyValue::Name(name),
+                ..
+            }) => Some(String::from_utf8_lossy(name).into_owned()),
             _ => None,
         };
         drawing.native_ref = Some(super::entity_record(entry.sequence));

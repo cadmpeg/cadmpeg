@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{Container, OrderedKind, Rollback};
+use super::{Container, Folder, OrderedKind, Remapped, Rollback};
 use crate::design::ids::{ContainerId, FeatureId};
 use crate::design::refs::{Member, Position};
 
@@ -51,4 +51,60 @@ fn a_rollback_that_names_no_member_has_no_position() {
         None
     );
     assert_eq!(timeline(None).rollback_position(), None);
+}
+
+#[test]
+fn a_rollback_stands_before_the_first_member_not_built() {
+    let id = container_id("timeline");
+    let members = [feature("a"), feature("b"), feature("c")];
+    let at = |built| Rollback::built_through(&id, &members, built);
+    assert_eq!(
+        at(Some(0)),
+        (
+            Some(Rollback::Before(feature("a"))),
+            Position::Start(id.clone())
+        )
+    );
+    assert_eq!(
+        at(Some(2)),
+        (
+            Some(Rollback::Before(feature("c"))),
+            Position::After(feature("b"))
+        )
+    );
+    assert_eq!(
+        at(Some(3)),
+        (Some(Rollback::End), Position::After(feature("c")))
+    );
+}
+
+#[test]
+fn a_rollback_that_is_not_read_leaves_the_state_after_the_container() {
+    let id = container_id("timeline");
+    assert_eq!(
+        Rollback::built_through(&id, &[feature("a")], None),
+        (None, Position::After(Member::Container(id.clone())))
+    );
+}
+
+#[test]
+fn a_folder_follows_its_members_or_reports_that_they_form_no_run() {
+    let folder = |first, last| Folder {
+        name: Some("group".to_owned()),
+        first,
+        last,
+    };
+    let at = |positions: [Option<u32>; 4]| {
+        folder(1, 3).remap(|index| positions[usize::try_from(index).unwrap()])
+    };
+    assert_eq!(
+        at([Some(3), Some(2), Some(0), Some(1)]),
+        Remapped::Run(folder(0, 2))
+    );
+    assert_eq!(
+        at([Some(0), Some(1), None, Some(2)]),
+        Remapped::Run(folder(1, 2))
+    );
+    assert_eq!(at([Some(1), Some(0), Some(2), Some(3)]), Remapped::Split);
+    assert_eq!(at([Some(0), None, None, None]), Remapped::Empty);
 }
