@@ -1136,7 +1136,7 @@ fn decode_header_chunk(
             let full_rounds = full_round_list(bytes, records, &scope);
             if full_rounds.is_some() {
                 losses.push(crate::loss::F3dLossCode::FeatureFilletFullRoundFieldsOpen.note(format!(
-                    "Fillet {} is a full round; the native record keeps the identity references, the tail reference, the word, and the scalar of its selections (DR-4212).",
+                    "Fillet {} is a full round; the native record keeps the identity references, the tail reference, the word, and the scalar of its selections, and its stored side faces are read as the automatic sides (DR-4212).",
                     scope.id
                 )));
             }

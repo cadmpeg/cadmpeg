@@ -239,3 +239,22 @@ fn profile_group_must_list_the_native_profiles_in_order() {
         );
     }
 }
+
+#[test]
+fn a_full_round_member_is_an_exact_typed_member_of_its_group() {
+    for (group, member, expected) in [(100, 101, 0), (100, 102, 1), (110, 111, 0)] {
+        let native = super::fillet_group::full_round_native(group, member);
+        let findings = super::findings_of(&native, |ctx, findings| {
+            super::super::operand_groups::validate_operand_group_carriers(
+                ctx,
+                findings,
+                &HashSet::new(),
+                &HashSet::new(),
+                &HashSet::new(),
+                &HashSet::new(),
+                &HashSet::new(),
+            );
+        });
+        assert_eq!(findings.len(), expected, "group {group}, member {member}");
+    }
+}

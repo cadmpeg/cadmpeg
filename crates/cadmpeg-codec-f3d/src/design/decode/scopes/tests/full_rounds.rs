@@ -216,7 +216,11 @@ fn a_prefix_with_compatibility_word_two_names_its_full_rounds_in_list_order() {
             [f64::from(ordinal), 0.0, 1.0]
         );
         assert_eq!(
-            round.selection.sides.each_ref().map(|face| face.record_index),
+            round
+                .selection
+                .sides
+                .each_ref()
+                .map(|face| face.record_index),
             [member + 6, member + 8]
         );
     }
@@ -293,7 +297,10 @@ fn a_face_pick_or_a_face_list_that_differs_from_its_form_is_refused() {
     assert_every_byte_is_checked(&stored, stored.faces, 11..67);
     let mut bytes = stored.bytes.clone();
     bytes[stored.center + 37..stored.center + 45].copy_from_slice(&f64::NAN.to_le_bytes());
-    assert!(read(&bytes, &stored.scope).is_none(), "a point that is not finite");
+    assert!(
+        read(&bytes, &stored.scope).is_none(),
+        "a point that is not finite"
+    );
 }
 
 #[test]

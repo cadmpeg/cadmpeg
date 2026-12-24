@@ -1080,8 +1080,7 @@ fn full_round_scope(rounds: &[(u32, u32)]) -> DesignParameterScope {
     let DesignScopePayloadMut::Fillet(slot) = scope.payload_mut() else {
         panic!("fillet scope")
     };
-    slot.full_rounds =
-        Some(json::from_value(cadmpeg_core::json!({ "rounds": rounds })).unwrap());
+    slot.full_rounds = Some(json::from_value(cadmpeg_core::json!({ "rounds": rounds })).unwrap());
     scope
 }
 
@@ -1128,6 +1127,35 @@ fn a_group_that_no_full_round_names_selects_nothing() {
     };
     assert_eq!(names(center), [121]);
     assert!(stated.noted(F3dLossCode::FeatureFilletFullRoundGroupUnlistedAssumed));
+}
+
+#[test]
+fn a_full_round_reports_a_parameter_that_its_scope_owns() {
+    let stated = |owned: bool| {
+        let fillet = full_round_scope(&[(100, 101)]);
+        let fillet = if owned {
+            referring(fillet, &[20])
+        } else {
+            fillet
+        };
+        let mut document =
+            Document::new([fillet]).groups([group(0, 100, &[101], DesignOperandRole::BODIES_A)]);
+        if owned {
+            document = document.owners([(20, 0.5)]);
+        }
+        document
+            .records
+            .design_face_operands
+            .push(face_operand(101, 7));
+        document.stated()
+    };
+    assert!(stated(false).complete());
+    let owned = stated(true);
+    assert!(owned.lost("a parameter of a full round"));
+    let [FilletSet::FullRound { center, .. }] = fillet(&owned).sets.as_slice() else {
+        panic!("expected one full round")
+    };
+    assert_eq!(names(center), [101]);
 }
 
 #[test]

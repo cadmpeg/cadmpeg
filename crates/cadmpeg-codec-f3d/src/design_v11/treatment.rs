@@ -264,6 +264,14 @@ fn listed_full_rounds(
     source: &mut Source<'_>,
 ) -> Option<Vec<FilletSet>> {
     let list = stored.full_rounds.as_ref()?;
+    let scope = source.scope;
+    if scope
+        .reference_members()
+        .values()
+        .any(|record| source.read.scalar_owner(scope, *record).is_some())
+    {
+        source.unstated("a parameter of a full round");
+    }
     let unlisted = source
         .read
         .groups(source.scope)

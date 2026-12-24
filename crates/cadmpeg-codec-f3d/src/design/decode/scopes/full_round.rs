@@ -100,10 +100,16 @@ fn selection(
     {
         return None;
     }
-    let (asset_id, asset_end) =
-        lp_utf16_bounded(head, prefix::ASSET_LENGTH, UUID_CODE_UNITS..=UUID_CODE_UNITS)?;
-    let (context_id, context_end) =
-        lp_utf16_bounded(head, prefix::CONTEXT_LENGTH, UUID_CODE_UNITS..=UUID_CODE_UNITS)?;
+    let (asset_id, asset_end) = lp_utf16_bounded(
+        head,
+        prefix::ASSET_LENGTH,
+        UUID_CODE_UNITS..=UUID_CODE_UNITS,
+    )?;
+    let (context_id, context_end) = lp_utf16_bounded(
+        head,
+        prefix::CONTEXT_LENGTH,
+        UUID_CODE_UNITS..=UUID_CODE_UNITS,
+    )?;
     if asset_end != prefix::CONTEXT_LENGTH || context_end != prefix::SECOND_WORD {
         return None;
     }
