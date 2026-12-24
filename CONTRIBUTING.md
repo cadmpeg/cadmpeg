@@ -54,7 +54,7 @@ Install the pre-commit hook and run the stable gate from the repository root:
 git config core.hooksPath .githooks
 cargo fmt --all --check
 cargo clippy --workspace --all-targets
-cargo test-fast
+cargo test-workspace
 cargo test --workspace --doc
 ```
 

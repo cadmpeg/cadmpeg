@@ -16,17 +16,17 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 #[derive(Clone, Copy)]
-pub(super) enum PointDirectionBoundary {
+pub(in crate::design::decode) enum PointDirectionBoundary {
     Indexed(usize),
     Registered(usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct PointDirectionCarrier<'a> {
+pub(in crate::design::decode) struct PointDirectionCarrier<'a> {
     pub(super) bounding_box_index: u32,
-    pub(super) position: Option<[FiniteReal; 3]>,
+    pub(in crate::design::decode) position: Option<[FiniteReal; 3]>,
     pub(super) position_at: usize,
-    pub(super) direction: Option<[FiniteReal; 3]>,
+    pub(in crate::design::decode) direction: Option<[FiniteReal; 3]>,
     pub(super) direction_at: usize,
     pub(super) point_parameters: Option<[FiniteReal; 2]>,
     pub(super) point_parameters_at: usize,
@@ -35,11 +35,13 @@ pub(super) struct PointDirectionCarrier<'a> {
     pub(super) tangent_point_data: Option<DesignHoleTangentPoint>,
     pub(super) input_count: Option<Located<u32>>,
     pub(super) inputs: Vec<Located<Reference<&'a str, Utf16View<'a>>>>,
-    pub(super) inputs_complete: bool,
+    pub(in crate::design::decode) inputs_complete: bool,
 }
 
 impl PointDirectionCarrier<'_> {
-    pub(super) fn local_inputs(&self) -> impl Iterator<Item = Located<u32>> + '_ {
+    pub(in crate::design::decode) fn local_inputs(
+        &self,
+    ) -> impl Iterator<Item = Located<u32>> + '_ {
         self.inputs.iter().filter_map(|input| {
             let (target, _) = input.value.local()?;
             (target != 0).then_some(Located {
@@ -64,7 +66,7 @@ pub(super) fn point_direction_input_loss(
     })
 }
 
-pub(super) fn point_direction_carrier_at<'a>(
+pub(in crate::design::decode) fn point_direction_carrier_at<'a>(
     ctx: &DecodeContext<'_>,
     bytes: &'a [u8],
     start: usize,

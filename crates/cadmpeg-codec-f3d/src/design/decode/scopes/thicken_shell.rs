@@ -549,6 +549,7 @@ pub(super) fn exact_shell_wall_slots(
             outward_offset,
             wall_slots,
             prefix_flag: prefix_flag.map(|(flag, _, _)| flag),
+            group_record_index: Some(frame.group),
             auxiliary_references: frame.auxiliary,
         },
     ))

@@ -1,982 +1,552 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Transfer of byte-proven CATIA display colors to neutral appearance bindings.
+//! Transfer of CATIA display colors to neutral appearance bindings
+//! (`catia.md` §7.4).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, FaceId};
+use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::{nonblank_literal, CodecError};
+use cadmpeg_ir::appearance::{
+    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget,
+};
+use cadmpeg_ir::hash::LowerHex;
+use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, FaceId, Identity};
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::physics::PhysicalMaterial;
+use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
-use crate::families::standard::fbb::standard_face_colors;
-use crate::native::CatiaNative;
-use crate::value_block::ValueField;
-use cadmpeg_ir::hash::LowerHex;
+use crate::families::standard::fbb::{
+    concatenated_face_colors, point_run_face_colors, standard_face_colors,
+    standard_multi_population_face_colors,
+};
+use crate::native::display::{BlockDisplay, StoredColor, COMPONENT, EDGES};
+use crate::native::material::Rendering;
+use crate::presentation::{body_colors, Part, Place};
+use crate::product::ColorTargets;
 
+/// The appearance of each display color that the transfer has met.
+#[derive(Debug, Default)]
+pub(crate) struct Appearances(BTreeMap<[u8; 4], AppearanceId>);
+
+const POINT_RUN_FACE: &str = "catia:point_run:face#";
+
+/// The colors of the FBB face rows, and the face of each row that has one.
+#[derive(Debug, Default)]
+struct FaceRows {
+    colors: Vec<[u8; 4]>,
+    /// Each bound face and the position of its row in `colors`.
+    faces: Vec<(FaceId, usize)>,
+}
+
+/// The faces that the selection record of a face names, by the key of the
+/// record ([`BlockDisplay::record_key`]).
+pub(crate) type SelectedFaces = BTreeMap<String, Vec<FaceId>>;
+
+/// The stored colors of the records and what each became.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct TransferResult {
-    transferred_packets: usize,
-    unresolved_packets: usize,
-    pub(crate) emitted_assets: usize,
-    pub(crate) emitted_bindings: usize,
+pub(crate) struct RecordColors {
+    /// Colors that a body, a face, a design record or a product component has.
+    pub(crate) transferred: usize,
+    /// The part of `transferred` that a product component has.
+    pub(crate) components: usize,
+    /// Colors that no neutral object has.
+    pub(crate) unresolved: usize,
+    /// The part of `unresolved` that a user can have chosen, by the class of
+    /// the record, its attribute set, and the document part it stands in.
+    pub(crate) unbound: BTreeMap<String, usize>,
+    /// Colors of design records that a geometry-depth decode leaves out.
+    pub(crate) left_out: usize,
 }
 
-impl TransferResult {
-    pub(crate) fn decoded_packets(&self) -> usize {
-        self.transferred_packets + self.unresolved_packets
-    }
-
-    pub(crate) fn transferred_packets(&self) -> usize {
-        self.transferred_packets
-    }
-
-    pub(crate) fn unresolved_packets(&self) -> usize {
-        self.unresolved_packets
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Packet {
-    Rgb([u8; 3]),
-    Rgba([u8; 4]),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct SourcedPacket {
-    packet: Packet,
-    source_id: String,
-    /// The native value block that holds the packet.
-    block: String,
-}
-
-impl SourcedPacket {
-    fn rgba(&self) -> [u8; 4] {
-        match self.packet {
-            Packet::Rgb([r, g, b]) => [r, g, b, 0xff],
-            Packet::Rgba(rgba) => rgba,
-        }
-    }
-
-    fn is_rgb(&self) -> bool {
-        matches!(self.packet, Packet::Rgb(_))
-    }
-
-    fn is_rgba(&self) -> bool {
-        matches!(self.packet, Packet::Rgba(_))
+impl RecordColors {
+    pub(crate) fn decoded(&self) -> usize {
+        self.transferred + self.unresolved + self.left_out
     }
 }
 
-/// Retains presentation packets and binds eligible packets to model topology.
+/// The colors of the FBB face rows of one stream and what each became.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct RowColors {
+    pub(crate) bound: usize,
+    /// Rows without a transferred face.
+    pub(crate) unbound: usize,
+}
+
+/// Bind the color of each FBB face row to its face.
 ///
-/// `01 R G B` stores opaque RGB and `03 R G B A` stores RGBA.
-/// A packet population joins the standard FBB face colors only when its
-/// values agree with those rows. The rows independently supply the
-/// authoritative face colors (AP-01).
-///
-/// Every decoded packet reaches exactly one of the transferred and unresolved
-/// populations. Their sum is the decoded packet count.
-pub(crate) fn transfer(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+/// E5 faces take the colors of the concatenated FBB rows in E5 record order.
+pub(crate) fn bind_faces(
+    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    native: &CatiaNative,
-    graph_scope: &crate::decode::ModelingGraphScope,
-    standard_fbb: Option<&[u8]>,
-) -> Result<TransferResult, cadmpeg_core::CodecError> {
-    let initial_assets = ir.model.appearances.len();
-    let initial_bindings = ir.model.appearance_bindings.len();
-    let mut packets = Vec::new();
-    let mut source_packets = Vec::new();
-    for block in &native.value_blocks {
-        let in_modeling_scope = graph_scope.is_unscoped()
-            || block
-                .object_graph
-                .as_ref()
-                .is_some_and(|graph| graph_scope.contains(graph));
-        for (ordinal, field) in crate::value_block::tokenize(&block.payload)
-            .into_iter()
-            .enumerate()
-        {
-            let Some(packet) = packet(&field) else {
-                continue;
-            };
-            let ValueField::Inline { offset, .. } = field else {
-                continue;
-            };
-            let source_id = format!("{}:field#{offset:010}:{ordinal:06}", block.id);
-            let packet = SourcedPacket {
-                packet,
-                source_id,
-                block: block.id.clone(),
-            };
-            if in_modeling_scope {
-                packets.push(packet);
-            } else {
-                source_packets.push(packet);
-            }
-        }
-    }
-    let mut result = TransferResult::default();
-    for packet in &source_packets {
-        insert_appearance(ctx, ir, packet.rgba())?;
-        insert_source_binding(ctx, ir, packet)?;
-    }
-    result.unresolved_packets = source_packets.len();
-
-    let mut all_faces = Vec::new();
-    let mut body = Vec::new();
-    for packet in &packets {
-        match packet.packet {
-            Packet::Rgb(_) => {
-                all_faces.push(packet.rgba());
-            }
-            Packet::Rgba(rgba) => body.push(rgba),
-        }
-    }
-
-    // Assets are meaningful independently of topology ownership. Retain every
-    // decoded color even when its target incidence remains unresolved.
-    for packet in &packets {
-        insert_appearance(ctx, ir, packet.rgba())?;
-    }
-
-    let positional_colors = match standard_fbb {
-        Some(bytes) => standard_face_colors(ctx, bytes)?,
-        None => None,
-    };
-    let positional_bindings = positional_colors
-        .filter(|colors| colors.len() == ir.geometry.faces.len())
-        .and_then(|colors| Some((standard_faces_in_row_order(ir)?, colors)));
-    if let Some((faces, colors)) = positional_bindings {
-        let compatible = match all_faces.as_slice() {
-            [] => body.len() > 1 && colors.as_slice() == body.as_slice(),
-            [base] => {
-                let mut overrides = Vec::new();
-                for rgba in colors.iter().copied().filter(|rgba| rgba != base) {
-                    overrides.push(rgba);
-                }
-                same_color_multiset(&overrides, &body)
-            }
-            _ => false,
-        };
-        for (index, (face, rgba)) in faces.into_iter().zip(colors).enumerate() {
-            let appearance = insert_appearance(ctx, ir, rgba)?;
-            insert_binding(ctx, ir, &appearance, AppearanceTarget::Face(face), index)?;
-        }
-        if compatible {
-            result.transferred_packets += packets.len();
-        } else {
-            // AP-01: presentation-object colors can coexist with different
-            // effective face colors. Keep their source targets independent.
-            for packet in &packets {
-                insert_source_binding(ctx, ir, packet)?;
-            }
-            result.unresolved_packets += packets.len();
-        }
-    } else {
-        if all_faces.len() == 1 && !ir.geometry.faces.is_empty() {
-            let appearance = insert_appearance(ctx, ir, all_faces[0])?;
-            let faces = copy_face_ids(ir);
-            for (index, face) in faces.into_iter().enumerate() {
-                insert_binding(ctx, ir, &appearance, AppearanceTarget::Face(face), index)?;
-            }
-            result.transferred_packets += 1;
-        } else {
-            for packet in packets.iter().filter(|packet| packet.is_rgb()) {
-                insert_source_binding(ctx, ir, packet)?;
-            }
-            result.unresolved_packets += all_faces.len();
-        }
-
-        match body.as_slice() {
-            [rgba] if all_faces.is_empty() && ir.geometry.bodies.len() == 1 => {
-                let appearance = insert_appearance(ctx, ir, *rgba)?;
-                let target = AppearanceTarget::Body(ir.geometry.bodies[0].id.clone());
-                insert_binding(ctx, ir, &appearance, target, 0)?;
-                result.transferred_packets += 1;
-            }
-            values => {
-                for packet in packets.iter().filter(|packet| packet.is_rgba()) {
-                    insert_source_binding(ctx, ir, packet)?;
-                }
-                result.unresolved_packets += values.len();
-            }
-        }
-    }
-    result.emitted_assets = ir.model.appearances.len() - initial_assets;
-    result.emitted_bindings = ir.model.appearance_bindings.len() - initial_bindings;
-    Ok(result)
+    appearances: &mut Appearances,
+    rows: &[u8],
+) -> Result<RowColors, CodecError> {
+    let rows = face_rows(ctx, ir, rows)?;
+    rows.bind(ctx, ir, appearances)
 }
 
-fn standard_faces_in_row_order(ir: &CadIr) -> Option<Vec<FaceId>> {
-    let mut faces = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| {
-            let row = face.id.as_str().strip_prefix("catia:standard:face#")?;
-            Some((row.parse::<usize>().ok()?, &face.id))
+/// Bind the face colors of the only stream in `stores` whose face rows bind to
+/// the faces. `None` where no stream or several streams do.
+pub(crate) fn bind_faces_of_one_store(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    appearances: &mut Appearances,
+    stores: &[Vec<u8>],
+) -> Result<Option<RowColors>, CodecError> {
+    let mut found = None;
+    for rows in stores {
+        let rows = face_rows(ctx, ir, rows)?;
+        if !rows.faces.is_empty() && found.replace(rows).is_some() {
+            return Ok(None);
+        }
+    }
+    found
+        .map(|rows| rows.bind(ctx, ir, appearances))
+        .transpose()
+}
+
+impl FaceRows {
+    fn bind(
+        self,
+        ctx: &DecodeContext<'_>,
+        ir: &mut CadIr,
+        appearances: &mut Appearances,
+    ) -> Result<RowColors, CodecError> {
+        let bound = self.faces.len();
+        for (index, (face, row)) in self.faces.into_iter().enumerate() {
+            let rgba = self.colors[row];
+            let appearance = appearances.state(ctx, ir, rgba)?;
+            let id = format!("catia:appearance:binding#{index}:{}", LowerHex(&rgba));
+            let target = AppearanceTarget::Face(face);
+            insert_binding(ctx, ir, id, appearance, target, None, None)?;
+        }
+        Ok(RowColors {
+            bound,
+            unbound: self.colors.len() - bound,
         })
-        .collect::<Option<Vec<_>>>()?;
-    faces.sort_unstable_by_key(|(row, _)| *row);
-    faces
-        .into_iter()
-        .enumerate()
-        .map(|(expected, (row, id))| (row == expected).then(|| id.clone()))
-        .collect()
-}
-
-fn copy_face_ids(ir: &CadIr) -> Vec<FaceId> {
-    let mut faces = Vec::new();
-    for face in &ir.geometry.faces {
-        let id = face.id.clone();
-        faces.push(id);
-    }
-    faces
-}
-
-fn same_color_multiset(left: &[[u8; 4]], right: &[[u8; 4]]) -> bool {
-    fn counts(values: &[[u8; 4]]) -> BTreeMap<[u8; 4], usize> {
-        let mut counts = BTreeMap::new();
-        for value in values {
-            *counts.entry(*value).or_default() += 1;
-        }
-        counts
-    }
-    counts(left) == counts(right)
-}
-
-fn packet(field: &ValueField) -> Option<Packet> {
-    let ValueField::Inline { bytes, .. } = field else {
-        return None;
-    };
-    match bytes.as_slice() {
-        [0x01, r, g, b] => Some(Packet::Rgb([*r, *g, *b])),
-        [0x03, r, g, b, a] => Some(Packet::Rgba([*r, *g, *b, *a])),
-        _ => None,
     }
 }
 
-fn insert_appearance(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+/// The record that stores a color.
+struct ColorSource<'n> {
+    entity: Option<u32>,
+    block: &'n str,
+}
+
+/// Bind the color of each body, the color of each product component, the color
+/// of each other record to its design record, and the color of each record in
+/// `selected` to the faces that it names.
+///
+/// A component color that passes to the content of the component overrides the
+/// colors in the content. Another one yields to them.
+///
+/// The color of the edges of a body or a set is not the color of its container.
+/// A second color of one record, a color of a record that the design does not
+/// hold and that names no face, and a color other than the one that a named
+/// face has, name their source record in place of a target.
+pub(crate) fn bind_records(
+    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    rgba: [u8; 4],
-) -> Result<AppearanceId, cadmpeg_core::CodecError> {
-    let id = format!("catia:appearance:rgba#{}", LowerHex(&rgba));
-    let id = AppearanceId::mint(id).map_err(cadmpeg_core::CodecError::malformed)?;
-    if !ir
+    appearances: &mut Appearances,
+    displays: &[BlockDisplay<'_>],
+    (part, places): (Option<&Part<'_>>, &[Place]),
+    components: Option<&ColorTargets<'_>>,
+    selected: &SelectedFaces,
+) -> Result<RecordColors, CodecError> {
+    let mut of_faces = ir
         .model
-        .appearances
+        .appearance_bindings
         .iter()
-        .any(|appearance| appearance.id == id)
-    {
-        ctx.charge_entities(1, "admit CATIA appearance")?;
-        let retained_id = id.clone();
-        let schema = "CATIA V5 display color".to_owned();
-        ir.model.appearances.push(Appearance {
-            id: retained_id,
-            name: None,
-            library_id: None,
-            asset_guid: None,
-            visual_guid: None,
-            physical_token: None,
-            schema: Some(schema),
-            category: None,
-            base_color: Some(Color::from_rgba8(rgba[0], rgba[1], rgba[2], rgba[3])),
-            properties: BTreeMap::new(),
-            textures: Vec::new(),
-        });
-    }
-    Ok(id)
-}
-
-fn insert_binding(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut CadIr,
-    appearance: &AppearanceId,
-    target: AppearanceTarget,
-    index: usize,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let key = appearance
-        .as_str()
-        .split_once('#')
-        .map_or("", |(_, key)| key);
-    let id = format!("catia:appearance:binding#{index}:{key}");
-    let id = AppearanceBindingId::mint(id).map_err(cadmpeg_core::CodecError::malformed)?;
-    insert_binding_record(ctx, ir, appearance, target, id, None)
-}
-
-fn insert_source_binding(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut CadIr,
-    packet: &SourcedPacket,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let appearance = insert_appearance(ctx, ir, packet.rgba())?;
-    // Hex encoding preserves the source token while excluding key delimiters.
-    let key = appearance
-        .as_str()
-        .split_once('#')
-        .map_or("", |(_, key)| key);
-    let id = format!(
-        "catia:appearance:source-binding#source-{}:{key}",
-        LowerHex(packet.source_id.as_bytes())
-    );
-    let id = AppearanceBindingId::mint(id).map_err(cadmpeg_core::CodecError::malformed)?;
-    insert_binding_record(
-        ctx,
-        ir,
-        &appearance,
-        AppearanceTarget::Unresolved,
-        id,
-        Some(packet.block.clone()),
-    )
-}
-
-fn insert_binding_record(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut CadIr,
-    appearance: &AppearanceId,
-    target: AppearanceTarget,
-    id: AppearanceBindingId,
-    native_ref: Option<String>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    ctx.charge_entities(1, "admit CATIA appearance binding")?;
-    let retained_appearance = appearance.clone();
-    ir.model.appearance_bindings.push(AppearanceBinding {
-        id,
-        target: target.into(),
-        appearance: retained_appearance,
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: BTreeMap::new(),
-        native_ref: native_ref.and_then(native_record_id),
-    });
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{insert_source_binding, packet, transfer, Packet, SourcedPacket, TransferResult};
-    use crate::native::CatiaNative;
-    use crate::native::CatiaValueBlock;
-    use crate::value_block::ValueField;
-    use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
-    use cadmpeg_ir::ids::{BodyId, FaceId, ShellId, SurfaceId};
-    use cadmpeg_ir::topology::{Body, BodyKind, Face, Sense};
-    use cadmpeg_ir::CadIr;
-
-    #[test]
-    fn appearance_entity_limit_refuses_before_asset() {
-        let mut ir = model(0);
-        entity_limit_refusal(&mut ir, 0, "admit CATIA appearance");
-        assert!(ir.model.appearances.is_empty());
-    }
-
-    #[test]
-    fn appearance_binding_entity_limit_refuses_before_binding() {
-        let mut ir = model(0);
-        entity_limit_refusal(&mut ir, 1, "admit CATIA appearance binding");
-        assert_eq!(ir.model.appearances.len(), 1);
-        assert!(ir.model.appearance_bindings.is_empty());
-    }
-
-    fn model(face_count: usize) -> CadIr {
-        let mut ir = CadIr::empty();
-        ir.geometry.bodies.push(Body {
-            id: BodyId::mint("catia:test:body#body").expect("identity grammar"),
-            kind: BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
-        for index in 0..face_count {
-            ir.geometry.faces.push(Face {
-                id: FaceId::mint(format!("catia:standard:face#{index}")).expect("identity grammar"),
-                shell: ShellId::mint("catia:test:shell#shell").expect("identity grammar"),
-                surface: SurfaceId::mint(format!("catia:test:surface#surface-{index}"))
-                    .expect("identity grammar"),
-                sense: Sense::Forward,
-                loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-                name: None,
-                color: None,
-                tolerance: None,
-            });
-        }
-        ir
-    }
-
-    // This conversion consumes the input carrier at the typed construction boundary.
-    #[allow(clippy::needless_pass_by_value)]
-    fn native(fields: Vec<ValueField>) -> CatiaNative {
-        let mut native = CatiaNative::default();
-        let payload = fields
-            .iter()
-            .flat_map(|field| {
-                let ValueField::Inline { bytes, .. } = field else {
-                    panic!("appearance fixture requires inline fields");
-                };
-                [0x8e, bytes.code().expect("validated inline bytes"), 0x84]
-                    .into_iter()
-                    .chain(bytes.as_slice().iter().copied())
-            })
-            .collect::<Vec<_>>();
-        native.value_blocks.push(CatiaValueBlock {
-            id: "catia:outer:value-block#values".into(),
-            byte_offset: 0,
-            object_graph: None,
-            catalog: "catalog".into(),
-            payload,
-            schema_selections: vec![],
-        });
-        native
-    }
-
-    fn inline(bytes: &[u8]) -> ValueField {
-        ValueField::Inline {
-            bytes: bytes.to_vec().try_into().expect("inline byte count"),
-            offset: 0,
-        }
-    }
-
-    /// One flagged FBB face row per RGBA colour.
-    fn fbb_colour_rows(colors: impl IntoIterator<Item = [u8; 4]>) -> Vec<u8> {
-        colors
-            .into_iter()
-            .flat_map(|rgba| [0xb0, 4, 4, 0xff, rgba[3], rgba[2], rgba[1], rgba[0]])
-            .collect()
-    }
-
-    fn six_face_brep(rgba: [u8; 4]) -> Vec<u8> {
-        fbb_colour_rows([rgba; 6])
-    }
-
-    fn rgba_packet([r, g, b, a]: [u8; 4]) -> ValueField {
-        inline(&[3, r, g, b, a])
-    }
-
-    #[track_caller]
-    fn transfer_scoped(
-        ir: &mut CadIr,
-        native: &CatiaNative,
-        scope: &crate::decode::ModelingGraphScope,
-        brep: Option<&[u8]>,
-    ) -> TransferResult {
-        crate::test_support::with_service_context(|ctx| transfer(ctx, ir, native, scope, brep))
-            .expect("transfer the appearance")
-    }
-
-    #[track_caller]
-    fn transfer_unscoped(
-        ir: &mut CadIr,
-        native: &CatiaNative,
-        brep: Option<&[u8]>,
-    ) -> TransferResult {
-        transfer_scoped(
-            ir,
-            native,
-            &crate::decode::ModelingGraphScope::Unscoped,
-            brep,
-        )
-    }
-
-    /// Decoded, transferred and unresolved packet counts.
-    fn packet_counts(result: &TransferResult) -> (usize, usize, usize) {
-        (
-            result.decoded_packets(),
-            result.transferred_packets(),
-            result.unresolved_packets(),
-        )
-    }
-
-    fn face_bindings(ir: &CadIr) -> impl Iterator<Item = &AppearanceBinding> {
-        ir.model
-            .appearance_bindings
-            .iter()
-            .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)))
-    }
-
-    fn unresolved_bindings(ir: &CadIr) -> impl Iterator<Item = &AppearanceBinding> {
-        ir.model
-            .appearance_bindings
-            .iter()
-            .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Unresolved))
-    }
-
-    fn entity_limit_refusal(ir: &mut CadIr, max_entities: u64, operation: &str) {
-        let native = native(vec![inline(&[0x01, 1, 2, 3])]);
-        let error = crate::test_support::with_entity_limit(max_entities, |ctx| {
-            transfer(
-                ctx,
-                ir,
-                &native,
-                &crate::decode::ModelingGraphScope::Unscoped,
-                None,
-            )
+        .filter_map(|binding| match &binding.target.entity {
+            AppearanceTarget::Face(face) => Some((face.clone(), binding.appearance.clone())),
+            _ => None,
         })
-        .expect_err("the appearance exceeds the entity allowance");
-        assert!(
-            matches!(error, cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
-                && limit.operation == operation)
-        );
+        .collect::<HashMap<_, _>>();
+    let mut of_bodies = BTreeMap::new();
+    if let Some((part, display)) = part.and_then(|part| Some((part, part.display()?))) {
+        for (index, color) in body_colors(part, places).into_iter().enumerate() {
+            let Some((entity, rgba)) = color else {
+                continue;
+            };
+            let appearance = appearances.state(ctx, ir, rgba)?;
+            let target = AppearanceTarget::Body(ir.geometry.bodies[index].id.clone());
+            let source = ColorSource {
+                entity: Some(entity),
+                block: &display.block.id,
+            };
+            let id = format!("catia:appearance:body-binding#{index}");
+            insert_binding(ctx, ir, id, appearance, target, None, Some(source))?;
+            of_bodies.insert((display.block.id.as_str(), entity), rgba);
+        }
     }
-
-    #[test]
-    fn accepts_only_exact_display_packets() {
-        let inline = |bytes: Vec<u8>| ValueField::Inline {
-            bytes: bytes.try_into().expect("inline byte count"),
-            offset: 0,
-        };
-        assert_eq!(
-            packet(&inline(vec![1, 0xd1, 0x1a, 0x1f])),
-            Some(Packet::Rgb([0xd1, 0x1a, 0x1f]))
-        );
-        assert_eq!(
-            packet(&inline(vec![3, 0xd1, 0x1a, 0x1f, 0x99])),
-            Some(Packet::Rgba([0xd1, 0x1a, 0x1f, 0x99]))
-        );
-        assert_eq!(packet(&inline(vec![2, 0xd1, 0x1a, 0x1f])), None);
-        assert_eq!(packet(&inline(vec![1, 0xd1, 0x1a, 0x1f, 0x99])), None);
-        assert_eq!(packet(&inline(vec![3, 0xd1, 0x1a, 0x1f])), None);
-        assert_eq!(
-            packet(&ValueField::Marker {
-                code: 0xe7,
-                offset: 0
-            }),
-            None
-        );
-    }
-
-    #[test]
-    fn every_packet_is_accounted_for_across_target_populations() {
-        for all_face_count in 0..=3 {
-            for body_packet_count in 0..=3 {
-                let fields = std::iter::repeat_with(|| inline(&[1, 0x10, 0x20, 0x30]))
-                    .take(all_face_count)
-                    .chain(
-                        std::iter::repeat_with(|| inline(&[3, 0x40, 0x50, 0x60, 0xff]))
-                            .take(body_packet_count),
-                    )
+    let design = ctx.depth() >= DecodeDepth::Design;
+    let targets = design_records(ir);
+    let mut result = RecordColors::default();
+    for display in displays {
+        for (position, (entity, record)) in display.records().enumerate() {
+            let named = entity
+                .and_then(|entity| targets.get(display.record_key(entity)?.as_str()))
+                .or_else(|| targets.get(entity?.id.as_str()));
+            let component = entity
+                .and_then(|entity| components?.get(&display.graph?.id, entity.entity_id))
+                .zip(record.component);
+            let mut bound = None;
+            for StoredColor {
+                set,
+                rgba,
+                unchanged,
+            } in &record.colors
+            {
+                let key = format!("{:010}-{position:06}-{set}", display.block.byte_offset);
+                let source = || ColorSource {
+                    entity: entity.map(|entity| entity.entity_id),
+                    block: &display.block.id,
+                };
+                if let Some((component, color)) = component.filter(|_| *set == COMPONENT) {
+                    let appearance = appearances.state(ctx, ir, color.rgba)?;
+                    let id = format!("catia:appearance:component-binding#{key}");
+                    let precedence = component.ordered.then_some(if color.passes {
+                        AppearancePrecedence::Outer
+                    } else {
+                        AppearancePrecedence::Nearest
+                    });
+                    let target = component.target.clone();
+                    insert_binding(ctx, ir, id, appearance, target, precedence, Some(source()))?;
+                    result.transferred += 1;
+                    result.components += 1;
+                    continue;
+                }
+                let of_body = entity.is_some_and(|entity| {
+                    of_bodies.get(&(display.block.id.as_str(), entity.entity_id)) == Some(rgba)
+                });
+                if bound == Some(*rgba) {
+                    result.transferred += 1;
+                    continue;
+                }
+                if entity.is_some() && !design {
+                    if of_body {
+                        result.transferred += 1;
+                    } else {
+                        result.left_out += 1;
+                    }
+                    continue;
+                }
+                let records = named
+                    .filter(|_| bound.is_none())
+                    .into_iter()
+                    .flatten()
+                    .filter(|(arena, _)| *set != EDGES || arena.as_str() != CONTAINERS)
                     .collect::<Vec<_>>();
-                let native = native(fields);
-                for face_count in [0, 2] {
-                    for body_count in 0..=2 {
-                        let mut ir = model(face_count);
-                        let body = ir.geometry.bodies[0].clone();
-                        ir.geometry.bodies = (0..body_count)
-                            .map(|index| Body {
-                                id: BodyId::compose(
-                                    &cadmpeg_ir::identity_namespace!("catia", "test", "body"),
-                                    index,
-                                ),
-                                ..body.clone()
-                            })
-                            .collect();
-                        let result = transfer_unscoped(&mut ir, &native, None);
-                        assert_eq!(
-                            result.decoded_packets(),
-                            all_face_count + body_packet_count,
-                            "{all_face_count} all-face packets, {body_packet_count} body packets, \
-                             {face_count} faces, {body_count} bodies",
-                        );
+                match (!records.is_empty()).then_some(records) {
+                    Some(records) => {
+                        let appearance = appearances.state(ctx, ir, *rgba)?;
+                        for (index, (arena, id)) in records.into_iter().enumerate() {
+                            let target = AppearanceTarget::Record {
+                                arena: arena.clone(),
+                                id: id.clone(),
+                            };
+                            let id = format!("catia:appearance:record-binding#{key}-{index}");
+                            let appearance = appearance.clone();
+                            insert_binding(ctx, ir, id, appearance, target, None, Some(source()))?;
+                        }
+                        bound = Some(*rgba);
+                        result.transferred += 1;
+                    }
+                    None if of_body => result.transferred += 1,
+                    None => {
+                        let appearance = appearances.state(ctx, ir, *rgba)?;
+                        let faces = entity
+                            .filter(|_| bound.is_none())
+                            .and_then(|entity| selected.get(&display.record_key(entity)?))
+                            .filter(|faces| {
+                                faces.iter().all(|face| {
+                                    of_faces.get(face).is_none_or(|other| *other == appearance)
+                                })
+                            });
+                        if let Some(faces) = faces {
+                            for (index, face) in faces.iter().enumerate() {
+                                if of_faces.insert(face.clone(), appearance.clone()).is_some() {
+                                    continue;
+                                }
+                                let id =
+                                    format!("catia:appearance:selected-face-binding#{key}-{index}");
+                                let target = AppearanceTarget::Face(face.clone());
+                                let appearance = appearance.clone();
+                                insert_binding(
+                                    ctx,
+                                    ir,
+                                    id,
+                                    appearance,
+                                    target,
+                                    None,
+                                    Some(source()),
+                                )?;
+                            }
+                            bound = Some(*rgba);
+                            result.transferred += 1;
+                            continue;
+                        }
+                        let target = AppearanceTarget::Unresolved;
+                        let id = format!("catia:appearance:source-binding#{key}");
+                        insert_binding(ctx, ir, id, appearance, target, None, Some(source()))?;
+                        result.unresolved += 1;
+                        if !*unchanged {
+                            let class = entity
+                                .and_then(|entity| entity.compact_class.as_ref())
+                                .map_or("unnamed", |class| class.name.as_str());
+                            let inner = components.zip(display.graph).zip(entity).is_some_and(
+                                |((components, graph), entity)| {
+                                    components.is_inner(&graph.id, entity.entity_id)
+                                },
+                            );
+                            let place = if inner {
+                                " of another document"
+                            } else if is_drawing(display) {
+                                " of a drawing"
+                            } else {
+                                ""
+                            };
+                            let record = format!("{class} {set}{place}");
+                            *result.unbound.entry(record).or_default() += 1;
+                        }
                     }
                 }
             }
         }
     }
+    Ok(result)
+}
 
-    #[test]
-    fn transfers_unstyled_body_and_all_faces_without_inventing_targets() {
-        let mut ir = model(6);
-        assert_eq!(
-            transfer_unscoped(&mut ir, &CatiaNative::default(), None),
-            TransferResult::default()
-        );
-        assert!(ir.model.appearances.is_empty());
+/// Whether the block describes the objects of a drawing.
+fn is_drawing(display: &BlockDisplay<'_>) -> bool {
+    display
+        .graph
+        .and_then(|graph| graph.outer_container.as_ref())
+        .is_some_and(|container| container.class_name == "CATDrwCont")
+}
 
-        let mut ir = model(6);
-        let result = transfer_unscoped(
-            &mut ir,
-            &native(vec![inline(&[3, 0xd1, 0x1a, 0x1f, 0xff])]),
-            None,
-        );
-        assert_eq!(packet_counts(&result), (1, 1, 0));
-        assert_eq!((result.emitted_assets, result.emitted_bindings), (1, 1));
-        assert!(matches!(
-            &ir.model.appearance_bindings[0].target.entity,
-            AppearanceTarget::Body(_)
-        ));
-        assert_eq!(
-            ir.model.appearance_bindings[0].id.as_str(),
-            "catia:appearance:binding#0:d11a1fff"
-        );
+/// The arena of the design's containers.
+const CONTAINERS: &str = "containers";
 
-        let mut ir = model(6);
-        let result =
-            transfer_unscoped(&mut ir, &native(vec![inline(&[1, 0xd1, 0x1a, 0x1f])]), None);
-        assert_eq!(packet_counts(&result), (1, 1, 0));
-        assert_eq!((result.emitted_assets, result.emitted_bindings), (1, 6));
-        assert!(ir
-            .model
-            .appearance_bindings
-            .iter()
-            .all(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_))));
+/// The design records by the key `<graph offset>-<entity>` of their native
+/// record, or by the native record that a sketch entity or a sketch constraint
+/// names.
+fn design_records(ir: &CadIr) -> BTreeMap<String, Vec<(NonBlankString, Identity)>> {
+    let key = |id: &str| id.split_once('#').map(|(_, key)| key.to_owned());
+    let mut records = BTreeMap::<String, Vec<_>>::new();
+    for container in &ir.design.containers {
+        if let Some(key) = key(container.id().as_str()) {
+            let record = (
+                nonblank_literal!("containers"),
+                container.id().clone().into(),
+            );
+            records.entry(key).or_default().push(record);
+        }
     }
-
-    #[test]
-    fn retains_unbound_override_asset_and_reports_its_packet() {
-        let mut ir = model(6);
-        let result = transfer_unscoped(
-            &mut ir,
-            &native(vec![
-                inline(&[1, 0xd1, 0x1a, 0x1f]),
-                inline(&[3, 0x14, 0x3d, 0xe0, 0xff]),
-            ]),
-            None,
-        );
-        assert_eq!(packet_counts(&result), (2, 1, 1));
-        assert_eq!((result.emitted_assets, result.emitted_bindings), (2, 7));
-        assert!(ir
-            .model
-            .appearances
-            .iter()
-            .any(|asset| asset.id.as_str().contains("143de0ff")));
-        assert_eq!(unresolved_bindings(&ir).count(), 1);
-        assert!(ir.model.appearance_bindings.iter().any(|binding| {
-            binding.appearance.as_str().contains("143de0ff")
-                && matches!(binding.target.entity, AppearanceTarget::Unresolved)
-                && binding.source_entity_id.is_none()
-                && binding
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-                    == Some("catia:outer:value-block#values")
-        }));
-        assert!(face_bindings(&ir).all(|binding| binding.appearance.as_str().contains("d11a1fff")));
+    for feature in &ir.design.features {
+        if let Some(key) = key(feature.id.as_str()) {
+            let record = (nonblank_literal!("features"), feature.id.clone().into());
+            records.entry(key).or_default().push(record);
+        }
     }
+    let entities = ir.design.sketch_entities.iter().map(|entity| {
+        let id = Identity::from(entity.id.clone());
+        (
+            &entity.native_ref,
+            (nonblank_literal!("sketch_entities"), id),
+        )
+    });
+    let constraints = ir.design.sketch_constraints.iter().map(|constraint| {
+        let id = Identity::from(constraint.id.clone());
+        (
+            &constraint.native_ref,
+            (nonblank_literal!("sketch_constraints"), id),
+        )
+    });
+    for (native, record) in entities.chain(constraints) {
+        if let Some(native) = native {
+            let named = records.entry(native.as_str().to_owned()).or_default();
+            named.push(record);
+        }
+    }
+    records
+}
 
-    #[test]
-    fn source_binding_identity_encodes_nested_source_delimiters() {
-        let packet = SourcedPacket {
-            packet: Packet::Rgba([0x14, 0x3d, 0xe0, 0xff]),
-            source_id: "catia:outer:value-block#0001:field#0002".into(),
-            block: "catia:outer:value-block#0001".into(),
+fn face_rows(ctx: &DecodeContext<'_>, ir: &CadIr, bytes: &[u8]) -> Result<FaceRows, CodecError> {
+    if let Some(faces) = crate::surfacic_mesh::e5_faces(ir) {
+        let colors = concatenated_face_colors(bytes).unwrap_or_default();
+        let faces = if colors.len() == faces.len() {
+            faces
+                .into_iter()
+                .map(|face| face.id.clone())
+                .zip(0..)
+                .collect()
+        } else {
+            Vec::new()
         };
-        let mut ir = model(0);
-        crate::test_support::with_service_context(|ctx| {
-            insert_source_binding(ctx, &mut ir, &packet)
-        })
-        .expect("insert source binding");
-        let binding = ir
-            .model
-            .appearance_bindings
-            .first()
-            .expect("source binding");
-        assert_eq!(binding.id.as_str().matches('#').count(), 1);
-        assert!(binding
-            .id
-            .as_str()
-            .starts_with("catia:appearance:source-binding#source-"));
-        assert!(matches!(
-            binding.target.entity,
-            AppearanceTarget::Unresolved
-        ));
-        assert_eq!(
-            binding
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str),
-            Some(packet.block.as_str())
-        );
+        return Ok(FaceRows { colors, faces });
     }
+    let has_faces = |prefix: &str| {
+        let mut faces = ir.geometry.faces.iter();
+        faces.any(|face| face.id.as_str().starts_with(prefix))
+    };
+    let populations = if has_faces("catia:standard:population-") {
+        standard_multi_population_face_colors(bytes)
+    } else if has_faces(POINT_RUN_FACE) {
+        concatenated_face_colors(bytes)
+            .filter(|colors| colors.len() == ir.geometry.faces.len())
+            .or_else(|| point_run_face_colors(bytes))
+            .map(|colors| vec![colors])
+    } else {
+        standard_face_colors(ctx, bytes)?.map(|colors| vec![colors])
+    };
+    Ok(match populations {
+        Some(populations) => standard_face_rows(ir, populations),
+        None => FaceRows {
+            colors: concatenated_face_colors(bytes).unwrap_or_default(),
+            faces: Vec::new(),
+        },
+    })
+}
 
-    #[test]
-    fn positional_transparency_requires_matching_fbb_values() {
-        let rgba = [0xd1, 0x1a, 0x1f, 0x99];
-        let fields = (0..6).map(|_| rgba_packet(rgba)).collect::<Vec<_>>();
-        let mut ir = model(6);
-        let result =
-            transfer_unscoped(&mut ir, &native(fields.clone()), Some(&six_face_brep(rgba)));
-        assert_eq!(packet_counts(&result), (6, 6, 0));
-        assert_eq!((result.emitted_assets, result.emitted_bindings), (1, 6));
-        let ids = ir
-            .model
-            .appearance_bindings
-            .iter()
-            .map(|binding| &binding.id)
-            .collect::<std::collections::HashSet<_>>();
-        assert_eq!(ids.len(), 6);
-        assert!(ir.model.appearances[0]
-            .base_color
-            .is_some_and(|color| color.a() == 0.6));
-
-        let mut ir = model(6);
-        let result = transfer_unscoped(
-            &mut ir,
-            &native(fields),
-            Some(&six_face_brep([0x14, 0x3d, 0xe0, 0xff])),
-        );
-        assert_eq!(packet_counts(&result), (6, 0, 6));
-        assert_eq!(result.emitted_bindings, 12);
-        assert_eq!(unresolved_bindings(&ir).count(), 6);
-        assert!(face_bindings(&ir).all(|binding| binding.appearance.as_str().contains("143de0ff")));
-    }
-
-    #[test]
-    fn positional_colors_require_standard_face_population_provenance() {
-        let rgba = [0xd1, 0x1a, 0x1f, 0x99];
-        let fields = (0..6).map(|_| rgba_packet(rgba)).collect::<Vec<_>>();
-        let mut ir = model(6);
-        let result = transfer_unscoped(&mut ir, &native(fields), None);
-        assert_eq!(packet_counts(&result), (6, 0, 6));
-        assert_eq!(result.emitted_bindings, 6);
-        assert!(ir
-            .model
-            .appearance_bindings
-            .iter()
-            .all(|binding| matches!(binding.target.entity, AppearanceTarget::Unresolved)));
-    }
-
-    #[test]
-    fn effective_face_colors_are_independent_of_presentation_packets() {
-        for face_count in [5, 6] {
-            let mut ir = model(face_count);
-            let result = transfer_unscoped(
-                &mut ir,
-                &CatiaNative::default(),
-                Some(&six_face_brep([210, 210, 255, 255])),
-            );
-            assert_eq!(result.decoded_packets(), 0);
-            let expected = if face_count == 6 { 6 } else { 0 };
-            assert_eq!(result.emitted_bindings, expected);
-            assert_eq!(ir.model.appearance_bindings.len(), expected);
-            assert!(ir.model.appearance_bindings.iter().all(|binding| {
-                matches!(binding.target.entity, AppearanceTarget::Face(_))
-                    && binding.appearance.as_str().contains("d2d2ffff")
-            }));
+/// The rows of the standard and the point-run faces. The identity of a face
+/// states its population and its row. A population binds no face where one of
+/// its faces has no row, or where two faces have the same row.
+fn standard_face_rows(ir: &CadIr, populations: Vec<Vec<[u8; 4]>>) -> FaceRows {
+    let mut placed = BTreeMap::<(usize, usize), &FaceId>::new();
+    let mut unplaced = BTreeSet::new();
+    for face in &ir.geometry.faces {
+        let Some((population, row)) = standard_face_population_row(face.id.as_str()) else {
+            continue;
+        };
+        if populations
+            .get(population)
+            .is_none_or(|colors| row >= colors.len())
+        {
+            unplaced.insert(population);
+        }
+        if placed.insert((population, row), &face.id).is_some() {
+            unplaced.insert(population);
         }
     }
+    let mut rows = FaceRows::default();
+    let mut starts = Vec::with_capacity(populations.len());
+    for colors in populations {
+        starts.push(rows.colors.len());
+        rows.colors.extend(colors);
+    }
+    rows.faces = placed
+        .into_iter()
+        .filter(|((population, _), _)| !unplaced.contains(population))
+        .map(|((population, row), face)| (face.clone(), starts[population] + row))
+        .collect();
+    rows
+}
 
-    #[test]
-    fn positional_colors_follow_fbb_rows_after_face_arena_sorting() {
-        let mut ir = model(12);
-        ir.geometry.faces.sort_by(|a, b| a.id.cmp(&b.id));
-        let brep = (0..12)
-            .flat_map(|row| [0xb0, 4, 4, 0xff, 0xff, 0, 0, row])
-            .collect::<Vec<_>>();
-        let result = transfer_unscoped(&mut ir, &CatiaNative::default(), Some(&brep));
-        assert_eq!(result.emitted_bindings, 12);
-        for (row, binding) in ir.model.appearance_bindings.iter().enumerate() {
-            let AppearanceTarget::Face(id) = &binding.target.entity else {
-                panic!("FBB row binds to a standard face");
-            };
-            assert_eq!(id.as_str(), format!("catia:standard:face#{row}"));
-            assert!(binding
-                .appearance
-                .as_str()
-                .ends_with(&format!("{row:02x}0000ff")));
+fn standard_face_population_row(id: &str) -> Option<(usize, usize)> {
+    let first = id.strip_prefix("catia:standard:face#");
+    if let Some(row) = first.or_else(|| id.strip_prefix(POINT_RUN_FACE)) {
+        return Some((0, row.parse().ok()?));
+    }
+    let rest = id.strip_prefix("catia:standard:population-")?;
+    let (population, row) = rest.split_once("/face#")?;
+    Some((population.parse().ok()?, row.parse().ok()?))
+}
+
+impl Appearances {
+    /// The appearance of the color `rgba`, which the first call for the color
+    /// adds to the model.
+    fn state(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        ir: &mut CadIr,
+        rgba: [u8; 4],
+    ) -> Result<AppearanceId, CodecError> {
+        if let Some(id) = self.0.get(&rgba) {
+            return Ok(id.clone());
         }
-    }
-
-    #[test]
-    fn positional_population_supersedes_but_still_accounts_for_all_faces_packet() {
-        let rgba = [0xd1, 0x1a, 0x1f, 0x99];
-        let mut fields = vec![inline(&[1, 0xd1, 0x1a, 0x1f])];
-        fields.extend((0..6).map(|_| rgba_packet(rgba)));
-        let mut ir = model(6);
-        let result =
-            transfer_unscoped(&mut ir, &native(fields.clone()), Some(&six_face_brep(rgba)));
-        assert_eq!(packet_counts(&result), (7, 7, 0));
-        assert_eq!((result.emitted_assets, result.emitted_bindings), (2, 6));
-        assert!(ir
-            .model
-            .appearance_bindings
-            .iter()
-            .all(|binding| binding.appearance.as_str().contains("d11a1f99")));
-
-        let mut ir = model(6);
-        let result = transfer_unscoped(
-            &mut ir,
-            &native(fields),
-            Some(&six_face_brep([0x14, 0x3d, 0xe0, 0xff])),
-        );
-        assert_eq!(packet_counts(&result), (7, 0, 7));
-        assert_eq!(result.emitted_bindings, 13);
-        assert_eq!(unresolved_bindings(&ir).count(), 7);
-        assert!(face_bindings(&ir).all(|binding| binding.appearance.as_str().contains("143de0ff")));
-    }
-
-    #[test]
-    fn base_plus_override_population_uses_effective_fbb_face_colors() {
-        let gray = [0x8c, 0x8c, 0x8c, 0xff];
-        let blue = [0x0d, 0x26, 0xe6, 0xff];
-        for target in 0..6 {
-            let mut colors = [gray; 6];
-            colors[target] = blue;
-            let brep = fbb_colour_rows(colors);
-            let mut ir = model(6);
-            let result = transfer_unscoped(
-                &mut ir,
-                &native(vec![
-                    inline(&[1, gray[0], gray[1], gray[2]]),
-                    inline(&[3, blue[0], blue[1], blue[2], blue[3]]),
-                ]),
-                Some(&brep),
-            );
-            assert_eq!(packet_counts(&result), (2, 2, 0));
-            assert_eq!((result.emitted_assets, result.emitted_bindings), (2, 6));
-            for (index, binding) in ir.model.appearance_bindings.iter().enumerate() {
-                let key = if index == target {
-                    "0d26e6ff"
-                } else {
-                    "8c8c8cff"
-                };
-                assert!(binding.appearance.as_str().contains(key));
-            }
-        }
-    }
-
-    #[test]
-    fn base_plus_distinct_overrides_requires_exact_fbb_multiset() {
-        let colors = [
-            [0xe6, 0x0d, 0x0d, 0xff],
-            [0x0d, 0xcc, 0x1a, 0xff],
-            [0x0d, 0x26, 0xe6, 0xff],
-            [0xf2, 0xcc, 0x0d, 0xff],
-            [0xd9, 0x0d, 0xbf, 0xff],
-            [0x0d, 0xcc, 0xd9, 0xff],
-        ];
-        let fields = std::iter::once(inline(&[1, colors[0][0], colors[0][1], colors[0][2]]))
-            .chain(colors[1..].iter().copied().map(rgba_packet))
-            .collect::<Vec<_>>();
-        let brep = fbb_colour_rows(colors);
-        let mut ir = model(6);
-        let result = transfer_unscoped(&mut ir, &native(fields.clone()), Some(&brep));
-        assert_eq!(packet_counts(&result), (6, 6, 0));
-        assert_eq!(result.emitted_bindings, 6);
-        for (binding, rgba) in ir.model.appearance_bindings.iter().zip(colors) {
-            assert!(binding.appearance.as_str().contains(&format!(
-                "{:02x}{:02x}{:02x}{:02x}",
-                rgba[0], rgba[1], rgba[2], rgba[3]
-            )));
-        }
-
-        let mut mismatched = brep;
-        mismatched[7] = 0xff;
-        let mut ir = model(6);
-        let result = transfer_unscoped(&mut ir, &native(fields), Some(&mismatched));
-        assert_eq!(
-            (
-                result.transferred_packets,
-                result.unresolved_packets,
-                result.emitted_bindings
-            ),
-            (0, 6, 12)
-        );
-        for (index, binding) in face_bindings(&ir).enumerate() {
-            let mut rgba = colors[index];
-            if index == 0 {
-                rgba[0] = 0xff;
-            }
-            assert!(binding.appearance.as_str().contains(&format!(
-                "{:02x}{:02x}{:02x}{:02x}",
-                rgba[0], rgba[1], rgba[2], rgba[3]
-            )));
-        }
-        assert_eq!(unresolved_bindings(&ir).count(), 6);
-    }
-
-    #[test]
-    fn transfer_decodes_one_inline_appearance_packet() {
-        let input = native(vec![inline(&[0x01, 1, 2, 3])]);
-        let admitted = transfer_unscoped(&mut model(0), &input, None);
-        assert_eq!(admitted.decoded_packets(), 1);
-    }
-    #[test]
-    fn presentation_sources_survive_unresolved_modeling_scope_without_topology_binding() {
-        let mut ir = model(1);
-        let mut native = native(vec![inline(&[0x03, 0, 0, 0, 0x7f])]);
-        native.value_blocks[0].object_graph = Some("presentation-graph".to_string());
-        let result = transfer_scoped(
-            &mut ir,
-            &native,
-            &crate::decode::ModelingGraphScope::Unresolved,
-            None,
-        );
-        assert_eq!(result.decoded_packets(), 1);
-        assert_eq!(result.transferred_packets(), 0);
-        assert_eq!(result.unresolved_packets(), 1);
-        assert_eq!(ir.model.appearances.len(), 1);
-        assert_eq!(ir.model.appearance_bindings.len(), 1);
-        assert!(matches!(
-            &ir.model.appearance_bindings[0].target.entity,
-            AppearanceTarget::Unresolved
-        ));
-    }
-
-    #[test]
-    fn out_of_scope_presentation_packets_do_not_enter_model_color_populations() {
-        let mut ir = model(1);
-        let mut native = native(vec![inline(&[0x01, 10, 20, 30])]);
-        native.value_blocks[0].object_graph = Some("part-graph".to_string());
-        let mut source = native.value_blocks[0].clone();
-        source.id = "presentation-values".to_string();
-        source.object_graph = Some("presentation-graph".to_string());
-        source.payload = vec![0x8e, 0xec, 0x84, 0x03, 0, 0, 0, 0x7f];
-        native.value_blocks.push(source);
-        let result = transfer_scoped(
-            &mut ir,
-            &native,
-            &crate::decode::ModelingGraphScope::Scoped("part-graph".to_string()),
-            None,
-        );
-        assert_eq!(result.decoded_packets(), 2);
-        assert_eq!(result.transferred_packets(), 1);
-        assert_eq!(result.unresolved_packets(), 1);
-        assert_eq!(face_bindings(&ir).count(), 1);
-        assert_eq!(unresolved_bindings(&ir).count(), 1);
-        assert!(face_bindings(&ir).all(|binding| binding.appearance.as_str().ends_with("0a141eff")));
-    }
-
-    #[test]
-    fn source_only_colors_preserve_independent_fbb_face_colors() {
-        for owner in [None, Some("presentation-graph".to_string())] {
-            let mut ir = model(2);
-            let mut native = native(vec![
-                inline(&[0x03, 0, 0, 0, 0x7f]),
-                inline(&[0x03, 0, 0, 0, 0x7f]),
-            ]);
-            native.value_blocks[0].object_graph = owner;
-            let fbb = [0x30, 4, 4, 0xff, 0xff, 0xff, 0xd2, 0xd2].repeat(2);
-            let result = transfer_scoped(
-                &mut ir,
-                &native,
-                &crate::decode::ModelingGraphScope::Unresolved,
-                Some(&fbb),
-            );
-            assert_eq!(result.decoded_packets(), 2);
-            assert_eq!(result.transferred_packets(), 0);
-            assert_eq!(result.unresolved_packets(), 2);
-            assert_eq!(ir.model.appearances.len(), 2);
-            assert_eq!(ir.model.appearance_bindings.len(), 4);
-            let faces = face_bindings(&ir).collect::<Vec<_>>();
-            assert_eq!(faces.len(), 2);
-            assert!(faces
-                .iter()
-                .all(|b| b.appearance.as_str().ends_with("d2d2ffff")));
-            let sources = unresolved_bindings(&ir).collect::<Vec<_>>();
-            assert_eq!(sources.len(), 2);
-            assert!(sources
-                .iter()
-                .all(|b| b.appearance.as_str().ends_with("0000007f")));
-            assert!(!ir
-                .model
-                .appearance_bindings
-                .iter()
-                .any(|b| matches!(b.target.entity, AppearanceTarget::Body(_))));
-        }
+        let id = format!("catia:appearance:rgba#{}", LowerHex(&rgba));
+        let id = AppearanceId::mint(id).map_err(CodecError::malformed)?;
+        ctx.charge_entities(1, "admit CATIA appearance")?;
+        ir.model.appearances.push(Appearance {
+            id: id.clone(),
+            name: None,
+            library_id: None,
+            asset_guid: None,
+            visual_guid: None,
+            physical_token: None,
+            schema: Some("CATIA V5 display color".to_owned()),
+            category: None,
+            base_color: Some(Color::from_rgba8(rgba[0], rgba[1], rgba[2], rgba[3])),
+            properties: BTreeMap::new(),
+            textures: Vec::new(),
+        });
+        self.0.insert(rgba, id.clone());
+        Ok(id)
     }
 }
+
+/// State the rendering of the material `material`, the `index`th of the model,
+/// and bind it to the material.
+pub(crate) fn bind_material(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    index: usize,
+    material: &PhysicalMaterial,
+    rendering: &Rendering,
+) -> Result<(), CodecError> {
+    let id = format!("catia:appearance:material#{index}");
+    let id = AppearanceId::mint(id).map_err(CodecError::malformed)?;
+    ctx.charge_entities(1, "admit CATIA material appearance")?;
+    ir.model.appearances.push(Appearance {
+        id: id.clone(),
+        name: material.name.clone(),
+        library_id: None,
+        asset_guid: None,
+        visual_guid: None,
+        physical_token: None,
+        schema: Some("CATIA V5 rendering material".to_owned()),
+        category: None,
+        base_color: rendering.diffuse,
+        properties: rendering.properties.clone(),
+        textures: Vec::new(),
+    });
+    let target = AppearanceTarget::Record {
+        arena: nonblank_literal!("physical_materials"),
+        id: material.id.clone().into(),
+    };
+    let binding = format!("catia:appearance:material-binding#{index}");
+    insert_binding(ctx, ir, binding, id, target, None, None)
+}
+
+fn insert_binding(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    id: String,
+    appearance: AppearanceId,
+    target: impl Into<InstanceTarget<AppearanceTarget>>,
+    precedence: Option<AppearancePrecedence>,
+    source: Option<ColorSource<'_>>,
+) -> Result<(), CodecError> {
+    let id = AppearanceBindingId::mint(id).map_err(CodecError::malformed)?;
+    ctx.charge_entities(1, "admit CATIA appearance binding")?;
+    ir.model.appearance_bindings.push(AppearanceBinding {
+        id,
+        target: target.into(),
+        appearance,
+        precedence,
+        source_entity_id: source
+            .as_ref()
+            .and_then(|source| Some(source.entity?.to_string())),
+        visible: None,
+        channels: BTreeMap::new(),
+        native_ref: source.and_then(|source| native_record_id(source.block.to_owned())),
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

@@ -781,6 +781,14 @@ read = "L1"
 write = "none"
 
 [[support]]
+dialect = "catia:no-geometry-store"
+read = "detected"
+write = "none"
+reason = """
+decoded to the design records and the document metadata; no golden fixture
+declares a container and stores no geometry"""
+
+[[support]]
 dialect = "catia:unknown"
 read = "unclassified-recovered"
 write = "none"

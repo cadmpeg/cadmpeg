@@ -627,6 +627,7 @@ pub(super) fn fixed_kind_tail_operations(
             outward_offset: 0,
             wall_slots: None,
             prefix_flag: None,
+            group_record_index: None,
             auxiliary_references: Vec::new(),
         });
     }
@@ -657,6 +658,7 @@ pub(super) fn fixed_kind_tail_operations(
             outward_offset: 0,
             wall_slots: None,
             prefix_flag: None,
+            group_record_index: None,
             auxiliary_references: Vec::new(),
         });
     }

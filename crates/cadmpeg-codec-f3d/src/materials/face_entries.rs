@@ -10,7 +10,8 @@ use super::{
     is_common_visual_token, is_lowercase_guid, lp_utf16_string_at, stated_face_color, EntryOwner,
     FaceAppearanceAssignment,
 };
-use crate::bytes::{lp_utf16_bounded, take_reference};
+use crate::bytes::{lp_utf16_bounded, take_reference, Reference, TYPED_LOCAL_REFERENCE_LEN};
+use crate::records::feature::assembly_features::PLAIN_LOCAL_REFERENCE_LEN;
 use crate::records::presentation::{
     APPEARANCE_LIBRARY_ID, GUID_LEN, PROTEIN_ASSET_MANAGER_TYPE_GUID,
 };
@@ -19,6 +20,14 @@ use crate::records::references::DesignVisualToken;
 /// The type versions of a body-presentation record in which a face entry can
 /// have an inline type GUID.
 const TYPED_VERSIONS: [u32; 3] = [15, 16, 17];
+
+/// The type versions of a body-presentation record for which Fusion shows the
+/// colour of the appearance on a face whose entry stores the default colour.
+const SETTLED_DEFAULT_COLOR_VERSIONS: [u32; 4] = [15, 16, 18, 19];
+
+/// The last type version of a body-presentation record whose appearance entry
+/// of the body has a reference after it in place of a flag and a zero word.
+const LAST_VERSION_WITH_REFERENCE: u32 = 12;
 
 /// The preset of the appearance library that a face entry names.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,6 +46,8 @@ pub(super) struct FaceEntries {
     pub(super) settled: Vec<FaceAppearanceAssignment>,
     /// The assignments of entries whose reading is assumed.
     pub(super) assumed: Vec<FaceAppearanceAssignment>,
+    /// The settled entries whose default colour is assumed to state no colour.
+    pub(super) assumed_default_colors: usize,
     /// The face GUIDs of the entries that are not read.
     pub(super) unread: Vec<String>,
 }
@@ -101,7 +112,7 @@ impl FaceEntry {
         let settled = if self.has_type_guid {
             shown_with_type_guid(version, selector) && color.is_none()
         } else {
-            selector != Selector::FamilyWithoutColor
+            selector != Selector::FamilyWithoutColor || color.is_none()
         };
         let assignment = FaceAppearanceAssignment {
             face_guid: self.face_guid,
@@ -113,6 +124,12 @@ impl FaceEntry {
             owner: EntryOwner::Unknown,
         };
         if settled {
+            // Form 0 stores that the entry has no colour of its own.
+            let assumed_default = selector == Selector::Family
+                && assignment.color.is_none()
+                && version
+                    .is_some_and(|version| !SETTLED_DEFAULT_COLOR_VERSIONS.contains(&version));
+            out.assumed_default_colors += usize::from(assumed_default);
             out.settled.push(assignment);
         } else {
             out.assumed.push(assignment);
@@ -172,6 +189,52 @@ impl Selector {
             _ => None,
         }
     }
+}
+
+/// Whether the visual token at `visual_at` is that of the appearance entry of
+/// the body: an entry with the members of a face entry after its face GUID,
+/// from which the members of type version `version` lead exactly to the end of
+/// the record, with a reference to a Body container as the last one.
+pub(super) fn is_body_entry(
+    record: &[u8],
+    visual_at: usize,
+    version: u32,
+    is_container: impl Fn(u64) -> bool,
+) -> bool {
+    (|| {
+        let form_at = visual_at.checked_sub(1)?;
+        let has_head = [PLAIN_LOCAL_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN]
+            .into_iter()
+            .filter_map(|len| form_at.checked_sub(len))
+            .any(|reference_at| {
+                let mut cursor = reference_at;
+                let target = take_reference(record, &mut cursor).and_then(Reference::into_local);
+                let color = reference_at
+                    .checked_sub(4 * size_of::<f32>())
+                    .and_then(|color_at| normalized_color(record, color_at));
+                cursor == form_at
+                    && color.is_some()
+                    && target.is_some_and(|(target, guid)| {
+                        target != 0
+                            && guid.is_none_or(|guid| {
+                                guid.eq_ignore_ascii_case(PROTEIN_ASSET_MANAGER_TYPE_GUID)
+                            })
+                    })
+            });
+        let mut cursor = NamedAppearance::at(record, form_at)?.end;
+        if version <= LAST_VERSION_WITH_REFERENCE {
+            take_reference(record, &mut cursor)?;
+        } else {
+            let zero_at = cursor + 1;
+            if *record.get(cursor)? > 1 || View::u32_le_at(record, zero_at)? != 0 {
+                return None;
+            }
+            cursor = zero_at + size_of::<u32>();
+        }
+        let (container, _) = take_reference(record, &mut cursor)?.into_local()?;
+        Some(has_head && cursor == record.len() && is_container(container))
+    })()
+    .unwrap_or(false)
 }
 
 /// Decode the face entries of one Design primary-index frame. `version` is the

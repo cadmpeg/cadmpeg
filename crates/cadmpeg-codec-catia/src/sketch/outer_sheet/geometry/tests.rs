@@ -6,8 +6,22 @@ const DATA_BLOC_INDEX: u32 = 5;
 
 fn entity(payload: Vec<u8>) -> CatiaEntityRecord {
     CatiaEntityRecord {
+        id: "entity".to_owned(),
+        object_graph: "graph".to_owned(),
+        object_record: "object".to_owned(),
+        ordinal: 0,
+        byte_offset: 0,
+        lead: 0,
         body: crate::test_support::test_object_graph::nested_value_body(payload),
-        ..crate::test_support::test_object_graph::bare_entity_record("entity", "object", 1)
+        definition_schema_selections: Vec::new(),
+        compact_class: None,
+        entity_id: 1,
+        value_schema_selections: Vec::new(),
+        formula_relation: None,
+        relation_expression: None,
+        reference_signature: None,
+        suffix_framing: None,
+        cached_value_views: crate::native::entity_record::CachedValueViews::default(),
     }
 }
 
