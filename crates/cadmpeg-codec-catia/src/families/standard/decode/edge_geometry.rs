@@ -309,6 +309,12 @@ pub(super) fn standard_pcurve_geometry(
     }
     let reference_uv = uv[0];
     unwrap_standard_uv(surface, &mut uv[1], reference_uv);
+    if matches!(
+        support.geometry,
+        crate::families::standard::records::StandardCurveGeometry::Circle { .. }
+    ) {
+        level_circle_ends(surface, &mut uv);
+    }
 
     if let (
         crate::families::standard::records::StandardCurveGeometry::Circle { center, radius },
@@ -445,6 +451,32 @@ pub(super) fn standard_pcurve_geometry(
     Ok(on_curve.then_some((PcurveGeometry::Line(line), [0.0, 1.0])))
 }
 
+/// Gives the end of a circle on a sphere or a torus the value of its start in
+/// the angle along which the circle does not run. The two values differ there
+/// by the rounding of the stored points, within the distance at which a point
+/// lies on the surface.
+fn level_circle_ends(surface: &SurfaceGeometry, [start, end]: &mut [Point2; 2]) {
+    let [u_radius, v_radius] = match surface {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)) => {
+            [sphere.radius().get().abs(); 2]
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
+            let tube = torus.minor_radius().get().abs();
+            [torus.major_radius().get() + tube, tube]
+        }
+        _ => return,
+    };
+    let travel = [
+        (end.u - start.u).abs() * u_radius,
+        (end.v - start.v).abs() * v_radius,
+    ];
+    if travel[0] < travel[1] && travel[0] <= STANDARD_SURFACE_POINT_TOLERANCE {
+        end.u = start.u;
+    } else if travel[1] < travel[0] && travel[1] <= STANDARD_SURFACE_POINT_TOLERANCE {
+        end.v = start.v;
+    }
+}
+
 pub(super) fn witness_arc_end(start: f64, short_end: f64, witness: f64) -> Option<f64> {
     let delta = short_end - start;
     if delta == 0.0 {
@@ -471,8 +503,6 @@ pub(super) fn witnessed_surface_circle_end(
         return Ok(None);
     };
     let [start, mut end] = uv;
-    // The circle runs along one angle of a torus. The ends differ in the other
-    // angle by rounding only, so that angle has no arc to choose.
     let along_tube = match surface {
         SurfaceGeometry::Solved(
             SolvedSurfaceGeometry::Cylinder(_)

@@ -553,7 +553,7 @@ fn standard_torus_witness_selects_complementary_latitude_arc() {
 }
 
 /// The two ends of the inner parallel stand a rounding error above and below
-/// the seam of the tube angle.
+/// the seam of the tube angle, which keeps one value along the pcurve.
 #[test]
 fn standard_torus_witness_selects_a_half_turn_on_the_tube_seam() {
     let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
@@ -588,7 +588,7 @@ fn standard_torus_witness_selects_a_half_turn_on_the_tube_seam() {
         };
         let direction = line_pcurve.direction().as_raw();
         assert!((direction.u - side * std::f64::consts::PI).abs() < 1.0e-12);
-        assert!(direction.v.abs() < 1.0e-6);
+        assert_eq!(direction.v, 0.0);
     }
 }
 
