@@ -140,12 +140,11 @@ fn compact_plane(
             after: Vec::new(),
             solution: None,
             mode: None,
-            resolved: Some(FrameValue {
-                origin: FinitePoint3::new(Point3::new(START[0], START[1], START[2])).unwrap(),
-                x_axis: UnitVector3::normalized(vector(line)).unwrap(),
-                y_axis: UnitVector3::normalized(vector(sketch_y)).unwrap(),
-                z_axis: UnitVector3::normalized(vector(line).cross(vector(sketch_y))).unwrap(),
-            }),
+            resolved: FrameValue::from_axes(
+                FinitePoint3::new(Point3::new(START[0], START[1], START[2])).unwrap(),
+                UnitVector3::normalized(vector(line).cross(vector(sketch_y))).unwrap(),
+                UnitVector3::normalized(vector(line)).unwrap(),
+            ),
             resolved_in: BTreeMap::default(),
         })),
         origin: None,
@@ -420,10 +419,10 @@ fn a_compact_angle_plane_without_a_sketch_line_is_not_checked() {
 fn a_line_within_the_angular_tolerance_of_z_is_measured_from_y() {
     const SIN: f64 = 1e-3;
     for (sin, from_y) in [(0.5 * SIN, true), (2.0 * SIN, false)] {
-        let line = Vector3::new(sin, 0.0, (1.0 - sin * sin).sqrt());
+        let line = UnitVector3::normalized(Vector3::new(sin, 0.0, 1.0)).unwrap();
         let normal = super::super::line_reference_normal(line, SIN).unwrap();
-        assert_eq!(normal.y.abs() > 0.5, from_y, "{sin}");
-        assert!(normal.dot(line).abs() < 1e-9);
+        assert_eq!(normal.as_raw().y.abs() > 0.5, from_y, "{sin}");
+        assert!(normal.as_raw().dot(*line.as_raw()).abs() < 1e-9);
     }
 }
 

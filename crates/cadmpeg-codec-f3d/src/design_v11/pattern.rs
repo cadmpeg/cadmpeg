@@ -190,7 +190,7 @@ pub(super) fn rectangular(
     stored: &DesignRectangularPatternConstruction,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
-    let active = active(stored);
+    let active = stored.active_directions();
     // The first generated instance of one active direction states it.
     let generated = displacement(stored, 1)
         .filter(|_| active[0] != active[1])
@@ -382,7 +382,7 @@ fn symmetric(stored: &DesignRectangularPatternConstruction, axis: usize) -> Opti
         let sides = [&distribution.symmetric, &distribution.symmetric_two];
         return Some(sides[axis].value);
     }
-    if active(stored) != [axis == 0, axis == 1] {
+    if stored.active_directions() != [axis == 0, axis == 1] {
         return None;
     }
     let first = displacement(stored, 1)?;
@@ -400,15 +400,6 @@ fn displacement(stored: &DesignRectangularPatternConstruction, position: usize) 
         instance[1][3] - seed[1][3],
         instance[2][3] - seed[2][3],
     ))
-}
-
-/// The directions that the pattern repeats along.
-fn active(stored: &DesignRectangularPatternConstruction) -> [bool; 2] {
-    [
-        (stored.u_count(), stored.u_extent()),
-        (stored.v_count(), stored.v_extent()),
-    ]
-    .map(|(count, extent)| count > 1 && extent != 0.0)
 }
 
 /// The origin axis that the selection of a kind-`8` direction `record` names,
@@ -494,7 +485,9 @@ fn run(
             }
             Some(source.selection(vec![pick], "a direction"))
         }
-        None if active(stored)[axis] && direction.is_none() => Some(source.unread("a direction")),
+        None if stored.active_directions()[axis] && direction.is_none() => {
+            Some(source.unread("a direction"))
+        }
         None if direction.is_none() => Some(super::selections::unread()),
         None => None,
     };

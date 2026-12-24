@@ -22,7 +22,6 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
@@ -57,6 +56,8 @@ pub(super) struct Out {
     /// record states that they merge.
     sweep_merges: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
+    /// The body splits taken to keep every piece.
+    split_pieces: Vec<FeatureId>,
     /// The addressed Drafts whose operand roles come from the wrapper order.
     draft_roles: Vec<FeatureId>,
     /// The chamfers whose two distances come from the record order.
@@ -270,6 +271,15 @@ impl Out {
                 "{} scales store center word 1, which is read as the model origin; the reading \
                  is assumed until stored parts settle it (EV-249): {}",
                 self.origin_centers.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.split_pieces.is_empty() {
+            let features = self.split_pieces.iter();
+            notes.push(SldprtLossCode::DesignSplitPiecesAssumed.note(format!(
+                "no field that states whether a body split consumes a piece is known; {} body \
+                 splits are taken to keep every piece: {}",
+                self.split_pieces.len(),
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }
@@ -489,20 +499,6 @@ impl Reader<'_> {
     /// feature stores.
     fn inferred(&mut self, path: &'static str) {
         self.out.inferred.push((self.feature.id.clone(), path));
-    }
-}
-
-/// A point on the axis of a cylinder, cone or torus, and the axis direction.
-fn axis_of_surface(
-    surface: &SolvedSurfaceGeometry,
-) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::units::UnitVector3)> {
-    match surface {
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            Some((cylinder.origin().get(), *cylinder.frame().axis()))
-        }
-        SolvedSurfaceGeometry::Cone(cone) => Some((cone.origin().get(), *cone.frame().axis())),
-        SolvedSurfaceGeometry::Torus(torus) => Some((torus.center().get(), *torus.frame().axis())),
-        _ => None,
     }
 }
 

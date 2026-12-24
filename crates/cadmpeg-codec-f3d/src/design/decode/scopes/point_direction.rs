@@ -9,6 +9,7 @@ use crate::loss::F3dLossCode;
 use crate::metastream::next_indexed_record_offset;
 use crate::records::feature::hole::DesignHoleTangentPoint;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::work_geometry::PointDirectionVersion;
 use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -16,17 +17,17 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 #[derive(Clone, Copy)]
-pub(super) enum PointDirectionBoundary {
+pub(in crate::design::decode) enum PointDirectionBoundary {
     Indexed(usize),
     Registered(usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct PointDirectionCarrier<'a> {
+pub(in crate::design::decode) struct PointDirectionCarrier<'a> {
     pub(super) bounding_box_index: u32,
-    pub(super) position: Option<[FiniteReal; 3]>,
+    pub(in crate::design::decode) position: Option<[FiniteReal; 3]>,
     pub(super) position_at: usize,
-    pub(super) direction: Option<[FiniteReal; 3]>,
+    pub(in crate::design::decode) direction: Option<[FiniteReal; 3]>,
     pub(super) direction_at: usize,
     pub(super) point_parameters: Option<[FiniteReal; 2]>,
     pub(super) point_parameters_at: usize,
@@ -35,11 +36,13 @@ pub(super) struct PointDirectionCarrier<'a> {
     pub(super) tangent_point_data: Option<DesignHoleTangentPoint>,
     pub(super) input_count: Option<Located<u32>>,
     pub(super) inputs: Vec<Located<Reference<&'a str, Utf16View<'a>>>>,
-    pub(super) inputs_complete: bool,
+    pub(in crate::design::decode) inputs_complete: bool,
 }
 
 impl PointDirectionCarrier<'_> {
-    pub(super) fn local_inputs(&self) -> impl Iterator<Item = Located<u32>> + '_ {
+    pub(in crate::design::decode) fn local_inputs(
+        &self,
+    ) -> impl Iterator<Item = Located<u32>> + '_ {
         self.inputs.iter().filter_map(|input| {
             let (target, _) = input.value.local()?;
             (target != 0).then_some(Located {
@@ -64,7 +67,7 @@ pub(super) fn point_direction_input_loss(
     })
 }
 
-pub(super) fn point_direction_carrier_at<'a>(
+pub(in crate::design::decode) fn point_direction_carrier_at<'a>(
     ctx: &DecodeContext<'_>,
     bytes: &'a [u8],
     start: usize,
@@ -135,7 +138,8 @@ pub(super) fn point_direction_carrier_at<'a>(
             offset: u64_from_index(reference_at),
         };
     }
-    carrier.inputs_complete = u64_from_index(read) == u64::from(count)
+    carrier.inputs_complete = count != 0
+        && u64_from_index(read) == u64::from(count)
         && match boundary {
             PointDirectionBoundary::Registered(_) => cursor == paired_at,
             PointDirectionBoundary::Indexed(_) => {
@@ -153,9 +157,7 @@ fn point_direction_prefix_at(
     record_index: u32,
     version: u32,
 ) -> Option<(PointDirectionCarrier<'_>, Option<usize>)> {
-    if !matches!(version, 1 | 2 | 4) {
-        return None;
-    }
+    let version = PointDirectionVersion::new(version)?;
     let paired_at = match boundary {
         PointDirectionBoundary::Indexed(at) | PointDirectionBoundary::Registered(at) => at,
     };
@@ -220,34 +222,30 @@ fn point_direction_prefix_at(
     }
     let tail = (|| {
         reference_type?;
-        carrier.tangent_point_data = match version {
-            2 | 4 => {
-                let prefix = if version == 4 {
-                    let prefix = *body.get(cursor)?;
-                    cursor = cursor.checked_add(1)?;
-                    Some(prefix)
-                } else {
-                    None
-                };
-                let tangent_point_data_at = cursor;
-                cursor = cursor.checked_add(24)?;
-                body.get(tangent_point_data_at..cursor)?;
+        if version.tangent {
+            let prefix = if version.tangent_prefix {
+                let prefix = *body.get(cursor)?;
+                cursor = cursor.checked_add(1)?;
+                Some(prefix)
+            } else {
+                None
+            };
+            let tangent_point_data_at = cursor;
+            cursor = cursor.checked_add(24)?;
+            body.get(tangent_point_data_at..cursor)?;
+            carrier.tangent_point_data =
                 finite_reals_at(body, tangent_point_data_at).map(|value| DesignHoleTangentPoint {
                     prefix,
                     data: Located {
                         value,
                         offset: u64_from_index(tangent_point_data_at),
                     },
-                })
+                });
+            if matches!(boundary, PointDirectionBoundary::Indexed(_))
+                && carrier.tangent_point_data.is_none()
+            {
+                return None;
             }
-            1 => None,
-            _ => return None,
-        };
-        if matches!(boundary, PointDirectionBoundary::Indexed(_))
-            && version != 1
-            && carrier.tangent_point_data.is_none()
-        {
-            return None;
         }
         Some(cursor)
     })();

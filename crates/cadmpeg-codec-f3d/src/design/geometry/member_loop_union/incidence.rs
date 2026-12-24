@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validate line and arc fragment ordinals against the participating curve graph.
 
+use super::super::counted_incidence::{
+    coincident_interval_overlap, unit_interval_covered, COVERAGE_GAP_TOLERANCE,
+};
+use super::super::curve_pieces::{circle_angles, circle_pieces, numbered, CurvePieces};
 use super::super::{
-    analytic_segment_intersections, arrangement_circle_angles, arrangement_node,
-    arrangement_split_parameters, point_distance, profile_use_segment,
-    sketch_geometry_parameter_range, sketch_geometry_point, CodecError, DecodeContext, Point2,
-    ProfileBoundarySegment, ProfileGeometryWork,
+    point_distance, sketch_entity_endpoints, sketch_geometry_point, ArrangementCurveKind,
+    CodecError, DecodeContext, Point2, ProfileGeometryWork,
 };
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::math::planar::segment::PlanarSegment;
+use cadmpeg_ir::math::point_grid::PointGrid;
 
 use std::collections::HashSet;
 
@@ -34,16 +38,6 @@ pub(super) fn validate(
     ctx: &DecodeContext<'_>,
     assume_twin_circles: bool,
 ) -> Result<Option<PieceReading>, CodecError> {
-    if entities.iter().any(|entity| {
-        !matches!(
-            &entity.geometry,
-            SketchGeometry::Curve(
-                PlanarCurve::Line { .. } | PlanarCurve::Arc { .. } | PlanarCurve::Circle { .. }
-            )
-        )
-    }) {
-        return Ok(None);
-    }
     let Some((pieces, reading)) = member_pieces(
         entities,
         members,
@@ -60,11 +54,11 @@ pub(super) fn validate(
         return Ok(None);
     };
     let lie_on_edges = pieces.iter().all(|piece| {
-        let ProfileBoundarySegment::Line { start: a, end: b } = piece else {
+        let PlanarSegment::Line { start: a, end: b } = piece else {
             return is_arc_edge(piece, &edges, tolerance);
         };
         edges.iter().any(|edge| {
-            let ProfileBoundarySegment::Line { start: c, end: d } = edge else {
+            let PlanarSegment::Line { start: c, end: d } = edge else {
                 return false;
             };
             (point_distance(*a, *c) <= tolerance && point_distance(*b, *d) <= tolerance)
@@ -77,13 +71,9 @@ pub(super) fn validate(
 /// Whether `piece` is an arc with the extent of one arc edge on its circle,
 /// in either traversal direction. A full-turn piece is an edge when the arc
 /// edges on its circle together make one turn.
-fn is_arc_edge(
-    piece: &ProfileBoundarySegment,
-    edges: &[ProfileBoundarySegment],
-    tolerance: f64,
-) -> bool {
+fn is_arc_edge(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bool {
     use std::f64::consts::TAU;
-    let ProfileBoundarySegment::Arc {
+    let PlanarSegment::Arc {
         center,
         radius,
         start_angle,
@@ -98,7 +88,7 @@ fn is_arc_edge(
     let on_circle = edges
         .iter()
         .filter_map(|edge| {
-            let ProfileBoundarySegment::Arc {
+            let PlanarSegment::Arc {
                 center: other,
                 radius: other_radius,
                 start_angle: from,
@@ -156,13 +146,9 @@ pub(super) fn lie_on_boundary(
 }
 
 /// Whether the edges on the carrier of `piece` cover its extent.
-fn piece_is_covered(
-    piece: &ProfileBoundarySegment,
-    edges: &[ProfileBoundarySegment],
-    tolerance: f64,
-) -> bool {
+fn piece_is_covered(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bool {
     let (length, spans) = match piece {
-        ProfileBoundarySegment::Line { start: a, end: b } => {
+        PlanarSegment::Line { start: a, end: b } => {
             let length = point_distance(*a, *b);
             if length <= tolerance {
                 return false;
@@ -173,7 +159,7 @@ fn piece_is_covered(
             let spans = edges
                 .iter()
                 .filter_map(|edge| {
-                    let ProfileBoundarySegment::Line { start: c, end: d } = edge else {
+                    let PlanarSegment::Line { start: c, end: d } = edge else {
                         return None;
                     };
                     (across(*c) <= tolerance && across(*d) <= tolerance).then(|| {
@@ -184,7 +170,7 @@ fn piece_is_covered(
                 .collect::<Vec<_>>();
             (length, spans)
         }
-        ProfileBoundarySegment::Arc {
+        PlanarSegment::Arc {
             center,
             radius,
             start_angle,
@@ -200,7 +186,7 @@ fn piece_is_covered(
                 |angle: f64| ((angle - start_angle) * direction).rem_euclid(std::f64::consts::TAU);
             let mut spans = Vec::new();
             for edge in edges {
-                let ProfileBoundarySegment::Arc {
+                let PlanarSegment::Arc {
                     center: other,
                     radius: other_radius,
                     start_angle: from,
@@ -254,7 +240,7 @@ fn boundary_edges(
     entities: &[SketchEntity],
     boundary: &[SketchProfileBoundaryUse],
     ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<ProfileBoundarySegment>>, CodecError> {
+) -> Result<Option<Vec<PlanarSegment>>, CodecError> {
     let mut edges = Vec::new();
     for use_ in boundary {
         let Some(entity) = entities.iter().find(|entity| entity.id() == &use_.entity) else {
@@ -269,11 +255,11 @@ fn boundary_edges(
                 let Some(b) = sketch_geometry_point(&entity.geometry, b, ctx)? else {
                     return Ok(None);
                 };
-                ProfileBoundarySegment::Line { start: a, end: b }
+                PlanarSegment::Line { start: a, end: b }
             }
             SketchGeometry::Curve(
                 PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
-            ) => ProfileBoundarySegment::Arc {
+            ) => PlanarSegment::Arc {
                 center: center.get(),
                 radius: *radius,
                 start_angle: a,
@@ -284,37 +270,6 @@ fn boundary_edges(
         edges.push(edge);
     }
     Ok(Some(edges))
-}
-
-/// The angular interval of piece `ordinal` (counted from 1) of the `count`
-/// pieces into which the nodes at `angles` divide a circle. The pieces run
-/// in ascending angle from the piece that holds angle 0, which ends at the
-/// first node; a circle with no node is one piece.
-fn circle_piece(angles: &[f64], ordinal: u32, count: u32, tolerance: f64) -> Option<[f64; 2]> {
-    use std::f64::consts::TAU;
-    let nodes = angles.len().max(1);
-    if usize::try_from(count).ok() != Some(nodes) {
-        return None;
-    }
-    let index = usize::try_from(ordinal).ok()?.checked_sub(1)?;
-    if index >= nodes {
-        return None;
-    }
-    let Some((&first, &last)) = angles.first().zip(angles.last()) else {
-        return Some([0.0, TAU]);
-    };
-    if angles.len() == 1 {
-        return Some([first, first + TAU]);
-    }
-    if first <= tolerance {
-        // A node at angle 0 starts the first piece.
-        let end = angles.get(index + 1).copied().unwrap_or(TAU);
-        return Some([angles[index], end]);
-    }
-    if index == 0 {
-        return Some([last, first + TAU]);
-    }
-    Some([angles[index - 1], angles[index]])
 }
 
 /// The piece of a circle with a coincident twin when its `count` exceeds the
@@ -334,7 +289,7 @@ fn twin_circle_piece_at_pi(
     }
     let mut nodes = angles.to_vec();
     nodes.insert(nodes.partition_point(|angle| *angle < PI), PI);
-    circle_piece(&nodes, ordinal, count, tolerance)
+    numbered(&circle_pieces(&nodes, tolerance), ordinal, count)
 }
 
 fn angle_at_pi(angle: f64, tolerance: f64) -> bool {
@@ -384,16 +339,6 @@ pub(super) fn validate_twin_circle_coincident(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<PieceReading>, CodecError> {
-    if entities.iter().any(|entity| {
-        !matches!(
-            &entity.geometry,
-            SketchGeometry::Curve(
-                PlanarCurve::Line { .. } | PlanarCurve::Arc { .. } | PlanarCurve::Circle { .. }
-            )
-        )
-    }) {
-        return Ok(None);
-    }
     if !entities
         .len()
         .checked_mul(entities.len())
@@ -418,9 +363,9 @@ pub(super) fn validate_twin_circle_coincident(
             return Ok(None);
         };
         if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = &entity.geometry {
-            let angles = arrangement_circle_angles(&nodes, center.get(), *radius, tolerance);
+            let angles = circle_angles(nodes.points(), center.get(), *radius, tolerance);
             let angular = tolerance / radius.get();
-            if let Some(span) = circle_piece(&angles, *ordinal, *count, angular) {
+            if let Some(span) = numbered(&circle_pieces(&angles, angular), *ordinal, *count) {
                 resolved.push((entity, span));
                 continue;
             }
@@ -438,27 +383,12 @@ pub(super) fn validate_twin_circle_coincident(
             }
             continue;
         }
-        let Some(range) = sketch_geometry_parameter_range(&entity.geometry) else {
-            return Ok(None);
-        };
-        let Some(parameters) =
-            arrangement_split_parameters(&entity.geometry, range, &nodes, tolerance)?
+        let Some(span) = CurvePieces::of(entity, nodes.points(), tolerance)
+            .and_then(|pieces| pieces.numbered(*ordinal, *count))
         else {
             return Ok(None);
         };
-        if u32::try_from(parameters.len() - 1).ok() != Some(*count) {
-            return Ok(None);
-        }
-        let Some(index) = usize::try_from(*ordinal)
-            .ok()
-            .and_then(|i| i.checked_sub(1))
-        else {
-            return Ok(None);
-        };
-        let Some(span) = parameters.get(index..).and_then(|tail| tail.get(..2)) else {
-            return Ok(None);
-        };
-        resolved.push((entity, [span[0], span[1]]));
+        resolved.push((entity, span));
     }
     if !used_assumed_pi {
         return Ok(None);
@@ -512,7 +442,7 @@ pub(super) fn validate_twin_circle_coincident(
             if !named {
                 continue;
             }
-            for overlap in super::super::counted_incidence::coincident_interval_overlap(
+            for overlap in coincident_interval_overlap(
                 frag_entity,
                 [f_lo, f_hi],
                 piece_entity,
@@ -525,73 +455,39 @@ pub(super) fn validate_twin_circle_coincident(
             }
         }
     }
-    let covered = frag_covered.iter().all(|spans| {
-        super::super::counted_incidence::unit_interval_covered(
-            spans,
-            super::super::counted_incidence::COVERAGE_GAP_TOLERANCE,
-        )
-    }) && piece_covered.iter().all(|spans| {
-        super::super::counted_incidence::unit_interval_covered(
-            spans,
-            super::super::counted_incidence::COVERAGE_GAP_TOLERANCE,
-        )
-    });
+    let covered = frag_covered
+        .iter()
+        .chain(&piece_covered)
+        .all(|spans| unit_interval_covered(spans, COVERAGE_GAP_TOLERANCE));
     Ok(covered.then_some(PieceReading::CoincidentCircleAssumed))
 }
 
+/// The ends of the open curves of `entities` and the points at which two
+/// curves meet. `None` when the crossings of a curve are not read.
 fn arrangement_nodes(
     entities: &[SketchEntity],
     tolerance: f64,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<Point2>>, CodecError> {
-    let mut nodes = Vec::new();
-    let mut segments = Vec::new();
+) -> Result<Option<PointGrid<Point2, 2>>, CodecError> {
+    let mut nodes = PointGrid::<_, 2>::new(tolerance);
+    let mut curves = Vec::with_capacity(entities.len());
     for entity in entities {
-        let segment = match &entity.geometry {
-            SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) => {
-                ProfileBoundarySegment::Arc {
-                    center: center.get(),
-                    radius: *radius,
-                    start_angle: 0.0,
-                    end_angle: std::f64::consts::TAU,
-                }
-            }
-            _ => {
-                let Some(segment) = profile_use_segment(entity, false) else {
-                    return Ok(None);
-                };
-                segment
-            }
+        let Some(curve) = ArrangementCurveKind::of(entity) else {
+            return Ok(None);
         };
-        if let ProfileBoundarySegment::Line { start, end } = &segment {
-            arrangement_node(&mut nodes, *start, tolerance);
-            arrangement_node(&mut nodes, *end, tolerance);
-        } else if let Some([range_start, range_end]) =
-            sketch_geometry_parameter_range(&entity.geometry)
-        {
-            for angle in [range_start, range_end] {
-                if let Some(point) = sketch_geometry_point(&entity.geometry, angle, ctx)? {
-                    arrangement_node(&mut nodes, point, tolerance);
-                }
-            }
+        curves.push(curve);
+        for end in sketch_entity_endpoints(entity, ctx)?.into_iter().flatten() {
+            nodes.weld(end);
         }
-        segments.push(segment);
     }
-    for (index, left) in segments.iter().enumerate() {
-        for right in segments.iter().skip(index + 1) {
-            let mut found = false;
-            if let Some(points) = analytic_segment_intersections(left, right) {
-                for point in points.into_iter().flatten() {
-                    arrangement_node(&mut nodes, point, tolerance);
-                    found = true;
-                }
+    let mut met = Vec::new();
+    for (index, left) in curves.iter().enumerate() {
+        for right in &curves[index + 1..] {
+            if !left.meet(right, tolerance, &mut met) {
+                return Ok(None);
             }
-            if !found {
-                if let Some(point) =
-                    super::super::segment_roundoff_touch_point(left, right, tolerance)
-                {
-                    arrangement_node(&mut nodes, point, tolerance);
-                }
+            for point in met.drain(..) {
+                nodes.weld(point);
             }
         }
     }
@@ -632,9 +528,9 @@ fn has_coincident_twin(
 /// curves of `entities` divide the member's line or arc. A circle that no
 /// other curve touches is one piece. A circle whose coincident twin has a
 /// member with the same words and whose count exceeds its nodes by one
-/// takes [`twin_circle_piece`] when `assume_twin_circles` is set. `None` when an entity is another kind of
-/// curve, a member repeats a piece, or an ordinal or count disagrees with the
-/// division.
+/// takes [`twin_circle_piece`] when `assume_twin_circles` is set. `None` when
+/// an entity is another kind of curve, a member repeats a piece, or an ordinal
+/// or count disagrees with the division.
 fn member_pieces(
     entities: &[SketchEntity],
     members: &[(SketchEntityUse, [u32; 2])],
@@ -643,7 +539,17 @@ fn member_pieces(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
     assume_twin_circles: bool,
-) -> Result<Option<(Vec<ProfileBoundarySegment>, PieceReading)>, CodecError> {
+) -> Result<Option<(Vec<PlanarSegment>, PieceReading)>, CodecError> {
+    if entities.iter().any(|entity| {
+        !matches!(
+            &entity.geometry,
+            SketchGeometry::Curve(
+                PlanarCurve::Line { .. } | PlanarCurve::Arc { .. } | PlanarCurve::Circle { .. }
+            )
+        )
+    }) {
+        return Ok(None);
+    }
     if !entities
         .len()
         .checked_mul(entities.len())
@@ -653,57 +559,9 @@ fn member_pieces(
         work.arrangement_skipped.set(true);
         return Ok(None);
     }
-    let mut nodes = Vec::new();
-    let mut segments = Vec::new();
-    for entity in entities {
-        let segment = match &entity.geometry {
-            SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) => {
-                ProfileBoundarySegment::Arc {
-                    center: center.get(),
-                    radius: *radius,
-                    start_angle: 0.0,
-                    end_angle: std::f64::consts::TAU,
-                }
-            }
-            _ => {
-                let Some(segment) = profile_use_segment(entity, false) else {
-                    return Ok(None);
-                };
-                segment
-            }
-        };
-        if let ProfileBoundarySegment::Line { start, end } = &segment {
-            arrangement_node(&mut nodes, *start, tolerance);
-            arrangement_node(&mut nodes, *end, tolerance);
-        } else if let Some([range_start, range_end]) =
-            sketch_geometry_parameter_range(&entity.geometry)
-        {
-            for angle in [range_start, range_end] {
-                if let Some(point) = sketch_geometry_point(&entity.geometry, angle, ctx)? {
-                    arrangement_node(&mut nodes, point, tolerance);
-                }
-            }
-        }
-        segments.push(segment);
-    }
-    for (index, left) in segments.iter().enumerate() {
-        for right in segments.iter().skip(index + 1) {
-            let mut found = false;
-            if let Some(points) = analytic_segment_intersections(left, right) {
-                for point in points.into_iter().flatten() {
-                    arrangement_node(&mut nodes, point, tolerance);
-                    found = true;
-                }
-            }
-            if !found {
-                if let Some(point) =
-                    super::super::segment_roundoff_touch_point(left, right, tolerance)
-                {
-                    arrangement_node(&mut nodes, point, tolerance);
-                }
-            }
-        }
-    }
+    let Some(nodes) = arrangement_nodes(entities, tolerance, ctx)? else {
+        return Ok(None);
+    };
     let mut pieces = Vec::new();
     let mut reading = PieceReading::Stored;
     let mut used = HashSet::new();
@@ -715,9 +573,9 @@ fn member_pieces(
             return Ok(None);
         };
         if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = &entity.geometry {
-            let angles = arrangement_circle_angles(&nodes, center.get(), *radius, tolerance);
+            let angles = circle_angles(nodes.points(), center.get(), *radius, tolerance);
             let angular = tolerance / radius.get();
-            let piece = match circle_piece(&angles, *ordinal, *count, angular) {
+            let piece = match numbered(&circle_pieces(&angles, angular), *ordinal, *count) {
                 Some(piece) => Some(piece),
                 None if assume_twin_circles
                     && has_coincident_twin(
@@ -736,7 +594,7 @@ fn member_pieces(
             let Some([start_angle, end_angle]) = piece else {
                 return Ok(None);
             };
-            pieces.push(ProfileBoundarySegment::Arc {
+            pieces.push(PlanarSegment::Arc {
                 center: center.get(),
                 radius: *radius,
                 start_angle,
@@ -744,28 +602,13 @@ fn member_pieces(
             });
             continue;
         }
-        let Some(range) = sketch_geometry_parameter_range(&entity.geometry) else {
-            return Ok(None);
-        };
-        let Some(parameters) =
-            arrangement_split_parameters(&entity.geometry, range, &nodes, tolerance)?
+        let Some(span) = CurvePieces::of(entity, nodes.points(), tolerance)
+            .and_then(|pieces| pieces.numbered(*ordinal, *count))
         else {
-            return Ok(None);
-        };
-        if u32::try_from(parameters.len() - 1).ok() != Some(*count) {
-            return Ok(None);
-        }
-        let Some(index) = usize::try_from(*ordinal)
-            .ok()
-            .and_then(|i| i.checked_sub(1))
-        else {
-            return Ok(None);
-        };
-        let Some(span) = parameters.get(index..).and_then(|tail| tail.get(..2)) else {
             return Ok(None);
         };
         if let SketchGeometry::Curve(PlanarCurve::Arc { center, radius, .. }) = &entity.geometry {
-            pieces.push(ProfileBoundarySegment::Arc {
+            pieces.push(PlanarSegment::Arc {
                 center: center.get(),
                 radius: *radius,
                 start_angle: span[0],
@@ -778,7 +621,7 @@ fn member_pieces(
             let Some(b) = sketch_geometry_point(&entity.geometry, span[1], ctx)? else {
                 return Ok(None);
             };
-            pieces.push(ProfileBoundarySegment::Line { start: a, end: b });
+            pieces.push(PlanarSegment::Line { start: a, end: b });
         }
     }
     Ok(Some((pieces, reading)))

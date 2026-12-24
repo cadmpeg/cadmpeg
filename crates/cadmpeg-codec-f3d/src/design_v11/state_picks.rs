@@ -19,7 +19,7 @@ type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::evaluation::StateBase;
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NameKind, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::body::{
@@ -41,13 +41,13 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, Ordered, PickResolution, PickTarget, Picked, Picks, Selection,
-    SelectionRule, UnresolvedPick, UnresolvedPickReason, Witness,
+    Anchor, Keyed, MemberOrder, Members, Ordered, PickResolution, PickTarget, Picked, Picks,
+    Selection, SelectionRule, UnresolvedPick, UnresolvedPickReason, Witness,
 };
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{
-    InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    parallel, InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProductDefinitionId, SurfaceId,
@@ -66,6 +66,7 @@ use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::history::face_resolution::historical_brep_source;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
+use crate::records::feature::datum_input::{DesignDatumEntity, DesignDatumEntityKind};
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
@@ -610,6 +611,8 @@ fn walk_feature_in_scope(
         datum_element: false,
         assumed_datum: std::cell::Cell::new(false),
         assumed_datum_face: std::cell::Cell::new(false),
+        assumed_datum_input: std::cell::Cell::new(false),
+        ranked_datum_input: std::cell::Cell::new(false),
         offset_parent: OffsetParentState::Unchanged,
         midway: None,
         linear_tolerance: env.linear_tolerance,
@@ -639,6 +642,7 @@ fn walk_feature_in_scope(
             feature.id
         )));
     }
+    walker.note_datum_inputs(losses);
     if walker.unstored > 0 {
         losses.push(F3dLossCode::FeaturePickStateUnstored.note(format!(
             "feature {}: {} picks resolve to entities of a state that the document does not store at the anchor of their selection; the picks keep their native references and state no resolved entities",
@@ -1577,6 +1581,9 @@ type SiblingDerivationCandidates<'a> = (Vec<DerivationSlot<'a>>, &'a [u32]);
 
 /// Resolved ASM historical slots indexed by `(stream, scope_record, operand_record)`.
 struct OperandSlots<'a> {
+    /// The entity that each datum input names in agreement with the stored
+    /// geometry of its datum.
+    datum_inputs: HashMap<OperandKey<'a>, &'a DesignDatumEntity>,
     datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
     /// Every body operand whose design link and agreeing face clauses name two
@@ -1825,6 +1832,20 @@ impl<'a> OperandSlots<'a> {
                 faces
                     .entry((stream, scope.record_index, record))
                     .or_insert(Some((vec![slot], true)));
+            }
+        }
+
+        for operation in &records.design_surface_trim_operations {
+            let Some(stream) = native_stream(&operation.id) else {
+                continue;
+            };
+            for piece in &operation.removed_pieces {
+                if let Some(partition) = piece.partition {
+                    let key = (stream, operation.scope_record_index, piece.record_index);
+                    faces
+                        .entry(key)
+                        .or_insert(Some((vec![partition.face_slot], false)));
+                }
             }
         }
 
@@ -2173,7 +2194,21 @@ impl<'a> OperandSlots<'a> {
                     )?,
                 ))
             }));
+        let datum_inputs = records
+            .design_parameter_scopes
+            .iter()
+            .filter_map(|scope| Some((native_stream(&scope.id)?, scope)))
+            .flat_map(|(stream, scope)| {
+                scope.datum_inputs.iter().filter_map(move |input| {
+                    Some((
+                        (stream, scope.record_index, input.record_index),
+                        input.entity.as_ref()?,
+                    ))
+                })
+            })
+            .collect();
         Self {
+            datum_inputs,
             datum_face_candidates,
             bodies,
             disputed_bodies,
@@ -3118,10 +3153,7 @@ impl<'a> TopoIndex<'a> {
 
     /// The origin and unit normal of the plane of `face` in every state that
     /// stores the face or its surface. `None` where one of them is no plane.
-    fn face_planes(
-        &self,
-        face: &FaceId,
-    ) -> Option<Vec<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)>> {
+    fn face_planes(&self, face: &FaceId) -> Option<Vec<(cadmpeg_ir::math::Point3, UnitVector3)>> {
         let surfaces = match self.restated_surfaces.get(face.as_str()) {
             Some(surfaces) => surfaces.iter().collect(),
             None => vec![self.face_surface(face.as_str())?],
@@ -3137,10 +3169,7 @@ impl<'a> TopoIndex<'a> {
             .into_iter()
             .map(|plane| {
                 let plane = plane?;
-                Some((
-                    plane.origin().get(),
-                    cadmpeg_ir::math::Vector3::from(*plane.frame().axis()),
-                ))
+                Some((plane.origin().get(), *plane.frame().axis()))
             })
             .collect()
     }
@@ -3227,7 +3256,7 @@ impl<'a> TopoIndex<'a> {
             })?;
         let mut curve = self.inline_curve(topo.curve.as_ref()?.as_str())?;
         if !forward {
-            reverse_inline_curve(&mut curve);
+            curve.reverse_parameterization()?;
         }
         Some(curve)
     }
@@ -3348,11 +3377,11 @@ impl<'a> TopoIndex<'a> {
                 };
             let curve = local_curve
                 .and_then(|curve_id| self.inline_curve(curve_id))
-                .map(|mut c| {
+                .and_then(|mut curve| {
                     if !forward {
-                        reverse_inline_curve(&mut c);
+                        curve.reverse_parameterization()?;
                     }
-                    c
+                    Some(curve)
                 })
                 .or_else(|| self.edge_inline_curve(edge_id, forward));
             if let Some(curve) = curve {
@@ -4522,6 +4551,8 @@ struct FeatureWalker<'a, 'b> {
     datum_element: bool,
     assumed_datum: std::cell::Cell<bool>,
     assumed_datum_face: std::cell::Cell<bool>,
+    assumed_datum_input: std::cell::Cell<bool>,
+    ranked_datum_input: std::cell::Cell<bool>,
     offset_parent: OffsetParentState,
     midway: Option<[FaceBasis; 2]>,
     linear_tolerance: f64,
@@ -4694,9 +4725,19 @@ impl FeatureWalker<'_, '_> {
         expected: ExpectedKind,
         asm_slot_direct: bool,
     ) -> Option<(Vec<EntityRef>, Exactness)> {
+        if let Some(found) = self
+            .datum_element
+            .then(|| self.resolve_datum_input(stored, pick, false))
+            .flatten()
+        {
+            return Some(found);
+        }
         if let Some(found) = self.resolve_pick_entity_slots(stored, pick, expected, asm_slot_direct)
         {
             return Some(found);
+        }
+        if self.datum_element {
+            return self.resolve_datum_input(stored, pick, true);
         }
         if expected != ExpectedKind::Body
             || asm_slot_direct
@@ -4722,6 +4763,75 @@ impl FeatureWalker<'_, '_> {
         let body = body_identity::bound(body, &self.states.pool, stored)?;
         self.assumed_identity.set(true);
         Some((vec![EntityRef::Body(body)], Exactness::Inferred))
+    }
+
+    /// The entity that the datum input of `pick` names in agreement with the
+    /// stored geometry of its datum, where every stored input state holds it
+    /// and `ranked` states whether other named entities agree or cannot be
+    /// compared with that geometry.
+    fn resolve_datum_input(
+        &self,
+        stored: &[&LiveState],
+        pick: &Picked,
+        ranked: bool,
+    ) -> Option<(Vec<EntityRef>, Exactness)> {
+        if pick.resolved.is_some()
+            || pick.context.is_some()
+            || pick.target != (PickTarget::Native { within: None })
+        {
+            return None;
+        }
+        let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
+            return None;
+        };
+        let &[value] = values.as_slice() else {
+            return None;
+        };
+        let record = u32::try_from(value).ok()?;
+        let held = self
+            .slots
+            .datum_inputs
+            .get(&(self.stream, self.scope_record_index, record))
+            .filter(|held| held.ranked == ranked)?;
+        let entity = self.states.match_slot(
+            stored,
+            self.prefix,
+            held.brep_source.as_deref(),
+            match held.kind {
+                DesignDatumEntityKind::Edge => EntityKind::Edge,
+                DesignDatumEntityKind::Face => EntityKind::Face,
+                DesignDatumEntityKind::Vertex => EntityKind::Vertex,
+            },
+            held.slot,
+        )?;
+        if ranked {
+            self.ranked_datum_input.set(true);
+        } else {
+            self.assumed_datum_input.set(true);
+        }
+        Some((vec![entity], Exactness::Inferred))
+    }
+
+    /// Charges the readings of datum inputs that agree with the stored
+    /// geometry of the datum.
+    fn note_datum_inputs(&self, losses: &mut Vec<LossNote>) {
+        for (read, reading) in [
+            (
+                &self.assumed_datum_input,
+                "a datum input is assumed to select the one entity of the input state that carries the names of its topology recipe and agrees with the stored geometry of the datum",
+            ),
+            (
+                &self.ranked_datum_input,
+                "several entities of the input state carry the names of the topology recipe of a datum input and agree with the stored geometry of the datum or cannot be compared with it; the input is assumed to select the one that agrees and whose neighbours carry the most names of the recipe",
+            ),
+        ] {
+            if read.get() {
+                losses.push(
+                    F3dLossCode::FeatureDatumRecipeAssumed
+                        .note(format!("feature {}: {reading}", self.feature)),
+                );
+            }
+        }
     }
 
     fn resolve_pick_entity_slots(
@@ -4978,6 +5088,7 @@ impl FeatureWalker<'_, '_> {
         let mut picks = members.as_slice().to_vec();
         let mut any = false;
         let mut new_marks = Vec::new();
+        let mut marked = Vec::new();
         for (index, pick) in picks.iter_mut().enumerate() {
             if stored.is_empty()
                 && expected == ExpectedKind::Body
@@ -5013,6 +5124,7 @@ impl FeatureWalker<'_, '_> {
                         field: format!("{path_prefix}.{index}.target"),
                         exactness,
                     });
+                    marked.push(index);
                     any = true;
                     continue;
                 }
@@ -5035,6 +5147,7 @@ impl FeatureWalker<'_, '_> {
                     field: format!("{path_prefix}.{index}.resolved"),
                     exactness,
                 });
+                marked.push(index);
                 continue;
             }
             if let Some(resolution) =
@@ -5077,6 +5190,12 @@ impl FeatureWalker<'_, '_> {
             }
         }
         if any {
+            let places = member_places::<O>(&picks);
+            for (mark, index) in new_marks.iter_mut().zip(marked) {
+                if let Some(name) = mark.field.strip_prefix(&format!("{path_prefix}.{index}.")) {
+                    mark.field = format!("{path_prefix}.{}.{name}", places[index]);
+                }
+            }
             if let Ok(rebuilt) = Members::new(picks) {
                 *members = rebuilt;
                 self.changed = true;
@@ -5642,7 +5761,7 @@ impl FeatureWalker<'_, '_> {
         plane: &Construction<cadmpeg_ir::design::construction::kinds::Plane>,
     ) -> Option<[FaceBasis; 2]> {
         use cadmpeg_ir::design::construction::{InputReference, Relation, Subject};
-        use cadmpeg_ir::math::{portable::Portable, Vector3};
+        use cadmpeg_ir::math::portable::Portable;
 
         let (Some(solved), [input]) = (&plane.resolved, plane.inputs.as_slice()) else {
             return None;
@@ -5663,18 +5782,13 @@ impl FeatureWalker<'_, '_> {
         let stored = self.states.anchored_states(self.feature, &selection.at);
         let (first, first_basis) = self.selected_plane(&stored, first)?;
         let (second, second_basis) = self.selected_plane(&stored, second)?;
-        if first.1.cross(second.1).norm() > self.angular_tolerance.portable_sin() {
-            return None;
-        }
-        let (origin, normal) = (solved.origin.get(), Vector3::from(solved.normal));
-        let to_first = Vector3::new(
-            first.0.x - origin.x,
-            first.0.y - origin.y,
-            first.0.z - origin.z,
-        );
+        parallel::directions(first.1, second.1, self.angular_tolerance.portable_sin())?;
+        let (origin, normal) = (solved.origin.get(), *solved.normal.as_raw());
+        let across = first.0.vector_from(origin).dot(normal);
+        let direction = *first.1.as_raw();
         let mirrored = (
-            first.0.translated(normal, -2.0 * to_first.dot(normal)),
-            first.1 - normal.scale(2.0 * first.1.dot(normal)),
+            first.0.translated(normal, -2.0 * across),
+            UnitVector3::normalized(direction - normal.scale(2.0 * direction.dot(normal)))?,
         );
         (!self.same_plane(first, second) && self.same_plane(mirrored, second))
             .then_some([first_basis, second_basis])
@@ -5684,17 +5798,12 @@ impl FeatureWalker<'_, '_> {
     /// within the document tolerances, with either direction of the normals.
     fn same_plane(
         &self,
-        (point, normal): (cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3),
-        (other_point, other_normal): (cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3),
+        plane: (cadmpeg_ir::math::Point3, UnitVector3),
+        other: (cadmpeg_ir::math::Point3, UnitVector3),
     ) -> bool {
         use cadmpeg_ir::math::portable::Portable;
-        let between = cadmpeg_ir::math::Vector3::new(
-            other_point.x - point.x,
-            other_point.y - point.y,
-            other_point.z - point.z,
-        );
-        normal.cross(other_normal).norm() <= self.angular_tolerance.portable_sin()
-            && between.dot(other_normal).abs() <= self.linear_tolerance
+        parallel::planes(plane, other, self.angular_tolerance.portable_sin())
+            .is_some_and(|(_, distance)| distance.abs() <= self.linear_tolerance)
     }
 
     /// The one plane, as a point and a unit normal, that holds every face
@@ -5707,10 +5816,7 @@ impl FeatureWalker<'_, '_> {
         &self,
         stored: &[&LiveState],
         pick: &Picked,
-    ) -> Option<(
-        (cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3),
-        FaceBasis,
-    )> {
+    ) -> Option<((cadmpeg_ir::math::Point3, UnitVector3), FaceBasis)> {
         let mut faces = Vec::new();
         let mut basis = FaceBasis::Selected;
         let (slots, candidates) = self.slots.sole_faces((
@@ -5857,7 +5963,7 @@ impl FeatureWalker<'_, '_> {
             }
             NativeOption::List(items) => {
                 for (index, item) in items.iter_mut().enumerate() {
-                    self.native_option(&format!("{at}.value.{index}"), item);
+                    self.native_option(&format!("{at}.{index}.value"), item);
                 }
             }
             _ => {}
@@ -5909,20 +6015,28 @@ impl FeatureWalker<'_, '_> {
         match section {
             ImplicitSection::Line { mode, .. } => match mode {
                 LineMode::TwoGuides { first, second } => {
-                    self.selection(&format!("{at}.mode.first"), first, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.second"), second, ExpectedKind::Any);
+                    self.selection(&format!("{at}.mode.value.first"), first, ExpectedKind::Any);
+                    self.selection(
+                        &format!("{at}.mode.value.second"),
+                        second,
+                        ExpectedKind::Any,
+                    );
                 }
                 LineMode::Middle { guide, middle } => {
-                    self.selection(&format!("{at}.mode.guide"), guide, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.middle"), middle, ExpectedKind::Any);
+                    self.selection(&format!("{at}.mode.value.guide"), guide, ExpectedKind::Any);
+                    self.selection(
+                        &format!("{at}.mode.value.middle"),
+                        middle,
+                        ExpectedKind::Any,
+                    );
                 }
                 LineMode::Surface {
                     guide, reference, ..
                 } => {
-                    self.selection(&format!("{at}.mode.guide"), guide, ExpectedKind::Any);
+                    self.selection(&format!("{at}.mode.value.guide"), guide, ExpectedKind::Any);
                     if let FaceReference::Faces(faces) = reference {
                         self.selection(
-                            &format!("{at}.mode.reference.value"),
+                            &format!("{at}.mode.value.reference"),
                             faces,
                             ExpectedKind::Face,
                         );
@@ -5931,20 +6045,28 @@ impl FeatureWalker<'_, '_> {
                 LineMode::Direction {
                     guide, direction, ..
                 } => {
-                    self.selection(&format!("{at}.mode.guide"), guide, ExpectedKind::Any);
+                    self.selection(&format!("{at}.mode.value.guide"), guide, ExpectedKind::Any);
                     self.construction(
-                        &format!("{at}.mode.direction"),
+                        &format!("{at}.mode.value.direction"),
                         direction,
                         ExpectedKind::Any,
                     );
                 }
                 LineMode::TangentTo { guide, surface } => {
-                    self.selection(&format!("{at}.mode.guide"), guide, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.surface"), surface, ExpectedKind::Face);
+                    self.selection(&format!("{at}.mode.value.guide"), guide, ExpectedKind::Any);
+                    self.selection(
+                        &format!("{at}.mode.value.surface"),
+                        surface,
+                        ExpectedKind::Face,
+                    );
                 }
                 LineMode::TwoTangents { first, second } => {
-                    self.selection(&format!("{at}.mode.first"), first, ExpectedKind::Face);
-                    self.selection(&format!("{at}.mode.second"), second, ExpectedKind::Face);
+                    self.selection(&format!("{at}.mode.value.first"), first, ExpectedKind::Face);
+                    self.selection(
+                        &format!("{at}.mode.value.second"),
+                        second,
+                        ExpectedKind::Face,
+                    );
                 }
                 _ => {}
             },
@@ -5952,7 +6074,7 @@ impl FeatureWalker<'_, '_> {
                 CircleMode::ThreeGuides { guides } => {
                     for (index, guide) in guides.iter_mut().enumerate() {
                         self.selection(
-                            &format!("{at}.mode.guides.{index}"),
+                            &format!("{at}.value.guides.{index}"),
                             guide,
                             ExpectedKind::Any,
                         );
@@ -5961,7 +6083,7 @@ impl FeatureWalker<'_, '_> {
                 CircleMode::TwoGuidesRadius { guides, .. } => {
                     for (index, guide) in guides.iter_mut().enumerate() {
                         self.selection(
-                            &format!("{at}.mode.guides.{index}"),
+                            &format!("{at}.value.guides.{index}"),
                             guide,
                             ExpectedKind::Any,
                         );
@@ -5970,34 +6092,34 @@ impl FeatureWalker<'_, '_> {
                 CircleMode::CenterAngles {
                     center, reference, ..
                 } => {
-                    self.selection(&format!("{at}.mode.center"), center, ExpectedKind::Any);
+                    self.selection(&format!("{at}.value.center"), center, ExpectedKind::Any);
                     self.selection(
-                        &format!("{at}.mode.reference"),
+                        &format!("{at}.value.reference"),
                         reference,
                         ExpectedKind::Any,
                     );
                 }
                 CircleMode::CenterRadius { center, .. } => {
-                    self.selection(&format!("{at}.mode.center"), center, ExpectedKind::Any);
+                    self.selection(&format!("{at}.value.center"), center, ExpectedKind::Any);
                 }
                 CircleMode::TangentTwoGuides {
                     passing,
                     limit,
                     surface,
                 } => {
-                    self.selection(&format!("{at}.mode.passing"), passing, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.limit"), limit, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.surface"), surface, ExpectedKind::Face);
+                    self.selection(&format!("{at}.value.passing"), passing, ExpectedKind::Any);
+                    self.selection(&format!("{at}.value.limit"), limit, ExpectedKind::Any);
+                    self.selection(&format!("{at}.value.surface"), surface, ExpectedKind::Face);
                 }
                 CircleMode::TangentGuideRadius {
                     passing, surface, ..
                 } => {
-                    self.selection(&format!("{at}.mode.passing"), passing, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.surface"), surface, ExpectedKind::Face);
+                    self.selection(&format!("{at}.value.passing"), passing, ExpectedKind::Any);
+                    self.selection(&format!("{at}.value.surface"), surface, ExpectedKind::Face);
                 }
                 CircleMode::TangentLimitRadius { limit, surface, .. } => {
-                    self.selection(&format!("{at}.mode.limit"), limit, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.surface"), surface, ExpectedKind::Face);
+                    self.selection(&format!("{at}.value.limit"), limit, ExpectedKind::Any);
+                    self.selection(&format!("{at}.value.surface"), surface, ExpectedKind::Face);
                 }
                 CircleMode::Native(_) => {}
             },
@@ -6101,10 +6223,10 @@ impl FeatureWalker<'_, '_> {
                 );
                 match &mut sweep.helix.start {
                     Some(HelixStart::Point(point)) => {
-                        self.construction("helix.start.value", point, ExpectedKind::Any);
+                        self.construction("helix.start", point, ExpectedKind::Any);
                     }
                     Some(HelixStart::Circle(circle)) => {
-                        self.selection("helix.start.value", circle, ExpectedKind::Edge);
+                        self.selection("helix.start", circle, ExpectedKind::Edge);
                     }
                     _ => {}
                 }
@@ -6232,7 +6354,7 @@ impl FeatureWalker<'_, '_> {
                             for (name, side) in [("first", first), ("second", second)] {
                                 if let RoundSide::Faces(faces) = side {
                                     self.selection(
-                                        &format!("sets.{index}.{name}.value"),
+                                        &format!("sets.{index}.{name}"),
                                         faces,
                                         ExpectedKind::Face,
                                     );
@@ -6263,7 +6385,7 @@ impl FeatureWalker<'_, '_> {
             FeatureOperation::Hole(hole) => {
                 match &mut hole.positions {
                     HolePositions::Points { points, .. } => {
-                        self.selection("positions.points", points, ExpectedKind::Any);
+                        self.selection("positions.value.points", points, ExpectedKind::Any);
                     }
                     HolePositions::Placed(placed) => {
                         for (index, point) in placed.iter_mut().enumerate() {
@@ -6275,10 +6397,10 @@ impl FeatureWalker<'_, '_> {
                         }
                     }
                     HolePositions::PointsAndPlaced { points, placed, .. } => {
-                        self.selection("positions.points", points, ExpectedKind::Any);
+                        self.selection("positions.value.points", points, ExpectedKind::Any);
                         for (index, point) in placed.iter_mut().enumerate() {
                             self.construction(
-                                &format!("positions.placed.{index}"),
+                                &format!("positions.value.placed.{index}"),
                                 point,
                                 ExpectedKind::Any,
                             );
@@ -6398,10 +6520,10 @@ impl FeatureWalker<'_, '_> {
                                 self.selection("mode.tools.tools", tools, ExpectedKind::Any);
                             }
                             SplitTool::Plane(plane) => {
-                                self.construction("mode.tools.value", plane, ExpectedKind::Face);
+                                self.construction("mode.tools", plane, ExpectedKind::Face);
                             }
                             SplitTool::Silhouette(direction) => {
-                                self.construction("mode.tools.value", direction, ExpectedKind::Any);
+                                self.construction("mode.tools", direction, ExpectedKind::Any);
                             }
                         }
                         if let Some(Kept::Pieces { keep, remove }) = kept {
@@ -6423,6 +6545,10 @@ impl FeatureWalker<'_, '_> {
                 self.selection("bodies", &mut delete.bodies, ExpectedKind::Body);
                 self.native_options(&mut delete.native_options);
             }
+            FeatureOperation::ReverseBodies(reverse) => {
+                self.selection("bodies", &mut reverse.bodies, ExpectedKind::Body);
+                self.native_options(&mut reverse.native_options);
+            }
             FeatureOperation::DeleteFaces(delete) => {
                 self.selection("faces", &mut delete.faces, ExpectedKind::Face);
                 self.native_options(&mut delete.native_options);
@@ -6438,14 +6564,14 @@ impl FeatureWalker<'_, '_> {
                     match step {
                         TransformStep::Translate { direction, .. } => {
                             self.construction(
-                                &format!("transformation.steps.{index}.direction"),
+                                &format!("transformation.steps.{index}.value.direction"),
                                 direction,
                                 ExpectedKind::Any,
                             );
                         }
                         TransformStep::Rotate { axis, .. } => {
                             self.construction(
-                                &format!("transformation.steps.{index}.axis"),
+                                &format!("transformation.steps.{index}.value.axis"),
                                 axis,
                                 ExpectedKind::Any,
                             );
@@ -6455,7 +6581,7 @@ impl FeatureWalker<'_, '_> {
                             ..
                         } => {
                             self.construction(
-                                &format!("transformation.steps.{index}.center.value"),
+                                &format!("transformation.steps.{index}.value.center"),
                                 point,
                                 ExpectedKind::Any,
                             );
@@ -6488,7 +6614,7 @@ impl FeatureWalker<'_, '_> {
                         self.selection("seeds.bodies", bodies, ExpectedKind::Body);
                     }
                     PatternSeeds::Faces(faces) => {
-                        self.selection("seeds.value", faces, ExpectedKind::Face);
+                        self.selection("seeds", faces, ExpectedKind::Face);
                     }
                     PatternSeeds::Features { .. } => {}
                 }
@@ -6565,12 +6691,20 @@ impl FeatureWalker<'_, '_> {
                 self.native_options(&mut extend.native_options);
             }
             FeatureOperation::ImplicitSweep(sweep) => {
-                self.implicit_section("section", &mut sweep.section);
+                self.implicit_section("section.value", &mut sweep.section);
                 if let Some(spine) = &mut sweep.spine {
                     self.selection("spine", spine, ExpectedKind::Any);
                 }
                 self.spine_limits("limits", &mut sweep.limits);
                 self.native_options(&mut sweep.native_options);
+            }
+            FeatureOperation::Stored {
+                origin: StoredOrigin::Linked(link),
+                ..
+            } => {
+                if let Some(source) = &mut link.source {
+                    self.copied_bodies("origin.source", source);
+                }
             }
             FeatureOperation::Extract(extract) => {
                 self.copied_bodies("source", &mut extract.source);
@@ -6617,9 +6751,9 @@ impl FeatureWalker<'_, '_> {
                     SheetMetalKind::ApplyRule {
                         bodies: Some(bodies),
                         ..
-                    } => self.selection("kind.bodies", bodies, ExpectedKind::Body),
+                    } => self.selection("kind.value.bodies", bodies, ExpectedKind::Body),
                     SheetMetalKind::Wall { profile, .. } => {
-                        self.profile("kind.profile", profile, ExpectedKind::Face);
+                        self.profile("kind.value.profile", profile, ExpectedKind::Face);
                     }
                     SheetMetalKind::Flange(flange) => {
                         self.selection("kind.value.edges", &mut flange.edges, ExpectedKind::Edge);
@@ -6635,12 +6769,16 @@ impl FeatureWalker<'_, '_> {
                         self.selection("kind.value.edges", &mut hem.edges, ExpectedKind::Edge);
                     }
                     SheetMetalKind::Bend { line, .. } => {
-                        self.selection("kind.line", line, ExpectedKind::Edge);
+                        self.selection("kind.value.line", line, ExpectedKind::Edge);
                     }
                     SheetMetalKind::Unfold {
                         fixed: Some(fixed), ..
                     } => {
-                        self.selection("kind.fixed", fixed, ExpectedKind::Face);
+                        self.selection("kind.value.fixed", fixed, ExpectedKind::Face);
+                    }
+                    SheetMetalKind::Convert(convert) => {
+                        self.selection("kind.value.body", &mut convert.body, ExpectedKind::Body);
+                        self.selection("kind.value.fixed", &mut convert.fixed, ExpectedKind::Face);
                     }
                     _ => {}
                 }
@@ -6720,7 +6858,7 @@ impl FeatureWalker<'_, '_> {
     fn loft_section(&mut self, at: &str, section: &mut Section) {
         match &mut section.form {
             SectionForm::Profile(selection) => {
-                self.loft_profile_selection(&format!("{at}.form.value"), selection);
+                self.loft_profile_selection(&format!("{at}.form"), selection);
             }
             SectionForm::Placed { profile, placement } => {
                 self.loft_profile_selection(&format!("{at}.form.profile"), profile);
@@ -6964,6 +7102,19 @@ impl FeatureWalker<'_, '_> {
     }
 }
 
+/// The position of each of `picks` in the member list that they make.
+fn member_places<O: MemberOrder>(picks: &[Picked]) -> Vec<usize> {
+    let mut order = (0..picks.len()).collect::<Vec<_>>();
+    if O::SORTED {
+        order.sort_by_key(|&index| picks[index].key());
+    }
+    let mut places = order.clone();
+    for (place, index) in order.into_iter().enumerate() {
+        places[index] = place;
+    }
+    places
+}
+
 /// The first vertex in pick order with more than two of the selected edges, and
 /// the number of its edges.
 fn first_branch<'a>(
@@ -7146,9 +7297,9 @@ fn populate_edge_witness(pick: &mut Picked, edge: &EdgeId, forward: bool, topo: 
         if let Some([a, b]) = witness.endpoints {
             witness.endpoints = Some([b, a]);
         }
-        for curve in &mut witness.curves {
-            reverse_inline_curve(curve);
-        }
+        witness
+            .curves
+            .retain_mut(|curve| curve.reverse_parameterization().is_some());
     }
     if let Some(endpoints) = endpoints {
         witness.endpoints = Some(endpoints);
@@ -7167,17 +7318,6 @@ fn solved_plane(surface: &SolvedSurfaceGeometry) -> Option<PlaneSurface> {
     match surface {
         SolvedSurfaceGeometry::Plane(plane) => Some(*plane),
         _ => None,
-    }
-}
-
-fn reverse_inline_curve(curve: &mut InlineCurve) {
-    match curve {
-        InlineCurve::Line(line) => line.reverse_parameterization(),
-        InlineCurve::Circle(circle) => circle.reverse_parameterization(),
-        InlineCurve::Ellipse(ellipse) => ellipse.reverse_parameterization(),
-        InlineCurve::Nurbs(nurbs) => nurbs.reverse_parameterization(),
-        InlineCurve::Transformed { basis, .. } => reverse_inline_curve(basis),
-        InlineCurve::Parabola(_) | InlineCurve::Hyperbola(_) | InlineCurve::Polyline(_) => {}
     }
 }
 

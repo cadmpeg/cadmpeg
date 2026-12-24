@@ -71,7 +71,7 @@ fn table(objects: &[Vec<u8>]) -> Vec<u8> {
     }
     payload.extend_from_slice(NEW_CLASS);
     payload.extend_from_slice(&u16::try_from(DENSITY_CLASS.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(DENSITY_CLASS);
+    payload.extend_from_slice(DENSITY_CLASS.as_bytes());
     payload
 }
 
@@ -191,7 +191,7 @@ fn a_length_unit_after_the_other_unit_classes_states_its_code() {
 #[test]
 fn a_length_unit_after_another_class_or_a_density_unit_states_no_unit() {
     let base = block_base();
-    for class in [&b"moVisualProperties_c"[..], DENSITY_CLASS] {
+    for class in [&b"moVisualProperties_c"[..], DENSITY_CLASS.as_bytes()] {
         let before = [angle(&base), number(&base), object(class, &base, &[0, 0])];
         assert_eq!(
             configuration_length_unit(&after(&before, &base, 0), &BLOCK_BASES),
@@ -230,7 +230,7 @@ fn the_length_precision_is_the_first_word_of_the_length_unit_base() {
         &[
             angle(&base),
             number(&base),
-            object(DENSITY_CLASS, &base, &[0, 0]),
+            object(DENSITY_CLASS.as_bytes(), &base, &[0, 0]),
         ],
         &base,
         0,

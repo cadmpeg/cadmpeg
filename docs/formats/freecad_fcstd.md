@@ -418,8 +418,8 @@ reversed uses, and at least one of each. The closed flag (the fifth of the `free
 modified, checked, orientable, closed, infinite, convex` flags) does not determine closure. A
 `Solid` whose children are all closed shells is a solid body. A `Solid` whose children are all
 shells, with at least one open shell, is a sheet body. A `Solid` with no child or with a child
-that is not a shell is a general body. A `Shell` or `Face` is a sheet and a `Wire` or `Edge` a
-wire. A `Compound` or `CompSolid` has the kind its member shapes share, so a compound that holds
+that is not a shell is a general body. A `Shell` or `Face` is a sheet and a `Wire`, `Edge`, or
+`Vertex` a wire. A `Compound` or `CompSolid` has the kind its member shapes share, so a compound that holds
 one closed solid is a solid body; members of different kinds make it a general body.
 
 `Forward` and `Reversed` wire and edge uses supply the face boundary incidence.
@@ -491,11 +491,11 @@ parameter. A rectangular-trimmed surface retains its basis parameterization. Its
 the declared rectangle; point and derivative evaluation delegate to the basis, including outside
 that rectangle. Face pcurves on a rectangular-trimmed surface use the basis coordinates.
 
-The serialized edge child uses provide endpoint incidence but no radial-neighbor relation. One
-coedge is self-radial. Two coedges reference each other. Three or more coedges remain self-radial;
-their shared edge identity carries unordered non-manifold incidence without asserting a
-serialization-dependent radial cycle. Each wire serializes its ordered edge uses independently;
-the format has no field that joins three or more uses into a radial cycle.
+The serialized edge child uses provide endpoint incidence but no radial-neighbor relation. The
+coedges of one edge form one `radial_next` ring in the order in which the shape set lists the faces,
+their wires, and the edge uses of each wire. The only coedge of an edge is self-radial. The ring
+of an edge with three or more uses holds every use of that edge and states no angular order: the
+format has no field that states one, and each wire serializes its ordered edge uses independently.
 
 The serialized order of the edge uses in a face wire is not a traversal order. The composed
 orientation of an edge use is the face use, wire use, and edge use orientations composed. An edge
@@ -506,7 +506,7 @@ starts. The neutral loop lists its coedges in this traversal. The traversal star
 serialized edge use, or at the last one when the face use and wire use orientations compose to
 `Reversed`. A serialized order that is already continuous is the traversal.
 CADIR decision: a face wire whose oriented edge uses form no closed chain, or more than one, or
-whose traversal search examines more than `MAX_WIRE_TRAVERSAL_STEPS` candidate edge uses, keeps its
+whose traversal search examines more than `MAX_LOOP_ORDER_STEPS` candidate edge uses, keeps its
 serialized order, reversed when the face use and wire use orientations compose to `Reversed`.
 
 ## 8. Design-history transfer
@@ -636,7 +636,19 @@ An expression binding is retained independently from its target property's cache
 neutral parameter carries the exact decoded expression, evaluated canonical value, scalar-property
 identity, expression-engine identity, and dependencies on other decoded parameters when qualified
 or same-owner identifiers resolve unambiguously. Unresolved symbols remain expression text and do
-not create fabricated parameter identities. A binding whose expression text is empty or blank
+not create fabricated parameter identities. A path of a bound expression that names no object and
+property also emits `parameter.dependency-dropped`.
+
+A parameter holds a binding when the binding's path names a scalar property of a design feature, a
+`Placement.Base` or `AttachmentOffset` component, a dimensional sketch constraint, or a length or
+angle property of a joint. CADIR decision: each other binding, such as the placement of an
+`App::Part` or a component of a vector property, stays in the native record, and its object emits
+`parameter.binding-unheld` with each such path and expression. Joint entries and a sketch's
+`AttachmentOffset` entries have their own loss codes. A CAM object that the process records read
+does not emit this loss: a process field or a process parameter holds each of its bindings, or
+`process.operand-not-transferred` names the binding. A job or step that they do not read emits it.
+
+A binding whose expression text is empty or blank
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
 its expression.
 
@@ -768,6 +780,117 @@ value root. Each value root is an immediate child of its property element; a nes
 not a carrier. Each root's `Count` equals its direct records. Duplicate matching properties or
 value roots are malformed. A vendor-qualified runtime type or another property name does not
 select a spreadsheet carrier.
+
+### Sheet-metal walls
+
+A `PartDesign::FeaturePython` or `Part::FeaturePython` object whose `App::PropertyPythonObject`
+`Proxy` has `module` `SheetMetalCmd` and `class` `SMBendWall` is a wall that the SheetMetal add-on
+bends up from edges of a plate. It is a `SheetMetal` operation of kind `Flange`. `baseObject`
+(`App::PropertyLinkSub`) links the plate and names one or more of its `Edge` subelements; they are
+the flange's `edges`, in stored order. The thickness of the plate is not a property of the wall: it
+is the depth of the plate at the edge.
+
+An enumeration of a wall stores its labels beside its index, and the decoder reads the label.
+`length`, `angle`, `radius`, `gap1`, `gap2`, `reliefw`, and `reliefd` are parameters of the feature.
+In this table `r` is `radius`, `t` the thickness, and `s` the distance from the edge back to the
+line on which the bend starts.
+
+| Property | Meaning | Neutral field |
+|---|---|---|
+| `length` | length of the wall from the line that `LengthSpec` names | `height` |
+| `LengthSpec` = `Outer Sharp` | the intersection of the outer faces of plate and wall | `height_datum` `OuterSharp` |
+| `LengthSpec` = `Inner Sharp` | the intersection of their inner faces | `height_datum` `InnerSharp` |
+| `angle` | the angle the wall turns through from the plane of the plate | `angle` |
+| `radius` | inside bend radius | `bend.radius`, side `Inside` |
+| `BendType` = `Material Outside` | `s = 0` | `position` `AtEdge` |
+| `BendType` = `Material Inside` | `s = r + t`, at each angle | `position` `MaterialInside` at 90 degrees, `TangentToSide` above, `OuterRadiusInside` below |
+| `gap1`, `gap2` | setbacks of the wall from the two ends of the edge | `width` `FromEnds`; `Full` where both are zero |
+| `reliefType` | `Rectangle` or `Round` | `bend.relief.shape`, native `fcstd:Rectangle` or `fcstd:Round` |
+| `reliefw` | width of the relief along the edge, outside the wall | `bend.relief.width` |
+| `reliefd` | depth of the relief from the start line of the bend | `bend.relief.depth` |
+
+The stored walls are `PartDesign::FeaturePython` objects with angles of 60 and 90 degrees; at other
+angles the table is tested on each wall (open item SM-01).
+
+The wall turns towards the side of the plate that the edge lies on. A relief is cut only at an end
+with a gap. `kfactor` is the native option `fcstd:kfactor`. Where two edges of a wall meet,
+`AutoMiter` miters the walls at the common corner; `AutoMiter`, `minGap`, and `maxExtendDist` are
+then native options. The K-factor and the miter each charge `feature.operand-not-transferred`.
+
+The decoder states the flange only where the stored shape agrees with this table (Rule H1). In the
+section across the edge, `m` points out of the side face of the plate and `n` out of the face the
+wall turns towards, both from the edge. With turn angle `a`, the bend starts at `(-s, 0)` and
+`(-s, -t)`, its axis is `(-s, r)`, and it ends at the axis plus `r (sin a, -cos a)` and
+`(r + t) (sin a, -cos a)`. The outer sharp is `(-s + (r + t) tan(a/2), -t)` and the inner sharp
+`(-s + r tan(a/2), 0)`; the wall ends at `length` from its datum along `(cos a, sin a)`. Each of these
+six corners, at each end of the wall, is a vertex of the wall's `Shape` within `1e-6` mm. A cut
+relief has four vertices at `m = -(s + reliefd)`: at the end of the wall and `reliefw` beyond it, on
+each face of the plate. Each other vertex of the shape is a vertex of the plate or lies on the sides
+of a relief. At a mitred corner the six corners are compared as lines along the edge. The two faces
+at the edge are planar and perpendicular, and exactly one assignment of them to `m` and `n` agrees.
+`gap1` is at the start or at the end of the edge as the shape has it; both assignments agreeing is no
+agreement.
+
+A wall that this rule does not cover stays a native operation with blocking loss
+`feature.sheet-metal-wall-not-transferred`, which names the object and the reason: `unfold`,
+`invert`, `Perforate`, `UseReliefFactor`, or `SupplAngleRef` is set; `Sketch`, `AngleFaceReference`,
+or `OffsetFaceReference` links an object; `extend1`, `extend2`, `miterangle1`, or `miterangle2` is not
+zero; `LengthSpec` is `Leg` or `Tangential`; `BendType` is `Offset` or `Thickness Outside`; a round relief is cut; edges meet with a gap or without `AutoMiter`; the
+shape of the wall or of the plate is not decoded, which includes a decode without stored states; or
+the shape does not agree. In the unfolded state the bend zone is flat with developed length
+`a (r + kfactor t)`, so `kfactor` is measured from the inside face.
+
+`Sketch` links a sketch that shapes the wall. In the stored example its normal is along the edge, so it
+is a section across the edge, and the neutral `outline`, which lies in the plane of the wall, does not
+state it. The stored shape does not follow the section either (open item SM-02): a second line that points
+away from the plate gives a second leg that lies over the plate, so the section is not the profile of a
+contour flange. `bendAList` holds one bend angle in degrees for each line, there 90 and −90, and
+`LengthList` one length for each line, there the length of the line less `r + t`. The loss names the
+section where each edge of the wall is normal to the sketch plane, and only the sketch elsewhere.
+
+### Sheet metal base walls and folds
+
+A `PartDesign::FeaturePython` or `Part::FeaturePython` object whose `App::PropertyPythonObject`
+`Proxy` names module `SheetMetalBaseCmd` and class `SMBaseBend` is a base wall. `BendSketch` links the
+profile sketch as a whole. `Thickness`, `Radius`, and `Length` are positive lengths. `Length` is the
+extent along the sketch normal, against it where `Reverse` is `true`, and the total extent about the
+sketch plane where `MidPlane` is `true`. The operation is a sheet metal contour flange with no attached
+edge. The stored base walls have `Reverse` and `MidPlane` `false` and `BendSide` `Outside`; the decoder
+states another value only where the stored body has that extent and side (Rule H1, open item SM-03).
+
+A `Proxy` that names module `SheetMetalFoldCmd` and class `SMFoldWall` is a fold. `BendLine` links a sketch
+with one line, `angle` is the deflection in degrees, more than 0 and at most 180, `radius` is the inner
+bend radius, `kfactor` is a number without a unit, and `unfold` shows the sheet flat. The operation is a sheet
+metal bend. Its native option `fcstd:kfactor` (Real) holds the neutral factor. The bend takes the length
+`angle × (radius + kfactor × thickness)` of the flat sheet.
+
+`Thickness`, `angle`, `radius`, and `kfactor` are parameters of the feature, as are `Length` and `Radius`.
+
+The properties do not state these facts, and the decoder reads them from the body that the object
+stores, within 1e-5 mm for a position and 1e-6 for the sine of an angle:
+
+- **Side of a base wall.** Let `n` be the sketch normal and `d` the direction of the first profile
+  curve, which is a line. Flat faces at 0 and `Thickness` along `n × d` give the left side, at 0 and
+  −`Thickness` the right side, and at ±`Thickness`/2 a symmetric thickness.
+- **Radius of a base wall.** A cylinder of `Radius` along `n` whose axis is `Radius` from the nearer of
+  those two faces states the inner radius, and `Radius` from the farther one the outer radius. A
+  profile of one line has no bend: the radius side is absent, and the decoder charges
+  `feature.operand-not-transferred`.
+- **Fixed side of a fold.** A flat face in the sketch plane lies on one side of the line. That side
+  stays put. `invertbend` does not state it: files with opposite values hold the same solid.
+- **Line face of a fold.** With `m` the outward normal of that flat face, a cylinder of `radius` along the
+  line has its axis at `radius` along `m` where the line lies on the inner face, and at `radius` plus the
+  thickness against `m` where it lies on the outer face. The sheet has a flat face that is the line's
+  face turned by `angle` about that axis.
+- **Position of a fold.** The axis lies 0, half, or all of the flat length of the bend from the line,
+  toward the fixed side. The bend zone is then on the moving side, centered, or on the fixed side.
+
+The object keeps its native operation, and the decoder charges the blocking loss
+`feature.sheet-metal-not-transferred` with the cause, where the stored body does not show one of these facts or contradicts a property. The
+same applies to a base wall that has a `BaseFeature`, whose profile is not one open chain of lines and
+arcs, or whose first curve is no line; to a fold that is unfolded, is no Body member, or whose sketch does not
+hold exactly one line; to an object with a `Placement` other than the identity; and to a decode that does
+not read the stored body.
 
 ## 9. Product structure
 
@@ -996,9 +1119,44 @@ The product definition of an array has kind `link_group` and no bodies. It place
 occurrence of the definition of the base, and an occurrence at the placement of the array places
 the definition. An array of an array places the definition of the inner array. The stored `Shape`
 repeats the copies and is not transferred. The GUI visibility of the array applies to the
-occurrence of the array and not to the copies. The design states a `PlaceSet` of the copies, or a
-`Place` for one copy. `ArrayType`, the numbers, and the intervals of the array stay in the native
-properties.
+occurrence of the array and not to the copies. The design states a `ComponentPattern` where
+the numbers of the array give its copies, as below, else a `PlaceSet` of the copies, or a `Place`
+for one copy.
+
+`ArrayType` is an `App::PropertyEnumeration`: 0 is an ortho array and 1 a polar array. Copy `i` is a
+motion composed before the placement of copy 0:
+
+- An ortho array has the counts `NumberX`, `NumberY`, and `NumberZ` and the vectors `IntervalX`,
+  `IntervalY`, and `IntervalZ`. The copy at step (x, y, z) is moved by
+  x · `IntervalX` + y · `IntervalY` + z · `IntervalZ`. Z varies fastest in the order of the copies,
+  then Y, then X. Stored lists of arrays with two directions above one copy settle this order for
+  each pair of directions.
+- A polar array has the count `NumberPolar`, `Angle` in degrees, `Axis`, and `Center`. The copy at
+  step i is turned about the line through `Center` along `Axis` by i · `Angle` / (`NumberPolar` − 1),
+  positive by the right-hand rule. The stored lists with an `Angle` of 180 and two copies settle the
+  divisor. A half turn gives the same placement in both senses, so the sense is inferred from the
+  rounding residue of those lists: the sine of π leaves an offset and a quaternion scalar whose signs
+  are those of a right-hand turn. The step of an `Angle` of 360 is an
+  [open item](freecad_fcstd-open-items.md) (AR-01).
+
+An array is a `ComponentPattern` only where these motions give the stored placement of each copy, in
+order, within 1e-9 in each rotation entry and 1e-7 mm in each position. A reading that is inferred
+is thus tested on each array of three or more copies. Copy 0 is the seed. It is an occurrence of the
+definition of the array that no feature creates, as `Base` stays an object of its own. The other
+copies are the instances, and the feature names the definition of the array as its `component`, so
+that the layout is in the frame of the copies. Each ortho direction with more than one copy, or with
+a count that an expression binds, is a run in the order X, Y, Z. Two runs are a linear layout, and a
+third is a second linear stage. A polar layout is a circular layout with a `Span`.
+
+An expression that binds a count, an angle, a component of an interval, or a component of the axis or
+the center is a parameter of the feature, and the layout names it. A pitch follows the component of an
+interval along one axis. A bound number that the layout does not name emits
+`feature.operand-not-transferred`.
+
+An array of two or more copies that is no such pattern emits `feature.array-layout-unstated`, which
+names the reason: its `ArrayType` is absent or another type, as for a point array; a number does not
+read; an interval, the axis, or the angle is zero; `AxisReference` names an object; `IntervalAxis` is
+not zero; its copies are scaled; or its numbers do not give a stored placement.
 
 An array whose copies the file does not prove emits `feature.array-copies-unstated`, which names
 the reason. Its stored shape stays where it has one. The reasons are: `Fuse` or `ExpandArray` is
@@ -1203,11 +1361,23 @@ Suppressed, active,
 frozen, invalid, touched, mapping, support, and visibility properties remain individually named
 state rather than being collapsed into one enabled flag. Validation rejects duplicate members,
 inconsistent parentage, missing members, and an active tip outside the body's ordered membership.
-Every object in the Body membership list has a feature in list order. An unread class, including
+Every object in the Body membership list has a feature. The features are in list order, except a
+sketch or a datum (`PartDesign::Plane`, `Line`, `Point`, or `CoordinateSystem`) that the list puts
+after a member that depends on it. FreeCAD recomputes objects in dependency order, not in list
+order: a pad that ends at a datum plane is built after that plane, also where the list puts the
+plane last. Such a sketch or datum is before the first member that depends on it, together with each
+later sketch and datum that it depends on. It keeps its list position where it is the `Tip`, and
+where it depends on the result of the Body or on a solid member that is not built before that
+place; a selection of it by an earlier member is then unread. Solid members keep their list order.
+An unread class, including
 `PartDesign::FeaturePython`, has a native operation whose kind is the FreeCAD runtime type.
 The decoder charges `feature.native-kind-retained` with the object identity and runtime type.
 The Python Proxy `class` and `module` attributes, when present, are native options
 `fcstd:Proxy.class` and `fcstd:Proxy.module`. The decoder does not execute the Proxy.
+A base wall or a fold of the sheet metal add-on (§8, "Sheet metal base walls and folds") whose
+properties are read has a sheet metal operation, or `feature.sheet-metal-not-transferred` in place of
+`feature.native-kind-retained`.
+A sheet-metal wall is the exception: §8 gives its neutral operation.
 A native member can be the Tip. Intermediate shapes follow the same state and native-payload
 rules as other members; a state does not list a body absent from its geometry.
 A body displays its active `Tip` result through its own `Shape`, with visibility set by the body's
@@ -1299,6 +1469,14 @@ Index `4` is the deprecated two-length marker and is not a current termination f
 `SideType` is present. A selected present carrier with another runtime type, without exactly one
 direct `Integer`, or with a non-integer, negative, duplicate, nested, or unsupported index does
 not select a neutral operation; the affected operation remains native.
+An `UpToFace`, `UpToShape`, or revolution `UpToFace` link that picks one whole plane (a datum, datum-frame, or
+origin plane) is an end at that plane (`ToPlane`); any other link is an end at geometry. A non-zero
+`Offset` or `Offset2` moves the end along the direction of its side, so an end at a plane is an `Offset` from the plane
+by the property times the cosine between that direction and the normal of the plane. The property itself is that
+distance only where the plane faces along or against the direction; elsewhere the distance is a stated number and a
+loss names the property that no longer drives it. A plane that holds the direction gives no such end, and a loss names
+its offset. `corpus/freecad_fcstd/fixtures/end_offset.FCStd` stores both properties with planes that face each way and
+`Offset` with a plane tilted by 45 degrees.
 Pad and Pocket also persist the boolean carriers `Midplane`, `UseCustomVector`, `AlongSketchNormal`, `Reversed`, and
 `AllowMultiFace`. Their direct values are `Bool` `false` and `true`, and their absent defaults are respectively
 `false`, `false`, `true`, `false`, and `false`. `Midplane=true` selects a symmetric extent and takes precedence over

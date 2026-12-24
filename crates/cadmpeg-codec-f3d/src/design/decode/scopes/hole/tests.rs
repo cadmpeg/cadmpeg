@@ -481,6 +481,54 @@ fn hole_locations_keep_the_sole_input_of_a_vertex_rule_record() {
     assert_eq!(inputs, [Some((90, true)), None]);
 }
 
+#[test]
+fn hole_locations_read_the_edge_of_a_center_and_of_a_point_on_an_edge() {
+    let (mut bytes, mut scope, _, _) = hole_point_stream();
+    let position = [1.0, 1.5, 2.0];
+    with_point_records(
+        &mut scope,
+        &mut bytes,
+        &[(70, position, 5), (71, position, 11), (72, position, 17)],
+    );
+    let read = |bytes: &[u8]| {
+        let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
+        exact_hole_construction(
+            bytes,
+            &records,
+            &scope,
+            &HashMap::from([
+                (55_u64, (POINT_DIRECTION_TYPE_GUID, 4)),
+                (70_u64, (super::POINT_DATA_TYPE_GUID, 3)),
+                (71_u64, (super::POINT_DATA_TYPE_GUID, 3)),
+                (72_u64, (super::POINT_DATA_TYPE_GUID, 3)),
+            ]),
+        )
+        .expect("hole carrier with its point records")
+        .locations
+    };
+    // The two f64 parameters end one null reference before the position.
+    let fraction_at = usize::try_from(read(&bytes)[1].position_offset).unwrap() - 17;
+    bytes[fraction_at..fraction_at + 8].copy_from_slice(&0.5_f64.to_le_bytes());
+    let edges: Vec<_> = read(&bytes)
+        .into_iter()
+        .map(|location| {
+            let edge = location.edge?;
+            let fraction = edge
+                .fraction
+                .map(|fraction| (fraction.value.get(), fraction.offset));
+            Some((edge.record_index, fraction))
+        })
+        .collect();
+    assert_eq!(
+        edges,
+        [
+            Some((90, None)),
+            Some((90, Some((0.5, u64_from_index(fraction_at))))),
+            None
+        ]
+    );
+}
+
 /// One reconstructed plane record, which has one indexed header: an empty
 /// record name, the extent minima, a zero byte, the origin, the u axis, the v
 /// axis, and the extent maxima.

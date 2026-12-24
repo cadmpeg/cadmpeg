@@ -29,6 +29,10 @@ fn nist_ftc_07_agrees_with_its_ap242_model() {
     nist_ftc_07_transfers_every_solid_face_carrier(&decoded);
     nist_ftc_07_circular_edge_agrees_with_both_face_curves(&decoded);
     nist_ftc_07_transfers_all_freeform_boundary_curves(&decoded);
+    crate::test_support::test_geometry::assert_pcurve_uses_follow_their_coedges(
+        &decoded.ir().geometry,
+        2.0e-3,
+    );
     nist_ftc_07_transfers_both_planar_sheet_bodies(&decoded);
     nist_ftc_07_planar_rims_classify_and_counterwind_their_holes(&decoded);
     nist_ftc_07_plane_semicircle_follows_the_edge_interval(&decoded);
@@ -464,15 +468,10 @@ fn nist_ftc_07_transfers_all_freeform_boundary_curves(decoded: &EditableDecodeRe
                 panic!("{id}: {} must have one source pcurve", coedge.id);
             };
             let pcurve = pcurves[&use_.pcurve];
-            let [pfirst, plast] = use_.parameter_range.map_or_else(
-                || {
-                    pcurve
-                        .parameter_range()
-                        .unwrap_or_else(|| panic!("{id}: {} has no source interval", pcurve.id))
-                        .get()
-                },
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
-            );
+            let [pfirst, plast] = use_
+                .parameter_range
+                .unwrap_or_else(|| panic!("{id}: {} states no interval", coedge.id))
+                .endpoints();
             let mut lifted = Vec::new();
             for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
                 let parameter = pfirst * (1.0 - fraction) + plast * fraction;
