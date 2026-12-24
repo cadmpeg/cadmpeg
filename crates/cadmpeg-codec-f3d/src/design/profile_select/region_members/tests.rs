@@ -578,6 +578,20 @@ fn a_clockwise_exterior_loop_selects_the_face_that_the_atomic_regions_leave_open
 }
 
 #[test]
+fn an_exterior_loop_that_no_atomic_region_names_leaves_the_selection_unread() {
+    let entities = plate_with_island();
+    let (counterclockwise, clockwise) = (island(0, 5..=8), island(1, 5..=8));
+    let plate_loop = island(0, 1..=4);
+    for loop_ in [&counterclockwise, &clockwise] {
+        let profile = atomic_operand_of_loops(
+            &[(plate_loop.as_slice(), false), (loop_.as_slice(), false)],
+            &[(plate_loop.as_slice(), None)],
+        );
+        assert!(selected_exteriors(&entities, &profile).is_none());
+    }
+}
+
+#[test]
 fn a_clockwise_exterior_loop_around_two_faces_leaves_the_selection_unread() {
     let mut entities = plate_with_island();
     entities.push(line(&rounded_id(), 9, (3., 4.), (5., 4.)));

@@ -9,6 +9,7 @@ use crate::design::sketches::{SketchEntity, SketchEntityUse};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::math::Point2;
 use std::collections::HashSet;
 
 /// Remove and return the region that a group's first stored region added
@@ -125,7 +126,8 @@ pub(super) fn further_loop_regions_compose_first(
 /// `ring` names the curve and direction of each member. The directed boundary
 /// intervals of `regions` that remain after opposite uses of the same interval
 /// cancel have their region on the left. When those of the ring's curves in
-/// the ring's directions close, a clockwise run has the regions outside.
+/// the ring's directions join end to start, a clockwise run has the regions
+/// outside.
 pub(super) fn leaves_open_inside(
     regions: &[SketchProfileRegion],
     ring: &[(SketchEntityUse, [u32; 2])],
@@ -138,8 +140,9 @@ pub(super) fn leaves_open_inside(
     let Some(remaining) = outline_uses(regions) else {
         return Ok(false);
     };
-    let (mut twice_area, mut gap, mut count) = (0.0, [0.0, 0.0], 0.0);
+    let mut twice_area = 0.0;
     let mut origin = None;
+    let mut ends = Vec::new();
     for use_ in remaining {
         if !ring
             .iter()
@@ -159,11 +162,17 @@ pub(super) fn leaves_open_inside(
             let [from, to] = step else { continue };
             let base = *origin.get_or_insert(*from);
             twice_area += (from.u - base.u) * (to.v - base.v) - (from.v - base.v) * (to.u - base.u);
-            gap = [gap[0] + to.u - from.u, gap[1] + to.v - from.v];
         }
-        count += 1.0;
+        if let [start, .., end] = points.as_slice() {
+            ends.push((*start, *end));
+        }
     }
-    Ok(gap[0].hypot(gap[1]) <= tolerance * count && twice_area < -tolerance * tolerance)
+    let meet = |a: Point2, b: Point2| (a.u - b.u).hypot(a.v - b.v) <= 2.0 * tolerance;
+    let joined = ends.iter().all(|(start, end)| {
+        ends.iter().any(|(next, _)| meet(*end, *next))
+            && ends.iter().any(|(_, last)| meet(*last, *start))
+    });
+    Ok(joined && twice_area < -tolerance * tolerance)
 }
 
 /// Whether each interval of the exterior boundary of `face` borders `regions`

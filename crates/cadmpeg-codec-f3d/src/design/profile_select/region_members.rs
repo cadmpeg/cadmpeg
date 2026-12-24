@@ -278,6 +278,7 @@ fn add_open_exteriors(
     regions: &mut Vec<SketchProfileRegion>,
 ) -> Result<bool, CodecError> {
     let entities = resolution.entities;
+    let mut all_assumed = RingAssumptions::NONE;
     for ring in selection.exteriors_beside_atomic_regions() {
         let members = ring
             .members
@@ -326,9 +327,10 @@ fn add_open_exteriors(
         if !settled || !super::group_union::borders(regions, face) {
             return Ok(false);
         }
-        assumed.charge(resolution.profile_work);
+        all_assumed |= assumed;
         regions.push(face.clone());
     }
+    all_assumed.charge(resolution.profile_work);
     Ok(true)
 }
 
