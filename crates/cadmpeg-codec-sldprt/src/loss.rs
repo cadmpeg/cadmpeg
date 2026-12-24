@@ -910,6 +910,9 @@ pub(crate) enum SldprtLossCode {
     /// or 5 of their `moICE_c` object states on most objects; objects that
     /// add material can also store those codes.
     DesignExtrudeOperationAssumed,
+    /// Thin cuts that subtract by their class, where their object writes no
+    /// operation or that of a join.
+    DesignThinCutOperationAssumed,
     /// Extrudes that start on their profile plane where no start object of
     /// their feature-input object has its written form.
     DesignExtrudeStartAssumed,
@@ -1569,6 +1572,7 @@ impl SldprtLossCode {
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignExtrudeDepthAssumed => "design.extrude-depth-assumed",
             Self::DesignExtrudeOperationAssumed => "design.extrude-operation-assumed",
+            Self::DesignThinCutOperationAssumed => "design.thin-cut-operation-assumed",
             Self::DesignExtrudeStartAssumed => "design.extrude-start-assumed",
             Self::DesignHopClassJoinContradicted => "design.hop-class-join-contradicted",
             Self::DesignParameterClassAssumed => "design.parameter-class-assumed",
@@ -1954,6 +1958,7 @@ impl SldprtLossCode {
             | Self::DesignParameterReferenceAsText
             | Self::DesignExtrudeDepthAssumed
             | Self::DesignExtrudeOperationAssumed
+            | Self::DesignThinCutOperationAssumed
             | Self::DesignExtrudeStartAssumed
             | Self::DesignHopClassJoinContradicted
             | Self::DesignParameterClassAssumed
@@ -2190,6 +2195,7 @@ impl SldprtLossCode {
             | Self::DesignParameterValueUnread
             | Self::DesignExtrudeDepthAssumed
             | Self::DesignExtrudeOperationAssumed
+            | Self::DesignThinCutOperationAssumed
             | Self::DesignExtrudeStartAssumed
             | Self::DesignHopClassJoinContradicted
             | Self::DesignParameterClassAssumed
@@ -2946,6 +2952,7 @@ mod tests {
                 "design.parameter-reference-as-text",
                 "design.extrude-depth-assumed",
                 "design.extrude-operation-assumed",
+                "design.thin-cut-operation-assumed",
                 "design.extrude-start-assumed",
                 "design.parameter-class-assumed",
                 "design.parameter-class-unread",
