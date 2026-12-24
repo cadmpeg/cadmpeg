@@ -2507,7 +2507,14 @@ place for the stored value.
 | Parameter of a sketch constraint | `constraint_name` (a), where an earlier constraint of the sketch has the name | |
 
 The other keys of a native operation are `fcstd:<property name>` in `native_options`, one for each
-stored property that no field of the feature states.
+stored property that no field of the feature states and that an option can hold: a flag, a number,
+an enumeration index, a text, a vector, a color, a list of integers or texts, and a link, which is
+the list of the names of its objects. A null link is an empty list. `feature.native-value-omitted`
+names each other stored property, such as a list of reals, vectors or placements, a map, a link to
+another document, a placement, the state of a Python proxy, and a property whose payload is
+unreadable. It does not name an identity placement, a proxy with no state, a shape, which has its
+own states, and the expressions, which `parameter.binding-unheld` names where no parameter holds
+them.
 
 Part scale operations retain their source-shape selection and model-origin scale center. Uniform
 mode carries one factor; anisotropic mode carries independent x, y, and z factors. Finite nonzero

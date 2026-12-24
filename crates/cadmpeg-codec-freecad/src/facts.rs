@@ -23,7 +23,8 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use crate::annotation::{bool_property, enumeration_entry, enumeration_property};
 use crate::native::{
-    id_key, model_id, native_id, sole_named_property, LinkTarget, PropertyRecord, ValueRecord,
+    id_key, model_id, native_id, sole_named_property, LinkTarget, PropertyBody, PropertyRecord,
+    ValueRecord,
 };
 
 /// One object's stored properties, and which of them its record stated.
@@ -248,11 +249,11 @@ fn is_picture(property: &PropertyRecord) -> bool {
 
 /// An expression table with no expression.
 fn states_nothing(property: &PropertyRecord) -> bool {
+    let PropertyBody::Persisted { values, .. } = &property.body else {
+        return false;
+    };
     property.type_name == "App::PropertyExpressionEngine"
-        && property
-            .values()
-            .iter()
-            .all(|value| value.tag != "Expression")
+        && values.iter().all(|value| value.tag != "Expression")
 }
 
 pub(crate) fn point(vector: FiniteVector<3>) -> Option<FinitePoint3> {
@@ -324,14 +325,17 @@ pub(crate) fn link_targets(link: &LinkTarget) -> Option<Vec<PmiTarget>> {
     }
 }
 
-/// The value of a property as an option. A length is in
-/// millimetres and an angle, which the source stores in degrees, in radians.
-/// A link is a list of object names.
+/// The value of a property as an option, where its payload is read. A length
+/// is in millimetres and an angle, which the source stores in degrees, in
+/// radians. A link is a list of object names.
 pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
     let kind = property.type_name.as_str();
     if is_link_type(kind) {
+        let PropertyBody::Persisted { links, .. } = &property.body else {
+            return None;
+        };
         let mut names = Vec::new();
-        for link in property.links().iter().flatten() {
+        for link in links.iter().flatten() {
             if link.document_name().is_some() {
                 return None;
             }

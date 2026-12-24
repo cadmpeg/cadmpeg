@@ -152,6 +152,112 @@ fn native_features_keep_their_values_and_charge_an_unheld_support() {
     crate::test_support::test_archive::assert_valid_document(ir);
 }
 
+/// The native options of a `PartDesign::FeatureBase` that stores
+/// `properties`, and the property names that its loss gives.
+fn native_values(properties: &[&str]) -> (cadmpeg_ir::design::options::NativeOptions, String) {
+    use cadmpeg_ir::{Codec, DecodeOptions};
+
+    let document = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2"><Object type="PartDesign::FeatureBase" name="Native"/><Object type="PartDesign::FeatureBase" name="Other"/></Objects>
+<ObjectData Count="2">
+<Object name="Native"><Properties Count="{}">{}</Properties></Object>
+<Object name="Other"><Properties Count="0"/></Object>
+</ObjectData></Document>"#,
+        properties.len(),
+        properties.concat()
+    );
+    let result = crate::FcstdCodec
+        .decode(
+            &mut std::io::Cursor::new(archive(&document)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    crate::test_support::test_archive::assert_valid_document(result.ir());
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id.as_str().ends_with("#Native"))
+        .unwrap();
+    let FeatureOperation::Native { native_options, .. } = &feature.definition.operation else {
+        panic!("native")
+    };
+    let code = crate::loss::FreecadLossCode::FeatureNativeValueOmitted
+        .note("")
+        .code;
+    let named = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .map(|loss| loss.message.as_str())
+        .collect::<String>();
+    (native_options.clone(), named)
+}
+
+#[test]
+fn native_features_state_their_links() {
+    use cadmpeg_ir::design::options::NativeOption;
+
+    let (options, named) = native_values(&[
+        r#"<Property name="Tools" type="App::PropertyLinkList"><LinkList count="1"><Link value="Other"/></LinkList></Property>"#,
+        r#"<Property name="Target" type="App::PropertyLink"><Link value=""/></Property>"#,
+        r#"<Property name="Remote" type="App::PropertyXLink"><XLink file="external.FCStd" name="Part"/></Property>"#,
+        r#"<Property name="Support" type="App::PropertyLinkList"><LinkList count="2"><Link value="Other"/></LinkList></Property>"#,
+        r#"<Property name="Edges" type="App::PropertyLinkList"><LinkList count="2"><Link value="Other"/></LinkList></Property>"#,
+    ]);
+    assert_eq!(
+        options["fcstd:Tools"],
+        NativeOption::List(vec![NativeOption::text("Other")])
+    );
+    assert_eq!(options["fcstd:Target"], NativeOption::List(Vec::new()));
+    // A link into another document, and two lists shorter than their count.
+    assert_eq!(options.len(), 2);
+    assert!(named.ends_with(": Support, Edges, Remote are not stated in the design operation."));
+}
+
+#[test]
+fn native_features_name_each_value_no_option_holds() {
+    let placement = |x: u8| {
+        format!(
+            r#"<PropertyPlacement Px="{x}" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>"#
+        )
+    };
+    let moved = format!(
+        r#"<Property name="Moved" type="App::PropertyPlacement">{}"#,
+        placement(4)
+    );
+    let unmoved = format!(
+        r#"<Property name="AttachmentOffset" type="App::PropertyPlacement">{}"#,
+        placement(0)
+    );
+    let (options, named) = native_values(&[
+        r#"<Property name="Weights" type="App::PropertyFloatList"><FloatList file=""/></Property>"#,
+        r#"<Property name="Nodes" type="App::PropertyVectorList"><VectorList file=""/></Property>"#,
+        r#"<Property name="Table" type="App::PropertyMap"><Map count="1"><Item key="a" value="b"/></Map></Property>"#,
+        r#"<Property name="Proxy" type="App::PropertyPythonObject"><Python value="eyJhIjogMX0=" encoded="yes" module="Gear" class="Spur"/></Property>"#,
+        r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="0"/></Property>"#,
+        &moved,
+        &unmoved,
+    ]);
+    assert_eq!(options.len(), 2);
+    assert_eq!(
+        options["fcstd:Proxy.class"],
+        cadmpeg_ir::design::options::NativeOption::text("Spur")
+    );
+    assert!(named.ends_with(
+        ": Moved, Nodes, Proxy, Table, Weights are not stated in the design operation."
+    ));
+
+    // `null` is the state of a proxy that keeps none.
+    let (_, named) = native_values(&[
+        r#"<Property name="Proxy" type="App::PropertyPythonObject"><Python value="bnVsbA==" encoded="yes" module="Gear" class="Spur"/></Property>"#,
+    ]);
+    assert_eq!(named, "");
+}
+
 #[test]
 fn pad_and_pocket_state_their_profiles_and_bound_extents() {
     use cadmpeg_ir::design::dimension::Dimension;

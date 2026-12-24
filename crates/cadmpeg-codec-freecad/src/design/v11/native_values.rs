@@ -8,13 +8,15 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{state_option, NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::transform::Transform;
 
 use super::Source;
 use crate::design::feature::ReadFeature;
-use crate::design::operation::ReadOperation;
 use crate::design::stored::StoredParameter;
 use crate::facts::{codec_name, option};
 use crate::loss::FreecadLossCode;
+use crate::native::{PropertyBody, PropertyRecord};
+use crate::placement::placement_matrix_unreported;
 
 pub(super) fn project(
     features: &mut [Feature],
@@ -40,7 +42,13 @@ pub(super) fn project(
         .iter()
         .filter_map(|parameter| Some((parameter.owner.as_ref()?, parameter.name.as_str())))
         .collect::<BTreeSet<_>>();
-    let composite = source.composite_properties();
+    let stored = source.stored_by(
+        &read
+            .values()
+            .filter(|read| read.operation.native_parameters().is_some())
+            .map(|read| read.object.as_str())
+            .collect(),
+    );
     for feature in features {
         let Some(source_feature) = read.get(&feature.id).copied() else {
             continue;
@@ -48,6 +56,7 @@ pub(super) fn project(
         let refine = feature.definition.refine;
         let fuzzy_stated = feature.definition.fuzzy_tolerance.is_some();
         let suppressed = feature.suppressed.clone();
+        let placed = feature.placement.is_some();
         let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation
         else {
             continue;
@@ -108,13 +117,20 @@ pub(super) fn project(
                 omitted.push(name.as_str().to_owned());
             }
         }
-        if matches!(source_feature.operation, ReadOperation::Native(_)) {
-            for property in composite
+        if let Some(parameters) = source_feature.operation.native_parameters() {
+            for property in stored
                 .get(source_feature.object.as_str())
                 .into_iter()
                 .flatten()
             {
-                let stated = codec_name(&property.name)
+                let name = property.name.as_str();
+                if parameters.contains_key(name)
+                    || source_feature.state.contains_key(name)
+                    || held_elsewhere(property, placed)
+                {
+                    continue;
+                }
+                let stated = codec_name(name)
                     .zip(option(property))
                     .is_some_and(|(key, value)| state_option(native_options, key, value));
                 if !stated {
@@ -131,6 +147,40 @@ pub(super) fn project(
         }
     }
 }
+
+/// Whether the options of a feature leave `property` out with no loss. The
+/// readers of shapes, of expressions and of the feature's own placement report
+/// what they cannot hold, and an identity placement and a proxy with no state
+/// store nothing.
+fn held_elsewhere(property: &PropertyRecord, placed: bool) -> bool {
+    match property.type_name.as_str() {
+        "Part::PropertyPartShape" | "Mesh::PropertyMeshKernel" | "Points::PropertyPointKernel" => {
+            true
+        }
+        "App::PropertyExpressionEngine" => {
+            matches!(property.body, PropertyBody::Persisted { .. })
+        }
+        "App::PropertyPlacement" => {
+            (placed && property.name == "Placement")
+                || placement_matrix_unreported(property)
+                    .is_some_and(|frame| frame.transform() == Transform::identity())
+        }
+        "App::PropertyPythonObject" => {
+            property.name == "Proxy"
+                && matches!(property.body, PropertyBody::Persisted { .. })
+                && property.values().iter().all(|value| {
+                    value
+                        .attributes
+                        .get("value")
+                        .is_none_or(|state| state.is_empty() || state == NO_PROXY_STATE)
+                })
+        }
+        _ => false,
+    }
+}
+
+/// The state of a proxy that has none: `null` in Base64.
+const NO_PROXY_STATE: &str = "bnVsbA==";
 
 fn insert(
     options: &mut NativeOptions,
