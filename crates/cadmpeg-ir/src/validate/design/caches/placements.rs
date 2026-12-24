@@ -17,12 +17,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::frames::frame_transform;
 use super::super::records::DesignRecords;
 use super::super::warning;
-use crate::design::construction::PlaneValue;
 use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
-use crate::design::ops::assembly::{
-    MirrorComponents, MirrorOrientation, MirrorPivot, MirrorReversal, Place, PlacementBase,
-};
+use crate::design::ops::assembly::{mirrored_placement, MirrorComponents, Place, PlacementBase};
 use crate::design::ops::body::{ScaleFactors, TransformStep, Transformation};
 use crate::design::refs::Member;
 use crate::design::selection::{PickContext, PickTarget, Picks, StepRef};
@@ -214,12 +211,10 @@ fn check_place(
     }
 }
 
-/// A result with no orientation is its seed's placement reflected across the
-/// plane; a `SeedAxes` copy about the seed's origin is that reflection with
-/// the seed reversed along its axes. A seed is read where its pick names an
-/// occurrence of the scope's own definition. An opposite-hand result that
-/// places another definition is not checked: that definition's geometry holds
-/// the reflection, so its placement is proper.
+/// A seed is read where its pick names an occurrence of the scope's own
+/// definition. An opposite-hand result that places another definition is not
+/// checked: that definition's geometry holds the reflection, so its placement
+/// is proper.
 fn check_mirror(
     holder: &str,
     mirror: &MirrorComponents,
@@ -228,21 +223,13 @@ fn check_mirror(
     within: Within,
     findings: &mut Vec<Finding>,
 ) {
-    let Some(reflection) = mirror.plane.resolved.as_ref().and_then(reflection) else {
+    let Some(plane) = &mirror.plane.resolved else {
         return;
     };
     let Picks::Named(seeds) = &mirror.seeds.picks else {
         return;
     };
     for (seed, result) in seeds.as_slice().iter().zip(&mirror.results) {
-        let reversal = match &result.orientation {
-            None => Transform::identity(),
-            Some(MirrorOrientation::SeedAxes {
-                reversed,
-                about: Some(MirrorPivot::Origin),
-            }) => reversal(*reversed),
-            Some(_) => continue,
-        };
         let (PickTarget::Component, Some(PickContext::Occurrence(path))) =
             (&seed.target, &seed.context)
         else {
@@ -266,14 +253,15 @@ fn check_mirror(
         ) else {
             continue;
         };
-        let Some(composed) = reflection
-            .compose(*seed_transform)
-            .and_then(|reflected| reflected.compose(reversal))
-            .ok()
-        else {
+        let Some(placement) = mirrored_placement(
+            plane,
+            result.orientation.as_ref(),
+            *seed_transform,
+            *transform,
+        ) else {
             continue;
         };
-        if !within.agree(*transform, composed) {
+        if !within.agree(*transform, placement) {
             warning(
                 findings,
                 holder,
@@ -362,39 +350,6 @@ fn translation(by: Vector3) -> Option<Transform> {
         [0.0, 1.0, 0.0, by.y],
         [0.0, 0.0, 1.0, by.z],
     ])
-}
-
-/// The reflection across `plane`.
-fn reflection(plane: &PlaneValue) -> Option<Transform> {
-    let n = Vector3::from(plane.normal);
-    let origin = plane.origin.get();
-    let offset = 2.0 * (origin.x * n.x + origin.y * n.y + origin.z * n.z);
-    let component = |i: usize| [n.x, n.y, n.z][i];
-    let mut rows = [[0.0; 4]; 3];
-    for (row, values) in rows.iter_mut().enumerate() {
-        for (column, value) in values.iter_mut().take(3).enumerate() {
-            let identity = if row == column { 1.0 } else { 0.0 };
-            *value = identity - 2.0 * component(row) * component(column);
-        }
-        values[3] = offset * component(row);
-    }
-    Transform::affine(rows)
-}
-
-/// The reversal of the seed's own axes through its origin.
-fn reversal(reversed: MirrorReversal) -> Transform {
-    let signs = match reversed {
-        MirrorReversal::X => [-1.0, 1.0, 1.0],
-        MirrorReversal::Y => [1.0, -1.0, 1.0],
-        MirrorReversal::Z => [1.0, 1.0, -1.0],
-        MirrorReversal::All => [-1.0, -1.0, -1.0],
-    };
-    Transform::affine([
-        [signs[0], 0.0, 0.0, 0.0],
-        [0.0, signs[1], 0.0, 0.0],
-        [0.0, 0.0, signs[2], 0.0],
-    ])
-    .unwrap_or_default()
 }
 
 /// A scale with literal factors, applied in the placed definition's own axes.
