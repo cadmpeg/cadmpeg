@@ -258,3 +258,78 @@ fn the_first_item_of_the_timeline_keeps_the_charge() {
     )
     .is_none());
 }
+
+#[test]
+fn a_body_before_the_first_item_of_a_history_is_charged() {
+    let design = design(&["a", "b"], "b", vec![body("1", None)]);
+    let stored = [Stored {
+        name: "BREP.x.smbh",
+        states: &[12, 13, 14],
+    }];
+    let (entries, _) = walk(
+        &design,
+        vec![bound(0, 13, Some(12)), bound(0, 14, Some(13))],
+        &stored,
+    );
+    let losses = |held: &[i64]| {
+        let held = held
+            .iter()
+            .map(|state| format!("f3d:asm:state#{state}"))
+            .collect();
+        let histories = histories(&stored);
+        let starts = body_starts(&entries, &histories, &held);
+        unstated_starts(&design.scope.definition, &entries, &histories, &starts)
+    };
+    assert!(losses(&[13, 14]).is_empty());
+    let [loss] = losses(&[12, 13, 14]).try_into().expect("one loss");
+    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    for named in [
+        design.scope.definition.as_str(),
+        feature_id("a").as_str(),
+        "state 12 of BREP.x.smbh",
+    ] {
+        assert!(loss.message.contains(named), "{}", loss.message);
+    }
+}
+
+#[test]
+fn a_first_item_whose_preceding_state_is_its_state_charges_no_body_before_it() {
+    let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
+    let stored = [
+        Stored {
+            name: "BREP.x.smbh",
+            states: &[1, 2],
+        },
+        Stored {
+            name: "BREP.y.smbh",
+            states: &[4, 5],
+        },
+    ];
+    let (entries, _) = walk(
+        &design,
+        vec![
+            bound(0, 1, Some(1)),
+            bound(1, 5, Some(4)),
+            bound(0, 2, Some(1)),
+        ],
+        &stored,
+    );
+    let held = ["f3d:asm:state#1", "f3d:asm:state#4"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let histories = histories(&stored);
+    let starts = body_starts(&entries, &histories, &held);
+    let [loss] = unstated_starts(&design.scope.definition, &entries, &histories, &starts)
+        .try_into()
+        .expect("one loss");
+    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    assert!(
+        loss.message.contains(&format!(
+            "the state before feature {} is not stated: state 4 of BREP.y.smbh holds a body",
+            feature_id("b")
+        )),
+        "{}",
+        loss.message
+    );
+}

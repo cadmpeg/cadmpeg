@@ -38,6 +38,11 @@ S09a: S02a with a contour sketch.
 S11a: S02a in its unfolded state.
 S13d: the plate with a pattern of holes and no wall, with a flat pattern about its top face.
 
+Appearance:
+
+F11b: box pad 20 x 30 x 10 in red with one blue face.
+A10a: assembly of two links to an external box part; the first link has its own blue material. The part file is not included.
+
 Assemblies of two linked files, P01a (a pad) and P02a (a revolution), which are
 not in the corpus. P01a is grounded, and P02a is at x=70. Each has a Distance
 joint between the end face of the pad and a face of the revolution:

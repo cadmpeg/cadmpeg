@@ -1891,7 +1891,9 @@ exact XML, and byte range. GUI-only providers remain valid named records rather 
 to an unrelated application object.
 
 The decoder sets an occurrence's visibility to false when its view provider stores a false
-`Visibility`. A hidden container hides its descendants along that occurrence path. A link uses its
+`Visibility`. The object stores a `Visibility` of the same value among its application properties.
+Where no view provider states a visibility, as in a document without `GuiDocument.xml`, a false value
+of the object hides its occurrences and the bodies of its `Shape`. A hidden container hides its descendants along that occurrence path. A link uses its
 own visibility, and a linked container uses its children's visibility. When a hidden object has its
 own occurrence and a link occurrence that is not hidden, the body leaves visibility unset and the
 object's occurrence states the hidden value. Placed mesh copies carry the visibility of their paths. The decoder leaves
@@ -2085,8 +2087,8 @@ type remains native and does not populate the neutral field.
 
 The neutral view-provider carrier set is closed. This is a CADIR decision: `ShowInTree` and
 `OnTopWhenSelected` remain native because they control the application tree and selection overlay,
-not a model-view field. `BoundingBox`, `Selectable`, `DrawStyle`, `Lighting`, `LineMaterial`,
-`PointMaterial`, `ShowPlacement`, `TransformOrigin`, and every other registered or provider-defined
+not a model-view field. `BoundingBox`, `Selectable`, `Lighting`,
+`ShowPlacement`, `TransformOrigin`, and every other registered or provider-defined
 view-provider property likewise remain native because their effects are provider-specific renderer,
 editing, selection, or visibility-automation state without a corresponding neutral field. Their
 exact runtime types, values, XML, side entries, and source order remain retained in the GUI native
@@ -2094,6 +2096,17 @@ arenas. A property with a selected name but another runtime type remains native;
 name/runtime pair is projected only through the carrier named above. This decision applies to
 standard and module-defined providers alike and does not infer a neutral field from a property name,
 value tag, or numeric type alone.
+
+`LineColor` with `LineWidth` and `PointColor` with `PointSize` are the default style of the edges
+and of the vertices. A provider can store `LineColor` or `PointColor` without a value and still
+store `LineMaterial` or `PointMaterial`. The `diffuseColor` of that material is then the default
+color, and its `transparency` gives the opacity. A `transparency` outside [0, 1]
+charges `appearance.state-not-transferred`, and the color is taken as opaque. Where a file stores
+both properties, they are equal. A width or a size without a color is an appearance
+without a base color, so that a one-record color array keeps the width or the size. Width and size
+are the stored numbers; the file states no unit. A negative or non-finite one stays native, with
+`appearance.primitive-size-not-transferred` and the stored value. A `DrawStyle` other than 0 stays
+native, with `appearance.line-style-not-transferred`.
 
 For shape-bearing objects, the view provider's shape color, transparency, visibility, and material
 scalars describe the application object's exact-shape property named `Shape`. They produce an
@@ -2104,11 +2117,18 @@ determines opacity. The effective body display fields mirror this object-level a
 that intermediate shapes remain hidden under the structural rule above.
 `ShapeAppearance` is the current shape material carrier. One material replaces the legacy shape
 color assignment, binds to every body transferred from `Shape`, and supplies diffuse color,
-transparency, four packed material colors, shininess, and UUID. Multiple materials correspond in
+transparency, four packed material colors, shininess, and UUID. Its `transparency` scalar gives the
+opacity. The low byte of a packed material color does not: opaque materials of one producing version
+store it as `00` and as `ff`, and a material of transparency 0.6 stores `99`. An image or an image
+path of a material stays native, with `appearance.material-image-not-transferred`. A `ShapeMaterial`
+that accompanies `ShapeColor` supplies its packed ambient, specular, and emissive colors, its
+shininess, its transparency, and its UUID to the object appearance. Multiple materials correspond in
 order to the shape's indexed Face subelements. These indices belong to the saved shape topology;
 they do not require persistent element names. An element-map group can name only a subset of the
 indexed subelements, or describe ranges through child maps, so its direct name count is not the
 shape's subelement count.
+A list counts placed subelements: a face record that a shell uses at two locations is two Face
+subelements, so the number of stored face records can be less than the list length.
 
 Topology-color and multi-material association uses the application property named `Shape` and its
 exact-shape payload. Other exact-shape properties on the same object have independent subelement
@@ -2120,6 +2140,52 @@ order. `ShapeAppearance` uses the same Face order for multiple material records,
 as the uniform object appearance. Persistent names are independent of these positional lists.
 Multiple shape materials address faces, including when the shape contains several solids. A list
 length equal to the number of solids does not change the material index domain.
+
+A `PartDesign::Body` can store one material while its `Tip` stores one for each face. With the
+Body's `DisplayModeBody` 0 and the `Tip` visible, the decoder reads the `Tip`'s materials as those
+of the Body's faces, by face index, and charges `appearance.tip-face-colors-assumed`. In the other
+producing versions the Body itself stores the same list. An equal face count does not prove that the
+two shapes have the same faces: a Body and its `Tip` can divide the same solid differently. The
+decoder therefore compares the shapes. Each pair of faces must have the same corners in the same
+order, within the stored vertex tolerances. The root location of the Body's shape, which is the
+Body's placement, does not take part. When one pair differs, the list stays native, with
+`appearance.state-not-transferred`. A Body with another `DisplayModeBody` keeps its one material, with
+the same loss.
+
+An object with a shape can store `ShapeMaterial`, a `Materials::PropertyMaterial`, among its
+application properties. It is not the `ShapeMaterial` of the view provider. Its value is only the
+`uuid` of a material; the document stores no name, density, or other value of that material. The UUID
+is the physical-material token of each shape appearance of the same object, the colors of its single
+faces included. The faces of a Body that show the materials of its `Tip` have the token of the Body,
+not that of the `Tip`. The UUID in a material list belongs to the visual material and can be empty
+while the object names a material.
+
+The view provider of an `App::Link` stores `OverrideMaterial` and `ShapeMaterial`. When
+`OverrideMaterial` is true, the material holds over everything that the linked object states, for
+that link only. It is an outer appearance of each occurrence of the link. When it is false, the
+stored material states nothing. A true entry of `OverrideMaterialList` and a stored
+`OverrideColorList` address single elements. They stay native, with
+`appearance.link-override-not-transferred`. So does a true `OverrideMaterial` of an object that is
+not an `App::Link`.
+
+The display of a face is the first of these statements that exists:
+
+1. The material of a link with a true `OverrideMaterial`, along the path of that link. The link
+   nearest to the root holds.
+2. The face's own record in the list of the shape's object: `ShapeAppearance` with several records,
+   or `DiffuseColor`.
+3. For a Body with one material, the face's record in the list of its visible `Tip`.
+4. The one material of the shape's object: `ShapeAppearance` with one record, or else `ShapeColor`
+   with `Transparency` and `ShapeMaterial`.
+
+The color of an earlier feature of a Body belongs to the state after that feature and does not color
+the Body. A face is shown only when each of these statements allows it:
+
+1. No occurrence along its path is hidden, from the outermost container or link inward. A link and
+   the linked object have separate visibilities.
+2. The body of the shape is not hidden. When a link shows a hidden object, the object's occurrence
+   carries the hidden value instead.
+3. The shape is not an intermediate result of a Body. This holds over a stored visibility.
 
 Application data without a neutral representation retains its owning object and property,
 declared application type, links, source order, XML bytes, referenced side-entry bytes, byte spans,

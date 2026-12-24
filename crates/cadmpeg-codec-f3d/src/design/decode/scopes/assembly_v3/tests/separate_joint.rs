@@ -447,6 +447,7 @@ fn project(design: &Design, projected: &[u32]) -> (AssemblyJointProjection, Desi
         &crate::design::components::ComponentInserts::decide(&[], &[], &[]),
         &design.motions,
         &paths,
+        &[],
     );
     projection.losses.extend(withheld);
     let [scope] = scopes;

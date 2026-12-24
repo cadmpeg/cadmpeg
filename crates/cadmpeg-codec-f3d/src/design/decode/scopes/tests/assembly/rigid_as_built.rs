@@ -328,6 +328,7 @@ fn assert_compact_placement(
             &ComponentInserts::default(),
             motions,
             &LocalOccurrencePaths::new(&occurrences, &[], &[], projected, scopes),
+            &[],
         )
     };
     let refused = project(std::slice::from_ref(&motion), &model_occurrences[..1]);

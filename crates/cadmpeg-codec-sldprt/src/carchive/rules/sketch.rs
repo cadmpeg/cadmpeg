@@ -5863,8 +5863,14 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     let id = r.u32()?;
     let stamp = r.u32()?;
     let handle = r.ptr(None)?;
-    if handle.class() == Some("sgPointHandle") {
-        r.note_sketch_point(id);
+    match (handle.class(), handle.value()) {
+        (Some("sgPointHandle"), _) => r.note_sketch_point(id),
+        (Some("sgLineHandle"), Some(slot)) => {
+            if let Some(slot) = slot.as_int().and_then(|slot| u16::try_from(slot).ok()) {
+                r.note_sketch_line(id, slot);
+            }
+        }
+        _ => {}
     }
     if r.st.sk.handle_units() {
         // An entry of a dimension handle's entity list ends with a u32.
