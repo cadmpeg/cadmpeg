@@ -325,7 +325,8 @@ fn a_version_3_base_level_can_have_the_members_of_version_2() {
 #[test]
 fn a_joint_of_another_document_is_no_joint_of_the_record() {
     type Write = fn(&mut Vec<u8>, u32, &str);
-    for write in [context_reference as Write, linked_reference as Write] {
+    let writes: [Write; 2] = [context_reference, linked_reference];
+    for write in writes {
         for (guid, external) in [(JOINT_TYPE_GUID, true), (OCCURRENCE_TYPE_GUID, false)] {
             let mut named = Vec::new();
             write(&mut named, JOINT, guid);
