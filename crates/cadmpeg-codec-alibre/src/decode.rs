@@ -354,7 +354,6 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
             RetainedKind::Vertex => AlibreLossCode::VertexToleranceUnresolved,
             RetainedKind::Edge => AlibreLossCode::EdgeToleranceUnresolved,
             RetainedKind::Shell => AlibreLossCode::TopologyShellUnprojected,
-            RetainedKind::Face => AlibreLossCode::TopologyFaceOwnerUnprojected,
             RetainedKind::Unnamed => AlibreLossCode::SourceRecordNameUnresolved,
             // The loss of a carrier names the faces, edges, or coedges that
             // rest on it.
@@ -409,10 +408,6 @@ mod tests {
             (
                 RetainedKind::Shell,
                 AlibreLossCode::TopologyShellUnprojected,
-            ),
-            (
-                RetainedKind::Face,
-                AlibreLossCode::TopologyFaceOwnerUnprojected,
             ),
             (
                 RetainedKind::Unnamed,

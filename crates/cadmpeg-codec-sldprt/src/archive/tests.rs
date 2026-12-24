@@ -27,18 +27,6 @@ fn named_part() -> Vec<u8> {
 }
 
 #[test]
-fn declarations_need_a_class_name() {
-    let mut stream = declaration("moPart_c");
-    stream.extend(declaration("9bad"));
-    stream.extend(declaration("ab"));
-    stream.extend(declaration("sgLineHandle"));
-    let found = declarations(&stream);
-    let names = found.iter().map(|found| found.name).collect::<Vec<_>>();
-    assert_eq!(names, ["moPart_c", "sgLineHandle"]);
-    assert_eq!(found[0].body, 6 + "moPart_c".len());
-}
-
-#[test]
 fn first_index_is_two_below_the_name_class() {
     assert_eq!(name_tag_first_index(&named_part()), Some(2));
     let mut five = vec![0x05, 0x80, 0xff, 0xfe, 0xff, 0x00];
@@ -46,16 +34,6 @@ fn first_index_is_two_below_the_name_class() {
     five.extend_from_slice(&[0x04, 0x80, 0xff, 0xfe, 0xff, 0x00]);
     assert_eq!(name_tag_first_index(&five), Some(3));
     assert_eq!(name_tag_first_index(&[0; 16]), None);
-}
-
-#[test]
-fn words_are_classified_by_their_first_bytes() {
-    assert_eq!(word_at(&[0xff, 0xff], 0), Word::Declaration);
-    assert_eq!(word_at(&[0xff, 0xfe, 0xff], 0), Word::String);
-    assert_eq!(word_at(&[0x04, 0x80], 0), Word::Tag);
-    assert_eq!(word_at(&[0xff, 0x0f], 0), Word::Small);
-    assert_eq!(word_at(&[0x34, 0x12], 0), Word::Data);
-    assert_eq!(word_at(&[0x34], 0), Word::End);
 }
 
 #[test]

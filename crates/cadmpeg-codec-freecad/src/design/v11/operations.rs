@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed design operations projected from decoded `FreeCAD` features.
 
+mod bend_wall;
 mod combine;
 mod copy;
 mod curve;
@@ -15,6 +16,7 @@ mod pipe;
 mod primitive;
 mod revolve;
 mod shape_copy;
+mod sheet_metal;
 mod surface;
 
 use std::cell::Cell;
@@ -22,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference,
+    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, PlaneValue,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
@@ -47,10 +49,11 @@ use cadmpeg_ir::design::selection::{
     Anchor, DatumPart, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, PrincipalEntity, RuleTerm, Selection, SelectionRule,
 };
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -205,6 +208,8 @@ pub(super) struct Context<'a> {
     pub(super) bodies: &'a BTreeMap<FeatureId, ContainerId>,
     pub(super) scope: &'a super::sketches::Scope<'a>,
     pub(super) targets: &'a super::sketches::Targets,
+    /// The current geometry, which holds the body that a feature stores.
+    pub(super) geometry: &'a Topology,
 }
 
 impl Context<'_> {
@@ -274,6 +279,9 @@ pub(super) fn project(
         ReadOperation::Helix(read) => curve::helix(read, stating, losses),
         ReadOperation::Section(read) => curve::section(read, stating, losses),
         ReadOperation::Projection(read) => curve::projection(read, stating, losses),
+        ReadOperation::BendWall(read) => bend_wall::wall(read.wall.as_ref().ok()?, stating, losses),
+        ReadOperation::BaseWall(read) => sheet_metal::base_wall(read, stating, losses)?,
+        ReadOperation::Fold(read) => sheet_metal::fold(read, stating, losses)?,
     };
     if stating.named_only.get() {
         stating.note(&["operand that no state holds"], losses);
@@ -705,26 +713,17 @@ fn unresolved(family: OperationFamily, native_options: NativeOptions) -> Feature
     }
 }
 
-/// A direction across `normal`, the same for each call with one normal.
-pub(super) fn across(normal: UnitVector3) -> Option<UnitVector3> {
-    let n = normal.as_raw();
-    let basis = if n.x.abs() <= n.y.abs() && n.x.abs() <= n.z.abs() {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else if n.y.abs() <= n.z.abs() {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    UnitVector3::normalized(n.cross(basis))
+/// The mirror plane or neutral plane through `origin`, whose x axis has no
+/// meaning.
+pub(super) fn plane(origin: FinitePoint3, normal: UnitVector3) -> PlaneValue {
+    PlaneValue {
+        origin,
+        normal,
+        x_axis: ReferenceRule::FREECAD_AXIS.direction(normal),
+    }
 }
 
 /// A frame at `origin` whose z axis is `axis`, where the x axis has no meaning.
 fn axis_frame(origin: FinitePoint3, axis: UnitVector3) -> Option<FrameValue> {
-    let x_axis = across(axis)?;
-    Some(FrameValue {
-        origin,
-        x_axis,
-        y_axis: UnitVector3::normalized(axis.as_raw().cross(*x_axis.as_raw()))?,
-        z_axis: axis,
-    })
+    FrameValue::from_axes(origin, axis, ReferenceRule::FREECAD_AXIS.direction(axis))
 }

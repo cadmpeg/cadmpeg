@@ -582,6 +582,9 @@ fn every_tangent_node_in_a_component_orders_by_curvature_when_identity_order_dif
     assert_eq!(profile_entity_sets(&sketch, &entities), expected);
 }
 
+/// A node so small that no arc here turns by the tangent tolerance inside it.
+const NODE_ORDER_TOLERANCE: f64 = 1.0e-10;
+
 fn node_order(entities: &[SketchEntity]) -> Vec<usize> {
     let edges: Vec<_> = entities
         .iter()
@@ -598,7 +601,7 @@ fn node_order(entities: &[SketchEntity]) -> Vec<usize> {
         })
         .collect();
     let mut half_edges: Vec<usize> = (0..entities.len()).map(|edge| edge * 2).collect();
-    super::super::order_outgoing_half_edges(&mut half_edges, &edges);
+    super::super::order_outgoing_half_edges(&mut half_edges, &edges, NODE_ORDER_TOLERANCE);
     let first = half_edges.iter().position(|edge| *edge == 0).unwrap_or(0);
     half_edges.rotate_left(first);
     half_edges

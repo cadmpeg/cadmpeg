@@ -3118,7 +3118,7 @@ fn standalone(
         ctx,
         token,
         &mut decoded.ir,
-        &decoded.joints,
+        &mut decoded.joints,
         operations,
         &mut decoded.body.losses,
     )?;
@@ -6700,7 +6700,7 @@ fn source_attributes_and_tolerances(
 fn kernel_loss(loss: &AsmLoss<'_>) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let (code, message) = match loss {
         AsmLoss::RecordRetained(
-            RetainedKind::Vertex | RetainedKind::Shell | RetainedKind::Face | RetainedKind::Unnamed,
+            RetainedKind::Vertex | RetainedKind::Shell | RetainedKind::Unnamed,
         ) => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
         AsmLoss::FaceBoundaryUnstated(_) => (
             F3dLossCode::TopologyFaceBoundaryUnstated,

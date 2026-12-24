@@ -524,6 +524,28 @@ fn explicit_extrusion_end_conditions_are_stated() {
     }
 }
 
+/// The one dimension of a two-sided extrude is the depth of its first side,
+/// whatever its name. A dimension named for the second side is not.
+#[test]
+fn a_two_sided_extrusion_gives_its_one_depth_to_the_first_side() {
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    for (name, first) in [("Travel", true), ("Depth2", false)] {
+        let mut source = sldprt_with_body(&triangle_body());
+        source.extend(make_block(0x42, "swXmlContents/KeyWords", format!(
+            r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" EndCondition="TwoSided"><Dimension Name="{name}">4mm</Dimension></Extrusion></Keywords>"#
+        ).as_bytes()));
+        let decoded = SldprtCodec
+            .decode(&mut Cursor::new(source), &DecodeOptions::default())
+            .unwrap();
+        let Some(Span::Between { start, end }) = &extrude(decoded.ir(), "Boss").span else {
+            panic!("span")
+        };
+        let (stated, unread) = if first { (end, start) } else { (start, end) };
+        assert!(matches!(&**stated, Limit::Amount(_)), "{name}: {stated:?}");
+        assert!(matches!(&**unread, Limit::Unread), "{name}: {unread:?}");
+    }
+}
+
 #[test]
 fn explicit_second_extrusion_end_keeps_the_first() {
     use cadmpeg_ir::design::ops::shared::{Limit, Span};

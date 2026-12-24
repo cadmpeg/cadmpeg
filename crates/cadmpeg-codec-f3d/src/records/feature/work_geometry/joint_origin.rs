@@ -249,6 +249,27 @@ impl DirectJointOriginCarrier {
         })
     }
 
+    /// The records that the input run of the version-16 carrier of `scope`
+    /// names, where the run holds a count in `INPUT_COUNTS` and that many
+    /// marked references to records.
+    pub(crate) fn input_records(scope: &DesignParameterScope, bytes: &[u8]) -> Option<Vec<u32>> {
+        let evidence = scope.joint_origin_frame()?.carrier.as_ref()?;
+        let length = usize::try_from(evidence.frame_length).ok()?;
+        let carrier = Self::for_scope(scope, length).into_iter().find(|carrier| {
+            carrier.version == 16 && carrier.is_identity == evidence.stores_identity_marker()
+        })?;
+        let start = usize::try_from(carrier.start).ok()?;
+        let frame = bytes.get(start..start.checked_add(length)?)?;
+        let count = cadmpeg_core::decode::View::u32_le_at(frame, carrier.input_count)
+            .filter(|count| INPUT_COUNTS.contains(count))?;
+        (0..usize::try_from(count).ok()?)
+            .map(|input| {
+                let at = carrier.input_count + size_of::<u32>() + input * INPUT_REFERENCE_LEN;
+                local_reference_target(frame, at, false).filter(|index| *index != 0)
+            })
+            .collect()
+    }
+
     pub(crate) fn has_registered_types(
         &self,
         scope: &DesignParameterScope,

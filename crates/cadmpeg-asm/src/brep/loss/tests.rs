@@ -29,7 +29,6 @@ fn a_retained_record_states_its_kind() {
         ("sat:brep:tvertex#8", RetainedKind::Vertex, false),
         ("sat:brep:tedge#6", RetainedKind::Edge, false),
         ("alibre:brep:shell#3", RetainedKind::Shell, true),
-        ("inventor:brep:face#9", RetainedKind::Face, true),
         ("sat:brep:untyped-record#6", RetainedKind::Unnamed, true),
         ("f3d:Body.smbh:intcurve#7", RetainedKind::Carrier, true),
         ("f3d:face:spline#7", RetainedKind::Carrier, true),

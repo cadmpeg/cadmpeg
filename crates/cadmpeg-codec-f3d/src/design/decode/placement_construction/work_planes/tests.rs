@@ -201,7 +201,7 @@ fn work_plane_binds_version_seven_and_ten_grammar_frames() {
         let transform = scope.work_plane_transform().unwrap();
         assert_eq!(transform.rows(), GRAMMAR_FRAME_ROWS);
         let frame = crate::design::datum::Frame::from(transform)
-            .plane()
+            .plane(&cadmpeg_ir::units::Tolerances::default())
             .unwrap();
         assert_eq!(
             frame.origin.get(),

@@ -434,6 +434,13 @@ impl DirectedParameterRange {
         Self::from_finite_endpoints([first, second])
     }
 
+    /// The interval from the end to the start.
+    #[must_use]
+    pub const fn reversed(self) -> Self {
+        let [start, end] = self.0;
+        Self([end, start])
+    }
+
     /// Return the directed endpoints.
     #[must_use]
     pub const fn endpoints(self) -> [f64; 2] {

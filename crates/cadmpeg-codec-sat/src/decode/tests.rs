@@ -1126,13 +1126,7 @@ fn sphere_losses_with(
         &ctx,
         cadmpeg_ir::codec::Codec::native_token(&crate::SatCodec),
         cadmpeg_ir::hash::digest::Sha256Digest::digest(&bytes),
-        Some((
-            graph,
-            super::Unprojected {
-                whole_stream: false,
-                face_children: BTreeMap::new(),
-            },
-        )),
+        Some((graph, false)),
         (&header, BTreeMap::new()),
         Some(stream.terminator),
         super::layers(&evidence),

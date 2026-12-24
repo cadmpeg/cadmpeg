@@ -1654,6 +1654,18 @@ impl PolarPcurveNurbs {
         &self.knots
     }
 
+    /// Reverse poles and reflect knots within an admitted parameter range.
+    /// The curve stays unchanged when a reflected knot is not finite.
+    pub fn reverse_parameterization_in_range(
+        &mut self,
+        start: FiniteReal,
+        end: FiniteReal,
+    ) -> Option<()> {
+        self.knots.reverse_reflected(start, end)?;
+        self.poles.reverse();
+        Some(())
+    }
+
     /// Build a polar NURBS from a source's pole and weight lanes.
     pub fn from_lanes<
         P: PoleValue<FinitePoint2>,
@@ -2076,6 +2088,19 @@ impl PcurveNurbs {
         let inner = Arc::make_mut(&mut self.inner);
         inner.knots.reverse_negated();
         inner.poles.reverse();
+    }
+
+    /// Reverse poles and reflect knots within an admitted parameter range.
+    /// The curve stays unchanged when a reflected knot is not finite.
+    pub fn reverse_parameterization_in_range(
+        &mut self,
+        start: FiniteReal,
+        end: FiniteReal,
+    ) -> Option<()> {
+        let inner = Arc::make_mut(&mut self.inner);
+        inner.knots.reverse_reflected(start, end)?;
+        inner.poles.reverse();
+        Some(())
     }
 }
 

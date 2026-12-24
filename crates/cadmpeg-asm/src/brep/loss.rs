@@ -29,8 +29,6 @@ pub enum RetainedKind {
     Edge,
     /// A shell without admissible members or owner.
     Shell,
-    /// A face that names no shell.
-    Face,
     /// A record whose name has no leading component.
     Unnamed,
     /// A carrier record that the decode did not type.
@@ -48,7 +46,6 @@ impl RetainedKind {
             Some("tvertex") => Self::Vertex,
             Some("tedge") => Self::Edge,
             Some("shell") => Self::Shell,
-            Some("face") => Self::Face,
             Some(UNNAMED_RECORD) => Self::Unnamed,
             _ => Self::Carrier,
         }
@@ -164,7 +161,6 @@ impl fmt::Display for AsmLoss<'_> {
                 RetainedKind::Vertex => "evaluated vertex tolerance is not positive and finite; tolerance left unset; source record retained",
                 RetainedKind::Edge => "edge tolerance is not positive and finite; tolerance left unset; source record retained",
                 RetainedKind::Shell => "shell has no admissible members or owner; shell omitted from region references; source record retained",
-                RetainedKind::Face => "standalone source face has no shell owner required by the IR; face omitted; source record retained",
                 RetainedKind::Unnamed => "record name has no leading component; identity uses its record-table index; source record retained",
                 RetainedKind::Carrier => "carrier record is not typed; source record retained",
             }),

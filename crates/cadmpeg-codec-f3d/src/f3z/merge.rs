@@ -22,7 +22,6 @@ use super::{F3zDecodedMember, F3zSession};
 use crate::container::ContainerScan;
 use crate::decode::joint_descent::{rebind_joint_descent, JointRebind};
 use crate::loss::F3dLossCode;
-use crate::pose_agreement::transforms_agree;
 use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
 use crate::xref::{self, XrefTable};
@@ -289,7 +288,7 @@ impl MergeSession<'_, '_> {
             member_tables: &self.component_path_tables,
             operation_poses: &self.operation_poses,
             instance_scopes: self.instance_scopes,
-            joints: &self.joints,
+            joints: &mut self.joints,
         }
         .place(
             self.ctx,
@@ -1225,8 +1224,7 @@ fn contained_frames_agree(
     left: cadmpeg_ir::transform::Transform,
     right: cadmpeg_ir::transform::Transform,
 ) -> bool {
-    transforms_agree(
-        left,
+    left.agrees_with(
         right,
         CONTAINED_POSE_TRANSLATION_MM,
         CONTAINED_POSE_ROTATION,
@@ -3782,6 +3780,7 @@ mod tests {
     mod linked_members;
     mod occurrence;
     mod operation_poses;
+    mod rigid_groups;
     mod unplaced;
 
     use super::define_member;
