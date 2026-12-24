@@ -357,14 +357,19 @@ charges `feature.synchronous-empty-assumed`. When the count is not `0`, the
 feature is a native operation. See DR-4065A.
 
 A `CLSID_JMPart` or `CLSID_JMGroup` object can be absent from all sections.
-The carrier part of a listed group (§4.2) and the results of a listed group
-(§8.3) belong to that group. In a feature order that uses the predecessor
-chain, the parts that a mirror group replaces, and the group that lists them
-(§4.2), belong to the mirror group. A part that the section view owner holds is a
-section view and not a feature. The decoder charges `feature.unlisted` for each
-other absent object and names its function. When the document stores a body
-without the construction role (§12.1) and no active listed feature can change
-a body, the decoder charges `feature.body-source-unread`.
+The carrier part of a listed group (§4.2, §8.1), the results of a listed
+mirror or smart-pattern group (§8.3), and the child `JMHoleFunction` parts of a
+listed multi-hole `JMUserDefinedPatternFunction` group (§8.3) belong to that
+group. In a feature order that uses the predecessor chain, the parts that a
+mirror group replaces, and the group that lists them (§4.2), belong to the
+mirror group. A part that the section view owner holds is a section view and
+not a feature. A `CLSID_JMPartOwner` object with the name `PROCEDURE` holds
+procedural objects outside the feature navigator; the decoder charges
+`feature.unlisted` for each such absent object and states that a `PROCEDURE`
+owner holds it. The decoder charges `feature.unlisted` for each other absent
+object and names its function. When the document stores a body without the
+construction role (§12.1) and no active listed feature can change a body, the
+decoder charges `feature.body-source-unread`.
 
 The section view owner is the `CLSID_JMPartOwner` object with the name
 `SECTIONVIEWMANAGER`:
@@ -378,6 +383,20 @@ The section view owner is the `CLSID_JMPartOwner` object with the name
 `ceil(N / 8)` bytes follow the count. `N` entries of 16 bytes with the layout
 of §12.3 follow. Each entry names one `CLSID_JMPart` object, which has no
 function name.
+
+The procedural owner is the `CLSID_JMPartOwner` object with the name
+`PROCEDURE`:
+
+| Offset | Field |
+| ---: | --- |
+| 12 | `u32` `10`, the byte count of the name with its zero byte |
+| 16 | ASCII `PROCEDURE` and one zero byte |
+| 58 | `u8` `3` |
+| 59 | `u32` count `N` of procedural entries |
+
+`ceil(N / 8)` bytes follow the count. `N` entries of 16 bytes with the layout
+of §12.3 follow. Each entry names a `CLSID_JMPart` or `CLSID_JMGroup` object
+absent from the feature navigator.
 
 A feature is an object of class `CLSID_JMPart` or
 `CLSID_JMGroup`. A feature-tree folder is an object of class
@@ -1559,7 +1578,24 @@ as incomplete.
 
 ### 8.1 Pattern features
 
-A pattern is a `CLSID_JMGroup` entry of the navigator (§4.1). The group
+A pattern is a `CLSID_JMGroup` entry of the navigator (§4.1). A wrapper group
+stores the counted ASCII function name `JMGroupDummyFastPatternFunction` with
+its zero byte after a variable-length ASCII occurrence name. Because that
+occurrence name holds the decimal object identifier of the carrier part, fixed
+offsets after it shift with the digit count. Relative to the end of
+`JMGroupDummyFastPatternFunction` including its zero byte, the wrapper group
+stores two reference triples `(0x10, 0x80000000, id)`:
+
+| Bytes after the name | Field |
+| ---: | --- |
+| 32 | `u32` `0x10` |
+| 36 | `u32` `0x80000000` |
+| 40 | `u32` identifier of the carrier `CLSID_JMPart` (`JMFastPatternFunction`, `JMFastMirrorFunction`, or `JMBodyPatternFunction`) |
+| 60 | `u32` `0x10` |
+| 64 | `u32` `0x80000000` |
+| 68 | `u32` identifier of the seed feature |
+
+When no counted `JMGroupDummyFastPatternFunction` name is present, the group
 object stores:
 
 | Offset | Field |
@@ -1575,8 +1611,10 @@ offset 107, and not offset 106, names the pattern part (§4.2):
 | 107 | `u32` identifier of the pattern part |
 | 339 | `u32` identifier of the seed feature |
 
-The profile of the `JMFastPatternFunction` object (§5.3) has one
-`CLSID_JPattern2d` member.
+The profile of the `JMFastPatternFunction` or `JMBodyPatternFunction` object
+(§5.3) has one `CLSID_JPattern2d` member. For a `JMBodyPatternFunction`
+carrier, the decoder reads the seed and profile as a pattern of the seed and
+charges `feature.body-pattern-assumed`. See DR-9961.
 
 A `CLSID_JPattern2d` object holds the pattern parameters after the last
 occurrence of the GUID `{0145EEC0-1602-11CE-B7EE-08003601E53B}` in it. With
@@ -1627,12 +1665,14 @@ stores:
 | 106 + 4·`c` | `u32` identifier of the copy list |
 | 325 + 4·`c` | `u32` identifier of the mirror plane |
 
-A fast-mirror group stores its `JMFastMirrorFunction` part identifier at
-object offset 106 and its seed feature identifier at offset 337. The part
-stores the `ReferencePlaneObject` identifier 68 bytes after the end of its
-function name, including its zero byte. The reader assumes these operands
-state one mirror of the seed and reports `feature.mirror-layout-assumed`.
-An unread seed or plane slot leaves the group unresolved.
+A fast-mirror group is a `JMGroupDummyFastPatternFunction` wrapper group
+(§8.1) whose carrier part has function `JMFastMirrorFunction`, or a group
+without that name storing its `JMFastMirrorFunction` part identifier at object
+offset 106 and its seed feature identifier at offset 337. The part stores the
+`ReferencePlaneObject` identifier 68 bytes after the end of its function name,
+including its zero byte. The reader assumes these operands state one mirror of
+the seed and reports `feature.mirror-layout-assumed`. An unread seed or plane
+slot leaves the group unresolved.
 
 The copy list is a `CLSID_JMGroup` object that the navigator does not list. It
 names `c` `CLSID_JMPart` objects, one for each seed. Each part is the copy of
@@ -1642,13 +1682,14 @@ takes each `u32` of the object that names an unlisted `CLSID_JMPart` as a copy
 identifier. When the number of different copies is not `c`, the copy list does
 not read.
 
-A seed must name a listed feature or a copy that an earlier listed mirror made.
-A copy stands for the mirror that made it, because the navigator lists no
-feature for the copy. All copies of one mirror give one seed. When only some
-copies of a mirror are seeds, the later mirror stays unresolved. Any other seed
-outside the feature list leaves the mirror unresolved, and the loss names the
-class of the seed. Links to several parts do not establish which part result
-the mirror uses.
+A seed of a mirror or smart pattern must name a listed feature or a copy that
+an earlier listed mirror or smart pattern made (§8.3). A copy stands for the
+group that made it, because the navigator lists no feature for the copy. All
+copies of one mirror or smart pattern give one seed. When only some copies of a
+group are seeds, the later feature stays unresolved. Any other seed outside
+the feature list leaves the feature unresolved, and the loss names the class of
+the seed. Links to several parts do not establish which part result the mirror
+uses.
 
 The mirror plane is a `ReferencePlaneObject`, the plane about which the seed
 is mirrored. Its object stores three `f64` at offset 13, a point on the plane,
@@ -1697,38 +1738,69 @@ predecessor. The results are not feature-tree items.
 A smart pattern group is a `CLSID_JMGroup` entry of the navigator. It stores the
 counted function name `JMSmartPatternFunction` in its own object, and it names
 no carrier part. It stores the number of its occurrences, the seed included, and
-then one entry for each occurrence:
+then one counted ASCII name for each occurrence:
 
 | Offset | Field |
 | ---: | --- |
-| 40 | `u32` occurrence count `n` |
-| 56 | `n` occurrence entries |
+| 40 | `u32` occurrence count `n` (`n >= 2`) |
+| 44 | three `u32` header words: `1`, `0`, `1` |
+| 56 | `n` occurrence name entries |
 
-An occurrence entry is a `u32` byte count, an ASCII name of that byte count with
-its terminal zero byte, and two `u32` that the decoder does not read. With `P`
-the offset after the last entry:
+Each occurrence name entry is a `u32` byte count followed by an ASCII name with
+its terminal zero byte. Every entry before the last is followed by two `u32`
+words equal to `1`. The last entry is followed by one `u32` word equal to `0`.
+With `P` the offset after that `0` word:
 
 | Offset | Field |
 | ---: | --- |
-| `P` | `u32` identifier of the seed |
-| `P` + 8 | result list |
+| `P` | `u32` seed count `m` (`m >= 1`) |
+| `P` + 4 | `m` `u32` seed identifiers |
+| `P` + 4 + 4·`m` | `u32` `1` |
+| `P` + 8 + 4·`m` | result list |
 
 The result list has the grammar of form 3 in §9.1: the form byte `3`, the `u32`
-count, the bitmap bytes, then the entries. Each entry names one `CLSID_JMGroup`
-object that the navigator does not list, and has the name of its occurrence. That
-result group lists the parts of one occurrence:
+count `n - 1`, the bitmap bytes, then the entries. Each entry names one
+`CLSID_JMGroup` object that the navigator does not list. That result group
+lists the `m` parts of one copy occurrence:
 
 | Offset | Field |
 | ---: | --- |
-| 56 | `u32` byte count `L` of the name of the result group, with its zero byte |
-| 60 | the name |
-| 64 + `L` | part list, with the same grammar as the result list |
+| 40 | `u32` entry count `m` |
+| 44 | three `u32` header words: `1`, `1`, `1` |
+| 56 | `m` counted ASCII name entries |
 
-Each listed part is a copy that the pattern made. The predecessor slot of the
-first copy names the seed, and that of each other copy names another copy. The
-next listed feature names the last copy. When a list does not read, or when a
-copy does not follow the seed or another copy, the decoder does not take the
-objects as results and charges `feature.unlisted` for them.
+Each name entry before the last is followed by two `u32` words equal to `1`,
+and the last entry is followed by one `u32` word equal to `1`. A form-3 part
+list of `m` `CLSID_JMPart` identifiers follows immediately.
+
+Relative to the end of `JMSmartPatternFunction` including its zero byte, the
+group stores its pattern driver identifier 68 bytes after the name end:
+
+| Bytes after the name | Field |
+| ---: | --- |
+| 68 | `u32` identifier of the pattern driver (`CLSID_JProfile` or `CLSID_JMPattern3dCurve`) |
+
+When the driver is a `CLSID_JProfile` holding a single `CLSID_JPattern2d`, the
+decoder reads the layout as in §8.1, verifies that the layout instance count
+equals `n`, and resolves the `m` seed identifiers as in §8.2. When the driver
+is a `CLSID_JMPattern3dCurve`, or when the counts disagree, the group stays
+unresolved with `feature.pattern-unread`. See DR-9960.
+
+A listed `CLSID_JMGroup` storing the counted function name
+`JMUserDefinedPatternFunction` with the same `m`-entry header (`u32` count `m`
+at offset 40, three `u32` words `1`, `1`, `1` at offset 44, `m` name entries
+starting at offset 56, then a form-3 list of `m` `JMHoleFunction` parts) is a
+multi-hole group. The group stays unresolved with `feature.pattern-unread`
+because its child holes are not projected as separate features. See DR-9962.
+
+Each listed result part of a mirror copy list, a smart pattern result group, or
+a multi-hole group follows a listed feature, a wrapper group carrier, or
+another result part in the predecessor chain (§4.2). A result part of one
+mirror or smart pattern can follow the last result part of an earlier mirror or
+smart pattern. The decoder resolves the chain across all listed groups to a
+fixed point. For a smart pattern or multi-hole group, all listed parts must
+reach the chain before the decoder excludes the group's parts and result groups
+from `feature.unlisted`.
 
 ## 9. Assembly occurrences
 
