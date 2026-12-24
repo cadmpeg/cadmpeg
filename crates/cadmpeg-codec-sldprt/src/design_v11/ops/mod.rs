@@ -2,6 +2,7 @@
 //! The operation of a feature, stated from its record.
 
 mod body;
+mod chamfer_witness;
 pub(super) mod datum;
 mod draft_witness;
 mod dressup;

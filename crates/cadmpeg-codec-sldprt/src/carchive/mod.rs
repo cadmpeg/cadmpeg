@@ -91,6 +91,8 @@ pub(crate) struct Walk {
     pub(crate) reference_lists: Vec<references::ReferenceList>,
     /// The chamfers read.
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
+    /// Where the closing word of each combine stands, and that word.
+    pub(crate) combine_words: Vec<(usize, u32)>,
     /// The macro features that take the mesh of another feature, with the number of that feature,
     /// and those that hold a mesh of their own.
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
@@ -467,6 +469,7 @@ fn read<'b>(
         reference_lists,
         thin_walls: r.thin_walls,
         chamfers: r.chamfers,
+        combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,
         mirrors: r.mirrors,
         starts: r.starts,
