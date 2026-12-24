@@ -187,7 +187,7 @@ fn a_pcurve_against_its_coedge_is_written_the_way_of_the_coedge() {
     let PcurveGeometry::Line(line) = &pcurve.geometry else {
         panic!("the fixture states lines");
     };
-    let (origin, direction) = (line.origin().get(), line.direction().get());
+    let (origin, direction) = (line.origin().as_raw(), line.direction().as_raw());
     let turned = LinePcurve::try_new(
         Point2::new(
             origin.u + (low + high) * direction.u,
