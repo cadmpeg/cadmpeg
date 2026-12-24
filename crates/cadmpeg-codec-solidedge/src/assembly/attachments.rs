@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::transform::Transform;
 
 use crate::layout::file_moniker;
 
@@ -65,10 +66,9 @@ fn valid_homogeneous_placement(bytes: &[u8], at: usize) -> Option<usize> {
     {
         return None;
     }
-    let r = [[m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]]];
-    if !super::proper_rotation(&r) {
-        return None;
-    }
+    // CADIR rows are the columns of the stored rotation (§9.2).
+    let rows = std::array::from_fn(|j| [m[j], m[4 + j], m[8 + j], m[12 + j]]);
+    super::rigid(Transform::affine(rows)?)?;
     at.checked_add(MATRIX_LEN)
 }
 

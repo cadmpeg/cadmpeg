@@ -384,7 +384,10 @@ pub(super) fn validate_face_operands<'a>(
                                     && operand.recipe_kind
                                         == records::recipes::ConstructionRecipeKind::BoundedFace
                             }
-                            Some(design::DesignFeatureFamily::SheetMetalBend) => {
+                            Some(
+                                design::DesignFeatureFamily::SheetMetalBend
+                                | design::DesignFeatureFamily::SheetMetalConvert,
+                            ) => {
                                 group.is_some_and(|group| {
                                     group.role() == DesignOperandRole::ROLE_0X10
                                 })
