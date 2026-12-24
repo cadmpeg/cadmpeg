@@ -103,6 +103,9 @@ pub(crate) struct Walk {
     /// The macro features that take the mesh of another feature, with the number of that feature,
     /// and those that hold a mesh of their own.
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
+    /// The lengths that `moDisplayDistanceDim_c` objects show, in metres, each with the position of its
+    /// object, and none for a display object of another class.
+    pub(crate) displayed: Vec<(usize, Option<f64>)>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
@@ -486,6 +489,7 @@ fn read<'b>(
         chamfers: r.chamfers,
         combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,
+        displayed: r.displayed,
         mirrors: r.mirrors,
         starts: r.starts,
         start_types: r.start_types,

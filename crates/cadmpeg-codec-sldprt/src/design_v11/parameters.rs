@@ -132,6 +132,9 @@ pub(super) struct Decoded<'a> {
     /// The keys of `named` whose feature follows from the order of the object
     /// numbers ([`holders`]).
     pub(super) numbered: HashSet<(&'a str, &'a str)>,
+    /// The dimensions that take a length that a display object of their
+    /// feature shows.
+    pub(super) shown: HashSet<(&'a str, &'a str)>,
 }
 
 /// A scalar a history feature holds under a dimension's name: what its
@@ -199,6 +202,7 @@ impl<'a> Decoded<'a> {
             stated,
             named,
             numbered: HashSet::new(),
+            shown: HashSet::new(),
         }
     }
 
@@ -1242,6 +1246,7 @@ impl<'a> Entries<'a> {
         let mut class_unread = NamedCount::default();
         let mut assumed = NamedCount::default();
         let mut numbered = NamedCount::default();
+        let mut shown = NamedCount::default();
         let mut decided = NamedCount::default();
         let mut configuration_only = NamedCount::default();
         let mut unread_added = Vec::new();
@@ -1261,6 +1266,9 @@ impl<'a> Entries<'a> {
                 let key = (entry.feature.id.as_str(), entry.name.as_str());
                 if reading.value.is_some() && readings.decoded.numbered.contains(&key) {
                     numbered.push(entry.id.as_str());
+                }
+                if reading.value.is_some() && readings.decoded.shown.contains(&key) {
+                    shown.push(entry.id.as_str());
                 }
                 if reading.assumed {
                     assumed.push(entry.id.as_str());
@@ -1336,6 +1344,14 @@ impl<'a> Entries<'a> {
                  no record binds to a sketch. Its object number follows that of their sketch with \
                  no other history record between, and its value shows their display: {numbered}",
                 numbered.count()
+            )));
+        }
+        if !shown.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterOwnerAssumed.note(format!(
+                "{} dimensions take the length that a display object of their feature shows. The \
+                 feature holds no scalar under their name, and the display object states no name: \
+                 its length shows their number: {shown}",
+                shown.count()
             )));
         }
         if !assumed.is_empty() {

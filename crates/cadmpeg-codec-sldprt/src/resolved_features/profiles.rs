@@ -149,6 +149,8 @@ pub(crate) struct ExactProfiles {
     combine_words: HashMap<String, Vec<(usize, u32)>>,
     /// The chamfers that the walk of each lane read.
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
+    /// The display dimensions that the walk of each lane read.
+    displayed: HashMap<String, Vec<(usize, Option<f64>)>>,
     /// The body mirrors that the walk of each lane read.
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     /// What the components of the references of each lane name, with the
@@ -358,6 +360,25 @@ impl ExactProfiles {
         let chamfers = self.chamfers.get(lane)?.iter();
         let mut named = chamfers.filter(|chamfer| chamfer.name == name);
         named.next().filter(|_| named.next().is_none())
+    }
+
+    /// Keep the display dimensions that the walk of the lane `lane` read.
+    pub(crate) fn insert_displayed(&mut self, lane: &str, displayed: Vec<(usize, Option<f64>)>) {
+        self.displayed.insert(lane.to_owned(), displayed);
+    }
+
+    /// The lengths in metres that the display dimensions of the lane `lane` in
+    /// `span` show. `None` where one of them shows no length.
+    pub(crate) fn displayed_lengths(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<f64>> {
+        let displayed = self.displayed.get(lane)?.iter();
+        displayed
+            .filter(|(at, _)| span.contains(at))
+            .map(|(_, length)| *length)
+            .collect()
     }
 
     /// Keep the body mirrors that the walk of the lane `lane` read.
