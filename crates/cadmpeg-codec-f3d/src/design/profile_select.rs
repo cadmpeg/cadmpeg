@@ -7135,6 +7135,48 @@ fn native_revolve_profile(
     PlanarProfileRef::sketch_selection(sketch, vec![group.id.clone()]).unwrap_or_else(|_| native())
 }
 
+/// Why the Revolve profile `profile`, which `operand` selects, names no region
+/// of its Sketch and stays a native pick.
+fn unresolved_revolve_reason(
+    scope: &DesignParameterScope,
+    profile: &crate::design::profiles::PlanarProfileRef,
+    operand: Option<&DesignSketchProfileOperand>,
+    resolution: &SketchProfileResolution<'_>,
+) -> Option<String> {
+    use crate::design::profiles::PlanarProfileRef;
+    let sketch = match profile {
+        PlanarProfileRef::SketchSelection { sketch, .. } => sketch,
+        PlanarProfileRef::Native(_) => {
+            return Some("a native pick: its selection names no single planar Sketch".to_owned())
+        }
+        _ => return None,
+    };
+    let held = resolution.sketches.iter().find(|held| held.id == *sketch)?;
+    let operand = operand
+        .filter(|operand| operand.planar_region_selection().is_some())
+        .zip(native_stream(&scope.id));
+    let reason = match operand {
+        Some((operand, stream)) => unresolved_region_reason(
+            stream,
+            operand,
+            held,
+            resolution.curve_identities,
+            resolution.sketch_entities,
+        ),
+        None if resolution.profile_curves.iter().any(|selection| {
+            native_stream(&selection.id) == native_stream(&scope.id)
+                && selection.scope_record_index == scope.record_index
+        }) =>
+        {
+            format!(
+                "its curve selections bound no unique region of the curve arrangement of Sketch {sketch}"
+            )
+        }
+        None => return None,
+    };
+    Some(format!("a native pick within its Sketch: {reason}"))
+}
+
 /// What binding the sketch selections of profile operands yields.
 pub(crate) struct BoundSketchSelections {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -7706,9 +7748,19 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         resolved_profiles.insert(group.id.clone(), (resolved, None));
     }
     for revolution in revolutions {
-        if let Some((ProfileRef::Planar(profile), _)) =
+        if let Some((ProfileRef::Planar(profile), operand)) =
             resolved_revolve_profiles.get(&revolution.group)
         {
+            if let Some(reason) =
+                unresolved_revolve_reason(revolution.scope, profile, operand.as_ref(), resolution)
+            {
+                losses.push(
+                    crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+                        "Feature {} keeps its profile as {reason}.",
+                        crate::record_ids::neutral_feature_id(revolution.scope)
+                    )),
+                );
+            }
             revolution.profile = Some(profile.clone());
             revolution.inferred = inferred.contains(&revolution.group);
         }
