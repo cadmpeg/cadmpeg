@@ -720,10 +720,7 @@ fn parallel_to_sketch_plane(
     profiles: &[u32],
     placement: Option<&DesignSketchPlacement>,
 ) -> bool {
-    let Some(normal) = placement.and_then(|placement| {
-        let rows = placement.transform();
-        cadmpeg_ir::math::Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()
-    }) else {
+    let Some(normal) = placement.and_then(DesignSketchPlacement::normal) else {
         return false;
     };
     profiles.iter().all(|index| {
@@ -731,7 +728,7 @@ fn parallel_to_sketch_plane(
             .ok()
             .and_then(|index| sketch.profiles.get(index))
             .is_some_and(|profile| {
-                let across = cadmpeg_ir::math::Vector3::from(profile.normal).dot(normal);
+                let across = cadmpeg_ir::math::Vector3::from(profile.normal).dot(*normal.as_raw());
                 (across.abs() - 1.0).abs() <= cap_regions::PARALLEL_CAP
             })
     })
@@ -745,10 +742,16 @@ fn height_over_sketch_plane(
     placement: &DesignSketchPlacement,
 ) -> Option<f64> {
     let profile = sketch.profiles.get(usize::try_from(index).ok()?)?;
-    let rows = placement.transform();
-    let normal = cadmpeg_ir::math::Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()?;
+    let normal = placement.normal()?;
     let origin = crate::design::face_resolve::placement_origin(placement, false);
-    Some(profile.origin.get().vector_from(origin).dot(normal).abs())
+    Some(
+        profile
+            .origin
+            .get()
+            .vector_from(origin)
+            .dot(*normal.as_raw())
+            .abs(),
+    )
 }
 
 /// Why the Extrude profile `profile` states no curves of its spatial Sketch.

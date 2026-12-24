@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lines and conics that hold the section of two surfaces.
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
@@ -13,6 +13,7 @@ use cadmpeg_ir::eval::{
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 
@@ -352,8 +353,8 @@ fn common_axis_circle(solved: &[&SolvedSurfaceGeometry], points: &[Point3]) -> O
 fn sweep(points: &[Point3], angle: impl Fn(Point3) -> f64) -> Option<f64> {
     let mut total = 0.0;
     for pair in points.windows(2) {
-        let step = (angle(pair[1]) - angle(pair[0])).rem_euclid(TAU);
-        total += if step > PI { step - TAU } else { step };
+        let from = angle(pair[0]);
+        total += nearest_turn(angle(pair[1]), from, TAU) - from;
     }
     (total != 0.0 && total.abs() <= TAU + EXACT_MM).then_some(total)
 }

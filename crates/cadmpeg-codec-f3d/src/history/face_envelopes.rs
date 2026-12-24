@@ -17,12 +17,7 @@ fn index<'a, K: Eq + Hash + 'a, V: 'a>(
     rows: impl Iterator<Item = (&'a K, &'a V)>,
 ) -> FastMap<&'a K, Option<&'a V>> {
     let mut result = FastMap::default();
-    for (key, value) in rows {
-        result
-            .entry(key)
-            .and_modify(|row| *row = None)
-            .or_insert(Some(value));
-    }
+    cadmpeg_core::decode::extend_unique(&mut result, rows);
     result
 }
 

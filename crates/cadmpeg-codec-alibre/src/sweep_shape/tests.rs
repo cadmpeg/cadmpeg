@@ -375,6 +375,22 @@ fn a_full_circle_as_a_path_needs_no_end_faces() {
     );
 }
 
+#[test]
+fn an_arc_that_ends_where_it_starts_is_a_full_circle() {
+    let round = Curve::Arc {
+        center: [0.0, BEND],
+        radius: BEND,
+        start: [0.0, 0.0],
+        end: [0.0, 0.0],
+    };
+    let surfaces = [torus([0.0, BEND, 0.0], BEND, RADIUS)];
+    assert_eq!(
+        compare(centred(), vec![round], &surfaces),
+        compare(centred(), vec![RING], &surfaces)
+    );
+    assert!(compare(centred(), vec![round], &surfaces).is_ok());
+}
+
 /// The path of a square of 30 mm, from the profile along x.
 fn frame_path() -> Vec<Curve> {
     let corners = [[0.0, 0.0], [30.0, 0.0], [30.0, 30.0], [0.0, 30.0]];

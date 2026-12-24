@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -62,14 +63,7 @@ pub(in crate::design_v11) fn pair(
     suffix: u64,
     body: &BodyId,
 ) {
-    pairs
-        .entry((stream.to_owned(), suffix))
-        .and_modify(|held| {
-            if held.as_ref() != Some(body) {
-                *held = None;
-            }
-        })
-        .or_insert_with(|| Some(body.clone()));
+    insert_consistent(pairs, (stream.to_owned(), suffix), body.clone());
 }
 
 /// States the bodies of each native Base Feature of `scope` whose body entity

@@ -7,7 +7,9 @@ use crate::layout::sketch_explicit_member_head as marked_head;
 use crate::layout::sketch_null_explicit_member_head as null_head;
 use crate::layout::sketch_typed_compact_member_head as typed_compact;
 use crate::layout::sketch_typed_explicit_member_head as typed_head;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::UnitVector3;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
@@ -365,6 +367,11 @@ impl DesignSketchPlacement {
                 | DesignSketchFrameForm::MemberNullExplicit { .. }
                 | DesignSketchFrameForm::MemberExplicit { .. }
         )
+    }
+    /// The unit normal of the sketch plane: the third axis of the placement.
+    pub(crate) fn normal(&self) -> Option<UnitVector3> {
+        let rows = self.transform();
+        UnitVector3::normalized(Vector3::new(rows[0][2], rows[1][2], rows[2][2]))
     }
 }
 
