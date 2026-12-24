@@ -385,6 +385,39 @@ impl ExactProfiles {
         edges.iter().all(|edge| edge.is_edge()).then_some(edges)
     }
 
+    /// The faces that the first components in `span` of the lane `lane` name,
+    /// before its first edge. `None` where the walk did not read one of them or
+    /// stopped before the end of the span, and where a face follows that edge.
+    pub(crate) fn first_faces(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        use crate::carchive::reader::WalkedEntity;
+        if self.stopped_in(lane, span) {
+            return None;
+        }
+        let entities = self.entities.get(lane)?;
+        let [first, last] =
+            [span.start, span.end].map(|at| entities.partition_point(|(end, _)| *end <= at));
+        let held = entities.get(first..last)?.iter();
+        let mut held = held.map(|(_, entity)| entity.as_ref());
+        let mut faces = Vec::new();
+        for entity in held.by_ref() {
+            let entity = entity?;
+            if !entity.names_face() {
+                let edge = matches!(
+                    entity,
+                    WalkedEntity::Edge(_) | WalkedEntity::Identity(_) | WalkedEntity::Beside(_)
+                );
+                let faced = held.flatten().any(WalkedEntity::names_face);
+                return (edge && !faced).then_some(faces);
+            }
+            faces.push(entity);
+        }
+        Some(faces)
+    }
+
     pub(crate) fn entities_in(
         &self,
         lane: &str,

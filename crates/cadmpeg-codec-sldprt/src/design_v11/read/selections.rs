@@ -405,6 +405,17 @@ impl Read<'_> {
         faces.iter().all(|face| face.names_face()).then_some(faces)
     }
 
+    /// The faces that the object of the face deletion `record` names. The edges
+    /// around them can follow.
+    pub(in crate::design_v11) fn deleted_faces(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.first_faces(&lane.id, &span)
+    }
+
     pub(in crate::design_v11) fn surface_edges(
         &self,
         record: &records::Feature,

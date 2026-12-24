@@ -3227,6 +3227,8 @@ A fill surface (`moFillRefSurface_c`) names each curve that bounds it in a `moCu
 
 A projected curve (`moRefCurve_c`) names its sketches as the children of its block. With two sketches, the curve is the one whose projection onto the plane of each sketch is that sketch: the points of the wire body that its `moPMarkRecord_c` stores lie on both. The design states it as the combined curve of the two sketches, where their extrusions along their normals meet. With one sketch, the `moCompFace_c` components of its object are the faces onto which the sketch is projected along its normal.
 
+A face deletion (`moDelFace_c`) holds one or more `moDelFaceData_c`: u32 `1`, a little-endian u16 count and that many `moSingleFaceRef_w`. The deleted faces are the faces of all of them. The object can name the edges around these faces after them.
+
 A mesh add-in feature (`moMacroFeature_c` of type `Mesh`, `Sub-mesh` or `Salient Sub-mesh`) names the feature whose mesh it takes by one `moCompFeature_c` component in its object: its u32 feature number is the source identifier of that feature. The feature that holds the mesh names none. Its object writes the features that take its mesh first, and its own vertices and faces after the last of them. The design states the mesh that a feature takes as a native pick within the feature that holds it, as no pick target names a mesh, and no mesh for the feature that holds it.
 
 A component in an assembly context names an entity of another document. An edge or face selection whose own hop tags do not settle takes the lists that the walk read at the same marker.
