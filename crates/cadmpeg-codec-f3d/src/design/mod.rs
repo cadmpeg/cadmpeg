@@ -39,6 +39,7 @@ pub(crate) mod test_support;
 mod tests;
 mod text;
 pub(crate) mod treatment_sets;
+pub(crate) mod trimmed_regions;
 
 use crate::records::recipes::ConstructionRecipeKind;
 
@@ -80,6 +81,7 @@ pub(crate) enum DesignFeatureFamily {
     SheetMetalEdgeFlange,
     SheetMetalHem,
     SheetMetalBend,
+    SheetMetalConvert,
     SheetMetalContourFlange,
     SheetMetalUnfold,
     SheetMetalRefold,
@@ -127,6 +129,7 @@ pub(crate) fn design_feature_family(
         Kind::EdgeFlange => Some(DesignFeatureFamily::SheetMetalEdgeFlange),
         Kind::Hem => Some(DesignFeatureFamily::SheetMetalHem),
         Kind::Bend => Some(DesignFeatureFamily::SheetMetalBend),
+        Kind::ConvertToSheetMetal => Some(DesignFeatureFamily::SheetMetalConvert),
         Kind::ContourFlange => Some(DesignFeatureFamily::SheetMetalContourFlange),
         Kind::Unfold => Some(DesignFeatureFamily::SheetMetalUnfold),
         Kind::Refold => Some(DesignFeatureFamily::SheetMetalRefold),

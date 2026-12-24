@@ -865,10 +865,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
         transforms.insert(*feature, transform);
     }
     for lane in lanes {
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         for relation in &lane.relation_instances {
             if relation.family != FeatureInputRelationFamily::CircleDiameter {
                 continue;
@@ -1047,10 +1044,7 @@ pub(crate) fn project_relation_point_dimensioned_circles(
     }
 
     for lane in lanes {
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         for relation in &lane.relation_instances {
             if relation.family != FeatureInputRelationFamily::CircleDiameter {
                 continue;
@@ -1894,10 +1888,7 @@ pub(crate) fn project_marker_dimensioned_circles(
             let Some((start, end)) = range else {
                 continue;
             };
-            let lane_key = lane
-                .id
-                .rsplit_once('#')
-                .map_or(lane.id.as_str(), |(_, key)| key);
+            let lane_key = lane.key();
             for record in inputs.lane_radial_records(lane.id.as_str()) {
                 if record.0 < start || record.0 > end {
                     continue;
@@ -1970,10 +1961,7 @@ pub(crate) fn project_marker_dimensioned_circles(
                 transformed.push(geometry);
             }
             if transformed.len() == pairs.len() {
-                let lane_key = lane
-                    .id
-                    .rsplit_once('#')
-                    .map_or(lane.id.as_str(), |(_, key)| key);
+                let lane_key = lane.key();
                 let carrier_ref = marker_circle_carrier_reference(lane_key, *offset);
                 let mut pair_radial_object_indices = HashSet::new();
                 for (_, radial) in pairs {
@@ -2141,10 +2129,7 @@ pub(crate) fn project_marker_dimensioned_circles(
                     let mut carrier_refs = HashSet::new();
                     let mut center_refs = HashSet::new();
                     for (lane, offset, _, _, marker, ..) in &resolved {
-                        let lane_key = lane
-                            .id
-                            .rsplit_once('#')
-                            .map_or(lane.id.as_str(), |(_, key)| key);
+                        let lane_key = lane.key();
                         let reference = marker_circle_carrier_reference(lane_key, *offset);
                         carrier_refs.insert(reference);
                         center_refs.insert(marker.id());

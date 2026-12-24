@@ -12,7 +12,7 @@ use super::markers::{
 };
 use super::operands::resolve_scalar_operand_markers;
 use super::relation_records::{feature_intervals, relation_instances};
-use super::scalars::FeatureObjectNames;
+use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::selections::{
     compact_body_selections, compact_edge_selections, compact_surface_selections,
     coordinate_marker_local_links, generated_surface_identities, marker_local_links,
@@ -268,24 +268,20 @@ fn represented_sketch_features(
     let features = histories
         .iter()
         .flat_map(|history| &history.features)
+        .filter(|feature| !metadata_ids.contains(feature.id.as_str()))
         .collect::<Vec<_>>();
     let mut represented = HashSet::new();
     for lane in lanes {
         if is_supplemental_config_lane(lane) {
             continue;
         }
-        let names = FeatureObjectNames::new(&lane.names);
-        let mut objects = features
-            .iter()
-            .filter(|feature| !metadata_ids.contains(feature.id.as_str()))
-            .filter_map(|feature| Some((names.of(feature)?.offset, *feature)))
-            .collect::<Vec<_>>();
-        objects.sort_unstable_by_key(|(left, _)| *left);
-        for (index, &(start, feature)) in objects.iter().enumerate() {
+        let objects = FeatureObjects::among(features.iter().copied(), lane);
+        for (start, end, feature) in objects.intervals() {
             if feature.xml_tag != "Sketch" {
                 continue;
             }
-            let end = objects.get(index + 1).map(|next| next.0);
+            let start = u64_from_index(start);
+            let end = end.map(u64_from_index);
             if lane.sketch_entities.iter().any(|entity| {
                 entity.offset() > start
                     && end.is_none_or(|end| entity.offset() < end)

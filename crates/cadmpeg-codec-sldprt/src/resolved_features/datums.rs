@@ -15,9 +15,11 @@ use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{HashMap, HashSet};
 
 /// A plane's origin, normal and u axis.
@@ -289,43 +291,29 @@ pub(super) fn plane_distance(feature: &Feature, plane: Option<&Plane>) -> Option
 }
 
 const OFFSET_FRAME_TOLERANCE: f64 = 1.0e-8;
+/// The sine of the angle whose cosine is `1 - 1e-8`: the normals of two
+/// parallel stored frames.
+pub(super) const PARALLEL_NORMAL_SINE: f64 = 1.414_213_558_837_556e-4;
 
 fn same_scalar(left: f64, right: f64) -> bool {
     (left - right).abs() <= OFFSET_FRAME_TOLERANCE * left.abs().max(right.abs()).max(1.0)
 }
 
-/// Where a plane through `origin` with `normal` lies relative to the plane
-/// through `plane_origin` with `plane_normal`, when the two normals are
-/// parallel: its signed distance along `plane_normal`, and the length of the
-/// displacement of `origin` within that plane.
+/// Where a plane lies relative to `source`, when the two normals are parallel:
+/// its signed distance along the normal of `source`, and the length of the
+/// displacement of its point within `source`.
 fn parallel_plane_offset(
-    (plane_origin, plane_normal): (Point3, Vector3),
-    (origin, normal): (Point3, Vector3),
+    source: (Point3, Vector3),
+    plane: (Point3, Vector3),
 ) -> Option<(f64, f64)> {
-    let (plane_length, length) = (plane_normal.norm(), normal.norm());
-    if !(plane_length.is_finite()
-        && length.is_finite()
-        && plane_length > f64::EPSILON
-        && length > f64::EPSILON
-        && same_scalar(
-            (normal.dot(plane_normal) / (length * plane_length)).abs(),
-            1.0,
-        ))
-    {
-        return None;
-    }
-    let displacement = Vector3::new(
-        origin.x - plane_origin.x,
-        origin.y - plane_origin.y,
-        origin.z - plane_origin.z,
-    );
-    let signed = displacement.dot(plane_normal) / plane_length;
-    let tangent = Vector3::new(
-        displacement.x - plane_normal.x * signed / plane_length,
-        displacement.y - plane_normal.y * signed / plane_length,
-        displacement.z - plane_normal.z * signed / plane_length,
-    );
-    Some((signed, tangent.norm()))
+    let normal = UnitVector3::normalized(source.1)?;
+    let (_, signed) = parallel::planes(
+        (source.0, normal),
+        (plane.0, UnitVector3::normalized(plane.1)?),
+        PARALLEL_NORMAL_SINE,
+    )?;
+    let displacement = plane.0.vector_from(source.0);
+    Some((signed, normal.perpendicular_part(displacement).norm()))
 }
 
 /// Whether two frames are of one plane.

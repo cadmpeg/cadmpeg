@@ -2668,6 +2668,7 @@ fn finish_decode(
     };
     state_root(ctx, &mut ir)?;
     report.losses.extend(crate::design_v11::state_unproduced(
+        ctx,
         &mut ir,
         token,
         crate::design_v11::current::Origins {

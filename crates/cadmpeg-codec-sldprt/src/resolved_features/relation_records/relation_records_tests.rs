@@ -995,6 +995,20 @@ fn a_class_inside_an_interval_takes_the_interval_end_not_the_unknown_span() {
     );
 }
 
+/// Where two features name one object, the later one owns its relations, as it
+/// owns its scalars.
+#[test]
+fn an_object_of_two_features_belongs_to_the_later_one() {
+    let mut history = first_and_second_sketch_history();
+    history[0].features[1].name = "First".into();
+    let mut lane = lane(Vec::new(), Vec::new());
+    lane.names = vec![input_name("name", "lane", 40, "First")];
+    assert_eq!(
+        feature_intervals(&history, &lane),
+        [(40, None, "second".to_owned())]
+    );
+}
+
 /// The last feature interval is open, so a class inside it is bounded by
 /// nothing and reaches a scalar at the highest offset a `u64` states.
 #[test]

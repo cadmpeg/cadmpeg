@@ -16,6 +16,7 @@ use super::{
 use cadmpeg_core::parallelism::{Ordered, Schedule};
 use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::reflected_knots;
 
 mod sphere_cap;
 mod torus_band;
@@ -363,20 +364,17 @@ fn curve_nurbs(
 /// The curve with its control points in the opposite order, on the
 /// reflected knot vector.
 pub(crate) fn reversed<const N: usize>(curve: &NurbsCurveRecord<N>) -> NurbsCurveRecord<N> {
-    let first = curve.knots.first().copied().unwrap_or(0.0);
-    let last = curve.knots.last().copied().unwrap_or(0.0);
     NurbsCurveRecord {
         order: curve.order,
         points: curve.points.iter().rev().copied().collect(),
         weights: curve.weights.iter().rev().copied().collect(),
-        knots: curve
-            .knots
-            .iter()
-            .rev()
-            .map(|knot| first + last - knot)
-            .collect(),
+        knots: reflected_knots(&curve.knots, knot_ends(&curve.knots)),
         form: curve.form,
     }
+}
+
+fn knot_ends(knots: &[f64]) -> [f64; 2] {
+    [knots.first(), knots.last()].map(|knot| knot.copied().unwrap_or(0.0))
 }
 
 /// The parameter box of a face's surface: `[u, v]` ranges.
@@ -2330,10 +2328,9 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             }
         }
         if !edge.same_sense {
-            let first = record.knots.first().copied().unwrap_or(0.0);
-            let last = record.knots.last().copied().unwrap_or(0.0);
+            let turned = reflected_knots(&range, knot_ends(&record.knots));
+            range = [turned[0], turned[1]];
             record = reversed(&record);
-            range = [first + last - range[1], first + last - range[0]];
         }
         let mut written = edge.clone();
         written.curve = Some((Catalog::Nurbs, index));

@@ -660,27 +660,8 @@ pub(super) fn project(
             }
             continue;
         };
-        let solid = match &mut operation {
-            FeatureOperation::Extrude(extrude) => {
-                Some((&mut extrude.output, &mut extrude.source_settings))
-            }
-            FeatureOperation::Revolve(revolve) => {
-                Some((&mut revolve.output, &mut revolve.source_settings))
-            }
-            FeatureOperation::Sweep(sweep) => Some((&mut sweep.output, &mut sweep.source_settings)),
-            FeatureOperation::HelicalSweep(sweep) => {
-                Some((&mut sweep.output, &mut sweep.source_settings))
-            }
-            FeatureOperation::Loft(loft) => Some((&mut loft.output, &mut loft.source_settings)),
-            FeatureOperation::Primitive(primitive) => {
-                Some((&mut primitive.output, &mut primitive.source_settings))
-            }
-            _ => None,
-        };
-        if let Some((output, settings)) =
-            solid.filter(|_| scope.input_states.iter().any(|state| state.empty))
-        {
-            first_solid(output, settings);
+        if scope.input_states.iter().any(|state| state.empty) {
+            first_solid(&mut operation);
         }
         if marked {
             feature.unstated = Some(Unstated::Members);
@@ -696,17 +677,25 @@ pub(super) fn project(
 }
 
 /// A join of a solid with the empty state makes a new body.
-fn first_solid(output: &mut SolidOutput, settings: &mut NativeOptions) {
-    if output.body == Some(BodyForm::Solid)
-        && matches!(
-            output.boolean,
-            Some(Boolean::Apply {
-                op: BooleanOp::Join,
-                ..
-            })
-        )
-    {
-        output.boolean = Some(Boolean::NewBody);
+fn first_solid(operation: &mut FeatureOperation) {
+    let Some(SolidOutput {
+        body: Some(BodyForm::Solid),
+        boolean: Some(boolean),
+    }) = operation.solid_output_mut()
+    else {
+        return;
+    };
+    if !matches!(
+        boolean,
+        Boolean::Apply {
+            op: BooleanOp::Join,
+            ..
+        }
+    ) {
+        return;
+    }
+    *boolean = Boolean::NewBody;
+    if let Some(settings) = operation.source_settings_mut() {
         settings.insert(
             cadmpeg_ir::codec_name!("f3d:operation"),
             NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!("join"))),
@@ -852,6 +841,9 @@ fn operation(
         DesignScopePayload::Unfold(stored) => Some(sheet_metal::unfold(stored.as_ref(), source)),
         DesignScopePayload::Refold(stored) => Some(sheet_metal::refold(stored.as_ref(), source)),
         DesignScopePayload::Bend(_) => Some(sheet_metal::bend(source)),
+        DesignScopePayload::ConvertToSheetMetal(stored) => {
+            Some(sheet_metal::convert(stored.as_ref(), source))
+        }
         DesignScopePayload::WorkPlane(Some(_)) => super::datum::plane(source),
         DesignScopePayload::WorkAxis(Some(_)) => super::datum::axis(ctx, source)?,
         DesignScopePayload::WorkPoint(Some(stored)) => super::datum::point(stored, source),
@@ -1468,6 +1460,48 @@ fn delete_faces(heal: Heal, source: &mut Source<'_>) -> FeatureOperation {
     }))
 }
 
+/// The cornered form lists its body and removed-face groups, their members and
+/// its walls. The shell is read from them although the reference table names other records.
+fn assume_cornered_table(
+    stored: &crate::records::feature::direct_face::DesignShellOperation,
+    slots: &crate::records::feature::direct_face::DesignShellWallSlots,
+    source: &mut Source<'_>,
+) {
+    let outside = slots
+        .outside
+        .as_ref()
+        .map(|wall| wall.thickness_record_index);
+    let groups = source.read.groups(source.scope).iter().filter(|group| {
+        matches!(
+            group.role(),
+            DesignOperandRole::BODIES_A | DesignOperandRole::ROLE_0X10
+        )
+    });
+    let listed = groups
+        .flat_map(|group| {
+            std::iter::once(group.record_index)
+                .chain(group.members().iter().map(|member| member.value))
+        })
+        .chain([stored.thickness_record_index])
+        .chain(outside)
+        .collect::<BTreeSet<_>>();
+    let others = source
+        .scope
+        .reference_members()
+        .values()
+        .copied()
+        .filter(|record| !listed.contains(record))
+        .collect::<BTreeSet<_>>();
+    if !others.is_empty() {
+        source.assume(
+            F3dLossCode::FeatureShellTableMembersAssumed,
+            format_args!(
+                "the shell is read from its body and removed-face groups and its walls although the reference table also names the records {others:?} (DR-330)"
+            ),
+        );
+    }
+}
+
 /// A shell reads one group although the reference table of its scope differs
 /// from the members of that group.
 fn assume_table(
@@ -1537,8 +1571,9 @@ fn shell(
     let removed = source.group(DesignOperandRole::ROLE_0X10);
     let mut native_options = NativeOptions::new();
     let bodies = body_group.map(|group| source.members(Some(group), "the shelled bodies"));
-    if slots.is_none() {
-        assume_table(stored, removed.or(body_group), source);
+    match slots {
+        Some(slots) => assume_cornered_table(stored, slots, source),
+        None => assume_table(stored, removed.or(body_group), source),
     }
     if body_group.is_some() && removed.is_some() {
         source.assume(
@@ -1550,13 +1585,22 @@ fn shell(
         !source.read.groups(source.scope).iter().any(|group| {
             group.role() == DesignOperandRole::ROLE_0X10 && !group.members().is_empty()
         });
+    // The frame names one group. Another group of the table that does not close
+    // leaves the operand that the named group states.
+    let unclosed_groups = &source.scope.unclosed_construction_operand_groups;
+    let unclosed = match stored.group_record_index {
+        Some(group) => unclosed_groups.contains(&group),
+        None => !unclosed_groups.is_empty(),
+    };
     let removed = match removed {
-        None if bodies.is_some() && removes_nothing => {
+        None if bodies.is_some() && removes_nothing && !unclosed => {
             selections::selection(Vec::new()).unwrap_or_else(|_| selections::unread())
         }
         removed => {
             let operand = if removed.is_none() && !removes_nothing {
                 "the removed faces (DR-3805)"
+            } else if removed.is_none() && unclosed {
+                "the removed faces, because the construction group that can hold them does not close"
             } else {
                 "the removed faces"
             };

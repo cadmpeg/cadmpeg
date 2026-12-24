@@ -44,6 +44,7 @@ use cadmpeg_ir::report::{
 };
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{
     BodyKind, Coedge, Color, Edge, FaceBoundary, IncreasingParameterInterval, Loop,
     LoopBoundaryRole, PcurveUse, Region, Sense,
@@ -2462,6 +2463,17 @@ fn brep_entities(
         .map(|body| body.id.as_str().to_owned())
         .collect::<Vec<_>>();
     body_ids.sort_by(Ord::cmp);
+    let face_groups = if bodies.iter().any(|body| body.kind != BodyKind::Solid) {
+        connected_faces(
+            &ir.geometry.faces,
+            &ir.geometry.loops,
+            &ir.geometry.coedges,
+            &ir.geometry.edges,
+            Join::EdgeOrVertex,
+        )
+    } else {
+        Vec::new()
+    };
     for body_id in body_ids {
         named(&body_id, || {
             let body = bodies
@@ -2822,7 +2834,7 @@ fn brep_entities(
                 let groups = if body.kind == BodyKind::Solid {
                     vec![shell_faces]
                 } else {
-                    shell_groups::joined_groups(ir, &shell_faces)
+                    shell_groups::joined_groups(&ir.geometry.faces, &face_groups, &shell.id)
                 };
                 if groups.len() > 1 {
                     losses.push(IgesLossCode::WriterShellSplit.note(format!(
@@ -4865,17 +4877,8 @@ fn oriented_curve_entity(
             )?
         }
         CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola_curve)) => {
-            // Reversing the frame axis maps p(u) to p(-u).
-            let mut frame = *hyperbola_curve.frame();
-            frame.reverse_axis();
-            let reversed_geometry = CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(
-                cadmpeg_ir::geometry::analytic::HyperbolaCurve::new(
-                    hyperbola_curve.center(),
-                    frame,
-                    hyperbola_curve.major_radius(),
-                    hyperbola_curve.minor_radius(),
-                ),
-            ));
+            let mut reversed = *hyperbola_curve;
+            reversed.reverse_parameterization();
             let reversed_range =
                 FiniteVector::new([-span.range[1], -span.range[0]]).ok_or_else(|| {
                     CodecError::Malformed("IGES curve parameter range is invalid".into())
@@ -4887,9 +4890,7 @@ fn oriented_curve_entity(
             };
             curve_entity(
                 ctx,
-                reversed_geometry.solved().ok_or_else(|| {
-                    CodecError::NotImplemented("IGES carrier has no solved geometry".into())
-                })?,
+                &SolvedCurveGeometry::Hyperbola(reversed),
                 Some(&reversed_span),
                 version,
             )?
@@ -5109,22 +5110,16 @@ fn reverse_nurbs(
     if range_start > range_end || range_start < start || range_end > end {
         return Err(invalid());
     }
+    let non_finite =
+        || CodecError::malformed("IGES reversed NURBS knot or parameter is non-finite");
     let reflect = |parameter| {
-        cadmpeg_ir::math::reflect_parameter(parameter, start, end).ok_or_else(|| {
-            CodecError::malformed("IGES reversed NURBS knot or parameter is non-finite")
-        })
+        cadmpeg_ir::math::reflect_parameter(parameter, start, end).ok_or_else(non_finite)
     };
-    let knots = nurbs
-        .knots()
-        .finite_knots()
-        .rev()
-        .map(|parameter| reflect(parameter).map(FiniteReal::get))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut reversed = nurbs.clone();
+    reversed
+        .reverse_parameterization_in_range(start, end)
+        .ok_or_else(non_finite)?;
     let reversed_range = FiniteVector::from([reflect(range_end)?, reflect(range_start)?]);
-    let mut poles = nurbs.pole_rows().clone();
-    poles.reverse();
-    let reversed = NurbsCurve::new(nurbs.degree(), knots, poles, nurbs.periodic())
-        .map_err(|error| CodecError::malformed(format_args!("reversed NURBS: {error}")))?;
     Ok((reversed, reversed_range))
 }
 
@@ -5442,10 +5437,7 @@ impl<'a> PcurveOrientationContext<'a, '_> {
             return Ok(traversal);
         }
         if against {
-            return Ok(match traversal {
-                Sense::Forward => Sense::Reversed,
-                Sense::Reversed => Sense::Forward,
-            });
+            return Ok(traversal.reversed());
         }
         Err(CodecError::malformed(format_args!(
             "IGES {} pcurve chain endpoints disagree with its directed support edge",

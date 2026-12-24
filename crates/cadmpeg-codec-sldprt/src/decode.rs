@@ -1227,10 +1227,7 @@ fn unprojected_sketch_relation_records(
                 markers += 1;
             }
         }
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         let table_rows = relation_table::lane_tables(&lane.native_payload)
             .iter()
             .flat_map(|sketch| &sketch.rows)

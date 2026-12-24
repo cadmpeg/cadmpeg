@@ -50,14 +50,9 @@ fn split_rectangle_after_state(
                 .iter()
                 .map(|hole| hole.to_vec())
                 .collect::<Vec<_>>();
-            let neutral = crate::design::geometry::trimmed_sketch_region(
-                &sketch,
-                &entities,
-                outer_boundary,
-                &holes,
-                TOLERANCE,
-            )
-            .expect("T-junction cuts must become neutral fragments");
+            let neutral = crate::design::trimmed_regions::TrimmedRegions::within(TOLERANCE)
+                .region(&entities, &sketch.id, outer_boundary, &holes)
+                .expect("T-junction cuts must become neutral fragments");
             assert_eq!(neutral.outer.len(), 4);
             assert_eq!(
                 neutral
@@ -136,14 +131,9 @@ fn crossing_circles_bound_disc_minus_two_lunes() {
         &central[0].region.polyline
     ));
     let boundary = &central[0].region.boundary;
-    let neutral = crate::design::geometry::trimmed_sketch_region(
-        &sketch,
-        &entities,
-        boundary,
-        &[],
-        TOLERANCE,
-    )
-    .expect("crossing-circle boundary must become a neutral region");
+    let neutral = crate::design::trimmed_regions::TrimmedRegions::within(TOLERANCE)
+        .region(&entities, &sketch.id, boundary, &[] as &[Vec<_>])
+        .expect("crossing-circle boundary must become a neutral region");
     assert!(neutral.holes.is_empty());
     assert!(neutral.outer.iter().all(|use_| use_.fragment.is_some()));
 
@@ -349,14 +339,9 @@ fn after_state_cap_selects_disc_minus_two_lunes() {
     };
     assert!(hole_boundaries.is_empty());
     assert_eq!(outer_boundary.len(), 4);
-    let neutral = crate::design::geometry::trimmed_sketch_region(
-        &sketch,
-        &entities,
-        outer_boundary,
-        &[],
-        TOLERANCE,
-    )
-    .unwrap();
+    let neutral = crate::design::trimmed_regions::TrimmedRegions::within(TOLERANCE)
+        .region(&entities, &sketch.id, outer_boundary, &[] as &[Vec<_>])
+        .unwrap();
     assert_eq!(neutral.outer.len(), 4);
     assert!(neutral.holes.is_empty());
 }

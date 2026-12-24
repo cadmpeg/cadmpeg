@@ -2158,16 +2158,7 @@ impl FormFacts {
                     binding: FormCageBinding::Unresolved {},
                 }));
             }
-            let entry = scan
-                .design_asset_folder()
-                .map(|folder| format!("{folder}/TSplines.BlobParts/{}", serializer.name));
-            let resource = FormResource {
-                source: record_id(scope, serializer.record)?,
-                entry: cadmpeg_core::text::NonBlankString::new(
-                    entry.as_ref().unwrap_or(&serializer.name).clone(),
-                )
-                .ok_or_else(|| CodecError::malformed("Form serializer entry is blank"))?,
-            };
+            let resource = serializer_resource(scan, scope, serializer)?;
             let reference = serializer
                 .reference
                 .as_ref()
@@ -2179,68 +2170,78 @@ impl FormFacts {
                 reference,
                 Some(resource.clone()),
             )?;
-            let matches = cages
-                .iter()
-                .filter(|cage| {
-                    entry.as_ref().is_some_and(|entry| {
-                        scan.has_entry(entry)
-                            && cage.source_object.as_ref().is_some_and(|source| {
-                                source.format == cadmpeg_ir::codec_id!("f3d")
-                                    && source.object_id.as_str() == entry
-                            })
-                    })
-                })
-                .collect::<Vec<_>>();
-            if matches.len() == 1 {
-                let observation = self.observe(FormCageObservation {
-                    paths: vec![path.clone()],
-                    binding: FormCageBinding::Decoded {
-                        cage: matches[0].id.clone(),
-                        resource: Some(resource),
-                    },
-                });
-                if serializer.valid {
-                    alternatives.push(observation);
+            let observation = self.observe_resource(scan, cages, &resource, &path);
+            if matches!(
+                self.observations[observation.0].binding,
+                FormCageBinding::Undecoded {
+                    availability: FormResourceAvailability::Ambiguous,
+                    ..
                 }
-            } else {
-                if matches.len() > 1 {
-                    note(
-                        losses,
-                        F3dLossCode::FeatureFormCageBindingAmbiguous,
-                        &scope.id,
-                        "resource has multiple neutral cage associations",
-                    );
-                }
-                let availability = match entry {
-                    None => FormResourceAvailability::Unknown,
-                    Some(_) if matches.len() > 1 => FormResourceAvailability::Ambiguous,
-                    Some(entry) if scan.has_entry(&entry) => {
-                        FormResourceAvailability::ActiveUndecoded
-                    }
-                    Some(_) => FormResourceAvailability::Inactive,
-                };
-                let observation = self.observe(FormCageObservation {
-                    paths: vec![path.clone()],
-                    binding: FormCageBinding::Undecoded {
-                        resource: resource.clone(),
-                        availability,
-                    },
-                });
-                if serializer.valid {
-                    alternatives.push(observation);
-                }
-                for cage in matches {
-                    self.observe(FormCageObservation {
-                        paths: vec![path.clone()],
-                        binding: FormCageBinding::Decoded {
-                            cage: cage.id.clone(),
-                            resource: Some(resource.clone()),
-                        },
-                    });
-                }
+            ) {
+                note(
+                    losses,
+                    F3dLossCode::FeatureFormCageBindingAmbiguous,
+                    &scope.id,
+                    "resource has multiple neutral cage associations",
+                );
+            }
+            if serializer.valid {
+                alternatives.push(observation);
             }
         }
         Ok(alternatives)
+    }
+    /// Record what the decoded `cages` hold for a stored resource that `path`
+    /// leads to: its one cage, or its availability and each cage that names it.
+    /// The result is the observation that answers for the resource.
+    fn observe_resource(
+        &mut self,
+        scan: &ContainerScan,
+        cages: &[SubdSurface],
+        resource: &FormResource,
+        path: &FormInputPath,
+    ) -> FormObservationIndex {
+        let entry = resource.entry.as_str();
+        let stored = scan.design_asset_folder().map(|_| scan.has_entry(entry));
+        let matches = cages
+            .iter()
+            .filter(|cage| {
+                stored == Some(true)
+                    && cage.source_object.as_ref().is_some_and(|source| {
+                        source.format == cadmpeg_ir::codec_id!("f3d")
+                            && source.object_id.as_str() == entry
+                    })
+            })
+            .collect::<Vec<_>>();
+        let decoded = |facts: &mut Self, cage: &SubdSurface| {
+            facts.observe(FormCageObservation {
+                paths: vec![path.clone()],
+                binding: FormCageBinding::Decoded {
+                    cage: cage.id.clone(),
+                    resource: Some(resource.clone()),
+                },
+            })
+        };
+        if let [cage] = matches.as_slice() {
+            return decoded(self, cage);
+        }
+        let availability = match stored {
+            None => FormResourceAvailability::Unknown,
+            Some(true) if matches.is_empty() => FormResourceAvailability::ActiveUndecoded,
+            Some(true) => FormResourceAvailability::Ambiguous,
+            Some(false) => FormResourceAvailability::Inactive,
+        };
+        let observation = self.observe(FormCageObservation {
+            paths: vec![path.clone()],
+            binding: FormCageBinding::Undecoded {
+                resource: resource.clone(),
+                availability,
+            },
+        });
+        for cage in matches {
+            decoded(self, cage);
+        }
+        observation
     }
     fn membership(
         &self,
@@ -2343,6 +2344,25 @@ struct FormSource<'a> {
     stream: &'a str,
 }
 
+/// The stored resource that a serializer names: its entry in the asset folder of
+/// the design, or its bare name where the archive has no such folder.
+fn serializer_resource(
+    scan: &ContainerScan,
+    scope: &DesignParameterScope,
+    serializer: &FormSerializer,
+) -> Result<FormResource, CodecError> {
+    let name = &serializer.name;
+    let entry = scan.design_asset_folder().map_or_else(
+        || name.clone(),
+        |folder| format!("{folder}/TSplines.BlobParts/{name}"),
+    );
+    Ok(FormResource {
+        source: record_id(scope, serializer.record)?,
+        entry: cadmpeg_core::text::NonBlankString::new(entry)
+            .ok_or_else(|| CodecError::malformed("Form serializer entry is blank"))?,
+    })
+}
+
 fn retain_serializer_candidate(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -2351,16 +2371,7 @@ fn retain_serializer_candidate(
     facts: &mut FormFacts,
 ) -> Result<(), CodecError> {
     let FormSource { scope, cages, .. } = source;
-    let entry = scan
-        .design_asset_folder()
-        .map(|folder| format!("{folder}/TSplines.BlobParts/{}", serializer.name));
-    let resource = FormResource {
-        source: record_id(scope, serializer.record)?,
-        entry: cadmpeg_core::text::NonBlankString::new(
-            entry.as_ref().unwrap_or(&serializer.name).clone(),
-        )
-        .ok_or_else(|| CodecError::malformed("Form serializer entry is blank"))?,
-    };
+    let resource = serializer_resource(scan, scope, serializer)?;
     if !facts.inputs.resource_evidence.contains(&resource) {
         facts.inputs.resource_evidence.push(resource.clone());
     }
@@ -2381,50 +2392,7 @@ fn retain_serializer_candidate(
     if let Some((target, _)) = serializer.reference.as_ref().and_then(FormReference::local) {
         path.references.push(record_id(scope, target)?);
     }
-    let matches = cages
-        .iter()
-        .filter(|cage| {
-            entry.as_ref().is_some_and(|entry| {
-                scan.has_entry(entry)
-                    && cage.source_object.as_ref().is_some_and(|source| {
-                        source.format == cadmpeg_ir::codec_id!("f3d")
-                            && source.object_id.as_str() == entry
-                    })
-            })
-        })
-        .collect::<Vec<_>>();
-    if matches.len() == 1 {
-        facts.observe(FormCageObservation {
-            paths: vec![path],
-            binding: FormCageBinding::Decoded {
-                cage: matches[0].id.clone(),
-                resource: Some(resource),
-            },
-        });
-    } else {
-        let availability = match entry {
-            None => FormResourceAvailability::Unknown,
-            Some(_) if matches.len() > 1 => FormResourceAvailability::Ambiguous,
-            Some(entry) if scan.has_entry(&entry) => FormResourceAvailability::ActiveUndecoded,
-            Some(_) => FormResourceAvailability::Inactive,
-        };
-        facts.observe(FormCageObservation {
-            paths: vec![path.clone()],
-            binding: FormCageBinding::Undecoded {
-                resource: resource.clone(),
-                availability,
-            },
-        });
-        for cage in matches {
-            facts.observe(FormCageObservation {
-                paths: vec![path.clone()],
-                binding: FormCageBinding::Decoded {
-                    cage: cage.id.clone(),
-                    resource: Some(resource.clone()),
-                },
-            });
-        }
-    }
+    facts.observe_resource(scan, cages, &resource, &path);
     facts
         .inputs
         .resource_evidence

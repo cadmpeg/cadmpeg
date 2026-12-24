@@ -11,6 +11,7 @@ use crate::math::Vector3;
 use crate::provenance::SourceObjectAssociation;
 use crate::scalar::FiniteReal;
 use crate::transform::Transform;
+use crate::units::{FinitePoint3, UnitVector3};
 use analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
     LineCurve, ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
@@ -29,6 +30,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub mod blends;
+pub mod carrier_use;
 pub mod curve_offsets;
 pub mod deformable_surfaces;
 pub mod helix;
@@ -47,6 +49,7 @@ pub mod variable_blends;
 
 pub mod analytic;
 pub mod nurbs;
+pub mod parallel;
 pub mod pcurve;
 pub mod placement;
 pub mod sampled;
@@ -231,6 +234,24 @@ impl SolvedSurfaceGeometry {
             | Self::Polygonal(_)
             | Self::Unknown { .. } => None,
         }
+    }
+
+    /// A point and the direction of the axis that a cylinder, a cone or a
+    /// torus turns about.
+    #[must_use]
+    pub const fn revolution_axis(&self) -> Option<(FinitePoint3, UnitVector3)> {
+        let (origin, frame) = match self {
+            Self::Cylinder(cylinder) => (cylinder.origin(), cylinder.frame()),
+            Self::Cone(cone) => (cone.origin(), cone.frame()),
+            Self::Torus(torus) => (torus.center(), torus.frame()),
+            Self::Plane(_)
+            | Self::Sphere(_)
+            | Self::Nurbs(_)
+            | Self::Polygonal(_)
+            | Self::Transformed(_)
+            | Self::Unknown { .. } => return None,
+        };
+        Some((origin, *frame.axis()))
     }
 }
 
@@ -890,25 +911,7 @@ pub fn derive_reference_direction(axis: Vector3) -> Vector3 {
     } else {
         return Vector3::new(1.0, 0.0, 0.0);
     };
-    let basis = if axis.x.abs() <= axis.y.abs() && axis.x.abs() <= axis.z.abs() {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else if axis.y.abs() <= axis.z.abs() {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    let dot = axis.x * basis.x + axis.y * basis.y + axis.z * basis.z;
-    let projected = Vector3::new(
-        basis.x - dot * axis.x,
-        basis.y - dot * axis.y,
-        basis.z - dot * axis.z,
-    );
-    let projected_norm = projected.norm();
-    Vector3::new(
-        projected.x / projected_norm,
-        projected.y / projected_norm,
-        projected.z / projected_norm,
-    )
+    crate::units::reference::shared(axis)
 }
 
 /// A 3D curve carrier.
@@ -1336,6 +1339,8 @@ cadmpeg_core::named_optional_field!(deserialize_record_bounds, RecordBounds, "re
 mod identity_rewrite;
 
 mod serialization;
+
+mod reversal;
 
 mod support_reversal;
 
