@@ -12,7 +12,7 @@ use crate::design::container::Container;
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
 use crate::design::ids::{FeatureId, ParameterId};
-use crate::design::names::InstanceIndex;
+use crate::design::names::{InstanceIndex, NativeName};
 use crate::design::ops::body::{
     Combine, DeleteFaces, Flex, Graft, InstanceChange, Kept, MoveFaces, Pattern, PatternInstances,
     PatternSeeds, ReplaceFaces, ReverseBodies, Split, SplitMethod, SplitMode, SplitTool,
@@ -23,7 +23,8 @@ use crate::design::ops::shared::{
     PatternRun, RunSides, ScaleLayout, Spacing, UpToFill,
 };
 use crate::design::options::{BooleanOp, ProjectionDirection};
-use crate::design::selection::{OrderedSelection, PickDomain, PickTarget};
+use crate::design::refs::EntityRef;
+use crate::design::selection::{OrderedSelection, PickContext, PickDomain, PickTarget, Picked};
 use crate::report::check::Finding;
 
 use super::super::records::{DesignRecords, MemberKey};
@@ -1257,6 +1258,43 @@ pub(super) fn check_split(site: Site<'_, '_>, split: &Split, findings: &mut Vec<
     }
 }
 
+/// The entity that a piece pick divides, by one of the statements that name it.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum DividedEntity<'a> {
+    /// The target, with the source's name where the target is `Native`.
+    Target {
+        target: &'a PickTarget,
+        context: Option<&'a PickContext>,
+        native: Option<&'a NativeName>,
+    },
+    /// The entities that the pick resolves to.
+    Resolved {
+        entities: &'a [EntityRef],
+        context: Option<&'a PickContext>,
+    },
+}
+
+impl<'a> DividedEntity<'a> {
+    fn of(pick: &'a Picked) -> [Option<Self>; 2] {
+        let context = pick.context.as_ref();
+        let native = match pick.target {
+            PickTarget::Native { .. } => pick.native.as_ref().map(Some),
+            _ => Some(None),
+        };
+        let target = native.map(|native| Self::Target {
+            target: &pick.target,
+            context,
+            native,
+        });
+        let resolved = pick
+            .resolved
+            .as_deref()
+            .filter(|entities| !entities.is_empty())
+            .map(|entities| Self::Resolved { entities, context });
+        [target, resolved]
+    }
+}
+
 fn check_kept<S>(site: Site<'_, '_>, kept: &Kept<S>, findings: &mut Vec<Finding>) {
     let Kept::Pieces { keep, remove } = kept else {
         return;
@@ -1275,19 +1313,22 @@ fn check_kept<S>(site: Site<'_, '_>, kept: &Kept<S>, findings: &mut Vec<Finding>
         let Some(picks) = picks::named(list) else {
             continue;
         };
-        let fragments: Vec<_> = picks
-            .iter()
-            .filter_map(|pick| match &pick.domain {
-                Some(PickDomain::Fragment(fragment)) => Some(fragment),
-                _ => None,
-            })
-            .collect();
-        let counts: BTreeSet<u32> = fragments.iter().map(|f| f.count).collect();
-        if counts.len() > 1 || fragments.iter().any(|f| f.index >= f.count) {
+        let mut counts = BTreeMap::new();
+        let mut broken = false;
+        for pick in picks {
+            let Some(PickDomain::Fragment(fragment)) = &pick.domain else {
+                continue;
+            };
+            broken |= fragment.index >= fragment.count;
+            for entity in DividedEntity::of(pick).into_iter().flatten() {
+                broken |= *counts.entry(entity).or_insert(fragment.count) != fragment.count;
+            }
+        }
+        if broken {
             error(
                 findings,
                 site.entity,
-                crate::rule!("design.piece-picks-one-list-do-not", "piece picks of one list do not share one fragment count, or an index is not below it"),
+                crate::rule!("design.piece-picks-one-list-do-not", "piece picks of one entity in one list do not share one fragment count, or an index is not below it"),
             );
         }
     }

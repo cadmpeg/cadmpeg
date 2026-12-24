@@ -404,7 +404,14 @@ fn from_kernel(
     )?;
     if let Some((history, autograph)) = history {
         match crate::design::project(ctx, &mut ir, history, autograph, &root, &mut body.losses) {
-            Ok(()) => {}
+            Ok(derived) => {
+                let annotations = std::mem::take(&mut source_fidelity.annotations);
+                let mut annotations = AnnotationBuilder::resume(annotations);
+                for (feature, field) in derived {
+                    annotations.derived_field(&feature, field);
+                }
+                source_fidelity.annotations = annotations.build();
+            }
             Err(CodecError::Malformed(reason)) => {
                 let message =
                     format!("the feature history is not projected into the design layer: {reason}");

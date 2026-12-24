@@ -1748,9 +1748,11 @@ pub(crate) fn decode_feature_timelines(
                 }
 
                 let stated = tails.of(&timeline);
+                let pins = tails.pins(&meta, &timeline);
                 out.push(
                     timeline
                         .with_item_tails(stated)
+                        .and_then(|timeline| timeline.with_pins(pins))
                         .map_err(CodecError::Malformed)?,
                 );
             }
