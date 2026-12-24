@@ -271,6 +271,36 @@ pub(crate) struct SegmentDescriptor<'a, B = SegmentBulk<'a>> {
     pub(crate) bulk: SegmentBulkState<B>,
 }
 
+impl<'a> SegmentDescriptor<'a> {
+    /// The record table, when the bulk stream and its records are framed.
+    pub(crate) fn record_table(&self) -> Option<&RseRecordTable<'a>> {
+        match &self.bulk {
+            SegmentBulkState::Framed(SegmentBulk {
+                records: RecordFrameState::Framed(table),
+                ..
+            }) => Some(table),
+            _ => None,
+        }
+    }
+
+    /// The segment major version that the registry entry states.
+    pub(crate) fn version_major(&self) -> Option<u8> {
+        self.registry.map(|join| join.version_major)
+    }
+
+    /// The segment major version, when the record grammar covers this
+    /// segment's records at it. The record framing removes the class-offset
+    /// words of `PmDc` and `PmBRep` records only; other segments of the
+    /// versions that store them keep their stored bytes and are not read.
+    pub(crate) fn readable_version(&self) -> Option<u8> {
+        self.version_major().filter(|&version| {
+            crate::pmdc::record_version_supported(version)
+                && (matches!(self.kind, SegmentKind::PmDc | SegmentKind::PmBRep)
+                    || !crate::pmdc::class_offsets::stores_class_offsets(version))
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BulkForm(u16);
 

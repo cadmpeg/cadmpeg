@@ -81,6 +81,9 @@ pub(crate) enum SolidcraftLossCode {
     /// A placement of a component the document does not hold, or one that
     /// makes a component contain itself, is not placed.
     AssemblyOccurrenceUnplaced,
+    /// The transform of an occurrence is absent or does not read, so the
+    /// occurrence states no placement.
+    AssemblyPlacementUnread,
     /// Joint links and motion studies were retained without decoding.
     AssemblyLinksUndecoded,
     /// A change the design lists as pending and the decoder does not read.
@@ -106,6 +109,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterProductMarkerOmitted,
     /// Occurrence transforms retain only the final captured position.
     WriterPositionHistoryBaked,
+    /// A mirror keeps the stored plane, because its source names the plane by a record that the writer cannot follow.
+    WriterMirrorPlaneBaked,
     /// A suppressed occurrence, or an occurrence inside an omitted component, is left out.
     WriterSuppressedOccurrenceOmitted,
     /// A component that only suppressed occurrences reach is left out with its bodies and features.
@@ -147,6 +152,7 @@ impl SolidcraftLossCode {
         Self::SketchConstraintNative,
         Self::AssemblyJointUnresolved,
         Self::AssemblyOccurrenceUnplaced,
+        Self::AssemblyPlacementUnread,
         Self::AssemblyLinksUndecoded,
         Self::PendingChangeUnread,
         Self::SplitSideInferred,
@@ -159,6 +165,7 @@ impl SolidcraftLossCode {
         Self::WriterAssemblyMarkerOmitted,
         Self::WriterProductMarkerOmitted,
         Self::WriterPositionHistoryBaked,
+        Self::WriterMirrorPlaneBaked,
         Self::WriterSuppressedOccurrenceOmitted,
         Self::WriterSuppressedComponentOmitted,
         Self::WriterSuppressedOccurrenceFeatureOmitted,
@@ -197,6 +204,7 @@ impl SolidcraftLossCode {
             Self::SketchConstraintNative => "history.sketch-constraint-native",
             Self::AssemblyJointUnresolved => "assembly.joint-unresolved",
             Self::AssemblyOccurrenceUnplaced => "assembly.occurrence-unplaced",
+            Self::AssemblyPlacementUnread => "assembly.placement-unread",
             Self::AssemblyLinksUndecoded => "assembly.links-undecoded",
             Self::PendingChangeUnread => "document.pending-change-unread",
             Self::SplitSideInferred => "history.split-side-inferred",
@@ -209,6 +217,7 @@ impl SolidcraftLossCode {
             Self::WriterAssemblyMarkerOmitted => "writer.assembly-marker-omitted",
             Self::WriterProductMarkerOmitted => "writer.product-marker-omitted",
             Self::WriterPositionHistoryBaked => "writer.position-history-baked",
+            Self::WriterMirrorPlaneBaked => "writer.mirror-plane-baked",
             Self::WriterSuppressedOccurrenceOmitted => "writer.suppressed-occurrence-omitted",
             Self::WriterSuppressedComponentOmitted => "writer.suppressed-component-omitted",
             Self::WriterSuppressedOccurrenceFeatureOmitted => {
@@ -254,12 +263,14 @@ impl SolidcraftLossCode {
             | Self::SketchConstraintNative
             | Self::AssemblyJointUnresolved
             | Self::AssemblyOccurrenceUnplaced
+            | Self::AssemblyPlacementUnread
             | Self::AssemblyLinksUndecoded
             | Self::PendingChangeUnread
             | Self::LookOpacityUnread
             | Self::WriterHistoryStepFallback
             | Self::WriterSketchTextOmitted
             | Self::WriterPositionHistoryBaked
+            | Self::WriterMirrorPlaneBaked
             | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterSuppressedComponentOmitted
             | Self::WriterSuppressedOccurrenceFeatureOmitted
@@ -288,9 +299,11 @@ impl SolidcraftLossCode {
             | Self::WriterPresentationFeatureOmitted
             | Self::WriterAssemblyMarkerOmitted
             | Self::WriterProductMarkerOmitted
-            | Self::WriterPositionHistoryBaked => LossTaxonomy::FeatureHistoryRetained,
+            | Self::WriterPositionHistoryBaked
+            | Self::WriterMirrorPlaneBaked => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved
             | Self::AssemblyOccurrenceUnplaced
+            | Self::AssemblyPlacementUnread
             | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterSuppressedComponentOmitted
             | Self::WriterSuppressedOccurrenceFeatureOmitted => {
@@ -397,6 +410,7 @@ mod tests {
                 "history.sketch-constraint-native",
                 "assembly.joint-unresolved",
                 "assembly.occurrence-unplaced",
+                "assembly.placement-unread",
                 "assembly.links-undecoded",
                 "document.pending-change-unread",
                 "history.split-side-inferred",
@@ -409,6 +423,7 @@ mod tests {
                 "writer.assembly-marker-omitted",
                 "writer.product-marker-omitted",
                 "writer.position-history-baked",
+                "writer.mirror-plane-baked",
                 "writer.suppressed-occurrence-omitted",
                 "writer.suppressed-component-omitted",
                 "writer.suppressed-occurrence-feature-omitted",

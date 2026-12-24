@@ -659,7 +659,7 @@ pub(crate) fn typed_path_wrapper_gap(
     locator: u32,
     path: u32,
     wrapper: u32,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
     use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
     const PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
@@ -709,7 +709,7 @@ pub(crate) fn path_keys_allow_wrapper_gap(
 pub(crate) fn path_has_wrapper_gap(
     scope: &DesignParameterScope,
     path: &DesignAssemblyOperandPath,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
     let link = path.link();
     path_keys_allow_wrapper_gap(scope, path)
@@ -1890,7 +1890,7 @@ fn projected_frame_sense(
 pub(super) fn compact_as_built_relation_only(
     scope: &DesignParameterScope,
     alignment: &crate::records::feature::assembly::DesignAssemblyAlignment,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
     let older_joint = scope
         .record_index

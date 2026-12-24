@@ -21,9 +21,9 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use super::graph::body_groups::B5BodyGroup;
 use super::graph::{
-    bounded_occurrence_range, edge_pcurve_parameters, loop_chain_closes, pcurve_nurbs_knots,
-    pcurve_parameter_domain, B5ExtrusionDirectrix, B5ExtrusionSurface, B5Graph, B5OffsetSurface,
-    B5Pcurve, B5PcurveParameterization, B5SupportedSurface, B5Surface,
+    bounded_occurrence_range, edge_pcurve_parameters, loop_chain_closes, pcurve_parameter_domain,
+    B5ExtrusionDirectrix, B5ExtrusionSurface, B5Graph, B5OffsetSurface, B5Pcurve,
+    B5PcurveParameterization, B5SupportedSurface, B5Surface,
 };
 
 mod edges;
@@ -229,6 +229,16 @@ pub(in crate::families) struct GroupTransfer {
     pub(in crate::families) refused_alone: BTreeSet<u32>,
 }
 
+fn each_edge_has_even_uses(graph: &B5Graph) -> bool {
+    let mut odd = HashSet::new();
+    for member in graph.loops.values().flat_map(|loop_| &loop_.members) {
+        if !odd.remove(&member.edge) {
+            odd.insert(member.edge);
+        }
+    }
+    odd.is_empty()
+}
+
 /// Transfer each group whose own faces, loops, and edges close as one body.
 /// The graph keeps the faces and loops of the groups that transfer.
 pub(in crate::families) fn transfer_groups(
@@ -296,8 +306,12 @@ pub(in crate::families) fn transfer_groups(
         for body in &mut plan.ownership.bodies {
             body.group = Some(group.object_id);
             body.hidden = !group.shown;
-            if body.kind == BodyKind::Solid && !group.solid {
+            // The ownership chain states a volume. Each edge of a volume has an
+            // even number of uses, also more than two.
+            if !group.solid && body.kind == BodyKind::Solid {
                 body.kind = BodyKind::Sheet;
+            } else if group.solid && each_edge_has_even_uses(graph) {
+                body.kind = BodyKind::Solid;
             }
         }
         match &mut planned {
@@ -584,31 +598,14 @@ fn build_plan(
                     edge_ids.insert(edge_id);
                     continue;
                 };
-                let knots = pcurve_nurbs_knots(pcurve)?;
-                let knots = knots.into_iter().map(FiniteReal::get).collect::<Vec<_>>();
                 let surface = graph.surfaces.get(&loop_.surface)?;
                 let cylinder_reparameterized = matches!(surface, B5Surface::Cylinder { .. });
-                let points = pcurve
-                    .control_points
-                    .iter()
-                    .map(|point| {
-                        neutral_pcurve_point(
-                            point.get(),
-                            surface,
-                            graph.rolling_ball_width(loop_.surface),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                let weights = pcurve.weights.as_ref().map(|weights| {
-                    weights
-                        .iter()
-                        .copied()
-                        .map(PositiveReal::get)
-                        .collect::<Vec<_>>()
-                });
+                let width = graph.rolling_ball_width(loop_.surface);
                 let geometry = PcurveGeometry::Nurbs {
                     nurbs: crate::nurbs::note_refusal(
-                        PcurveNurbs::from_lanes(pcurve.degree, knots, points, weights, false),
+                        pcurves::record_spline(pcurve, |uv| {
+                            neutral_pcurve_point(uv, surface, width)
+                        })?,
                         refusal,
                         format_args!("b5 object-stream pcurve record #{}", pcurve.object_id),
                     )?,

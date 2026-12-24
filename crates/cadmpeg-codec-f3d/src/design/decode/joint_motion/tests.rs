@@ -147,7 +147,7 @@ fn as_built_motion_binds_the_registered_joint_after_occurrence_parents() {
     }
     freedom(&mut bytes, 8);
     let mut as_built = AsBuiltJoints {
-        types: HashMap::from([
+        types: crate::design::decode::meta::StreamTypes::from_iter([
             (10, (JOINT_TYPE_GUID, 5)),
             (12, (OCCURRENCE_TYPE_GUID, 2)),
             (13, (OCCURRENCE_TYPE_GUID, 2)),
@@ -718,10 +718,15 @@ fn a_registered_motion_record_outside_the_grammar_is_named_by_a_loss() {
             },
         )
     };
-    let decoded = read(HashMap::from([(21, (MOTION_TYPE_GUID, 3))]));
+    let decoded = read(crate::design::decode::meta::StreamTypes::from_iter([(
+        21,
+        (MOTION_TYPE_GUID, 3),
+    )]));
     assert_eq!(decoded.motions.len(), 1);
     assert_eq!(decoded.ungrammatical, [21]);
-    assert!(read(HashMap::new()).ungrammatical.is_empty());
+    assert!(read(crate::design::decode::meta::StreamTypes::default())
+        .ungrammatical
+        .is_empty());
 
     let skipped = [super::SkippedMotion {
         stream: "f3d:Design/BulkStream.dat".to_owned(),
@@ -839,7 +844,10 @@ fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
     header(&mut bytes, *b"350", 21);
 
     let mut as_built = AsBuiltJoints {
-        types: HashMap::from([(10, (JOINT_TYPE_GUID, 5)), (20, (MOTION_TYPE_GUID, 3))]),
+        types: crate::design::decode::meta::StreamTypes::from_iter([
+            (10, (JOINT_TYPE_GUID, 5)),
+            (20, (MOTION_TYPE_GUID, 3)),
+        ]),
         ..AsBuiltJoints::default()
     };
     let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
@@ -918,7 +926,8 @@ fn a_motion_record_without_parents_gives_its_state_to_the_joint_of_its_base_leve
             registered_motion(&mut bytes, *index, *parent, named, *light_bulb);
         }
         header(&mut bytes, *b"350", 40);
-        let mut types = HashMap::from([(10, (JOINT_TYPE_GUID, 5))]);
+        let mut types =
+            crate::design::decode::meta::StreamTypes::from_iter([(10, (JOINT_TYPE_GUID, 5))]);
         for (index, ..) in copies {
             types.insert(u64::from(*index), (MOTION_TYPE_GUID, 3));
         }
@@ -1019,7 +1028,10 @@ fn a_motion_record_of_a_joint_in_another_document_is_named_for_what_it_states() 
             &crate::metastream::IndexedRecordOffsets::build(&bytes),
             &HashMap::from([(11, true)]),
             &AsBuiltJoints {
-                types: HashMap::from([(10, (JOINT_TYPE_GUID, 5)), (20, (MOTION_TYPE_GUID, 3))]),
+                types: crate::design::decode::meta::StreamTypes::from_iter([
+                    (10, (JOINT_TYPE_GUID, 5)),
+                    (20, (MOTION_TYPE_GUID, 3)),
+                ]),
                 ..AsBuiltJoints::default()
             },
         )
