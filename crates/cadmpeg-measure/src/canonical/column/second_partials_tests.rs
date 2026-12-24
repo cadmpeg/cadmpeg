@@ -6,7 +6,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 
 use super::{
-    basis_order, eval_basis_fixed, nurbs_curve_second_derivative_cached,
+    basis_order, eval_basis_fixed, next_curve_span_epoch, nurbs_curve_second_derivative_cached,
     nurbs_surface_second_partials_fast,
 };
 use crate::budget::{PassAllowance, WorkProfile};
@@ -286,7 +286,7 @@ fn curve_span_power_second_derivative_matches_ir_within_1e12_for_no_more_work() 
                 let geom = cadmpeg_ir::geometry::CurveGeometry::Solved(
                     cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(curve.clone()),
                 );
-                let cache = std::sync::Mutex::new(None);
+                let epoch = next_curve_span_epoch();
                 for t in params {
                     let before_fast = eval.work.slice().consumed();
                     let fast = nurbs_curve_second_derivative_cached(
@@ -294,7 +294,7 @@ fn curve_span_power_second_derivative_matches_ir_within_1e12_for_no_more_work() 
                         &curve,
                         t,
                         Placement::identity(),
-                        Some(&cache),
+                        Some(epoch),
                     )
                     .unwrap()
                     .expect("cached curve second derivative");

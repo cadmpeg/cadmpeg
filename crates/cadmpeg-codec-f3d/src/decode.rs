@@ -5449,135 +5449,6 @@ fn appearance_annotations(
 
 const DELTA_STATES: &str = "asm_delta_states";
 
-/// Collect every `native_ref` target across the neutral layers of `ir`.
-fn collect_native_refs<'a>(
-    model: &'a cadmpeg_ir::document::Model,
-    design: &'a cadmpeg_ir::document::Design,
-    process: &'a cadmpeg_ir::document::Process,
-) -> crate::history_records::fast_map::FastSet<&'a str> {
-    use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
-    use cadmpeg_ir::ids::Identity;
-    use cadmpeg_ir::process::setup::{ProgramStep, Step};
-
-    let mut linked = crate::history_records::fast_map::FastSet::default();
-    let mut push = |target: Option<&'a Identity>| {
-        if let Some(id) = target {
-            linked.insert(id.as_str());
-        }
-    };
-    for row in &model.pmi {
-        push(row.native_ref.as_ref());
-    }
-    for row in &model.presentation_layers {
-        push(row.native_ref.as_ref());
-    }
-    for row in &model.product_definitions {
-        push(row.native_ref.as_ref());
-    }
-    for row in &model.occurrences {
-        push(row.native_ref.as_ref());
-    }
-    for row in &model.declared_measures {
-        push(row.native_ref.as_ref());
-    }
-    for row in &model.assets {
-        push(row.native_ref.as_ref());
-    }
-    for row in &model.appearance_bindings {
-        push(row.native_ref.as_ref());
-    }
-    for row in &model.drawings {
-        push(row.native_ref.as_ref());
-    }
-    for scope in &design.scopes {
-        for current in &scope.current {
-            push(current.native_ref.as_ref());
-        }
-    }
-    for feature in &design.features {
-        push(feature.native_ref.as_ref());
-        let link = match &feature.definition.operation {
-            FeatureOperation::Stored {
-                origin: StoredOrigin::Linked(link),
-                ..
-            } => Some(&**link),
-            FeatureOperation::Datum(datum) => datum.link.as_ref(),
-            _ => None,
-        };
-        if let Some(link) = link {
-            push(link.native_ref.as_ref());
-        }
-    }
-    for row in &design.sketches {
-        push(row.native_ref.as_ref());
-    }
-    for row in &design.sketch_entities {
-        push(row.native_ref.as_ref());
-    }
-    for row in &design.sketch_constraints {
-        push(row.native_ref.as_ref());
-    }
-    for row in &design.spatial_sketches {
-        push(row.native_ref.as_ref());
-    }
-    for row in &design.spatial_sketch_entities {
-        push(row.native_ref.as_ref());
-    }
-    for row in &design.spatial_sketch_constraints {
-        push(row.native_ref.as_ref());
-    }
-    for row in &design.parameters {
-        push(row.native_ref.as_ref());
-    }
-    for row in &design.spreadsheets {
-        push(row.native_ref.as_ref());
-    }
-    for row in &design.sheet_metal_rules {
-        push(row.native_ref.as_ref());
-    }
-    for configuration in &design.configurations {
-        push(configuration.native_ref.as_ref());
-    }
-    for row in &design.arrangements {
-        push(row.native_ref.as_ref());
-    }
-    for row in &design.evaluations {
-        push(row.native_ref.as_ref());
-    }
-    for setup in &process.setups {
-        push(setup.native_ref.as_ref());
-        let mut pending: Vec<&Step> = setup.steps.iter().collect();
-        while let Some(step) = pending.pop() {
-            match step {
-                Step::Function(function) => push(function.native_ref.as_ref()),
-                Step::Folder { steps, .. } => pending.extend(steps),
-                Step::Operation(_) => {}
-            }
-        }
-    }
-    for row in &process.operations {
-        push(row.native_ref.as_ref());
-    }
-    for row in &process.tools {
-        push(row.native_ref.as_ref());
-    }
-    for row in &process.presets {
-        push(row.native_ref.as_ref());
-    }
-    for program in &process.programs {
-        push(program.native_ref.as_ref());
-        let mut pending: Vec<&ProgramStep> = program.steps.iter().collect();
-        while let Some(step) = pending.pop() {
-            match step {
-                ProgramStep::Function(function) => push(function.native_ref.as_ref()),
-                ProgramStep::Group { steps, .. } => pending.extend(steps),
-                ProgramStep::Setup(_) | ProgramStep::Operation(_) => {}
-            }
-        }
-    }
-    linked
-}
-
 fn compact_root_source_backed_for_states(
     token: NativeToken,
     ir: &mut CadIr,
@@ -5592,15 +5463,15 @@ fn compact_root_source_backed_for_states(
 }
 
 /// Remove unlinked root-scope source-backed native records except in arenas
-/// listed in `except`, pruning dropped IDs from `annotations.provenance`
-/// immediately when provided.
+/// listed in `except`, removing the entries of each dropped record from
+/// `annotations` where the caller gives them.
 pub(crate) fn compact_root_source_backed_except(
     token: NativeToken,
     ir: &mut CadIr,
     except: &[&str],
     mut annotations: Option<&mut cadmpeg_ir::annotations::Annotations>,
 ) {
-    let linked = collect_native_refs(&ir.model, &ir.design, &ir.process);
+    let linked = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
     if let Some(namespace) = ir.native.own_get_mut(token) {
         namespace.arenas_mut().retain(|name, records| {
             let arena_name = name.as_str();
@@ -5614,7 +5485,7 @@ pub(crate) fn compact_root_source_backed_except(
                     .is_some_and(|rest| !rest.contains('@'));
                 if is_root && !linked.contains(id) {
                     if let Some(annotations) = annotations.as_deref_mut() {
-                        annotations.provenance.remove(id);
+                        annotations.remove_record(id);
                     }
                     false
                 } else {
@@ -5666,7 +5537,7 @@ pub(crate) fn compact_source_backed_native(
             root_retained
         }
     };
-    let linked = collect_native_refs(&ir.model, &ir.design, &ir.process);
+    let linked = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
     let mut dropped_ids: Vec<String> = Vec::new();
     if let Some(namespace) = ir.native.own_get_mut(token) {
         namespace.arenas_mut().retain(|name, records| {
@@ -5695,10 +5566,8 @@ pub(crate) fn compact_source_backed_native(
             !records.is_empty()
         });
     }
-    if !dropped_ids.is_empty() {
-        for id in &dropped_ids {
-            source_fidelity.annotations.provenance.remove(id.as_str());
-        }
+    for id in &dropped_ids {
+        source_fidelity.annotations.remove_record(id);
     }
     if ir
         .native
@@ -5714,7 +5583,8 @@ pub(crate) fn compact_source_backed_native(
 /// patch completeness check when comparing a reconstructed baseline against a
 /// source-image-compacted target.
 pub(crate) fn compact_root_source_backed(token: NativeToken, ir: &mut CadIr, reference: &CadIr) {
-    let linked = collect_native_refs(&reference.model, &reference.design, &reference.process);
+    let linked =
+        cadmpeg_ir::native_refs::targets(&reference.model, &reference.design, &reference.process);
     let supplied_arenas: crate::history_records::fast_map::FastSet<&str> = reference
         .native
         .own(token)
@@ -5777,19 +5647,7 @@ pub(crate) fn release_projection_inputs(
     }
     // A neutral record's native_ref must resolve even when the caller
     // does not otherwise read the namespace (Part 10, Scope and linkage).
-    let linked = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|row| &row.native_ref)
-        .chain(ir.model.assets.iter().map(|row| &row.native_ref))
-        .chain(ir.design.features.iter().map(|row| &row.native_ref))
-        .chain(ir.design.parameters.iter().map(|row| &row.native_ref))
-        .chain(ir.design.configurations.iter().map(|row| &row.native_ref))
-        .chain(ir.design.evaluations.iter().map(|row| &row.native_ref))
-        .flatten()
-        .map(cadmpeg_ir::ids::Identity::as_str)
-        .collect::<std::collections::HashSet<_>>();
+    let linked = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
     let history = ctx.wants(Product::ModelingHistory);
     let Some(namespace) = ir.native.own_get_mut(token) else {
         return;

@@ -55,6 +55,7 @@ pub(crate) mod sheet_metal_rule;
 pub(crate) mod sketch_relations;
 pub(crate) mod sketch_text;
 pub(crate) mod split_face;
+pub(crate) mod two_clause_edge_recipe;
 pub(crate) mod verification;
 
 /// External reference `ordinal` to `part.f3d`, placed by the carrier record
@@ -403,6 +404,20 @@ pub(crate) fn lp_ascii(out: &mut Vec<u8>, value: &str) {
             .to_le_bytes(),
     );
     out.extend_from_slice(value.as_bytes());
+}
+
+/// `record` with one more property, which no record section names, in the
+/// property block whose count is at `count_at`.
+pub(crate) fn with_another_property(record: &[u8], count_at: usize) -> Vec<u8> {
+    let first = count_at + 4;
+    let count = u32::from_le_bytes(record[count_at..first].try_into().unwrap());
+    let mut extended = record[..count_at].to_vec();
+    extended.extend_from_slice(&(count + 1).to_le_bytes());
+    lp_ascii(&mut extended, "SelfGated");
+    lp_ascii(&mut extended, "IntrinsicMetaTypebool");
+    extended.push(0);
+    extended.extend_from_slice(&record[first..]);
+    extended
 }
 
 /// Write a same-document reference to a `u64` target: the presence byte, the

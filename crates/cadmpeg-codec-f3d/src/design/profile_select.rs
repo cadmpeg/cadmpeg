@@ -21,6 +21,7 @@ use crate::design::geometry::{
     region_containing_points, ProfileGeometryWork,
 };
 use crate::history_records::fast_map::{FastBuildHasher, FastMap, FastSet};
+use crate::history_records::states::histories_of_scope;
 use crate::ids::native_stream;
 use crate::records::{
     decal::DesignRecordHeader,
@@ -156,6 +157,7 @@ mod cap_regions;
 mod compact_members;
 pub(crate) mod face_profile_sets;
 mod group_union;
+pub(crate) mod named_curves;
 mod own_rings;
 mod region_members;
 mod spatial_regions;
@@ -205,19 +207,6 @@ impl<'a> ExtrudeProfileResolution<'a> {
             profile_work: self.profile_work,
             ctx: self.ctx,
         }
-    }
-}
-
-fn histories_for_scope<'a>(
-    scope_id: &str,
-    scope_histories: &HashMap<String, String>,
-    histories: &'a [crate::history_records::AsmHistory],
-) -> &'a [crate::history_records::AsmHistory] {
-    if scope_histories.contains_key(scope_id) {
-        crate::history_records::states::bound_scope_history(scope_id, scope_histories, histories)
-            .map_or(&[], std::slice::from_ref)
-    } else {
-        histories
     }
 }
 
@@ -517,8 +506,7 @@ fn own_ring_profile(
     coincident: own_rings::Coincident,
 ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
     let work = resolution.profile_work.with_isolated_flags();
-    let histories =
-        histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
     let scoped = ExtrudeProfileResolution {
         profile_work: &work,
         ..*resolution
@@ -756,11 +744,8 @@ fn bind_one_extrude_profile_selection_indexed(
                 unresolved_profile_group = scope
                     .extrude_native_profiles()
                     .is_some_and(composable_sketch_profiles);
-                let scoped_histories = histories_for_scope(
-                    &scope.id,
-                    resolution.scope_histories,
-                    resolution.histories,
-                );
+                let scoped_histories =
+                    histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
                 let scoped_resolution = resolution.scoped(scoped_histories);
                 let effective_previous_history_state_id =
                     crate::history_records::states::effective_scope_previous_history_state_id(
@@ -1695,11 +1680,8 @@ fn bind_one_extrude_profile_selection_indexed(
                 scope.history_state_id(),
                 cap_regions::after_state_cap_offsets(travel),
             ) {
-                let histories = histories_for_scope(
-                    &scope.id,
-                    resolution.scope_histories,
-                    resolution.histories,
-                );
+                let histories =
+                    histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
                 let required = scope
                     .extrude_profile()
                     .and_then(|operand| {
@@ -1843,7 +1825,7 @@ fn bind_one_extrude_profile_selection_indexed(
         }
         if to_distance_info.is_none() && is_to_termination {
             let scoped_histories =
-                histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
+                histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
             let previous =
                 crate::history_records::states::effective_scope_previous_history_state_id(
                     scope,
@@ -6322,6 +6304,47 @@ fn profile_curve_selection_candidates(
     cadmpeg_ir::design::ids::SketchId,
     Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
 )> {
+    let (sketch, curves) = profile_curve_selection_names(
+        group,
+        stream,
+        resolution,
+        allow_compact_fragments,
+        allow_missing,
+    )?;
+    let entities: std::collections::HashSet<_> = resolution
+        .sketch_entities
+        .iter()
+        .filter(|entity| {
+            entity.sketch == sketch
+                && !matches!(
+                    entity.geometry,
+                    SketchGeometry::Curve(PlanarCurve::Point(_))
+                )
+        })
+        .map(super::sketches::SketchEntity::id)
+        .collect();
+    if curves
+        .iter()
+        .flatten()
+        .any(|curve| !entities.contains(curve))
+    {
+        return None;
+    }
+    Some((sketch, curves))
+}
+
+/// The Sketch of a profile selection and the curves that each entry names, also
+/// where a named curve has no neutral entity.
+fn profile_curve_selection_names(
+    group: &DesignConstructionOperandGroup,
+    stream: &str,
+    resolution: &EntitySelectionPathResolution<'_>,
+    allow_compact_fragments: bool,
+    allow_missing: bool,
+) -> Option<(
+    cadmpeg_ir::design::ids::SketchId,
+    Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
+)> {
     macro_rules! available {
         ($value:expr) => {
             match $value {
@@ -6432,25 +6455,6 @@ fn profile_curve_selection_candidates(
             candidates.push(ids);
         }
         curves.extend(candidates);
-    }
-    let entities: std::collections::HashSet<_> = resolution
-        .sketch_entities
-        .iter()
-        .filter(|entity| {
-            entity.sketch == sketch
-                && !matches!(
-                    entity.geometry,
-                    SketchGeometry::Curve(PlanarCurve::Point(_))
-                )
-        })
-        .map(super::sketches::SketchEntity::id)
-        .collect();
-    if curves
-        .iter()
-        .flatten()
-        .any(|curve| !entities.contains(curve))
-    {
-        return None;
     }
     Some((sketch, curves))
 }

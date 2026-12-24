@@ -164,6 +164,9 @@ pub(crate) enum F3dLossCode {
     /// A cylinder primitive has no unique checked solved placement.
     CylinderPlacementUnbound,
     CylinderLocalFrameAssumed,
+    /// A CylinderPrimitive scope whose runs of created, consumed, and target
+    /// bodies do not read.
+    CylinderBodiesUnparsed,
     SpherePrefixFramingAssumed,
     SpherePlacementFlagsAssumed,
     SphereLocalMatrixFramingAssumed,
@@ -592,10 +595,19 @@ pub(crate) enum F3dLossCode {
     FeaturePatternFeatureSeedSubstituted,
     /// A Revolve plane target is read from the `WorkPlane` scope at the record after its selection identity.
     FeatureRevolvePlaneWorkPlaneAssumed,
+    /// The profile of a partial Revolve shows no side of the axis, so the
+    /// direction of the axis is assumed.
+    FeatureRevolveAxisSenseAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
+    /// A Mirror's origin plane, not found as an origin of the Mirror's own component,
+    /// is read in the frame of that component.
+    FeatureMirrorOriginPlaneFrameAssumed,
     /// A circular pattern assumes equal spacing and, on a partial turn or a
     /// suppressed full turn with a 130-byte axis record, a separator byte that
-    /// does not reverse the direction of travel.
+    /// does not reverse the direction of travel. It also assumes the order of
+    /// the suppressed keys and the sides of a negative angle of a symmetric
+    /// pattern, and the sense of travel about an axis that no 220-byte or
+    /// 221-byte record stores.
     FeatureCircularPatternControlsAssumed,
     /// A rectangular-pattern payload's seed kind or body references disagree
     /// with its seed group, whose seeds are kept.
@@ -759,6 +771,12 @@ pub(crate) enum F3dLossCode {
     EmbossScalarOwnerAssumed,
     /// A source member of a mesh operation reads as its whole mesh body.
     MeshSourceWholeBodyAssumed,
+    /// The kept side of a mesh trim follows the normal of a cutting plane that
+    /// is no work plane.
+    MeshCutSideAssumed,
+    /// The operation and the kept tools of a version-1 mesh combine read as
+    /// those of version 2.
+    MeshCombineVersionAssumed,
     /// A duplicate scope envelope that differs from the kept envelope in
     /// payload or history state was superseded by the primary-indexed
     /// envelope, or by the later envelope when the two differ only in their
@@ -961,6 +979,10 @@ pub(crate) enum F3dLossCode {
     /// share.
     HistoricalEdgeSelectionFirstSidePairAssumed,
     HistoricalEdgeSelectionSideNeighborAssumed,
+    /// The two-clause tail of a `SurfaceExtend` recipe selects an edge that the
+    /// standard rules do not select, in the entering state or in one of the
+    /// terminal states.
+    HistoricalEdgeSelectionTwoClauseTailAssumed,
     /// An `EdgeFlange` member whose recipe names select no edge takes the one
     /// boundary edge that the flange updates.
     HistoricalEdgeSelectionUpdatedEdgeAssumed,
@@ -1071,7 +1093,7 @@ pub(crate) enum F3dLossCode {
     /// The through-all control reading assumes independent side taper laws (DR-1197).
     FeatureExtrudeThroughAllControlsAssumed,
     /// A control field of a side whose value the specification does not settle is
-    /// assumed to keep the extent (DR-4208).
+    /// assumed to keep the extent (DR-4208, DR-4683).
     FeatureExtrudeSideControlAssumed,
     /// Bytes that spell a shape target and a through-all side are read as the
     /// through-all side (DR-4208A).
@@ -1082,6 +1104,11 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeStartOffsetDirectionAssumed,
     /// An Extrude reads the offset of a target along the outward normal of the target face.
     FeatureExtrudeTargetOffsetAssumed,
+    /// The places of the start and the targets of an Extrude do not settle its direction (DR-461).
+    FeatureExtrudeTargetDirectionAssumed,
+    /// The taper and the wall of each side of an Extrude whose two targets lie on
+    /// one side of its start run to the target of that side (DR-4564).
+    FeatureExtrudeSameSideShapeAssumed,
     FeatureExtrudeZeroSideTaperIgnored,
     /// The taper of an Intersect, of a Cut with a wall thickness, or of a Cut
     /// whose profile is not known to have no hole, is read as the taper of an
@@ -1410,9 +1437,6 @@ pub(crate) enum F3dLossCode {
     FeatureShellTableMembersAssumed,
     FeatureShellRemovedFacesAssumed,
     FeatureShellGroupRolesAssumed,
-    /// A compact, marked, or counted `Shell` prefix stores an offset-21 Boolean, and a marked or counted one further bytes, whose Shell options are unresolved.
-    FeatureShellPrefixFlagAssumed,
-    FeatureShellSlotOrderAssumed,
     /// `SurfaceTrim` group members without a decoded operand record project by group role.
     FeatureTrimMemberTypeAssumed,
     /// The groups of a `BoundaryFill` scope that no read operand list names project as its tools.
@@ -1846,6 +1870,7 @@ impl F3dLossCode {
             Self::WorkPlaneInputRolesUnchecked => "work-plane.input-roles-unchecked",
             Self::CylinderPlacementUnbound => "feature.cylinder-placement-unbound",
             Self::CylinderLocalFrameAssumed => "feature.cylinder-local-frame-assumed",
+            Self::CylinderBodiesUnparsed => "feature.cylinder-bodies-unparsed",
             Self::SpherePrefixFramingAssumed => "feature.sphere-prefix-framing-assumed",
             Self::SpherePlacementFlagsAssumed => "feature.sphere-placement-flags-assumed",
             Self::SphereLocalMatrixFramingAssumed => "feature.sphere-local-matrix-framing-assumed",
@@ -2088,7 +2113,11 @@ impl F3dLossCode {
                 "feature.pattern-feature-seed-substituted"
             }
             Self::FeatureMirrorPlaneWorkPlaneAssumed => "feature.mirror-plane-work-plane-assumed",
+            Self::FeatureMirrorOriginPlaneFrameAssumed => {
+                "feature.mirror-origin-plane-frame-assumed"
+            }
             Self::FeatureRevolvePlaneWorkPlaneAssumed => "feature.revolve-plane-work-plane-assumed",
+            Self::FeatureRevolveAxisSenseAssumed => "feature.revolve-axis-sense-assumed",
             Self::FeatureCircularPatternControlsAssumed => {
                 "feature.circular-pattern-controls-assumed"
             }
@@ -2180,6 +2209,8 @@ impl F3dLossCode {
             Self::EmbossDepthSignAssumed => "feature.emboss-depth-sign-assumed",
             Self::EmbossScalarOwnerAssumed => "feature.emboss-scalar-owner-assumed",
             Self::MeshSourceWholeBodyAssumed => "feature.mesh-source-whole-body-assumed",
+            Self::MeshCutSideAssumed => "feature.mesh-cut-side-assumed",
+            Self::MeshCombineVersionAssumed => "feature.mesh-combine-version-assumed",
             Self::AlignOperandsUnresolved => "feature.align-operands-unresolved",
             Self::AlignEnvelopeUnparsed => "feature.align-envelope-unparsed",
             Self::AlignConstructionUnparsed => "feature.align-construction-unparsed",
@@ -2310,6 +2341,9 @@ impl F3dLossCode {
             Self::HistoricalEdgeSelectionSideNeighborAssumed => {
                 "history.edge-selection-side-neighbor-assumed"
             }
+            Self::HistoricalEdgeSelectionTwoClauseTailAssumed => {
+                "history.edge-selection-two-clause-tail-assumed"
+            }
             Self::HistoricalEdgeSelectionUpdatedEdgeAssumed => {
                 "history.edge-selection-updated-edge-assumed"
             }
@@ -2394,6 +2428,10 @@ impl F3dLossCode {
                 "feature.extrude-start-offset-direction-assumed"
             }
             Self::FeatureExtrudeTargetOffsetAssumed => "feature.extrude-target-offset-assumed",
+            Self::FeatureExtrudeTargetDirectionAssumed => {
+                "feature.extrude-target-direction-assumed"
+            }
+            Self::FeatureExtrudeSameSideShapeAssumed => "feature.extrude-same-side-shape-assumed",
             Self::FeatureExtrudeZeroSideTaperIgnored => "feature.extrude-zero-side-taper-ignored",
             Self::FeatureExtrudeToolTaperAssumed => "feature.extrude-tool-taper-assumed",
             Self::FeatureExtrudeProfileFaceOrderAssumed => {
@@ -2679,8 +2717,6 @@ impl F3dLossCode {
             Self::FeatureShellTableMembersAssumed => "feature.shell-table-members-assumed",
             Self::FeatureShellRemovedFacesAssumed => "feature.shell-removed-faces-assumed",
             Self::FeatureShellGroupRolesAssumed => "feature.shell-group-roles-assumed",
-            Self::FeatureShellSlotOrderAssumed => "feature.shell-slot-order-assumed",
-            Self::FeatureShellPrefixFlagAssumed => "feature.shell-prefix-flag-assumed",
             Self::FeatureTrimMemberTypeAssumed => "feature.trim-member-type-assumed",
             Self::FeatureBoundaryFillToolsAssumed => "feature.boundary-fill-tools-assumed",
             Self::FeatureExtrudeTargetDisputed => "feature.extrude-target-disputed",
@@ -3029,6 +3065,7 @@ impl F3dLossCode {
             | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
+            | Self::CylinderBodiesUnparsed
             | Self::SpherePrefixFramingAssumed
             | Self::SpherePlacementFlagsAssumed
             | Self::SphereLocalMatrixFramingAssumed
@@ -3182,7 +3219,9 @@ impl F3dLossCode {
             | Self::FeatureTimelineOwnerUnpaired
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
+            | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
+            | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
@@ -3252,6 +3291,8 @@ impl F3dLossCode {
             | Self::EmbossDepthSignAssumed
             | Self::EmbossScalarOwnerAssumed
             | Self::MeshSourceWholeBodyAssumed
+            | Self::MeshCutSideAssumed
+            | Self::MeshCombineVersionAssumed
             | Self::AlignOperandsUnresolved
             | Self::AlignEnvelopeUnparsed
             | Self::AlignConstructionUnparsed
@@ -3328,6 +3369,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
             | Self::HistoricalEdgeSelectionSideNeighborAssumed
+            | Self::HistoricalEdgeSelectionTwoClauseTailAssumed
             | Self::HistoricalEdgeSelectionUpdatedEdgeAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
@@ -3379,6 +3421,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
             | Self::FeatureExtrudeTargetOffsetAssumed
+            | Self::FeatureExtrudeTargetDirectionAssumed
+            | Self::FeatureExtrudeSameSideShapeAssumed
             | Self::FeatureExtrudeZeroSideTaperIgnored
             | Self::FeatureExtrudeToolTaperAssumed
             | Self::FeatureExtrudeProfileFaceOrderAssumed
@@ -3558,8 +3602,6 @@ impl F3dLossCode {
             | Self::FeatureShellTableMembersAssumed
             | Self::FeatureShellRemovedFacesAssumed
             | Self::FeatureShellGroupRolesAssumed
-            | Self::FeatureShellSlotOrderAssumed
-            | Self::FeatureShellPrefixFlagAssumed
             | Self::FeatureTrimMemberTypeAssumed
             | Self::FeatureBoundaryFillToolsAssumed
             | Self::FeatureFaceOperandFallbackReplacedByRecipeEdge
@@ -3896,7 +3938,9 @@ impl F3dLossCode {
             | Self::FeatureTimelineOwnerUnpaired
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
+            | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
+            | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
@@ -3939,6 +3983,7 @@ impl F3dLossCode {
             | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
+            | Self::CylinderBodiesUnparsed
             | Self::SpherePrefixFramingAssumed
             | Self::SpherePlacementFlagsAssumed
             | Self::SphereLocalMatrixFramingAssumed
@@ -3983,6 +4028,8 @@ impl F3dLossCode {
             | Self::EmbossDepthSignAssumed
             | Self::EmbossScalarOwnerAssumed
             | Self::MeshSourceWholeBodyAssumed
+            | Self::MeshCutSideAssumed
+            | Self::MeshCombineVersionAssumed
             | Self::AlignOperandsUnresolved
             | Self::AlignEnvelopeUnparsed
             | Self::AlignConstructionUnparsed
@@ -4044,6 +4091,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
             | Self::HistoricalEdgeSelectionSideNeighborAssumed
+            | Self::HistoricalEdgeSelectionTwoClauseTailAssumed
             | Self::HistoricalEdgeSelectionUpdatedEdgeAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
@@ -4090,6 +4138,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
             | Self::FeatureExtrudeTargetOffsetAssumed
+            | Self::FeatureExtrudeTargetDirectionAssumed
+            | Self::FeatureExtrudeSameSideShapeAssumed
             | Self::FeatureExtrudeZeroSideTaperIgnored
             | Self::FeatureExtrudeToolTaperAssumed
             | Self::FeatureExtrudeProfileFaceOrderAssumed
@@ -4269,8 +4319,6 @@ impl F3dLossCode {
             | Self::FeatureShellTableMembersAssumed
             | Self::FeatureShellRemovedFacesAssumed
             | Self::FeatureShellGroupRolesAssumed
-            | Self::FeatureShellSlotOrderAssumed
-            | Self::FeatureShellPrefixFlagAssumed
             | Self::FeatureTrimMemberTypeAssumed
             | Self::FeatureBoundaryFillToolsAssumed
             | Self::FeatureFaceOperandFallbackReplacedByRecipeEdge
@@ -4631,6 +4679,7 @@ mod tests {
                 "work-plane.input-roles-unchecked",
                 "feature.cylinder-placement-unbound",
                 "feature.cylinder-local-frame-assumed",
+                "feature.cylinder-bodies-unparsed",
                 "feature.sphere-prefix-framing-assumed",
                 "feature.sphere-placement-flags-assumed",
                 "feature.sphere-local-matrix-framing-assumed",
@@ -4821,7 +4870,9 @@ mod tests {
                 "feature.timeline-owner-unpaired",
                 "feature.pattern-feature-seed-substituted",
                 "feature.revolve-plane-work-plane-assumed",
+                "feature.revolve-axis-sense-assumed",
                 "feature.mirror-plane-work-plane-assumed",
+                "feature.mirror-origin-plane-frame-assumed",
                 "feature.circular-pattern-controls-assumed",
                 "feature.pattern-payload-seed-unconfirmed",
                 "feature.rectangular-pattern-distance-form-assumed",
@@ -4898,6 +4949,8 @@ mod tests {
                 "feature.emboss-depth-sign-assumed",
                 "feature.emboss-scalar-owner-assumed",
                 "feature.mesh-source-whole-body-assumed",
+                "feature.mesh-cut-side-assumed",
+                "feature.mesh-combine-version-assumed",
                 "feature.scope-envelope-superseded",
                 "parameter.unprojected",
                 "parameter.trailer-flag-uninterpreted",
@@ -4975,6 +5028,7 @@ mod tests {
                 "history.edge-selection-leftover-assumed",
                 "history.edge-selection-first-side-pair-assumed",
                 "history.edge-selection-side-neighbor-assumed",
+                "history.edge-selection-two-clause-tail-assumed",
                 "history.edge-selection-updated-edge-assumed",
                 "history.edge-continuity-assumed-sharp",
                 "history.edge-face-member-changed-face-assumed",
@@ -5027,6 +5081,8 @@ mod tests {
                 "feature.extrude-start-face-absent-assumed",
                 "feature.extrude-start-offset-direction-assumed",
                 "feature.extrude-target-offset-assumed",
+                "feature.extrude-target-direction-assumed",
+                "feature.extrude-same-side-shape-assumed",
                 "feature.extrude-zero-side-taper-ignored",
                 "feature.extrude-tool-taper-assumed",
                 "feature.extrude-profile-face-order-assumed",
@@ -5205,8 +5261,6 @@ mod tests {
                 "feature.shell-table-members-assumed",
                 "feature.shell-removed-faces-assumed",
                 "feature.shell-group-roles-assumed",
-                "feature.shell-prefix-flag-assumed",
-                "feature.shell-slot-order-assumed",
                 "feature.trim-member-type-assumed",
                 "feature.boundary-fill-tools-assumed",
                 "feature.face-operand-fallback-contradicted",

@@ -953,6 +953,7 @@ pub(crate) fn project(
             let settled = states::booleans::settle(
                 &mut timeline.features,
                 &states::booleans::Settled {
+                    scope: &definition,
                     evaluations: states
                         .evaluations
                         .iter()
@@ -961,6 +962,7 @@ pub(crate) fn project(
                     configuration: configurations.active.as_ref(),
                     current: (&at, &bodies),
                 },
+                &ctx.policy().limits,
                 &mut unread,
                 |feature| {
                     let native = feature

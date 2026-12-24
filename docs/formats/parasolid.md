@@ -425,8 +425,14 @@ does not follow a fifth state word.
 The initial partition mark is the unique mark with null `preceding`.
 `first_following` names the first successor; `next_sibling` and `prev_sibling`
 link the following marks with the same predecessor. A sibling is not a second
-child. The main line follows the initial mark to the partition's current mark.
-These relations define the partition's PMARK graph.
+child. In a consistent graph, a mark named by `first_following` has
+`preceding` equal to its parent and null `prev_sibling`, `next_sibling` and
+`prev_sibling` are mutual inverses between marks with the same `preceding`,
+and following `first_following` then `next_sibling` visits every mark with
+that `preceding` once. The main line follows the initial mark to the
+partition's current mark. A mark whose `first_following`, `next_sibling`, and
+`prev_sibling` are all null has no following or sibling mark in a consistent
+graph. These relations define the partition's PMARK graph.
 
 **Delta assignment.** The leading section and the first map section hold the
 delta of the current mark. Each PMARK section and the map section after it
@@ -896,6 +902,8 @@ primary small index and a `bytes[3]` pointer is the Deltas `[hi][lo][01]` cell.
 | `point_tripled` | 42 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (bytes[12]), `xyz +18` (f64[3]) |
 
 A **body-shape SHELL** requires the invariant fields `next_shell` and `+16/+18` to equal `1`, non-null `body_ref` and `region_ref`, and a resolvable `first_face`. With null `face_anchor`, `FACE.next_face` defines a finite ownership chain whose members back-reference the SHELL. With non-null `face_anchor == first_face`, every FACE that back-references the SHELL belongs to it. The body and region references remain ownership identities when the stream omits the corresponding BODY or REGION record. The `attributes` field is the null reference or names the attribute list of the SHELL, and takes no part in the ownership. FACE and EDGE `tolerance` decode as the sentinel `-3.14158e13` (`c2 bc 92 8f 99 6e 00 00`) or a positive finite meter value whose converted millimeter value is finite. The format imposes no magnitude bound on a tolerance. `FIN.curve` is non-null only on tolerant edges (tolerant-edge trims use TRIMMED_CURVE→SP_CURVE).
+
+In a SHELL with wire or free-vertex members, field `+16` (`edge`) heads the shell's wireframe-edge chain and field `+18` (`vertex`) heads its free-vertex chain, each linked through `next`. When the vertex that `SHELL.vertex` names has `owner` equal to the shell, its `next` chain can continue through the enclosing body's vertex list into vertices owned by another shell or by the body. Only vertices in that chain whose `owner` equals the shell transfer as free vertices of that shell.
 
 Within one physical graph view, each fixed-record `(type, XMT)` identity is
 unique. When a byte scan finds several complete records with the same identity,
