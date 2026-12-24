@@ -1008,7 +1008,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 8 | 4 | `marker` | `u32` | little | spec | \| 8 \| `u32` plane pick marker `0x4B02280C` \| · value `1258432524` |
+| 8 | 2 | `marker` | `u16` | little | spec | \| 8 \| `u16` pick marker `0x280C` \| · value `10252` |
 | 22 | 1 | `tag` | `u8` | little | spec | \| 22 \| byte `14` \| · value `14` |
 | 23 | 24 | `point` | `f64[3]` | little | spec | \| 23 \| three `f64` coordinates of a point on the plane, in metres \| |
 | 47 | 24 | `normal` | `f64[3]` | little | spec | \| 47 \| three `f64` components of the outward unit normal \| |
@@ -1016,7 +1016,26 @@ Parsed by:
 Unstated regions:
 
 - `0..8` (8 B): Object frame.
-- `12..22` (10 B): Unspecified pick header fields.
+- `10..22` (12 B): Bytes 10 and 11 vary per pick; bytes 12 through 21 are unspecified pick header fields.
+
+## `assembly_axis_pick`
+
+Spec §9.7 · layout: byte offsets · size: 71 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 2 | `marker` | `u16` | little | spec | \| 8 \| `u16` pick marker `0x280C` \| · value `10252` |
+| 22 | 1 | `tag` | `u8` | little | spec | byte `3` or `23` at offset 22. |
+| 23 | 24 | `point` | `f64[3]` | little | spec | three `f64` coordinates of a point on the axis at offset 23, in metres |
+| 47 | 24 | `direction` | `f64[3]` | little | spec | three `f64` components of the unit axis direction at offset 47. |
+
+Unstated regions:
+
+- `0..8` (8 B): Object frame.
+- `10..22` (12 B): Bytes 10 and 11 vary per pick; bytes 12 through 21 are unspecified pick header fields.
 
 ## `assembly_point`
 

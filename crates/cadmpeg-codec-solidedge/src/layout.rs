@@ -815,10 +815,10 @@ pub(crate) mod parts_lite_body_name {
 pub(crate) mod assembly_plane_pick {
     /// Record length in bytes. Spec §9.7.
     pub(crate) const LEN: usize = 71;
-    /// Offset of `marker` (`u32`, little-endian). Spec §9.7.
+    /// Offset of `marker` (`u16`, little-endian). Spec §9.7.
     pub(crate) const MARKER: usize = 8;
-    /// Stated value of `marker` (`u32`). Spec §9.7.
-    pub(crate) const MARKER_VALUE: u32 = 0x4b02_280c;
+    /// Stated value of `marker` (`u16`). Spec §9.7.
+    pub(crate) const MARKER_VALUE: u16 = 0x280c;
     /// Offset of `tag` (`u8`). Spec §9.7.
     pub(crate) const TAG: usize = 22;
     /// Stated value of `tag` (`u8`). Spec §9.7.
@@ -827,6 +827,24 @@ pub(crate) mod assembly_plane_pick {
     pub(crate) const POINT: usize = 23;
     /// Offset of `normal` (`f64[3]`, little-endian). Spec §9.7.
     pub(crate) const NORMAL: usize = 47;
+}
+
+/// Byte offsets for the `assembly_axis_pick` record.
+///
+/// Spec §9.7. Record length 71 B.
+pub(crate) mod assembly_axis_pick {
+    /// Record length in bytes. Spec §9.7.
+    pub(crate) const LEN: usize = 71;
+    /// Offset of `marker` (`u16`, little-endian). Spec §9.7.
+    pub(crate) const MARKER: usize = 8;
+    /// Stated value of `marker` (`u16`). Spec §9.7.
+    pub(crate) const MARKER_VALUE: u16 = 0x280c;
+    /// Offset of `tag` (`u8`). Spec §9.7.
+    pub(crate) const TAG: usize = 22;
+    /// Offset of `point` (`f64[3]`, little-endian). Spec §9.7.
+    pub(crate) const POINT: usize = 23;
+    /// Offset of `direction` (`f64[3]`, little-endian). Spec §9.7.
+    pub(crate) const DIRECTION: usize = 47;
 }
 
 /// Byte offsets for the `assembly_point` record.

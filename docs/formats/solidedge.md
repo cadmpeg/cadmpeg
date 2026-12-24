@@ -1931,13 +1931,13 @@ this shared prefix and keeps the remaining control bytes in `unread_controls`.
 A pick object selects the entity of the referenced document that the
 relation constrains on its operand.
 
-A plane pick uses the `CLSID_JMembassy` form with `u32` marker
-`0x4B02280C` at offset 8 and byte `14` at offset 22. Its plane prefix
+A plane pick uses the `CLSID_JMembassy` form with `u16` marker
+`0x280C` at offset 8 and byte `14` at offset 22. Its plane prefix
 is 71 bytes long. All multi-byte fields are little-endian.
 
 | Offset | Field |
 | ---: | --- |
-| 8 | `u32` plane pick marker `0x4B02280C` |
+| 8 | `u16` pick marker `0x280C` |
 | 22 | byte `14` |
 | 23 | three `f64` coordinates of a point on the plane, in metres |
 | 47 | three `f64` components of the outward unit normal |
@@ -1948,12 +1948,21 @@ operand has its own plane pick. A change of the selected face changes that
 operand's point and normal. A change of occurrence placement preserves
 these local fields.
 
-An axis pick is a `CLSID_JMembassy` object with byte `3` or `23` at offset
-22. It holds three `f64` components of the unit axis direction at offset 47.
-With byte `23`, it also holds three `f64` coordinates of a point on the axis
-at offset 23, in metres. The point and direction use the local coordinates
-of the referenced document. The sign of the stored direction does not state
-whether the two placed axes of a relation are aligned or opposed.
+An axis pick is a `CLSID_JMembassy` object with `u16` marker `0x280C` at
+offset 8 and byte `3` or `23` at offset 22. It is at least 71 bytes long and
+stores three `f64` coordinates of a point on the axis at offset 23, in metres,
+and three `f64` components of the unit axis direction at offset 47. The point
+and direction use the local coordinates of the referenced document. The sign
+of the stored direction does not state whether the two placed axes of a
+relation are aligned or opposed.
+
+For an active zero-offset planar relation between two placed occurrences, the
+transformed planes are coplanar and their normals agree with flag bit `0x2`;
+the decoder emits a `Coincident` joint with `Alignment::Opposed` or
+`Alignment::Aligned`. For an active zero-offset 56-byte or 64-byte axial
+relation between two placed occurrences, the transformed axes are collinear;
+the decoder emits a `Concentric` joint without an alignment sense. Each typed
+joint retains its native `assembly_relations` record.
 
 An object of class `CLSID_JAsmPlanarConstraint` or `JAsmPlanarConstraint` is 52 bytes long and continues:
 
