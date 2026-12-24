@@ -1377,6 +1377,89 @@ fn an_older_entry_states_the_construction_role_in_a_construction_partition() {
     assert_eq!(notes(1), [true]);
 }
 
+/// The `body.construction` messages of a decode, and the node and partition of
+/// each body that the body identifiers state.
+fn construction_notes(result: &cadmpeg_ir::codec::DecodeResult) -> (Vec<String>, Vec<(u64, u64)>) {
+    use crate::loss::SolidEdgeLossCode::BodyConstruction;
+    let mut messages: Vec<String> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == BodyConstruction.note("").code)
+        .map(|loss| loss.message.clone())
+        .collect();
+    messages.sort();
+    let mut bodies: Vec<(u64, u64)> = result
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| {
+            let (_, key) = body.id.as_str().rsplit_once('#').unwrap();
+            let key: u64 = key.parse().unwrap();
+            (key & u64::from(u32::MAX), key >> 32)
+        })
+        .collect();
+    bodies.sort_unstable();
+    (messages, bodies)
+}
+
+fn roleless_note(node: u64, partition: u64) -> String {
+    format!(
+        "the body of node {node} of partition {partition} is a construction body: its \
+         construction partition holds it without the construction role"
+    )
+}
+
+#[test]
+fn each_body_of_a_construction_partition_is_named() {
+    let result = test_support::decode(test_support::document(&[(
+        "PARASOLID/CNSTRCT0.P_B",
+        test_support::two_sphere_bodies_partition(),
+    )]));
+    let (messages, bodies) = construction_notes(&result);
+    let nodes: Vec<u64> = bodies.iter().map(|body| body.0).collect();
+    assert_eq!(nodes, [2, 32]);
+    let partition = bodies[0].1;
+    assert_eq!(bodies[1].1, partition);
+    let mut expected = [roleless_note(2, partition), roleless_note(32, partition)];
+    expected.sort();
+    assert_eq!(messages, expected);
+    assert_geometry_valid(result.ir());
+}
+
+#[test]
+fn equal_nodes_of_two_construction_partitions_are_named_apart() {
+    let result = test_support::decode(test_support::document(&[
+        ("PARASOLID/CNSTRCT0.P_B", test_support::sphere_partition()),
+        ("PARASOLID/CNSTRCT1.P_B", test_support::sphere_partition()),
+    ]));
+    let (messages, bodies) = construction_notes(&result);
+    assert_eq!(bodies.len(), 2);
+    assert_eq!((bodies[0].0, bodies[1].0), (2, 2));
+    assert_ne!(bodies[0].1, bodies[1].1);
+    let mut expected = [roleless_note(2, bodies[0].1), roleless_note(2, bodies[1].1)];
+    expected.sort();
+    assert_eq!(messages, expected);
+}
+
+#[test]
+fn a_stated_construction_role_names_the_body_and_its_partition() {
+    let result = test_support::decode(test_support::document(&[(
+        "PARASOLID/CNSTRCT0.P_B",
+        test_support::role_partition("MONIKER/BODY_ID_ATTRIB", "SE 7.0.0.1 Type96"),
+    )]));
+    let (messages, bodies) = construction_notes(&result);
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(
+        messages,
+        [format!(
+            "the body of node 2 of partition {} is a construction body, not design geometry",
+            bodies[0].1
+        )]
+    );
+}
+
 #[test]
 fn a_construction_partition_does_not_change_the_design_partition() {
     use crate::loss::SolidEdgeLossCode::{BodyConstruction, PrimaryStateAssumed};

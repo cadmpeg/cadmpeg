@@ -4,14 +4,12 @@ use crate::design::decode::sheet_metal_rule_record::{self, RuleValues};
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::identity::Located;
+use crate::records::sheet_metal_settings::{RULE_GUID, SETTINGS_GUID, SETTINGS_VERSIONS};
 use cadmpeg_core::decode::{u64_from_index, View};
 use std::collections::HashMap;
 
 pub(super) type Types<'a> = HashMap<u64, (&'a str, u32)>;
 pub(super) const UNFOLD_GUID: &str = "EC187027-FF97-48A3-8031-F923807E630B";
-pub(super) const SETTINGS_GUID: &str = "E75C86D6-76D8-4F1F-BC16-AB8CB74958B0";
-pub(super) const RULE_GUID: &str = "B42ED662-8999-4C1B-A744-759D1D446D55";
-pub(super) const PRESENTATION_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 
 pub(super) fn typed(types: &Types<'_>, index: u32, guid: &str, version: u32) -> bool {
     types
@@ -86,7 +84,7 @@ pub(super) fn linked_settings_rule(
     if let Some(rule) = decoded_settings_rule(sources, owner_scope, index) {
         return Some(rule);
     }
-    settings_rule(
+    scanned_settings_rule(
         bytes,
         records,
         types,
@@ -94,21 +92,21 @@ pub(super) fn linked_settings_rule(
         owner_scope.record_index,
         owner_guid,
     )
+    .map(|rule| (rule, true))
 }
 
-pub(super) fn settings_rule(
+/// The one rule that a reference names between the prefix and the owner
+/// reference of a settings frame that is not decoded.
+fn scanned_settings_rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     types: &Types<'_>,
     index: u32,
     owner: u32,
     owner_guid: &str,
-) -> Option<(u32, bool)> {
-    if let Some(rule) = exact_settings_rule(bytes, records, types, index, owner) {
-        return Some(rule);
-    }
+) -> Option<u32> {
     let (guid, version) = *types.get(&u64::from(index))?;
-    if !guid.eq_ignore_ascii_case(SETTINGS_GUID) || !matches!(version, 1..=3) {
+    if !guid.eq_ignore_ascii_case(SETTINGS_GUID) || !SETTINGS_VERSIONS.contains(&version) {
         return None;
     }
     let mut result = None;
@@ -155,78 +153,6 @@ pub(super) fn settings_rule(
                 continue;
             }
             if result.replace(reference.value).is_some() {
-                return None;
-            }
-        }
-    }
-    result.map(|index| (index, true))
-}
-
-/// The rule of the one frame that closes, and whether it is a version-3 frame
-/// that closes only with its mask before its optional references.
-fn exact_settings_rule(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
-    types: &Types<'_>,
-    index: u32,
-    owner: u32,
-) -> Option<(u32, bool)> {
-    let (guid, version) = *types.get(&u64::from(index))?;
-    if !guid.eq_ignore_ascii_case(SETTINGS_GUID) {
-        return None;
-    }
-    let slots = match version {
-        1 => 6,
-        2 => 7,
-        3 => 9,
-        _ => return None,
-    };
-    let orders: &[bool] = if version == 3 {
-        &[false, true]
-    } else {
-        &[true]
-    };
-    let mut result = None;
-    for (start, end) in records.frames(index) {
-        let mut body = View::over_retained(bytes).child(start, end)?;
-        body.skip(11)?;
-        if body.take(10)?.iter().any(|byte| *byte != 0) {
-            continue;
-        }
-        let parsed = orders.iter().find_map(|&mask_first| {
-            let mut view = body;
-            if mask_first {
-                view.u32_le()?;
-            }
-            for _ in 0..slots {
-                if view.unread().first() == Some(&0) {
-                    view.skip(1)?;
-                } else {
-                    local(&mut view, types, None)?;
-                }
-            }
-            if !mask_first {
-                view.u32_le()?;
-            }
-            let rule = local(&mut view, types, Some(RULE_GUID))?.value;
-            if version == 3 {
-                match view.u8()? {
-                    0 if view.u8()? == 0 => {}
-                    1 if view.take(2)? == [0, 0] => {}
-                    _ => return None,
-                }
-            } else if view.take(4)? != [0; 4] {
-                return None;
-            }
-            local(&mut view, types, Some(PRESENTATION_GUID))?;
-            if view.u8()? != 0 || local(&mut view, types, None)?.value != owner || !view.is_empty()
-            {
-                return None;
-            }
-            Some((rule, version == 3 && mask_first))
-        });
-        if let Some(rule) = parsed {
-            if result.replace(rule).is_some() {
                 return None;
             }
         }

@@ -32,8 +32,8 @@ pub(crate) struct ComponentMirror {
     pub(crate) normal: UnitVector3,
 }
 
-/// Why the copies of an array are not stated.
-enum Refusal {
+/// Why the copies of an array, or their layout, are not stated.
+pub(super) enum Refusal {
     Reason(String),
     /// A failure that ends the decode.
     Stop(CodecError),
@@ -94,7 +94,9 @@ pub(crate) fn repeats_copies(property: &PropertyRecord, records: &[ProductNodeRe
 
 /// Adds to `nodes` the product record of each `Draft` array and each mirrored
 /// product of the document whose copies the file proves. An array it does not
-/// prove keeps its stored shape and is reported to `losses`.
+/// prove keeps its stored shape and is reported to `losses`. An array whose
+/// numbers give the stored placement of each copy is also a pattern of
+/// `nodes`; one whose numbers do not is reported.
 ///
 /// # Errors
 ///
@@ -194,6 +196,29 @@ pub(crate) fn transfer<'a>(
                 nodes.unplaced.insert(record.object.clone());
             }
             Placed::Unknown => {}
+        }
+    }
+    for record in &records {
+        if record.element_transforms().len() < 2 {
+            continue;
+        }
+        match super::array_layout::read(record, document.owned(&record.object)) {
+            Ok(pattern) => {
+                if pattern.layout.is_full_turn() {
+                    losses.push(FreecadLossCode::FeatureArrayFullTurnAssumed.note(format!(
+                        "array {}: an Angle of 360 degrees is read as a full turn of NumberPolar equal steps",
+                        record.object
+                    )));
+                }
+                nodes.patterns.push(pattern);
+            }
+            Err(Refusal::Reason(reason)) => {
+                losses.push(FreecadLossCode::FeatureArrayLayoutUnstated.note(format!(
+                    "array {} is stated as placed copies and not as a pattern: {reason}",
+                    record.object
+                )));
+            }
+            Err(Refusal::Stop(error)) => return Err(error),
         }
     }
     nodes.records.extend(records);
@@ -536,7 +561,7 @@ fn mirror(object: &str, owned: &[&PropertyRecord]) -> Option<(ComponentMirror, L
     ))
 }
 
-fn vector(property: &PropertyRecord) -> Option<Vector3> {
+pub(super) fn vector(property: &PropertyRecord) -> Option<Vector3> {
     let [value] = property.values() else {
         return None;
     };

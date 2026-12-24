@@ -33,9 +33,109 @@ mod sealed {
 
 /// The kind of element that a construction builds. Its `Value` is the
 /// construction's resolved value.
-pub trait ConstructionKind: sealed::Sealed {
+pub trait ConstructionKind: sealed::Sealed + Sized {
     /// The value that a construction of this kind resolves to.
     type Value: Debug + Clone + PartialEq + Serialize + DeserializeOwned;
+
+    /// The kind, as a value.
+    const KIND: Kind;
+
+    /// The construction, by its kind.
+    fn view(construction: &Construction<Self>) -> ConstructionView<'_>;
+}
+
+/// The kind of element a construction builds, as a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A point.
+    Point,
+    /// A direction.
+    Direction,
+    /// An axis.
+    Axis,
+    /// A plane.
+    Plane,
+    /// A coordinate frame.
+    Frame,
+    /// A curve.
+    Curve,
+}
+
+impl Kind {
+    /// The kind's name in a finding.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Point => "point",
+            Self::Direction => "direction",
+            Self::Axis => "axis",
+            Self::Plane => "plane",
+            Self::Frame => "frame",
+            Self::Curve => "curve",
+        }
+    }
+}
+
+/// A borrowed construction, by its kind.
+#[derive(Debug, Clone, Copy)]
+pub enum ConstructionView<'a> {
+    /// A point construction.
+    Point(&'a Construction<kinds::Point>),
+    /// A direction construction.
+    Direction(&'a Construction<kinds::Direction>),
+    /// An axis construction.
+    Axis(&'a Construction<kinds::Axis>),
+    /// A plane construction.
+    Plane(&'a Construction<kinds::Plane>),
+    /// A frame construction.
+    Frame(&'a Construction<kinds::Frame>),
+    /// A curve construction.
+    Curve(&'a Construction<kinds::Curve>),
+}
+
+macro_rules! each_kind {
+    ($view:expr, $construction:ident => $body:expr) => {
+        match $view {
+            ConstructionView::Point($construction) => $body,
+            ConstructionView::Direction($construction) => $body,
+            ConstructionView::Axis($construction) => $body,
+            ConstructionView::Plane($construction) => $body,
+            ConstructionView::Frame($construction) => $body,
+            ConstructionView::Curve($construction) => $body,
+        }
+    };
+}
+
+impl<'a> ConstructionView<'a> {
+    pub(crate) const fn kind(self) -> Kind {
+        match self {
+            Self::Point(_) => Kind::Point,
+            Self::Direction(_) => Kind::Direction,
+            Self::Axis(_) => Kind::Axis,
+            Self::Plane(_) => Kind::Plane,
+            Self::Frame(_) => Kind::Frame,
+            Self::Curve(_) => Kind::Curve,
+        }
+    }
+
+    pub(crate) fn inputs(self) -> &'a [ConstructionInput] {
+        each_kind!(self, construction => &construction.inputs)
+    }
+
+    pub(crate) fn after(self) -> &'a [PostStep] {
+        each_kind!(self, construction => &construction.after)
+    }
+
+    pub(crate) fn solution(self) -> Option<u32> {
+        each_kind!(self, construction => construction.solution)
+    }
+
+    pub(crate) fn has_resolved(self) -> bool {
+        each_kind!(self, construction => construction.resolved.is_some())
+    }
+
+    pub(crate) fn resolved_in(self) -> Vec<&'a ConfigurationId> {
+        each_kind!(self, construction => construction.resolved_in.keys().collect())
+    }
 }
 
 /// The construction kinds: marker types, distinct from the geometry records
@@ -44,7 +144,10 @@ pub mod kinds {
     #[cfg(feature = "schema")]
     use schemars::JsonSchema;
 
-    use super::{AxisValue, ConstructionKind, CurveValue, FrameValue, PlaneValue};
+    use super::{
+        AxisValue, Construction, ConstructionKind, ConstructionView, CurveValue, FrameValue, Kind,
+        PlaneValue,
+    };
     use crate::units::FinitePoint3;
     use crate::units::UnitVector3;
 
@@ -59,6 +162,12 @@ pub mod kinds {
             impl super::sealed::Sealed for $name {}
             impl ConstructionKind for $name {
                 type Value = $value;
+
+                const KIND: Kind = Kind::$name;
+
+                fn view(construction: &Construction<Self>) -> ConstructionView<'_> {
+                    ConstructionView::$name(construction)
+                }
             }
         )*};
     }
@@ -294,6 +403,19 @@ pub enum AnyConstruction {
     Frame(Construction<kinds::Frame>),
     /// A curve construction.
     Curve(Construction<kinds::Curve>),
+}
+
+impl AnyConstruction {
+    pub(crate) const fn view(&self) -> ConstructionView<'_> {
+        match self {
+            Self::Point(construction) => ConstructionView::Point(construction),
+            Self::Direction(construction) => ConstructionView::Direction(construction),
+            Self::Axis(construction) => ConstructionView::Axis(construction),
+            Self::Plane(construction) => ConstructionView::Plane(construction),
+            Self::Frame(construction) => ConstructionView::Frame(construction),
+            Self::Curve(construction) => ConstructionView::Curve(construction),
+        }
+    }
 }
 
 /// The subject and the relation of a construction input.
@@ -615,8 +737,22 @@ impl FrameValue {
         normal: FiniteVector3,
         u_axis: FiniteVector3,
     ) -> Option<Self> {
-        let z_axis = UnitVector3::normalized_nonzero(normal)?;
-        let x_axis = UnitVector3::normalized_nonzero(u_axis)?;
+        Self::from_axes(
+            origin,
+            UnitVector3::normalized_nonzero(normal)?,
+            UnitVector3::normalized_nonzero(u_axis)?,
+        )
+    }
+
+    /// The right-handed frame of a z axis and an x axis perpendicular to it,
+    /// or `None` where the two are parallel. The y axis is computed; the
+    /// given axes keep their components.
+    #[must_use]
+    pub fn from_axes(
+        origin: FinitePoint3,
+        z_axis: UnitVector3,
+        x_axis: UnitVector3,
+    ) -> Option<Self> {
         let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?;
         Some(Self {
             origin,

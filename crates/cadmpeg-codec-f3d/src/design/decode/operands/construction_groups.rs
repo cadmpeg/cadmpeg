@@ -5,7 +5,7 @@ use super::extrude_roles::{assign_extrude_face_roles, assign_slotted_extrude_fac
 use super::extrude_selections::parse_extrude_identity_member;
 use super::face_operand_frames::has_typed_edge_treatment_group;
 use super::face_sources::indexed_operand_headers;
-use crate::bytes::{lp_ascii_filtered_view, matrix_rows_at, take_reference};
+use crate::bytes::{lp_ascii_filtered_view, take_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::record::{recover, DesignRecord};
 use crate::design::decode::scopes::extrude::{
@@ -13,6 +13,7 @@ use crate::design::decode::scopes::extrude::{
 };
 use crate::design::decode::scopes::parameter_scope::payload_prologue;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::ids::native_stream;
@@ -1135,13 +1136,6 @@ pub(super) fn parse_construction_operand_dual_transform(
             second_transform_offset: u64::try_from(second_at).ok()?,
         },
     )
-}
-
-pub(super) fn rigid_transform_at(
-    bytes: &[u8],
-    at: usize,
-) -> Option<crate::records::sketch_placement::SketchPlacementMatrix> {
-    matrix_rows_at(bytes, at)?.try_into().ok()
 }
 
 /// Take one reference naming a record of the same segment, advancing `at` past

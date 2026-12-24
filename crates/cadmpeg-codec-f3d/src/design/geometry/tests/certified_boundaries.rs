@@ -93,16 +93,37 @@ fn certified_pieces_separated_matches_every_pair_test() {
 fn certified_pieces_separated_rejects_exact_lines_that_share_an_endpoint() {
     let shared = Point2::new(1.0, 1.0);
     let left = [super::super::CertifiedPiece::Exact(
-        super::super::ProfileBoundarySegment::Line {
+        cadmpeg_ir::math::planar::segment::PlanarSegment::Line {
             start: Point2::new(0.0, 0.0),
             end: shared,
         },
     )];
     let right = [super::super::CertifiedPiece::Exact(
-        super::super::ProfileBoundarySegment::Line {
+        cadmpeg_ir::math::planar::segment::PlanarSegment::Line {
             start: shared,
             end: Point2::new(2.0, 0.0),
         },
     )];
     assert!(!super::super::certified_pieces_separated(&left, &right));
+}
+
+#[test]
+fn certified_loops_apart_are_disjoint_and_nested_or_crossing_ones_are_not() {
+    use super::super::{CertifiedProfileLoop, ProfileBoundary};
+    let loop_at = |offset: f64, scale: f64| {
+        let vertices =
+            triangle().map(|at| Point2::new(offset + scale * at.u, offset + scale * at.v));
+        ProfileBoundary::CertifiedLoop(CertifiedProfileLoop::from_vertices(&vertices).unwrap())
+    };
+    let first = loop_at(0.0, 1.0);
+    for (offset, scale, apart) in [
+        (5.0, 1.0, true),
+        (-0.5, 0.1, true),
+        (0.5, 0.2, false),
+        (0.5, 1.0, false),
+    ] {
+        let other = loop_at(offset, scale);
+        assert_eq!(first.is_provably_disjoint(&other), apart, "{offset}");
+        assert_eq!(other.is_provably_disjoint(&first), apart, "{offset}");
+    }
 }
