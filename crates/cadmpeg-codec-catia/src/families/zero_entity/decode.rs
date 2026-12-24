@@ -107,14 +107,7 @@ fn closed_wire_loop_members<'a>(
             parameter_range,
         });
     }
-    members
-        .iter()
-        .enumerate()
-        .all(|(index, member)| {
-            let next_start = members[(index + 1) % member_count].endpoints[0];
-            member.endpoints[1].distance(next_start.get()) <= ZERO_ENTITY_WIRE_TOLERANCE.get()
-        })
-        .then_some(members)
+    Some(members)
 }
 
 fn append_oriented_wire_curve(

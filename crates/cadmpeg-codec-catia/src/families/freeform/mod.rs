@@ -2639,22 +2639,25 @@ fn attach_closed_two_edge_face(
             geometry: closed.edges[index].geometry.clone(),
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
         });
+        let against = (index == 0 || !same_order) == reverse_loop;
+        let pcurve_use = PcurveUse::over(
+            pcurve_ids[index].clone(),
+            closed.edges[index].range,
+            against,
+        )
+        .map_err(cadmpeg_core::CodecError::malformed)?;
         admission.charge()?;
         ir.geometry.coedges.push(Coedge {
             id: coedge_ids[index].clone(),
             owner_loop: loop_id.clone(),
             edge: edge_ids[index].clone(),
             radial_next: coedge_ids[index].clone(),
-            sense: if (index == 0 || !same_order) == reverse_loop {
+            sense: if against {
                 Sense::Reversed
             } else {
                 Sense::Forward
             },
-            pcurves: vec![PcurveUse {
-                pcurve: pcurve_ids[index].clone(),
-                isoparametric: None,
-                parameter_range: None,
-            }],
+            pcurves: vec![pcurve_use],
             use_curve: None,
         });
     }
@@ -3973,6 +3976,7 @@ fn append_resolved_consolidated_surface_curves(
                     binding_counts.partner_face_pcurve_pairs += 1;
                 }
                 binding_counts.standard_face_pcurves += partner_pcurves.coedges.len();
+                // Each geometry already runs in the direction of its coedge.
                 for (coedge_index, geometry) in partner_pcurves.coedges {
                     let pcurve_id = crate::resource::compose_index_id(
                         &cadmpeg_ir::identity_namespace!(
@@ -4005,11 +4009,12 @@ fn append_resolved_consolidated_surface_curves(
                         ),
                     });
                     ir.geometry.coedges[coedge_index].pcurves.push(
-                        cadmpeg_ir::topology::PcurveUse {
-                            pcurve: pcurve_id,
-                            isoparametric: None,
-                            parameter_range: None,
-                        },
+                        PcurveUse::over(
+                            pcurve_id,
+                            resolved.block.parameters.range.endpoints(),
+                            false,
+                        )
+                        .map_err(cadmpeg_core::CodecError::malformed)?,
                     );
                     annotations.derived(&ir.geometry.coedges[coedge_index].id, "pcurves")?;
                 }
