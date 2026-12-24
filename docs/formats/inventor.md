@@ -1562,7 +1562,7 @@ The feature label names the external source document when its text, or the text 
 
 ### 13.5 Attached plates and bend properties
 
-A Corner Seam feature has a 20-slot property list. Its native sheet-metal form retains the source kind and the selected edges. The Corner Seam slots are:
+A Corner Seam feature has a 20-slot property list. The Corner Seam slots are:
 
 | Slot | Operand |
 | ---: | --- |
@@ -1579,7 +1579,19 @@ A Corner Seam feature has a 20-slot property list. Its native sheet-metal form r
 
 The slot-0 enumeration combines seam option and gap measurement. Its readings are no overlap with maximum gap, no overlap with face/edge distance, and overlap. Slot 1 reverses the overlap side. Slot 18 stores the overlap ratio as a scalar parameter. Slot 13 selects round, square, tear, trim to bend, linear weld, or arc weld relief. Slot 12 stores the relief size independently of the selected shape.
 
-The native sheet-metal options retain seam option, overlap side and ratio, gap and gap measurement, relief shape and size, and the selected edges. Length and ratio operands retain their parameter bindings. The auxiliary length and the remaining Boolean controls retain their source slot roles.
+The reader states the seam as `CornerSeam` when all of these conditions hold:
+
+- The property list has 20 slots.
+- Slot 5 resolves to exactly two distinct generated edges of features that precede the seam in the history. One edge item can list both selectors, or two edge items can list one each.
+- Slot 0 is `(8, 0)`, `(8, 3)`, or `(8, 6)`.
+- Slot 3 is a stored nonnegative length.
+- Slot 13 is a relief enumeration of type 304 or 501. For values 100 and 101, slot 12 is a stored positive length.
+
+Otherwise the seam keeps its native sheet-metal kind, and `feature.corner-seam-native` names a condition that fails.
+
+Seam values `(8, 0)` and `(8, 3)` read as a butt seam with the slot-3 gap. Seam value `(8, 6)` reads as an overlap seam with that gap. Relief value 100 reads as a round relief with the slot-12 diameter, 101 as a square relief with the slot-12 width, 102 as a tear, and 103 as trim to bend. The reader takes the two edges as the two walls of one corner and charges `feature.corner-seam-pairing-assumed`. An overlap, and a stated seam with the face/edge measure `(8, 0)`, charge `feature.corner-seam-gap-measure-assumed`. Every Corner Seam charges `feature.corner-seam-controls-assumed`. That loss also names the overlapping wall of an overlap seam and each other relief value, which the seam leaves unstated.
+
+The options of the sheet-metal operation retain the seam option, overlap side and ratio, gap and gap measurement, relief shape and size, and the selected edges. Length and ratio operands retain their parameter bindings. The auxiliary length and the remaining Boolean controls retain their source slot roles.
 
 The flange corner control below configures a child corner. A separate Corner Seam stores its controls in its own property slots.
 
@@ -1727,7 +1739,7 @@ In the standalone form, `thickness` is the sheet thickness and `radius` is the i
 
 The contour bend has the 11-property form. Slots 0, 3, 4, 7, and 9 are the same references as plate slots 7, 4, 10, 11, and 15. Slot 1 is the attachment radius reference and slot 2 is the attachment thickness reference. Slot 5 is null, slot 6 is a feature-dimension list, slot 8 is bend scalar 6 with state 1, and slot 10 is Boolean true. The contour corner has the seven-property form. Its slots 0, 3, 4, and 6 are the same references as plate slots 9, 12, 0, and 15; slots 1 and 5 are null; slot 2 is a feature-dimension list.
 
-For plate-side enumeration `(2, 0)` and contour attachment modes `(9, 1)` and `(9, 4)`, the thickness extends opposite the consumed sketch plane normal crossed with the tangent of the first selected profile curve in its stored direction. The profile curves follow the slot-0 wire order.
+For plate-side enumeration `(2, 0)` and contour attachment modes `(9, 1)` and `(9, 4)`, the thickness extends opposite the consumed sketch plane normal crossed with the tangent of the first selected profile curve in its stored direction. The profile curves follow the slot-0 wire order. Plate-side enumeration `(2, 1)` reads as the other side and charges `feature.sheet-metal-contour-side-assumed`. Another value keeps the contour flange native.
 
 A standalone contour flange makes one sheet. The open profile is the ordered chain of whole curves of the consumed sketch that the slot-0 wire edges run along. The sheet travels from the profile plane along slot 1 by the slot-3 length. Its thickness is the attachment thickness, and the bends at the profile vertices have the attachment radius as inside radius. The bend and corner children store the bend and corner operands of that one sheet. They make no separate body: the plate, bend, and corner refer to one result collection.
 
@@ -1747,7 +1759,7 @@ Feature-label classes `7f588068b74378a0559515946f7a1c12`, `852f6bb0d411db6f60004
 
 Each attachment selection wrapper selects an edge collection. Each edge item in that collection stores its ordered edge-selector source indexes. One wrapper can select several edges. The reader keeps this order for an attached plate and its paired bend. Several wrappers and several selectors in one edge item are permitted. Each selector must be distinct. When no generated name or stored input revision resolves the selection, a direct stored selector and its sampled edge geometry retain a native integer pick with a witness. The pick does not assert a resolved topology identity. A stored native pick does not require its selector generators to resolve to preceding neutral features. The selector and witness remain available when a generator stays native. The direct selector must name the selected edge item, and the stored selectors must name the same body reference and body source index. A missing selector, repeated selector, mismatched item, or different body refuses this form with the attachment-edge-name reason. A missing resolved identity alone does not make the plate a plain wall. When the local relief enumeration has the document-style domain but a different value, the reader assumes `style_default`, keeps the stored relief dimensions, and charges `feature.sheet-metal-relief-style-assumed`. The loss names the local and document-style enumeration pairs. It does not assign an established geometric meaning to the local form. A different enumeration domain still refuses the relief. The paired bend names the plate and repeats its ordered attachment picks; it keeps the stored inside radius, relief, and transition. The flange owns one bend feature independently of the number of selected edges. The corner control and selections are shared operands, not references to the parent flange. The corner result collection has a distinct identity or repeats the plate result collection. Distinct collections can contain the same surface-body member. The ordered flange children and label participants identify the owning plate, bend, and corner.
 
-The unchanged corner form has one or more selected attachment edges and the shared plate/bend/corner operands above. Each edge selector selects an edge of the preceding sheet: one persistent generated edge through the naming join in section 13, or one stored edge revision through the matching attribute of the selector in section 13. The six-property form repeats plate slot 6 as its result-body property. The seven-property form repeats plate slot 15 as its result collection. Its corner form is type 8 value 3, its option is true, and its raw word is 0. Its control and relief enumerations are one of:
+The unchanged corner form has one or more selected attachment edges and the shared plate/bend/corner operands above. Each edge selector selects an edge of the preceding sheet: one persistent generated edge through the naming join in section 13, or one stored edge revision through the matching attribute of the selector in section 13. The six-property form repeats plate slot 6 as its result-body property. The seven-property form repeats plate slot 15 as its result collection. Its corner form is type 8 value 3, its option is true, and its raw word is 0. The unchanged body is settled for these control and relief enumerations:
 
 | Control | Relief form | Secondary form |
 | --- | --- | --- |
@@ -1755,17 +1767,9 @@ The unchanged corner form has one or more selected attachment edges and the shar
 | true | 501:103 | 501:303 |
 | false | 501:100 | 501:303 |
 
-The same form also reads with these control and relief enumerations:
+Each other control, relief, and secondary combination, and corner form type 8 value 5 with any combination, also reads as unchanged. For these the unchanged body is the most likely reading. The reader applies it and charges `feature.corner-treatment-assumed` for each corner, because the construction that these forms select is open (DE-08). All other conditions of the form apply to them. Another corner form keeps the corner native.
 
-| Control | Relief form | Secondary form |
-| --- | --- | --- |
-| true | 501:7 | 501:301 |
-| false | 501:102 | 501:303 |
-| true | 501:7 | 501:303 |
-
-For these three rows the unchanged body is the most likely reading. The reader applies it and charges `feature.corner-treatment-assumed` for each corner, because the construction that these forms select is open (DE-08). All other conditions of the form apply to them.
-
-The plate, bend, and corner occupy active positions in the document model history. The corner source index occurs in no generated-name attribute in the current carrier or its stored construction-history revisions. The record framing covers the carrier and archive, and each generated name uses a source-name prefix defined in this section or section 13. The corner leaves the input body geometry and topology unchanged. Its gap, size, Jacobi radius, and other control operands remain stored values. The paired bend must select the same number of resolved attachment edges as the corner operands. Empty and unresolved attachments do not supply this proof. Complete absence of the corner source from generated names covers all selected attachments, not only the first. For one edge this absence settles the form of the first table. For more than one edge the unchanged body is the most likely reading: the reader applies it and charges `feature.corner-unchanged-edges-assumed`, because the pairing of each edge with a bend region is open (DE-08). A generated face or edge name for the corner prevents this reading. The number of generic bend children alone does not identify this form. A corner between two walls requires stored selections for both walls and a stored seam form, gap, relief, and overlap side before it can become `CornerSeam`; the attachment-edge count alone does not identify a seam.
+The plate, bend, and corner occupy active positions in the document model history. The corner source index occurs in no generated-name attribute in the current carrier or its stored construction-history revisions. The record framing covers the carrier and archive, and each generated name uses a source-name prefix defined in this section or section 13. The corner leaves the input body geometry and topology unchanged. Its gap, size, Jacobi radius, and other control operands remain stored values. The paired bend must select the same number of resolved attachment edges as the corner operands. Empty and unresolved attachments do not supply this proof. Complete absence of the corner source from generated names covers all selected attachments, not only the first. For one edge this absence settles the forms of the table above. For more than one edge the unchanged body is the most likely reading: the reader applies it and charges `feature.corner-unchanged-edges-assumed`, because the pairing of each edge with a bend region is open (DE-08). A generated face or edge name for the corner prevents this reading. The number of generic bend children alone does not identify this form. A corner between two walls requires stored selections for both walls and a stored seam form, gap, relief, and overlap side before it can become `CornerSeam`; the attachment-edge count alone does not identify a seam.
 
 The ten-property hem form uses slots 0 through 9 for plate-profile selection, direction, thickness parameter, control `e5b810b3d411a37a600050aa9dccefb0`, edge collection, bend relief, body selector `83aadad54f4375dacd1003b260a8a422`, feature dimensions, transition, and bend scalar control. The hem is a separate labeled generic feature.
 
