@@ -289,6 +289,71 @@ fn a_one_sided_partial_turn_with_a_read_payload_keeps_the_equal_spacing_assumpti
     ));
 }
 
+/// A circular pattern whose stored axis an entity of `kind` supplies.
+fn about_entity(kind: u32, count: u32, degrees: f64, payload: Option<(bool, Vec<u32>)>) -> Stated {
+    use crate::records::feature::patterns::DesignCircularPatternAxis;
+    let mut scope = circular_with(count, degrees.to_radians(), payload, false);
+    let construction = scope.circular_pattern_construction_mut().unwrap();
+    let DesignCircularPatternAxis::Inline { entity_kind, .. } = &mut construction.axis else {
+        panic!("expected a stored line")
+    };
+    *entity_kind = Some(kind);
+    stated_with_one_seed(scope)
+}
+
+/// The sense of travel about a face (6), a circular edge (9) and a sketch
+/// circle or arc (11) is an assumption (DR-338). The stated axis stays.
+#[test]
+fn the_sense_of_travel_about_an_entity_with_its_own_axis_is_assumed() {
+    let code = F3dLossCode::FeatureCircularPatternControlsAssumed;
+    for (kind, entity) in [
+        (6, "the axis of a face (DR-338)"),
+        (9, "the axis of a circular edge (DR-338)"),
+        (11, "the axis of a sketch circle or arc (DR-338)"),
+    ] {
+        let one_sided = about_entity(kind, 3, 90.0, Some((false, vec![])));
+        assert!(noted_with(&one_sided, code, entity));
+        assert_eq!(axis_sense(&one_sided).0, Some(1.0));
+        let unpaired = about_entity(kind, 4, 90.0, Some((true, vec![])));
+        assert!(noted_with(&unpaired, code, entity));
+        assert_eq!(axis_sense(&unpaired).0, Some(-1.0));
+    }
+    for kind in [7, 8, 10] {
+        let stated = about_entity(kind, 3, 90.0, Some((false, vec![])));
+        assert!(!noted_with(&stated, code, "counterclockwise"), "{kind}");
+    }
+}
+
+/// The assumption is charged where the reversed sense places other instances.
+#[test]
+fn the_assumed_sense_of_travel_is_charged_where_it_decides_a_placement() {
+    for (count, degrees, payload, charged) in [
+        (2, 90.0, Some((false, vec![])), true),
+        (3, -90.0, Some((false, vec![])), true),
+        (3, 90.0, None, true),
+        (4, 360.0, Some((false, vec![3])), true),
+        (5, 90.0, Some((true, vec![2])), true),
+        (2, 180.0, Some((false, vec![])), false),
+        (3, 240.0, Some((false, vec![])), false),
+        (4, 360.0, Some((false, vec![])), false),
+        (4, 360.0, Some((true, vec![])), false),
+        (5, 90.0, Some((true, vec![])), false),
+        (1, 90.0, Some((false, vec![])), false),
+    ] {
+        let label = format!("{count} over {degrees}, {payload:?}");
+        let stated = about_entity(9, count, degrees, payload);
+        assert_eq!(
+            noted_with(
+                &stated,
+                F3dLossCode::FeatureCircularPatternControlsAssumed,
+                "counterclockwise about the stored displacement"
+            ),
+            charged,
+            "{label}"
+        );
+    }
+}
+
 #[test]
 fn a_circular_pattern_without_a_read_payload_assumes_equal_spacing() {
     let unread = stated_with_one_seed(circular_with(6, std::f64::consts::TAU, None, false));

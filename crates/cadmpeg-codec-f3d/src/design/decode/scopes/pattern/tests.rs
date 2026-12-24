@@ -124,6 +124,7 @@ fn circular_pattern_axis_prefers_one_inline_carrier() {
         origin_offset: 29,
         direction: cadmpeg_ir::units::UnitVector3::Z_AXIS,
         direction_offset: 53,
+        entity_kind: None,
     };
 
     let historical_only = [CircularPatternAxisCandidate {
@@ -393,6 +394,7 @@ fn run_pattern_constructions_fixture() {
                 )
                 .expect("unit axis"),
                 direction_offset: u64_from_index(axis_start + 49),
+                entity_kind: Some(9),
             },
             axis_record_index,
             selection_record_index,

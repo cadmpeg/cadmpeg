@@ -26,6 +26,7 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::mirror::DesignMirrorConstruction;
 use crate::records::feature::patterns::{
     DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignPathPatternSettings,
+    AXIS_OF_CIRCULAR_EDGE, AXIS_OF_CIRCULAR_SKETCH_CURVE, AXIS_OF_FACE,
 };
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::identity::Located;
@@ -36,6 +37,8 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 const SEEDS: &str = "the seeds";
 const MIRROR_PLANE: &str = "the mirror plane";
 const STITCH_TOLERANCE: &str = "the stitch tolerance";
+/// Largest deviation in radians of an angle that closes a full turn.
+const EPS_FULL_TURN: f64 = 1e-9;
 
 pub(super) fn pattern(
     seeds: PatternSeeds,
@@ -271,6 +274,44 @@ fn separator_decides(stored: &DesignCircularPatternConstruction, full: bool) -> 
                 .is_some_and(|keys| !keys.value.is_empty()))
 }
 
+/// The entity that supplies the axis, where the sense in which the instances
+/// turn about the stored displacement is open (DR-338).
+fn open_sense(stored: &DesignCircularPatternConstruction) -> Option<&'static str> {
+    let DesignCircularPatternAxis::Inline { entity_kind, .. } = &stored.axis else {
+        return None;
+    };
+    match *entity_kind {
+        Some(AXIS_OF_FACE) => Some("a face"),
+        Some(AXIS_OF_CIRCULAR_EDGE) => Some("a circular edge"),
+        Some(AXIS_OF_CIRCULAR_SKETCH_CURVE) => Some("a sketch circle or arc"),
+        _ => None,
+    }
+}
+
+/// Whether the reversed sense of travel places other instances. It places the
+/// same ones where no instance is suppressed and the instances close a full
+/// turn or lie evenly on both sides of the seed.
+fn sense_decides(stored: &DesignCircularPatternConstruction, angle: f64, full: bool) -> bool {
+    if stored
+        .suppressed
+        .as_ref()
+        .is_some_and(|keys| !keys.value.is_empty())
+    {
+        return true;
+    }
+    let count = f64::from(stored.count.get());
+    // One further step after the last instance leads back to the seed.
+    let closed =
+        (angle * count - std::f64::consts::TAU * (count - 1.0)).abs() <= EPS_FULL_TURN * count;
+    let balanced = stored
+        .symmetric
+        .as_ref()
+        .is_some_and(|symmetric| symmetric.value)
+        && !stored.count.get().is_multiple_of(2);
+    let seed_alone = stored.count.get() == 1;
+    !(full || closed || balanced || seed_alone)
+}
+
 /// Whether a symmetric pattern has a negative total angle.
 fn sides_exchanged(stored: &DesignCircularPatternConstruction) -> bool {
     stored.angle.get() < 0.0
@@ -317,7 +358,6 @@ fn circle(
     instances: &mut Vec<InstanceOverride>,
     source: &mut Source<'_>,
 ) -> CircularLayout {
-    const EPS_FULL_TURN: f64 = 1e-9;
     let angle = stored.angle.abs().get();
     let full = (angle - std::f64::consts::TAU).abs() <= EPS_FULL_TURN;
     let separator = separator_decides(stored, full);
@@ -336,6 +376,14 @@ fn circle(
             F3dLossCode::FeatureCircularPatternControlsAssumed,
             format_args!(
                 "the instances are assumed to have equal spacing{travel}{sides} (DR-1030)"
+            ),
+        );
+    }
+    if let Some(entity) = open_sense(stored).filter(|_| sense_decides(stored, angle, full)) {
+        source.assume(
+            F3dLossCode::FeatureCircularPatternControlsAssumed,
+            format_args!(
+                "a positive total angle is assumed to turn counterclockwise about the stored displacement of the axis of {entity} (DR-338)"
             ),
         );
     }

@@ -19,6 +19,7 @@ fn a_solved_axis_record_takes_precedence_over_an_extended_frame() {
             origin_offset: 29,
             direction: cadmpeg_ir::units::UnitVector3::Z_AXIS,
             direction_offset: 53,
+            entity_kind: None,
         },
         axis_record_index,
         selection_record_index: axis_record_index + 3,
@@ -67,6 +68,7 @@ fn circular_pattern_axis_reads_the_spacing_direction_frame() {
                 )
                 .unwrap(),
                 direction_offset: 49,
+                entity_kind: Some(7),
             }
         )
     );
@@ -85,17 +87,32 @@ fn circular_pattern_axis_reads_the_spacing_direction_frame() {
 /// Entity kind 6 is a face, 9 a circular edge, and 11 a sketch circle or arc.
 #[test]
 fn a_face_or_a_circular_curve_states_the_axis_of_the_spacing_frame() {
+    use crate::records::feature::patterns::DesignCircularPatternAxis;
     let mut bytes = spacing_direction_frame();
     let parse = |bytes: &[u8]| {
         super::super::exact_extended_circular_pattern_axis(bytes, 0, 221, 20, 23, 10)
     };
-    let expected = parse(&bytes);
-    assert!(expected.is_some());
+    let Some(DesignCircularPatternAxis::Inline {
+        origin,
+        origin_offset,
+        direction,
+        direction_offset,
+        ..
+    }) = parse(&bytes)
+    else {
+        panic!("inline axis expected")
+    };
     for (kind, admitted) in [(6, true), (9, true), (11, true), (5, false), (12, false)] {
         bytes[89] = kind;
         assert_eq!(
             parse(&bytes),
-            expected.as_ref().filter(|_| admitted).cloned()
+            admitted.then_some(DesignCircularPatternAxis::Inline {
+                origin,
+                origin_offset,
+                direction,
+                direction_offset,
+                entity_kind: Some(u32::from(kind)),
+            })
         );
         assert!(
             super::super::exact_rectangular_pattern_direction(&bytes, 0, 221, 20, 23, 10).is_none()
@@ -121,6 +138,7 @@ fn circular_axis_control_seven_reads_the_unpadded_direction_frame() {
                 origin_offset: 25,
                 direction: cadmpeg_ir::units::UnitVector3::Y_AXIS,
                 direction_offset: 49,
+                entity_kind: Some(7),
             }
         )
     );

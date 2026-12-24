@@ -1150,6 +1150,7 @@ pub(super) fn circular_with(
             origin_offset: 0,
             direction: UnitVector3::Z_AXIS,
             direction_offset: 0,
+            entity_kind: Some(7),
         },
         axis_record_index: 13,
         selection_record_index: 14,

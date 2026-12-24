@@ -277,13 +277,6 @@ fn exact_rectangular_pattern_direction(
 /// Length of a plain local reference with its zero tail.
 const PLAIN_REFERENCE_LEN: usize = 11;
 
-/// Entity kind of a circular-pattern axis that a face of revolution supplies.
-const AXIS_OF_FACE: u32 = 6;
-/// Entity kind of a circular-pattern axis that a circular edge supplies.
-const AXIS_OF_CIRCULAR_EDGE: u32 = 9;
-/// Entity kind of a circular-pattern axis that a sketch circle or arc supplies.
-const AXIS_OF_CIRCULAR_SKETCH_CURVE: u32 = 11;
-
 fn exact_pattern_direction_frame(
     bytes: &[u8],
     start: usize,
@@ -316,11 +309,12 @@ fn exact_pattern_direction_frame(
             1
         }
         (spacing::LEN, 7 | 8 | 10) if bytes.get(start + spacing::SPACING_FLAG) == Some(&0) => 1,
-        (spacing::LEN, AXIS_OF_FACE | AXIS_OF_CIRCULAR_EDGE | AXIS_OF_CIRCULAR_SKETCH_CURVE)
-            if circular_axis && bytes.get(start + spacing::SPACING_FLAG) == Some(&0) =>
-        {
-            1
-        }
+        (
+            spacing::LEN,
+            patterns::AXIS_OF_FACE
+            | patterns::AXIS_OF_CIRCULAR_EDGE
+            | patterns::AXIS_OF_CIRCULAR_SKETCH_CURVE,
+        ) if circular_axis && bytes.get(start + spacing::SPACING_FLAG) == Some(&0) => 1,
         (compact::LEN, 7 | 8)
         | (compact_extent::LEN, 8 | 10)
         | (linked::LEN, 7)
@@ -1630,6 +1624,7 @@ fn exact_circular_pattern_axis(
         u64::try_from(start.checked_add(25)?).ok()?,
         displacement,
         u64::try_from(start.checked_add(49)?).ok()?,
+        View::u32_le_at(bytes, start + 89),
     )
 }
 
@@ -1667,6 +1662,7 @@ fn exact_extended_circular_pattern_axis(
         record.origin_offset,
         record.displacement.map(FiniteReal::get),
         record.displacement_offset,
+        Some(record.entity_kind),
     )
 }
 
