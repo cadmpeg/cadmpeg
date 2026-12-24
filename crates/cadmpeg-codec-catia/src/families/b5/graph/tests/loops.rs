@@ -111,11 +111,11 @@ fn bind_edge_vertices(
     geometry: &B5PcurveContext<'_>,
     points: &[cadmpeg_ir::units::FinitePoint3],
 ) -> BTreeMap<u32, [usize; 2]> {
-    crate::test_support::with_service_context(|ctx| {
-        let endpoints = super::super::member_endpoints(ctx, loops, geometry)?;
-        Ok(super::super::bind_edge_vertices(loops, &endpoints, points))
+    let endpoints = crate::test_support::with_service_context(|ctx| {
+        super::super::member_endpoints(ctx, loops, geometry)
     })
-    .expect("bind edge vertices")
+    .expect("lift the member endpoints");
+    super::super::bind_edge_vertices(loops, &endpoints, points)
 }
 
 fn bind_native_vertices(
