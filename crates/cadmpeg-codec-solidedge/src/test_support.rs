@@ -1382,6 +1382,8 @@ pub(crate) fn profile_run_document(
         body[at..at + 4].copy_from_slice(&profile.to_le_bytes());
         extra.extend(profile_group(set, frame, 1, set + 100, members));
     }
+    let mut classes = EXTENT_CLASSES.to_vec();
+    number_profile_classes(&mut extra, &mut classes);
     for (index, (after, slot)) in [
         (100, Slot::Double(13.0)),
         (128, Slot::Double(2.0)),
@@ -1398,7 +1400,7 @@ pub(crate) fn profile_run_document(
             extra.push(object);
         }
     }
-    feature_with_groups(body, extra, &EXTENT_CLASSES)
+    feature_with_groups(body, extra, &classes)
 }
 
 /// A `CustomPropertyVariableInfo` stream that lists `records` as (index,

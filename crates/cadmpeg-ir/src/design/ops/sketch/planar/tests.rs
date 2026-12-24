@@ -183,131 +183,24 @@ fn a_conic_with_a_center_names_it() {
     assert_eq!(PlanarCurve::Point(at(1.0, 2.0)).center(), None);
 }
 
-/// THROWAWAY: the formulas that the shared functions replace.
 #[test]
-fn throwaway_old_and_new_formulas_agree() {
-    use crate::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
-    use crate::math::planar::ccw_range;
-    use std::f64::consts::TAU;
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut next = |low: f64, high: f64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        low + (high - low) * ((state >> 12) as f64 / (1_u64 << 52) as f64)
+fn a_part_of_a_conic_names_the_points_of_the_whole_conic() {
+    let quarter = PlanarCurve::Arc {
+        center: at(1.0, 2.0),
+        radius: length(2.0),
+        start: Angle::new(0.0).unwrap(),
+        end: Angle::new(FRAC_PI_2).unwrap(),
     };
-    let mut worst_end = 0.0_f64;
-    let mut worst_angle = 0.0_f64;
-    let mut edges = vec![];
-    for a in [0.0, FRAC_PI_2, PI, -PI, -FRAC_PI_2, TAU, 3.0 * TAU] {
-        for b in [0.0, FRAC_PI_2, PI, -PI, -FRAC_PI_2, TAU, 3.0 * TAU] {
-            edges.push([1.0, 2.0, 3.0, a, b]);
-        }
+    for (curve, [u, v]) in [
+        (quarter, [-1.0, 2.0]),
+        (ellipse(Some([0.0, 1.0])), [1.0, -2.0]),
+    ] {
+        let point = curve.conic_point(PI).expect("a point");
+        assert!((point.u - u).hypot(point.v - v) < 1e-12, "{point:?}");
     }
-    for index in 0..200_000 {
-        let [cu, cv, r, a, b] = edges.get(index).copied().unwrap_or_else(|| {
-            let scale = 10.0_f64.powf(next(-3.0, 5.0));
-            [
-                next(-scale, scale),
-                next(-scale, scale),
-                next(1.0e-3, 1.0) * scale,
-                next(-7.0, 7.0),
-                next(-7.0, 7.0),
-            ]
-        });
-        let arc = PlanarCurve::Arc {
-            center: at(cu, cv),
-            radius: length(r),
-            start: Angle::new(a).unwrap(),
-            end: Angle::new(b).unwrap(),
-        };
-        let size = cu.abs().max(cv.abs()).max(r).max(1.0e-3);
-        let ends = arc.ends().unwrap().map(FinitePoint2::get);
-        for (end, angle) in ends.into_iter().zip([a, b]) {
-            let old = [cu + r * angle.cos(), cv + r * angle.sin()];
-            let fused = [r.mul_add(angle.cos(), cu), r.mul_add(angle.sin(), cv)];
-            for old in [old, fused] {
-                worst_end = worst_end
-                    .max((old[0] - end.u).abs() / size)
-                    .max((old[1] - end.v).abs() / size);
-            }
-        }
-        let (from, to) = (ends[0], ends[1]);
-        let start = (from.v - cv).atan2(from.u - cu);
-        let mut end = (to.v - cv).atan2(to.u - cu);
-        while end <= start {
-            end += TAU;
-        }
-        let new = ccw_range(Point2::new(cu, cv), from, to).unwrap();
-        // At the branch cut or at one direction both ways differ by a turn.
-        let differs = (new[0].get() - start).abs().max((new[1].get() - end).abs());
-        if (differs - TAU).abs() < 1.0e-9 {
-            assert!(
-                (start.abs() - PI).abs() < 1.0e-9
-                    || ((end - start) - TAU).abs() < 1.0e-9
-                    || (end - start) < 1.0e-9,
-                "{start} {end} {new:?}"
-            );
-        } else {
-            worst_angle = worst_angle.max(differs);
-        }
-        let turned = start + (end - start).rem_euclid(TAU);
-        assert!((turned - end).abs() < 1.0e-9 || (end - start - TAU).abs() < 1.0e-9);
-    }
-    assert!(worst_end < 1.0e-15 * 4.0, "{worst_end}");
-    assert!(worst_angle < 1.0e-14, "{worst_angle}");
-    let mut worst = 0.0_f64;
-    let ctx = &service_decode_context();
-    {
-        for index in 0..20_000 {
-            let clamped = index % 2 == 0;
-            let mut knots = [0.0; 9].to_vec();
-            for knot in 1..9 {
-                knots[knot] = knots[knot - 1] + next(0.1, 1.0);
-            }
-            if clamped {
-                knots[1] = knots[0];
-                knots[2] = knots[0];
-                knots[3] = knots[0];
-                knots[5] = knots[8];
-                knots[6] = knots[8];
-                knots[7] = knots[8];
-                if knots[4] <= knots[3] || knots[4] >= knots[5] {
-                    continue;
-                }
-            }
-            let poles = (0..5)
-                .map(|_| Point2::new(next(-9.0, 9.0), next(-9.0, 9.0)))
-                .collect::<Vec<_>>();
-            let weights = (index % 3 == 0).then(|| (0..5).map(|_| next(0.2, 3.0)).collect());
-            let curve =
-                PcurveNurbs::from_lanes(3, knots.clone(), poles.clone(), weights, false).unwrap();
-            let lanes = PcurveEvaluatorLanes::new(curve.pole_rows());
-            let old = [knots[3], knots[5]].map(|parameter| {
-                crate::eval::finite_or_refusal(crate::eval::nurbs_pcurve_uv(
-                    ctx,
-                    3,
-                    curve.knots(),
-                    lanes.points(),
-                    lanes.weights(),
-                    parameter,
-                ))
-                .unwrap()
-                .unwrap()
-            });
-            let new = PlanarCurve::Nurbs(curve)
-                .evaluated_ends(ctx)
-                .unwrap()
-                .unwrap();
-            if clamped {
-                assert_eq!(new[0].get(), poles[0]);
-                assert_eq!(new[1].get(), poles[4]);
-            }
-            for (old, new) in old.into_iter().zip(new) {
-                worst = worst.max((old.u - new.u).abs()).max((old.v - new.v).abs());
-            }
-        }
-    }
-    assert!(worst < 1.0e-14, "{worst}");
-    println!("ends {worst_end:e} angles {worst_angle:e} splines {worst:e}");
+    let line = PlanarCurve::Line {
+        start: at(0.0, 0.0),
+        end: at(1.0, 0.0),
+    };
+    assert_eq!(line.conic_point(0.5), None);
 }
