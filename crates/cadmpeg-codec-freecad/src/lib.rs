@@ -1118,7 +1118,15 @@ impl CodecBackend for FcstdCodec {
                 shapes_read.install_topology(&mut ir, &mut transfer_losses);
             let (mut entry_records, mut archived) =
                 native::entry_read::Archived::split(entry_records, &scan, keeps_native);
-            drop(shapes);
+            // The appearance transfer compares the shape of a Body with that of its Tip.
+            let compared = scan
+                .data
+                .get("GuiDocument.xml")
+                .map(|gui| {
+                    gui::compared_shape_entries(gui.window(), &graph.objects, &graph.properties)
+                })
+                .unwrap_or_default();
+            shapes.retain(|name, _| compared.contains(name.as_str()));
             let intermediate =
                 design::intermediate_payloads(&graph.objects, &graph.properties, &shape_payloads);
             let mut stored_sketches = design::v11::sketches::StoredSketches::default();
@@ -1244,6 +1252,7 @@ impl CodecBackend for FcstdCodec {
             let mut gui_graph = if let Some(gui_view) = scan.data.get("GuiDocument.xml") {
                 let sources = gui::GuiSources {
                     entries: &scan.data,
+                    shapes: &shapes,
                     objects: &graph.objects,
                     properties: &graph.properties,
                     payloads: &shape_payloads,

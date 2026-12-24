@@ -52,6 +52,8 @@ use shape_appearance::transfer_shape_appearances;
 use shape_index::{bodies_under, unbound_topology, GuiLookups, ShapeIndex, TopologyIndex};
 use topology_colors::{transfer_topology_colors, TopologyColorKind, TopologyColorRequest};
 
+pub(crate) use tip_colors::compared_shape_entries;
+
 #[derive(Default)]
 pub(crate) struct Graph {
     pub(crate) documents: Vec<GuiDocumentRecord>,
@@ -64,6 +66,8 @@ pub(crate) struct Graph {
 
 pub(crate) struct GuiSources<'a, 'b> {
     pub(crate) entries: &'a BTreeMap<String, View<'b>>,
+    /// The entries of [`compared_shape_entries`] that `entries` does not hold.
+    pub(crate) shapes: &'a BTreeMap<String, Vec<u8>>,
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) properties: &'a [PropertyRecord],
     pub(crate) payloads: &'a [ShapePayloadMeta],

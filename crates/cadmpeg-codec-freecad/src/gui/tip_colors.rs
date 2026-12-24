@@ -25,7 +25,7 @@ use super::{property_record_provenance, push_gui_appearance_loss, Graph, GuiSour
 use crate::brep::location_identity::{LocationIdentity, LocationIdentityError};
 use crate::brep::{Tables, TextShapeKind, TextTShapeGeometry};
 use crate::loss::FreecadLossCode;
-use crate::native::{parse_bool, GuiPropertyRecord, PropertyRecord};
+use crate::native::{parse_bool, GuiPropertyRecord, ObjectRecord, PropertyRecord};
 
 pub(super) struct Request<'a, 's, 'b, 'i> {
     pub(super) graph: &'a Graph,
@@ -69,6 +69,37 @@ impl<'g> Provider<'g> {
             .filter(|property| property.type_name == "App::PropertyMaterialList")?;
         Some((property, lists.get(&property.id)?))
     }
+}
+
+/// The names of the shape entries that [`bind`] can read: those of each Body
+/// and of its Tip, where the GUI document stores a material list.
+pub(crate) fn compared_shape_entries<'p>(
+    gui: &[u8],
+    objects: &[ObjectRecord],
+    properties: &'p [PropertyRecord],
+) -> HashSet<&'p str> {
+    if !cadmpeg_core::bytes::contains(gui, b"App::PropertyMaterialList") {
+        return HashSet::new();
+    }
+    let application = application_properties(properties);
+    objects
+        .iter()
+        .filter(|object| object.type_name == "PartDesign::Body")
+        .filter_map(|body| {
+            let body = body.id().as_str();
+            let tip = application
+                .get(&(body, "Tip"))?
+                .links()
+                .first()?
+                .as_ref()?
+                .object()?;
+            Some([body, tip])
+        })
+        .flatten()
+        .filter_map(|object| application.get(&(object, "Shape")))
+        .flat_map(|shape| shape.side_entries())
+        .map(String::as_str)
+        .collect()
 }
 
 /// Binds the face materials of the visible Tip of each Body that
@@ -269,10 +300,15 @@ fn placed_faces(
         let Some(name) = crate::brep::direct_shape_entry(ctx, property)? else {
             return Ok(None);
         };
-        let Some(view) = sources.entries.get(&name) else {
+        let Some(bytes) = sources
+            .entries
+            .get(&name)
+            .map(|view| view.window())
+            .or_else(|| sources.shapes.get(&name).map(Vec::as_slice))
+        else {
             return Ok(None);
         };
-        let payload = crate::brep::parse_shape_payload(&name, view.window())?;
+        let payload = crate::brep::parse_shape_payload(&name, bytes)?;
         let Some(tables) = Tables::from_shape(&payload) else {
             return Ok(None);
         };
