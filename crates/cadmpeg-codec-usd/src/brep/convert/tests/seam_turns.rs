@@ -184,6 +184,7 @@ fn a_full_torus_with_seams_converts_on_one_turn_in_u_and_v() {
         0.0,
         TAU,
     )
+    .expect("arc")
     .0;
     let brep = Brep {
         vertices: vec![[major + minor, 0.0, 0.0]],
@@ -216,8 +217,12 @@ fn a_full_torus_with_seams_converts_on_one_turn_in_u_and_v() {
 /// full-turn surface of revolution snaps `u` to `2π`.
 #[test]
 fn partial_turn_keeps_margin_and_revolution_snaps() {
-    let arc = elliptic_arc([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.0, PI).0;
-    let arc_top = elliptic_arc([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.0, PI).0;
+    let arc = elliptic_arc([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.0, PI)
+        .expect("arc")
+        .0;
+    let arc_top = elliptic_arc([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.0, PI)
+        .expect("arc")
+        .0;
     let left = line([1.0, 0.0, 0.0], [1.0, 0.0, 1.0], 0.0, 1.0);
     let right = line([-1.0, 0.0, 0.0], [-1.0, 0.0, 1.0], 0.0, 1.0);
     let partial = Brep {
@@ -311,8 +316,12 @@ fn partial_turn_keeps_margin_and_revolution_snaps() {
     let [u, _] = surface_domain(&converted.brep.nurbs_surfaces[0]).expect("domain");
     assert!(u[0] < 0.0 && u[1] > PI, "{u:?}");
 
-    let circle_0 = elliptic_arc([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.0, TAU).0;
-    let circle_1 = elliptic_arc([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.0, TAU).0;
+    let circle_0 = elliptic_arc([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.0, TAU)
+        .expect("arc")
+        .0;
+    let circle_1 = elliptic_arc([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.0, TAU)
+        .expect("arc")
+        .0;
     let seam = line([1.0, 0.0, 0.0], [1.0, 0.0, 1.0], 0.0, 1.0);
     let profile: NurbsCurveRecord<3> = line([1.0, 0.0, 0.0], [1.0, 0.0, 1.0], 0.0, 1.0);
     let rev = Brep {

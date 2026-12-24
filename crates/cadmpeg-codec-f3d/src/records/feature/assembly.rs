@@ -1575,8 +1575,10 @@ impl DesignAssemblyOperandPath {
             Some(_) => return Err("type_guid names no occurrence-path record type".into()),
             None => false,
         };
-        let legacy_pair =
-            class_tag.as_str() == "386" && matches!(link.locator_class_tag.as_str(), "363" | "378");
+        let legacy_pair = matches!(
+            (link.locator_class_tag.as_str(), class_tag.as_str()),
+            ("363", "386") | ("378", "359")
+        );
         if occurrence_guids.is_empty() || (legacy_pair && occurrence_guids.len() != 1) {
             return Err("occurrence_guids has invalid assembly path arity".into());
         }

@@ -27,7 +27,7 @@ const VECTOR_TRAILER: [u8; 4] = [0; 4];
 
 /// The classes of a hop that wraps no other: the class, its code in a
 /// `FACE_ID_2001` list (§5), and its own words.
-const CLASSES: [(&str, u32, usize); 10] = [
+const CLASSES: [(&str, u32, usize); 20] = [
     ("moFromSktEntSurfIdRep_c", 74, 1),
     ("moFromSktEnt3IntSurfIdRep_c", 83, 3),
     ("moEndFaceSurfIdRep_c", 40, 2),
@@ -38,6 +38,16 @@ const CLASSES: [(&str, u32, usize); 10] = [
     ("moSweepSideSurfIdRep_c", 46, 2),
     ("moSimpleSurfIdRep_c", 77, 1),
     ("moThinOffsetSurfIdRep_c", 78, 1),
+    ("moBendEndSurfIdRep_c", 39, 2),
+    ("moRadiateSurfIdRep_c", 44, 2),
+    ("moThinClosingSurfIdRep_c", 47, 2),
+    ("moUnBendSurfIdRep_c", 48, 2),
+    ("moDraftSurfIdRep_c", 70, 1),
+    ("moFaceBlendSurfIdRep_c", 71, 1),
+    ("moSideFace3IntSurfIdRep_c", 82, 3),
+    ("moMoldPartingGeomSurfIdRep_c", 86, 2),
+    ("moNetSideSurfIdRep_c", 100, 2),
+    ("moPenetratedFace3IntSurfIdRep_c", 101, 3),
 ];
 
 /// What [`selection_hops`] reads of the reference vectors of a lane.

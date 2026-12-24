@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::edge_range::{closure, forward_range, vertex_parameters};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -1554,7 +1555,14 @@ pub(crate) fn project(
                 vertex_id(stream, start),
                 vertex_id(stream, end),
             )),
-            None => ring_vertex(ctx, &mut ir, &mut emitted, stream, edge, &carrier)?,
+            None => ring_vertex(
+                ctx,
+                &mut ir,
+                &mut emitted,
+                (stream, edge),
+                &carrier,
+                document_linear,
+            )?,
         };
         if ends.is_none() && carrier.curve().is_none() {
             // A vertexless edge bounds no extent without a carrier.
@@ -2185,15 +2193,15 @@ fn sample_edges(
 }
 
 /// The vertex that bounds a vertexless ring edge. Parasolid states a closed
-/// edge on a periodic carrier without a vertex; the neutral topology bounds it
-/// at the carrier's origin parameter, one vertex serving as both ends.
+/// edge on a closed carrier without a vertex; the neutral topology bounds it
+/// at the start of the carrier, one vertex serving as both ends.
 fn ring_vertex(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     emitted: &mut Emitted,
-    stream: u32,
-    edge: u32,
+    (stream, edge): (u32, u32),
     carrier: &EdgeCarrier,
+    document_linear: f64,
 ) -> Result<Option<EdgeEnds>, CodecError> {
     let Some(curve) = carrier.curve() else {
         return Ok(None);
@@ -2204,19 +2212,11 @@ fn ring_vertex(
     else {
         return Ok(None);
     };
-    let parameter = match geometry {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => 0.0,
-        SolvedCurveGeometry::Nurbs(nurbs) if nurbs.periodic() => {
-            match cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs) {
-                Some(domain) => domain.endpoints()[0],
-                None => return Ok(None),
-            }
-        }
-        _ => return Ok(None),
+    let Some(traversal) = geometry.closed_traversal_range() else {
+        return Ok(None);
     };
-    let Some(position) = cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::curve_point_solved(ctx, geometry, parameter),
-    )?
+    let Some((position, _)) =
+        closure(ctx, geometry, traversal.endpoints())?.filter(|(_, gap)| *gap <= document_linear)
     else {
         return Ok(None);
     };
@@ -2411,45 +2411,22 @@ fn trim_edges(
             if projected.is_some() {
                 projected
             } else {
-                let start =
-                    cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance(
-                        ctx,
-                        &index,
-                        curve,
-                        positions[0],
-                        0.0,
-                        start_admitted,
-                    )?;
-                let end =
-                    cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance(
-                        ctx,
-                        &index,
-                        curve,
-                        positions[1],
-                        start.map_or(0.0, cadmpeg_ir::scalar::FiniteReal::get),
-                        end_admitted,
-                    )?;
-                start.zip(end).map(|(start, end)| [start.get(), end.get()])
+                vertex_parameters(
+                    ctx,
+                    &index,
+                    curve,
+                    [(positions[0], start_admitted), (positions[1], end_admitted)],
+                )?
             }
         } else {
             None
         };
-        let range = range.map(|[mut start, mut end]| {
-            let period = index
+        let range = range.map(|parameters| {
+            let [start, end] = index
                 .curves(curve.as_str(), StandardIndex)
-                .and_then(|value| match value.geometry.solved()? {
-                    SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-                        Some([0.0, std::f64::consts::TAU])
-                    }
-                    SolvedCurveGeometry::Nurbs(nurbs) if nurbs.periodic() => {
-                        cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-                    }
-                    _ => None,
-                });
-            if let Some([lower, upper]) = period {
-                [start, end] = periodic_range([start, end], lower, upper - lower);
-            }
+                .and_then(|value| value.geometry.solved()?.period())
+                .and_then(|period| forward_range(parameters, period, 0.0))
+                .unwrap_or(parameters);
             if end < start {
                 reversed.insert(edge.id.clone());
             }
@@ -2496,25 +2473,11 @@ fn trim_edges(
     Ok(())
 }
 
-fn periodic_range([start, end]: [f64; 2], lower: f64, period: f64) -> [f64; 2] {
-    let mut start = lower + (start - lower).rem_euclid(period);
-    // A start a rounding step below `lower` wraps to exactly one period above
-    // it, outside the canonical turn `[lower, lower + period)`.
-    if start >= lower + period {
-        start -= period;
-    }
-    let mut end = lower + (end - lower).rem_euclid(period);
-    if end <= start {
-        end += period;
-    }
-    [start, end]
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        curve_id, edge_id, periodic_range, point_id, role_number, swept_surface, trim_edges,
-        vertex_id, CarrierSource, Emitted,
+        curve_id, edge_id, point_id, role_number, swept_surface, trim_edges, vertex_id,
+        CarrierSource, Emitted,
     };
     use crate::geometry::Nodes;
     use crate::loss::SolidEdgeLossCode;
@@ -2787,21 +2750,64 @@ mod tests {
         assert_eq!(role_number(b"SE 1 Type99999999999"), None);
         assert_eq!(role_number(&[0xff, 0xfe]), None);
     }
+
     #[test]
-    fn periodic_trim_starts_in_the_canonical_turn() {
-        use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    fn a_closed_edge_runs_over_the_whole_of_a_clamped_curve() {
+        let corners = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0; 3]];
+        let (ir, losses) = trimmed(one_edge_document(
+            &[(Point3::new(0.0, 0.0, 0.0), None)],
+            synthetic_polyline(&corners),
+            None,
+        ));
+        assert!(losses.is_empty());
         assert_eq!(
-            periodic_range([-FRAC_PI_2, FRAC_PI_2], 0.0, TAU),
-            [PI + FRAC_PI_2, TAU + FRAC_PI_2]
+            ir.geometry.edges[0]
+                .param_range()
+                .map(cadmpeg_ir::units::FiniteVector::get),
+            Some([0.0, 3.0])
         );
-        assert_eq!(periodic_range([-PI, PI], 0.0, TAU), [PI, PI + TAU]);
-        assert_eq!(periodic_range([0.0, TAU], 0.0, TAU), [0.0, TAU]);
-        assert_eq!(periodic_range([-1.0, 6.0], 5.0, 4.0), [7.0, 10.0]);
-        assert_eq!(
-            periodic_range([-1.0e-17, FRAC_PI_2], 0.0, TAU),
-            [0.0, FRAC_PI_2]
-        );
-        assert_eq!(periodic_range([-1.0e-17, TAU], 0.0, TAU), [0.0, TAU]);
+    }
+
+    #[test]
+    fn a_vertexless_edge_on_a_closed_clamped_curve_takes_the_start_of_the_curve() {
+        for (last, bounded) in [([2.0, 3.0, 0.0], true), ([2.0, 3.1, 0.0], false)] {
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::default();
+            let (ctx, _) =
+                DecodeContext::from_root_bytes(&[0; 4], &arena, &policy).expect("context");
+            let mut ir = CadIr::empty();
+            let mut emitted = Emitted::default();
+            emitted.push_curve(
+                &mut ir,
+                Curve {
+                    id: curve_id(0, 1),
+                    geometry: synthetic_polyline(&[
+                        [2.0, 3.0, 0.0],
+                        [1.0, 0.0, 0.0],
+                        [0.0, 1.0, 0.0],
+                        last,
+                    ]),
+                    parameter_range: None,
+                    source_object: None,
+                },
+            );
+            let carrier = EdgeCarrier::Curve(curve_id(0, 1));
+            let ends = super::ring_vertex(&ctx, &mut ir, &mut emitted, (0, 7), &carrier, 1.0e-6)
+                .expect("no resource limit");
+            ctx.finish_session().expect("session");
+            assert_eq!(
+                ends,
+                bounded.then(|| EdgeEnds::new(vertex_id(0, 7), vertex_id(0, 7)))
+            );
+            let positions = ir
+                .geometry
+                .points
+                .iter()
+                .map(|point| point.position().get())
+                .collect::<Vec<_>>();
+            let expected = bounded.then_some(Point3::new(2.0, 3.0, 0.0));
+            assert_eq!(positions, expected.into_iter().collect::<Vec<_>>());
+        }
     }
 
     struct SweptFields {

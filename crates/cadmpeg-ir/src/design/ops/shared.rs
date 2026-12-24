@@ -80,8 +80,8 @@ pub enum Span<Q> {
             deserialize_with = "deserialize_measure"
         )]
         measure: Option<SymmetricMeasure>,
-        /// The limit on both sides where no `amount` is stated, such as
-        /// `ThroughAll`.
+        /// The limit on both sides where no `amount` is stated: the source
+        /// finds it on one side and mirrors it, as for a `ToPoint`.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -89,6 +89,51 @@ pub enum Span<Q> {
         )]
         limit: Option<Box<Limit<Q>>>,
     },
+}
+
+impl<Q> Span<Q> {
+    /// From the operation's origin to `end`, along the direction.
+    pub fn one_side(end: Limit<Q>) -> Self {
+        Self::between(Limit::AtOrigin, end)
+    }
+
+    /// From `start`, against the direction, to `end`, along it.
+    pub fn between(start: Limit<Q>, end: Limit<Q>) -> Self {
+        Self::Between {
+            start: Box::new(start),
+            end: Box::new(end),
+        }
+    }
+
+    /// To the limit that each side finds on its own, such as `ThroughAll`. A
+    /// point or a face that one side reaches is the `limit` of a `Symmetric`.
+    pub fn each_side(limit: Limit<Q>) -> Self
+    where
+        Q: Clone,
+    {
+        Self::between(limit.clone(), limit)
+    }
+
+    /// The `amount` that the source stores for both sides equally.
+    pub fn symmetric(amount: Dimension<Q>, measure: SymmetricMeasure) -> Self {
+        Self::Symmetric {
+            amount: Some(amount),
+            measure: Some(measure),
+            limit: None,
+        }
+    }
+
+    /// The same material, measured along the opposite direction.
+    #[must_use]
+    pub fn turned(self) -> Self {
+        match self {
+            Self::Between { start, end } => Self::Between {
+                start: end,
+                end: start,
+            },
+            symmetric @ Self::Symmetric { .. } => symmetric,
+        }
+    }
 }
 
 /// One end of a span.

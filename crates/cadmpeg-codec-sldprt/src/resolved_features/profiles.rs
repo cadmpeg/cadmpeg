@@ -141,6 +141,8 @@ pub(crate) struct ExactProfiles {
     /// The macro features of each lane that take the mesh of another feature,
     /// with the number of that feature, and those that hold a mesh.
     mesh_sources: HashMap<String, Vec<(u32, crate::carchive::reader::MeshSource)>>,
+    /// The closing words of the combines of each lane, with the place of each.
+    combine_words: HashMap<String, Vec<(usize, u32)>>,
     /// The chamfers that the walk of each lane read.
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
     /// The body mirrors that the walk of each lane read.
@@ -168,9 +170,19 @@ pub(crate) struct ExactProfiles {
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
     /// The modeled threads that the walk of each lane read.
     threads: HashMap<String, Vec<crate::carchive::reader::WalkedThread>>,
+    /// The names of the flat patterns that the walk of each lane read, each
+    /// with the list of its fixed face.
+    flat_faces: HashMap<String, Vec<(String, Vec<u32>)>>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
     /// The suppression flag fields the walk of each lane read.
     pub(crate) flag_fields: HashMap<String, super::suppression::WalkedFields>,
+}
+
+/// The word of the one entry of `words` whose place lies in `span`.
+fn one_word(words: &[(usize, u32)], span: &std::ops::Range<usize>) -> Option<u32> {
+    let mut held = words.iter().filter(|(at, _)| span.contains(at));
+    let (_, word) = held.next()?;
+    held.next().is_none().then_some(*word)
 }
 
 impl ExactProfiles {
@@ -260,10 +272,17 @@ impl ExactProfiles {
 
     /// The wall type of the one thin wall spec in `span` of the lane `lane`.
     pub(crate) fn thin_wall(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
-        let walls = self.thin_walls.get(lane)?.iter();
-        let mut walls = walls.filter(|(at, _)| span.contains(at));
-        let (_, wall) = walls.next()?;
-        walls.next().is_none().then_some(*wall)
+        one_word(self.thin_walls.get(lane)?, span)
+    }
+
+    /// Keep the closing words of the combines of the lane `lane`.
+    pub(crate) fn insert_combine_words(&mut self, lane: &str, words: Vec<(usize, u32)>) {
+        self.combine_words.insert(lane.to_owned(), words);
+    }
+
+    /// The closing word of the one combine in `span` of the lane `lane`.
+    pub(crate) fn combine_word(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
+        one_word(self.combine_words.get(lane)?, span)
     }
 
     /// Keep where the macro features of the lane `lane` take a mesh from.
@@ -473,6 +492,22 @@ impl ExactProfiles {
             .iter()
             .filter(|sweep| sweep.name == name);
         sweeps.next().filter(|_| sweeps.next().is_none())
+    }
+
+    /// Keep the fixed faces of the flat patterns the walk of the lane `lane`
+    /// read.
+    pub(crate) fn insert_flat_faces(&mut self, lane: &str, faces: Vec<(String, Vec<u32>)>) {
+        self.flat_faces.insert(lane.to_owned(), faces);
+    }
+
+    /// The list of the fixed face of the flat pattern named `name` that the
+    /// walk of the lane `lane` read. A stream can hold the object of one flat
+    /// pattern more than once; the objects then name one face.
+    pub(crate) fn flat_face(&self, lane: &str, name: &str) -> Option<&Vec<u32>> {
+        let faces = self.flat_faces.get(lane)?.iter();
+        let mut faces = faces.filter(|(flat, _)| flat == name);
+        let (_, list) = faces.next()?;
+        faces.all(|(_, other)| other == list).then_some(list)
     }
 
     /// Keep the modeled threads the walk of the lane `lane` read.

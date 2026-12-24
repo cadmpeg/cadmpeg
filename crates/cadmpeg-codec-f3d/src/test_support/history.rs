@@ -56,13 +56,7 @@ pub(crate) fn edge_sample(
     interior: cadmpeg_ir::math::Point3,
     tangent: Option<cadmpeg_ir::math::Vector3>,
 ) -> crate::history_records::AsmHistoricalEdgeSample {
-    crate::history_records::AsmHistoricalEdgeSample {
-        edge,
-        interior,
-        tangent,
-        bounds: None,
-        carrier: None,
-    }
+    crate::history_records::AsmHistoricalEdgeSample::compact(edge, interior, tangent)
 }
 
 pub(crate) type State = (
@@ -549,7 +543,7 @@ pub(crate) fn face_name_tag(
         token: token.into(),
         token_integer: 0,
         discriminator: 0,
-        design_references: references.to_vec(),
+        design_references: references.to_vec().into(),
         ordinal: 0,
     }
 }
