@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ScaleFrom, Sheet, SheetSize,
+    Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ProjectionGroup, Sheet, SheetSize,
     Template, View,
 };
 use cadmpeg_ir::ids::BodyId;
@@ -107,18 +107,7 @@ struct Base<'a> {
     position: Option<[f64; 2]>,
     rotation: Option<f64>,
     sheet_scale: Option<PositiveReal>,
-    scale: Option<PositiveReal>,
-    scale_from: Option<ScaleFrom>,
-    shows: &'a [InstanceTarget<PmiTarget>],
-}
-
-impl Base<'_> {
-    /// The scale in force for `view`.
-    fn scale_of(&self, view: &View) -> Option<PositiveReal> {
-        let from_sheet = [view.scale_from, self.scale_from].contains(&Some(ScaleFrom::Sheet));
-        let sheet = self.sheet_scale.filter(|_| from_sheet);
-        view.scale.or(self.scale).or(sheet)
-    }
+    group: Option<&'a ProjectionGroup>,
 }
 
 /// The drawings that the writer drops or reduces, by what is lost.
@@ -220,9 +209,7 @@ impl<'a> Plan<'a> {
                 position: Some([0.0; 2]),
                 rotation: None,
                 sheet_scale: sheet.scale,
-                scale: None,
-                scale_from: None,
-                shows: &[],
+                group: None,
             };
             plan.flatten(
                 drawing,
@@ -300,12 +287,12 @@ impl<'a> Plan<'a> {
             };
             let (items, base) = match &drawing.definition {
                 DrawingDefinition::View(view) => {
-                    let scale = base.scale_of(view);
+                    let scale = view.scale_in_force(base.group, base.sheet_scale);
                     let planned = self.views.entry(id).or_insert(PlannedView {
                         drawing,
                         view,
                         scale,
-                        group: base.shows,
+                        group: base.group.map_or(&[], |group| &group.shows),
                     });
                     if planned.scale != scale {
                         let what = "its scale where it is listed again";
@@ -329,9 +316,7 @@ impl<'a> Plan<'a> {
                 DrawingDefinition::ProjectionGroup(group) => (
                     &group.items,
                     Base {
-                        scale: group.scale,
-                        scale_from: group.scale_from,
-                        shows: &group.shows,
+                        group: Some(group),
                         ..inner
                     },
                 ),

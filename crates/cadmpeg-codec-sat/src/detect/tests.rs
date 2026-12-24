@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Detection and inspect tests for bare ASM streams.
 
+use cadmpeg_asm::kernel_header::KernelFamily;
 use cadmpeg_ir::codec::{Codec, Confidence};
 use std::io::Cursor;
 
@@ -15,7 +16,7 @@ fn binary_classification_admits_an_asm_binary_header() {
     bytes.extend_from_slice(b"ASM");
     assert!(matches!(
         super::classify(&bytes),
-        Some(super::StreamKind::AsmBinary(_))
+        Some(super::StreamKind::Binary(header)) if header.family == KernelFamily::Asm
     ));
 }
 

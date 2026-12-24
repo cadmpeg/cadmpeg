@@ -24,6 +24,8 @@ struct Fixture {
     angle_reference: u32,
     opposite_reference: u32,
     zero_at_11: u8,
+    /// The property-block presence byte and the block that follows it.
+    property_block: Vec<u8>,
     opposite_value: f64,
     tail: Vec<u8>,
 }
@@ -39,6 +41,7 @@ impl Fixture {
             angle_reference: ANGLE,
             opposite_reference: OPPOSITE,
             zero_at_11: 0,
+            property_block: vec![0],
             opposite_value: 0.0,
             tail: vec![0; 20],
         }
@@ -53,7 +56,8 @@ impl Fixture {
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, *b"331", SCOPE);
         bytes.push(self.zero_at_11);
-        bytes.extend_from_slice(&[0; 9]);
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.extend_from_slice(&self.property_block);
         bytes.extend_from_slice(&self.form.to_le_bytes());
         bytes.extend_from_slice(&self.constant.to_le_bytes());
         bytes.push(self.flipped);
@@ -118,6 +122,24 @@ fn the_type_guid_selects_draft_for_a_localized_name() {
     assert_eq!(operation.angle.get(), 0.25);
     assert_eq!(operation.angle_record_index, ANGLE);
     assert_eq!(operation.opposite_angle_record_index, OPPOSITE);
+}
+
+#[test]
+fn an_empty_property_block_moves_the_prologue_four_bytes_on() {
+    let mut fixture = Fixture::new();
+    fixture.flipped = 1;
+    fixture.mode = 2;
+    fixture.opposite_value = 0.5;
+    let expected = fixture.decode().unwrap().flags;
+    assert!(expected.is_some());
+    fixture.property_block = vec![1, 0, 0, 0, 0];
+    assert_eq!(fixture.decode().unwrap().flags, expected);
+
+    fixture.opposite_value = 0.0;
+    for block in [vec![1, 1, 0, 0, 0], vec![2, 0, 0, 0, 0]] {
+        fixture.property_block = block;
+        assert_eq!(fixture.decode().unwrap().flags, None);
+    }
 }
 
 #[test]
@@ -322,6 +344,23 @@ fn the_direction_of_a_moving_parting_line_is_kept() {
     let mut neutral = Fixture::new();
     neutral.form = 1;
     assert_eq!(neutral.decode().unwrap().flags, None);
+}
+
+#[test]
+fn an_empty_property_block_moves_the_parting_prefix_four_bytes_on() {
+    let mut fixture = parting_fixture(3);
+    let plain = fixture.decode().unwrap().flags.unwrap().parting.unwrap();
+    fixture.property_block = vec![1, 0, 0, 0, 0];
+    let moved = fixture.decode().unwrap().flags.unwrap().parting.unwrap();
+    for (plain, moved) in [
+        (plain.pull, moved.pull),
+        (plain.tool, moved.tool),
+        (plain.faces, moved.faces),
+        (plain.fixed_edges.unwrap(), moved.fixed_edges.unwrap()),
+    ] {
+        assert_eq!((moved.value, moved.offset), (plain.value, plain.offset + 4));
+    }
+    assert_eq!(moved.prefix_scalars, plain.prefix_scalars);
 }
 
 #[test]

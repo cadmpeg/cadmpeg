@@ -41,13 +41,11 @@ use crate::decode::analytic::edges::{
     orient_periodic_conic_edge_carrier, periodic_conic_edge_parameter_range,
 };
 use crate::decode::analytic::equations::{CarrierEquation, PlaneEquation};
-use crate::decode::analytic::pcurve_geometry::{
-    meridian_circle_pcurve, ruled_generator_line_pcurve, surface_of_revolution_parallel_pcurve,
-};
+use crate::decode::analytic::pcurve_geometry::{planar_curve_pcurve, revolved_curve_pcurve};
 use crate::decode::analytic::pcurves::{
     bounded_cylinder_circle_parameter_range, canonicalized_pcurve_endpoints,
-    pcurve_backed_periodic_conic_parameter_range, planar_curve_pcurve,
-    unique_oriented_native_pcurve, NamedSurfaces, NativePcurveCandidates,
+    pcurve_backed_periodic_conic_parameter_range, unique_oriented_native_pcurve, NamedSurfaces,
+    NativePcurveCandidates,
 };
 use crate::decode::analytic::vertices::{
     solve_topological_vertices, TopologicalVertexSolveDiagnostics,
@@ -5142,9 +5140,12 @@ pub(in super::super) fn transfer_native_brep(
                             let edge = numbered_edges
                                 .unique(half_edge.curve_id)
                                 .map(|position| &ir.geometry.edges[position])?;
+                            let surface = source_carriers.surface_geometry(surface);
+                            let curve = source_carriers.curve_geometry(curve);
+                            let range = source_carriers.source_edge_parameter_range(edge);
                             let (geometry, tag) = planar_curve_pcurve(
-                                source_carriers.surface_geometry(surface),
-                                source_carriers.curve_geometry(curve),
+                                surface,
+                                curve,
                                 &format_args!(
                                     "VisibGeom curve-topology row {} on face {face_id}",
                                     half_edge.curve_id
@@ -5153,29 +5154,13 @@ pub(in super::super) fn transfer_native_brep(
                             )
                             .map(|geometry| (geometry, "projected_planar_pcurve"))
                             .or_else(|| {
-                                surface_of_revolution_parallel_pcurve(
-                                    source_carriers.surface_geometry(surface),
-                                    source_carriers.curve_geometry(curve),
-                                )
-                                .map(|geometry| (geometry, "projected_parallel_conic_pcurve"))
-                            })
-                            .or_else(|| {
-                                meridian_circle_pcurve(
-                                    source_carriers.surface_geometry(surface),
-                                    source_carriers.curve_geometry(curve),
-                                )
-                                .map(|geometry| (geometry, "projected_meridian_pcurve"))
-                            })
-                            .or_else(|| {
-                                ruled_generator_line_pcurve(
-                                    source_carriers.surface_geometry(surface),
-                                    source_carriers.curve_geometry(curve),
-                                )
-                                .map(|geometry| (geometry, "projected_ruled_generator_pcurve"))
+                                let middle =
+                                    range.map_or(0.0, |[from, to]| f64::midpoint(from, to));
+                                revolved_curve_pcurve(surface, curve, middle)
                             })?;
                             Some((
                                 geometry,
-                                source_carriers.source_edge_parameter_range(edge),
+                                range,
                                 row_offsets.get(&half_edge.curve_id).copied().unwrap_or(0),
                                 tag,
                             ))

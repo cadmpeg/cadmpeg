@@ -623,7 +623,7 @@ fn legacy_class_383_258_assembly_uses_its_interleaved_operand_grammar() {
         [1.25, -2.5]
     );
     let paths = alignment.operand_paths().expect("legacy operand paths");
-    assert!(paths.iter().all(|path| path.class_tag().as_str() == "386"));
+    assert!(paths.iter().all(|path| path.class_tag().as_str() == "359"));
     assert_eq!(
         paths
             .each_ref()
@@ -1090,7 +1090,7 @@ fn as_built_378_alignment_reads_wide_locators() {
     };
 
     let locator = "2E3AC990-483D-4A55-8662-C064B976A957";
-    let types = std::collections::HashMap::from([
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
         (64, (locator, 5)),
         (65, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
         (67, (locator, 5)),

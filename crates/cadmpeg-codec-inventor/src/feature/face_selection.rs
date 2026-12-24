@@ -39,7 +39,7 @@ const DIRECT_GENERATOR_LIMIT: usize = 4;
 pub(super) const BODY_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d47);
 
 /// Type of the context record that a selector names.
-const CONTEXT_TYPE: [u8; 16] = [
+pub(super) const CONTEXT_TYPE: [u8; 16] = [
     0x42, 0x20, 0xe9, 0xcc, 0xd1, 0x11, 0xc5, 0x71, 0, 8, 0xa7, 0xba, 0x32, 0xa3, 0xdc, 9,
 ];
 
@@ -429,7 +429,10 @@ const SURFACE_KINDS: [&str; 5] = ["plane", "cone", "sphere", "torus", "spline"];
 /// The surface fields and the sense of a face revision, for the comparison of
 /// the owners of one selector pair. `None` when the face stores no surface
 /// record or no sense.
-fn surface_signature(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> Option<String> {
+fn surface_signature<'a>(
+    face: &'a Record,
+    by_index: &HashMap<i64, Option<&'a Record>>,
+) -> Option<(&'a str, Vec<&'a Token>)> {
     let surface = surface_record(face, by_index)?;
     if !SURFACE_KINDS.iter().any(|kind| is_surface(surface, kind)) {
         return None;
@@ -441,9 +444,8 @@ fn surface_signature(face: &Record, by_index: &HashMap<i64, Option<&Record>>) ->
         .chunks()
         .skip(3)
         .chain(std::iter::once(sense))
-        .map(|token| format!("{token:?}"))
         .collect::<Vec<_>>();
-    (fields.len() > 3).then(|| format!("{}:{}", surface.head(), fields.join(",")))
+    (fields.len() > 3).then(|| (surface.head(), fields))
 }
 
 fn is_face(record: &Record) -> bool {
@@ -479,20 +481,12 @@ pub(super) fn selected(
             .iter()
             .filter_map(|record| Some((i64::try_from(record.index).ok()?, record))),
     );
-    let mut matches: HashMap<(u32, u32), HashMap<i64, (usize, bool)>> = HashMap::new();
+    let mut matches = super::edge_selection::MatchedOwners::default();
     let mut generated = HashMap::<i64, HashMap<&str, HashSet<u32>>>::new();
     let mut tagged = HashMap::<i64, HashSet<u32>>::new();
     for record in records {
-        if let Some((source, key, owner, qualifier)) = matched_qualified(record, schema) {
-            matches
-                .entry((source, key))
-                .or_default()
-                .entry(owner)
-                .and_modify(|(count, assumed)| {
-                    *count += 1;
-                    *assumed |= qualifier != FACE_QUALIFIER;
-                })
-                .or_insert((1, qualifier != FACE_QUALIFIER));
+        if let Some(matched) = matched_qualified(record, schema) {
+            matches.add(matched, FACE_QUALIFIER);
         }
         let fields = values(record);
         if let Some((owner, sources)) = feature_tag_sources(record, &fields, schema) {
@@ -516,16 +510,16 @@ pub(super) fn selected(
     let by_source = unique_index(selectors.iter().map(|selector| (selector.source, selector)));
     let mut faces = Vec::new();
     for selector in by_source.values().flatten() {
-        let Some(owners) = matches.get(&(selector.source, selector.key)) else {
+        let Some(owners) = matches.get(selector.source, selector.key) else {
             continue;
         };
         let mut ids = Vec::new();
         let mut repeated_attribute = false;
         let mut qualifier_assumed = false;
-        for (owner, (attributes, assumed)) in owners {
+        for (owner, matched) in owners {
             ids.push(*owner);
-            repeated_attribute |= *attributes > 1;
-            qualifier_assumed |= *assumed;
+            repeated_attribute |= matched.attributes > 1;
+            qualifier_assumed |= matched.qualifier_assumed;
         }
         ids.sort_unstable();
         let mut revisions = Vec::new();

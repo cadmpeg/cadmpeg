@@ -7,7 +7,7 @@ use cadmpeg_core::decode::{DecodePolicy, ResourceLimits};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::EncodeError;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
-use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
+use cadmpeg_ir::design::units::{Unit, UnitSymbol};
 use cadmpeg_ir::report::export::WritePath;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
@@ -336,10 +336,7 @@ pub(crate) fn set_parameter(
             parameter,
             cadmpeg_ir::design::edit::Literal::Number {
                 value: cadmpeg_ir::scalar::FiniteReal::new(value).expect("a finite value"),
-                unit: Unit(vec![UnitFactor {
-                    symbol: unit,
-                    power: std::num::NonZeroI8::new(1).expect("one"),
-                }]),
+                unit: Unit::from(unit),
             },
         )
         .unwrap();

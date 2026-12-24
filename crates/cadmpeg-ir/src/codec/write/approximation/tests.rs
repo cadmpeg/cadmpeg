@@ -752,6 +752,72 @@ fn an_offset_refuses_a_source_corner_at_the_end_of_its_range() {
 }
 
 #[test]
+fn a_spatial_offset_of_a_spline_is_fitted_over_the_domain_of_the_spline() {
+    use crate::geometry::curve_payloads::SpatialOffsetCurveConstruction;
+    use crate::math::Vector3;
+
+    let source = CurveId::mint("test:offset:curve#source").unwrap();
+    let owner = CurveId::mint("test:offset:curve#offset").unwrap();
+    let construction = ProceduralCurveId::mint("test:offset:construction#offset").unwrap();
+    // The parabola (2t, 2t^2).
+    let parabola = NurbsCurve::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(2.0, 2.0, 0.0),
+        ],
+        None,
+        false,
+    )
+    .unwrap();
+    let mut ir = crate::examples::unit_cube().unwrap();
+    for (id, geometry) in [
+        (
+            &source,
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(parabola)),
+        ),
+        (
+            &owner,
+            CurveGeometry::Procedural {
+                construction: construction.clone(),
+                cache: None,
+            },
+        ),
+    ] {
+        ir.geometry.curves.push(Curve {
+            id: id.clone(),
+            geometry,
+            parameter_range: None,
+            source_object: None,
+        });
+    }
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction,
+        ProceduralCurveDefinition::SpatialOffset(
+            SpatialOffsetCurveConstruction::try_new(
+                source,
+                0.25,
+                Vector3::new(0.0, 0.0, 1.0),
+                None,
+            )
+            .unwrap(),
+        ),
+    ));
+    let fitted = approximate(&ir, &owner).expect("fitted offset");
+    for t in [0.0_f64, 0.31, 0.77, 1.0] {
+        let normal = 0.25 / 1.0_f64.hypot(2.0 * t);
+        let expected = Point3::new(2.0 * t - 2.0 * t * normal, 2.0 * t * t + normal, 0.0);
+        let actual =
+            crate::eval::decode::curve_point_solved(EvaluationAdmission::Standard, &fitted, t)
+                .unwrap()
+                .get();
+        assert!(actual.distance(expected) <= ir.tolerances.linear.get());
+    }
+}
+
+#[test]
 fn plane_projection_retains_conic_carriers() {
     use crate::geometry::analytic::PlaneSurface;
     use crate::geometry::SolvedSurfaceGeometry;

@@ -536,6 +536,7 @@ fn standard_spline_retains_a_procedural_rolling_ball_support() {
                 definition: Box::new(rolling_ball_definition.clone()),
             },
         ],
+        charts: <[_; 2]>::default(),
         pcurves: [pcurve.clone(), pcurve],
         parameter_range: [2.0, 5.0],
     };
@@ -624,6 +625,7 @@ fn standard_intersection_entity_limit_refuses_before_procedural_curve_creation()
     let native = StandardEdgeSupport {
         surface_object_ids: [20, 21],
         carriers: [carrier(0.0), carrier(1.0)],
+        charts: <[_; 2]>::default(),
         pcurves: [pcurve.clone(), pcurve],
         parameter_range: [2.0, 5.0],
     };
