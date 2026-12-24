@@ -1716,7 +1716,7 @@ impl MeshAffineTransform {
         }
     }
 
-    /// Check finite coefficients, an affine last row, and a nonzero finite determinant.
+    /// Check finite coefficients, an affine last row, and an invertible linear part.
     pub(crate) fn new(cells: [f64; 16]) -> Result<Self, String> {
         let rows: [[f64; 4]; 4] = std::array::from_fn(|row| {
             [
@@ -1726,26 +1726,14 @@ impl MeshAffineTransform {
                 cells[4 * row + 3],
             ]
         });
-        let affine = (rows[3] == [0.0, 0.0, 0.0, 1.0])
-            .then(|| Transform::affine([rows[0], rows[1], rows[2]]))
-            .flatten()
-            .ok_or("transform must be finite and affine")?;
-        let determinant = rows[0][0] * (rows[1][1] * rows[2][2] - rows[1][2] * rows[2][1])
-            - rows[0][1] * (rows[1][0] * rows[2][2] - rows[1][2] * rows[2][0])
-            + rows[0][2] * (rows[1][0] * rows[2][1] - rows[1][1] * rows[2][0]);
-        if !determinant.is_finite() || determinant == 0.0 {
-            return Err("transform must have a nonzero finite determinant".into());
+        let affine = Transform::from_matrix(rows).ok_or("transform must be finite and affine")?;
+        if affine.orientation().is_none() {
+            return Err("transform must be invertible".into());
         }
         Ok(Self {
             affine,
             bottom: rows[3],
         })
-    }
-
-    /// Row-major coefficients.
-    pub(crate) fn cells(self) -> [f64; 16] {
-        let rows = self.rows();
-        std::array::from_fn(|cell| rows[cell / 4][cell % 4])
     }
 
     /// The affine map. Admission checked every coefficient, so no second

@@ -200,6 +200,7 @@ impl<'ir> LinearSweep<'ir> {
         let Grid {
             rows,
             knots: [knots, _],
+            ..
         } = sample(
             [
                 Axis::new(u_range, u_breaks, SEED_PATCHES)?,

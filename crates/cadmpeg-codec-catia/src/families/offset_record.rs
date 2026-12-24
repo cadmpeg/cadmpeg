@@ -78,22 +78,22 @@ impl OffsetScalars {
         } else {
             None
         };
-        let [a, b, c, d] = read_f64_array::<4>(tail, at)?.map(FiniteReal::get);
+        let limits = read_f64_array::<4>(tail, at)?.map(FiniteReal::get);
         if at + 32 != tail.len() {
             return None;
         }
         // Class `30` stores the limits by axis, and class `31` by corner.
-        let [u, v] = if has_result {
-            [[a, b], [c, d]]
+        let by_axis = if has_result {
+            limits
         } else {
-            [[a, c], [b, d]]
+            [limits[0], limits[2], limits[1], limits[3]]
         };
         Some(Self {
             distance,
             result_class,
             limits: [
-                IncreasingParameterInterval::new(u)?,
-                IncreasingParameterInterval::new(v)?,
+                IncreasingParameterInterval::new([by_axis[0], by_axis[1]])?,
+                IncreasingParameterInterval::new([by_axis[2], by_axis[3]])?,
             ],
         })
     }

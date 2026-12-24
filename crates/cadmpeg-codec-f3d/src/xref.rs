@@ -74,12 +74,13 @@ pub(crate) struct XrefTable {
     /// its ordinal, where the table states one.
     pub(crate) derived_assets: std::collections::BTreeMap<u32, String>,
     pub(crate) unplaced_references: Vec<String>,
-    /// Type-admitted placements that do not close under their generation grammar.
+    /// Type-admitted placements that do not close under their generation
+    /// grammar, and the `pose_unstated` placements that no reference takes.
     pub(crate) placement_failures: Vec<OccurrencePlacementFailure>,
     pub(crate) unbound_legacy_placements: Vec<OccurrencePlacementFailure>,
-    /// The `pose_unstated` placements that a two-element component path names,
-    /// with their stream.
-    pub(crate) path_posed: Vec<(String, OccurrencePlacementFailure)>,
+    /// The `pose_unstated` placements that a reference takes, by Design stream
+    /// and record.
+    pub(crate) unnamed_insertion_frames: std::collections::BTreeSet<(String, u64)>,
     /// Placements named by two or more component-path carriers, as
     /// `(placement record, carrier records)`; they keep their placement matrix.
     pub(crate) ambiguous_current_poses: Vec<(u64, Vec<u64>)>,
@@ -729,6 +730,9 @@ pub(crate) struct ExternalOccurrenceProjection {
         cadmpeg_ir::ids::OccurrenceId,
         Option<cadmpeg_ir::ids::OccurrenceId>,
     )>,
+    /// The occurrences at the document root that stand at the pose of a
+    /// component path.
+    pub(crate) at_current_pose: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
@@ -881,7 +885,6 @@ fn bind_occurrences(
             carriers,
             placements,
             failures,
-            path_posed,
             metadata_missing,
         } = match occurrence_records(scan, &entry.name) {
             Ok(records) => records,
@@ -892,12 +895,6 @@ fn bind_occurrences(
             }
         };
         table.placement_metadata_missing |= metadata_missing;
-        let native_stream = crate::ids::native_scope(&entry.name);
-        table.path_posed.extend(
-            path_posed
-                .into_iter()
-                .map(|failure| (native_stream.clone(), failure)),
-        );
         let poses = carriers
             .iter()
             .filter_map(|record| bytes.get(record.offset..record.end))
@@ -917,15 +914,11 @@ fn bind_occurrences(
         streams.push((
             placements,
             failures,
-            native_stream,
+            crate::ids::native_scope(&entry.name),
             (poses, contained, owned),
         ));
     }
     let mut expanded = Vec::new();
-    let placement_failures = streams
-        .iter()
-        .flat_map(|(_, failures, _, _)| failures.iter().cloned())
-        .collect();
     let roles = table
         .references
         .iter()
@@ -1081,8 +1074,27 @@ fn bind_occurrences(
             });
         }
     }
+    let taken = expanded
+        .iter()
+        .filter_map(|reference| reference.placement_source.as_ref())
+        .filter(|source| stores_insertion_frame(&source.frame_bytes))
+        .map(|source| (source.stream.clone(), source.carrier_record_index))
+        .collect::<HashSet<_>>();
+    for (_, failures, stream, _) in streams {
+        for failure in failures {
+            let frame = failure
+                .carrier_record_index
+                .map(|record| (stream.clone(), record))
+                .filter(|frame| failure.pose_unstated && taken.contains(frame));
+            match frame {
+                Some(frame) => {
+                    table.unnamed_insertion_frames.insert(frame);
+                }
+                None => table.placement_failures.push(failure),
+            }
+        }
+    }
     table.references = expanded;
-    table.placement_failures = placement_failures;
     table.unbound_legacy_placements = unbound_legacy_placements;
     table.placement_overrides = placement_overrides;
     table.ambiguous_current_poses = ambiguous_current_poses;
@@ -1097,9 +1109,6 @@ struct OccurrenceRecords<'a> {
     carriers: Vec<IndexedRecord>,
     placements: Vec<OccurrencePlacement>,
     failures: Vec<OccurrencePlacementFailure>,
-    /// The `pose_unstated` failures whose placement a two-element component
-    /// path names.
-    path_posed: Vec<OccurrencePlacementFailure>,
     /// Whether the stream has no metastream to frame its typed records.
     metadata_missing: bool,
 }
@@ -1141,14 +1150,13 @@ fn occurrence_records<'a>(
         .filter_map(|record| bytes.get(record.offset..record.end))
         .filter_map(|body| posed_placement(body, serializer_magic))
         .collect::<HashSet<_>>();
-    let path_posed = take_path_posed(&mut failures, &posed_placements);
+    retain_unnamed(&mut failures, &posed_placements);
     Ok(OccurrenceRecords {
         bytes,
         serializer_magic,
         carriers,
         placements,
         failures,
-        path_posed,
         metadata_missing: meta_entry.is_none(),
     })
 }
@@ -1158,20 +1166,15 @@ fn posed_placement(body: &[u8], serializer_magic: Option<u32>) -> Option<u64> {
     two_element_path(body, serializer_magic).map(|path| path.placement_record_index)
 }
 
-/// Take out the `pose_unstated` entries whose placement a two-element
-/// component path names: that carrier states a pose of the placement.
-fn take_path_posed(
-    failures: &mut Vec<OccurrencePlacementFailure>,
-    posed_placements: &HashSet<u64>,
-) -> Vec<OccurrencePlacementFailure> {
-    let (posed, kept) = std::mem::take(failures).into_iter().partition(|failure| {
-        failure.pose_unstated
-            && failure
+/// Drop the `pose_unstated` entries whose placement a two-element component
+/// path names.
+fn retain_unnamed(failures: &mut Vec<OccurrencePlacementFailure>, posed_placements: &HashSet<u64>) {
+    failures.retain(|failure| {
+        !failure.pose_unstated
+            || failure
                 .carrier_record_index
-                .is_some_and(|placement| posed_placements.contains(&placement))
+                .is_none_or(|placement| !posed_placements.contains(&placement))
     });
-    *failures = kept;
-    posed
 }
 
 /// The component-path carriers that name one placement.
@@ -1427,8 +1430,8 @@ pub(crate) struct OccurrencePlacementFailure {
     /// Link names recovered from the valid target-path prefix.
     pub(crate) link_names: Vec<String>,
     /// The record closes as a compact legacy placement, which stores only the
-    /// insertion frame, and no direct operation table names it. The placement
-    /// is admitted at the insertion frame.
+    /// insertion frame, and neither a direct operation table nor a two-element
+    /// component path names it. The placement is admitted at the insertion frame.
     pub(crate) pose_unstated: bool,
 }
 
@@ -1486,7 +1489,7 @@ fn occurrence_placements_with_failures(
             continue;
         }
         let unposed = posed.is_some_and(|posed| {
-            (compact_legacy_placement(body) || prefixed_legacy_placement(body))
+            stores_insertion_frame(body)
                 && View::u64_le_at(body, 7).is_none_or(|record| !posed.contains(&record))
         });
         let placement = occurrence_placement(body, serializer_magic)?;
@@ -3923,6 +3926,12 @@ pub(crate) fn compact_legacy_placement(body: &[u8]) -> bool {
 /// Whether `body` is a compact legacy placement with a one-byte ordinal prefix.
 fn prefixed_legacy_placement(body: &[u8]) -> bool {
     compact_legacy_placement_details(body).is_some_and(|details| details.ordinal_prefix.is_some())
+}
+
+/// Whether the matrix of the placement `body` is the insertion frame of its
+/// occurrence.
+pub(crate) fn stores_insertion_frame(body: &[u8]) -> bool {
+    compact_legacy_placement(body) || prefixed_legacy_placement(body)
 }
 
 /// The legacy typed placement with the payload offset of its role and the

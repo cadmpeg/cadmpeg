@@ -52,6 +52,7 @@ pub mod nurbs;
 pub mod parallel;
 pub mod pcurve;
 pub mod placement;
+pub mod revolved;
 pub mod sampled;
 pub mod scaling;
 
@@ -533,6 +534,19 @@ impl SolvedCurveGeometry {
             | Self::Composite { .. }
             | Self::Polyline(_)
             | Self::Unknown { .. } => None,
+        }
+    }
+
+    /// The [closed traversal](Self::closed_traversal_range) of a curve that
+    /// repeats with it: a circle, an ellipse or a periodic NURBS curve, at any
+    /// placement.
+    #[must_use]
+    pub fn period(&self) -> Option<crate::topology::IncreasingParameterInterval> {
+        match self {
+            Self::Circle(_) | Self::Ellipse(_) => self.closed_traversal_range(),
+            Self::Nurbs(nurbs) if nurbs.periodic() => self.closed_traversal_range(),
+            Self::Transformed(placed) => placed.basis().period(),
+            _ => None,
         }
     }
 }

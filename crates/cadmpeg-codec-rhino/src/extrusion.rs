@@ -12,6 +12,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::units::{FiniteVector, UnitVector3};
@@ -712,23 +713,20 @@ fn mitered_local(
     if normal.x == 0.0 && normal.y == 0.0 {
         return Ok(point);
     }
-    let axis: Vector3 = normalize(
+    let direction = normalize(
         Vector3::new(-normal.y, normal.x, 0.0),
         offset,
         "extrusion miter rotation axis",
-    )?
-    .into();
+    )?;
+    let axis: Vector3 = direction.into();
     let c = 1.0 - 1.0 / normal.z;
     let scaled = Vector3::new(
         (1.0 - c * axis.y * axis.y) * point.x + c * axis.x * axis.y * point.y,
         c * axis.x * axis.y * point.x + (1.0 - c * axis.x * axis.x) * point.y,
         point.z,
     );
-    Ok(rodrigues(
-        scaled,
-        axis,
-        normal.x.portable_hypot(normal.y).portable_atan2(normal.z),
-    ))
+    let angle = normal.x.portable_hypot(normal.y).portable_atan2(normal.z);
+    Ok(Turn::new(direction, angle).vector(scaled))
 }
 
 fn read_mesh_cache(
@@ -980,14 +978,6 @@ fn local_to_world_vector(
     zaxis: Vector3,
 ) -> Vector3 {
     xaxis.scale(local.x) + yaxis.scale(local.y) + zaxis.scale(local.z)
-}
-
-fn rodrigues(value: Vector3, axis: Vector3, angle: f64) -> Vector3 {
-    let cosine = angle.portable_cos();
-    let sine = angle.portable_sin();
-    value.scale(cosine)
-        + axis.cross(value).scale(sine)
-        + axis.scale(axis.dot(value) * (1.0 - cosine))
 }
 
 #[cfg(test)]

@@ -9,10 +9,11 @@ use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::ContainerSummary;
-use cadmpeg_parasolid::xt::file::{self, PreambleError, TransmitFile};
+use cadmpeg_parasolid::xt::file::{self, TransmitFile};
 
-use crate::dialect::{self, StreamForm};
+use crate::dialect::StreamForm;
 use crate::loss::XtLossCode;
+use crate::open::open;
 
 /// The detection confidence of a byte prefix.
 pub(crate) fn confidence(prefix: &[u8]) -> Confidence {
@@ -21,18 +22,6 @@ pub(crate) fn confidence(prefix: &[u8]) -> Confidence {
     } else {
         Confidence::No
     }
-}
-
-/// The framed preamble of `bytes`, or the refusal that names why none frames.
-pub(crate) fn preamble(bytes: &[u8]) -> Result<TransmitFile<'_>, CodecError> {
-    file::read(bytes).map_err(|error| match error {
-        PreambleError::BannerMismatch => CodecError::WrongFormat(
-            "not a Parasolid transmit file: the banner lines are absent".to_owned(),
-        ),
-        PreambleError::EndOfHeaderMissing => CodecError::malformed(
-            "Parasolid transmit file: no end-of-header line follows the banner lines",
-        ),
-    })
 }
 
 /// The losses of the preamble lines outside the entry grammar.
@@ -79,18 +68,10 @@ pub(crate) fn inspect(
     _ctx: &DecodeContext<'_>,
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
-    let preamble = preamble(root.window())?;
-    let stream = dialect::stream_view(root, preamble.stream_start).unread();
-    let form = dialect::stream_form(&preamble, stream);
-    let text_header;
-    let binary_header = if form == StreamForm::Text {
-        text_header = dialect::text_binary_header(root, preamble.stream_start);
-        &text_header[..]
-    } else {
-        stream
-    };
-    let (layers, mut losses) = dialect::layers(form, binary_header);
-    losses.splice(0..0, preamble_losses(&preamble));
+    let opened = open(root)?;
+    let preamble = &opened.preamble;
+    let (layers, mut losses) = opened.layers();
+    losses.splice(0..0, preamble_losses(preamble));
     let preamble_entry = ContainerEntry {
         name: "preamble".to_owned(),
         role: ContainerRole::Metadata,
@@ -98,20 +79,23 @@ pub(crate) fn inspect(
             VerbatimLabel::Stored,
             u64_from_index(preamble.stream_start),
         ),
-        attributes: preamble_attributes(&preamble),
+        attributes: preamble_attributes(preamble),
     };
     let mut stream_attributes = BTreeMap::new();
-    if let Some(schema) = dialect::stream_schema(binary_header) {
-        stream_attributes.insert("parasolid_schema".to_owned(), schema.to_string());
+    if let Some(schema) = opened.schema() {
+        stream_attributes.insert("parasolid_schema".to_owned(), schema);
     }
     stream_attributes.insert("offset".to_owned(), preamble.stream_start.to_string());
     let stream_entry = ContainerEntry {
         name: "stream".to_owned(),
-        role: match form {
+        role: match opened.form {
             StreamForm::Text => ContainerRole::BrepText,
             StreamForm::Binary { .. } | StreamForm::Unknown => ContainerRole::ParasolidStream,
         },
-        storage: EntryStorage::verbatim(VerbatimLabel::Stored, u64_from_index(stream.len())),
+        storage: EntryStorage::verbatim(
+            VerbatimLabel::Stored,
+            u64_from_index(opened.stored.remaining()),
+        ),
         attributes: stream_attributes,
     };
     Ok(ContainerSummary::classified(

@@ -238,6 +238,33 @@ fn cam_f3z_child_members_keep_distinct_identities() {
 }
 
 #[test]
+fn cam_f3z_member_charges_a_tool_loss_once_and_names_its_tool() {
+    let xml = br#"<document><model><tool id="t1" type="flat end mill"><body diameter="8"/></tool></model></document>"#;
+    let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, xml);
+    let root = f3d_without_brep("assembly-design", "root.f3d", &[("part.f3d", XREF_ROLE)]);
+    let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("part.f3d", &part)]);
+    let result = crate::test_support::native_fixture::decode_full(&archive);
+    let tools = manufacturing(result.ir()).tools;
+    let [tool] = tools.as_slice() else {
+        panic!("the member holds one tool");
+    };
+    let messages: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::F3dLossCode::CamToolUnitAssumed.kind())
+        .map(|loss| loss.message.as_str())
+        .collect();
+    let [message] = messages.as_slice() else {
+        panic!("one dimension assumes its unit: {messages:?}");
+    };
+    assert!(
+        message.contains(&format!("Tool {} cutter", tool.id)),
+        "{message}"
+    );
+}
+
+#[test]
 fn cam_bad_xml_does_not_fail_file_or_other_document() {
     let part = with_cam(
         with_cam(

@@ -102,7 +102,6 @@ pub(crate) fn decode(
     ir: &mut CadIr,
     annotations: &mut Annotations,
 ) -> Result<Outcome, CodecError> {
-    let appearances = object.and_then(|object| object.get("appearances"));
     let mut looks = crate::look::Looks::new(object);
     let mut outcome = Outcome::default();
     let selected = match select(ctx, package, document) {
@@ -196,12 +195,6 @@ pub(crate) fn decode(
                     .or_default()
                     .push(id);
                 name_faces(&mut geometry, &body);
-                paint(
-                    &mut geometry,
-                    &body,
-                    appearances,
-                    looks.of_faces(body.name.as_deref()),
-                );
                 let faces: Vec<String> = geometry
                     .faces
                     .iter()
@@ -272,53 +265,6 @@ fn name_faces(geometry: &mut Topology, body: &ModelBody<'_>) {
     for (face, name) in geometry.faces.iter_mut().zip(&body.face_names) {
         if !name.is_empty() {
             face.name = Some(name.clone());
-        }
-    }
-}
-
-/// Applies the document's appearances to one body's records: the body's
-/// look by its name, and each of its face looks, `looks`, whose persistent
-/// name is a face of the body.
-fn paint(
-    geometry: &mut Topology,
-    body: &ModelBody<'_>,
-    appearances: Option<&Value>,
-    looks: &[&Value],
-) {
-    let Some(appearances) = appearances else {
-        return;
-    };
-    if let Some(name) = &body.name {
-        let color = appearances
-            .get("bodies")
-            .and_then(|bodies| bodies.get(name))
-            .and_then(crate::look::color);
-        if let (Some(color), Some(record)) = (color, geometry.bodies.first_mut()) {
-            record.color = Some(color);
-        }
-    }
-    if looks.is_empty() {
-        return;
-    }
-    let indices: BTreeMap<_, _> = body
-        .face_names
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(i, n)| (n.as_str(), i))
-        .collect();
-    for look in looks {
-        let (Some(name), Some(color)) = (
-            look.get("name").and_then(Value::as_str),
-            look.get("look").and_then(crate::look::color),
-        ) else {
-            continue;
-        };
-        let Some(index) = indices.get(name).copied() else {
-            continue;
-        };
-        if let Some(face) = geometry.faces.get_mut(index) {
-            face.color = Some(color);
         }
     }
 }

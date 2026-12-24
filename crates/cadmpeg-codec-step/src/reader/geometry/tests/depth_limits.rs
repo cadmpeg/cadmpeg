@@ -160,13 +160,12 @@ fn trim_parameter_value_walk_refuses_depth_limit() {
     let (ctx, _) =
         DecodeContext::from_root_bytes(b"", &arena, &policy).expect("empty root fits policy");
     let points = BTreeMap::new();
-    let geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(
-        cadmpeg_ir::geometry::SolvedCurveGeometry::Unknown { record: None },
-    );
+    let geometry = cadmpeg_ir::geometry::SolvedCurveGeometry::Unknown { record: None };
     let mut losses = Vec::new();
     let context = super::super::TrimParameterContext {
         points: &points,
-        geometry: &geometry,
+        geometry: Some(&geometry),
+        parameter_geometry: &geometry,
         angle_scale: 1.0,
         linear_parameter_scale: 1.0,
         parameter_offset: 0.0,
