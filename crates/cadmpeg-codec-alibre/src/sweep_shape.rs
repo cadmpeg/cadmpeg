@@ -151,7 +151,8 @@ pub(crate) fn prove(
         .iter()
         .filter(|primitive| !matches!(primitive.curve, Curve::Point(_)))
         .count();
-    if curves.saturating_mul(pieces.len()) > faces.len() {
+    let given = curves.checked_mul(pieces.len());
+    if given.is_none_or(|given| given > faces.len()) {
         return Err(Unproven::Reason(
             "the body stores fewer faces than the profile gives along the path",
         ));
