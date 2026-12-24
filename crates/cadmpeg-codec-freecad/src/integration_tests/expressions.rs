@@ -95,7 +95,9 @@ fn a_coil_sketch_and_the_hand_of_its_helix_follow_the_cells() {
             neutral(ir, angle),
             (
                 "(1 - 2 * $0) * atan($1 / (2 * pi * $2))".to_owned(),
-                ["left_handed", "pitch", "radius"].map(str::to_owned).to_vec()
+                ["left_handed", "pitch", "radius"]
+                    .map(str::to_owned)
+                    .to_vec()
             ),
             "{name}"
         );
@@ -228,8 +230,7 @@ fn each_translated_expression_of_the_corpus_gives_its_stored_value() {
             .findings
             .into_iter()
             .filter(|finding| {
-                finding.rule.as_str()
-                    == "design.parameter-cached-value-disagrees-expression-value"
+                finding.rule.as_str() == "design.parameter-cached-value-disagrees-expression-value"
             })
             .collect::<Vec<_>>();
         assert!(findings.is_empty(), "{}: {findings:?}", path.display());

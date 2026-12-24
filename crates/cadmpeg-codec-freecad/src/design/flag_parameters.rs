@@ -8,7 +8,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 
 use super::stored::{StoredParameter, StoredValue};
-use super::{bool_property, design_identity_text, expression_binding, feature_id, is_design_object};
+use super::{
+    bool_property, design_identity_text, expression_binding, feature_id, is_design_object,
+};
 use crate::native::{ObjectRecord, PropertyRecord};
 
 /// One parameter for each `App::PropertyBool` of a design object that its

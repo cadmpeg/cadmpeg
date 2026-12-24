@@ -1151,9 +1151,7 @@ impl<'a> Parser<'a> {
                 let unit = self.attempt(Self::unit_suffix).map(|(unit, _)| unit);
                 Ok(Node::Constant { name, value, unit })
             }
-            Token::Text(quoted)
-                if !matches!(self.peek_at(1), Some(Token::Symbol('.' | '#'))) =>
-            {
+            Token::Text(quoted) if !matches!(self.peek_at(1), Some(Token::Symbol('.' | '#'))) => {
                 self.at += 1;
                 Ok(Node::Text(quoted))
             }

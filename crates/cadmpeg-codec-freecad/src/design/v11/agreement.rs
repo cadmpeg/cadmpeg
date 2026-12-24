@@ -157,7 +157,9 @@ impl Values {
             }
             let record = records.get(id).copied();
             let stored = record.and_then(held);
-            let expression = record.filter(|record| record.value.is_none()).and_then(tree);
+            let expression = record
+                .filter(|record| record.value.is_none())
+                .and_then(tree);
             let value = match (stored, expression) {
                 (Some(stored), _) => Some(stored),
                 (None, None) => None,
@@ -179,7 +181,9 @@ impl Values {
     }
 
     fn evaluate(&self, tree: &Node<ParameterRef>) -> Result<Value, EvalError> {
-        evaluate(tree, &mut |reference| self.known.get(target(reference)?)?.clone())
+        evaluate(tree, &mut |reference| {
+            self.known.get(target(reference)?)?.clone()
+        })
     }
 }
 

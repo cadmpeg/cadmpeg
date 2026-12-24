@@ -457,9 +457,7 @@ fn unary(name: &str, operand: &Stated, quantity: Quantity) -> Option<Stated> {
             Stated::atom(format!("sqrt({x})"), Kind::Quantity(root))
         }
         "abs" => Stated::atom(format!("abs({x})"), kind),
-        "round" | "trunc" | "ceil" | "floor" if real => {
-            Stated::atom(format!("{name}({x})"), REAL)
-        }
+        "round" | "trunc" | "ceil" | "floor" if real => Stated::atom(format!("{name}({x})"), REAL),
         "round" | "trunc" | "ceil" | "floor" => {
             let unit = internal(quantity)?;
             Stated::new(
