@@ -2,8 +2,8 @@
 //! Construction surface operations.
 
 use crate::extents::{
-    double_slot, is, measure_slot, named, profile_selection, slot, KIND_FINITE, MM_PER_M,
-    SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
+    double_slot, is, measure_slot, named, slot, KIND_FINITE, MM_PER_M, SIDE_AGAINST, SIDE_ALONG,
+    SIDE_BOTH,
 };
 use crate::features::{construction_function, feature_id, Kind, Listed};
 use crate::layout::{
@@ -13,7 +13,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::sketches::stated_sketch;
+use crate::sketches::profiles_selection;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -138,9 +138,17 @@ fn read_extrude(
         }
     };
     let profile = slot(object, end, construction_extrude_slots::PROFILE)?;
-    let sketch = stated_sketch(ir, &feature_id(object.id), profile, "surface")?;
+    let selection = profiles_selection(
+        ir,
+        cluster,
+        types,
+        &feature_id(object.id),
+        &[profile],
+        false,
+        "surface",
+    )?;
     Ok(FeatureOperation::Extrude(Box::new(Extrude {
-        profile: profile_selection(&sketch)?,
+        profile: selection,
         loops: None,
         direction: Some(ExtrudeDirection::ProfileNormal {
             reversed: Some(Dimension::Literal(against)),
@@ -386,7 +394,8 @@ mod tests {
     fn read(objects: &[Stored]) -> Result<FeatureOperation, String> {
         let (bytes, map) = cluster_and_map(objects);
         let map = SpaceMap::parse(&map).unwrap();
-        let cluster = Cluster::parse(&bytes, &map).unwrap();
+        let maps = [(0, map)];
+        let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
         let types = TypeTable::parse(&type_table(
             &[
                 "CLSID_JMConstruction",

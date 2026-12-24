@@ -173,6 +173,9 @@ use super::topology::{
 };
 use super::{id, inherited_attribute_target, AsmBrep, Carriers, Reachable, WireShellTopology};
 use super::{FastMap, FastSet};
+use cadmpeg_core::graph::follow;
+use std::ops::ControlFlow;
+
 const EPS_EMIT_EMIT_EDGES_E9: f64 = 1.0e-9;
 /// Largest distance, relative to the knot magnitude and at least absolute,
 /// by which a tolerant-coedge interval end may fall outside the knot domain
@@ -5278,7 +5281,7 @@ pub(super) fn emit_attributes_dense(
         return Ok(());
     }
 
-    let mut chains = super::AttributeChains::default();
+    let mut inherited = FastMap::default();
     for &pos in &view.attribs {
         let canon = view.canon_pos(pos);
         if reach.has(canon, R_EMITTED_ATTR) {
@@ -5289,16 +5292,25 @@ pub(super) fn emit_attributes_dense(
         let Some(owner) = attribute_owner(record) else {
             continue;
         };
-        let target = chains.resolve(owner, |owner| {
-            let pos = view.pos_of(owner).ok_or(None)?;
+        let target = follow(owner, &mut inherited, |owner| {
+            let Some(pos) = view.pos_of(owner) else {
+                return ControlFlow::Break(None);
+            };
             if let Some(kind) = host_kinds[pos] {
-                return build_attr_target(kind, pos, owner, region_body_pos, view, id_cache)
-                    .ok_or(None);
+                return ControlFlow::Break(build_attr_target(
+                    kind,
+                    pos,
+                    owner,
+                    region_body_pos,
+                    view,
+                    id_cache,
+                ));
             }
             if view.flags[pos] & FLAG_ENDS_WITH_ATTRIB == 0 {
-                return Err(None);
+                return ControlFlow::Break(None);
             }
-            Err(attribute_owner(records[pos].as_ref()))
+            attribute_owner(records[pos].as_ref())
+                .map_or(ControlFlow::Break(None), ControlFlow::Continue)
         });
         if let Some(target) = target {
             reach.insert(canon, R_EMITTED_ATTR);
@@ -5406,17 +5418,17 @@ pub fn emit_attributes(
         }
     }
 
-    let mut chains = super::AttributeChains::default();
+    let mut inherited = FastMap::default();
     for record in records.iter().map(AsRef::as_ref) {
         out.mark(super::units::Pass::InheritedAttributes, record.index);
         let index = i64::try_from(record.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
-        if !record.name.ends_with("-attrib") || emitted_attributes.contains(&index) {
+        if !record.is_attribute() || emitted_attributes.contains(&index) {
             continue;
         }
         if let Some(target) = attribute_owner(record).and_then(|owner| {
-            inherited_attribute_target(owner, by_index, &attribute_targets, &mut chains)
+            inherited_attribute_target(owner, by_index, &attribute_targets, &mut inherited)
         }) {
             emitted_attributes.insert(index);
             out.attributes

@@ -107,14 +107,37 @@ fn dimension_annotation_metadata_refuses_mutations_and_truncation() {
         returned[return_first..return_first + 4].copy_from_slice(&354u32.to_le_bytes());
         assert!(parse(&returned).is_none());
         if genesis.is_some() {
-            let mut key = bytes.clone();
-            key[78] = b'X';
-            assert!(parse(&key).is_none());
+            let mut type_name = bytes.clone();
+            type_name[95] = b'X';
+            assert!(parse(&type_name).is_none());
         } else {
             let mut populated = bytes.clone();
             populated[70] = 1;
             assert!(parse(&populated).is_none());
         }
+    }
+}
+
+#[test]
+fn a_dimension_annotation_reads_its_members_beside_another_property() {
+    for genesis in [None, Some(0x202)] {
+        let (plain, _) = annotation_bytes(genesis);
+        let extended = crate::test_support::with_another_property(&plain, 70);
+        let added = u64::try_from(extended.len() - plain.len()).unwrap();
+        let expected = parse(&plain).unwrap();
+        let frame = parse(&extended).expect("annotation with another property");
+        assert_eq!(frame.entity_genesis(), genesis);
+        assert_eq!(
+            frame.annotation_byte_offset(),
+            expected.annotation_byte_offset() + added
+        );
+        assert_eq!(frame.annotation_bytes(), expected.annotation_bytes());
+        assert_eq!(frame.operands(), expected.operands());
+        assert_eq!(frame.governing_owner_record_index, 390);
+        let wire = cadmpeg_core::serde_erase::json::to_value(&frame).unwrap();
+        let read: crate::records::dimensions::DesignDimensionAnnotationFrame =
+            cadmpeg_core::serde_erase::json::from_value(wire).unwrap();
+        assert_eq!(read, frame);
     }
 }
 

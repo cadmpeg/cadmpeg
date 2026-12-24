@@ -2,9 +2,7 @@
 //! The bend cylinders that a sheet-metal feature adds to the model.
 
 use super::EPS_HISTORY_PARALLEL_DIRECTIONS_E7;
-use crate::history_records::states::{
-    effective_scope_previous_history_state_id, unique_history_state_pair,
-};
+use crate::history_records::states::scope_state_pair;
 use crate::history_records::{
     same_axis_line, AsmHistoricalCylinder, AsmHistoricalTopology, AsmHistory,
 };
@@ -24,11 +22,7 @@ impl<'a> AddedCylinders<'a> {
         scope: &DesignParameterScope,
         histories: &'a [AsmHistory],
     ) -> Option<Self> {
-        let (history, state, previous) = unique_history_state_pair(
-            histories,
-            scope.history_state_id()?,
-            effective_scope_previous_history_state_id(scope, histories)?,
-        )?;
+        let (history, state, previous) = scope_state_pair(scope, histories)?;
         Some(Self {
             before: history.topology(previous)?,
             after: history.topology(state)?,

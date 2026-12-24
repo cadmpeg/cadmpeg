@@ -332,10 +332,29 @@ fn conversion_controls_omitted_from_design_and_native_are_reported() {
         let result = super::corpus_decode(bytes);
         let note = result.report().losses.iter().find(|loss| {
             loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
-                && loss.message.contains("conversion method selector")
+                && loss.message.contains("the output wrapper references")
         });
         assert_eq!(note.is_some(), expected);
     }
+}
+
+/// The save converts the mesh facet by facet.
+#[test]
+fn a_conversion_states_its_method_and_the_body_that_the_tessellate_makes() {
+    let bytes = &include_bytes!("../../../../corpus/f3d/tessellate_convert.f3d")[..];
+    let ir = wire(super::corpus_decode(bytes).ir());
+    let mut conversions = rows(&ir["design"]["features"])
+        .iter()
+        .filter(|feature| feature["definition"]["operation"]["kind"] == "mesh");
+    let mesh = operation(conversions.next().expect("one mesh operation"), "mesh");
+    assert!(conversions.next().is_none());
+    assert_eq!(mesh["kind"]["kind"], "convert");
+    assert_eq!(mesh["kind"]["value"]["method"]["kind"], "faceted");
+    let produced = tessellation(bytes).operands[0]
+        .as_ref()
+        .and_then(|operand| operand.body)
+        .expect("produced mesh body");
+    assert_eq!(pick_records(&mesh["source"]), [[u64::from(produced)]]);
 }
 
 /// The save reduces the mesh to half its faces.
