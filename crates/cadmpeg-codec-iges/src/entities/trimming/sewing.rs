@@ -19,12 +19,14 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
+use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, Loop, LoopBoundary, LoopRing,
     PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::convert::Infallible;
 
 const MIN_SEW_TOLERANCE_MM: f64 = 1.0e-6;
 const EDGE_SNAP_LENGTH_FRACTION: f64 = 0.25;
@@ -1494,7 +1496,7 @@ fn match_and_merge_edges(
             ce_drop.edge = merge.keep_edge.clone();
             ce_drop.radial_next = ce_keep_id.clone();
             if merge.opposite_dir {
-                ce_drop.sense = flip_sense(ce_drop.sense);
+                ce_drop.sense = ce_drop.sense.reversed();
             }
         }
         let drop_tol = ws
@@ -1941,36 +1943,29 @@ fn propagate_orientation_bfs(
 }
 
 fn flip_face_orientation(ws: &mut SewingWorkspace<'_>, face_idx: usize) {
-    let face_id = ws.face_slots[face_idx].face_id.clone();
-    if let Some(face) = ws.faces.get_mut(&face_id) {
-        face.sense = flip_sense(face.sense);
+    let slot = &ws.face_slots[face_idx];
+    if let Some(face) = ws.faces.get_mut(&slot.face_id) {
+        face.sense = face.sense.reversed();
     }
-    let loop_ids = ws.face_slots[face_idx].loop_ids.clone();
-    for lp_id in loop_ids {
-        let Some(lp) = ws.loops.get_mut(&lp_id) else {
+    let pcurves = &ws.pcurves;
+    let unstated = |use_: &PcurveUse| {
+        let range = pcurves
+            .get(&use_.pcurve)
+            .and_then(|pcurve| pcurve_use_range(use_, pcurve));
+        Ok::<_, Infallible>(range.and_then(|range| DirectedParameterRange::new(range).ok()))
+    };
+    for loop_id in &slot.loop_ids {
+        let Some(loop_) = ws.loops.get_mut(loop_id) else {
             continue;
         };
-        if let LoopBoundary::Ring(ring) = &lp.boundary {
-            let mut reversed_coedges = ring.coedges().to_vec();
-            reversed_coedges.reverse();
-            for ce_id in &reversed_coedges {
-                let Some(ce) = ws.coedges.get_mut(ce_id) else {
-                    continue;
-                };
-                ce.sense = flip_sense(ce.sense);
-                ce.pcurves.reverse();
-                for pu in &mut ce.pcurves {
-                    if let Some(pc) = ws.pcurves.get(&pu.pcurve) {
-                        if let Some([a, b]) = pcurve_use_range(pu, pc) {
-                            pu.parameter_range = DirectedParameterRange::new([b, a]).ok();
-                        }
-                    }
-                }
-            }
-            if let Ok(new_ring) = LoopRing::new(reversed_coedges, ring.vertex_uses().to_vec()) {
-                lp.boundary = LoopBoundary::Ring(new_ring);
-            }
+        for id in loop_.coedges() {
+            let Some(coedge) = ws.coedges.get_mut(id) else {
+                continue;
+            };
+            coedge.sense = coedge.sense.reversed();
+            let Ok(()) = reverse_uses(&mut coedge.pcurves, unstated);
         }
+        let Ok(()) = loop_.boundary.reverse(unstated);
     }
 }
 
@@ -2193,11 +2188,4 @@ fn assemble_component_draft(
     });
     draft.model_mut().finalize();
     Ok(draft)
-}
-
-const fn flip_sense(sense: Sense) -> Sense {
-    match sense {
-        Sense::Forward => Sense::Reversed,
-        Sense::Reversed => Sense::Forward,
-    }
 }

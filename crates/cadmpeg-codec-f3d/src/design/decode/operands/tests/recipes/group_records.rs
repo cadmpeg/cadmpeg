@@ -681,3 +681,138 @@ fn surface_untrim_loop_groups_retain_exact_edge_recipe_members() {
         });
     });
 }
+
+/// The edge operands and the reported assumptions of one terminal group member
+/// whose records have the indices `before_recipe`, with the records
+/// `after_recipe` after its recipe. The record 500 is a Position scope without
+/// ordered references.
+fn terminal_member(before_recipe: &[u32], after_recipe: &[u32]) -> (usize, Vec<String>) {
+    use crate::records::identity::{Located, ReferenceRun};
+    use crate::records::topology::construction::DesignConstructionOperandRole;
+
+    let mut bytes = Vec::new();
+    let mut headers = Vec::new();
+    let mut push = |bytes: &mut Vec<u8>, index| {
+        if [100, 500, 600].contains(&index) && !headers.iter().any(|(seen, _)| *seen == index) {
+            headers.push((index, u64::try_from(bytes.len()).unwrap()));
+        }
+        indexed_header(bytes, *b"777", index);
+    };
+    for index in before_recipe {
+        push(&mut bytes, *index);
+    }
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    let recipe_at = bytes.len();
+    bytes.extend_from_slice(b"edge_recipe_data");
+    for value in [-1i32, -1, 2, 0, -1, 1, -1, 7] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    for index in after_recipe {
+        push(&mut bytes, *index);
+    }
+    let mut scope = DesignParameterScope::empty(
+        &format!("{STREAM}:design-parameter-scope#50"),
+        DesignFeatureKind::SurfaceUntrim,
+        50,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = ReferenceRun::unlocated(vec![70, 90, 100]);
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let mut scopes = vec![scope];
+    if let Some((_, at)) = headers.iter().find(|(index, _)| *index == 500) {
+        let mut position = DesignParameterScope::empty(
+            &format!("{STREAM}:design-parameter-scope#{at}"),
+            DesignFeatureKind::native("Position"),
+            500,
+        );
+        position
+            .try_edit(|draft| {
+                draft.byte_offset = *at;
+                draft.reference_count_offset = at + 9;
+                draft.reference_members = ReferenceRun::unlocated(Vec::new());
+                draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
+                draft.layout_fixture_frame();
+            })
+            .unwrap();
+        scopes.push(position);
+    }
+    let mut selection = group(50, 90);
+    selection.scope_reference_ordinal = 1;
+    selection.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X9);
+    selection
+        .try_set_members(vec![Located {
+            value: 100,
+            offset: 1026,
+        }])
+        .unwrap();
+    let headers: Vec<_> = headers
+        .into_iter()
+        .map(|(record_index, byte_offset)| DesignRecordHeader {
+            id: format!("{STREAM}:design-record-header#{byte_offset}"),
+            record_index,
+            class_tag: "777".to_owned().try_into().unwrap(),
+            byte_offset,
+        })
+        .collect();
+    let recipe = ConstructionRecipe {
+        id: format!("{STREAM}:construction-recipe#{recipe_at}"),
+        byte_offset: u64::try_from(recipe_at).unwrap(),
+        kind: ConstructionRecipeKind::Edge,
+        design: None,
+        recipe_index: 0,
+        record_index: None,
+    };
+    let archive = crate::test_support::body_reference_tail_fixture::archive(&bytes, &[]);
+    crate::test_support::with_decode_context(|ctx| {
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let mut losses = Vec::new();
+            let operands = crate::design::decode::operands::edge_operands::decode_edge_operands(
+                ctx,
+                scan,
+                &scopes,
+                &[selection],
+                (&headers, &[]),
+                &[recipe],
+                &mut losses,
+            )
+            .unwrap();
+            let code = crate::loss::F3dLossCode::FeatureEdgeOperandIntervalAssumed.kind();
+            assert!(losses.iter().all(|loss| loss.code == code));
+            (
+                operands.len(),
+                losses.into_iter().map(|loss| loss.message).collect(),
+            )
+        })
+    })
+}
+
+#[test]
+fn a_terminal_member_past_a_position_without_references_reports_the_assumption() {
+    let (operands, losses) = terminal_member(&[100, 100, 101, 500, 102, 103], &[120]);
+    assert_eq!(operands, 1);
+    let [loss] = losses.as_slice() else {
+        panic!("one assumption: {losses:?}");
+    };
+    assert!(loss.starts_with("1 edge operand(s)"), "{loss}");
+    assert!(loss.contains("DR-4471"), "{loss}");
+    for (before, after, operands) in [
+        // No Position lies between the records.
+        (&[100, 100, 101, 102, 103][..], &[120][..], 1),
+        // The Position is the next record.
+        (&[100, 100, 101, 102, 103], &[500], 1),
+        // The fixed record distance reads the operand without the limit.
+        (&[100, 100, 101, 500, 102, 103], &[104], 1),
+        // Another record ends the operand.
+        (&[100, 100, 101, 600, 102, 103], &[120], 0),
+    ] {
+        assert_eq!(
+            terminal_member(before, after),
+            (operands, Vec::new()),
+            "{before:?} {after:?}"
+        );
+    }
+}

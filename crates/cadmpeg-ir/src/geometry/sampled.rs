@@ -629,6 +629,26 @@ impl PolylineCurve {
         self.samples.parameters()
     }
 
+    /// Reverse the sample order and negate every parameter. A sample without
+    /// a source parameter has its place as parameter, and gets the negated
+    /// place. `None`, with the polyline unchanged, when a place is not an
+    /// exact real.
+    pub fn reverse_parameterization(&mut self) -> Option<()> {
+        let vertices = (0..self.samples.count())
+            .rev()
+            .map(|index| {
+                Some(PolylineVertex {
+                    parameter: self.parameter_at(index)?.negated(),
+                    point: self.point_at(index)?,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        self.samples = PolylineSamples::Parameterized {
+            vertices: vertices.try_into().ok()?,
+        };
+        Some(())
+    }
+
     /// Edit the raw sample rows transactionally and admit the result.
     ///
     /// The closure states its own refusal, which discards the whole edit.

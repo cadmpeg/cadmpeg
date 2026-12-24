@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::json;
+use cadmpeg_ir::ids::EdgeId;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::{add, id, optional_rows, text};
 use crate::loss::OnshapeLossCode;
@@ -80,26 +81,15 @@ pub(super) fn face_loops(
     }
 }
 
+/// Links the coedges of each edge, and leaves the edges they use out of the
+/// wire edges of the shells.
 pub(super) fn radial_rings(topology: &mut cadmpeg_ir::document::Topology) {
-    let mut uses = BTreeMap::new();
-    for coedge in &topology.coedges {
-        uses.entry(coedge.edge.clone())
-            .or_insert_with(Vec::new)
-            .push(coedge.id.clone());
-    }
+    let used: BTreeSet<&EdgeId> = topology.coedges.iter().map(|coedge| &coedge.edge).collect();
     for shell in &mut topology.shells {
         shell.members.retain(|member| match member {
-            cadmpeg_ir::topology::ShellMember::WireEdge { id } => !uses.contains_key(id),
+            cadmpeg_ir::topology::ShellMember::WireEdge { id } => !used.contains(id),
             _ => true,
         });
     }
-    let mut next = BTreeMap::new();
-    for ring in uses.values() {
-        for (index, member) in ring.iter().enumerate() {
-            next.insert(member.clone(), ring[(index + 1) % ring.len()].clone());
-        }
-    }
-    for coedge in &mut topology.coedges {
-        coedge.radial_next = next[&coedge.id].clone();
-    }
+    cadmpeg_ir::topology::radial_rings::link(&mut topology.coedges);
 }

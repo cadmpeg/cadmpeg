@@ -982,18 +982,12 @@ current levels require those matrices and representative fixtures.
   Exact circular-helix constructions retain degree-1 sampled caches whose first
   and last knots are bit-identical to the analytic angular interval, so their
   edge ranges remain inside the canonical cache domain.
-  Each transferred standard-nested loop retains an ordered vertex use for every
-  boundary edge occurrence. The vertex use points to the boundary traversal
-  endpoint and anchors after the corresponding coedge; the endpoint identity is
-  the same topology vertex identity used by the emitted edge.
-  Each transferred E5 loop retains an ordered vertex use for every oriented
-  edge occurrence. The loop solver selects the traversed endpoint from the
-  edge's stored vertex identity and member sense, and the use anchors after the
-  corresponding coedge.
-  Each transferred object-stream loop retains an ordered vertex use for every
-  oriented edge occurrence. The vertex use selects the traversed endpoint from
-  the solved edge sense and anchors it after the corresponding coedge; the
-  endpoint identity is the same topology vertex identity used by the edge.
+  A transferred standard-nested, E5, object-stream, or zero-entity loop is a
+  ring of oriented edge uses. The edges of the ring give the vertices of its
+  corners. A vertex use marks a pole on a loop, and these loops state none.
+  Each pcurve use states its parameter interval in the direction of the use.
+  An object-stream pcurve whose stored interval is not a span of its curve gives
+  no pcurve use and charges `geometry.pcurve-source-use-untransferred`.
   Loop-to-oriented-use and oriented-use-to-incidence source relations remain
   unresolved.
 
