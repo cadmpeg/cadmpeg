@@ -1732,7 +1732,7 @@ pub(crate) enum ActiveCarrierRecord {
         segment_token: String,
         record_ordinal: u32,
         segment_version_major: u8,
-        family: crate::kernel::KernelFamily,
+        family: cadmpeg_asm::kernel_header::KernelFamily,
         header_state: u32,
         header_kind: u16,
         header_value: u32,
@@ -1873,7 +1873,7 @@ impl<'a> From<&'a ActiveCarrierRecord> for ActiveCarrierRecordView<'a> {
                 segment_token: Some(segment_token),
                 record_ordinal: Some(*record_ordinal),
                 segment_version_major: Some(*segment_version_major),
-                family: Some(family.label()),
+                family: Some(family.token()),
                 header_state: Some(*header_state),
                 header_kind: Some(*header_kind),
                 header_value: Some(*header_value),
@@ -1929,8 +1929,8 @@ impl TryFrom<ActiveCarrierRecordWire> for ActiveCarrierRecord {
             }
             ActiveCarrierRecordState::Selected => {
                 let family = match wire.family.as_deref() {
-                    Some("asm") => crate::kernel::KernelFamily::Asm,
-                    Some("acis") => crate::kernel::KernelFamily::Acis,
+                    Some("asm") => cadmpeg_asm::kernel_header::KernelFamily::Asm,
+                    Some("acis") => cadmpeg_asm::kernel_header::KernelFamily::Acis,
                     other => {
                         return Err(format!(
                             "selected active carrier family must be asm or acis, got {other:?}"

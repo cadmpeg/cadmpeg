@@ -292,7 +292,7 @@ const PARALLEL_LINE_SIN_TOLERANCE: f64 = 1.0e-6;
 /// Counter-clockwise sweep from `start` to `end`, in radians. A stored end
 /// that comes before the start is the long turn. A sweep of one full turn is
 /// zero, the same rule the region arrangement uses.
-pub(super) fn ccw_sweep(start: f64, end: f64) -> f64 {
+fn ccw_sweep(start: f64, end: f64) -> f64 {
     let sweep = end - start;
     if sweep > 0.0 && sweep < std::f64::consts::TAU {
         sweep
@@ -1951,6 +1951,14 @@ mod tests {
     use cadmpeg_ir::design::ops::sketch::{Derivation, DerivationMode, SketchLoop};
     use cadmpeg_ir::design::selection::BoundaryUse;
     use cadmpeg_ir::units::FinitePoint2;
+    use std::f64::consts::{FRAC_PI_2, TAU};
+
+    #[test]
+    fn an_end_before_the_start_is_the_long_turn() {
+        assert!((ccw_sweep(FRAC_PI_2, 0.0) - 3.0 * FRAC_PI_2).abs() <= 1e-9);
+        assert_eq!(ccw_sweep(0.0, TAU), 0.0);
+        assert_eq!(ccw_sweep(0.0, FRAC_PI_2), FRAC_PI_2);
+    }
 
     #[test]
     fn shared_line_endpoints_use_one_point() {
@@ -2750,43 +2758,101 @@ mod tests {
             SketchPattern, SketchPatternInstance, SketchPatternLayout,
         };
         use cadmpeg_test_support::design;
-        let mut ir = line_sketch(
+        let ir = line_sketch(
             [[10.0, 0.0], [0.0, 10.0], [-10.0, 0.0], [0.0, -10.0]]
                 .map(|p| design::circle(p, 1.0))
                 .to_vec(),
         );
-        design::push_constraint(
-            &mut ir,
-            "Sketch",
-            "turn",
-            SketchRelation::Pattern(Box::new(SketchPattern {
-                seeds: vec![design::entity_id("Sketch-0")],
-                layout: SketchPatternLayout::Circular {
-                    center: Operand::Frame(PrincipalEntity::Origin),
-                    spacing: Spacing::Fit {
-                        count: Some(Dimension::Literal(4)),
-                    },
-                    sides: None,
-                },
-                instances: (1..=3)
-                    .map(|i| SketchPatternInstance {
-                        index: InstanceIndex(vec![i]),
-                        entities: vec![design::entity_id(&format!("Sketch-{i}"))],
-                        suppressed: None,
-                    })
-                    .collect(),
-            })),
-        );
-        let record = write_sketch(&ir, "Sketch").unwrap();
-        let kind = &record["sketch"]["patterns"][0]["kind"];
-        assert_eq!(kind["angle"], 360.0);
-        assert_eq!(kind["center"], "origin");
-        assert_eq!(kind["count"], 4);
-        let SketchRelation::Pattern(pattern) = &mut ir.design.sketch_constraints[0].relation else {
-            panic!("unexpected branch")
+        let mut turned = ir.clone();
+        let span = design::push_length(&mut turned, "Sketch", "alpha", std::f64::consts::TAU);
+        turned.design.parameters[0].kind = Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+            cadmpeg_ir::design::units::Quantity::ANGLE,
+        ));
+        let Dimension::Parameter(alpha) = &span else {
+            panic!("a bound span")
         };
-        pattern.instances[0].suppressed = Some(true);
-        refused(&ir);
+        let mut lineage = super::super::lower::Lineage::default();
+        lineage.parameters.insert(alpha.clone(), "alpha".to_owned());
+        let write = |ir: &CadIr| {
+            record(
+                &SketchSource::new(ir),
+                &design::sketch_id("Sketch"),
+                1,
+                "Sketch",
+                false,
+                false,
+                &lineage,
+            )
+        };
+        let count = Some(Dimension::Literal(4));
+        let rounded = cadmpeg_ir::scalar::Angle::new(std::f64::consts::TAU - 5.0e-10).unwrap();
+        for (mut ir, spacing, expression) in [
+            (
+                ir.clone(),
+                Spacing::Fit {
+                    count: count.clone(),
+                },
+                None,
+            ),
+            (
+                ir.clone(),
+                Spacing::Span {
+                    count: count.clone(),
+                    span: Some(Dimension::Literal(cadmpeg_ir::scalar::Angle::FULL_TURN)),
+                },
+                None,
+            ),
+            (
+                ir.clone(),
+                Spacing::Span {
+                    count: count.clone(),
+                    span: Some(Dimension::Literal(rounded)),
+                },
+                None,
+            ),
+            (
+                turned,
+                Spacing::Span {
+                    count,
+                    span: Some(span),
+                },
+                Some("alpha"),
+            ),
+        ] {
+            design::push_constraint(
+                &mut ir,
+                "Sketch",
+                "turn",
+                SketchRelation::Pattern(Box::new(SketchPattern {
+                    seeds: vec![design::entity_id("Sketch-0")],
+                    layout: SketchPatternLayout::Circular {
+                        center: Operand::Frame(PrincipalEntity::Origin),
+                        spacing,
+                        sides: None,
+                    },
+                    instances: (1..=3)
+                        .map(|i| SketchPatternInstance {
+                            index: InstanceIndex(vec![i]),
+                            entities: vec![design::entity_id(&format!("Sketch-{i}"))],
+                            suppressed: None,
+                        })
+                        .collect(),
+                })),
+            );
+            let written = write(&ir).unwrap().0;
+            let pattern = &written["sketch"]["patterns"][0];
+            let kind = &pattern["kind"];
+            assert_eq!(kind["angle"], 360.0);
+            assert_eq!(kind["center"], "origin");
+            assert_eq!(kind["count"], 4);
+            assert_eq!(pattern["expressions"]["angle"].as_str(), expression);
+            let SketchRelation::Pattern(pattern) = &mut ir.design.sketch_constraints[0].relation
+            else {
+                panic!("unexpected branch")
+            };
+            pattern.instances[0].suppressed = Some(true);
+            assert!(matches!(write(&ir), Err(CodecError::NotImplemented(_))));
+        }
     }
 
     fn offset_sketch(curves: Vec<PlanarCurve>) -> CadIr {

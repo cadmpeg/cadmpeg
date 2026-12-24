@@ -2,15 +2,14 @@
 //! The parameters that the records of a Fusion design state (f3d.md §3.1).
 
 pub(crate) mod lex;
-mod order;
 
 #[cfg(test)]
 mod tests;
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::graph::closing_edges;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
@@ -19,7 +18,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use crate::design::dimensions::frame_readings;
 use crate::design::feature_project::axis_bindings::{AxisBinding, AxisBindings};
 use crate::design::feature_project::scope_order::ScopeOrder;
-use crate::ids::{self, native_stream};
+use crate::ids::{self, document_prefix, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
@@ -223,10 +222,7 @@ impl Parameter {
 const OPERAND_ROLES: [&str; 4] = ["OffsetX", "OffsetY", "OffsetZ", "AngleZ"];
 
 /// The parameters that `inputs` state, in the order of their ids.
-pub(crate) fn read(
-    inputs: &Inputs<'_>,
-    losses: &mut Vec<LossNote>,
-) -> Result<Vec<Parameter>, CodecError> {
+pub(crate) fn read(inputs: &Inputs<'_>, losses: &mut Vec<LossNote>) -> Vec<Parameter> {
     let mut features = HashMap::new();
     let mut feature_order = HashMap::new();
     for scope in inputs.scopes {
@@ -376,15 +372,40 @@ pub(crate) fn read(
         })
         .collect::<Vec<_>>();
     bind_names(&mut parameters, &feature_order);
-    let unordered = order::normalize_parameter_ordinals(&mut parameters)?;
-    if unordered != 0 {
-        losses.push(F3dLossCode::ParameterOrderBudgetExceeded.note(format!(
-            "{unordered} Design parameter owner scope(s) keep their unique ordinal slots and drop their same-scope dependency edges because ordering exceeded the local work cap PARAMETER_ORDER_WORK ({}).",
-            order::PARAMETER_ORDER_WORK,
-        )));
-    }
+    open_cycles(&mut parameters);
     parameters.sort_by(|left, right| left.id.cmp(&right.id));
-    Ok(parameters)
+    parameters
+}
+
+/// Drops from each dependency cycle of the parameters of one owner the
+/// dependencies that close it.
+fn open_cycles(parameters: &mut [Parameter]) {
+    let by_id = parameters
+        .iter()
+        .enumerate()
+        .map(|(index, parameter)| (&parameter.id, index))
+        .collect::<HashMap<_, _>>();
+    let owner = |index: usize| {
+        let parameter = &parameters[index];
+        (
+            document_prefix(&parameter.record),
+            parameter.owner.feature(),
+        )
+    };
+    let needed = |index: usize| {
+        let needed = parameters[index].dependencies.iter();
+        needed
+            .filter_map(|id| by_id.get(id).copied())
+            .filter(move |&needed| owner(needed) == owner(index))
+    };
+    let place = |index: usize| (parameters[index].ordinal, &parameters[index].id);
+    let closing = closing_edges(parameters.len(), needed, place)
+        .into_iter()
+        .map(|(index, needed)| (index, parameters[needed].id.clone()))
+        .collect::<Vec<_>>();
+    for (index, needed) in closing {
+        parameters[index].dependencies.retain(|id| *id != needed);
+    }
 }
 
 /// The Hole record of each Thread scope whose stored form names a Hole scope

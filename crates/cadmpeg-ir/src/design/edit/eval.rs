@@ -9,6 +9,8 @@
 //! check visits every node. Each walk keeps its own stack, so a tree of any
 //! depth evaluates on a small thread.
 
+use std::f64::consts::TAU;
+
 use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i32};
 
 use crate::design::dimension::ParameterRef;
@@ -16,9 +18,10 @@ use crate::design::expr::{
     AddOp, BendVariable, BinaryOp, Constant, Function, MeasureKind, MulOp, Node, UnaryOp,
 };
 use crate::design::parameter::ParameterValue;
-use crate::design::units::{Quantity, Unit, ValueKind};
+use crate::design::units::{Quantity, ValueKind};
 use crate::math::portable::Portable;
 use crate::scalar::FiniteReal;
+use crate::units::Tolerances;
 
 /// The value of an expression node.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,6 +38,41 @@ pub enum Value {
     Boolean(bool),
     /// A text.
     Text(String),
+}
+
+/// The relative tolerance of a value that is neither a length nor an angle.
+const RELATIVE_TOLERANCE: f64 = 1e-9;
+
+impl Value {
+    /// Whether two values of one parameter agree (part 10, Caches): a length
+    /// within the linear tolerance, an angle within the angular tolerance,
+    /// another number within a relative 1e-9, and a Boolean or a text
+    /// exactly. Two values of a `rotation` agree modulo whole turns.
+    #[must_use]
+    pub fn agrees(&self, other: &Self, tolerances: &Tolerances, rotation: bool) -> bool {
+        let (
+            Self::Number { value, quantity },
+            Self::Number {
+                value: stated,
+                quantity: of,
+            },
+        ) = (self, other)
+        else {
+            return self == other;
+        };
+        let (value, stated) = (value.get(), stated.get());
+        let allowed = match *quantity {
+            Quantity::LENGTH => tolerances.linear.get(),
+            Quantity::ANGLE => tolerances.angular.get(),
+            _ => RELATIVE_TOLERANCE * value.abs().max(stated.abs()),
+        };
+        let mut difference = (value - stated).abs();
+        if rotation && *quantity == Quantity::ANGLE {
+            let turned = (value - stated).rem_euclid(TAU);
+            difference = turned.min(TAU - turned);
+        }
+        quantity == of && difference <= allowed
+    }
 }
 
 /// Why an expression has no value.
@@ -56,60 +94,10 @@ pub enum EvalError {
 }
 
 const DIMENSIONLESS: Quantity = Quantity::REAL;
-const MASS: Quantity = Quantity {
-    length: 0,
-    mass: 1,
-    angle: 0,
-    time: 0,
-};
-const VOLUME: Quantity = Quantity {
-    length: 3,
-    mass: 0,
-    angle: 0,
-    time: 0,
-};
+const MASS: Quantity = Quantity::of(0, 1, 0, 0);
+const VOLUME: Quantity = Quantity::of(3, 0, 0, 0);
 
-fn scaled(quantity: Quantity, by: i8) -> Option<Quantity> {
-    Some(Quantity {
-        length: quantity.length.checked_mul(by)?,
-        mass: quantity.mass.checked_mul(by)?,
-        angle: quantity.angle.checked_mul(by)?,
-        time: quantity.time.checked_mul(by)?,
-    })
-}
-
-fn combined(left: Quantity, right: Quantity, sign: i8) -> Result<Quantity, EvalError> {
-    let right = scaled(right, sign).ok_or(EvalError::Domain("a quantity exponent overflows"))?;
-    let sum = |a: i8, b: i8| {
-        a.checked_add(b)
-            .ok_or(EvalError::Domain("a quantity exponent overflows"))
-    };
-    Ok(Quantity {
-        length: sum(left.length, right.length)?,
-        mass: sum(left.mass, right.mass)?,
-        angle: sum(left.angle, right.angle)?,
-        time: sum(left.time, right.time)?,
-    })
-}
-
-/// The factor from a unit to the canonical unit of its quantity, and that
-/// quantity.
-///
-/// # Errors
-///
-/// Returns [`EvalError::Domain`] where an exponent overflows.
-pub(crate) fn unit_factor(unit: &Unit) -> Result<(f64, Quantity), EvalError> {
-    let mut factor = 1.0;
-    let mut quantity = DIMENSIONLESS;
-    for item in &unit.0 {
-        let (scale, of) = item.symbol.canonical();
-        let power = item.power.get();
-        factor *= scale.powi(i32::from(power));
-        let raised = scaled(of, power).ok_or(EvalError::Domain("a quantity exponent overflows"))?;
-        quantity = combined(quantity, raised, 1)?;
-    }
-    Ok((factor, quantity))
-}
+const OVERFLOW: EvalError = EvalError::Domain("a quantity exponent overflows");
 
 const fn measure_quantity(kind: &MeasureKind) -> Quantity {
     match kind {
@@ -158,38 +146,20 @@ fn same(left: Quantity, right: Quantity, what: &str) -> Result<Quantity, EvalErr
 
 /// The value of a literal exponent: a number, or a negated number.
 fn literal_exponent<R>(node: &Node<R>) -> Option<f64> {
-    match node {
-        Node::Number { value, unit } if unit.0.is_empty() => Some(value.get()),
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand,
-        } => match operand.as_ref() {
-            Node::Number { value, unit } if unit.0.is_empty() => Some(-value.get()),
-            _ => None,
-        },
-        _ => None,
-    }
+    node.as_literal()
+        .filter(|(_, unit)| unit.0.is_empty())
+        .map(|(value, _)| value)
 }
 
 fn power(base: f64, exponent: f64) -> Result<f64, EvalError> {
-    if exponent.fract() == 0.0 {
-        if let Some(whole) = truncate_f64_to_i32(exponent) {
-            if base == 0.0 && whole < 0 {
-                return Err(EvalError::Domain("division by zero"));
-            }
-            return Ok(base.powi(whole));
-        }
-    }
-    if base > 0.0 {
-        Ok((exponent * base.portable_ln()).portable_exp())
-    } else if base == 0.0 && exponent > 0.0 {
-        Ok(0.0)
-    } else if base == 0.0 {
+    if base == 0.0 && exponent < 0.0 {
         Err(EvalError::Domain("division by zero"))
-    } else {
+    } else if base < 0.0 && exponent.fract() != 0.0 {
         Err(EvalError::Domain(
             "a negative base takes only a whole exponent",
         ))
+    } else {
+        Ok(base.portable_powf(exponent))
     }
 }
 
@@ -205,7 +175,7 @@ fn raised_quantity(quantity: Quantity, exponent: f64) -> Result<Quantity, EvalEr
         }
         truncate_f64_to_i32(product)
             .and_then(|whole| i8::try_from(whole).ok())
-            .ok_or(EvalError::Domain("a quantity exponent overflows"))
+            .ok_or(OVERFLOW)
     };
     Ok(Quantity {
         length: scale(quantity.length)?,
@@ -247,6 +217,11 @@ fn compare(op: BinaryOp, left: Value, right: Value) -> Result<Value, EvalError> 
             BinaryOp::Equal => left == right,
             BinaryOp::NotEqual => left != right,
             _ => return Err(type_error("text compares only by == and !=")),
+        },
+        (Value::Boolean(left), Value::Boolean(right)) => match op {
+            BinaryOp::Equal => left == right,
+            BinaryOp::NotEqual => left != right,
+            _ => return Err(type_error("a Boolean compares only by == and !=")),
         },
         (left, right) => {
             let (left, a) = number(&left, "a comparison")?;
@@ -334,7 +309,7 @@ fn binary<R>(
         Pair::Mul(MulOp::Multiply) => {
             let (left, a) = number(&left, "*")?;
             let (right, b) = number(&right, "*")?;
-            finite(left * right, combined(a, b, 1)?)
+            finite(left * right, a.combined(b, 1).ok_or(OVERFLOW)?)
         }
         Pair::Mul(MulOp::Divide) => {
             let (left, a) = number(&left, "/")?;
@@ -342,7 +317,7 @@ fn binary<R>(
             if right == 0.0 {
                 return Err(EvalError::Domain("division by zero"));
             }
-            finite(left / right, combined(a, b, -1)?)
+            finite(left / right, a.combined(b, -1).ok_or(OVERFLOW)?)
         }
         Pair::Binary(BinaryOp::Power) => {
             let (base, a) = number(&left, "^")?;
@@ -514,8 +489,8 @@ enum Task<'a, R = ParameterRef> {
     Branch(&'a Node<R>, &'a [(Node<R>, Node<R>)], &'a Node<R>),
 }
 
-/// Evaluates a neutral design expression tree on canonical values.
-/// `reference` gives a reference's value, or `None` where it has none.
+/// Evaluates a neutral expression tree on canonical values. `reference`
+/// gives a reference's value, or `None` where it has none.
 ///
 /// # Errors
 ///
@@ -523,16 +498,7 @@ enum Task<'a, R = ParameterRef> {
 /// parameter, or a bend variable has no value, [`EvalError::Type`] where an
 /// operand does not have the quantity or kind its operator takes, and
 /// [`EvalError::Domain`] for an operation outside its domain.
-pub fn evaluate(
-    root: &Node<ParameterRef>,
-    reference: &mut dyn FnMut(&ParameterRef) -> Option<Value>,
-) -> Result<Value, EvalError> {
-    evaluate_tree(root, reference)
-}
-
-/// [`evaluate`] over a tree of any reference type: a design expression, or
-/// a process expression whose references are `ParamRef`s.
-pub(super) fn evaluate_tree<R>(
+pub fn evaluate<R>(
     root: &Node<R>,
     reference: &mut dyn FnMut(&R) -> Option<Value>,
 ) -> Result<Value, EvalError> {
@@ -547,7 +513,7 @@ pub(super) fn evaluate_tree<R>(
         match task {
             Task::Visit(node) => match node {
                 Node::Number { value, unit } => {
-                    let (factor, quantity) = unit_factor(unit)?;
+                    let (factor, quantity) = unit.canonical().ok_or(OVERFLOW)?;
                     values.push(finite(value.get() * factor, quantity)?);
                 }
                 Node::Constant(Constant::Pi) => {
@@ -726,7 +692,9 @@ fn binary_type<R>(op: Pair, left: Type, right: Type, right_node: &Node<R>) -> Re
                 quantity_of(left, "* and /")?,
                 quantity_of(right, "* and /")?,
             ) {
-                (Some(a), Some(b)) => Type::Number(combined(a, b, sign).map_err(domain)?),
+                (Some(a), Some(b)) => {
+                    Type::Number(a.combined(b, sign).ok_or(OVERFLOW).map_err(domain)?)
+                }
                 _ => Type::Unknown,
             }
         }
@@ -753,10 +721,15 @@ fn binary_type<R>(op: Pair, left: Type, right: Type, right_node: &Node<R>) -> Re
         ) => {
             let equality = matches!(op, BinaryOp::Equal | BinaryOp::NotEqual);
             match (left, right) {
-                (Type::Text, Type::Text | Type::Unknown) | (Type::Unknown, Type::Text)
+                (Type::Text, Type::Text | Type::Unknown)
+                | (Type::Boolean, Type::Boolean | Type::Unknown)
+                | (Type::Unknown, Type::Text | Type::Boolean)
                     if equality => {}
                 (Type::Text, _) | (_, Type::Text) => {
                     return Err("text compares only with text, by == and !=".into());
+                }
+                (Type::Boolean, _) | (_, Type::Boolean) => {
+                    return Err("a Boolean compares only with a Boolean, by == and !=".into());
                 }
                 _ => {
                     same_type(
@@ -885,9 +858,10 @@ pub(crate) fn check_types<R>(
     while let Some(task) = tasks.pop() {
         match task {
             Check::Visit(node) => match node {
-                Node::Number { unit, .. } => types.push(Type::Number(
-                    unit_factor(unit).map_err(|error| error.to_string())?.1,
-                )),
+                Node::Number { unit, .. } => {
+                    let (_, quantity) = unit.canonical().ok_or_else(|| OVERFLOW.to_string())?;
+                    types.push(Type::Number(quantity));
+                }
                 Node::Constant(_) => types.push(Type::Number(DIMENSIONLESS)),
                 Node::Boolean(_) => types.push(Type::Boolean),
                 Node::Text(_) => types.push(Type::Text),

@@ -502,6 +502,40 @@ fn crc_mismatch_is_a_summary_warning_and_later_record_survives() {
     );
 }
 
+#[test]
+fn inspection_charges_the_losses_of_a_container_only_decode() {
+    let archive = ArchiveVersion::V5;
+    let mut bad_object = object_record(archive, 0x08, [0; 16]);
+    let crc_offset = bad_object.len() - 1;
+    bad_object[crc_offset] ^= 1;
+    let bytes = minimal_document(
+        "50",
+        &[
+            table(archive, 0x1000_0014, &[]),
+            table(archive, 0x1000_0015, &[]),
+            table(archive, 0x1000_0013, &[bad_object]),
+        ],
+    );
+    let summary = RhinoCodec
+        .inspect(&mut Cursor::new(bytes.clone()), &InspectOptions::default())
+        .expect("inspect the archive");
+    let decoded = RhinoCodec
+        .decode(
+            &mut Cursor::new(bytes),
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("decode the container");
+    assert!(summary
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("CRC mismatch")));
+    assert_eq!(summary.losses, decoded.report().losses);
+    assert_eq!(summary.notes, decoded.report().notes);
+}
+
 /// The checksum warning of a record of `body` whose checksum excludes the
 /// `children` ranges.
 fn excluded_checksum_warning(

@@ -36,6 +36,28 @@ fn assert_csg_refusal(bytes: &[u8], operation: &str, dimension: ResourceDimensio
     );
 }
 
+/// Asserts that `result` reports only that the solids of the Directory Entries
+/// `entries` have no body.
+#[track_caller]
+fn assert_no_body(result: &cadmpeg_ir::codec::DecodeResult, entries: &[&str]) {
+    let reported = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| (loss.code.clone(), source_tag(loss).unwrap().to_owned()))
+        .collect::<Vec<_>>();
+    let expected = entries
+        .iter()
+        .map(|entry| {
+            (
+                IgesLossCode::CsgSolidUnsynthesized.kind(),
+                format!("directory_entry:{entry}"),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(reported, expected);
+}
+
 #[test]
 fn csg_boolean_tree_validation_refuses_recursion() {
     let boolean = procedural_and_boolean_solids_file();
@@ -110,10 +132,9 @@ fn decode_types_all_csg_primitive_solids_and_defaults() {
             .map(str::to_owned)
         )
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
+    assert_no_body(
+        &result,
+        &["D1", "D3", "D5", "D7", "D9", "D11", "D13", "D15"],
     );
 }
 
@@ -153,8 +174,9 @@ fn decode_applies_declared_real_significance_to_primitive_axes() {
         )]);
         let result = decode(bytes);
 
-        assert_eq!(result.report().losses.is_empty(), decoded, "{axes}");
-        if !decoded {
+        if decoded {
+            assert_no_body(&result, &["D1"]);
+        } else {
             assert!(result.report().losses[0]
                 .message
                 .contains("primitive axes are not orthonormal"));
@@ -202,11 +224,7 @@ fn decode_types_swept_solids_and_balanced_boolean_postfix() {
         "iges:solid:boolean-tree#D15"
     );
     assert_eq!(selected[0].fields().unwrap()["selection_point"][0], 1.0);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_no_body(&result, &["D5", "D7", "D9", "D17"]);
 }
 
 #[test]
@@ -288,11 +306,7 @@ fn decode_types_form_one_boolean_tree_with_brep_operand() {
         instance.fields().unwrap()["solid"],
         "iges:entity:directory#55"
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_no_body(&result, &["D59"]);
 }
 
 #[test]

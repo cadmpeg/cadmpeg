@@ -3,12 +3,12 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::branch_reference::{check_references, BranchReference};
 use super::{
     format_feature_history_id, unique_offset_data_block_id, visit_feature_history_operation_records,
 };
 use crate::container::Container;
 use crate::om::branch_items::BranchItems;
-use crate::om::reference_index::PayloadIndexToken;
 use crate::om::thru_curve_branches::{
     thru_curve_payload_branch_group, ThruCurveBranch, ThruCurveGroup,
 };
@@ -43,23 +43,9 @@ struct BranchWire {
     mode: NonZeroU8,
     declared_count: u8,
     state_lane: NativeBytes<Vec<u8>>,
-    members: Vec<ReferenceWire>,
-    terminal: ReferenceWire,
+    members: Vec<BranchReference>,
+    terminal: BranchReference,
     suffix: ThruCurveBranchSuffix,
-    source_offset: u64,
-}
-
-#[derive(Serialize, Deserialize)]
-struct ReferenceWire {
-    ordinal: u32,
-    #[serde(flatten)]
-    token: PayloadIndexToken,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_data_block"
-    )]
-    data_block: Option<String>,
     source_offset: u64,
 }
 
@@ -80,12 +66,14 @@ impl From<FeatureThruCurveConstructionBranchGroup> for GroupWire {
                     .iter()
                     .zip(branch.member_positions())
                     .enumerate()
-                    .map(|(ordinal, ((token, data_block), position))| ReferenceWire {
-                        ordinal: u32::try_from(ordinal).expect("fixture value fits u32"),
-                        token: *token,
-                        data_block: data_block.clone(),
-                        source_offset: source_offset + position,
-                    })
+                    .map(
+                        |(ordinal, ((token, data_block), position))| BranchReference {
+                            ordinal: u32::try_from(ordinal).expect("fixture value fits u32"),
+                            token: *token,
+                            data_block: data_block.clone(),
+                            source_offset: source_offset + position,
+                        },
+                    )
                     .collect();
                 BranchWire {
                     ordinal: u32::try_from(ordinal).expect("fixture value fits u32"),
@@ -93,7 +81,7 @@ impl From<FeatureThruCurveConstructionBranchGroup> for GroupWire {
                     declared_count: branch.members.declared_count(),
                     state_lane: (branch.members.state_lane()).into(),
                     members,
-                    terminal: ReferenceWire {
+                    terminal: BranchReference {
                         ordinal: u32::from(branch.members.declared_count() - 1),
                         token: branch.terminal.0,
                         data_block: branch.terminal.1.clone(),
@@ -116,91 +104,52 @@ impl From<FeatureThruCurveConstructionBranchGroup> for GroupWire {
 }
 
 impl TryFrom<GroupWire> for FeatureThruCurveConstructionBranchGroup {
-    type Error = &'static str;
+    type Error = String;
 
-    fn try_from(wire: GroupWire) -> Result<Self, Self::Error> {
-        let mut branches = {
-            let mut storage = Vec::new();
-            storage
-                .try_reserve_exact(wire.branches.len())
-                .map(|()| storage)
-        }
-        .map_err(|_| "branches: allocation failed")?;
-        let mut locations = {
-            let mut storage = Vec::new();
-            storage
-                .try_reserve_exact(wire.branches.len())
-                .map(|()| storage)
-        }
-        .map_err(|_| "locations: allocation failed")?;
-        for (ordinal, branch) in wire.branches.into_iter().enumerate() {
-            if cadmpeg_core::decode::index_from_u32(branch.ordinal) != ordinal {
-                return Err("branches.ordinal must equal branch order");
-            }
-            if usize::from(branch.declared_count) != branch.members.len() + 1 {
-                return Err("declared_count must equal members length plus one");
-            }
-            let mut members = {
-                let mut storage = Vec::new();
-                storage
-                    .try_reserve_exact(branch.members.len())
-                    .map(|()| storage)
-            }
-            .map_err(|_| "members: allocation failed")?;
-            let mut positions = {
-                let mut storage = Vec::new();
-                storage
-                    .try_reserve_exact(branch.members.len())
-                    .map(|()| storage)
-            }
-            .map_err(|_| "positions: allocation failed")?;
-            for (ordinal, reference) in branch.members.into_iter().enumerate() {
-                if cadmpeg_core::decode::index_from_u32(reference.ordinal) != ordinal {
-                    return Err("members.ordinal must equal member order");
-                }
-                positions.push(reference.source_offset);
-                members.push((reference.token, reference.data_block));
-            }
-            if cadmpeg_core::decode::index_from_u32(branch.terminal.ordinal) != members.len() {
-                return Err("terminal.ordinal must equal members length");
-            }
+    fn try_from(mut wire: GroupWire) -> Result<Self, Self::Error> {
+        let mut branches = Vec::new();
+        branches
+            .try_reserve_exact(wire.branches.len())
+            .map_err(|_| "branches: allocation failed")?;
+        for branch in &mut wire.branches {
+            let mut members = Vec::new();
+            members
+                .try_reserve_exact(branch.members.len())
+                .map_err(|_| "members: allocation failed")?;
+            members.extend(branch.members.iter_mut().map(BranchReference::take_target));
             branches.push(ThruCurveBranch {
                 mode: branch.mode,
                 members: ThruCurveBranchItems::from_parts(members, &branch.state_lane)?,
-                terminal: (branch.terminal.token, branch.terminal.data_block),
+                terminal: branch.terminal.take_target(),
                 suffix: branch.suffix,
             });
-            locations.push((
-                branch.source_offset,
-                positions,
-                branch.terminal.source_offset,
-            ));
         }
         let branches = BranchItems::new(branches)?;
         if wire.declared_count != branches.declared_count() {
-            return Err("declared_count must equal branches length plus one");
+            return Err("declared_count must equal branches length plus one".to_owned());
         }
         let frame = ThruCurveGroup::new(wire.source_offset, branches, wire.terminator)?;
-        for ((branch, offset), (source_offset, members, terminal)) in frame
+        for (((branch, offset), stored), ordinal) in frame
             .branches()
             .as_slice()
             .iter()
             .zip(frame.branch_offsets())
-            .zip(locations)
+            .zip(&wire.branches)
+            .zip(0_u32..)
         {
-            if source_offset != offset {
-                return Err("branches.source_offset must follow the group frame");
+            if stored.ordinal != ordinal {
+                return Err("branches.ordinal must equal branch order".to_owned());
             }
-            if branch
-                .member_positions()
-                .zip(members)
-                .any(|(position, stored)| offset + position != stored)
-            {
-                return Err("members.source_offset must follow the branch frame");
+            if stored.source_offset != offset {
+                return Err("branches.source_offset must follow the group frame".to_owned());
             }
-            if terminal != offset + branch.terminal_position() {
-                return Err("terminal.source_offset must follow the branch frame");
-            }
+            check_references(
+                stored.declared_count,
+                &stored.members,
+                ("terminal", &stored.terminal),
+                branch.member_positions().map(|position| offset + position),
+                offset + branch.terminal_position(),
+            )?;
         }
         Ok(Self {
             id: wire.id,
@@ -369,6 +318,3 @@ mod tests {
         }
     }
 }
-
-// Each optional key below names itself in whatever it refuses.
-cadmpeg_core::named_optional_field!(deserialize_data_block, String, "data_block");

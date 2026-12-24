@@ -6,6 +6,7 @@ use crate::records::feature::motion_link::DesignLinkedMotions;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::feature::scope_joint::{Operand, OperandContainer};
 use crate::records::identity::Located;
+use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
 #[test]
@@ -39,9 +40,11 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
     let [first_id, second_id, coupling_id] =
         [&first, &second, &scope].map(neutral_assembly_joint_id);
     let hinge = |id: cadmpeg_ir::products::JointId, name| ScopeJoint {
-        form: JointForm::Revolute {
-            angle: FiniteReal::ZERO,
-        },
+        form: JointForm::Motion(ScopeMotion {
+            kind: JointMotion::Revolute { axis: FrameAxis::Z },
+            offset: [0.0, 0.0, 4.0].map(|value| FiniteReal::new(value).unwrap()),
+            ..ScopeMotion::RIGID
+        }),
         ..ScopeJoint::fixed(
             id.as_str(),
             "",
@@ -160,15 +163,15 @@ fn a_motion_link_of_a_revolute_joint_and_a_slider_is_a_rack_and_pinion() {
             });
         }
         let form = |freedom: u32| {
-            if freedom == ROTATE_Z {
-                JointForm::Revolute {
-                    angle: FiniteReal::ZERO,
-                }
-            } else {
-                JointForm::Slider {
-                    offset: [FiniteReal::ZERO; 3],
-                }
-            }
+            let axis = FrameAxis::Z;
+            JointForm::Motion(ScopeMotion {
+                kind: if freedom == ROTATE_Z {
+                    JointMotion::Revolute { axis }
+                } else {
+                    JointMotion::Slider { axis }
+                },
+                ..ScopeMotion::RIGID
+            })
         };
         let mut joints = BTreeMap::new();
         for (id, freedom) in ids.iter().zip(stored) {

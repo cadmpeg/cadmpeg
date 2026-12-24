@@ -19,7 +19,8 @@ fn note_annotations(
     text.form = form;
     let (bytes, map) = cluster_and_map(&[text]);
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let types = TypeTable::parse(&type_table(types, &[])).unwrap();
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
@@ -38,7 +39,8 @@ fn shown_background_owners(two_sheets: bool) -> BTreeMap<u32, Vec<DrawingId>> {
     };
     let (bytes, map) = cluster_and_map(&[background, wrapper]);
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let types = TypeTable::parse(&type_table(
         &[
             "JSheets Object",

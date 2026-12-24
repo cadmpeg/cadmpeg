@@ -69,15 +69,6 @@ fn failed_mesh_resource_limit_propagates() {
     assert!(failed.is_empty());
 }
 
-#[test]
-fn geometry_kind_counts_keep_sorted_report_text() {
-    let counts = std::collections::BTreeMap::from([("plane".into(), 2), ("spline".into(), 3)]);
-    assert_eq!(
-        super::super::KindCounts(&counts).to_string(),
-        "plane=2, spline=3"
-    );
-}
-
 fn dimension_native() -> crate::native::F3dNative {
     use crate::records::parameters::{
         DesignCompanionPayload, DesignParameter, DesignParameterDraft, DesignParameterOwner,

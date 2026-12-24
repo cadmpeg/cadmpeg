@@ -935,8 +935,8 @@ bench = false
 required-features = ["ironcad"]
 
 [[bin]]
-name = "asm_acis_interned"
-path = "fuzz_targets/asm_acis_interned.rs"
+name = "sab_solved_records"
+path = "fuzz_targets/sab_solved_records.rs"
 test = false
 doc = false
 bench = false

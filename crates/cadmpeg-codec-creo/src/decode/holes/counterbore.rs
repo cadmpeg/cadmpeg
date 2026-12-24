@@ -21,6 +21,7 @@ use super::super::feature_history::round::unique_surface_parameter_record;
 use super::super::sketch::equations_coordinate::approximately_equal;
 use super::super::uniqueness::exactly_one;
 use super::drilled::paired_corner_envelope_axis_spans;
+use super::patches::{envelope_scale, PatchRanges};
 use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
 
 /// General reconstructed counterbore geometry tolerance.
@@ -629,37 +630,16 @@ struct CounterboreCornerAssignment {
 }
 
 fn counterbore_source_envelope_layout(
-    corners: [[[f64; 3]; 2]; 2],
+    corners: &[[[f64; 3]; 2]; 2],
     diameter: f64,
     axial_depth: Option<f64>,
-    scale: f64,
+    close: impl Fn(f64, f64) -> bool,
 ) -> Option<CounterboreEnvelopeLayout> {
-    let close = |left: f64, right: f64| (left - right).abs() <= EPS_COUNTERBORE_GEOMETRY * scale;
-    let intervals = corners.map(|patch| {
-        std::array::from_fn::<_, 3, _>(|axis| {
-            [
-                patch[0][axis].min(patch[1][axis]),
-                patch[0][axis].max(patch[1][axis]),
-            ]
-        })
-    });
-    let shared = |axis: Axis| {
-        close(intervals[0][axis.index()][0], intervals[1][axis.index()][0])
-            && close(intervals[0][axis.index()][1], intervals[1][axis.index()][1])
-    };
-    let adjacent = |axis: Axis| {
-        close(intervals[0][axis.index()][1], intervals[1][axis.index()][0])
-            || close(intervals[1][axis.index()][1], intervals[0][axis.index()][0])
-    };
-    let union = |axis: Axis| {
-        [
-            intervals[0][axis.index()][0].min(intervals[1][axis.index()][0]),
-            intervals[0][axis.index()][1].max(intervals[1][axis.index()][1]),
-        ]
-    };
+    let ranges = PatchRanges::of_corners(corners, &close)?;
+    let along = |axis: Axis| &ranges[axis.index()];
     let mut diameter_axes = Axis::ALL.into_iter().filter(|axis| {
-        let union = union(*axis);
-        (shared(*axis) || adjacent(*axis)) && close(union[1] - union[0], diameter)
+        let ranges = along(*axis);
+        (ranges.shared() || ranges.adjacent) && close(ranges.span(), diameter)
     });
     let (Some(first_radial), Some(second_radial), None) = (
         diameter_axes.next(),
@@ -671,14 +651,14 @@ fn counterbore_source_envelope_layout(
     let axis = Axis::ALL
         .into_iter()
         .find(|axis| *axis != first_radial && *axis != second_radial)?;
-    shared(axis).then_some(())?;
-    let axial_interval = intervals[0][axis.index()];
+    along(axis).shared().then_some(())?;
+    let axial_interval = along(axis).patches[0];
     let axial_span = axial_interval[1] - axial_interval[0];
     (axial_span > 0.0 && axial_depth.is_none_or(|depth| close(axial_span, depth))).then_some(())?;
     let mut center = [0.0; 3];
     for radial_axis in [first_radial, second_radial] {
-        let bounds = union(radial_axis);
-        center[radial_axis.index()] = f64::midpoint(bounds[0], bounds[1]);
+        let [low, high] = along(radial_axis).union();
+        center[radial_axis.index()] = f64::midpoint(low, high);
     }
     Some(CounterboreEnvelopeLayout {
         axis,
@@ -715,21 +695,6 @@ fn counterbore_corner_assignment(
     let [first_source, second_source] = source_corners else {
         return None;
     };
-    let scale = source_corners
-        .iter()
-        .flatten()
-        .flatten()
-        .flatten()
-        .chain([&bore_diameter, &counterbore_diameter, &counterbore_depth])
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    source_corners
-        .iter()
-        .flatten()
-        .flatten()
-        .flatten()
-        .all(|value| value.is_finite())
-        .then_some(())?;
     (bore_diameter.is_finite()
         && counterbore_diameter.is_finite()
         && counterbore_depth.is_finite()
@@ -737,27 +702,31 @@ fn counterbore_corner_assignment(
         && counterbore_diameter > bore_diameter
         && counterbore_depth > 0.0)
         .then_some(())?;
+    let scale = envelope_scale(
+        source_corners.as_flattened(),
+        &[bore_diameter, counterbore_diameter, counterbore_depth],
+    );
     let close = |left: f64, right: f64| (left - right).abs() <= EPS_COUNTERBORE_GEOMETRY * scale;
     let assignment = exactly_one(
         [
             (
                 0,
-                counterbore_source_envelope_layout(*first_source, bore_diameter, None, scale),
+                counterbore_source_envelope_layout(first_source, bore_diameter, None, close),
                 counterbore_source_envelope_layout(
-                    *second_source,
+                    second_source,
                     counterbore_diameter,
                     Some(counterbore_depth),
-                    scale,
+                    close,
                 ),
             ),
             (
                 1,
-                counterbore_source_envelope_layout(*second_source, bore_diameter, None, scale),
+                counterbore_source_envelope_layout(second_source, bore_diameter, None, close),
                 counterbore_source_envelope_layout(
-                    *first_source,
+                    first_source,
                     counterbore_diameter,
                     Some(counterbore_depth),
-                    scale,
+                    close,
                 ),
             ),
         ]

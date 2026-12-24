@@ -6,6 +6,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
@@ -15,9 +16,7 @@ use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, LoopBoundary, LoopRing, Sense,
 };
 
-use super::{
-    chained, coedge_trace, is_bare_ring, joint_tolerance, position, Line, Revolved, Trace,
-};
+use super::{chained, coedge_trace, is_bare_ring, joint_tolerance, position, Line, Trace};
 use crate::writer::EPS_WRITE_DEGENERATE;
 
 /// A singular trim that the writer adds to a cone face at its apex: the
@@ -83,10 +82,13 @@ pub(super) fn trim(
     index: &ModelIndex<'_>,
     face: &Face,
     surface: &SurfaceGeometry,
-    form: &Revolved,
+    form: &RevolvedForm,
     face_loops: &[Vec<&Coedge>],
 ) -> Result<Option<(Vec<Trace>, Apex)>, ResourceLimit> {
-    if form.slope == 0.0 {
+    let RevolvedProfile::Ruled { radius, slope, .. } = form.profile else {
+        return Ok(None);
+    };
+    if slope == 0.0 {
         return Ok(None);
     }
     let stated = face.loops.stated().collect::<Vec<_>>();
@@ -104,7 +106,7 @@ pub(super) fn trim(
         traced.push(trace);
     }
     let tolerance = joint_tolerance(index.ir());
-    let height = -form.radius / form.slope;
+    let height = -radius / slope;
     let apex = Point3::new(
         form.origin.x + form.z.x * height,
         form.origin.y + form.z.y * height,
@@ -153,7 +155,7 @@ pub(super) fn trim(
             end.u - start.u
         })
         .sum::<f64>();
-    let scale = form.radius.max(1.0);
+    let scale = radius.max(1.0);
     if travel.abs() * scale <= tolerance || (TAU - travel.abs()) * scale <= tolerance {
         return Ok(None);
     }
