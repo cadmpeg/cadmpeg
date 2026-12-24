@@ -5,13 +5,13 @@
 //! PVS placements and OL coordinates are in metres (§8.21). The model stores
 //! millimetres, so every length is scaled by [`MILLIMETRES_PER_METRE`].
 
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{
@@ -41,73 +41,46 @@ const RETAIN_DEFINITION_TEXT: &str = "pvz_definition_text";
 /// Operation that charges the name an occurrence carries into the model.
 const RETAIN_OCCURRENCE_NAME: &str = "pvz_occurrence_name";
 
-/// Adds one product definition per structure definition.
+/// Adds one product definition per structure definition, with its general
+/// `Title` property as its title and every other property as an attribute.
 pub(crate) fn definitions(
     ctx: &DecodeContext<'_>,
     structure: &Structure,
     ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let mut admitted = u64_from_index(ir.entity_count());
-    let mut dropped = Vec::new();
     for (index, definition) in structure.definitions.iter().enumerate() {
-        let mut bom_properties = BTreeMap::new();
-        let mut title = None;
-        for property in &definition.properties {
-            let key = if property.stream.is_empty() {
-                property.name.to_string()
+        let mut title: Option<&str> = None;
+        let mut stated = BTreeSet::new();
+        for (ordinal, property) in definition.properties.iter().enumerate() {
+            let (stream, name, value) = (
+                property.stream.as_ref(),
+                property.name.as_ref(),
+                property.value.as_ref(),
+            );
+            if !stated.insert((stream, name, value)) {
+                continue;
+            }
+            if title.is_none() && stream.is_empty() && name == "Title" {
+                ctx.retain_bytes(u64_from_index(value.len()), RETAIN_DEFINITION_TEXT)?;
+                title = Some(value);
+                continue;
+            }
+            let name = if stream.is_empty() {
+                name.to_owned()
             } else {
-                format!("{}/{}", property.stream, property.name)
+                format!("{stream}/{name}")
             };
-            let Some(key) = NonBlankString::new(key.clone()) else {
-                let note = format!("{key:?} on definition {index}");
-                ctx.retain_bytes(u64_from_index(note.len()), RETAIN_DEFINITION_TEXT)?;
-                dropped.push(note);
-                continue;
-            };
-            if key.as_str() == "Title" {
-                match &title {
-                    None => {
-                        ctx.retain_bytes(
-                            u64_from_index(key.as_str().len() + property.value.len()),
-                            RETAIN_DEFINITION_TEXT,
-                        )?;
-                        title = Some(property.value.to_string());
-                    }
-                    Some(kept) if kept.as_str() == property.value.as_ref() => {}
-                    Some(kept) => {
-                        let note = format!(
-                            "{:?} = {:?} on definition {index}, which keeps {:?}",
-                            key.as_str(),
-                            property.value,
-                            kept
-                        );
-                        ctx.retain_bytes(u64_from_index(note.len()), RETAIN_DEFINITION_TEXT)?;
-                        dropped.push(note);
-                    }
-                }
-                continue;
-            }
-            match bom_properties.entry(key) {
-                Entry::Vacant(slot) => {
-                    ctx.retain_bytes(
-                        u64_from_index(slot.key().as_str().len() + property.value.len()),
-                        RETAIN_DEFINITION_TEXT,
-                    )?;
-                    slot.insert(property.value.to_string());
-                }
-                Entry::Occupied(kept) if *kept.get() == *property.value => {}
-                Entry::Occupied(kept) => {
-                    let note = format!(
-                        "{:?} = {:?} on definition {index}, which keeps {:?}",
-                        kept.key().as_str(),
-                        property.value,
-                        kept.get()
-                    );
-                    ctx.retain_bytes(u64_from_index(note.len()), RETAIN_DEFINITION_TEXT)?;
-                    dropped.push(note);
-                }
-            }
+            ctx.retain_bytes(
+                u64_from_index(name.len() + value.len()),
+                RETAIN_DEFINITION_TEXT,
+            )?;
+            ir.model.attributes.push(SourceAttribute {
+                id: crate::ids::definition_attribute(index, ordinal),
+                target: AttributeTarget::ProductDefinition(crate::ids::definition(index)).into(),
+                name,
+                values: vec![Some(AttributeValue::String(value.to_owned()))],
+            });
         }
         ctx.retain_bytes(
             u64_from_index(definition.name.len()),
@@ -123,8 +96,8 @@ pub(crate) fn definitions(
             label: None,
             description: None,
             part_number: None,
-            title,
-            bom_properties,
+            title: title.map(str::to_owned),
+            bom_properties: BTreeMap::new(),
             bodies: Vec::new(),
             native_ref: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
@@ -143,14 +116,6 @@ pub(crate) fn definitions(
             &mut admitted,
             "pvz_definition",
         )?;
-    }
-    if !dropped.is_empty() {
-        losses.push(PvzLossCode::StructurePropertyKeyDropped.note(format!(
-            "{} properties with a blank name, or with the name of a kept property and another \
-             value, were not transferred: {}",
-            dropped.len(),
-            dropped.join(", ")
-        )));
     }
     Ok(())
 }

@@ -10,6 +10,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeDepth, InspectOptions};
 use cadmpeg_core::dialect::Admission;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::unknown::part::{record_undecoded_kind, record_unreadable_kind};
 use cadmpeg_ir::ContainerSummary;
@@ -194,11 +195,15 @@ fn the_assembly_maps_to_products_placements_meshes_and_appearances() {
         );
     }
     assert_eq!(
-        model.product_definitions[0]
-            .bom_properties
-            .values()
+        model
+            .attributes
+            .iter()
+            .map(|attribute| (&attribute.target.entity, attribute.values.as_slice()))
             .collect::<Vec<_>>(),
-        ["TOP-001"]
+        [(
+            &AttributeTarget::ProductDefinition(model.product_definitions[0].id.clone()),
+            [Some(AttributeValue::String("TOP-001".to_owned()))].as_slice()
+        )]
     );
 
     let turned = model

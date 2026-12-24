@@ -142,7 +142,7 @@ fn decode_model(
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<bool, CodecError> {
     losses.extend(structure.residue.losses());
-    crate::model::definitions(ctx, structure, ir, losses)?;
+    crate::model::definitions(ctx, structure, ir)?;
     crate::model::occurrences(ctx, structure, MAX_OCCURRENCES, ir, losses)?;
 
     let mut owners: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
