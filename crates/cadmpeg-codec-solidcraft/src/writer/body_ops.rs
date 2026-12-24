@@ -241,8 +241,21 @@ pub(super) fn pattern(
             let axis = layout.axis.resolved.as_ref().ok_or_else(refuse)?;
             let origin = axis.origin.get();
             let direction = cadmpeg_ir::math::Vector3::from(axis.direction);
+            let full =
+                |angle: f64| (angle.abs() - std::f64::consts::TAU).abs() < FULL_TURN_ROUNDING;
+            let total = |angle: f64| {
+                if full(angle) {
+                    format!("{} deg", 360.0_f64.copysign(angle))
+                } else {
+                    format!("{angle} rad")
+                }
+            };
             let (c, angle) = match &layout.angular.spacing {
                 Spacing::Fit { count: c } => (count(c.as_ref())?, "360 deg".to_owned()),
+                Spacing::Span {
+                    count: c,
+                    span: Some(cadmpeg_ir::design::dimension::Dimension::Literal(span)),
+                } => (count(c.as_ref())?, total(span.get())),
                 Spacing::Span { count: c, span } => (
                     count(c.as_ref())?,
                     super::expr::dimension(
@@ -256,9 +269,6 @@ pub(super) fn pattern(
                     count: Some(cadmpeg_ir::design::dimension::Dimension::Literal(c)),
                     pitch: Some(cadmpeg_ir::design::dimension::Dimension::Literal(p)),
                 } if *c > 1 => {
-                    let full = |angle: f64| {
-                        (angle.abs() - std::f64::consts::TAU).abs() < FULL_TURN_ROUNDING
-                    };
                     let pitch = p.get();
                     let last = pitch * f64::from(*c - 1);
                     if full(last) {
@@ -266,12 +276,8 @@ pub(super) fn pattern(
                             "SolidCraft circular pattern spreads a full turn evenly and places no instance on its seed".into(),
                         ));
                     }
-                    let angle = if full(last + pitch) {
-                        format!("{} deg", 360.0_f64.copysign(pitch))
-                    } else {
-                        format!("{last} rad")
-                    };
-                    (c.to_string(), angle)
+                    let turn = last + pitch;
+                    (c.to_string(), total(if full(turn) { turn } else { last }))
                 }
                 _ => return Err(refuse()),
             };
@@ -744,7 +750,7 @@ mod tests {
         );
         assert_eq!(
             write(span(Dimension::Literal(Angle::FULL_TURN)), None).unwrap(),
-            format!("{TAU} rad")
+            "360 deg"
         );
         assert_eq!(
             write(span(bound), Some(InstanceOrientation::Follow)).unwrap(),

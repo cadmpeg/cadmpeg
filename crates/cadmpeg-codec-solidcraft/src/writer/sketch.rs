@@ -2760,6 +2760,22 @@ mod tests {
         turned.design.parameters[0].kind = Some(cadmpeg_ir::design::units::ValueKind::Quantity(
             cadmpeg_ir::design::units::Quantity::ANGLE,
         ));
+        let Dimension::Parameter(alpha) = &span else {
+            panic!("a bound span")
+        };
+        let mut lineage = super::super::lower::Lineage::default();
+        lineage.parameters.insert(alpha.clone(), "alpha".to_owned());
+        let write = |ir: &CadIr| {
+            record(
+                &SketchSource::new(ir),
+                &design::sketch_id("Sketch"),
+                1,
+                "Sketch",
+                false,
+                false,
+                &lineage,
+            )
+        };
         let count = Some(Dimension::Literal(4));
         for (mut ir, spacing, expression) in [
             (
@@ -2806,8 +2822,8 @@ mod tests {
                         .collect(),
                 })),
             );
-            let record = write_sketch(&ir, "Sketch").unwrap();
-            let pattern = &record["sketch"]["patterns"][0];
+            let written = write(&ir).unwrap().0;
+            let pattern = &written["sketch"]["patterns"][0];
             let kind = &pattern["kind"];
             assert_eq!(kind["angle"], 360.0);
             assert_eq!(kind["center"], "origin");
@@ -2818,7 +2834,7 @@ mod tests {
                 panic!("unexpected branch")
             };
             pattern.instances[0].suppressed = Some(true);
-            refused(&ir);
+            assert!(matches!(write(&ir), Err(CodecError::NotImplemented(_))));
         }
     }
 

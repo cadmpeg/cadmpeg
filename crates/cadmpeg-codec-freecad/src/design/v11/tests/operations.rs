@@ -346,7 +346,7 @@ fn a_mirror_plane_of_a_frame_is_its_xy_plane() {
     use cadmpeg_ir::design::ops::shared::PatternLayout;
     use cadmpeg_ir::design::selection::{DatumPart, PickTarget, Picks, PrincipalEntity};
     let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="4"><Object type="PartDesign::Feature" name="Seed"/><Object type="Sketcher::SketchObject" name="Sketch"/><Object type="PartDesign::CoordinateSystem" name="System"/><Object type="PartDesign::Mirrored" name="Mirror"/></Objects><ObjectData Count="4">
-<Object name="Seed"><Properties Count="0"/></Object><Object name="Sketch"><Properties Count="0"/></Object><Object name="System"><Properties Count="0"/></Object>
+<Object name="Seed"><Properties Count="0"/></Object><Object name="Sketch"><Properties Count="0"/></Object><Object name="System"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="2" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
 <Object name="Mirror"><Properties Count="2"><Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property><Property name="MirrorPlane" type="App::PropertyLinkSub"><LinkSub value="PLANE" count="1"><Sub value="PART"/></LinkSub></Property></Properties></Object></ObjectData></Document>"#;
     for (plane, part, entity) in [
         ("Sketch", "", PrincipalEntity::XyPlane),
