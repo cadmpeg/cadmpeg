@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::gui::{AppearancePlan, Retired};
+use crate::gui::plan::{AppearancePlan, Retired};
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId};
 use std::collections::{BTreeMap, HashSet};
