@@ -1834,35 +1834,42 @@ fn sole_indexed<T: Copy>(
 
 #[inline]
 fn sole_by_key<T>(
-    slice: &[T],
+    rows: &crate::history_records::SharedVec<T>,
     sorted: bool,
     key: i64,
     key_of: impl Fn(&T) -> i64,
 ) -> Result<Option<&T>, Several> {
     if sorted {
-        let i = slice.partition_point(|row| key_of(row) < key);
-        if i >= slice.len() || key_of(&slice[i]) != key {
+        let i = rows.partition_point(|row| key_of(row) < key);
+        let Some(row) = rows.get(i).filter(|row| key_of(row) == key) else {
             return Ok(None);
-        }
-        if i + 1 < slice.len() && key_of(&slice[i + 1]) == key {
+        };
+        if rows.get(i + 1).is_some_and(|next| key_of(next) == key) {
             return Err(Several);
         }
-        return Ok(Some(&slice[i]));
+        return Ok(Some(row));
     }
-    sole(slice.iter().filter(|row| key_of(row) == key))
+    sole(rows.iter().filter(|row| key_of(row) == key))
 }
 
 #[inline]
-fn rows_by_key<T>(slice: &[T], sorted: bool, key: i64, key_of: impl Fn(&T) -> i64) -> Vec<&T> {
+fn rows_by_key<T>(
+    rows: &crate::history_records::SharedVec<T>,
+    sorted: bool,
+    key: i64,
+    key_of: impl Fn(&T) -> i64,
+) -> Vec<&T> {
     if sorted {
-        let start = slice.partition_point(|row| key_of(row) < key);
-        let mut end = start;
-        while end < slice.len() && key_of(&slice[end]) == key {
-            end += 1;
+        let start = rows.partition_point(|row| key_of(row) < key);
+        let mut out = Vec::new();
+        let mut idx = start;
+        while let Some(row) = rows.get(idx).filter(|row| key_of(row) == key) {
+            out.push(row);
+            idx += 1;
         }
-        return slice[start..end].iter().collect();
+        return out;
     }
-    slice.iter().filter(|row| key_of(row) == key).collect()
+    rows.iter().filter(|row| key_of(row) == key).collect()
 }
 
 /// Fast non-cryptographic hasher for internal bounded slot-index tables.
@@ -1907,15 +1914,39 @@ const SORTED_EDGE_CURVES: u16 = 1 << 9;
 const SORTED_CURVE_AXES: u16 = 1 << 10;
 const SORTED_SURFACE_CYLINDERS: u16 = 1 << 11;
 
+enum CoedgeRefs<'a> {
+    One(&'a AsmHistoricalCoedge),
+    Two([&'a AsmHistoricalCoedge; 2]),
+    Many(Vec<&'a AsmHistoricalCoedge>),
+}
+
+impl<'a> CoedgeRefs<'a> {
+    #[inline]
+    fn as_slice(&self) -> &[&'a AsmHistoricalCoedge] {
+        match self {
+            Self::One(row) => std::slice::from_ref(row),
+            Self::Two(pair) => pair.as_slice(),
+            Self::Many(rows) => rows.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, row: &'a AsmHistoricalCoedge) {
+        match self {
+            Self::One(first) => *self = Self::Two([*first, row]),
+            Self::Two([a, b]) => *self = Self::Many(vec![*a, *b, row]),
+            Self::Many(rows) => rows.push(row),
+        }
+    }
+}
+
 struct CoedgesByEdge<'a> {
-    coedges: Vec<&'a AsmHistoricalCoedge>,
-    ranges: FastSlotMap<i64, std::ops::Range<usize>>,
+    by_edge: FastSlotMap<i64, CoedgeRefs<'a>>,
 }
 
 impl<'a> CoedgesByEdge<'a> {
     fn get(&self, edge: i64) -> Option<&[&'a AsmHistoricalCoedge]> {
-        let range = self.ranges.get(&edge)?;
-        self.coedges.get(range.clone())
+        self.by_edge.get(&edge).map(CoedgeRefs::as_slice)
     }
 }
 
@@ -2109,34 +2140,18 @@ impl<'a> HistoricalTopologyIndex<'a> {
     fn coedges_by_edge(&self) -> &CoedgesByEdge<'a> {
         self.coedges_by_edge.get_or_init(|| {
             use std::hash::BuildHasherDefault;
-            let mut counts: FastSlotMap<i64, usize> = FastSlotMap::with_capacity_and_hasher(
-                self.topology.edge_vertices.len(),
-                BuildHasherDefault::default(),
-            );
+            let mut by_edge: FastSlotMap<i64, CoedgeRefs<'a>> =
+                FastSlotMap::with_capacity_and_hasher(
+                    self.topology.edge_vertices.len(),
+                    BuildHasherDefault::default(),
+                );
             for row in &self.topology.coedge_topology {
-                *counts.entry(row.edge).or_insert(0) += 1;
+                by_edge
+                    .entry(row.edge)
+                    .and_modify(|refs| refs.push(row))
+                    .or_insert(CoedgeRefs::One(row));
             }
-            let mut ranges: FastSlotMap<i64, std::ops::Range<usize>> =
-                FastSlotMap::with_capacity_and_hasher(counts.len(), BuildHasherDefault::default());
-            let mut cursors: FastSlotMap<i64, usize> =
-                FastSlotMap::with_capacity_and_hasher(counts.len(), BuildHasherDefault::default());
-            let mut offset = 0_usize;
-            for (edge, count) in counts {
-                ranges.insert(edge, offset..offset + count);
-                cursors.insert(edge, offset);
-                offset += count;
-            }
-            let mut coedges = Vec::with_capacity(offset);
-            if let Some(first) = self.topology.coedge_topology.first() {
-                coedges.resize(offset, first);
-                for row in &self.topology.coedge_topology {
-                    if let Some(slot) = cursors.get_mut(&row.edge) {
-                        coedges[*slot] = row;
-                        *slot += 1;
-                    }
-                }
-            }
-            CoedgesByEdge { coedges, ranges }
+            CoedgesByEdge { by_edge }
         })
     }
 }

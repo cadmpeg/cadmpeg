@@ -60,9 +60,9 @@ fn plane() -> PlaneSurface {
 /// A state with the edges 7 and 8, of which 7 has ends, and the plane face 3.
 fn topology() -> AsmHistoricalTopology {
     AsmHistoricalTopology {
-        faces: vec![3],
-        edges: vec![7, 8],
-        vertices: vec![11, 12],
+        faces: vec![3].into(),
+        edges: vec![7, 8].into(),
+        vertices: vec![11, 12].into(),
         edge_vertices: vec![AsmHistoricalEdge {
             edge: 7,
             start_vertex: 11,
@@ -453,9 +453,9 @@ fn bored(bore: f64, rim: i64) -> AsmHistoricalTopology {
     .unwrap();
     let mut result = topology();
     result.faces.push(4);
-    result.loops = vec![40, 41];
-    result.coedges = vec![50, 51];
-    result.edges = vec![60, 61];
+    result.loops = vec![40, 41].into();
+    result.coedges = vec![50, 51].into();
+    result.edges = vec![60, 61].into();
     result.face_samples = [
         (3, HistoricalFaceSurface::Plane(plane())),
         (4, HistoricalFaceSurface::Cylinder(cylinder)),

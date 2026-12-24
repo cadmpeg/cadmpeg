@@ -611,7 +611,7 @@ fn bounded_face_nodes_select_by_incidence_across_both_pair_lanes() {
 /// Three faces of two edges each between two vertices.
 fn two_edge_loops() -> AsmHistoricalTopology {
     let mut topology = tetrahedron_topology();
-    topology.faces = vec![100, 101, 102];
+    topology.faces = vec![100, 101, 102].into();
     topology.edge_vertices.truncate(3);
     for edge in &mut topology.edge_vertices {
         edge.start_vertex = 1;

@@ -74,7 +74,7 @@ fn append_path(
 /// a path of one key.
 pub(super) fn append_paths(bytes: &mut Vec<u8>, types: &mut StreamTypes<'static>) {
     append_path(bytes, types, 40, 43, &NESTED_KEYS);
-    types.remove(&42);
+    types.remove(42);
     append_path(bytes, types, 50, 52, &[PLAIN_KEY]);
     indexed_header(bytes, *b"494", 200);
 }

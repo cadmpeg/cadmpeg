@@ -297,24 +297,28 @@ pub(crate) fn bind_extrude_profile_selections(
                 ctx,
             } = resolution;
             let extrusion_keys: Vec<(Option<usize>, Option<usize>)> = if extrusions.len() >= 2 {
-                let history_indices: HashMap<&str, usize> = histories
-                    .iter()
-                    .enumerate()
-                    .map(|(i, history)| (history.id.as_str(), i))
-                    .collect();
-                let history_ranks: Vec<HashMap<i64, usize>> = histories
-                    .iter()
-                    .map(|history| {
-                        let Some(order) = history.states_oldest_first() else {
-                            return HashMap::new();
-                        };
-                        order
-                            .into_iter()
-                            .enumerate()
-                            .map(|(rank, state_idx)| (history.states()[state_idx].state_id, rank))
-                            .collect()
-                    })
-                    .collect();
+                let history_indices: crate::history_records::fast_map::FastMap<&str, usize> =
+                    histories
+                        .iter()
+                        .enumerate()
+                        .map(|(i, history)| (history.id.as_str(), i))
+                        .collect();
+                let history_ranks: Vec<crate::history_records::fast_map::FastMap<i64, usize>> =
+                    histories
+                        .iter()
+                        .map(|history| {
+                            let Some(order) = history.states_oldest_first() else {
+                                return crate::history_records::fast_map::FastMap::default();
+                            };
+                            order
+                                .into_iter()
+                                .enumerate()
+                                .map(|(rank, state_idx)| {
+                                    (history.states()[state_idx].state_id, rank)
+                                })
+                                .collect()
+                        })
+                        .collect();
                 extrusions
                     .iter()
                     .map(|extrusion| {
@@ -3066,12 +3070,12 @@ pub(in crate::design) fn resolve_historical_faces_to_sketch(
 }
 
 struct FirstKeyedRows<'a, T> {
-    rows: &'a [T],
+    rows: &'a crate::history_records::SharedVec<T>,
     order: Option<Vec<usize>>,
 }
 
 impl<'a, T: crate::history_records::AsmHistoricalRow> FirstKeyedRows<'a, T> {
-    fn new(rows: &'a [T]) -> Self {
+    fn new(rows: &'a crate::history_records::SharedVec<T>) -> Self {
         let order = (!rows.is_sorted_by_key(T::key)).then(|| {
             let mut order = (0..rows.len()).collect::<Vec<_>>();
             order.sort_by_key(|&idx| rows[idx].key());
@@ -4680,6 +4684,7 @@ impl<'a> FacePointsIndex<'a> {
         let Some(loops) = self.face_loops.get(face) else {
             return Vec::new();
         };
+        let mut seen_vertices = Vec::<i64>::new();
         let mut positions = Vec::new();
         for &loop_ref in &loops.member_refs {
             let Some(coedges) = self.loop_coedges.get(loop_ref) else {
@@ -4693,6 +4698,10 @@ impl<'a> FacePointsIndex<'a> {
                     continue;
                 };
                 for vertex in [edge.start_vertex, edge.end_vertex] {
+                    if seen_vertices.contains(&vertex) {
+                        continue;
+                    }
+                    seen_vertices.push(vertex);
                     let Some(position) = self.point(vertex) else {
                         continue;
                     };

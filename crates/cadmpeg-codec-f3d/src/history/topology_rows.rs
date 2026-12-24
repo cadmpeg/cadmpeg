@@ -5,7 +5,7 @@ use super::body_closures::stable_ref;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPoint, AsmHistoricalRelation,
-    AsmHistoricalRow, AsmHistoricalTopology,
+    AsmHistoricalRow, AsmHistoricalTopology, PrimaryKey, SharedVec,
 };
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -24,21 +24,138 @@ struct RankBlock {
     keys: u64,
 }
 
+/// Zero-copy view over either a contiguous slice or a block-chunked [`SharedVec`].
+pub(super) enum RowSource<'a, T> {
+    Flat(&'a [T]),
+    Paged(&'a SharedVec<T>),
+    /// Flattened reference view over a multi-page [`SharedVec`] for O(1) indexed
+    /// reads without `prefix.partition_point` overhead.
+    Refs(Vec<&'a T>),
+}
+
+impl<'a, T> From<&'a [T]> for RowSource<'a, T> {
+    #[inline]
+    fn from(rows: &'a [T]) -> Self {
+        Self::Flat(rows)
+    }
+}
+
+impl<'a, T> From<&'a Vec<T>> for RowSource<'a, T> {
+    #[inline]
+    fn from(rows: &'a Vec<T>) -> Self {
+        Self::Flat(rows.as_slice())
+    }
+}
+
+impl<'a, T> From<&'a SharedVec<T>> for RowSource<'a, T> {
+    #[inline]
+    fn from(rows: &'a SharedVec<T>) -> Self {
+        let pages = rows.pages();
+        if pages.is_empty() {
+            Self::Flat(&[])
+        } else if pages.len() == 1 {
+            Self::Flat(pages[0].as_slice())
+        } else {
+            Self::Paged(rows)
+        }
+    }
+}
+
+impl<'a, T> RowSource<'a, T> {
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            Self::Flat(rows) => rows.len(),
+            Self::Paged(rows) => rows.len(),
+            Self::Refs(refs) => refs.len(),
+        }
+    }
+
+    #[inline]
+    fn get(&self, index: usize) -> &'a T {
+        match self {
+            Self::Flat(rows) => &rows[index],
+            Self::Paged(rows) => &rows[index],
+            Self::Refs(refs) => refs[index],
+        }
+    }
+
+    #[inline]
+    fn materialize_refs(&mut self) {
+        if let Self::Paged(rows) = self {
+            let mut refs = Vec::new();
+            drop(refs.try_reserve(rows.len()));
+            for page in rows.pages() {
+                refs.extend(page.iter());
+            }
+            *self = Self::Refs(refs);
+        }
+    }
+
+    #[inline]
+    fn is_sorted_by_key<K: Ord>(&self, f: impl FnMut(&T) -> K) -> bool {
+        match self {
+            Self::Flat(rows) => rows.is_sorted_by_key(f),
+            Self::Paged(rows) => rows.is_sorted_by_key(f),
+            Self::Refs(refs) => refs.iter().copied().is_sorted_by_key(f),
+        }
+    }
+
+    #[inline]
+    fn partition_point(&self, mut pred: impl FnMut(&T) -> bool) -> usize {
+        match self {
+            Self::Flat(rows) => rows.partition_point(pred),
+            Self::Paged(rows) => rows.partition_point(pred),
+            Self::Refs(refs) => refs.partition_point(|row| pred(row)),
+        }
+    }
+
+    #[inline]
+    fn iter(&self) -> RowSourceIter<'a, '_, T> {
+        match self {
+            Self::Flat(rows) => RowSourceIter::Flat(rows.iter()),
+            Self::Paged(rows) => RowSourceIter::Paged(rows.iter()),
+            Self::Refs(refs) => RowSourceIter::Refs(refs.iter()),
+        }
+    }
+}
+
+enum RowSourceIter<'a, 'r, T> {
+    Flat(std::slice::Iter<'a, T>),
+    Paged(crate::history_records::SharedVecIter<'a, T>),
+    Refs(std::slice::Iter<'r, &'a T>),
+}
+
+impl<'a, T> Iterator for RowSourceIter<'a, '_, T> {
+    type Item = &'a T;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Flat(iter) => iter.next(),
+            Self::Paged(iter) => iter.next(),
+            Self::Refs(iter) => iter.next().copied(),
+        }
+    }
+}
+
 /// Among rows that share a key the last one wins.
 pub(super) struct KeyedRows<'a, T> {
-    rows: &'a [T],
+    rows: RowSource<'a, T>,
     /// Row positions in key order, when the rows are not already in key order.
     order: Option<Vec<usize>>,
     blocks: Vec<RankBlock>,
 }
 
 impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
-    pub(super) fn new(rows: &'a [T]) -> Self {
+    pub(super) fn new(rows: impl Into<RowSource<'a, T>>) -> Self {
+        let mut rows = rows.into();
         let order = (!rows.is_sorted_by_key(T::key)).then(|| {
             let mut order = (0..rows.len()).collect::<Vec<_>>();
-            order.sort_by_key(|&row| rows[row].key());
+            order.sort_by_key(|&row| rows.get(row).key());
             order
         });
+        rows.materialize_refs();
         Self {
             rows,
             order,
@@ -46,26 +163,64 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
         }
     }
 
-    /// Index dense families for closure walks. Allocate at most one
-    /// block per two rows, including gaps between occupied blocks.
-    pub(super) fn indexed(rows: &'a [T]) -> Self {
+    /// Build `KeyedRows` using the cached `PrimaryKey` sorted flag when backed
+    /// by a [`SharedVec`].
+    pub(super) fn new_primary(rows: &'a SharedVec<T>) -> Self
+    where
+        T: PrimaryKey,
+    {
+        let sorted = rows.is_sorted_by_primary_key();
+        let mut source: RowSource<'a, T> = rows.into();
+        source.materialize_refs();
+        let order = (!sorted).then(|| {
+            let mut order = (0..source.len()).collect::<Vec<_>>();
+            order.sort_by_key(|&row| source.get(row).key());
+            order
+        });
+        Self {
+            rows: source,
+            order,
+            blocks: Vec::new(),
+        }
+    }
+
+    /// Index sorted unique-key families with 64-slot bitmaps (`<= 2` blocks
+    /// per row), falling back to O(log N) binary search over direct refs.
+    pub(super) fn indexed(rows: impl Into<RowSource<'a, T>>) -> Self {
         let mut keyed = Self::new(rows);
-        if rows.len() < 64 || keyed.order.is_some() {
-            return keyed;
+        Self::populate_blocks(&mut keyed);
+        keyed
+    }
+
+    /// Like [`Self::indexed`], but reuses the cached `PrimaryKey` sorted flag.
+    pub(super) fn indexed_primary(rows: &'a SharedVec<T>) -> Self
+    where
+        T: PrimaryKey,
+    {
+        let mut keyed = Self::new_primary(rows);
+        Self::populate_blocks(&mut keyed);
+        keyed
+    }
+
+    fn populate_blocks(keyed: &mut Self) {
+        if keyed.rows.len() < 64 || keyed.order.is_some() {
+            return;
         }
-        let first = rows[0].key();
-        let span = rows[rows.len() - 1].key().abs_diff(first);
-        let Ok(count) = usize::try_from(span / 64 + 1) else {
-            return keyed;
+        let first = keyed.rows.get(0).key();
+        let last = keyed.rows.get(keyed.rows.len() - 1).key();
+        let span = last.abs_diff(first);
+        let dense_count = usize::try_from(span / 64 + 1)
+            .ok()
+            .filter(|&count| count <= keyed.rows.len() * 2);
+        let Some(count) = dense_count else {
+            return;
         };
-        if count > rows.len() / 2 {
-            return keyed;
-        }
-        let mut blocks = Vec::with_capacity(count);
-        for (rank, row) in rows.iter().enumerate() {
+        let mut blocks = Vec::new();
+        drop(blocks.try_reserve(count));
+        for (rank, row) in keyed.rows.iter().enumerate() {
             let offset = row.key().abs_diff(first);
             let Ok(index) = usize::try_from(offset / 64) else {
-                return keyed;
+                return;
             };
             while blocks.len() <= index {
                 blocks.push(RankBlock {
@@ -75,12 +230,11 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
             }
             let bit = 1_u64 << (offset % 64);
             if blocks[index].keys & bit != 0 {
-                return keyed;
+                return;
             }
             blocks[index].keys |= bit;
         }
         keyed.blocks = blocks;
-        keyed
     }
 
     pub(super) fn len(&self) -> usize {
@@ -88,15 +242,18 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     }
 
     /// The row at `rank` in key order.
+    #[inline]
     pub(super) fn at(&self, rank: usize) -> &'a T {
-        &self.rows[self.order.as_ref().map_or(rank, |order| order[rank])]
+        self.rows
+            .get(self.order.as_ref().map_or(rank, |order| order[rank]))
     }
 
     /// The key-order rank of the row with `key`; distinct keys have distinct
     /// ranks below `len`.
+    #[inline]
     pub(super) fn rank(&self, key: i64) -> Option<usize> {
         if !self.blocks.is_empty() {
-            let first = self.rows[0].key();
+            let first = self.rows.get(0).key();
             if key < first {
                 return None;
             }
@@ -110,7 +267,7 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
             return Some(block.first + usize::try_from(preceding).ok()?);
         }
         let after = match &self.order {
-            Some(order) => order.partition_point(|&row| self.rows[row].key() <= key),
+            Some(order) => order.partition_point(|&row| self.rows.get(row).key() <= key),
             None => self.rows.partition_point(|row| row.key() <= key),
         };
         let rank = after.checked_sub(1)?;
@@ -118,12 +275,13 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
     }
 
     /// Reuse a related family's rank only when it selects the last matching row.
+    #[inline]
     pub(super) fn get_at_rank(&self, key: i64, rank: usize) -> Option<&'a T> {
-        if rank < self.len()
-            && self.at(rank).key() == key
-            && (rank + 1 == self.len() || self.at(rank + 1).key() != key)
-        {
-            return Some(self.at(rank));
+        if rank < self.len() {
+            let row = self.at(rank);
+            if row.key() == key && (rank + 1 == self.len() || self.at(rank + 1).key() != key) {
+                return Some(row);
+            }
         }
         self.get(key)
     }
@@ -419,22 +577,24 @@ pub(super) fn historical_topology(
     let mut topology = AsmHistoricalTopology {
         face_envelopes: face_envelopes.into(),
         edge_envelopes: edge_envelopes.into(),
-        bodies: topology_some!(refs(brep.bodies.iter().map(|entity| entity.id.as_str()))),
-        regions: topology_some!(refs(brep.regions.iter().map(|entity| entity.id.as_str()))),
-        shells: topology_some!(refs(brep.shells.iter().map(|entity| entity.id.as_str()))),
-        faces: topology_some!(refs(brep.faces.iter().map(|entity| entity.id.as_str()))),
-        loops: topology_some!(refs(brep.loops.iter().map(|entity| entity.id.as_str()))),
-        coedges: topology_some!(refs(brep.coedges.iter().map(|entity| entity.id.as_str()))),
-        edges: topology_some!(refs(brep.edges.iter().map(|entity| entity.id.as_str()))),
-        vertices: topology_some!(refs(brep.vertices.iter().map(|entity| entity.id.as_str()))),
-        points: topology_some!(refs(brep.points.iter().map(|entity| entity.id.as_str()))),
-        surfaces: topology_some!(refs(brep.surfaces.iter().map(|entity| entity.id.as_str()))),
+        bodies: topology_some!(refs(brep.bodies.iter().map(|entity| entity.id.as_str()))).into(),
+        regions: topology_some!(refs(brep.regions.iter().map(|entity| entity.id.as_str()))).into(),
+        shells: topology_some!(refs(brep.shells.iter().map(|entity| entity.id.as_str()))).into(),
+        faces: topology_some!(refs(brep.faces.iter().map(|entity| entity.id.as_str()))).into(),
+        loops: topology_some!(refs(brep.loops.iter().map(|entity| entity.id.as_str()))).into(),
+        coedges: topology_some!(refs(brep.coedges.iter().map(|entity| entity.id.as_str()))).into(),
+        edges: topology_some!(refs(brep.edges.iter().map(|entity| entity.id.as_str()))).into(),
+        vertices: topology_some!(refs(brep.vertices.iter().map(|entity| entity.id.as_str())))
+            .into(),
+        points: topology_some!(refs(brep.points.iter().map(|entity| entity.id.as_str()))).into(),
+        surfaces: topology_some!(refs(brep.surfaces.iter().map(|entity| entity.id.as_str())))
+            .into(),
         surface_radii: surface_radii.into(),
         surface_cylinders: surface_cylinders.into(),
         surface_planes: surface_planes.into(),
         surface_cones: surface_cones.into(),
         surface_axes: surface_axes.into(),
-        curves: topology_some!(refs(brep.curves.iter().map(|entity| entity.id.as_str()))),
+        curves: topology_some!(refs(brep.curves.iter().map(|entity| entity.id.as_str()))).into(),
         curve_axes: brep
             .curves
             .iter()
@@ -465,7 +625,7 @@ pub(super) fn historical_topology(
                 })
             })
             .collect(),
-        pcurves: topology_some!(refs(brep.pcurves.iter().map(|entity| entity.id.as_str()))),
+        pcurves: topology_some!(refs(brep.pcurves.iter().map(|entity| entity.id.as_str()))).into(),
         persistent_subentity_tags: crate::history_records::SharedVec::default(),
         body_regions: topology_some!(relations(brep.bodies.iter().map(|body| {
             (

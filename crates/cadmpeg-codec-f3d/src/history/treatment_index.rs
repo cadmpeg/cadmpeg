@@ -23,8 +23,9 @@ impl TreatmentIndex {
         result_boundaries: Arc<FaceBoundaryIndex>,
         preceding_boundaries: Arc<FaceBoundaryIndex>,
     ) -> Self {
+        let result_faces = result.faces.to_vec();
         let rows = super::treatment_candidates::treatment_face_supports_indexed(
-            &result.faces,
+            &result_faces,
             result,
             preceding,
             &result_boundaries,

@@ -35,9 +35,9 @@ pub(super) fn registered(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
 ) -> Option<DesignPositionVersion> {
-    let (guid, version) = types.get(&u64::from(scope.record_index))?;
+    let (guid, version) = types.get(u64::from(scope.record_index))?;
     guid.eq_ignore_ascii_case(TYPE_GUID)
-        .then(|| DesignPositionVersion::try_from(*version).ok())
+        .then(|| DesignPositionVersion::try_from(version).ok())
         .flatten()
 }
 

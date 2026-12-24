@@ -80,12 +80,12 @@ fn two_triangles(sketch_id: &SpatialSketchId) -> (SpatialSketch, [SpatialSketchE
 /// The topology of one triangular face.
 fn triangular_face(corners: [Point3; 3]) -> AsmHistoricalTopology {
     AsmHistoricalTopology {
-        faces: vec![1],
-        loops: vec![10],
-        coedges: vec![20, 21, 22],
-        edges: vec![30, 31, 32],
-        vertices: vec![40, 41, 42],
-        points: vec![50, 51, 52],
+        faces: vec![1].into(),
+        loops: vec![10].into(),
+        coedges: vec![20, 21, 22].into(),
+        edges: vec![30, 31, 32].into(),
+        vertices: vec![40, 41, 42].into(),
+        points: vec![50, 51, 52].into(),
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 1,
             member_refs: vec![10],

@@ -84,7 +84,9 @@ pub(super) struct FaceBoundaryIndex {
 impl FaceBoundaryIndex {
     /// Builds a flat boundary edge index for `topology`.
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
-        fn unique_relations(relations: &[AsmHistoricalRelation]) -> FastMap<i64, Option<&[i64]>> {
+        fn unique_relations(
+            relations: &crate::history_records::SharedVec<AsmHistoricalRelation>,
+        ) -> FastMap<i64, Option<&[i64]>> {
             let mut out = FastMap::with_capacity_and_hasher(
                 relations.len(),
                 std::hash::BuildHasherDefault::default(),
@@ -382,16 +384,19 @@ pub(super) fn treatment_face_supports_indexed(
                 .or_insert(Some(relation.owner_ref));
         }
     }
-    let mut coedge_loops = FastMap::<i64, Option<i64>>::with_capacity_and_hasher(
-        result.coedge_topology.len(),
-        std::hash::BuildHasherDefault::default(),
-    );
-    for row in &result.coedge_topology {
-        coedge_loops
-            .entry(row.coedge)
-            .and_modify(|owner| *owner = None)
-            .or_insert(Some(row.owner_loop));
-    }
+    let coedges_sorted = result.coedge_topology.is_sorted_by_primary_key();
+    let coedge_loops = (!coedges_sorted).then(|| {
+        let mut map = FastMap::<i64, Option<i64>>::with_capacity_and_hasher(
+            result.coedge_topology.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
+        for row in &result.coedge_topology {
+            map.entry(row.coedge)
+                .and_modify(|owner| *owner = None)
+                .or_insert(Some(row.owner_loop));
+        }
+        map
+    });
     let mut edge_owners = FastMap::<i64, Vec<Option<i64>>>::with_capacity_and_hasher(
         candidate_edges.len(),
         std::hash::BuildHasherDefault::default(),
@@ -400,11 +405,23 @@ pub(super) fn treatment_face_supports_indexed(
         if !candidate_edges.contains(&row.edge) {
             continue;
         }
-        let owner = coedge_loops
-            .get(&row.coedge)
-            .copied()
-            .flatten()
-            .and_then(|loop_slot| loop_faces.get(&loop_slot).copied().flatten());
+        let owner_loop = if let Some(map) = &coedge_loops {
+            map.get(&row.coedge).copied().flatten()
+        } else {
+            let idx = result
+                .coedge_topology
+                .partition_point(|r| r.coedge < row.coedge);
+            let unique = result
+                .coedge_topology
+                .get(idx)
+                .is_some_and(|r| r.coedge == row.coedge)
+                && result
+                    .coedge_topology
+                    .get(idx + 1)
+                    .is_none_or(|next| next.coedge != row.coedge);
+            unique.then_some(row.owner_loop)
+        };
+        let owner = owner_loop.and_then(|loop_slot| loop_faces.get(&loop_slot).copied().flatten());
         edge_owners.entry(row.edge).or_default().push(owner);
     }
     let mut selected = Vec::with_capacity(candidates.len());
@@ -688,8 +705,8 @@ mod tests {
     #[test]
     fn indexed_boundary_and_supports_match_reference_paths() {
         let preceding = AsmHistoricalTopology {
-            faces: vec![1, 2],
-            surfaces: vec![10, 20],
+            faces: vec![1, 2].into(),
+            surfaces: vec![10, 20].into(),
             face_surfaces: vec![
                 AsmHistoricalCarrierBinding {
                     entity: 1,
@@ -811,9 +828,10 @@ mod tests {
         }
 
         // Non-empty new-carrier candidate path.
+        let result_faces = result.faces.to_vec();
         assert_eq!(
-            treatment_face_supports_indexed(&result.faces, &result, &preceding, &flat_bounds),
-            treatment_face_supports(&result.faces, &result, &preceding, &ref_bounds),
+            treatment_face_supports_indexed(&result_faces, &result, &preceding, &flat_bounds),
+            treatment_face_supports(&result_faces, &result, &preceding, &ref_bounds),
         );
         // Empty new-carrier early exit path.
         assert_eq!(
@@ -825,7 +843,7 @@ mod tests {
     #[test]
     fn edge_geometry_for_matches_sorted_and_unsorted_tables() {
         let mut sorted = AsmHistoricalTopology {
-            edges: vec![10, 20, 30],
+            edges: vec![10, 20, 30].into(),
             edge_curves: vec![
                 AsmHistoricalOptionalCarrierBinding {
                     entity: 10,

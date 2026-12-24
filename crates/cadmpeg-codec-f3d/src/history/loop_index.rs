@@ -23,7 +23,7 @@ fn unique_rows<K: Eq + std::hash::Hash, V>(
 
 impl<'a> LoopIndex<'a> {
     pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        let relations = |rows: &'a [AsmHistoricalRelation]| {
+        let relations = |rows: &'a crate::history_records::SharedVec<AsmHistoricalRelation>| {
             unique_rows(
                 rows.iter()
                     .map(|row| (row.owner_ref, row.member_refs.as_slice())),

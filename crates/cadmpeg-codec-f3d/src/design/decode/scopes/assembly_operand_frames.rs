@@ -257,9 +257,7 @@ pub(super) fn exact_as_built_operand_frame(
     )
     .ok()?;
     let wide = crate::design::assembly::wide_as_built_scope(scope);
-    let registered = stream_types
-        .get(&u64::from(path.link().locator_record_index))
-        .copied();
+    let registered = stream_types.get(u64::from(path.link().locator_record_index));
     let group_layout = if crate::design::assembly::compact_placement_as_built_scope(scope) {
         Some(
             crate::design::assembly::RigidGroupLocatorLayout::admit_compact_as_built(

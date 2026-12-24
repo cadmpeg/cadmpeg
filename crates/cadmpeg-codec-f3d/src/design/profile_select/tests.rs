@@ -1163,12 +1163,12 @@ fn historical_profile_members_resolve_through_topology_ownership() {
     use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let topology = AsmHistoricalTopology {
-        faces: vec![10, 20],
-        loops: vec![11, 21],
-        coedges: vec![12, 22],
-        edges: vec![30],
-        surfaces: vec![40],
-        pcurves: vec![50],
+        faces: vec![10, 20].into(),
+        loops: vec![11, 21].into(),
+        coedges: vec![12, 22].into(),
+        edges: vec![30].into(),
+        surfaces: vec![40].into(),
+        pcurves: vec![50].into(),
         face_loops: vec![
             AsmHistoricalRelation {
                 owner_ref: 10,
@@ -1232,12 +1232,12 @@ fn historical_profile_members_resolve_through_topology_ownership() {
 #[test]
 fn historical_face_points_require_complete_boundary_topology() {
     let mut topology = crate::history_records::AsmHistoricalTopology {
-        faces: vec![10],
-        loops: vec![11],
-        coedges: vec![12, 13, 14],
-        edges: vec![20, 21, 22],
-        vertices: vec![30, 31, 32],
-        points: vec![40, 41, 42],
+        faces: vec![10].into(),
+        loops: vec![11].into(),
+        coedges: vec![12, 13, 14].into(),
+        edges: vec![20, 21, 22].into(),
+        vertices: vec![30, 31, 32].into(),
+        points: vec![40, 41, 42].into(),
         face_loops: vec![crate::history_records::AsmHistoricalRelation {
             owner_ref: 10,
             member_refs: vec![11],
@@ -1373,13 +1373,13 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
         native_ref: None,
     };
     let topology = AsmHistoricalTopology {
-        faces: vec![10],
-        loops: vec![11],
-        coedges: vec![12, 13, 14],
-        edges: vec![20, 21, 22],
-        vertices: vec![30, 31, 32],
-        points: vec![40, 41, 42],
-        surfaces: vec![50],
+        faces: vec![10].into(),
+        loops: vec![11].into(),
+        coedges: vec![12, 13, 14].into(),
+        edges: vec![20, 21, 22].into(),
+        vertices: vec![30, 31, 32].into(),
+        points: vec![40, 41, 42].into(),
+        surfaces: vec![50].into(),
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 10,
             member_refs: vec![11],
@@ -1595,12 +1595,12 @@ fn historical_face_points_admit_a_boundary_of_closed_edges() {
         radial_next: coedge,
     };
     let mut topology = crate::history_records::AsmHistoricalTopology {
-        faces: vec![10],
-        loops: vec![11, 12],
-        coedges: vec![13, 14],
-        edges: vec![20, 21],
-        vertices: vec![30, 31],
-        points: vec![40, 41],
+        faces: vec![10].into(),
+        loops: vec![11, 12].into(),
+        coedges: vec![13, 14].into(),
+        edges: vec![20, 21].into(),
+        vertices: vec![30, 31].into(),
+        points: vec![40, 41].into(),
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 10,
             member_refs: vec![11, 12],
@@ -1885,7 +1885,7 @@ fn historical_face_points_and_sole_key_match_sorted_and_unsorted_tables() {
     };
 
     let sorted = AsmHistoricalTopology {
-        faces: vec![10, 11],
+        faces: vec![10, 11].into(),
         face_surfaces: vec![
             AsmHistoricalCarrierBinding {
                 entity: 10,

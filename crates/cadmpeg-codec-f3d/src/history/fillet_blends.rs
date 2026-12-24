@@ -389,8 +389,10 @@ pub(super) fn treatment_faces(
             boundaries.contains_key(face) && carriers.get(face).copied().flatten().is_some()
         })
     };
-    if !rebuilt(&output.faces, &output_boundaries, &carriers)
-        || !rebuilt(&input.faces, &input_boundaries, &input_carriers)
+    let output_faces = output.faces.to_vec();
+    let input_faces = input.faces.to_vec();
+    if !rebuilt(&output_faces, &output_boundaries, &carriers)
+        || !rebuilt(&input_faces, &input_boundaries, &input_carriers)
     {
         return None;
     }

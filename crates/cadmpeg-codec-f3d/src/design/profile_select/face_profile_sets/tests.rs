@@ -1211,7 +1211,7 @@ fn cut_history() -> AsmHistory {
 /// Faces 1 and 2 go without a cap; faces 3 and 4 stay.
 fn through_history() -> AsmHistory {
     history_to(AsmHistoricalTopology {
-        faces: vec![3, 4],
+        faces: vec![3, 4].into(),
         ..AsmHistoricalTopology::default()
     })
 }
