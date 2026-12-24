@@ -7,6 +7,14 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 const LOOP_UNION_TOLERANCE: f64 = 1.0e-7;
 
+/// The losses of the closed selections of `work`, all of one feature.
+fn circle_piece_losses(work: &ProfileGeometryWork) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let feature = crate::ids::neutral_feature_id_parts("f3d:design", "Extrude", 1, 10);
+    let mut losses = work.losses();
+    losses.extend(work.coincident_losses([0; 2], &feature));
+    losses
+}
+
 fn divided_rectangle() -> (Sketch, Vec<SketchEntity>, Vec<SketchEntityUse>) {
     let id = SketchId::mint("synthetic:test:id#loop-union").unwrap();
     let points = [
@@ -889,7 +897,7 @@ fn notched_selection_with(
     })
     .unwrap();
     work.finish_selection();
-    (regions, work.losses())
+    (regions, circle_piece_losses(&work))
 }
 
 /// The sweep of the circle uses of one selected region, on the circle that
@@ -1261,7 +1269,7 @@ fn twin_circles_with_adjacent_pieces_canceling_pi_resolve_with_assumption() {
         })
         .unwrap();
         work.finish_selection();
-        (regions, work.losses())
+        (regions, circle_piece_losses(&work))
     };
 
     let (regions, losses) = run(program.clone(), true);
@@ -1420,7 +1428,8 @@ fn coincident_overlapping_line_split_by_interior_curve_resolves_independently_of
         work.finish_selection();
         let regions = regions.expect("coincident overlapping line split by divider must resolve");
         assert_eq!(regions.len(), 2);
-        assert!(work.losses().is_empty(), "{:?}", work.losses());
+        let losses = circle_piece_losses(&work);
+        assert!(losses.is_empty(), "{losses:?}");
     }
 
     // Negative case: omitting the non-coincident piece [2, 3] leaves the ring uncovered.
