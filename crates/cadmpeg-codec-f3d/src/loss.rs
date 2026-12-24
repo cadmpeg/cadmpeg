@@ -1184,6 +1184,9 @@ pub(crate) enum F3dLossCode {
     FeatureProfileCapOutlineAssumed,
     /// Extrude profile selections read a cap edge carrier from its samples alone.
     FeatureProfileCapCarrierAssumed,
+    /// Extrude profile selections take the loop with the fewest curves for a
+    /// picked curve that several profile loops use.
+    FeatureProfileShortestLoopAssumed,
     /// Extrude profile selections assume that a supported hole boundary of an inserted region
     /// identifies the selected profile.
     FeatureProfileHoleBoundaryInferred,
@@ -2457,6 +2460,7 @@ impl F3dLossCode {
             Self::FeatureProfilePolylineSideAssumed => "feature.profile-polyline-side-assumed",
             Self::FeatureProfileCapOutlineAssumed => "feature.profile-cap-outline-assumed",
             Self::FeatureProfileCapCarrierAssumed => "feature.profile-cap-carrier-assumed",
+            Self::FeatureProfileShortestLoopAssumed => "feature.profile-shortest-loop-assumed",
             Self::FeatureProfileHoleBoundaryInferred => "feature.profile-hole-boundary-inferred",
             Self::FeatureProfileRegionHoleInferred => "feature.profile-region-hole-inferred",
             Self::FeatureProfileRegionDivisionAssumed => "feature.profile-region-division-assumed",
@@ -3427,6 +3431,7 @@ impl F3dLossCode {
             | Self::FeatureProfilePolylineSideAssumed
             | Self::FeatureProfileCapOutlineAssumed
             | Self::FeatureProfileCapCarrierAssumed
+            | Self::FeatureProfileShortestLoopAssumed
             | Self::FeatureProfileHoleBoundaryInferred
             | Self::FeatureProfileRegionHoleInferred
             | Self::FeatureProfileRegionDivisionAssumed
@@ -4138,6 +4143,7 @@ impl F3dLossCode {
             | Self::FeatureProfilePolylineSideAssumed
             | Self::FeatureProfileCapOutlineAssumed
             | Self::FeatureProfileCapCarrierAssumed
+            | Self::FeatureProfileShortestLoopAssumed
             | Self::FeatureProfileHoleBoundaryInferred
             | Self::FeatureProfileRegionHoleInferred
             | Self::FeatureProfileRegionDivisionAssumed
@@ -5075,6 +5081,7 @@ mod tests {
                 "feature.profile-polyline-side-assumed",
                 "feature.profile-cap-outline-assumed",
                 "feature.profile-cap-carrier-assumed",
+                "feature.profile-shortest-loop-assumed",
                 "feature.profile-hole-boundary-inferred",
                 "feature.profile-region-hole-inferred",
                 "feature.profile-region-division-assumed",
