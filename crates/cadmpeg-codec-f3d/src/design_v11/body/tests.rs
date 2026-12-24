@@ -1288,6 +1288,10 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
                     unusable_faces: Vec::new(),
                 },
             ),
+            combine: Some(Located {
+                value: owned,
+                offset: 0,
+            }),
         });
         let stated = Document::new([scope, plane.clone()])
             .groups([group(0, 20, &[21], DesignOperandRole::BODIES_B)])
@@ -1300,6 +1304,9 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
         let FeatureOperation::Pattern(pattern) = stated.operation else {
             panic!("expected a pattern")
         };
+        assert!(
+            matches!(&pattern.seeds, PatternSeeds::Bodies { join, .. } if *join == Some(owned))
+        );
         let PatternLayout::Mirror(mirror) = &pattern.layout else {
             panic!("expected a mirror layout")
         };
