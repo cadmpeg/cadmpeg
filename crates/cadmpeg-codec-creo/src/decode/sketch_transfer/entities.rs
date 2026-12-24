@@ -823,7 +823,7 @@ pub(super) fn transfer_section_entities(
         )?;
         push_section_entity(ctx, &mut entities, entity)?;
     }
-    let saved_profiles = saved_profile_chains(ctx, sketch_id, &generated_saved_geometries)?;
+    let saved_profiles = saved_profile_chains(sketch_id, &generated_saved_geometries);
     profiles.extend(saved_profiles);
     if let Some(transform) = transform {
         for segment in segments {

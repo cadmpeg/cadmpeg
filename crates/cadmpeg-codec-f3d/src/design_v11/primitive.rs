@@ -77,7 +77,7 @@ pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
     }
     let resolved = stored
         .frame
-        .and_then(|frame| Frame::from(frame).coordinate_system());
+        .and_then(|frame| Frame::from(frame).coordinate_system(&source.read.tolerances));
     let reference = match (stored.placement, &resolved) {
         (Some(record), _) => Some(source.records([record], "the placement")),
         (None, Some(_)) => None,
