@@ -589,6 +589,17 @@ pub(super) fn project(
         };
         let charged = losses.len();
         let operation = operation(ctx, &mut source, losses)?;
+        let silent =
+            losses.len() == charged && source.unread.is_empty() && source.unstated.is_empty();
+        if !scope.unclosed_construction_operand_groups.is_empty() {
+            let records = scope
+                .unclosed_construction_operand_groups
+                .iter()
+                .collect::<BTreeSet<_>>();
+            source.unstated(format!(
+                "the operands of each construction group that does not close, at the records {records:?}"
+            ));
+        }
         if let Some(operation) = &operation {
             let mut selected = exactness::selected(operation, read.groups(scope))?;
             if let FeatureOperation::Extrude(extrude) = operation {
@@ -674,7 +685,7 @@ pub(super) fn project(
                         native_options.entry(key).or_insert(option);
                     }
                 }
-                if losses.len() == charged {
+                if silent {
                     losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
                         "feature {}: the design operation states the bodies that it tessellates and the mesh bodies that it produces only as record numbers of its {} operands.",
                         feature.id,
@@ -683,7 +694,7 @@ pub(super) fn project(
                 }
             } else if let Some(positions) = &scope.captured_positions {
                 let stated = super::captured_positions::state(ctx, scope, positions);
-                if stated.options.is_none() || losses.len() == charged {
+                if stated.options.is_none() || silent {
                     losses.push(
                         F3dLossCode::FeatureNativeValueOmitted
                             .note(format!("feature {}: {}.", feature.id, stated.omitted)),
@@ -697,7 +708,7 @@ pub(super) fn project(
                         native_options.entry(key).or_insert(option);
                     }
                 }
-            } else if losses.len() == charged && !joint {
+            } else if silent && !joint {
                 losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
                     "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
                     feature.id,
@@ -1314,7 +1325,11 @@ fn split_body(extend: Option<bool>, source: &mut Source<'_>) -> Option<FeatureOp
     let [tool, targets] = source.read.groups(source.scope) else {
         return None;
     };
-    if targets.role() != DesignOperandRole::BODIES_A {
+    if targets.role() != DesignOperandRole::BODIES_A
+        || source
+            .scope
+            .unclosed_group_precedes(tool.scope_reference_ordinal)
+    {
         return None;
     }
     let (tool, targets) = (*tool, *targets);
