@@ -2667,9 +2667,11 @@ impl<'a> F3dDecodeSession<'a> {
             &self.ir.model.occurrences,
             &prereqs.design_parameter_scopes,
         );
-        crate::design::assembly::separate_joint::withhold_unprojected(
-            &mut prereqs.design_parameter_scopes,
-            &occurrence_paths,
+        self.report.losses.extend(
+            crate::design::assembly::separate_joint::withhold_unprojected(
+                &mut prereqs.design_parameter_scopes,
+                &occurrence_paths,
+            ),
         );
         let mut joints = crate::design::assembly::project_assembly_joints_with_paths(
             &prereqs.design_parameter_scopes,

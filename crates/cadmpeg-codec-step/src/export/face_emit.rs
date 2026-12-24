@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::geometry::analytic::SphereSurface;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
@@ -145,6 +146,8 @@ pub(crate) struct ModelTables<'a> {
     pub(super) pcurve_period_shifts: FastMap<&'a str, [f64; 2]>,
     pub(super) implicit_outer_bounds: FastMap<&'a str, OuterBound>,
     pub(super) seam_rings: FastMap<&'a str, SeamRing<'a>>,
+    /// The spheres written in the frame of the circle that bounds their face.
+    pub(super) turned_spheres: FastMap<&'a str, SphereSurface>,
     pub(super) collapsed_curveless_coedges: BTreeSet<&'a str>,
     pub(super) zero_area_faces: BTreeSet<&'a str>,
     pub(super) omitted_prototype_bodies: FastSet<BodyId>,
@@ -2208,7 +2211,12 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                 s.record_elliptical_cone_net_surface(surface_id);
                 (reference, None, net.normal_reversed())
             } else {
-                let reference = geometry::surface(s.emitter(), solved)?;
+                let turned = s
+                    .tables()
+                    .turned_spheres
+                    .get(surface_id)
+                    .map(|sphere| SolvedSurfaceGeometry::Sphere(*sphere));
+                let reference = geometry::surface(s.emitter(), turned.as_ref().unwrap_or(solved))?;
                 s.push_analytic_surface(WrittenAnalyticSurface::Carrier(basis));
                 let chart = geometry::WrittenChart::of(basis);
                 let reversed_normal = chart.is_some_and(geometry::WrittenChart::reverses_normal)

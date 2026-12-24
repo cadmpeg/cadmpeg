@@ -1417,7 +1417,8 @@ pub(crate) fn variable_table(count: u32, records: &[(u32, f64)]) -> Vec<u8> {
         record[0..4].copy_from_slice(&key.to_le_bytes());
         record[4..8].copy_from_slice(&index.to_le_bytes());
         record[8..12].copy_from_slice(&(1000 + index).to_le_bytes());
-        record[12..14].copy_from_slice(&1_u16.to_le_bytes());
+        let unit: u16 = if index == 2 { 16 } else { 1 };
+        record[12..14].copy_from_slice(&unit.to_le_bytes());
         record[16..24].copy_from_slice(&value.to_le_bytes());
         bytes.extend_from_slice(&record);
     }
@@ -1821,8 +1822,8 @@ pub(crate) use partitions::{
     intersection_ring_partition, intersection_swept_support_partition, older_body_entry,
     role_partition, role_partition_with_identifier, solid_regions_with_void_shell_partition,
     solid_with_cavity_partition, sphere_partition, spun_partition, swept_ring_partition,
-    two_solid_regions_partition, uncarried_ring_partition, uncarried_swept_ring_partition,
-    wire_members_partition,
+    two_solid_regions_partition, two_sphere_bodies_partition, uncarried_ring_partition,
+    uncarried_swept_ring_partition, wire_members_partition,
 };
 use partitions::{integer, node, partition_header, pointer, pointers, real, vector};
 
@@ -1870,6 +1871,7 @@ pub(crate) fn assembly_copy_body(name: &str, reference: u32, plane: u32) -> Vec<
 }
 
 pub(crate) mod legacy;
+pub(crate) mod sheet_cutout;
 
 /// One body record of a `CLSID_JMPartOwner` object (§12.3).
 pub(crate) fn body_record(
