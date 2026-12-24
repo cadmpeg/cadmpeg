@@ -4242,7 +4242,7 @@ pub struct DerivedBoundary {
 /// Phase full-turn edge ranges and derive the parameter-space curve of every
 /// coedge whose face and edge carriers determine one.
 ///
-/// The planar, cylindrical, revolved-circle, spherical, and NURBS passes run in
+/// The planar, cylindrical, cone and torus, spherical, and NURBS passes run in
 /// that order. The sink's memo shares the NURBS pass's derivations with the
 /// other decodes of the site.
 ///
@@ -4326,12 +4326,12 @@ pub fn derive_boundary_geometry(
             .map(|(index, pcurve)| (index, pcurve, None))
             .collect(),
     )?;
-    let revolved = super::derive_revolved_circle_pcurves_with_lookup(
+    let revolved = super::derive_revolved_pcurves_with_lookup(
         &lookup,
         &brep.coedges,
         policy,
         scope_role,
-        "revolved-circle:",
+        ["revolved-circle:", "cone-generator:"],
     )?;
     stage_derived_uses(
         &mut brep.pcurves,

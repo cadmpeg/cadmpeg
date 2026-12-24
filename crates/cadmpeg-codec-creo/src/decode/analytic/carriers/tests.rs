@@ -601,7 +601,7 @@ fn parameter_loop_classifier_orders_unique_outer() {
 }
 
 #[test]
-fn a_loop_inside_a_hole_leaves_the_loops_without_an_order() {
+fn the_loop_around_all_others_comes_first() {
     let square = |low: f64, high: f64| vec![[low, low], [high, low], [high, high], [low, high]];
     let loops: Vec<_> = (0..3)
         .map(|loop_index| {
@@ -621,14 +621,12 @@ fn a_loop_inside_a_hole_leaves_the_loops_without_an_order() {
             .map(|ordered| ordered[0].half_edges()[0].curve_id)
     };
 
-    assert_eq!(
-        ordered(&[square(1.0, 2.0), square(0.0, 9.0), square(3.0, 4.0)]),
-        Some(10)
-    );
-    assert_eq!(
-        ordered(&[square(1.0, 6.0), square(0.0, 9.0), square(3.0, 4.0)]),
-        None
-    );
+    let apart = [square(1.0, 2.0), square(0.0, 9.0), square(3.0, 4.0)];
+    assert_eq!(ordered(&apart), Some(10));
+    let island = [square(1.0, 6.0), square(0.0, 9.0), square(3.0, 4.0)];
+    assert_eq!(ordered(&island), Some(10));
+    let none = [square(1.0, 2.0), square(5.0, 9.0), square(3.0, 4.0)];
+    assert_eq!(ordered(&none), None);
 }
 
 #[test]

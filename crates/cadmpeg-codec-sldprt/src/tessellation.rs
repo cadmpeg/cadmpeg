@@ -3305,6 +3305,8 @@ fn cone_angle(
         .then_some(angle.rem_euclid(std::f64::consts::TAU))
 }
 
+/// The start and the span of the smallest arc that holds `angles`, each in
+/// `[0, 2π)`: a full turn where they are one direction, on either side of zero.
 fn circular_interval(angles: &mut Vec<f64>) -> Option<(f64, f64)> {
     angles.retain(|angle| angle.is_finite());
     if angles.is_empty() {
@@ -3312,6 +3314,11 @@ fn circular_interval(angles: &mut Vec<f64>) -> Option<(f64, f64)> {
     }
     angles.sort_by(f64::total_cmp);
     angles.dedup_by(|left, right| (*left - *right).abs() <= EPS_CYLINDER_ANGLE);
+    if let [first, .., last] = angles[..] {
+        if first + std::f64::consts::TAU - last <= EPS_CYLINDER_ANGLE {
+            angles.pop();
+        }
+    }
     if angles.len() == 1 {
         return Some((angles[0], std::f64::consts::TAU));
     }

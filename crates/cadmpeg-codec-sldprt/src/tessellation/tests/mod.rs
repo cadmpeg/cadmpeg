@@ -1302,6 +1302,17 @@ fn cylindrical_trim_uses_the_short_boundary_arc() {
 }
 
 #[test]
+fn a_seam_on_both_sides_of_the_angle_zero_bounds_a_full_turn() {
+    let turn = std::f64::consts::TAU;
+    let (_, span) = circular_interval(&mut vec![4.7e-15, 0.0, turn - 3.6e-15]).unwrap();
+    assert_eq!(span, turn);
+
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let (start, span) = circular_interval(&mut vec![quarter, 0.0, turn - 1.0e-15]).unwrap();
+    assert_eq!((start, span), (0.0, quarter));
+}
+
+#[test]
 fn cylindrical_trim_accepts_quantized_points_within_boundary_tolerance() {
     let start = 1.0;
     let span = 0.5;

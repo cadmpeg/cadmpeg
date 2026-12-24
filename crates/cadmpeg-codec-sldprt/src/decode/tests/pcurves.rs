@@ -505,8 +505,8 @@ fn closed_cylinder_gets_derived_seam() {
     )));
 }
 
-/// The number of coedges of each loop of the one face in `body`.
-fn loop_lengths(body: &[u8]) -> Vec<usize> {
+/// The number of pcurves of each coedge, by loop, of the one face in `body`.
+fn pcurve_counts(body: &[u8]) -> Vec<Vec<usize>> {
     let result = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(body)),
@@ -520,11 +520,15 @@ fn loop_lengths(body: &[u8]) -> Vec<usize> {
     face.loops
         .stated()
         .map(|id| {
-            geometry
-                .loops
+            let item = geometry.loops.iter().find(|item| &item.id == id);
+            item.expect("a loop of the face")
+                .coedges()
                 .iter()
-                .find(|item| &item.id == id)
-                .map_or(0, |item| item.coedges().len())
+                .map(|id| {
+                    let coedge = geometry.coedges.iter().find(|item| &item.id == id);
+                    coedge.expect("a coedge of the loop").pcurves.len()
+                })
+                .collect()
         })
         .collect()
 }
@@ -544,7 +548,7 @@ fn a_band_of_a_cone_gets_a_seam_along_its_generator() {
             [1.0, 0.0, 0.0],
         );
     });
-    assert_eq!(loop_lengths(&band), [4]);
+    assert_eq!(pcurve_counts(&band), [[1; 4]]);
 }
 
 /// The material of a face lies to the left of its coedges, so the two rings of
@@ -554,7 +558,7 @@ fn rings_that_run_the_same_way_get_no_seam() {
     let rings = two_ring_body(1.0, true, |nodes| {
         nodes.cylinder(100, [0.0; 3], [0.0, 0.0, 1.0], 1.0, [1.0, 0.0, 0.0]);
     });
-    assert_eq!(loop_lengths(&rings), [1, 1]);
+    assert_eq!(pcurve_counts(&rings), [[1], [1]]);
 }
 
 #[test]

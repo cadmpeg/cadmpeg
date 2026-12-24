@@ -1417,16 +1417,9 @@ pub(crate) fn quadratic_nurbs_has_constant_radius(
 
 /// The image of a circle about the axis of a circular cone or a torus.
 fn coaxial_circle_image(
-    surface: &SurfaceGeometry,
-    curve: &CurveGeometry,
+    surface: &SolvedSurfaceGeometry,
+    circle: &SolvedCurveGeometry,
 ) -> Option<PcurveGeometry> {
-    let (
-        SurfaceGeometry::Solved(surface),
-        CurveGeometry::Solved(curve @ SolvedCurveGeometry::Circle(_)),
-    ) = (surface, curve)
-    else {
-        return None;
-    };
     let tolerance = match surface {
         SolvedSurfaceGeometry::Cone(cone)
             if (cone.ratio().get() - 1.0).abs() < EPS_NORMAL_NONZERO =>
@@ -1438,7 +1431,7 @@ fn coaxial_circle_image(
         }
         _ => return None,
     };
-    let CurveImage { pcurve, departure } = RevolvedForm::of(surface)?.image(curve, 0.0)?;
+    let CurveImage { pcurve, departure } = RevolvedForm::of(surface)?.image(circle, 0.0)?;
     (runs_along_parallel(&pcurve)
         && departure.offset <= EPS_PLANAR_DISTANCE
         && departure.radius <= tolerance
@@ -1446,54 +1439,61 @@ fn coaxial_circle_image(
     .then_some(pcurve)
 }
 
+/// The image of a generator of a cone, which has one angle on both nappes. The
+/// angle comes from the point at the parameter `at` of the line.
+fn cone_generator_image(
+    cone: &cadmpeg_ir::geometry::analytic::ConeSurface,
+    line: &SolvedCurveGeometry,
+    at: f64,
+) -> Option<PcurveGeometry> {
+    let CurveImage { pcurve, departure } = RevolvedForm::from(cone).image(line, at)?;
+    let tolerance = EPS_RADIUS_ABSOLUTE.max(cone.radius().get().abs() * EPS_RADIUS_RELATIVE);
+    (departure.offset <= tolerance && axes_align(departure.tilt)).then_some(pcurve)
+}
+
 /// Whether a pcurve on a surface of revolution keeps its latitude.
 fn runs_along_parallel(pcurve: &PcurveGeometry) -> bool {
     matches!(pcurve, PcurveGeometry::Line(line) if line.direction().as_raw().v == 0.0)
 }
 
-/// The revolved-circle pcurves one derived pass attaches to coedges.
+/// The pcurves on cones and tori one derived pass attaches to coedges.
 #[derive(Debug, Default)]
-pub(crate) struct RevolvedCirclePcurves {
+pub(crate) struct RevolvedPcurves {
     /// The derived pcurve of each coedge, with the coedge's arena ordinal.
     pub(crate) derived: Vec<(usize, Pcurve)>,
 }
 
-/// Derive the revolved-circle pcurve of each coedge whose face lies on a cone
-/// or torus.
+/// Derive the pcurve of each coedge on a coaxial circle of a cone or a torus and
+/// on a generator of a cone.
 ///
-/// A circle coaxial with the surface becomes a line in the surface's `uv`
-/// parameters, at the azimuth of its frame and at its axial station. A
-/// self-intersecting torus has two sheets, and the station is the latitude of
-/// the sheet the circle lies on.
+/// A circle becomes a line in the surface's `uv` parameters, at the azimuth of
+/// its frame and at its axial station. A self-intersecting torus has two sheets,
+/// and the station is the latitude of the sheet the circle lies on. A generator
+/// becomes a line at its azimuth. `key_prefixes` holds the identity prefix of
+/// each of the two.
 ///
 /// # Errors
 ///
 /// Returns [`CodecError::Malformed`] when a minted pcurve identity does not
 /// admit.
 #[cfg(test)]
-pub(crate) fn derive_revolved_circle_pcurves(
+pub(crate) fn derive_revolved_pcurves(
     arenas: BrepArenas<'_>,
     policy: &dyn EmittedProjectionHost,
     scope_role: XtScopeRole,
-    key_prefix: &'static str,
-) -> Result<RevolvedCirclePcurves, CodecError> {
+    key_prefixes: [&'static str; 2],
+) -> Result<RevolvedPcurves, CodecError> {
     let lookup = BrepLookup::new(arenas);
-    derive_revolved_circle_pcurves_with_lookup(
-        &lookup,
-        arenas.coedges,
-        policy,
-        scope_role,
-        key_prefix,
-    )
+    derive_revolved_pcurves_with_lookup(&lookup, arenas.coedges, policy, scope_role, key_prefixes)
 }
 
-pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
+pub(crate) fn derive_revolved_pcurves_with_lookup(
     lookup: &BrepLookup<'_>,
     coedges: &[IrCoedge],
     policy: &dyn EmittedProjectionHost,
     scope_role: XtScopeRole,
-    key_prefix: &'static str,
-) -> Result<RevolvedCirclePcurves, CodecError> {
+    [circle_prefix, generator_prefix]: [&'static str; 2],
+) -> Result<RevolvedPcurves, CodecError> {
     let BrepLookup {
         loop_faces,
         faces,
@@ -1514,14 +1514,31 @@ pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
         else {
             continue;
         };
-        let Some(curve) = edges
-            .get(&coedge.edge)
-            .and_then(|edge| edge.curve())
-            .and_then(|curve_id| curves.get(curve_id))
+        let Some(edge) = edges.get(&coedge.edge) else {
+            continue;
+        };
+        let Some(curve) = edge.curve().and_then(|curve_id| curves.get(curve_id)) else {
+            continue;
+        };
+        let (SurfaceGeometry::Solved(surface), CurveGeometry::Solved(curve)) =
+            (&surface.geometry, &curve.geometry)
         else {
             continue;
         };
-        let Some(geometry) = coaxial_circle_image(&surface.geometry, &curve.geometry) else {
+        let (image, key_prefix) = match (surface, curve) {
+            (_, SolvedCurveGeometry::Circle(_)) => {
+                (coaxial_circle_image(surface, curve), circle_prefix)
+            }
+            (SolvedSurfaceGeometry::Cone(cone), SolvedCurveGeometry::Line(_)) => {
+                let middle = edge.param_range().map_or(0.0, |range| {
+                    let [start, end] = range.get();
+                    start.midpoint(end)
+                });
+                (cone_generator_image(cone, curve, middle), generator_prefix)
+            }
+            _ => continue,
+        };
+        let Some(geometry) = image else {
             continue;
         };
         let key = format!("{key_prefix}{}", coedge.id.key());
@@ -1544,7 +1561,7 @@ pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
             },
         ));
     }
-    Ok(RevolvedCirclePcurves { derived })
+    Ok(RevolvedPcurves { derived })
 }
 
 /// The admitted poles of one B-spline surface, in row-major order.

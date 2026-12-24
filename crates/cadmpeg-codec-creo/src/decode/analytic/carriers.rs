@@ -6,7 +6,6 @@ use crate::feature::schema::SchemaClass;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -1197,17 +1196,16 @@ pub(in crate::decode) fn valid_parameter_polygon(polygon: &[[f64; 2]]) -> bool {
         .is_some_and(|area| area.get().abs() > EPS_NEAR_ZERO)
 }
 
-/// The one of `count` loops that holds every other, where no other loop holds
-/// one: a loop inside a hole bounds no part of the face.
+/// The one of `count` loops that holds every other. A loop inside a hole bounds
+/// an island of the face.
 pub(in crate::decode) fn enclosing_loop(
     count: usize,
-    contains: impl FnMut(usize, usize) -> bool,
+    contains: impl Fn(usize, usize) -> bool,
 ) -> Option<usize> {
-    let nesting = Nesting::new(count, contains);
-    let outer = exactly_one((0..count).filter(|index| nesting.around(*index).is_empty()))?;
-    (0..count)
-        .all(|index| index == outer || nesting.around(index) == [outer])
-        .then_some(outer)
+    exactly_one(
+        (0..count)
+            .filter(|outer| (0..count).all(|inner| inner == *outer || contains(*outer, inner))),
+    )
 }
 
 fn ordered_contained_face_loops<'a>(
