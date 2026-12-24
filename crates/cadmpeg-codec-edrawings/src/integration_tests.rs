@@ -7,7 +7,7 @@ use std::io::Cursor;
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeDepth, InspectOptions};
-use cadmpeg_core::dialect::Admission;
+use cadmpeg_core::dialect::{Admission, DialectId};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::ContainerSummary;
@@ -75,12 +75,15 @@ fn inspect_lists_every_member_with_its_role() {
 }
 
 #[test]
-fn inspect_of_an_unknown_stream_version_is_residual_and_charged() {
+fn inspect_of_an_unknown_stream_version_names_the_rules_it_borrows() {
     let member = emodel_with("20.00", &[], &zlib_stored(b"x"), &[]);
     let summary = inspect(&package_of(&member, &[])).unwrap();
     let primary = summary.dialects().unwrap().primary();
     assert_eq!(primary.dialect().as_str(), "edrawings:unknown");
-    assert_eq!(primary.admission(), &Admission::Residual);
+    assert_eq!(
+        primary.using().as_ref().map(DialectId::as_str),
+        Some("edrawings:hsf-19-10")
+    );
     assert_eq!(
         summary
             .losses
@@ -159,7 +162,7 @@ fn container_depth_decode_skips_the_model_stream() {
 }
 
 #[test]
-fn an_unknown_stream_version_decodes_on_the_residual_path() {
+fn an_unknown_stream_version_decodes_with_the_rules_of_a_known_one() {
     let member = emodel_with("20.00", &[], &zlib_stored(b"z"), &[0]);
     let result = decode(&package_of(&member, &[])).unwrap();
     let primary = result.ir().source.as_ref().unwrap().dialect().unwrap();

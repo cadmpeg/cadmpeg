@@ -12,7 +12,6 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use cadmpeg_ir::design::edit::ResolvedOccurrence;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::transform::Transform;
@@ -123,6 +122,7 @@ fn render(ir: &CadIr, args: &AssemblyArgs) -> Result<()> {
             .collect(),
         ir,
         requested: requested.map(|record| &record.id),
+        rolled_back: ir.rolled_back_occurrences(),
         rows: Vec::new(),
     };
     for root in &roots {
@@ -155,6 +155,7 @@ struct Walk<'a> {
     owners: BTreeMap<&'a OccurrenceId, &'a ProductDefinitionId>,
     names: BTreeMap<&'a OccurrenceId, Option<&'a str>>,
     requested: Option<&'a ConfigurationId>,
+    rolled_back: BTreeSet<&'a OccurrenceId>,
     rows: Vec<Instance>,
 }
 
@@ -237,14 +238,7 @@ impl Walk<'_> {
     fn visit(&mut self, path: &[OccurrenceId]) -> Result<ProductDefinitionId> {
         let ir = self.ir;
         let id = path.last().context("an occurrence path is empty")?;
-        let steps = OccurrencePath(
-            path.iter()
-                .map(|occurrence| PathStep {
-                    occurrence: StepRef::Occurrence(occurrence.clone()),
-                    configuration: None,
-                })
-                .collect(),
-        );
+        let steps = path.iter().cloned().collect();
         let levels = ir
             .resolved_occurrences(&steps, self.requested)?
             .with_context(|| format!("occurrence {} is not in the document", id.as_str()))?;
@@ -271,7 +265,11 @@ impl Walk<'_> {
                 .filter(|name| !name.trim().is_empty())
                 .cloned(),
             external_doc: definition.and_then(|definition| external_doc(&definition.storage)),
-            suppressed: suppressed(&self.definitions, owner, &levels),
+            suppressed: if path.iter().any(|id| self.rolled_back.contains(id)) {
+                Some(true)
+            } else {
+                suppressed(&self.definitions, owner, &levels)
+            },
             visible: visible(&levels),
             transform_kind: composed(&levels).map(transform_kind),
         });

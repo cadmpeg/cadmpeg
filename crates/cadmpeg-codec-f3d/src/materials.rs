@@ -9,6 +9,7 @@
 //! [spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials).
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index};
+use cadmpeg_core::parallelism::Schedule;
 
 use crate::records::references::DesignVisualToken;
 use cadmpeg_core::container::ContainerRole;
@@ -188,7 +189,7 @@ pub(crate) fn encode_protein(appearance: &Appearance) -> Result<Vec<u8>, CodecEr
     catalog.extend_from_slice(&1_u32.to_le_bytes());
     push_lp(&mut catalog, "")?;
     let catalog = page_logical(&catalog)?;
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     zip.start_file("AssetData/InstanceProperties.bin", options)
         .map_err(|error| {
@@ -435,69 +436,33 @@ pub(crate) fn patch_protein_source<'a>(
     notes: &mut Vec<String>,
     ctx: &DecodeContext<'a>,
 ) -> Result<(Vec<u8>, std::collections::BTreeSet<String>), CodecError> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(source.root.window())).map_err(|error| {
-        CodecError::malformed(format_args!("cannot open nested Protein ZIP: {error}"))
-    })?;
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let mut patched = std::collections::BTreeSet::new();
     let mut total_inflated = 0_u64;
-    for index in 0..archive.len() {
-        let entry = archive.by_index_raw(index).map_err(|error| {
-            CodecError::malformed(format_args!("cannot read nested Protein entry: {error}"))
-        })?;
-        let name = entry
-            .name()
-            .map_err(|error| {
-                CodecError::malformed(format_args!("invalid ZIP entry name: {error}"))
-            })?
-            .into_owned();
-        let options = crate::zip_write::file_options(entry.compression());
-        let zstd = entry.compression() == zip::CompressionMethod::ZSTD;
-        let declared_size = entry.size();
-        total_inflated = total_inflated.checked_add(declared_size).ok_or_else(|| {
-            CodecError::Malformed("Protein ZIP total inflated size overflows u64".into())
-        })?;
-        if total_inflated > crate::container::MAX_ARCHIVE_BYTES {
-            return Err(CodecError::malformed(format_args!(
-                "Protein ZIP entries declare {total_inflated} inflated bytes; total limit is {}",
-                crate::container::MAX_ARCHIVE_BYTES
-            )));
-        }
-        crate::zip_write::check_member_size(ctx, &name, declared_size)?;
-        let payload = match ctx.run_part(|| source.open(ctx, &name))? {
-            Ok(payload) => payload,
-            Err(error) => {
+    let bytes = crate::zip_write::rewrite(
+        ctx,
+        source.root.window(),
+        "Protein",
+        notes,
+        |name, entry| {
+            total_inflated = total_inflated.checked_add(entry.size()).ok_or_else(|| {
+                CodecError::Malformed("Protein ZIP total inflated size overflows u64".into())
+            })?;
+            if total_inflated > crate::container::MAX_ARCHIVE_BYTES {
                 return Err(CodecError::malformed(format_args!(
-                    "ZIP entry {name}: {error}"
+                    "Protein ZIP entries declare {total_inflated} inflated bytes; total limit is {}",
+                    crate::container::MAX_ARCHIVE_BYTES
                 )));
             }
-        };
-        let expanded = payload.as_ref();
-        drop(entry);
-        let mut bytes = expanded.to_vec();
-        if name.ends_with("AssetData/InstanceProperties.bin") {
-            patch_instance_colors(ctx, source, &mut bytes, edits, &mut patched, notes)?;
-        }
-        if zstd {
-            crate::zip_write::write_zstd_member(
-                &mut zip,
-                &mut archive,
-                index,
-                expanded,
-                &bytes,
-                notes,
-            )?;
-            continue;
-        }
-        zip.start_file(name, options).map_err(|error| {
-            CodecError::malformed(format_args!("cannot write nested Protein entry: {error}"))
-        })?;
-        zip.write_all(&bytes)?;
-    }
-    let bytes = zip
-        .finish()
-        .map_err(|error| CodecError::malformed(format_args!("cannot finish Protein ZIP: {error}")))?
-        .into_inner();
+            ctx.run_part(|| source.open(ctx, name))?
+                .map_err(|error| CodecError::malformed(format_args!("ZIP entry {name}: {error}")))
+        },
+        |name, bytes, notes| {
+            if name.ends_with("AssetData/InstanceProperties.bin") {
+                patch_instance_colors(ctx, source, bytes, edits, &mut patched, notes)?;
+            }
+            Ok(())
+        },
+    )?;
     Ok((bytes, patched))
 }
 
@@ -879,13 +844,10 @@ fn decode_protein_entry<'a>(
             given_up.push(ctx.give_up_part(
                 part,
                 Cause::Undecoded,
-                crate::loss::give_up_error(
-                    Cause::Undecoded,
-                    format_args!(
-                        "Protein record {} rejected: {}",
-                        rejected.ordinal, rejected.detail
-                    ),
-                ),
+                Cause::Undecoded.error(format!(
+                    "Protein record {} rejected: {}",
+                    rejected.ordinal, rejected.detail
+                )),
             )?);
         }
         let records = outcome.records;
@@ -988,24 +950,11 @@ pub(crate) fn decode_assets<'a>(
             )
         },
         || {
-            let mut out = Vec::with_capacity(protein_entries.len());
-            let mut done = 0usize;
-            if workers > 1 && protein_entries.len() > 1 {
-                let forks = ctx.fork_each(workers, &protein_entries, |local, &entry| {
-                    decode_protein_entry(local, scan, entry).ok()
-                });
-                for fork in forks {
-                    if !ctx.commit_fork(&fork) {
-                        break;
-                    }
-                    out.push(fork.value);
-                    done += 1;
-                }
-            }
-            for &entry in &protein_entries[done..] {
-                out.push(decode_protein_entry(ctx, scan, entry)?);
-            }
-            Ok::<_, CodecError>(out)
+            ctx.try_map_ordered_with(
+                Schedule::at_once(workers),
+                &protein_entries,
+                |ctx, &entry| decode_protein_entry(ctx, scan, entry),
+            )
         },
     );
     let decoded_entries = decoded_entries?;
@@ -1413,16 +1362,9 @@ fn scan_design_bulkstreams(
     entries: &[&cadmpeg_core::ContainerEntry],
     workers: usize,
 ) -> Result<Vec<ScannedDesignBulkStream>, CodecError> {
-    let scanned = if workers > 1 && entries.len() > 1 {
-        crate::scoped::ordered(entries.len(), |index| {
-            scan_one_design_bulkstream(scan, &entries[index].name)
-        })
-    } else {
-        entries
-            .iter()
-            .map(|entry| scan_one_design_bulkstream(scan, &entry.name))
-            .collect()
-    };
+    let scanned = Schedule::at_once(workers).map(entries.len(), |index| {
+        scan_one_design_bulkstream(scan, &entries[index].name)
+    });
     let mut out = Vec::with_capacity(entries.len());
     for entry in scanned {
         if let Some(stream) = entry? {

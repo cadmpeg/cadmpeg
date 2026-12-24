@@ -32,16 +32,6 @@ const DECLARED_PVS_SIGNATURE: &str = "pvs_signature";
 /// Key of the XML structure-member version in [`DialectMatch::declared`].
 const DECLARED_PVS_XML_VERSION: &str = "pvs_xml_version";
 
-/// A completed classification whose recovery state cannot drift from its match.
-pub(crate) struct DialectClassification(State);
-
-enum State {
-    /// A known structure signature and the admitted identity it produced.
-    Admitted(DialectMatch),
-    /// No known structure signature: the residual identity.
-    Residual(DialectMatch),
-}
-
 /// The registry row of one structure-member generation.
 const fn id(generation: Generation) -> DialectId {
     match generation {
@@ -53,41 +43,26 @@ const fn id(generation: Generation) -> DialectId {
     }
 }
 
-/// Classifies a package from its opened structure member. The single
-/// construction path for a [`DialectMatch`] in this codec.
-pub(crate) fn classify(structure: View<'_>) -> DialectClassification {
-    match pvs::declared(structure) {
-        Some(declared) => {
-            let key = match declared.form {
-                Form::Binary => cadmpeg_core::nonblank_const!(DECLARED_PVS_SIGNATURE),
-                Form::Xml => cadmpeg_core::nonblank_const!(DECLARED_PVS_XML_VERSION),
-            };
-            DialectClassification(State::Admitted(
-                DialectMatch::admitted(id(declared.generation))
-                    .with_declared_entry(key, declared.text()),
-            ))
-        }
-        None => DialectClassification(State::Residual(DialectMatch::residual(PVZ_UNKNOWN))),
-    }
-}
-
-impl DialectClassification {
-    pub(crate) fn into_matched(self) -> DialectMatch {
-        match self.0 {
-            State::Admitted(matched) | State::Residual(matched) => matched,
-        }
-    }
-
-    /// The loss charged exactly for the residual state.
-    pub(crate) fn loss(&self) -> Option<LossNote> {
-        match self.0 {
-            State::Admitted(_) => None,
-            State::Residual(_) => Some(PvzLossCode::SourceDialectUnverified.note(
+/// Classifies a package from its opened structure member, with the loss of a
+/// member that declares no known generation. The single construction path for a
+/// [`DialectMatch`] in this codec.
+pub(crate) fn classify(structure: View<'_>) -> (DialectMatch, Option<LossNote>) {
+    let Some(declared) = pvs::declared(structure) else {
+        return (
+            DialectMatch::residual(PVZ_UNKNOWN),
+            Some(PvzLossCode::SourceDialectUnverified.note(
                 "the .pvs structure member declares no known signature or XML version; the \
                  package was read without a declared structure grammar",
             )),
-        }
-    }
+        );
+    };
+    let key = match declared.form {
+        Form::Binary => cadmpeg_core::nonblank_const!(DECLARED_PVS_SIGNATURE),
+        Form::Xml => cadmpeg_core::nonblank_const!(DECLARED_PVS_XML_VERSION),
+    };
+    let matched =
+        DialectMatch::admitted(id(declared.generation)).with_declared_entry(key, declared.text());
+    (matched, None)
 }
 
 #[cfg(test)]
@@ -112,9 +87,8 @@ mod tests {
         ] {
             let mut member = signature.as_bytes().to_vec();
             member.extend_from_slice(b"\0 body");
-            let classification = classify(View::over_retained(&member));
-            assert!(classification.loss().is_none());
-            let matched = classification.into_matched();
+            let (matched, loss) = classify(View::over_retained(&member));
+            assert!(loss.is_none());
             assert_eq!(matched.dialect(), &dialect);
             assert_eq!(matched.admission(), &Admission::Admitted);
             assert_eq!(matched.declared().values().collect::<Vec<_>>(), [signature]);
@@ -131,9 +105,8 @@ mod tests {
             (PVZ_PVS_0305, "0305"),
         ] {
             let member = format!("<PV_FILE type=\"PVS\" version=\"{version}\"></PV_FILE>");
-            let classification = classify(View::over_retained(member.as_bytes()));
-            assert!(classification.loss().is_none());
-            let matched = classification.into_matched();
+            let (matched, loss) = classify(View::over_retained(member.as_bytes()));
+            assert!(loss.is_none());
             assert_eq!(matched.dialect(), &dialect);
             assert_eq!(matched.admission(), &Admission::Admitted);
             assert_eq!(
@@ -149,12 +122,11 @@ mod tests {
 
     #[test]
     fn an_unknown_signature_is_residual_and_charged() {
-        let classification = classify(View::over_retained(b"PV-PVS9999 body"));
+        let (matched, loss) = classify(View::over_retained(b"PV-PVS9999 body"));
         assert_eq!(
-            classification.loss().map(|loss| loss.code),
+            loss.map(|loss| loss.code),
             Some(PvzLossCode::SourceDialectUnverified.kind())
         );
-        let matched = classification.into_matched();
         assert_eq!(matched.dialect(), &PVZ_UNKNOWN);
         assert_eq!(matched.admission(), &Admission::Residual);
     }

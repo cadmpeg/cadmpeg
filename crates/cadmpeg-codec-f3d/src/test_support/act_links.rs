@@ -46,7 +46,7 @@ pub(crate) fn f3d_with_act_component_links(links: &[(u32, usize)]) -> Vec<u8> {
     let meta = generated_act_metastream(&records);
     let mut archive = zip::ZipArchive::new(Cursor::new(source)).unwrap();
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(CompressionMethod::Stored);
     for ordinal in 0..archive.len() {
         let mut entry = archive.by_index(ordinal).unwrap();
         let mut payload = Vec::new();

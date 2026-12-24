@@ -16,6 +16,7 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::options::Thickness;
 use cadmpeg_ir::design::selection::{MemberOrder, OrderedSelection, Selection, SetSelection};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{
     Angle, Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle,
 };
@@ -222,11 +223,25 @@ fn value_station(
     })
 }
 
+/// The faces that a shell removes. The scan of the lane does not read the list
+/// of a face that wraps the list of another face; the archive walk does.
+fn removed_faces(reader: &mut Reader<'_>) -> SetSelection {
+    let walked = match &reader.context.read.faces(reader.record)[..] {
+        [face] if face.hops.len() != 1 => reader.context.read.object_face(reader.record),
+        _ => None,
+    };
+    let named = walked.and_then(|list| reader.named_face(&list));
+    match named.and_then(|face| picks::named(std::iter::once(Some(face)))) {
+        Some(face) => reader.selection(face),
+        None => reader.stored_faces("the faces a shell removes"),
+    }
+}
+
 pub(super) fn shell(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the side of a shell");
     FeatureOperation::Shell(Box::new(ShellFeature {
         bodies: None,
-        removed: reader.stored_faces("the faces a shell removes"),
+        removed: removed_faces(&mut reader),
         thickness: Some(Thickness::OneSide {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a shell"),
             side: None,
@@ -479,9 +494,8 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
                 let surface = context.surfaces.iter().find(|row| row.id == face.surface)?;
                 let geometry = surface.geometry.solved()?;
                 let near = |point: [f64; 3]| {
-                    let point = point.map(|metres| metres * 1000.0);
-                    let distance = super::super::sketch::surface_distance(geometry, point)?;
-                    Some(distance <= EPS_SETBACK)
+                    let point = Point3::from(point.map(|metres| metres * 1000.0));
+                    Some(geometry.signed_distance(point)?.abs() <= EPS_SETBACK)
                 };
                 near(end)?.then(|| near(start)).flatten()
             });

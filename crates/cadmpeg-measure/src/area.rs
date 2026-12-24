@@ -10,6 +10,8 @@
 //! quadrature, so the listed order of a ring changes no value once its
 //! traversal is known.
 
+use cadmpeg_ir::math::period::nearest_lift;
+
 use crate::ahead::integrate_piece;
 use crate::boundary::piece::{Piece, Sample};
 use crate::boundary::ResolvedLoop;
@@ -284,9 +286,7 @@ fn crease_shift(
                 .iter()
                 .map(|value| {
                     let offset = x - value;
-                    period
-                        .map_or(offset, |period| offset - period * (offset / period).round())
-                        .abs()
+                    nearest_lift(offset, 0.0, period).abs()
                 })
                 .fold(f64::INFINITY, f64::min)
         };

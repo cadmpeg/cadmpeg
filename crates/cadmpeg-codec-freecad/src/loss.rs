@@ -107,6 +107,9 @@ pub(crate) enum FreecadLossCode {
     /// A flat pattern of the `SheetMetal` add-on whose shape is absent or does
     /// not follow from its properties, or whose options have no neutral form.
     FeatureSheetMetalFlatPatternNotTransferred,
+    /// A wall of the `SheetMetal` add-on stores its unfolded shape. The unfold
+    /// after it is a step that the file does not store.
+    FeatureSheetMetalUnfoldDerived,
     /// A removal feature starts from an empty body.
     FeatureRemovalWithoutBase,
     /// A primitive has no admitted local-to-model frame.
@@ -121,6 +124,10 @@ pub(crate) enum FreecadLossCode {
     /// another document or is not decoded, so the form `FreeCAD` solves the
     /// joint in is unknown; the joint keeps the distance as a native option.
     FeatureJointDistanceUnresolved,
+    /// An assembly `Distance` joint names an element whose shape is in
+    /// another document or is not decoded; the joint has the one form that
+    /// the element types allow at the saved positions.
+    FeatureJointDistanceFormAssumed,
     /// An assembly `Distance` joint states a negative separation of two
     /// points, which `FreeCAD`'s solver cannot satisfy; the joint keeps the
     /// distance as a native option.
@@ -238,6 +245,9 @@ pub(crate) enum FreecadLossCode {
     /// A sketch relation states a curve for a point whose position the curve
     /// does not store.
     DesignSketchLocusUnplaced,
+    /// A sketch constraint names the center position of a parabola; the
+    /// point there is read as the vertex.
+    DesignSketchLocusAssumed,
     /// A text that a step takes as its profile is a sketch of the curves of
     /// its stored outline. The text and its font are not editable.
     DesignTextOutlineAsCurves,
@@ -287,6 +297,7 @@ impl FreecadLossCode {
             Self::FeatureLinkPlacementUnresolved => "feature.link-placement-unresolved",
             Self::FeatureJointUnresolved => "feature.joint-unresolved",
             Self::FeatureJointDistanceUnresolved => "feature.joint-distance-unresolved",
+            Self::FeatureJointDistanceFormAssumed => "feature.joint-distance-form-assumed",
             Self::FeatureJointDistanceUnsatisfiable => "feature.joint-distance-unsatisfiable",
             Self::FeatureJointValueUnbound => "feature.joint-value-unbound",
             Self::AssemblyPlacementAliasNoncanonical => "assembly.placement-alias-noncanonical",
@@ -306,6 +317,7 @@ impl FreecadLossCode {
             Self::FeatureSheetMetalFlatPatternNotTransferred => {
                 "feature.sheet-metal-flat-pattern-not-transferred"
             }
+            Self::FeatureSheetMetalUnfoldDerived => "feature.sheet-metal-unfold-derived",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
             Self::ParameterKindUnread => "parameter.kind-unread",
@@ -359,6 +371,7 @@ impl FreecadLossCode {
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
+            Self::DesignSketchLocusAssumed => "design.sketch-locus-assumed",
             Self::DesignTextOutlineAsCurves => "design.text-outline-as-curves",
             Self::DesignTextOutlineUnstated => "design.text-outline-unstated",
             Self::ProcessOperandNotTransferred => "process.operand-not-transferred",
@@ -418,6 +431,7 @@ impl FreecadLossCode {
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
+            | Self::FeatureJointDistanceFormAssumed
             | Self::FeatureJointDistanceUnsatisfiable
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
@@ -427,6 +441,7 @@ impl FreecadLossCode {
             | Self::FeatureArrayLayoutUnstated
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated
+            | Self::FeatureSheetMetalUnfoldDerived
             | Self::AssemblyPlacementAliasNoncanonical
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved
@@ -458,6 +473,7 @@ impl FreecadLossCode {
             | Self::DesignSketchEntityNative
             | Self::DesignSketchRelationNative
             | Self::DesignSketchLocusUnplaced
+            | Self::DesignSketchLocusAssumed
             | Self::DesignTextOutlineAsCurves
             | Self::DesignTextOutlineUnstated
             | Self::ProcessOperandNotTransferred => Severity::Warning,
@@ -499,6 +515,7 @@ impl FreecadLossCode {
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
+            | Self::FeatureJointDistanceFormAssumed
             | Self::FeatureJointDistanceUnsatisfiable
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
@@ -508,6 +525,7 @@ impl FreecadLossCode {
             | Self::FeatureArrayLayoutUnstated
             | Self::FeatureNativeValueOmitted
             | Self::FeatureSheetMetalNotTransferred
+            | Self::FeatureSheetMetalUnfoldDerived
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchConicNormalAssumed
             | Self::SketchExternalCacheUnresolved
@@ -552,6 +570,7 @@ impl FreecadLossCode {
             | Self::DesignSketchEntityNative
             | Self::DesignSketchRelationNative
             | Self::DesignSketchLocusUnplaced
+            | Self::DesignSketchLocusAssumed
             | Self::DesignTextOutlineAsCurves
             | Self::DesignTextOutlineUnstated => LossTaxonomy::FeatureHistoryRetained,
             Self::ProcessOperandNotTransferred => LossTaxonomy::RecordNotTyped,
@@ -642,11 +661,13 @@ mod tests {
                 "feature.sheet-metal-wall-not-transferred",
                 "feature.sheet-metal-corner-relief-not-transferred",
                 "feature.sheet-metal-flat-pattern-not-transferred",
+                "feature.sheet-metal-unfold-derived",
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
                 "feature.link-placement-unresolved",
                 "feature.joint-unresolved",
                 "feature.joint-distance-unresolved",
+                "feature.joint-distance-form-assumed",
                 "feature.joint-distance-unsatisfiable",
                 "feature.joint-value-unbound",
                 "feature.joint-flag-unread",
@@ -694,6 +715,7 @@ mod tests {
                 "design.sketch-entity-native",
                 "design.sketch-relation-native",
                 "design.sketch-locus-unplaced",
+                "design.sketch-locus-assumed",
                 "design.text-outline-as-curves",
                 "design.text-outline-unstated",
                 "process.operand-not-transferred",

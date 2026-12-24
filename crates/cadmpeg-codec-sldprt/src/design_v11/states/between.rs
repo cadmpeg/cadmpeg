@@ -25,7 +25,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, FieldName};
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::evaluation::{
-    ChainBack, Evaluation, EvaluationStatus, HeldState, StateBase,
+    BaseChain, Evaluation, EvaluationStatus, HeldChain, HeldState, StateBase,
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
@@ -44,10 +44,7 @@ use cadmpeg_parasolid::records::deltas::{EventContent, Metadata};
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, StateBaseline};
 
-use super::{
-    admit_state, resolved_stateless, stateless, take_state, topology_ids, topology_len, Reach,
-    Scope,
-};
+use super::{resolved_stateless, take_state, topology_ids, topology_len, Reach, Scope};
 use crate::brep::attrib::NativeIdentity;
 use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
 use crate::design_v11::break_corner::{carriers, prove, Carrier, JoinedCorners};
@@ -275,16 +272,18 @@ pub(in crate::design_v11) fn apply_plane_starts(
 }
 
 /// State the radius law of each variable fillet whose blend in `geometry`
-/// proves it, and mark it in `annotations` as derived. `makers` holds the
-/// position in `features` of the feature that made each face.
+/// proves it, and mark it in `annotations` as derived. `parameters` states the
+/// radii, and `makers` holds the position in `features` of the feature that made
+/// each face.
 pub(in crate::design_v11) fn apply_radius_laws(
     features: &mut [Feature],
+    parameters: &[DesignParameter],
     makers: &HashMap<&FaceId, usize>,
     geometry: &Topology,
     annotations: &mut Annotations,
 ) -> Result<(), CodecError> {
-    let stated =
-        radius_law::apply(features, makers, geometry).map_err(CodecError::ResourceLimit)?;
+    let stated = radius_law::apply(features, parameters, makers, geometry)
+        .map_err(CodecError::ResourceLimit)?;
     let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
     for (feature, field) in stated {
         builder.derived_field(&feature, field);
@@ -1030,7 +1029,11 @@ impl Reader<'_, '_> {
         output: &mut Output<'_>,
     ) -> Result<(), CodecError> {
         let mut changed = end.held.has_bodies() == initial_empty;
-        let mut depth = u64::from(matches!(end.base, StateBase::Evaluation(_)));
+        let bases = BaseChain::new(
+            end.base.clone(),
+            u64::from(matches!(end.base, StateBase::Evaluation(_))),
+            &self.ctx.policy().limits,
+        );
         let mut chain = None;
         let mut identities = Cow::Borrowed(&[][..]);
         let mut generated = None;
@@ -1106,27 +1109,25 @@ impl Reader<'_, '_> {
                         continue;
                     }
                 };
-                admit_state(self.ctx, depth)?;
                 let chain = match &mut chain {
                     Some(chain) => chain,
                     None => {
                         identities = end.held.identities(self.names);
-                        chain.insert(ChainBack::new(end.base.clone(), end.held.state(self.ctx)?))
+                        chain.insert(HeldChain::new(bases.clone(), end.held.state(self.ctx)?))
                     }
                 };
-                let content = chain.push(id.clone(), state.held);
+                let content = chain.push(id.clone(), state.held)?;
                 identities = Cow::Owned(state_identities(&identities, state.faces));
                 annotate_losses(&id, mark, state.losses, output.losses)?;
                 changed = false;
                 generated = None;
                 (content, state.annotations)
             } else {
-                admit_state(self.ctx, depth)?;
                 let chain = match &mut chain {
                     Some(chain) => chain,
                     None => {
                         identities = end.held.identities(self.names);
-                        chain.insert(ChainBack::new(end.base.clone(), end.held.state(self.ctx)?))
+                        chain.insert(HeldChain::new(bases.clone(), end.held.state(self.ctx)?))
                     }
                 };
                 let generated = generated
@@ -1141,7 +1142,10 @@ impl Reader<'_, '_> {
                         clear.extend(entities);
                     }
                 }
-                (chain.push_shared(id.clone(), clear), Annotations::default())
+                (
+                    chain.push_shared(id.clone(), clear)?,
+                    Annotations::default(),
+                )
             };
 
             if let Some(chain) = &chain {
@@ -1194,7 +1198,6 @@ impl Reader<'_, '_> {
                 content: Some(content),
                 native_ref: None,
             });
-            depth += 1;
         }
         joined.refuse("the replay does not reach their mark");
         Ok(())
@@ -1240,7 +1243,7 @@ impl Reader<'_, '_> {
             let corners = self
                 .corner_breaks
                 .get(&next.id)
-                .filter(|_| !super::stateless(next));
+                .filter(|_| !next.is_stateless());
             let resolution = resolved::resolve_operation(
                 corners.unwrap_or(&next.definition.operation),
                 state,
@@ -1296,7 +1299,7 @@ impl Reader<'_, '_> {
                     reasons: resolution.blend_unavailable,
                 });
             }
-            if !super::stateless(next) {
+            if !next.is_stateless() {
                 break;
             }
         }
@@ -1311,7 +1314,7 @@ impl Reader<'_, '_> {
             .get(..=index)?
             .iter()
             .rev()
-            .find(|feature| !super::stateless(feature))?;
+            .find(|feature| !feature.is_stateless())?;
         self.corner_breaks
             .contains_key(&feature.id)
             .then(|| CornerSolid {

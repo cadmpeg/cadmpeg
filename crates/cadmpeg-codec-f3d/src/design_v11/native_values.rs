@@ -48,13 +48,11 @@ pub(super) fn project(
             let key = parameter
                 .name
                 .as_ref()
-                .and_then(|name| CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name.as_str()))
-                .filter(|key| !native_options.contains_key(key));
-            match (key, option) {
-                (Some(key), Some(option)) => {
-                    native_options.insert(key, option);
-                }
-                _ => unstated.push(parameter.id.as_str()),
+                .and_then(|name| CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name.as_str()));
+            if !key.zip(option).is_some_and(|(key, option)| {
+                cadmpeg_ir::design::options::state_option(native_options, key, option)
+            }) {
+                unstated.push(parameter.id.as_str());
             }
         }
         if !unstated.is_empty() {

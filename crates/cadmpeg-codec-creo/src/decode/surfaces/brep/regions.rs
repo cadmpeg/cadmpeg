@@ -6,7 +6,12 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::math::planar::{
+    circle_intersections, circle_touch, line_circle_intersections, line_circle_touch,
+};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FinitePoint2;
 
 use crate::decode::analytic::pcurves::{unique_oriented_native_pcurve, NativePcurveCandidates};
 use crate::decode::uniqueness::exactly_one;
@@ -116,48 +121,34 @@ fn arc_contains(arc: &CircularArc, point: [f64; 2]) -> bool {
 }
 
 fn segment_arc_crosses(start: [f64; 2], end: [f64; 2], arc: &CircularArc) -> bool {
-    let circle = arc.circle;
-    let delta = [end[0] - start[0], end[1] - start[1]];
-    let length_squared = delta[0].mul_add(delta[0], delta[1] * delta[1]);
-    if !length_squared.is_finite() || length_squared <= 0.0 {
+    let (center, radius) = arc.circle;
+    let length = (end[0] - start[0]).hypot(end[1] - start[1]);
+    if !length.is_finite() || length <= 0.0 {
         return true;
     }
-    let to_center = [circle.0[0] - start[0], circle.0[1] - start[1]];
-    let projection = (to_center[0] * delta[0] + to_center[1] * delta[1]) / length_squared;
-    let closest = [
-        start[0] + projection * delta[0] - circle.0[0],
-        start[1] + projection * delta[1] - circle.0[1],
-    ];
-    let residual = circle.1 * circle.1 - closest[0].mul_add(closest[0], closest[1] * closest[1]);
-    let scale = circle.1.max(length_squared.sqrt()).max(1.0);
-    if !projection.is_finite() || !residual.is_finite() {
-        return true;
-    }
-    if residual < -EPS_REGION * scale * scale {
-        return false;
-    }
-    let half = (residual.max(0.0) / length_squared).sqrt();
-    [projection - half, projection + half].into_iter().any(|t| {
-        if !(-EPS_REGION..=1.0 + EPS_REGION).contains(&t) {
-            return false;
-        }
-        let point = [start[0] + t * delta[0], start[1] + t * delta[1]];
-        if arc
-            .endpoints
-            .iter()
-            .any(|allowed| parameter_points_agree(point, *allowed))
-        {
-            return false;
-        }
-        arc_contains(arc, point)
-    })
+    // The square of the distance from the center has this margin.
+    let scale = radius.max(length).max(1.0);
+    let contact = EPS_REGION * scale * scale / (2.0 * radius);
+    let [start, end, center] = [start, end, center].map(point2);
+    let crosses = |(parameter, point): (FiniteReal, FinitePoint2)| {
+        let point = coordinates(point);
+        (-EPS_REGION..=1.0 + EPS_REGION).contains(&parameter.get())
+            && !arc
+                .endpoints
+                .iter()
+                .any(|allowed| parameter_points_agree(point, *allowed))
+            && arc_contains(arc, point)
+    };
+    line_circle_intersections(start, end, center, radius).map_or_else(
+        || line_circle_touch(start, end, center, radius, contact).is_some_and(crosses),
+        |crossings| crossings.into_iter().any(crosses),
+    )
 }
 
 fn arcs_cross(first: &CircularArc, second: &CircularArc) -> bool {
     let (a, ar) = first.circle;
     let (b, br) = second.circle;
-    let delta = [b[0] - a[0], b[1] - a[1]];
-    let distance = delta[0].hypot(delta[1]);
+    let distance = (b[0] - a[0]).hypot(b[1] - a[1]);
     let tolerance = EPS_REGION * ar.max(br).max(distance).max(1.0);
     if !distance.is_finite() {
         return true;
@@ -165,34 +156,39 @@ fn arcs_cross(first: &CircularArc, second: &CircularArc) -> bool {
     if distance <= tolerance {
         return (ar - br).abs() <= tolerance;
     }
-    if distance > ar + br + tolerance || distance + ar.min(br) + tolerance < ar.max(br) {
-        return false;
-    }
-    let along = (ar * ar - br * br + distance * distance) / (2.0 * distance);
-    let height_squared = ar * ar - along * along;
-    if !along.is_finite() || !height_squared.is_finite() {
+    let shared_endpoint = |point: [f64; 2]| {
+        [first, second].iter().all(|arc| {
+            arc.endpoints
+                .iter()
+                .any(|end| parameter_points_agree(point, *end))
+        })
+    };
+    let [a, b] = [a, b].map(point2);
+    let Some(crossings) = circle_intersections(a, ar, b, br) else {
         return true;
-    }
-    if height_squared < -tolerance * ar.max(1.0) {
-        return false;
-    }
-    let unit = [delta[0] / distance, delta[1] / distance];
-    let base = [a[0] + along * unit[0], a[1] + along * unit[1]];
-    let height = height_squared.max(0.0).sqrt();
-    [-1.0, 1.0].into_iter().any(|sign| {
-        let point = [
-            base[0] - sign * height * unit[1],
-            base[1] + sign * height * unit[0],
-        ];
-        let shared_endpoint = first.endpoints.iter().any(|a| {
-            parameter_points_agree(point, *a)
-                && second
-                    .endpoints
-                    .iter()
-                    .any(|b| parameter_points_agree(point, *b))
-        });
-        !shared_endpoint && arc_contains(first, point) && arc_contains(second, point)
-    })
+    };
+    let touch = crossings
+        .iter()
+        .all(Option::is_none)
+        .then(|| circle_touch(a, ar, b, br, tolerance))
+        .flatten();
+    crossings
+        .into_iter()
+        .chain([touch])
+        .flatten()
+        .map(coordinates)
+        .any(|point| {
+            !shared_endpoint(point) && arc_contains(first, point) && arc_contains(second, point)
+        })
+}
+
+fn point2([u, v]: [f64; 2]) -> Point2 {
+    Point2::new(u, v)
+}
+
+fn coordinates(point: FinitePoint2) -> [f64; 2] {
+    let Point2 { u, v } = point.get();
+    [u, v]
 }
 
 pub(super) fn simple_polygon(polygon: &[[f64; 2]]) -> bool {

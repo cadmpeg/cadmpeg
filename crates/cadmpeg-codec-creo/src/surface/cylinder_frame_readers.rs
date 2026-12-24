@@ -5,8 +5,8 @@ use cadmpeg_ir::scalar::PositiveLength;
 
 use super::{
     type24_round_edge_separator_end, type24_round_edge_shell_end, PositionalCylinderFrame,
-    EPS_CYLINDER_GEOMETRY_MIN, EPS_CYLINDER_GEOMETRY_RELATIVE, EPS_INLINE_WITNESS,
-    EPS_SUPPORT_ORTHOGONALITY, EPS_SURFACE_AGREEMENT, EPS_SURFACE_NONZERO,
+    EPS_CYLINDER_GEOMETRY_MIN, EPS_CYLINDER_GEOMETRY_RELATIVE, EPS_SUPPORT_ORTHOGONALITY,
+    EPS_SURFACE_AGREEMENT, EPS_SURFACE_NONZERO,
 };
 use crate::psb;
 use crate::scalar;
@@ -86,41 +86,17 @@ pub(crate) fn bounded_rotation_cylinder_frame(
     let [.., origin] = local_system_lanes(slots.get());
     let (reference, axis) = scalar::rotation_plane_axes(slots.as_raw())?;
     let axis_index = exact_coordinate_axis(axis)?;
-    let v = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(reference)),
-    );
-    let lower = bounds[0].rem_euclid(std::f64::consts::TAU);
-    let upper = lower + bounds[2] - bounds[0];
-    for coordinate in 0..3 {
-        let first = corners[coordinate];
-        let second = corners[coordinate + 3];
+    let mut frame =
+        PositionalCylinderFrame::new(origin, axis, reference, radius, Some(bounds[3] - bounds[1]))?;
+    let bounds = [[bounds[0], bounds[2]], [bounds[1], bounds[3]]];
+    for (coordinate, computed) in frame.patch_box(bounds).into_iter().enumerate() {
+        let (first, second) = (corners[coordinate], corners[coordinate + 3]);
+        let stored = [first.min(second), first.max(second)];
         if coordinate == axis_index {
-            let expected_first = origin[coordinate] + axis[coordinate] * bounds[1];
-            let expected_second = origin[coordinate] + axis[coordinate] * bounds[3];
-            ((super::inline_close(first, expected_first)
-                && super::inline_close(second, expected_second))
-                || (super::inline_close(first, expected_second)
-                    && super::inline_close(second, expected_first)))
+            (super::inline_close(stored[0], computed[0])
+                && super::inline_close(stored[1], computed[1]))
             .then_some(())?;
         } else {
-            let at = |angle: f64| {
-                radius * (reference[coordinate] * angle.cos() + v[coordinate] * angle.sin())
-            };
-            let mut radial_min = at(lower).min(at(upper));
-            let mut radial_max = at(lower).max(at(upper));
-            let stationary = v[coordinate].atan2(reference[coordinate]);
-            for angle in [stationary, stationary + std::f64::consts::PI] {
-                let lifted = lower + (angle - lower).rem_euclid(std::f64::consts::TAU);
-                if lifted <= upper + EPS_INLINE_WITNESS {
-                    radial_min = radial_min.min(at(lifted));
-                    radial_max = radial_max.max(at(lifted));
-                }
-            }
-            let computed = [
-                origin[coordinate] + radial_min,
-                origin[coordinate] + radial_max,
-            ];
-            let stored = [first.min(second), first.max(second)];
             let tolerance = EPS_SURFACE_AGREEMENT * origin[coordinate].abs().max(radius).max(1.0);
             [first, second]
                 .into_iter()
@@ -133,9 +109,7 @@ pub(crate) fn bounded_rotation_cylinder_frame(
                 .then_some(())?;
         }
     }
-    let mut frame =
-        PositionalCylinderFrame::new(origin, axis, reference, radius, Some(bounds[3] - bounds[1]))?;
-    frame.parameter_bounds = Some([[bounds[0], bounds[2]], [bounds[1], bounds[3]]]);
+    frame.parameter_bounds = Some(bounds);
     Some(frame)
 }
 
