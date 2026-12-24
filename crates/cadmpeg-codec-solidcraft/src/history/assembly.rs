@@ -51,7 +51,7 @@ use crate::loss::SolidcraftLossCode;
 
 /// How far from zero a frame axis may be and still be absent.
 const AXIS_EPSILON: f64 = 1.0e-12;
-/// How far from zero a transform's last column may be.
+/// How far from 0, 0, 0, 1 the last row of a transform may be.
 const AFFINE_EPSILON: f64 = 1.0e-9;
 
 /// What the assembly decode gave.
@@ -113,8 +113,9 @@ fn path_to(
     ))
 }
 
-/// The affine rows of a column-major 4×4 transform.
-fn rows(matrix: &Value) -> Option<[[f64; 4]; 3]> {
+/// The transform of a column-major 4×4 matrix. It is absent where the shape, a
+/// value or the last row of the matrix is not that of an affine map.
+fn matrix_transform(matrix: &Value) -> Option<Transform> {
     let columns: Vec<Vec<f64>> = matrix
         .as_array()?
         .iter()
@@ -124,11 +125,13 @@ fn rows(matrix: &Value) -> Option<[[f64; 4]; 3]> {
         return None;
     };
     if [x, y, z, t].iter().any(|column| column.len() != 4)
-        || [x[3], y[3], z[3]].iter().any(|v| v.abs() > AFFINE_EPSILON)
+        || [x[3], y[3], z[3], t[3] - 1.0]
+            .iter()
+            .any(|v| v.abs() > AFFINE_EPSILON)
     {
         return None;
     }
-    Some([0, 1, 2].map(|row| [x[row], y[row], z[row], t[row]]))
+    Transform::affine([0, 1, 2].map(|row| [x[row], y[row], z[row], t[row]]))
 }
 
 fn unit(v: Vector3) -> Option<UnitVector3> {
@@ -454,6 +457,7 @@ impl super::Walk<'_, '_> {
         // The components each component places, to refuse a cycle.
         let mut places: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
         let mut unplaced = 0_usize;
+        let mut unread = 0_usize;
         for occurrence in occurrences {
             let Some(occurrence_id) = occurrence.get("id").and_then(Value::as_u64) else {
                 continue;
@@ -476,13 +480,10 @@ impl super::Walk<'_, '_> {
                 )));
             }
             let id = make::occurrence_id(&occurrence_id.to_string());
-            let transform = match occurrence.get("transform").and_then(rows) {
-                Some(rows) => Some(
-                    Transform::affine(rows)
-                        .ok_or_else(|| malformed("an occurrence transform is not finite"))?,
-                ),
-                None => Some(Transform::identity()),
-            };
+            let transform = occurrence.get("transform").and_then(matrix_transform);
+            if transform.is_none() {
+                unread += 1;
+            }
             let mut visible = None;
             let mut overrides = Vec::new();
             for path in hidden_by_root.get(&occurrence_id).into_iter().flatten() {
@@ -542,6 +543,13 @@ impl super::Walk<'_, '_> {
                 .push(SolidcraftLossCode::AssemblyOccurrenceUnplaced.note(format!(
                     "{unplaced} placements name no component the document holds, or would make a \
                      component contain itself, so they are not placed"
+                )));
+        }
+        if unread > 0 {
+            outcome
+                .losses
+                .push(SolidcraftLossCode::AssemblyPlacementUnread.note(format!(
+                    "{unread} occurrences have no transform that reads, so they state no placement"
                 )));
         }
         Ok(placed)

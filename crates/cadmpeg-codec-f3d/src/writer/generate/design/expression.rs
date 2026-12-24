@@ -21,13 +21,8 @@ const FUSION_UNITS: [UnitSymbol; 7] = [
 /// The Fusion unit `unit` states for a parameter of `quantity`: one factor of
 /// power 1 that Fusion spells.
 pub(super) fn fusion_unit(unit: &Unit, quantity: Quantity) -> Option<UnitSymbol> {
-    let [factor] = unit.0.as_slice() else {
-        return None;
-    };
-    (factor.power.get() == 1
-        && FUSION_UNITS.contains(&factor.symbol)
-        && factor.symbol.canonical().1 == quantity)
-        .then_some(factor.symbol)
+    unit.symbol()
+        .filter(|symbol| FUSION_UNITS.contains(symbol) && symbol.canonical().1 == quantity)
 }
 
 /// The parameter a reference names in this document, read through no
@@ -37,14 +32,6 @@ pub(super) fn referenced(reference: &ParameterRef) -> Option<&ParameterId> {
         (RefTarget::Parameter(id), None) => Some(id),
         _ => None,
     }
-}
-
-/// Every parameter reference of `node`, in reading order.
-pub(super) fn references<'a>(node: &'a Node<ParameterRef>, out: &mut Vec<&'a ParameterRef>) {
-    if let Node::Reference(reference) = node {
-        out.push(reference);
-    }
-    node.operands().for_each(|operand| references(operand, out));
 }
 
 /// The value of `node` in canonical units,
@@ -74,24 +61,18 @@ pub(super) fn quantity_literal(value: f64, unit: Option<UnitSymbol>) -> Option<S
 }
 
 pub(super) fn literal(value: f64, unit: &Unit) -> Option<String> {
-    match unit.0.as_slice() {
-        [] => format_number(value).ok(),
-        [factor] if factor.power.get() == 1 => {
-            let (scale, quantity) = factor.symbol.canonical();
-            if FUSION_UNITS.contains(&factor.symbol) {
-                Some(format!(
-                    "{} {}",
-                    format_number(value).ok()?,
-                    factor.symbol.name()
-                ))
-            } else if quantity == Quantity::LENGTH {
-                quantity_literal(value * scale, Some(UnitSymbol::Mm))
-            } else if quantity == Quantity::ANGLE {
-                quantity_literal(value * scale, Some(UnitSymbol::Rad))
-            } else {
-                None
-            }
-        }
-        _ => None,
+    if unit.0.is_empty() {
+        return format_number(value).ok();
     }
+    let symbol = unit.symbol()?;
+    if FUSION_UNITS.contains(&symbol) {
+        return Some(format!("{} {}", format_number(value).ok()?, symbol.name()));
+    }
+    let (scale, quantity) = symbol.canonical();
+    let written = match quantity {
+        Quantity::LENGTH => UnitSymbol::Mm,
+        Quantity::ANGLE => UnitSymbol::Rad,
+        _ => return None,
+    };
+    quantity_literal(value * scale, Some(written))
 }

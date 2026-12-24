@@ -181,12 +181,6 @@
       ],
       "faces": [
         {
-          "color": {
-            "a": 1.0,
-            "b": 0.1,
-            "g": 0.1,
-            "r": 0.9
-          },
           "id": "step:data:face#29",
           "loops": {
             "inner": [],

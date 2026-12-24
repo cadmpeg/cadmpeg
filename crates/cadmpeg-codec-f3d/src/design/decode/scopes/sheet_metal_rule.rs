@@ -6,9 +6,8 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::{RULE_GUID, SETTINGS_GUID, SETTINGS_VERSIONS};
 use cadmpeg_core::decode::{u64_from_index, View};
-use std::collections::HashMap;
 
-pub(super) type Types<'a> = HashMap<u64, (&'a str, u32)>;
+pub(super) type Types<'a> = crate::design::decode::meta::StreamTypes<'a>;
 pub(super) const UNFOLD_GUID: &str = "EC187027-FF97-48A3-8031-F923807E630B";
 
 pub(super) fn typed(types: &Types<'_>, index: u32, guid: &str, version: u32) -> bool {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The occurrence step of a new-component group.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
@@ -114,15 +114,11 @@ pub(crate) fn decode(
             continue;
         };
         let bytes = scan.entry_bytes(&bulk_entry.name)?;
-        let frames = match crate::metastream::primary_record_frames(&meta, bytes.len()) {
-            Ok(frames) => frames,
+        let index = match crate::metastream::RecordIndex::new(bytes, &meta) {
+            Ok(index) => index,
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(_) => continue,
         };
-        let by_record = frames
-            .iter()
-            .map(|frame| (frame.entity_id, frame))
-            .collect::<HashMap<_, _>>();
         let member_byte = super::scope_tables::stores_member_byte(&meta) == Some(true);
         let step_entities = step_type.entities.values().copied().collect::<HashSet<_>>();
         let occurrence_entities = carrier_type
@@ -131,35 +127,23 @@ pub(crate) fn decode(
             .copied()
             .collect::<HashSet<_>>();
         for &entity in group_type.entities.values() {
-            let Some(group) = by_record.get(&entity) else {
+            let Some(group) = index.record(entity, *group_tag) else {
                 continue;
             };
-            let Some(group_bytes) = bytes.get(group.start..group.member_end) else {
-                continue;
-            };
-            if !crate::metastream::indexed_header_selects(group_bytes, *group_tag, entity) {
-                continue;
-            }
-            let Some(step_index) = step_reference(group_bytes) else {
+            let Some(step_index) = step_reference(group.members) else {
                 continue;
             };
             if !step_entities.contains(&step_index) {
                 continue;
             }
-            let Some(step) = by_record.get(&step_index) else {
+            let Some(step) = index.record(step_index, *step_tag) else {
                 continue;
             };
-            let Some(step_bytes) = bytes.get(step.start..step.member_end) else {
-                continue;
-            };
-            if !crate::metastream::indexed_header_selects(step_bytes, *step_tag, step_index) {
-                continue;
-            }
             let Some(group_index) = u32::try_from(entity).ok() else {
                 continue;
             };
             let Some((relation, flagged_step)) =
-                super::scopes::group_relation(ctx, step_bytes, group_index, GROUP_TYPE)?
+                super::scopes::group_relation(ctx, step.members, group_index, GROUP_TYPE)?
             else {
                 continue;
             };
@@ -170,24 +154,17 @@ pub(crate) fn decode(
             {
                 continue;
             }
-            let Some(carrier) = by_record.get(&relation.carrier_reference.target) else {
-                continue;
-            };
-            let Some(carrier_bytes) = bytes.get(carrier.start..carrier.member_end) else {
-                continue;
-            };
-            if !crate::metastream::indexed_header_selects(
-                carrier_bytes,
-                *carrier_tag,
-                relation.carrier_reference.target,
-            ) {
+            if index
+                .record(relation.carrier_reference.target, *carrier_tag)
+                .is_none()
+            {
                 continue;
             }
             let (Ok(step_index), Ok(occurrence_index), Ok(group_offset), Ok(step_offset)) = (
                 u32::try_from(step_index),
                 u32::try_from(relation.carrier_reference.target),
-                u64::try_from(group.start),
-                u64::try_from(step.start),
+                u64::try_from(group.frame.start),
+                u64::try_from(step.frame.start),
             ) else {
                 continue;
             };

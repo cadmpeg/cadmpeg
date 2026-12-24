@@ -1185,3 +1185,278 @@ fn round_with_a_double_object_that_is_no_length_stays_unresolved() {
         assert!(!found.contains(&"feature.round-radius-assumed".to_owned()));
     }
 }
+
+fn push_utf16_counted(out: &mut Vec<u8>, text: &str) {
+    out.extend_from_slice(&u32::try_from(text.len()).unwrap().to_le_bytes());
+    for unit in text.encode_utf16() {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+}
+
+fn threaded_hole_doc(
+    threaded: u32,
+    kind_code: u32,
+    prop_diam_m: f64,
+    bore_diam_m: f64,
+    triple: [f64; 3],
+    (designation, prefix, standard): (&str, &str, &str),
+) -> DecodeResult {
+    use crate::test_support::{
+        feature_with_groups, part_body_with_profile, profile_2d_body, profile_body, slot_object,
+        Object, ProfileFrame, EXTENT_CLASSES, EXTENT_SET,
+    };
+    let mut classes = EXTENT_CLASSES.to_vec();
+    let prop_form = u16::try_from(classes.len()).unwrap();
+    classes.push("CLSID_JMHolePropData");
+    let hole2d_form = u16::try_from(classes.len()).unwrap();
+    classes.push("CLSID_JHole2d");
+
+    let mut body = part_body_with_profile("JMHoleFunction", 68, EXTENT_SET + 1);
+    let end = body.len() - 68 - 4;
+    body.resize(end + 268, 0);
+    body[end + 96..end + 100].copy_from_slice(&400_u32.to_le_bytes());
+    body[end + 208..end + 212].copy_from_slice(&401_u32.to_le_bytes());
+    body[end + 236..end + 240].copy_from_slice(&402_u32.to_le_bytes());
+
+    let mut prop = vec![0_u8; 100 - 8];
+    prop[0..4].copy_from_slice(&0_u32.to_le_bytes());
+    prop[12 - 8..20 - 8].copy_from_slice(&prop_diam_m.to_le_bytes());
+    prop[80 - 8..84 - 8].copy_from_slice(&threaded.to_le_bytes());
+    prop[92 - 8..100 - 8].copy_from_slice(&10.0_f64.to_le_bytes());
+    let name = b"JMHoleDataToHole2dUpdateFunc\0";
+    prop.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+    prop.extend_from_slice(name);
+    prop.extend_from_slice(&1_u32.to_le_bytes());
+    prop.extend_from_slice(&0x10_u32.to_le_bytes());
+    prop.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
+    prop.extend_from_slice(&400_u32.to_le_bytes());
+    prop.extend_from_slice(&[0_u8; 16]);
+    prop.extend_from_slice(&kind_code.to_le_bytes());
+    for value in triple {
+        prop.extend_from_slice(&value.to_le_bytes());
+    }
+    push_utf16_counted(&mut prop, designation);
+    for word in [1_u32, 2, 1] {
+        prop.extend_from_slice(&word.to_le_bytes());
+    }
+    prop.extend_from_slice(&[0_u8; 24]);
+    prop.extend_from_slice(&1_u32.to_le_bytes());
+    prop.extend_from_slice(&[0_u8; 28]);
+    push_utf16_counted(&mut prop, prefix);
+    for word in [0_u32, 3, 2] {
+        prop.extend_from_slice(&word.to_le_bytes());
+    }
+    prop.extend_from_slice(&[0_u8; 12]);
+    push_utf16_counted(&mut prop, standard);
+
+    let mut hole2d = vec![0_u8; 48 - 8];
+    hole2d[40 - 8..48 - 8].copy_from_slice(&bore_diam_m.to_le_bytes());
+    let frame = ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let mut p2d = profile_2d_body(&[200]);
+    p2d.extend(crate::test_support::second_member_table(&[200], 1));
+    let extra = vec![
+        Object {
+            id: EXTENT_SET + 1,
+            form: 6,
+            flags: 0,
+            body: profile_body(&frame, EXTENT_SET + 2, 1),
+        },
+        Object {
+            id: EXTENT_SET + 2,
+            form: 7,
+            flags: 0,
+            body: p2d,
+        },
+        Object {
+            id: 200,
+            form: hole2d_form,
+            flags: 0,
+            body: hole2d,
+        },
+        Object {
+            id: 400,
+            form: prop_form,
+            flags: 0,
+            body: prop,
+        },
+        slot_object(401, Slot::Double(16.0)).unwrap(),
+        slot_object(402, Slot::Double(1.0)).unwrap(),
+    ];
+    decode(feature_with_groups(body, extra, &classes))
+}
+
+#[test]
+fn threaded_hole_flag_states_bore_diameter_and_inline_thread() {
+    #[allow(clippy::approx_constant)]
+    let metric_triple = [4.0, 3.242, 3.141];
+    let metric = threaded_hole_doc(
+        1,
+        0,
+        0.004,
+        0.003_242,
+        metric_triple,
+        ("M4", "M", "DIN Metric"),
+    );
+    let h = hole(&metric);
+    assert!(near(mm(bore(h).diameter.as_ref()), 3.242));
+    let thread = h.thread.as_ref().expect("metric thread");
+    assert!(near(mm(thread.major_diameter.as_ref()), 4.0));
+    assert!(near(mm(thread.minor_diameter.as_ref()), 3.242));
+    let std = thread.standard.as_ref().expect("standard");
+    assert_eq!(std.standard.as_str(), "DIN Metric");
+    assert_eq!(
+        std.size.as_ref().map(|d| match d {
+            Dimension::Literal(s) => s.as_str(),
+            _ => "",
+        }),
+        Some("M4")
+    );
+
+    let inch = threaded_hole_doc(
+        1,
+        0,
+        0.009_921_875,
+        0.009_921_2,
+        [0.4375, 0.3834, 0.3762],
+        ("7/16-20 UNF", "UNF", "ANSI Inch"),
+    );
+    let h_in = hole(&inch);
+    assert!(near(mm(bore(h_in).diameter.as_ref()), 9.9212));
+    let thread_in = h_in.thread.as_ref().expect("inch thread");
+    assert!(near(mm(thread_in.major_diameter.as_ref()), 11.1125));
+    assert!(near(mm(thread_in.minor_diameter.as_ref()), 9.73836));
+    assert!(matches!(
+        &thread_in.length,
+        Some(ThreadLength::Blind(len)) if near(mm(Some(len)), 254.0)
+    ));
+    assert_eq!(
+        thread_in.standard.as_ref().map(|s| s.standard.as_str()),
+        Some("ANSI Inch")
+    );
+
+    let stale = threaded_hole_doc(
+        0,
+        0,
+        0.0036,
+        0.0036,
+        [0.25, 0.169, 0.159],
+        ("M.25", "M", "DIN Metric"),
+    );
+    assert_eq!(hole(&stale).thread, None);
+    assert!(near(mm(bore(hole(&stale)).diameter.as_ref()), 3.6));
+
+    let external = threaded_hole_doc(
+        1,
+        1,
+        0.004,
+        0.003_242,
+        metric_triple,
+        ("M4", "M", "DIN Metric"),
+    );
+    assert_eq!(hole(&external).thread, None);
+    assert!(codes(&external).contains(&"feature.thread-unread".to_owned()));
+}
+
+#[test]
+fn counterbore_depth_and_hole_depth_accept_double_value_objects() {
+    let mut stored = props(2, 0.006);
+    stored.head_diameter = 0.018;
+    stored.head_depth = 0.001;
+    stored.depth = 0.002;
+    let extra = [
+        (124, Dress::Value(Slot::Double(0.016))),
+        (264, Dress::Value(Slot::Double(0.020))),
+    ];
+    let result = hole_with(stored, 13.0, 1.0, &[[0.0, 0.0]], &extra);
+    let h = hole(&result);
+    assert!(matches!(
+        &bore(h).head,
+        Some(HoleHead::Counterbore { diameter, depth })
+            if near(mm(diameter.as_ref()), 18.0) && near(mm(depth.as_ref()), 16.0)
+    ));
+    assert!(matches!(
+        &h.extent,
+        Some(Limit::Amount(Dimension::Literal(depth))) if near(depth.get(), 20.0)
+    ));
+    assert!(!codes(&result).contains(&"feature.dressup-unread".to_owned()));
+}
+
+#[test]
+fn disagreeing_hole_2d_bores_reject_hole_instead_of_falling_back() {
+    use crate::test_support::{
+        feature_with_groups, part_body_with_profile, profile_2d_body, profile_body, slot_object,
+        Object, ProfileFrame, EXTENT_CLASSES, EXTENT_SET,
+    };
+    let mut classes = EXTENT_CLASSES.to_vec();
+    let prop_form = u16::try_from(classes.len()).unwrap();
+    classes.push("CLSID_JMHolePropData");
+    let hole2d_form = u16::try_from(classes.len()).unwrap();
+    classes.push("CLSID_JHole2d");
+
+    let mut body = part_body_with_profile("JMHoleFunction", 68, EXTENT_SET + 1);
+    let end = body.len() - 68 - 4;
+    body.resize(end + 268, 0);
+    body[end + 96..end + 100].copy_from_slice(&400_u32.to_le_bytes());
+
+    let mut prop = vec![0_u8; 100 - 8];
+    prop[0..4].copy_from_slice(&0_u32.to_le_bytes());
+    prop[12 - 8..20 - 8].copy_from_slice(&0.005_f64.to_le_bytes());
+
+    let hole2d = |x: f64, bore_diam_m: f64| {
+        let mut h = vec![0_u8; 48 - 8];
+        h[16 - 8..24 - 8].copy_from_slice(&x.to_le_bytes());
+        h[40 - 8..48 - 8].copy_from_slice(&bore_diam_m.to_le_bytes());
+        h
+    };
+    let frame = ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let mut p2d = profile_2d_body(&[200, 201]);
+    p2d.extend(crate::test_support::second_member_table(&[200, 201], 1));
+    let extra = vec![
+        Object {
+            id: EXTENT_SET + 1,
+            form: 6,
+            flags: 0,
+            body: profile_body(&frame, EXTENT_SET + 2, 1),
+        },
+        Object {
+            id: EXTENT_SET + 2,
+            form: 7,
+            flags: 0,
+            body: p2d,
+        },
+        Object {
+            id: 200,
+            form: hole2d_form,
+            flags: 0,
+            body: hole2d(0.0, 0.006),
+        },
+        Object {
+            id: 201,
+            form: hole2d_form,
+            flags: 0,
+            body: hole2d(0.01, 0.008),
+        },
+        Object {
+            id: 400,
+            form: prop_form,
+            flags: 0,
+            body: prop,
+        },
+        slot_object(401, Slot::Double(16.0)).unwrap(),
+        slot_object(402, Slot::Double(1.0)).unwrap(),
+    ];
+    let result = decode(feature_with_groups(body, extra, &classes));
+    assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
+    assert!(matches!(
+        result.ir().design.features[0].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+}

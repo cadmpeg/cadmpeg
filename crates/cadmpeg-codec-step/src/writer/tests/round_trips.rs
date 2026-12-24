@@ -17,12 +17,12 @@ use cadmpeg_ir::CadIr;
 
 use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::test_support::appearance::{bare_appearance, bare_binding};
 use crate::test_support::assert_valid;
 use crate::test_support::exchange::export;
 use crate::test_support::exchange::{decode_source, written_step};
 use crate::test_support::has_loss;
 use crate::{StepSchema, StepWriteOptions};
+use cadmpeg_test_support::appearance::{bare_appearance, bare_binding, shown_color};
 
 fn curve_geometry_for_sheet_pcurve(
     geometry: &PcurveGeometry,
@@ -745,8 +745,8 @@ pub(crate) fn writer_round_trips_edge_based_wire_bodies() {
     assert_eq!(decoded.ir().geometry.edges.len(), 1);
     assert_eq!(decoded.ir().geometry.shells[0].wire_edges().count(), 1);
     assert_eq!(
-        decoded.ir().geometry.bodies[0].color,
-        Some(cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.8, 1.0).expect("valid color"))
+        shown_color(decoded.ir(), &decoded.ir().geometry.bodies[0].id),
+        cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.8, 1.0)
     );
     assert_valid(decoded.ir());
 }

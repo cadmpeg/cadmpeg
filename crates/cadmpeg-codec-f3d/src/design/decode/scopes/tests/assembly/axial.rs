@@ -138,6 +138,19 @@ fn axial_assembly_selectors_bind_component_insert_occurrences_exactly() {
         Some("urn:test:version:2")
     );
 
+    let mut unplaced = bytes.clone();
+    let occurrence_at =
+        usize::try_from(selectors[0].occurrence_reference_offset).expect("test offset");
+    unplaced[occurrence_at..occurrence_at + 8].fill(0);
+    let mut unplaced_scopes = unresolved_scopes.clone();
+    bind_axial_assembly_operand_targets(
+        &unplaced,
+        &crate::design::test_support::indexed_record_offsets_for_test(&unplaced),
+        &mut unplaced_scopes,
+    )
+    .unwrap();
+    assert!(!binds_two_axial_targets(&unplaced_scopes[0]));
+
     let mut mismatched = bytes.clone();
     let mismatch_at =
         usize::try_from(selectors[1].external_object_reference_offset).expect("test offset");
@@ -150,21 +163,25 @@ fn axial_assembly_selectors_bind_component_insert_occurrences_exactly() {
         &mut Vec::new(),
     )
     .unwrap();
-    assert!(mismatched_scopes[0]
+    assert!(!binds_two_axial_targets(&mismatched_scopes[0]));
+}
+
+fn binds_two_axial_targets(scope: &DesignParameterScope) -> bool {
+    use crate::records::feature::assembly::{
+        DesignAssemblyAlignmentForm, DesignAssemblyOperandQualifier,
+    };
+    let Some(DesignAssemblyAlignmentForm::Qualified(operands)) = scope
         .assembly_alignment()
-        .is_some_and(|alignment| !matches!(
-            alignment.form.as_ref(),
-            Some(crate::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified([
-                crate::records::feature::assembly::DesignQualifiedAssemblyOperand {
-                    qualifier: crate::records::feature::assembly::DesignAssemblyOperandQualifier::AxialTarget { .. },
-                    ..
-                },
-                crate::records::feature::assembly::DesignQualifiedAssemblyOperand {
-                    qualifier: crate::records::feature::assembly::DesignAssemblyOperandQualifier::AxialTarget { .. },
-                    ..
-                },
-            ]))
-        )));
+        .and_then(|alignment| alignment.form.as_ref())
+    else {
+        return false;
+    };
+    operands.iter().all(|operand| {
+        matches!(
+            operand.qualifier,
+            DesignAssemblyOperandQualifier::AxialTarget { .. }
+        )
+    })
 }
 
 /// The targets of the two operands of `scope`, where both are axial.

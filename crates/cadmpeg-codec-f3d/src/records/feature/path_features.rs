@@ -95,6 +95,16 @@ impl DesignRevolveConstruction {
             && matches!(self.travel, DesignRevolveTravel::Angle(angle)
                 if angle == PositiveAngle::FULL_TURN)
     }
+
+    /// The side of the profile plane that the turn, or side one of a turn to
+    /// both sides, starts toward: whether it is the side of the negative
+    /// normal. The records state none for a turn between two targets.
+    pub(crate) const fn starts_against(&self) -> Option<bool> {
+        match self.travel {
+            DesignRevolveTravel::ToTargets(targets) if targets.side_two.is_some() => None,
+            _ => Some(self.reversed),
+        }
+    }
 }
 
 /// Travel of a `Revolve` scope.

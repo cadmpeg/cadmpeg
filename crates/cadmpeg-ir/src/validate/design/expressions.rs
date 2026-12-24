@@ -7,12 +7,12 @@
 //! back to itself, and a design expression's references are design
 //! references by type, so those two rules hold by construction.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 
-use super::parameters::{node_references, references};
 use super::records::DesignRecords;
 use super::records::MemberKey;
 use super::selections::check_path;
@@ -31,7 +31,6 @@ use crate::design::walk::{ExpressionPlace, Walk};
 use crate::process::groups::ProcessDefinition;
 use crate::products::Storage;
 use crate::report::check::Finding;
-use crate::validate::cycles::cycles;
 
 /// Where one expression occurs.
 #[derive(Clone, Copy)]
@@ -198,7 +197,7 @@ pub(super) fn check_expression(
     expression: &Expression,
     findings: &mut Vec<Finding>,
 ) {
-    for reference in references(expression) {
+    for reference in expression.references() {
         check_reference(index, site, reference, findings);
     }
     if let Expression::Neutral(neutral) = expression {
@@ -223,7 +222,7 @@ fn check_external_place(site: Site<'_>, root: &Node<ParameterRef>, findings: &mu
     let external =
         |reference: &ParameterRef| matches!(reference.target, RefTarget::External { .. });
     let whole = matches!(root, Node::Reference(reference) if external(reference));
-    let placed = node_references(root).into_iter().any(external);
+    let placed = root.references().into_iter().any(external);
     if placed && !(whole && site.parameter_value) {
         super::error(
             findings,
@@ -500,7 +499,7 @@ fn check_neutral(
     root: &Node<ParameterRef>,
     findings: &mut Vec<Finding>,
 ) {
-    for reference in node_references(root) {
+    for reference in root.references() {
         check_reference(index, site, reference, findings);
     }
     check_tree(index, site, root, findings);
@@ -684,7 +683,7 @@ pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut
                         ),
                     );
                 }
-                for reference in node_references(&neutral.0) {
+                for reference in neutral.0.references() {
                     if let ParamRef::Design(ParameterRef {
                         target: RefTarget::External { .. },
                         ..
@@ -721,17 +720,11 @@ pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut
                     parameter_value: false,
                 };
                 check_typed_tree(site, &neutral.0, &type_of, findings);
-                node_references(&neutral.0)
+                neutral.0.references()
             }
             Expression::Source { tokens, .. } => {
                 check_tokens(entity, tokens, findings);
-                tokens
-                    .iter()
-                    .filter_map(|token| match token {
-                        ExpressionToken::Reference(reference) => Some(reference),
-                        ExpressionToken::Text(_) => None,
-                    })
-                    .collect()
+                expression.references()
             }
         };
         for reference in refs {
@@ -808,20 +801,20 @@ fn check_external_kinds(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) 
 /// Parameter reference cycles through the parameters' own expressions are
 /// Warnings (D6).
 fn check_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
-    let mut graph: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for (&id, parameter) in &index.parameters {
-        let targets = graph.entry(id).or_default();
-        if let ParameterDefinition::Expression(expression) = &parameter.definition {
-            for reference in references(expression) {
-                if let RefTarget::Parameter(target) = &reference.target {
-                    if let Some((&target, _)) = index.parameters.get_key_value(target.as_str()) {
-                        targets.insert(target);
-                    }
-                }
-            }
-        }
-    }
-    for cycle in cycles(&graph) {
+    let graph = index.parameters.iter().map(|(&id, parameter)| {
+        let named = match &parameter.definition {
+            ParameterDefinition::Expression(expression) => expression.references(),
+            _ => Vec::new(),
+        };
+        let parameters = named
+            .into_iter()
+            .filter_map(|reference| match &reference.target {
+                RefTarget::Parameter(target) => Some(target.as_str()),
+                RefTarget::External { .. } => None,
+            });
+        (id, parameters)
+    });
+    for cycle in keyed_cycles(graph).sets {
         super::warning(
             findings,
             cycle[0],

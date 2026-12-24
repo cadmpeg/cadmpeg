@@ -9,7 +9,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{dropped_with, GivenUpRecord};
@@ -23,13 +23,9 @@ use crate::native::{
 };
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::records::RseRecordTable;
-use crate::rse::{
-    RecordFrameState, RecordReferenceTargets, RseInventory, SegmentBulkState, SegmentDescriptor,
-    SegmentKind,
-};
+use crate::rse::{RecordReferenceTargets, RseInventory, SegmentDescriptor, SegmentKind};
 
 const SUPPRESSED_OCCURRENCE_FLAG: u32 = 0x0000_0100;
-const INVENTOR_LENGTH_TO_MILLIMETRES: f64 = 10.0;
 
 const OCCURRENCE_TYPE: [u8; 16] = [
     0x60, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
@@ -294,6 +290,132 @@ pub(crate) struct AssemblyProjection {
     pub(crate) unbuilt_placements: Vec<(String, DropCause)>,
 }
 
+/// How a record places an occurrence.
+enum Placed {
+    At(Transform),
+    /// Suppressed, with no placement record.
+    Absent,
+    GivenUp,
+}
+
+/// The occurrences of one record generation as the projection builds them.
+/// Each generation finds the reference, the placement, and the state of an
+/// occurrence in its own records.
+#[derive(Default)]
+struct OccurrenceBuilder {
+    definitions: BTreeMap<u32, ProductDefinition>,
+    claimed: HashSet<u32>,
+    occurrences: Vec<Occurrence>,
+    grounded: BTreeSet<OccurrenceId>,
+    unresolved: BTreeMap<UnresolvedCause, NonZeroUsize>,
+    given_up: Vec<(u32, DropCause)>,
+}
+
+fn instance_id(occurrence_id: u32) -> OccurrenceId {
+    OccurrenceId::compose(
+        &cadmpeg_ir::identity_namespace!("inventor", "assembly", "instance"),
+        occurrence_id,
+    )
+}
+
+impl OccurrenceBuilder {
+    fn give_up(&mut self, occurrence_id: u32, cause: DropCause) -> Result<(), CodecError> {
+        count_unresolved(&mut self.unresolved, cause.unresolved())?;
+        self.given_up.push((occurrence_id, cause));
+        Ok(())
+    }
+
+    /// Whether this is the first record with the occurrence id. A later
+    /// record is counted and builds nothing.
+    fn claim(&mut self, occurrence_id: u32) -> Result<bool, CodecError> {
+        let first = self.claimed.insert(occurrence_id);
+        if !first {
+            count_unresolved(&mut self.unresolved, UnresolvedCause::DuplicateOccurrence)?;
+        }
+        Ok(first)
+    }
+
+    /// Places an occurrence by the placement record with its occurrence id. A
+    /// suppressed occurrence may have no placement record.
+    fn place(
+        &mut self,
+        occurrence_id: u32,
+        placements: &HashMap<u32, Option<&AssemblyPlacementRecord>>,
+        suppressed: bool,
+    ) -> Result<Placed, CodecError> {
+        let cause = match placements.get(&occurrence_id) {
+            Some(Some(placement)) => match placement.transform.placement() {
+                Some(transform) => return Ok(Placed::At(transform)),
+                None => DropCause::InvalidTransform,
+            },
+            None if suppressed => return Ok(Placed::Absent),
+            Some(None) | None => DropCause::Placement,
+        };
+        self.give_up(occurrence_id, cause)?;
+        Ok(Placed::GivenUp)
+    }
+
+    /// An occurrence of the referenced document with `reference_key`. The
+    /// first occurrence of a document states its definition.
+    fn occurrence(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        occurrence_id: u32,
+        reference_key: u32,
+        document: impl FnOnce() -> ExternalDocument,
+        transform: Option<Transform>,
+    ) -> Result<Occurrence, CodecError> {
+        ctx.charge_entities(1, "project Inventor occurrence")?;
+        let prototype = match self.definitions.entry(reference_key) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.get().id.clone(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                ctx.charge_entities(1, "project Inventor referenced document")?;
+                let definition = ProductDefinition::new(
+                    ProductDefinitionId::compose(
+                        &cadmpeg_ir::identity_namespace!("inventor", "assembly", "document"),
+                        reference_key,
+                    ),
+                    Storage::External(document()),
+                );
+                entry.insert(definition).id.clone()
+            }
+        };
+        Ok(Occurrence::new(
+            instance_id(occurrence_id),
+            prototype,
+            transform,
+        ))
+    }
+
+    fn finish(self) -> AssemblyProjection {
+        let built = self
+            .occurrences
+            .iter()
+            .map(|occurrence| occurrence.id.clone())
+            .collect::<HashSet<_>>();
+        let mut dropped = HashSet::new();
+        let unbuilt_placements = self
+            .given_up
+            .into_iter()
+            .filter_map(|(occurrence_id, cause)| {
+                let id = instance_id(occurrence_id);
+                (!built.contains(&id) && dropped.insert(occurrence_id))
+                    .then(|| (id.as_str().to_owned(), cause))
+            })
+            .collect();
+        AssemblyProjection {
+            definitions: self.definitions.into_values().collect(),
+            occurrences: self.occurrences,
+            grounded: self.grounded,
+            nested_hidden: 0,
+            suppressed_flagged: 0,
+            unblocked: 0,
+            unresolved_placements: self.unresolved,
+            unbuilt_placements,
+        }
+    }
+}
+
 /// Projects the current document's occurrence table without loading prototypes.
 ///
 /// `UFRx` supplies document order and the external prototype join. `AmDc` proves
@@ -337,12 +459,7 @@ pub(crate) fn project_occurrences(
             record,
         )
     }));
-    let mut emitted_ids = HashSet::new();
-    let mut definitions = BTreeMap::<u32, ProductDefinition>::new();
-    let mut occurrences = Vec::new();
-    let mut grounded = BTreeSet::new();
-    let mut unresolved_placements = BTreeMap::new();
-    let mut unbuilt_placements = Vec::new();
+    let mut projection = OccurrenceBuilder::default();
     let mut suppressed_flagged = 0;
 
     let resolve = crate::native::ufrx::occurrence_resolver(external_references);
@@ -350,33 +467,21 @@ pub(crate) fn project_occurrences(
         if source.is_document_entry() {
             continue;
         }
+        let occurrence_id = source.occurrence_id;
         let Some(reference) = resolve(source) else {
-            count_unresolved(
-                &mut unresolved_placements,
-                UnresolvedCause::ExternalReference,
-            )?;
-            unbuilt_placements.push((source.occurrence_id, DropCause::ExternalReference));
+            projection.give_up(occurrence_id, DropCause::ExternalReference)?;
             continue;
         };
         let Some(occurrence_record) = occurrence_records
-            .get(&source.occurrence_id)
+            .get(&occurrence_id)
             .and_then(Option::as_ref)
         else {
-            count_unresolved(
-                &mut unresolved_placements,
-                UnresolvedCause::OccurrenceRecord,
-            )?;
-            unbuilt_placements.push((source.occurrence_id, DropCause::OccurrenceRecord));
+            projection.give_up(occurrence_id, DropCause::OccurrenceRecord)?;
             continue;
         };
-        if emitted_ids.contains(&source.occurrence_id) {
-            count_unresolved(
-                &mut unresolved_placements,
-                UnresolvedCause::DuplicateOccurrence,
-            )?;
+        if !projection.claim(occurrence_id)? {
             continue;
         }
-        emitted_ids.insert(source.occurrence_id);
 
         let state_records = states
             .record_ordinals
@@ -391,75 +496,30 @@ pub(crate) fn project_occurrences(
         let grounded_state = state_records
             .iter()
             .any(|record| record.flags & GROUNDED_FLAGS_BIT != 0);
-        let hidden = hidden_ids.contains(&source.occurrence_id);
-        let occurrence_id = source.occurrence_id;
-        let transform = match placements.get(&source.occurrence_id) {
-            Some(Some(placement)) => {
-                let Some(transform) = neutral_transform(placement) else {
-                    count_unresolved(
-                        &mut unresolved_placements,
-                        UnresolvedCause::InvalidTransform,
-                    )?;
-                    unbuilt_placements.push((occurrence_id, DropCause::InvalidTransform));
-                    continue;
-                };
-                Some(transform)
-            }
-            None if suppressed => None,
-            Some(None) | None => {
-                count_unresolved(&mut unresolved_placements, UnresolvedCause::Placement)?;
-                unbuilt_placements.push((occurrence_id, DropCause::Placement));
-                continue;
-            }
+        let transform = match projection.place(occurrence_id, &placements, suppressed)? {
+            Placed::At(transform) => Some(transform),
+            Placed::Absent => None,
+            Placed::GivenUp => continue,
         };
 
-        ctx.charge_entities(1, "project Inventor occurrence")?;
-        let id = OccurrenceId::compose(
-            &cadmpeg_ir::identity_namespace!("inventor", "assembly", "instance"),
-            source.occurrence_id,
-        );
-        let prototype = match definitions.entry(reference.ordinal()) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.get().id.clone(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                ctx.charge_entities(1, "project Inventor referenced document")?;
-                let definition = ProductDefinition::new(
-                    ProductDefinitionId::compose(
-                        &cadmpeg_ir::identity_namespace!("inventor", "assembly", "document"),
-                        reference.ordinal(),
-                    ),
-                    Storage::External(reference.document()),
-                );
-                entry.insert(definition).id.clone()
-            }
-        };
-        let mut occurrence = Occurrence::new(id.clone(), prototype, transform);
+        let mut occurrence = projection.occurrence(
+            ctx,
+            occurrence_id,
+            reference.ordinal(),
+            || reference.document(),
+            transform,
+        )?;
         occurrence.name = source.title.clone().filter(|title| !title.is_empty());
         occurrence.suppressed = suppressed.then_some(true);
-        occurrence.visible = hidden.then_some(false);
+        occurrence.visible = hidden_ids.contains(&occurrence_id).then_some(false);
         occurrence.native_ref = native_record_id(source.id.clone());
-        occurrences.push(occurrence);
         if grounded_state {
             ctx.charge_entities(1, "project Inventor occurrence grounding")?;
-            grounded.insert(id);
+            projection.grounded.insert(occurrence.id.clone());
         }
+        projection.occurrences.push(occurrence);
     }
 
-    let built = occurrences
-        .iter()
-        .map(|occurrence| occurrence.id.clone())
-        .collect::<HashSet<_>>();
-    let mut dropped = HashSet::new();
-    let unbuilt_placements = unbuilt_placements
-        .into_iter()
-        .filter_map(|(occurrence_id, cause)| {
-            let id = OccurrenceId::compose(
-                &cadmpeg_ir::identity_namespace!("inventor", "assembly", "instance"),
-                occurrence_id,
-            );
-            (!built.contains(&id) && dropped.insert(occurrence_id))
-                .then(|| (id.as_str().to_owned(), cause))
-        })
-        .collect();
     let blocked: HashSet<u32> = ufrx_occurrences
         .iter()
         .map(|occurrence| occurrence.occurrence_id)
@@ -469,32 +529,11 @@ pub(crate) fn project_occurrences(
         .filter(|id| !blocked.contains(*id))
         .count();
     Ok(AssemblyProjection {
-        definitions: definitions.into_values().collect(),
-        occurrences,
-        grounded,
         nested_hidden,
         suppressed_flagged,
         unblocked,
-        unresolved_placements,
-        unbuilt_placements,
+        ..projection.finish()
     })
-}
-
-/// The neutral transform of a placement: the affine placement matrix with
-/// its translation converted from centimetres to millimetres. A matrix whose
-/// bottom row is not `0 0 0 1`, or whose converted translation is not
-/// finite, has no neutral transform.
-fn neutral_transform(placement: &AssemblyPlacementRecord) -> Option<Transform> {
-    let source = placement.transform.checked_rows();
-    if source[3].map(cadmpeg_ir::scalar::FiniteReal::get) != [0.0, 0.0, 0.0, 1.0] {
-        return None;
-    }
-    let mut rows = [source[0], source[1], source[2]];
-    for row in &mut rows {
-        row[3] =
-            cadmpeg_ir::scalar::FiniteReal::new(row[3].get() * INVENTOR_LENGTH_TO_MILLIMETRES)?;
-    }
-    Some(Transform::from_finite_rows(rows))
 }
 
 /// Projects the occurrences of a document that stores its external
@@ -518,133 +557,83 @@ pub(crate) fn project_component_instances(
             .iter()
             .map(|record| (record.occurrence_id, record)),
     );
-    let mut grounded = BTreeSet::new();
     let grounding_keys = unique_index(
         groundings
             .iter()
             .filter_map(|state| state.placement_key.map(|key| (key, state))),
     );
-    let mut grounded_counts = std::collections::HashMap::new();
+    // The flags of each state that selects a placement, with the number of
+    // placements that carry its key.
+    let mut linked_states = std::collections::HashMap::new();
     for (key, state) in grounding_keys {
-        if state.is_some_and(|state| state.flags & GROUNDED_FLAGS_BIT != 0) {
-            grounded_counts.insert(
+        if let Some(state) = state {
+            linked_states.insert(
                 cadmpeg_ir::hash::digest::Sha256Digest::digest(&key.to_le_bytes()),
-                0usize,
+                (state.flags, 0usize),
             );
         }
     }
     for placement in placements.values().flatten() {
-        if let Some(count) = placement
+        if let Some((_, count)) = placement
             .component_digest()
-            .and_then(|d| grounded_counts.get_mut(d))
+            .and_then(|d| linked_states.get_mut(d))
         {
             *count += 1;
         }
     }
-    let mut emitted_ids = HashSet::new();
-    let mut definitions = BTreeMap::<u32, ProductDefinition>::new();
-    let mut occurrences = Vec::new();
-    let mut unresolved_placements = BTreeMap::new();
-    let mut unbuilt_placements = Vec::new();
+    let mut suppressed_flagged = 0;
+    let mut projection = OccurrenceBuilder::default();
     for source in instances {
+        let occurrence_id = source.occurrence_id;
         let Some(reference) = source
             .reference_index
             .and_then(|index| references.get(&index))
             .and_then(Option::as_ref)
         else {
-            count_unresolved(
-                &mut unresolved_placements,
-                UnresolvedCause::ExternalReference,
-            )?;
-            unbuilt_placements.push((source.occurrence_id, DropCause::ExternalReference));
+            projection.give_up(occurrence_id, DropCause::ExternalReference)?;
             continue;
         };
-        if !emitted_ids.insert(source.occurrence_id) {
-            count_unresolved(
-                &mut unresolved_placements,
-                UnresolvedCause::DuplicateOccurrence,
-            )?;
+        if !projection.claim(occurrence_id)? {
             continue;
         }
-        let transform = match placements.get(&source.occurrence_id) {
-            Some(Some(placement)) => {
-                let Some(transform) = neutral_transform(placement) else {
-                    count_unresolved(
-                        &mut unresolved_placements,
-                        UnresolvedCause::InvalidTransform,
-                    )?;
-                    unbuilt_placements.push((source.occurrence_id, DropCause::InvalidTransform));
-                    continue;
-                };
-                transform
-            }
-            Some(None) | None => {
-                count_unresolved(&mut unresolved_placements, UnresolvedCause::Placement)?;
-                unbuilt_placements.push((source.occurrence_id, DropCause::Placement));
-                continue;
-            }
-        };
-        ctx.charge_entities(1, "project Inventor occurrence")?;
-        let id = OccurrenceId::compose(
-            &cadmpeg_ir::identity_namespace!("inventor", "assembly", "instance"),
-            source.occurrence_id,
-        );
-        let prototype = match definitions.entry(reference.index) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.get().id.clone(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                ctx.charge_entities(1, "project Inventor referenced document")?;
-                let definition = ProductDefinition::new(
-                    ProductDefinitionId::compose(
-                        &cadmpeg_ir::identity_namespace!("inventor", "assembly", "document"),
-                        reference.index,
-                    ),
-                    Storage::External(cadmpeg_ir::products::ExternalDocument {
-                        path: cadmpeg_core::text::NonBlankString::new(reference.path.as_str()),
-                        ..cadmpeg_ir::products::ExternalDocument::default()
-                    }),
-                );
-                entry.insert(definition).id.clone()
-            }
-        };
-        if let Some(Some(placement)) = placements.get(&source.occurrence_id) {
-            if placement
-                .component_digest()
-                .and_then(|d| grounded_counts.get(d))
-                == Some(&1)
-            {
-                ctx.charge_entities(1, "project Inventor component grounding")?;
-                grounded.insert(id.clone());
-            }
+        let flags = placements
+            .get(&occurrence_id)
+            .copied()
+            .flatten()
+            .and_then(AssemblyPlacementRecord::component_digest)
+            .and_then(|digest| linked_states.get(digest))
+            .filter(|(_, placements)| *placements == 1)
+            .map_or(0, |(flags, _)| *flags);
+        let suppressed = flags & SUPPRESSED_OCCURRENCE_FLAG != 0;
+        if suppressed {
+            suppressed_flagged += 1;
         }
-        let mut occurrence = Occurrence::new(id, prototype, Some(transform));
+        let transform = match projection.place(occurrence_id, &placements, suppressed)? {
+            Placed::At(transform) => Some(transform),
+            Placed::Absent => None,
+            Placed::GivenUp => continue,
+        };
+        let mut occurrence = projection.occurrence(
+            ctx,
+            occurrence_id,
+            reference.index,
+            || ExternalDocument {
+                path: cadmpeg_core::text::NonBlankString::new(reference.path.as_str()),
+                ..ExternalDocument::default()
+            },
+            transform,
+        )?;
+        if flags & GROUNDED_FLAGS_BIT != 0 {
+            ctx.charge_entities(1, "project Inventor component grounding")?;
+            projection.grounded.insert(occurrence.id.clone());
+        }
+        occurrence.suppressed = suppressed.then_some(true);
         occurrence.native_ref = native_record_id(source.id.clone());
-        occurrences.push(occurrence);
+        projection.occurrences.push(occurrence);
     }
-    let built = occurrences
-        .iter()
-        .map(|occurrence| occurrence.id.clone())
-        .collect::<HashSet<_>>();
-    let mut dropped = HashSet::new();
-    let unbuilt_placements = unbuilt_placements
-        .into_iter()
-        .filter_map(|(occurrence_id, cause)| {
-            let id = OccurrenceId::compose(
-                &cadmpeg_ir::identity_namespace!("inventor", "assembly", "instance"),
-                occurrence_id,
-            );
-            (!built.contains(&id) && dropped.insert(occurrence_id))
-                .then(|| (id.as_str().to_owned(), cause))
-        })
-        .collect();
     Ok(AssemblyProjection {
-        definitions: definitions.into_values().collect(),
-        occurrences,
-        grounded,
-        nested_hidden: 0,
-        suppressed_flagged: 0,
-        unblocked: 0,
-        unresolved_placements,
-        unbuilt_placements,
+        suppressed_flagged,
+        ..projection.finish()
     })
 }
 
@@ -659,10 +648,7 @@ pub(crate) fn unbuilt_losses(
 ) -> Result<Vec<LossNote>, CodecError> {
     let mut held = HashMap::new();
     for (occurrence_id, stub) in rejected {
-        let id = OccurrenceId::compose(
-            &cadmpeg_ir::identity_namespace!("inventor", "assembly", "instance"),
-            *occurrence_id,
-        );
+        let id = instance_id(*occurrence_id);
         held.entry(id.as_str().to_owned()).or_insert(stub);
     }
     unbuilt
@@ -767,13 +753,10 @@ pub(crate) fn inventory<'a>(
         if !relevant {
             continue;
         }
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
-        let RecordFrameState::Framed(table) = &bulk.records else {
-            continue;
-        };
-        let version = segment.registry.map_or(0, |join| join.version_major);
+        let version = segment.version_major().unwrap_or(0);
         if segment.kind == SegmentKind::DesignView {
             paths.clear();
             let mut targets = RecordReferenceTargets::default();
@@ -787,8 +770,19 @@ pub(crate) fn inventory<'a>(
                 if record.type_id != OCCURRENCE_PATH_TYPE {
                     continue;
                 }
-                if let Ok(entry) = parse_occurrence_path(record.payload, version) {
-                    paths.insert(record.ordinal, entry);
+                match parse_occurrence_path(record.payload, version) {
+                    Ok(entry) => {
+                        paths.insert(record.ordinal, entry);
+                    }
+                    Err(error) => RecordIssue::admit(
+                        ctx,
+                        &mut issues,
+                        RecordIssueFamily::Assembly,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor assembly issue",
+                        error,
+                    )?,
                 }
             }
         }
@@ -851,16 +845,15 @@ pub(crate) fn inventory<'a>(
                 continue;
             };
             if let Err(error) = result {
-                if matches!(error, CodecError::ResourceLimit(_)) {
-                    return Err(error);
-                }
-                ctx.charge_entities(1, "admit Inventor assembly issue")?;
-                issues.push(RecordIssue {
-                    family: RecordIssueFamily::Assembly,
-                    segment_token: segment.pair.token.key().clone(),
-                    record_ordinal: record.ordinal,
-                    detail: crate::issue_detail(error)?,
-                });
+                RecordIssue::admit(
+                    ctx,
+                    &mut issues,
+                    RecordIssueFamily::Assembly,
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor assembly issue",
+                    error,
+                )?;
             }
         }
     }
@@ -910,16 +903,15 @@ fn component_instances(
             continue;
         };
         if let Err(error) = result {
-            if matches!(error, CodecError::ResourceLimit(_)) {
-                return Err(error);
-            }
-            ctx.charge_entities(1, "admit Inventor assembly issue")?;
-            issues.push(RecordIssue {
-                family: RecordIssueFamily::Assembly,
-                segment_token: segment.pair.token.key().clone(),
-                record_ordinal: record.ordinal,
-                detail: crate::issue_detail(error)?,
-            });
+            RecordIssue::admit(
+                ctx,
+                issues,
+                RecordIssueFamily::Assembly,
+                segment.pair.token.key(),
+                record.ordinal,
+                "admit Inventor assembly issue",
+                error,
+            )?;
         }
     }
     for mut instance in parsed {
@@ -3368,6 +3360,49 @@ mod tests {
         )
         .expect("duplicate placement keys");
         assert!(duplicate_placements.grounded.is_empty());
+    }
+
+    #[test]
+    fn component_suppression_joins_the_placement_suffix() {
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let mut value = cadmpeg_core::serde_erase::json::to_value(assembly_placement(7))
+            .expect("placement JSON");
+        value["suffix_len"] = cadmpeg_core::json!(4);
+        value["suffix_sha256"] =
+            cadmpeg_core::json!(cadmpeg_ir::hash::sha256_hex(&93_u32.to_le_bytes()));
+        let placement =
+            cadmpeg_core::serde_erase::json::from_value(value).expect("component placement");
+        for (flags, suppressed) in [(0x300, true), (0x200, false)] {
+            let mut state = grounding_record(12, flags);
+            state.placement_key = Some(93);
+            let projected = super::project_component_instances(
+                &ctx,
+                &[component_instance(7, Some(1))],
+                &[database_reference(1, "synthetic.ipt")],
+                std::slice::from_ref(&placement),
+                &[state],
+            )
+            .expect("component state");
+            assert_eq!(
+                projected.occurrences[0].suppressed,
+                suppressed.then_some(true)
+            );
+            assert_eq!(projected.suppressed_flagged, usize::from(suppressed));
+        }
+    }
+
+    #[test]
+    fn the_inventory_records_an_occurrence_path_that_does_not_parse() {
+        let inventory = inventory_with_record(
+            SegmentKind::DesignView,
+            super::OCCURRENCE_PATH_TYPE,
+            &[],
+            DecodePolicy::service(),
+        )
+        .expect("inventory");
+        assert_eq!(inventory.issues.len(), 1);
     }
 
     #[test]

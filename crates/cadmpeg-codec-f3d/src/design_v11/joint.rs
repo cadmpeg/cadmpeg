@@ -5,15 +5,11 @@
 //!
 //! A joint's kind is its motion record's freedom code (§6.7, the Fusion
 //! row), its connectors are the joint's solved frames, and the limits and
-//! rest are the motion record's lanes. The scope joint of a revolute
-//! about the joint's y axis, or of a slider along its x axis, turns its
-//! frames so that that axis becomes z; the design joint states the frames as
-//! stored and names the axis.
+//! rest are the motion record's lanes.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::nonblank_literal;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, FrameAxis, FrameValue, InputReference, InputRole, PostStep,
@@ -39,7 +35,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
 
-use crate::design::assembly::operand_keys::OperandKeys;
 use crate::design::assembly::{
     conflicting_rotation_lane, conflicting_rotation_limits, RigidAsBuilt,
 };
@@ -47,11 +42,13 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::assembly::{
     DesignAssemblyLimitKind, DesignJointFrameSense, DesignQualifiedAssemblyOperand,
 };
-use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointMotion};
+use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointMotion, FreeAxis};
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::feature::scope_joint::{
     first_by_scope, Connector, JointForm, Operand, OperandContainer, ScopeJoint, ScopeLimits,
+    ScopeMotion,
 };
+use crate::tree::operand_keys::{KeyedChildren, KeyedOccurrences, Named, OperandKeys};
 
 mod geometric_relationship;
 
@@ -84,45 +81,40 @@ pub(super) struct Places<'a> {
     pub(super) parents: BTreeMap<OccurrenceId, OccurrenceId>,
     /// The definition that lists each occurrence.
     pub(super) owners: HashMap<&'a OccurrenceId, &'a ProductDefinitionId>,
-    /// The occurrences each definition lists.
-    children: HashMap<&'a ProductDefinitionId, Vec<&'a Occurrence>>,
-    pub(super) keys: OperandKeys<'a>,
+    /// The occurrence that each key names below the occurrence that holds it.
+    by_parent: KeyedOccurrences<'a>,
+    /// The position of the occurrence that each key names below the definition
+    /// that lists it.
+    by_definition: KeyedChildren<&'a ProductDefinitionId, usize>,
 }
 
 impl<'a> Places<'a> {
     pub(super) fn new(
         definitions: &'a [ProductDefinition],
         occurrences: &'a [Occurrence],
-        keys: OperandKeys<'a>,
+        keys: &OperandKeys<'_>,
     ) -> Self {
-        let by_id = occurrences
+        let parents = crate::tree::parent_ids(definitions, occurrences);
+        let owners = definitions
             .iter()
-            .map(|occurrence| (&occurrence.id, occurrence))
+            .flat_map(|definition| {
+                definition
+                    .occurrences
+                    .iter()
+                    .map(move |occurrence| (occurrence, &definition.id))
+            })
             .collect::<HashMap<_, _>>();
         Self {
             occurrences,
-            children: definitions
-                .iter()
-                .map(|definition| {
-                    let children = definition
-                        .occurrences
-                        .iter()
-                        .filter_map(|id| by_id.get(id).copied())
-                        .collect();
-                    (&definition.id, children)
-                })
-                .collect(),
-            parents: crate::tree::parent_ids(definitions, occurrences),
-            owners: definitions
-                .iter()
-                .flat_map(|definition| {
-                    definition
-                        .occurrences
-                        .iter()
-                        .map(move |occurrence| (occurrence, &definition.id))
-                })
-                .collect(),
-            keys,
+            by_parent: keys.children(occurrences, &parents),
+            by_definition: keys.index(
+                occurrences
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(at, child)| Some((*owners.get(&child.id)?, at, child))),
+            ),
+            parents,
+            owners,
         }
     }
 
@@ -188,15 +180,10 @@ impl<'a> Places<'a> {
         else {
             return None;
         };
-        let mut occurrence = occurrence.clone();
-        let mut keys = occurrence_path
-            .iter()
-            .chain(&operand.subelements)
-            .cloned()
-            .collect();
-        self.keys
-            .descend(self.occurrences, &self.parents, &mut occurrence, &mut keys);
-        Some((occurrence, keys))
+        let keys = occurrence_path.iter().chain(&operand.subelements);
+        let descent = self.by_parent.descend(occurrence, keys.clone());
+        let rest = keys.skip(descent.consumed).cloned().collect();
+        Some((descent.occurrence.clone(), rest))
     }
 
     /// The occurrences below `start` that the leading keys of `keys` name,
@@ -211,16 +198,11 @@ impl<'a> Places<'a> {
         let mut at = start;
         let mut below = Vec::new();
         for key in keys {
-            let mut named = self
-                .children
-                .get(&at.prototype)
-                .into_iter()
-                .flatten()
-                .filter(|child| self.keys.names(child, key.as_ref()));
-            let (Some(child), None) = (named.next(), named.next()) else {
+            let Some(Named::Child(child)) = self.by_definition.step(&&at.prototype, key.as_ref())
+            else {
                 break;
             };
-            at = *child;
+            at = &self.occurrences[child];
             below.push(at);
         }
         below
@@ -302,12 +284,14 @@ impl<'a> Places<'a> {
         else {
             return None;
         };
-        let keys = occurrence_path.iter().chain(subelements);
+        let keys = occurrence_path
+            .iter()
+            .chain(subelements)
+            .collect::<Vec<_>>();
         let start_at = self
             .occurrences
             .iter()
             .find(|occurrence| occurrence.id == *start)?;
-        let keys = keys.collect::<Vec<_>>();
         let named = self.below(start_at, &keys);
         if named.len() != keys.len() {
             return None;
@@ -651,7 +635,7 @@ pub(super) fn project(
     }
 }
 
-/// Give each `Assemble` feature of `stored` the suppression its joint's
+/// Give each joint feature of `stored` the suppression its joint's
 /// motion record stores, where its scope tail or the active configuration
 /// states none.
 pub(super) fn motion_suppression(
@@ -909,8 +893,7 @@ impl<'a> Site<'_, 'a> {
                 .map(|group| FeatureOperation::RigidGroup(Box::new(group)))
                 .map_err(Cow::Borrowed);
         }
-        let form = &joint.form;
-        let (kind, unturn, mut native_options, source_settings) = match form {
+        let (kind, mut native_options, source_settings) = match &joint.form {
             JointForm::Gears { ratio, joints } => (
                 JointKind::Coupling {
                     coupling: Coupling::Gear {
@@ -919,7 +902,6 @@ impl<'a> Site<'_, 'a> {
                     },
                     joints: Some(self.coupled(joints)?),
                 },
-                Unturn::None,
                 NativeOptions::new(),
                 NativeOptions::new(),
             ),
@@ -931,27 +913,15 @@ impl<'a> Site<'_, 'a> {
                     },
                     joints: Some(self.coupled(joints)?),
                 },
-                Unturn::None,
                 NativeOptions::new(),
                 NativeOptions::new(),
             ),
-            JointForm::Fixed { .. }
-            | JointForm::Revolute { .. }
-            | JointForm::Slider { .. }
-            | JointForm::Cylindrical { .. }
-            | JointForm::Ball => {
-                let freedom = freedom(form, source.motion);
-                let unturn = match (form, source.motion.map(freedom_codes).as_deref()) {
-                    (JointForm::Revolute { .. }, Some([1])) => Unturn::YToZ,
-                    (JointForm::Slider { .. }, Some([6])) => Unturn::XToZ,
-                    _ => Unturn::None,
-                };
+            JointForm::Motion(stated) => {
                 let mut native_options = NativeOptions::new();
                 let mut source_settings = NativeOptions::new();
                 let limits = limits(
-                    form,
+                    stated,
                     source.motion,
-                    &freedom,
                     &mut native_options,
                     &mut source_settings,
                 );
@@ -960,13 +930,12 @@ impl<'a> Site<'_, 'a> {
                 }
                 (
                     JointKind::Motion {
-                        motion: freedom.motion(),
+                        motion: stated.kind.clone(),
                         axes: None,
-                        offset: offset(form),
+                        offset: offset(stated),
                         limits,
                         drives: Vec::new(),
                     },
-                    unturn,
                     native_options,
                     source_settings,
                 )
@@ -976,14 +945,7 @@ impl<'a> Site<'_, 'a> {
             insert_text(&mut native_options, "joint_mode", "As-built".to_owned());
         }
         let connector = |index: usize| {
-            let connector = &joint.connectors[index];
-            let frame = match unturn {
-                Unturn::None => Some(connector.frame),
-                Unturn::YToZ => unturned(connector.frame),
-                Unturn::XToZ => unturned_x(connector.frame),
-            }
-            .ok_or("its frame does not turn back")?;
-            self.connector(connector, frame)
+            self.connector(&joint.connectors[index])
                 .ok_or("its connector names no pick")
         };
         let joint = Joint {
@@ -1032,9 +994,9 @@ impl<'a> Site<'_, 'a> {
         })
     }
 
-    /// A connector on `connector`'s operand at `frame`: a joint origin's
-    /// frame datum, a frame on an occurrence moved by `frame`, or the native
-    /// operand at `frame`. The frame is in the coordinates of the document at
+    /// A connector on the operand of `connector` at its frame: a joint origin's
+    /// frame datum, a frame on an occurrence moved by the frame, or the native
+    /// operand at the frame. The frame is in the coordinates of the document at
     /// the end of the operand's path; an occurrence path that goes below the
     /// occurrences the document holds ends in their native keys. A `Root`
     /// operand lies in `home`, or in its datum feature's own definition, and
@@ -1042,8 +1004,8 @@ impl<'a> Site<'_, 'a> {
     /// lies in the member only where nothing states an owner. An external
     /// document's placement is not one occurrence's, so its frame states no
     /// resolved value.
-    fn connector(&self, connector: &Connector, frame: Transform) -> Option<JointConnector> {
-        let operand = &connector.operand;
+    fn connector(&self, connector: &Connector) -> Option<JointConnector> {
+        let Connector { operand, frame, .. } = connector;
         let pick = |target, context, native| Picked {
             target,
             context,
@@ -1092,7 +1054,7 @@ impl<'a> Site<'_, 'a> {
                         Some(self.context(&occurrence, &below)?),
                         Some(native_name([operand.object.as_str()])?),
                     ),
-                    vec![PostStep::Fixed(frame)],
+                    vec![PostStep::Fixed(*frame)],
                     true,
                 )
             }
@@ -1102,7 +1064,7 @@ impl<'a> Site<'_, 'a> {
                     None,
                     Some(native_name(stored_parts(operand))?),
                 ),
-                vec![PostStep::Fixed(frame)],
+                vec![PostStep::Fixed(*frame)],
                 false,
             ),
         };
@@ -1112,7 +1074,7 @@ impl<'a> Site<'_, 'a> {
             solution: None,
             mode: None,
             resolved: if resolved {
-                FrameValue::from_transform(&frame)
+                FrameValue::from_transform(frame)
             } else {
                 None
             },
@@ -1204,7 +1166,7 @@ impl<'a> Site<'_, 'a> {
                 listing,
             );
         }
-        if let JointForm::Fixed { angle, offset, .. } = &joint.form {
+        if let JointForm::Motion(ScopeMotion { angle, offset, .. }) = &joint.form {
             for (name, value) in ["offset_x", "offset_y", "offset_z"]
                 .into_iter()
                 .zip(offset)
@@ -1228,152 +1190,16 @@ impl<'a> Site<'_, 'a> {
     }
 }
 
-/// The freedoms a joint leaves, from its motion record's codes (§6.7, the
-/// Fusion row).
-#[derive(Clone, PartialEq, Debug)]
-enum Freedom {
-    Rigid,
-    Rotation(FrameAxis),
-    Translation(FrameAxis),
-    Cylindrical(FrameAxis),
-    PinSlot { axis: FrameAxis, slide: FrameAxis },
-    Planar(FrameAxis),
-    Ball,
-    Native(NonBlankString),
-}
-
-/// What one freedom code of a motion record leaves free.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum FreeAxis {
-    Rotation(FrameAxis),
-    Translation(FrameAxis),
-    /// The pitch, yaw, or roll of a ball joint. The motion record does not
-    /// state its direction.
-    Ball,
-}
-
-impl FreeAxis {
-    fn of(code: u32) -> Option<Self> {
-        Some(match code {
-            0 => Self::Rotation(FrameAxis::X),
-            1 => Self::Rotation(FrameAxis::Y),
-            2 => Self::Rotation(FrameAxis::Z),
-            3..=5 => Self::Ball,
-            6 => Self::Translation(FrameAxis::X),
-            7 => Self::Translation(FrameAxis::Y),
-            8 => Self::Translation(FrameAxis::Z),
-            _ => return None,
-        })
-    }
-}
-
-impl Freedom {
-    /// The freedom of a motion's codes.
-    fn of(motion: &DesignJointMotion) -> Self {
-        use FreeAxis::{Rotation, Translation};
-        let codes = freedom_codes(motion);
-        let axes = codes
-            .iter()
-            .map(|code| FreeAxis::of(*code))
-            .collect::<Option<Vec<_>>>()
-            .unwrap_or_default();
-        match (axes.as_slice(), codes.as_slice()) {
-            (_, codes) if motion.lanes_malformed => Self::Native(nonblank_literal!(
-                "f3d:freedom:malformed:{}",
-                codes
-                    .iter()
-                    .map(u32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )),
-            (_, []) => Self::Rigid,
-            ([Rotation(axis)], _) => Self::Rotation(*axis),
-            ([Translation(axis)], _) => Self::Translation(*axis),
-            ([Rotation(axis), Translation(slide)], _) if axis == slide => Self::Cylindrical(*axis),
-            ([Rotation(axis), Translation(slide)], _) => Self::PinSlot {
-                axis: *axis,
-                slide: *slide,
-            },
-            ([Rotation(axis), Translation(first), Translation(second)], _)
-                if axis != first && axis != second && first != second =>
-            {
-                Self::Planar(*axis)
-            }
-            (_, [3, 4, 5]) => Self::Ball,
-            (_, codes) => Self::Native(nonblank_literal!(
-                "f3d:freedom:{}",
-                codes
-                    .iter()
-                    .map(u32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )),
-        }
-    }
-
-    fn motion(&self) -> JointMotion {
-        match self {
-            Self::Rigid => JointMotion::Rigid,
-            Self::Rotation(axis) => JointMotion::Revolute { axis: *axis },
-            Self::Translation(axis) => JointMotion::Slider { axis: *axis },
-            Self::Cylindrical(axis) => JointMotion::Cylindrical { axis: *axis },
-            Self::PinSlot { axis, slide } => JointMotion::PinSlot {
-                axis: *axis,
-                slide: *slide,
-            },
-            Self::Planar(axis) => JointMotion::Planar { axis: *axis },
-            Self::Ball => JointMotion::Ball,
-            Self::Native(name) => JointMotion::Native(name.clone()),
-        }
-    }
-}
-
-/// The freedom of the motion record that binds to a joint's scope, else the
-/// freedom its form states: a joint with no motion record is
-/// rigid.
-fn freedom(form: &JointForm, motion: Option<&DesignJointMotion>) -> Freedom {
-    match (motion, form) {
-        (Some(motion), _) => Freedom::of(motion),
-        (None, JointForm::Revolute { .. }) => Freedom::Rotation(FrameAxis::Z),
-        (None, JointForm::Slider { .. }) => Freedom::Translation(FrameAxis::Z),
-        (None, _) => Freedom::Rigid,
-    }
-}
-
-fn freedom_codes(motion: &DesignJointMotion) -> Vec<u32> {
-    motion
-        .freedoms
-        .iter()
-        .map(|freedom| freedom.value)
-        .collect()
-}
-
-/// The stored displacement of the second connector: the offsets and the
-/// angle the joint's form states, zero where it states none.
-fn offset(form: &JointForm) -> JointOffset {
-    let length = |value: FiniteReal| Length::new(value.get()).map(Dimension::Literal);
-    let angle = |value: FiniteReal| Angle::new(value.get()).map(Dimension::Literal);
-    let zero = FiniteReal::ZERO;
-    let ([x, y, z], rotation) = match form {
-        JointForm::Fixed { angle, offset, .. } => (*offset, *angle),
-        JointForm::Revolute { angle } => ([zero; 3], *angle),
-        JointForm::Slider { offset } => (*offset, zero),
-        JointForm::Cylindrical { angle, offset } => (*offset, *angle),
-        JointForm::Ball => ([zero; 3], zero),
-        JointForm::Gears { .. } | JointForm::RackPinion { .. } => {
-            return JointOffset {
-                x: None,
-                y: None,
-                z: None,
-                angle: None,
-            }
-        }
-    };
+/// The stored displacement of the second connector.
+fn offset(stated: &ScopeMotion) -> JointOffset {
+    let [x, y, z] = stated
+        .offset
+        .map(|value| Length::new(value.get()).map(Dimension::Literal));
     JointOffset {
-        x: length(x),
-        y: length(y),
-        z: length(z),
-        angle: angle(rotation),
+        x,
+        y,
+        z,
+        angle: Angle::new(stated.angle.get()).map(Dimension::Literal),
     }
 }
 
@@ -1410,7 +1236,7 @@ fn leaves_a_range_unread(motion: &DesignJointMotion, operation: &FeatureOperatio
                 _ => false,
             })
     };
-    // The limits after the first self-reference are those of a sole freedom.
+    // The limits of the joint record are those of a sole freedom.
     let sole = motion.freedoms.len() == 1 && motion.limits.is_some();
     motion
         .freedoms
@@ -1499,22 +1325,28 @@ fn insert_driven_values(motion: &DesignJointMotion, native_options: &mut NativeO
 /// `native_options`; a rest stored with its flag cleared goes to
 /// `source_settings` (§6.7, Kinds).
 fn limits(
-    form: &JointForm,
+    stated: &ScopeMotion,
     motion: Option<&DesignJointMotion>,
-    freedom: &Freedom,
     native_options: &mut NativeOptions,
     source_settings: &mut NativeOptions,
 ) -> Vec<AxisLimits> {
-    let codes = motion.map(freedom_codes).unwrap_or_default();
+    let sole_axis = match stated.kind {
+        JointMotion::Revolute { axis } => Some(FreeAxis::Rotation(axis)),
+        JointMotion::Slider { axis } => Some(FreeAxis::Translation(axis)),
+        _ => None,
+    };
     let mut entries = Vec::new();
     match motion {
-        Some(motion) if codes.len() > 1 && motion.lanes.len() == codes.len() => {
-            for (code, lanes) in codes.iter().zip(&motion.lanes) {
+        Some(motion)
+            if motion.freedoms.len() > 1 && motion.lanes.len() == motion.freedoms.len() =>
+        {
+            for (code, lanes) in motion.freedoms.iter().zip(&motion.lanes) {
                 let Some(lanes) = lanes else {
                     continue;
                 };
-                let axis = FreeAxis::of(*code).filter(|_| !matches!(freedom, Freedom::Native(_)));
-                let prefix = format!("freedom_{code}_");
+                let axis = FreeAxis::of(code.value)
+                    .filter(|_| !matches!(stated.kind, JointMotion::Native(_)));
+                let prefix = format!("freedom_{}_", code.value);
                 entries.extend(lane_limits(
                     axis,
                     lanes,
@@ -1526,14 +1358,9 @@ fn limits(
             }
         }
         Some(motion) => {
-            let axis = match freedom {
-                Freedom::Rotation(axis) => Some(FreeAxis::Rotation(*axis)),
-                Freedom::Translation(axis) => Some(FreeAxis::Translation(*axis)),
-                _ => None,
-            };
             if let Some(lanes) = sole_lane(motion) {
                 entries.extend(lane_limits(
-                    axis,
+                    sole_axis,
                     lanes,
                     conflicting_rotation_limits(motion),
                     "",
@@ -1544,24 +1371,20 @@ fn limits(
         }
         None => {}
     }
-    if let JointForm::Fixed {
-        limits:
-            Some(ScopeLimits {
-                kind,
-                minimum,
-                maximum,
-            }),
-        ..
-    } = form
+    if let Some(ScopeLimits {
+        kind,
+        minimum,
+        maximum,
+    }) = &stated.limits
     {
         let (quantity, fits) = match kind {
             DesignAssemblyLimitKind::Angular => (
                 FreeAxis::Rotation(FrameAxis::Z),
-                matches!(freedom, Freedom::Rotation(_)),
+                matches!(sole_axis, Some(FreeAxis::Rotation(_))),
             ),
             DesignAssemblyLimitKind::Linear => (
                 FreeAxis::Translation(FrameAxis::Z),
-                matches!(freedom, Freedom::Translation(_)),
+                matches!(sole_axis, Some(FreeAxis::Translation(_))),
             ),
         };
         let range = (minimum.get(), maximum.get());
@@ -1570,32 +1393,18 @@ fn limits(
             AxisLimits::Translation { limits, .. } => limits.is_some(),
         });
         if fits && !bounded {
-            let rest = entries.pop();
-            entries.extend(match (freedom, rest) {
-                (Freedom::Rotation(axis), rest) => axis_limits(
-                    FreeAxis::Rotation(*axis),
-                    Some(range),
-                    match rest {
-                        Some(AxisLimits::Rotation {
-                            rest: Some(Dimension::Literal(rest)),
-                            ..
-                        }) => Some(rest.get()),
-                        _ => None,
-                    },
-                ),
-                (Freedom::Translation(axis), rest) => axis_limits(
-                    FreeAxis::Translation(*axis),
-                    Some(range),
-                    match rest {
-                        Some(AxisLimits::Translation {
-                            rest: Some(Dimension::Literal(rest)),
-                            ..
-                        }) => Some(rest.get()),
-                        _ => None,
-                    },
-                ),
+            let rest = match entries.pop() {
+                Some(AxisLimits::Rotation {
+                    rest: Some(Dimension::Literal(rest)),
+                    ..
+                }) => Some(rest.get()),
+                Some(AxisLimits::Translation {
+                    rest: Some(Dimension::Literal(rest)),
+                    ..
+                }) => Some(rest.get()),
                 _ => None,
-            });
+            };
+            entries.extend(sole_axis.and_then(|axis| axis_limits(axis, Some(range), rest)));
         } else {
             insert_quantity(native_options, "scope_limit_minimum", quantity, range.0);
             insert_quantity(native_options, "scope_limit_maximum", quantity, range.1);
@@ -1704,42 +1513,6 @@ fn axis_bounds<Q>(min: f64, max: f64, value: impl Fn(f64) -> Option<Q>) -> Optio
     let min = value(min).map(Dimension::Literal);
     let max = value(max).map(Dimension::Literal);
     (min.is_some() || max.is_some()).then_some(Bounds { min, max })
-}
-
-/// How the scope joint turned its connector frames, for the freedom axis to
-/// lie on their z axis.
-#[derive(Clone, Copy)]
-enum Unturn {
-    None,
-    /// The y axis became the z axis.
-    YToZ,
-    /// The x axis became the z axis.
-    XToZ,
-}
-
-/// The frame as stored, from the frame an assembly joint turned so that
-/// its x axis became its z axis (axes (y, z, x)).
-fn unturned_x(frame: Transform) -> Option<Transform> {
-    let mut rows = frame.affine_rows();
-    for row in &mut rows {
-        let (turned_x, turned_y, turned_z) = (row[0], row[1], row[2]);
-        row[0] = turned_z;
-        row[1] = turned_x;
-        row[2] = turned_y;
-    }
-    Transform::affine(rows)
-}
-
-/// The frame as stored, from the frame an assembly joint turned so that
-/// its y axis became its z axis (axes (x, -z, y)).
-fn unturned(frame: Transform) -> Option<Transform> {
-    let mut rows = frame.affine_rows();
-    for row in &mut rows {
-        let (turned_y, turned_z) = (row[1], row[2]);
-        row[1] = turned_z;
-        row[2] = -turned_y;
-    }
-    Transform::affine(rows)
 }
 
 /// The affine rows of a frame, row by row, as text.
