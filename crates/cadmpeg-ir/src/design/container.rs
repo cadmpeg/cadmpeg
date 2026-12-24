@@ -192,6 +192,40 @@ impl Folder {
         let other_holds = other.first <= self.first && self.last <= other.last;
         overlap && !self_holds && !other_holds
     }
+
+    /// The folder after its container's members move or leave. `new_index`
+    /// gives the new index of a member, or `None` for a member that leaves.
+    #[must_use]
+    pub fn remap(&self, new_index: impl Fn(u32) -> Option<u32>) -> Remapped {
+        let mut held = 0_u64;
+        let mut run = None;
+        for index in (self.first..=self.last).filter_map(new_index) {
+            held += 1;
+            run = Some(run.map_or((index, index), |(first, last): (u32, u32)| {
+                (first.min(index), last.max(index))
+            }));
+        }
+        match run {
+            None => Remapped::Empty,
+            Some((first, last)) if u64::from(last - first) + 1 == held => Remapped::Run(Self {
+                name: self.name.clone(),
+                first,
+                last,
+            }),
+            Some(_) => Remapped::Split,
+        }
+    }
+}
+
+/// What a folder holds after its container's members move or leave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Remapped {
+    /// The members that stay form this run.
+    Run(Folder),
+    /// The members that stay form no run.
+    Split,
+    /// No member stays.
+    Empty,
 }
 
 /// An ordered container's rollback position.

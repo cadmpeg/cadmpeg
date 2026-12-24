@@ -3,7 +3,8 @@
 use super::compact_reference_planes::principal_sketch_frame;
 use super::curves::SketchPlaneUAxisSource;
 use super::datums::{
-    plane_distance, AxesFrame, Axis, Plane, PlaneDataForm, PlaneFace, PlaneFaceIdentity, PlaneFrame,
+    parallel_plane_offset, plane_distance, AxesFrame, Axis, Plane, PlaneDataForm, PlaneFace,
+    PlaneFaceIdentity, PlaneFrame,
 };
 use super::scalars::FeatureObjects;
 use super::selections::{
@@ -57,8 +58,12 @@ const EPS_REFERENCE_GEOMETRY_RECONCILE_REFERENCE_PLANE_FRAME_WITH_SOURCE_E9: f64
 const EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_TWO_POINT_FRAME_E9: f64 = 1e-9;
 const EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E12: f64 = 1e-12;
 const EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E9: f64 = 1e-9;
-const EPS_REFERENCE_GEOMETRY_OFFSET_PLANE_REFERENCE_FRAME_MATCHES_E9: f64 = 1e-9;
-const EPS_REFERENCE_GEOMETRY_OFFSET_PLANE_REFERENCE_FRAME_MATCHES_E8: f64 = 1e-8;
+/// The sine of the angle whose cosine is `1 - 1e-9`: the normals of an offset
+/// plane and its reference.
+const OFFSET_REFERENCE_NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
+/// How far, in millimetres, an offset plane can lie from its place on the
+/// normal of its reference.
+const EPS_OFFSET_REFERENCE_POSITION: f64 = 1e-8;
 const EPS_REFERENCE_GEOMETRY_COMPLETE_REFERENCE_AXIS_TRIAD_E12: f64 = 1e-12;
 const EPS_REFERENCE_GEOMETRY_EXPLICIT_REFERENCE_AXIS_FRAME_E12: f64 = 1e-12;
 const EPS_REFERENCE_GEOMETRY_CONSTRAINT_MIDPLANE_FRAME_E9: f64 = 1e-9;
@@ -1533,30 +1538,22 @@ fn coordinate_system_frame_key(
     ]
 }
 
+/// Whether the frame `offset` lies on the normal through the origin of
+/// `reference`, parallel to it, at `distance` on either side.
 fn offset_plane_reference_frame_matches(
-    reference: (Point3, Vector3, Vector3),
-    offset: (Point3, Vector3, Vector3),
+    reference: PlaneFrame,
+    offset: PlaneFrame,
     distance: f64,
 ) -> bool {
-    let (reference_origin, reference_normal, _) = reference;
-    let (offset_origin, offset_normal, _) = offset;
-    let delta = Vector3::new(
-        offset_origin.x - reference_origin.x,
-        offset_origin.y - reference_origin.y,
-        offset_origin.z - reference_origin.z,
-    );
-    let axial = delta.dot(reference_normal);
-    let tangential = Vector3::new(
-        delta.x - axial * reference_normal.x,
-        delta.y - axial * reference_normal.y,
-        delta.z - axial * reference_normal.z,
-    );
-    let tangential_length = tangential.norm();
-    (reference_normal.dot(offset_normal).abs() - 1.0).abs()
-        <= EPS_REFERENCE_GEOMETRY_OFFSET_PLANE_REFERENCE_FRAME_MATCHES_E9
-        && tangential_length <= EPS_REFERENCE_GEOMETRY_OFFSET_PLANE_REFERENCE_FRAME_MATCHES_E8
-        && (axial.abs() - distance.abs()).abs()
-            <= EPS_REFERENCE_GEOMETRY_OFFSET_PLANE_REFERENCE_FRAME_MATCHES_E8
+    parallel_plane_offset(
+        (reference.0, reference.1),
+        (offset.0, offset.1),
+        OFFSET_REFERENCE_NORMAL_SINE,
+    )
+    .is_some_and(|(axial, tangential)| {
+        tangential <= EPS_OFFSET_REFERENCE_POSITION
+            && (axial.abs() - distance.abs()).abs() <= EPS_OFFSET_REFERENCE_POSITION
+    })
 }
 
 /// Resolve sketch-block definition ownership and placement from typed object records.
