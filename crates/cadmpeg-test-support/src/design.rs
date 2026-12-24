@@ -7,7 +7,6 @@ use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityRole};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroI8;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
@@ -38,7 +37,7 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeReal, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
@@ -73,10 +72,7 @@ pub fn design_errors(ir: &CadIr) -> Vec<String> {
 pub fn millimetres(value: f64) -> Literal {
     Literal::Number {
         value: FiniteReal::new(value).expect("finite"),
-        unit: Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Mm,
-            power: NonZeroI8::new(1).expect("power"),
-        }]),
+        unit: Unit::from(UnitSymbol::Mm),
     }
 }
 
@@ -328,10 +324,7 @@ pub fn push_length<T>(ir: &mut CadIr, owner: &str, key: &str, millimetres: f64) 
         unit: None,
         definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Number {
             value: NonNegativeReal::new(millimetres).expect("a value"),
-            unit: Unit(vec![UnitFactor {
-                symbol: UnitSymbol::Mm,
-                power: std::num::NonZeroI8::new(1).expect("one"),
-            }]),
+            unit: Unit::from(UnitSymbol::Mm),
         }))),
         value: Some(ParameterValue::Number(
             FiniteReal::new(millimetres).expect("a value"),

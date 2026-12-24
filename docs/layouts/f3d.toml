@@ -2014,7 +2014,7 @@ parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/draft.rs"
 [[record.gap]]
 offset = 0
 size = 57
-note = "The common Draft operation prefix precedes the auxiliary scalars."
+note = "The common Draft operation prefix precedes the auxiliary scalars. In a later form, u32 one precedes the fixed-edge marker, which is then at offset 78."
 
 [[record.field]]
 name = "first_scalar"
@@ -5670,18 +5670,49 @@ parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/mesh_operations/separate
 note = "Relative origin is the first byte after the complete counted body-reference run. The source reference in this fixed-width form is eleven bytes."
 
 [[record.field]]
-name = "selector"
+name = "multiple_bodies"
 offset = 0
-type = "u32"
+type = "u8"
 source = "spec"
-anchor = "a u32 selector at relative offset 0"
+anchor = "the Multiple Bodies byte at relative offset 0"
 
 [[record.field]]
-name = "raw_lane"
-offset = 4
-type = "bytes[8]"
+name = "keep_body"
+offset = 1
+type = "u8"
 source = "spec"
-anchor = "an eight-byte raw lane at relative offset 4"
+anchor = "the Keep Body byte at 1"
+
+[[record.field]]
+name = "separation"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "a u32 separation type at 2"
+
+[[record.field]]
+name = "output_geometry"
+offset = 6
+type = "u8"
+value = 0
+source = "spec"
+anchor = "a null output-geometry reference at 6"
+
+[[record.field]]
+name = "input_geometry"
+offset = 7
+type = "u8"
+value = 0
+source = "spec"
+anchor = "a null input-geometry reference at 7"
+
+[[record.field]]
+name = "zero"
+offset = 8
+type = "u32"
+value = 0
+source = "spec"
+anchor = "a zero u32 at 8"
 
 [[record.field]]
 name = "source_group"
@@ -9184,7 +9215,7 @@ name = "constant_one"
 offset = 33
 type = "u32"
 source = "spec"
-anchor = "and u32 value 1. Two 36-code-unit LP-UTF16 GUIDs follow"
+anchor = "and u32 value 1. Two LP-UTF16 GUIDs follow"
 
 
 [[record]]
@@ -22641,6 +22672,38 @@ offset = 130
 type = "u32"
 source = "spec"
 anchor = "uses the widened extent lane at offsets 116 and 130"
+
+[[record]]
+name = "shifted_extrude_five_slot_extent_lane"
+kind = "byte"
+section = "3.1"
+anchor = "at offset 126 after five"
+size = 144
+note = "Offsets are relative to the shifted Extrude primary indexed header. The lane follows seven nullable reference slots of which five are present, and ends before the remaining scope envelope."
+
+[[record.gap]]
+offset = 0
+size = 126
+note = "The shifted prologue, the profile normal, and the seven reference slots precede the extent lane."
+
+[[record.field]]
+name = "first_side_extent"
+offset = 126
+type = "u32"
+source = "spec"
+anchor = "at offset 126 after five"
+
+[[record.gap]]
+offset = 130
+size = 10
+note = "The control fields of the first side separate the side extent values."
+
+[[record.field]]
+name = "second_side_extent"
+offset = 140
+type = "u32"
+source = "spec"
+anchor = "The lane after five slots has its second-side extent at offset 140"
 
 [[record]]
 name = "marked_shifted_extrude_symmetric_extent_lane"
@@ -45370,8 +45433,8 @@ name = "path_pattern_settings"
 kind = "byte"
 section = "Assembly operands"
 anchor = "A path-pattern settings record has type GUID"
-size = 267
-note = "Offsets are relative to the record's indexed header; the next indexed header follows at offset 267."
+size = 136
+note = "Offsets are relative to the record's indexed header. The counted references follow the prefix, and path_pattern_controls follows them."
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_pattern.rs"
 
 [[record.gap]]
@@ -45381,7 +45444,31 @@ note = "The indexed Design record header (indexed_design_record_header)."
 
 [[record.gap]]
 offset = 11
-size = 44
+size = 13
+note = "The specification states no field in this range."
+
+[[record.field]]
+name = "count_owner_reference"
+offset = 24
+type = "bytes[11]"
+source = "spec"
+anchor = "marked references to the count owner at offset 24 and to the distance owner at offset 39"
+
+[[record.gap]]
+offset = 35
+size = 4
+note = "The specification states no field in this range."
+
+[[record.field]]
+name = "distance_owner_reference"
+offset = 39
+type = "bytes[11]"
+source = "spec"
+anchor = "marked references to the count owner at offset 24 and to the distance owner at offset 39"
+
+[[record.gap]]
+offset = 50
+size = 5
 note = "The specification states no field in this range."
 
 [[record.field]]
@@ -45413,10 +45500,12 @@ type = "u8"
 source = "spec"
 anchor = "the orientation flag at offset 81"
 
-[[record.gap]]
+[[record.field]]
+name = "symmetric"
 offset = 82
-size = 1
-note = "The specification states no field in this range."
+type = "u8"
+source = "spec"
+anchor = "the symmetric flag at offset 82"
 
 [[record.field]]
 name = "path_group_reference"
@@ -45426,11 +45515,11 @@ source = "spec"
 anchor = "a marked reference to the path group at offset 83"
 
 [[record.field]]
-name = "scalar_94"
+name = "first_distance"
 offset = 94
 type = "f64"
 source = "spec"
-anchor = "an f64 at offset 94"
+anchor = "the first placement distance as an f64 at offset 94"
 
 [[record.gap]]
 offset = 102
@@ -45438,79 +45527,65 @@ size = 22
 note = "The specification states no field in this range."
 
 [[record.field]]
-name = "scalar_124"
+name = "start_fraction"
 offset = 124
 type = "f64"
 source = "spec"
-anchor = "an f64 at offset 124"
+anchor = "the start fraction as an f64 at offset 124"
 
-[[record.gap]]
+[[record.field]]
+name = "reference_count"
 offset = 132
-size = 20
-note = "The specification states no field in this range."
-
-[[record.field]]
-name = "distance_type_marker"
-offset = 152
-type = "bytes[4]"
+type = "u32"
 source = "spec"
-anchor = "bytes `ff ff ff ff` at offset 152"
-
-[[record.field]]
-name = "distance_type"
-offset = 156
-type = "u8"
-source = "spec"
-anchor = "the distance-type byte at offset 156"
-
-[[record.gap]]
-offset = 157
-size = 110
-note = "The specification states no field in this range."
+anchor = "a u32 reference count at offset 132"
 
 [[record]]
-name = "path_pattern_reordered_settings"
+name = "path_pattern_controls"
 kind = "byte"
 section = "Assembly operands"
-anchor = "A reordered path-pattern settings record has a 298-byte frame"
-size = 298
+anchor = "The path-pattern controls follow the counted references"
+size = 25
+note = "Offsets are relative to the end of the counted references of path_pattern_settings. The instance entries follow at offset 25."
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_pattern.rs"
 
 [[record.gap]]
 offset = 0
-size = 24
-note = "Shared settings prefix."
+size = 8
+note = "Eight zero bytes."
 
 [[record.field]]
-name = "count_owner_reference"
-offset = 24
-type = "bytes[11]"
+name = "compute_option"
+offset = 8
+type = "u32"
 source = "spec"
-anchor = "Marked references at offsets 24 and 39 name the count owner and distance owner"
+anchor = "the Compute option as a u32 at offset 8"
 
 [[record.gap]]
-offset = 35
+offset = 12
 size = 4
-note = "Shared settings separator."
+note = "The specification states no field in this range."
 
 [[record.field]]
-name = "distance_owner_reference"
-offset = 39
-type = "bytes[11]"
+name = "distance_type_marker"
+offset = 16
+type = "bytes[4]"
 source = "spec"
-anchor = "Marked references at offsets 24 and 39 name the count owner and distance owner"
-
-[[record.gap]]
-offset = 50
-size = 107
-note = "Shared fixed controls through offset 156."
+anchor = "bytes `ff ff ff ff` at offset 16"
 
 [[record.field]]
-name = "trailing_payload"
-offset = 157
-type = "bytes[141]"
+name = "distance_type"
+offset = 20
+type = "u8"
 source = "spec"
-anchor = "Its trailing payload occupies offsets 157 through 297"
+anchor = "the distance-type byte at offset 20"
+
+[[record.field]]
+name = "instance_count"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "a u32 instance count at offset 21"
 
 [[record]]
 name = "path_pattern_start"
@@ -45544,30 +45619,18 @@ size = 9
 note = "The specification states no field in this range."
 
 [[record.field]]
-name = "start_point_x"
+name = "start_point"
 offset = 42
-type = "f64"
+type = "f64[3]"
 source = "spec"
-anchor = "the start point's first two model coordinates in centimetres at offsets 42 and 50"
+anchor = "the start point as three f64 model coordinates in centimetres at offset 42"
 
 [[record.field]]
-name = "start_point_y"
-offset = 50
-type = "f64"
-source = "spec"
-anchor = "the start point's first two model coordinates in centimetres at offsets 42 and 50"
-
-[[record.gap]]
-offset = 58
-size = 8
-note = "The specification states no field in this range."
-
-[[record.field]]
-name = "path_curve_kind"
+name = "scalar_66"
 offset = 66
 type = "u32"
 source = "spec"
-anchor = "a u32 path-curve kind at offset 66"
+anchor = "a u32 at offset 66"
 
 [[record.gap]]
 offset = 70
@@ -50811,8 +50874,9 @@ note = "Scope operands, ordered reference table, stored kind, and tail."
 name = "motion_link_rotation_relation"
 kind = "byte"
 section = "Assembly operands"
-anchor = "The 166-byte two-revolute relation"
+anchor = "The 166-byte relation"
 size = 166
+note = "In the 202-byte form each field from first_joint on stands four bytes earlier."
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/motion_link.rs"
 
 [[record.gap]]
@@ -50887,26 +50951,34 @@ source = "spec"
 anchor = "stores f64 zero at offset 93"
 
 [[record.field]]
-name = "flags"
+name = "reversed"
 offset = 101
-type = "bytes[6]"
-value = [0, 0, 0, 0, 0, 0]
+type = "u8"
 source = "spec"
-anchor = "six zero bytes at offset 101"
+anchor = "a zero byte at offset 101"
+note = "Zero byte. The 202-byte form stores its direction byte at the matching offset 97, and the value 1 at offset 101 is open (DR-4590)."
 
 [[record.field]]
-name = "first_angle"
+name = "zero_run"
+offset = 102
+type = "bytes[5]"
+value = [0, 0, 0, 0, 0]
+source = "spec"
+anchor = "five zero bytes at offset"
+
+[[record.field]]
+name = "first_value"
 offset = 107
 type = "f64"
 source = "spec"
-anchor = "Evaluated f64 angles at offsets 107 and 115"
+anchor = "Evaluated f64 values at offsets 107 and 115"
 
 [[record.field]]
-name = "second_angle"
+name = "second_value"
 offset = 115
 type = "f64"
 source = "spec"
-anchor = "Evaluated f64 angles at offsets 107 and 115"
+anchor = "Evaluated f64 values at offsets 107 and 115"
 
 [[record.gap]]
 offset = 123
@@ -58725,10 +58797,9 @@ source = "spec"
 anchor = "`asset_settings_v18`"
 
 [[record.field]]
-name = "zero_e"
+name = "separator_flag"
 offset = 361
 type = "u8"
-value = 0
 source = "spec"
 anchor = "`asset_settings_v18`"
 

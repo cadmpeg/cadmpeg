@@ -549,6 +549,21 @@ fn a_cache_first_construction_reads_the_block_that_opens_it() {
     }
 }
 
+/// `docs/formats/asm.md` §5.2: a tolerant coedge stores its use curve in one
+/// balanced subtype without a name, so the B-spline marker opens the scope.
+#[test]
+fn a_scope_without_a_name_reads_the_curve_that_opens_it() {
+    for int_width in [RefWidth::Four, RefWidth::Eight] {
+        let curve = curve_block_with_endpoint(int_width, [5.0, 0.0, 0.0]);
+        let mut scope = vec![0x0f];
+        scope.extend_from_slice(&curve);
+        scope.push(0x10);
+        let tokens = lex_test_span(&scope, int_width).expect("valid single-record byte fixture");
+        assert_eq!(curve_cache(&tokens), decode_curve_cache(&curve));
+        assert!(solved_curve_patch_layout(&scope, int_width).is_some());
+    }
+}
+
 /// `docs/formats/asm.md` §6.3: only form zero of the cache-first context
 /// stores a solved curve. The base curve of the construction is not one.
 #[test]

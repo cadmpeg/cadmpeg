@@ -321,6 +321,20 @@ fn an_unranged_line_pcurve_reads_back_on_its_coedge() {
         .all(|loss| loss.code != XtLossCode::TopologyFinPcurveRejected.kind()));
 }
 
+/// A face attribute states the colour that a binding alone states of the face.
+#[test]
+fn a_face_binding_colours_the_written_face() {
+    use cadmpeg_ir::appearance::AppearanceTarget;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let face = AppearanceTarget::Face(ir.geometry.faces[0].id.clone());
+    let color = cadmpeg_ir::topology::Color::new(0.25, 0.5, 0.75, 1.0);
+    cadmpeg_test_support::appearance::bind_color(&mut ir, face, "blue", color);
+    let decoded = read(&write(&ir).unwrap().0);
+    let colors = decoded.ir().geometry.faces.iter().map(|face| face.color);
+    assert_eq!(colors.flatten().collect::<Vec<_>>(), [color.unwrap()]);
+}
+
 #[test]
 fn a_region_free_body_is_omitted_and_charged() {
     use cadmpeg_ir::topology::{Body, BodyKind};

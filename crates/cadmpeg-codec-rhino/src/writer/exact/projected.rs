@@ -19,10 +19,12 @@
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
+use cadmpeg_ir::geometry::nurbs::bezier::{split, value};
+use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use super::{conic_arcs, Spline};
+use super::{conic_arcs, joined};
 
 /// The local parameter, as a fraction of a piece, within which the edge
 /// meets the boundary of an arc where it is cut.
@@ -96,38 +98,6 @@ fn wrapped(angle: f64) -> f64 {
     } else {
         wrapped
     }
-}
-
-/// The Bernstein coefficients of `poles` over `[0, at]` and `[at, 1]`.
-fn split<const N: usize>(poles: &[[f64; N]], at: f64) -> (Vec<[f64; N]>, Vec<[f64; N]>) {
-    let mut work = poles.to_vec();
-    let count = work.len();
-    let mut left = Vec::with_capacity(count);
-    let mut right = Vec::with_capacity(count);
-    for level in 0..count {
-        left.push(work[0]);
-        right.push(work[count - 1 - level]);
-        for index in 0..count - 1 - level {
-            work[index] = std::array::from_fn(|lane| {
-                (1.0 - at) * work[index][lane] + at * work[index + 1][lane]
-            });
-        }
-    }
-    right.reverse();
-    (left, right)
-}
-
-/// The value of the Bernstein polynomial `poles` at `at`.
-fn value<const N: usize>(poles: &[[f64; N]], at: f64) -> [f64; N] {
-    let mut work = poles.to_vec();
-    for level in 1..work.len() {
-        for index in 0..work.len() - level {
-            work[index] = std::array::from_fn(|lane| {
-                (1.0 - at) * work[index][lane] + at * work[index + 1][lane]
-            });
-        }
-    }
-    work.first().copied().unwrap_or([0.0; N])
 }
 
 /// The binomial coefficients of `degree`.
@@ -211,7 +181,7 @@ fn sign_changes(
         roots.push(lo + (hi - lo) * f64::midpoint(below, above));
         return Ok(());
     }
-    let (left, right) = split(&lanes, 0.5);
+    let [left, right] = split(&lanes, 0.5);
     let middle = f64::midpoint(lo, hi);
     sign_changes(
         &left.iter().map(|[value]| *value).collect::<Vec<_>>(),
@@ -229,53 +199,40 @@ impl Projection {
     /// The edge `spline`, a clamped spline over the edge's range, on
     /// `support`, which its pcurve meets within `tolerance`.
     pub(in crate::writer) fn new(
-        spline: &Spline,
+        spline: &HomogeneousSpline,
         support: &Support,
         tolerance: f64,
     ) -> Result<Self, String> {
         if spline
-            .poles
+            .poles()
             .iter()
             .any(|pole| pole[3].partial_cmp(&0.0) != Some(Ordering::Greater))
         {
             return Err("the edge has a weight that is not positive".into());
         }
         let origin = support.origin;
-        let local = Spline {
-            degree: spline.degree,
-            knots: spline.knots.clone(),
-            poles: spline
-                .poles
-                .iter()
-                .map(|pole| {
-                    let weight = pole[3];
-                    let relative = Vector3::new(
-                        pole[0] - weight * origin.x,
-                        pole[1] - weight * origin.y,
-                        pole[2] - weight * origin.z,
-                    );
-                    [
-                        relative.dot(support.x),
-                        relative.dot(support.y),
-                        relative.dot(support.z),
-                        weight,
-                    ]
-                })
-                .collect(),
-            rational: true,
-        };
-        let [lo, hi] = local.domain();
-        let mut breaks = vec![lo];
-        for knot in &local.knots[local.degree + 1..local.poles.len()] {
-            if *knot > lo && *knot < hi && breaks.last() != Some(knot) {
-                breaks.push(*knot);
-            }
+        let mut local = spline.clone();
+        for pole in local.poles_mut() {
+            let weight = pole[3];
+            let relative = Vector3::new(
+                pole[0] - weight * origin.x,
+                pole[1] - weight * origin.y,
+                pole[2] - weight * origin.z,
+            );
+            *pole = [
+                relative.dot(support.x),
+                relative.dot(support.y),
+                relative.dot(support.z),
+                weight,
+            ];
         }
-        breaks.push(hi);
-        if breaks.len() > MAX_PROJECTED_PIECES {
+        let spans = local
+            .bezier_spans()
+            .ok_or("the edge has no finite control points over its range")?;
+        if spans.len() >= MAX_PROJECTED_PIECES {
             return Err(format!(
                 "the edge has {} knot spans, and the writer takes fewer than {MAX_PROJECTED_PIECES}",
-                breaks.len() - 1
+                spans.len()
             ));
         }
         let mut projection = Self {
@@ -285,14 +242,13 @@ impl Projection {
             tolerance,
         };
         let mut start = None;
-        for pair in breaks.windows(2) {
-            let segment = local.clamped(pair[0], pair[1])?;
-            let first = segment.poles[0];
+        for span in spans {
+            let first = span.controls[0];
             let start_angle = match start {
                 Some(angle) => angle,
                 None => first[1].atan2(first[0]),
             };
-            start = Some(projection.fit(segment.poles, [pair[0], pair[1]], start_angle, 0)?);
+            start = Some(projection.fit(span.controls, span.domain, start_angle, 0)?);
         }
         Ok(projection)
     }
@@ -351,7 +307,7 @@ impl Projection {
             }
             .into());
         }
-        let (left, right) = split(&poles, 0.5);
+        let [left, right] = split(&poles, 0.5);
         let middle = f64::midpoint(domain[0], domain[1]);
         let turned = self.fit(left, [domain[0], middle], start, depth + 1)?;
         self.fit(right, [middle, domain[1]], turned, depth + 1)
@@ -405,7 +361,7 @@ impl Projection {
         &self,
         angles: [f64; 2],
         reversed: bool,
-    ) -> Result<Spline, String> {
+    ) -> Result<HomogeneousSpline, String> {
         let arcs = conic_arcs(angles, false)?;
         let joints = arcs.joints().collect::<Vec<_>>();
         let breaks = joints.get(1..joints.len() - 1).unwrap_or_default();
@@ -441,7 +397,7 @@ impl Projection {
             let mut done = 0.0;
             let mut parts = Vec::with_capacity(roots.len() + 1);
             for root in roots {
-                let (part, after) = split(&rest, (root - done) / (1.0 - done));
+                let [part, after] = split(&rest, (root - done) / (1.0 - done));
                 parts.push((
                     part,
                     [
@@ -470,7 +426,7 @@ struct Built {
     radius: f64,
     slope: f64,
     tolerance: f64,
-    joined: Option<Spline>,
+    joined: Option<HomogeneousSpline>,
     count: usize,
 }
 
@@ -508,7 +464,7 @@ impl Built {
                         .into(),
                 );
             }
-            let (left, right) = split(poles, 0.5);
+            let [left, right] = split(poles, 0.5);
             let cut = f64::midpoint(domain[0], domain[1]);
             self.add(&left, [domain[0], cut], span, depth + 1)?;
             return self.add(&right, [cut, domain[1]], span, depth + 1);
@@ -565,17 +521,15 @@ impl Built {
                 ));
             }
         }
-        let spline = Spline {
-            degree,
-            knots: std::iter::repeat_n(domain[0], degree + 1)
-                .chain(std::iter::repeat_n(domain[1], degree + 1))
-                .collect(),
-            poles: pcurve,
-            rational: true,
-        };
+        let knots = std::iter::repeat_n(domain[0], degree + 1)
+            .chain(std::iter::repeat_n(domain[1], degree + 1))
+            .collect();
+        let degree = u32::try_from(degree).map_err(|_| "the degree exceeds u32".to_owned())?;
+        let spline = HomogeneousSpline::new(degree, knots, pcurve, true)
+            .map_err(|error| error.to_string())?;
         self.joined = Some(match self.joined.take() {
             None => spline,
-            Some(previous) => previous.join(spline)?,
+            Some(previous) => joined(previous, spline)?,
         });
         Ok(())
     }

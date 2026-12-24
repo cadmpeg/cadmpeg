@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{ArcPole, RationalArc};
+use super::{parabola_poles, ArcPole, RationalArc};
 use crate::eval::admission::EvaluationAdmission::Standard;
 use crate::eval::decode::{nurbs_curve_point_at, pcurve_uv};
 use crate::geometry::pcurve::PcurveGeometry;
@@ -188,5 +188,35 @@ fn the_planar_curve_follows_its_axis_vectors() {
         let (sin, cos) = angle.sin_cos();
         assert!((point.u - (3.0 + 2.0 * cos - 0.25 * sin)).abs() <= AGREEMENT);
         assert!((point.v - (-1.0 + 0.5 * cos + 1.5 * sin)).abs() <= AGREEMENT);
+    }
+}
+
+#[test]
+fn a_parabola_segment_keeps_the_parabola_parameter() {
+    let vertex = [0.5, -1.0];
+    let axes = [[0.6, 0.8], [-0.8, 0.6]];
+    let focal = 0.75;
+    let extent = [-1.25, 2.5];
+    // vertex + t² / (4 focal) x + t y
+    let [start, middle, end] = parabola_poles(
+        vertex,
+        axes[0].map(|x| x / (4.0 * focal)),
+        axes[1].map(|y| y / 2.0),
+        extent,
+    );
+    for step in 0..=8_u8 {
+        let share = f64::from(step) / 8.0;
+        let t = extent[0] + (extent[1] - extent[0]) * share;
+        let axial = t * t / (4.0 * focal);
+        for lane in 0..2 {
+            let expected = vertex[lane] + axial * axes[0][lane] + t * axes[1][lane];
+            let before = start[lane] + share * (middle[lane] - start[lane]);
+            let after = middle[lane] + share * (end[lane] - middle[lane]);
+            let point = before + share * (after - before);
+            assert!(
+                (point - expected).abs() <= AGREEMENT,
+                "t {t}: {point} != {expected}"
+            );
+        }
     }
 }

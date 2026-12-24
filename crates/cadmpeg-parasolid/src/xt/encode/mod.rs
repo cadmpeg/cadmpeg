@@ -41,7 +41,7 @@ pub use carrier::{curve_values, surface_reference, surface_values, write_nurbs_s
 pub use construction::{CarrierId, NamedCarriers, NoConeRecord};
 pub use describe::pcurve_kind;
 pub use length::{metres, weighted, weighted_metres};
-pub use mesh_body::{mesh_bodies, MeshBodies, MeshDetail, RestatedBodyKind};
+pub use mesh_body::{mesh_bodies, MeshBodies, RestatedBodyKind};
 pub use parts::{
     part_structure, AssumedOccurrence, OccurrenceAssumption, OccurrenceOmission, OmittedOccurrence,
     PartStructure,

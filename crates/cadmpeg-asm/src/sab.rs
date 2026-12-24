@@ -1285,9 +1285,9 @@ impl ExtendedBaseRemoval {
 ///
 /// A record qualifies when it is not an attribute record (attribute records
 /// keep their stored form) and its first four values are the extended base: a
-/// reference, two integers and a reference.
-/// The second integer is removed. A `body` record then also stores one integer
-/// before its first-lump reference, which is removed too.
+/// reference, two integers and a reference. The second integer is removed. A
+/// `body` record then also stores one integer before its first-lump reference,
+/// which is removed too.
 fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
     let mut removed = ExtendedBaseRemoval::default();
     for record in records {

@@ -180,6 +180,8 @@ fn the_inventory_keeps_a_malformed_or_other_version_box_member_unresolved() {
             inventory_with_record_at(type_id, &bytes, DecodePolicy::service(), Some(version))
                 .expect("inventory");
         assert!(inventory.text_members.is_empty());
+        // Version 22 is a form that is not read, not a damaged record.
+        assert_eq!(inventory.issues.len(), usize::from(version != 22));
     }
 }
 

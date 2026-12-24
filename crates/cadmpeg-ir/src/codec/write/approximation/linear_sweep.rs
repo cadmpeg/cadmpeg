@@ -130,12 +130,9 @@ impl<'ir> LinearSweep<'ir> {
                 let directrix_interval = extrusion
                     .parameter_interval()
                     .map(|interval| interval.finite_components().map(FiniteReal::get));
-                let surface_interval = procedural.record_bounds().and_then(|bounds| {
-                    let [Some(start), Some(end), _, _] = bounds.finite_values() else {
-                        return None;
-                    };
-                    Some([start.get(), end.get()])
-                });
+                let surface_interval = procedural
+                    .directrix_carrier_interval()
+                    .map(|interval| interval.map(FiniteReal::get));
                 let reversed = extrusion
                     .revision_form()
                     .and_then(|form| form.flags.first())
@@ -203,6 +200,7 @@ impl<'ir> LinearSweep<'ir> {
         let Grid {
             rows,
             knots: [knots, _],
+            ..
         } = sample(
             [
                 Axis::new(u_range, u_breaks, SEED_PATCHES)?,

@@ -4,6 +4,7 @@
 //! decode/transfer paths: knot expansion and pole counting, degree-5 jet to
 //! B-spline conversion, and circular interval canonicalization.
 
+use cadmpeg_ir::eval::edge_range::{self, snap_to_domain};
 use cadmpeg_ir::geometry::nurbs::arc::{ArcPole, RationalArc};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
@@ -11,6 +12,7 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
@@ -1278,19 +1280,15 @@ fn non_finite_knots() -> NurbsError {
 /// two agree only inside the parameter rounding the knot lane carries.
 /// `tolerance` names that band. An endpoint beyond the band states a different
 /// interval rather than a rounded one, so it is refused; only the excess the
-/// band admits is mapped onto the domain end. A domain the carrier states in
-/// the wrong order admits no endpoint at all.
-fn domain_endpoint(parameter: f64, [lower, upper]: [f64; 2], tolerance: f64) -> Option<f64> {
-    if !(lower - tolerance..=upper + tolerance).contains(&parameter) {
-        return None;
-    }
-    if parameter < lower {
-        return Some(lower);
-    }
-    if parameter > upper {
-        return Some(upper);
-    }
-    Some(parameter)
+/// band admits is mapped onto the domain end.
+fn domain_endpoint(
+    parameter: f64,
+    domain: IncreasingParameterInterval,
+    tolerance: f64,
+) -> Option<f64> {
+    let parameter = snap_to_domain(parameter, domain, [tolerance; 2]);
+    let [lower, upper] = domain.endpoints();
+    (lower..=upper).contains(&parameter).then_some(parameter)
 }
 
 /// Normalize the parameter interval for a model-space carrier.
@@ -1321,7 +1319,8 @@ pub(crate) fn canonical_model_curve_range(
     }
     (|| match geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            let [lower, upper] = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints();
+            let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?;
+            let [lower, upper] = domain.endpoints();
             let domain_span = upper - lower;
             let tolerance = EPS_NURBS_GEOMETRY.max(if domain_span.is_finite() {
                 domain_span.abs() * EPS_NURBS_GEOMETRY
@@ -1341,8 +1340,8 @@ pub(crate) fn canonical_model_curve_range(
                 // Correct only endpoints outside the domain; retain interior trims.
                 let [start, end] = range;
                 Some([
-                    domain_endpoint(start, [lower, upper], tolerance)?,
-                    domain_endpoint(end, [lower, upper], tolerance)?,
+                    domain_endpoint(start, domain, tolerance)?,
+                    domain_endpoint(end, domain, tolerance)?,
                 ])
             }
         }
@@ -1438,11 +1437,11 @@ pub(crate) fn canonical_periodic_range(range: [f64; 2]) -> Option<[f64; 2]> {
     if !sweep.is_finite() || sweep <= 0.0 || sweep > std::f64::consts::TAU + EPS_PERIODIC_SWEEP {
         return None;
     }
-    let mut start = range[0].rem_euclid(std::f64::consts::TAU);
-    if std::f64::consts::TAU - start <= EPS_PERIODIC_SWEEP {
-        start = 0.0;
-    }
-    Some([start, start + sweep])
+    edge_range::canonical_periodic_range(
+        range,
+        IncreasingParameterInterval::TURN,
+        EPS_PERIODIC_SWEEP,
+    )
 }
 
 /// Convert degree-5 position/first/second-derivative knot jets into an exact

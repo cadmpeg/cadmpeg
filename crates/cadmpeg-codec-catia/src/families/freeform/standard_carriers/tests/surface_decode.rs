@@ -55,9 +55,7 @@ fn a_range_trims_a_plane_curve_exactly() {
     };
     // A refit of a circle this large leaves an error that the test can see.
     let curve = quarter(1.0e4);
-    let (trimmed, tolerance) =
-        apply_explicit_range_to_3d_curve(curve.clone(), Some([0.2, 0.7])).expect("trim");
-    assert_eq!(tolerance, None);
+    let trimmed = apply_explicit_range_to_3d_curve(curve.clone(), Some([0.2, 0.7])).expect("trim");
     assert_eq!(trimmed.degree(), 2);
     assert_eq!(trimmed.knots().as_slice(), [0.2, 0.2, 0.2, 0.7, 0.7, 0.7]);
     for step in 0..=10 {
@@ -1231,25 +1229,4 @@ fn fit_adaptive_rolling_ball_surface_handles_high_station_count() {
             );
         }
     }
-}
-
-#[test]
-fn trim_homog_bspline_keeps_exact_poles_at_full_multiplicity_lower_knot() {
-    let degree = 5;
-    let mut knots = Vec::new();
-    for knot in [0.0, 1.0, 2.0, 3.0] {
-        knots.extend(std::iter::repeat_n(knot, degree + 1));
-    }
-    let poles = (0..18)
-        .map(|index| [f64::from(index), f64::from(index) * 2.0, 0.0, 1.0])
-        .collect::<Vec<_>>();
-    let (trimmed_knots, trimmed_poles) =
-        super::super::trim_homog_bspline(degree, knots, poles.clone(), 1.0, 3.0)
-            .expect("trim at full-multiplicity interior knot");
-    assert_eq!(trimmed_poles.len(), 12);
-    assert_eq!(trimmed_knots.len(), trimmed_poles.len() + degree + 1);
-    assert_eq!(trimmed_poles[0], poles[6]);
-    assert_eq!(trimmed_poles[11], poles[17]);
-    assert_eq!(&trimmed_knots[..=degree], &[1.0; 6]);
-    assert_eq!(&trimmed_knots[12..], &[3.0; 6]);
 }

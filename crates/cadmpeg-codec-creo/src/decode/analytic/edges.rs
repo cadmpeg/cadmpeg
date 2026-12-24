@@ -3,9 +3,11 @@
 
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
+use cadmpeg_ir::eval::edge_range::{arc_runs_forward, conic_angle, conic_offsets, forward_range};
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::super::surfaces::intersection_resolve::curve_contains_points;
@@ -669,14 +671,21 @@ pub(in crate::decode) fn orient_nonperiodic_conic_edge_carrier(
     Some([-first, -second])
 }
 
-/// `angle` wrapped into the canonical turn `[0, tau)`.
-fn canonical_angle(angle: f64) -> f64 {
-    let wrapped = angle.rem_euclid(std::f64::consts::TAU);
-    if wrapped < std::f64::consts::TAU {
-        wrapped
+/// The arc between the angles `first` and `second`, toward increasing angles,
+/// that passes the angle `interior`. Two ends within [`EPS_NEAR_ZERO`] bound
+/// one whole turn.
+fn arc_between(first: f64, second: f64, interior: f64) -> Option<[f64; 2]> {
+    let second = if (first - second).abs() <= EPS_NEAR_ZERO {
+        first
     } else {
-        0.0
-    }
+        second
+    };
+    let ends = if arc_runs_forward(first, second, interior, EPS_NEAR_ZERO)? {
+        [first, second]
+    } else {
+        [second, first]
+    };
+    forward_range(ends, IncreasingParameterInterval::TURN, 0.0)
 }
 
 pub(in crate::decode) fn periodic_conic_edge_parameter_range(
@@ -690,61 +699,24 @@ pub(in crate::decode) fn periodic_conic_edge_parameter_range(
     {
         return Ok(None);
     }
-    let PeriodicConicFrame {
-        center,
-        x_axis,
-        y_axis,
-        radii,
-        ..
-    } = require_some!(periodic_conic_frame(geometry));
-    let parameter = |point: [f64; 3]| {
-        let relative = std::array::from_fn(|index| point[index] - center[index]);
-        canonical_angle((dot(relative, y_axis) / radii[1]).atan2(dot(relative, x_axis) / radii[0]))
+    let conic = require_some!(geometry.solved());
+    let angle = |point: [f64; 3]| conic_angle(conic, Point3::from(point));
+    let [Some(first), Some(second), Some(middle)] = [points[0], points[1], interior].map(angle)
+    else {
+        return Ok(None);
     };
-    let [first, second] = points.map(parameter);
-    let increasing = |start: f64, end: f64| {
-        [
-            start,
-            if end < start {
-                end + std::f64::consts::TAU
-            } else {
-                end
-            },
-        ]
-    };
-    let first_arc = increasing(first, second);
-    let second_arc = if (first - second).abs() <= EPS_NEAR_ZERO {
-        [first, first + std::f64::consts::TAU]
-    } else {
-        increasing(second, first)
-    };
+    let arc = require_some!(arc_between(first, second, middle));
+    let midpoint = require_some!(cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
+            ctx,
+            geometry,
+            f64::midpoint(arc[0], arc[1]),
+        ))?
+    )?);
+    let PeriodicConicFrame { radii, .. } = require_some!(periodic_conic_frame(geometry));
     let scale = radii.into_iter().fold(1.0, f64::max);
-    let matches_interior = |range: [f64; 2]| -> Result<bool, cadmpeg_core::CodecError> {
-        Ok(
-            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::curve_point(
-                    ctx,
-                    geometry,
-                    f64::midpoint(range[0], range[1]),
-                ),
-            )?)?
-            .is_some_and(|point| {
-                let point = [point.x, point.y, point.z];
-                dot(
-                    std::array::from_fn(|index| point[index] - interior[index]),
-                    std::array::from_fn(|index| point[index] - interior[index]),
-                )
-                .sqrt()
-                    <= EPS_AGREE * scale
-            }),
-        )
-    };
-    let selected = match (matches_interior(first_arc)?, matches_interior(second_arc)?) {
-        (true, false) => first_arc,
-        (false, true) => second_arc,
-        _ => return Ok(None),
-    };
-    Ok((selected[1] - selected[0] > EPS_NEAR_ZERO).then_some(selected))
+    let gap = midpoint.get().distance(Point3::from(interior));
+    Ok((gap <= EPS_AGREE * scale).then_some(arc))
 }
 
 /// Orient a periodic conic so that `range` starts at `points[0]`. An arc that
@@ -796,51 +768,25 @@ pub(in crate::decode) fn periodic_conic_edge_parameter_range_containing(
     let PeriodicConicFrame {
         center,
         normal,
-        x_axis,
-        y_axis,
         radii,
+        ..
     } = periodic_conic_frame(geometry)?;
+    let conic = geometry.solved()?;
     let scale = radii.into_iter().fold(1.0, f64::max);
-    let parameter = |point: [f64; 3]| -> Option<f64> {
+    let angle = |point: [f64; 3]| -> Option<f64> {
         let relative = std::array::from_fn(|index| point[index] - center[index]);
         let plane_distance = dot(relative, normal).abs();
-        let x = dot(relative, x_axis) / radii[0];
-        let y = dot(relative, y_axis) / radii[1];
+        let point = Point3::from(point);
+        let [x, y] = conic_offsets(conic, point)?;
         let residual = (x.mul_add(x, y * y) - 1.0).abs();
         (plane_distance <= tolerance * scale && residual <= tolerance)
-            .then(|| canonical_angle(y.atan2(x)))
+            .then(|| conic_angle(conic, point))?
     };
-    let [Some(first), Some(second), Some(interior)] =
-        [points[0], points[1], interior].map(parameter)
+    let [Some(first), Some(second), Some(interior)] = [points[0], points[1], interior].map(angle)
     else {
         return None;
     };
-    let increasing = |start: f64, end: f64| {
-        [
-            start,
-            if end < start {
-                end + std::f64::consts::TAU
-            } else {
-                end
-            },
-        ]
-    };
-    let first_arc = increasing(first, second);
-    let second_arc = if (first - second).abs() <= EPS_NEAR_ZERO {
-        [first, first + std::f64::consts::TAU]
-    } else {
-        increasing(second, first)
-    };
-    let contains = |arc: [f64; 2]| {
-        let lifted =
-            interior + ((arc[0] - interior) / std::f64::consts::TAU).ceil() * std::f64::consts::TAU;
-        lifted > arc[0] + EPS_NEAR_ZERO && lifted < arc[1] - EPS_NEAR_ZERO
-    };
-    match (contains(first_arc), contains(second_arc)) {
-        (true, false) => Some(first_arc),
-        (false, true) => Some(second_arc),
-        _ => None,
-    }
+    arc_between(first, second, interior)
 }
 
 pub(in crate::decode) fn full_periodic_conic_edge_parameter_range(
@@ -848,17 +794,8 @@ pub(in crate::decode) fn full_periodic_conic_edge_parameter_range(
     point: [f64; 3],
 ) -> Option<[f64; 2]> {
     curve_contains_points(geometry, [point, point]).then_some(())?;
-    let PeriodicConicFrame {
-        center,
-        x_axis,
-        y_axis,
-        radii,
-        ..
-    } = periodic_conic_frame(geometry)?;
-    let relative = std::array::from_fn(|index| point[index] - center[index]);
-    let start =
-        canonical_angle((dot(relative, y_axis) / radii[1]).atan2(dot(relative, x_axis) / radii[0]));
-    Some([start, start + std::f64::consts::TAU])
+    let angle = conic_angle(geometry.solved()?, Point3::from(point))?;
+    forward_range([angle; 2], IncreasingParameterInterval::TURN, 0.0)
 }
 
 #[cfg(test)]

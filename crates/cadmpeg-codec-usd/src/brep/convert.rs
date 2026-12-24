@@ -14,7 +14,7 @@ use super::{
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
 use cadmpeg_core::parallelism::{Ordered, Schedule};
-use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
+use cadmpeg_ir::geometry::nurbs::arc::{parabola_poles, RationalArc};
 use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::reflected_knots;
@@ -24,7 +24,7 @@ mod torus_band;
 
 /// The most rational quadratic spans of one arc.
 // resource-cap: MAX_ARC_SPANS = N
-pub(super) const MAX_ARC_SPANS: u32 = 4096;
+pub(super) const MAX_ARC_SPANS: u32 = 1 << 16;
 /// Relative slack of a parameter box over the parameters it holds.
 const BOX_MARGIN: f64 = 1e-6;
 /// Relative difference within which an arc sweep is a full turn.
@@ -220,24 +220,16 @@ pub(crate) fn analytic_curve(
         )?,
         CurveKind::Parabola => {
             let focal = param(0)?;
-            let at = |t: f64| {
-                add(
-                    origin,
-                    add(
-                        scaled(x_axis, focal * t * t),
-                        scaled(y_axis, 2.0 * focal * t),
-                    ),
-                )
-            };
-            let tangent = add(
-                scaled(x_axis, 2.0 * focal * start),
-                scaled(y_axis, 2.0 * focal),
+            let poles = parabola_poles(
+                origin,
+                scaled(x_axis, focal),
+                scaled(y_axis, focal),
+                [start, end],
             );
-            let middle = add(at(start), scaled(tangent, (end - start) / 2.0));
             (
                 NurbsCurveRecord {
                     order: 3,
-                    points: vec![at(start), middle, at(end)],
+                    points: poles.to_vec(),
                     weights: vec![1.0, 1.0, 1.0],
                     knots: vec![start, start, start, end, end, end],
                     form: Form::Open,
@@ -1408,17 +1400,26 @@ fn inverse(surface: &AnalyticSurface, point: V3, guide: [f64; 2]) -> Option<[f64
         let turns = ((near - angle) / std::f64::consts::TAU).round();
         angle + turns * std::f64::consts::TAU
     };
+    let param = |position: usize| surface.params.get(position).copied();
+    // A section of negative radius has at `u` the point opposite to the one
+    // that a positive radius has there.
+    let side = match surface.kind {
+        SurfaceKind::Cone => 1.0_f64.copysign(param(0)? + dz * param(1)?.portable_tan()),
+        SurfaceKind::Cylinder | SurfaceKind::Sphere => 1.0_f64.copysign(param(0)?),
+        _ => 1.0,
+    };
     let u = if on_axis(surface, point) {
         guide[0]
     } else {
-        branch(dy.portable_atan2(dx), guide[0])
+        branch((side * dy).portable_atan2(side * dx), guide[0])
     };
     Some(match surface.kind {
         SurfaceKind::Cylinder | SurfaceKind::Cone => [u, dz],
-        SurfaceKind::Sphere => [u, dz.portable_atan2(radial)],
+        SurfaceKind::Sphere => [u, (side * dz).portable_atan2(radial)],
         SurfaceKind::Torus => {
-            let major = *surface.params.first()?;
-            [u, branch(dz.portable_atan2(radial - major), guide[1])]
+            let tube = 1.0_f64.copysign(param(1)?);
+            let (across, along) = (tube * (radial - param(0)?), tube * dz);
+            [u, branch(along.portable_atan2(across), guide[1])]
         }
         SurfaceKind::Plane | SurfaceKind::Extrusion | SurfaceKind::Revolution => return None,
     })

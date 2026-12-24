@@ -6,9 +6,11 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, Planar, Sketch, SketchEntity};
 use cadmpeg_ir::design::selection::Picks;
 
+use super::super::{assumed_source_losses, ASSUMED_SOURCE_NOTES};
 use super::*;
 use crate::records::sketch_geometry::{
-    SketchDerivation, SketchDerivationEntityKind, SketchDerivationResolvedSource,
+    SketchDerivation, SketchDerivationAssumedSource, SketchDerivationEntityKind,
+    SketchDerivationResolvedSource,
 };
 
 fn candidate(brep: &str, slot: i64) -> SketchDerivationResolvedSource {
@@ -46,6 +48,36 @@ fn resolve_with_losses(
     occurrence_records: Vec<u32>,
     transform: Option<cadmpeg_ir::transform::Transform>,
 ) -> (Option<Vec<EntityRef>>, Vec<LossNote>) {
+    let occurrences = occurrence_records.clone();
+    let bound = bind(
+        live_faces,
+        &occurrences,
+        transform,
+        (201, 1),
+        |derivation| {
+            derivation.resolved_source = resolved_source;
+            derivation.sibling_candidates = candidates;
+            derivation.sibling_occurrence_records = occurrence_records;
+        },
+    );
+    (bound.resolved, bound.losses)
+}
+
+struct Bound {
+    resolved: Option<Vec<EntityRef>>,
+    marks: Vec<Mark>,
+    losses: Vec<LossNote>,
+}
+
+/// Bind the pick of record `picked` in a sketch with `count` derivations that
+/// `fill` completes.
+fn bind(
+    live_faces: &[&str],
+    occurrence_records: &[u32],
+    transform: Option<cadmpeg_ir::transform::Transform>,
+    (picked, count): (u32, usize),
+    fill: impl FnOnce(&mut SketchDerivation),
+) -> Bound {
     let sketch_id = SketchId::mint("f3d:model:sketch#1").unwrap();
     let f1 = FeatureId::mint("f3d:model:feature#1").unwrap();
     let f2 = FeatureId::mint("f3d:model:feature#2").unwrap();
@@ -144,7 +176,7 @@ fn resolve_with_losses(
                                     "target": {"kind": "native", "value": {}},
                                     "native": {
                                         "codec": "f3d",
-                                        "value": {"kind": "integers", "value": [201]}
+                                        "value": {"kind": "integers", "value": [picked]}
                                     }
                                 }]
                             }
@@ -168,7 +200,7 @@ fn resolve_with_losses(
     records
         .design_parameter_scopes
         .push(scope_at(DesignFeatureKind::Sketch, SCOPE));
-    records.sketch_derivations.push(SketchDerivation {
+    let mut derivation = SketchDerivation {
         id: format!("{STREAM}:sketch-derivation#100"),
         record_index: 100,
         byte_offset: 100,
@@ -178,11 +210,14 @@ fn resolve_with_losses(
         sketch_reference: SCOPE,
         source_reference: 200,
         results: vec![Some(1)],
-        resolved_source,
+        resolved_source: None,
         resolved_sketch_source: None,
-        sibling_candidates: candidates,
-        sibling_occurrence_records: occurrence_records,
-    });
+        sibling_candidates: Vec::new(),
+        sibling_occurrence_records: Vec::new(),
+        assumed_source: None,
+    };
+    fill(&mut derivation);
+    records.sketch_derivations = vec![derivation; count];
     let mut marks = Vec::new();
     let mut losses = Vec::new();
     resolve(
@@ -207,7 +242,11 @@ fn resolve_with_losses(
     let Picks::Named(members) = &drv.source.picks else {
         panic!("expected named");
     };
-    (members.as_slice()[0].resolved.clone(), losses)
+    Bound {
+        resolved: members.as_slice()[0].resolved.clone(),
+        marks,
+        losses,
+    }
 }
 
 fn run_resolve(
@@ -248,6 +287,122 @@ fn sibling_candidates_bind_unique_live_and_reject_ambiguous_or_dead() {
         run_resolve_with_model(&[c_live, c_dead], cands, vec![300], Some(rot_tx)),
         None
     );
+}
+
+const LIVE: &str = "f3d:brep/live.smbh/brep:entity#448";
+
+fn bind_assumed(
+    live_faces: &[&str],
+    occurrence_records: &[u32],
+    transform: Option<cadmpeg_ir::transform::Transform>,
+    brep: &str,
+) -> Bound {
+    bind_shared(live_faces, occurrence_records, transform, brep, 1)
+}
+
+/// Bind the pick of a selection record that `count` derivations use.
+fn bind_shared(
+    live_faces: &[&str],
+    occurrence_records: &[u32],
+    transform: Option<cadmpeg_ir::transform::Transform>,
+    brep: &str,
+    count: usize,
+) -> Bound {
+    let pick = (200, count);
+    bind(
+        live_faces,
+        occurrence_records,
+        transform,
+        pick,
+        |derivation| {
+            derivation.assumed_source = Some(SketchDerivationAssumedSource {
+                source: candidate(brep, 448),
+                occurrence_records: occurrence_records.to_vec(),
+            });
+        },
+    )
+}
+
+fn assumed_notes(losses: &[LossNote]) -> usize {
+    let code = F3dLossCode::DesignSketchDerivationSourceAssumed.kind();
+    losses.iter().filter(|loss| loss.code == code).count()
+}
+
+#[test]
+fn an_assumed_source_binds_as_inferred_with_a_note_that_names_its_derivation() {
+    let bound = bind_assumed(&[LIVE], &[], None, "live.smbh");
+    assert_eq!(
+        bound.resolved,
+        Some(vec![EntityRef::Face(FaceId::mint(LIVE).unwrap())])
+    );
+    assert_eq!(
+        bound
+            .marks
+            .iter()
+            .map(|mark| mark.exactness)
+            .collect::<Vec<_>>(),
+        [Exactness::Inferred]
+    );
+    assert_eq!(assumed_notes(&bound.losses), 1);
+    assert!(bound.losses.iter().any(|loss| {
+        loss.message
+            .contains(&format!("{STREAM}:sketch-derivation#100 "))
+    }));
+}
+
+#[test]
+fn an_assumed_source_that_is_not_live_stays_native_with_no_note() {
+    let bound = bind_assumed(&[], &[], None, "live.smbh");
+    assert_eq!(bound.resolved, None);
+    assert!(bound.marks.is_empty());
+    assert_eq!(assumed_notes(&bound.losses), 0);
+}
+
+#[test]
+fn a_selection_that_two_derivations_use_gives_no_assumed_source() {
+    let bound = bind_shared(&[LIVE], &[], None, "live.smbh", 2);
+    assert_eq!(bound.resolved, None);
+    assert_eq!(assumed_notes(&bound.losses), 0);
+}
+
+#[test]
+fn an_assumed_source_of_an_occurrence_needs_its_component_in_place() {
+    let identity = cadmpeg_ir::transform::Transform::identity();
+    let moved = cadmpeg_ir::transform::Transform::affine([
+        [1.0, 0.0, 0.0, 40.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .unwrap();
+    assert!(bind_assumed(&[LIVE], &[300], Some(identity), "live.smbh")
+        .resolved
+        .is_some());
+    for (occurrences, transform, brep) in [
+        (vec![300], moved, "live.smbh"),
+        (vec![300, 301], identity, "live.smbh"),
+        (vec![300], identity, "other.smbh"),
+    ] {
+        let live = LIVE.replace("live.smbh", brep);
+        let bound = bind_assumed(&[&live], &occurrences, Some(transform), brep);
+        assert_eq!(bound.resolved, None, "{occurrences:?} {brep}");
+        assert_eq!(assumed_notes(&bound.losses), 0);
+    }
+}
+
+#[test]
+fn assumed_sources_past_the_limit_share_one_note() {
+    let names = (0..ASSUMED_SOURCE_NOTES + 3)
+        .map(|index| format!("derivation-{index:02}"))
+        .collect::<Vec<_>>();
+    let losses = |count: usize| {
+        assumed_source_losses(&names.iter().take(count).map(String::as_str).collect())
+    };
+    assert!(losses(0).is_empty());
+    assert_eq!(losses(2).len(), 2);
+    assert_eq!(losses(ASSUMED_SOURCE_NOTES).len(), ASSUMED_SOURCE_NOTES);
+    let all = losses(names.len());
+    assert_eq!(all.len(), ASSUMED_SOURCE_NOTES + 1);
+    assert!(all.last().unwrap().message.starts_with("3 further"));
 }
 
 #[test]

@@ -10,9 +10,7 @@ use super::geometry::{
     declared_unit_vector, entry_transform, source_object, unit_vector, DeclaredInterval,
     ProjectionOutcome,
 };
-use super::nurbs_controls::{
-    bezier_blends, bezier_span_count, homogeneous_bezier_extraction, MAX_BEZIER_BLENDS,
-};
+use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::directory::DirectoryEntry;
@@ -24,7 +22,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::bezier::{
-    boundaries_within_resolution, positive_controls, HomogeneousBezierSpan,
+    boundaries_within_resolution, homogeneous_spans, positive_controls, split,
+    HomogeneousBezierSpan,
 };
 use cadmpeg_ir::geometry::nurbs::{
     KnotVector, NurbsCurve, NurbsError, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis,
@@ -45,7 +44,7 @@ use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
-const EPS_SURFACES_SIMILARITY_ORIENTATION_E10: f64 = 1.0e-10;
+const EPS_PLACEMENT_SIMILARITY: f64 = 1.0e-10;
 
 // resource-cap: MAX_SURFACE_POLES = 2
 const MAX_SURFACE_POLES: usize = 1_000_000;
@@ -167,41 +166,10 @@ fn tabulated_directrix_type_allowed(
     )
 }
 
+/// The sign of the determinant of a placement that is a similarity.
 fn similarity_orientation(transform: cadmpeg_ir::transform::Transform) -> Option<f64> {
-    let rows = transform.affine_rows();
-    let scale = rows
-        .iter()
-        .flat_map(|row| &row[..3])
-        .fold(0.0_f64, |scale, value| scale.max(value.abs()));
-    if scale == 0.0 {
-        return None;
-    }
-    let column = |index| {
-        Vector3::new(
-            rows[0][index] / scale,
-            rows[1][index] / scale,
-            rows[2][index] / scale,
-        )
-    };
-    let [x, y, z] = [column(0), column(1), column(2)];
-    let squared_scale = x.dot(x);
-    if !squared_scale.is_finite() || squared_scale <= 0.0 {
-        return None;
-    }
-    let tolerance = squared_scale * EPS_SURFACES_SIMILARITY_ORIENTATION_E10;
-    if (y.dot(y) - squared_scale).abs() > tolerance
-        || (z.dot(z) - squared_scale).abs() > tolerance
-        || x.dot(y).abs() > tolerance
-        || x.dot(z).abs() > tolerance
-        || y.dot(z).abs() > tolerance
-    {
-        return None;
-    }
-    let determinant = x.dot(y.cross(z));
-    let determinant_tolerance =
-        squared_scale.sqrt() * squared_scale * EPS_SURFACES_SIMILARITY_ORIENTATION_E10;
-    (determinant.is_finite() && determinant.abs() > determinant_tolerance)
-        .then(|| determinant.signum())
+    let similarity = transform.similarity(EPS_PLACEMENT_SIMILARITY)?;
+    Some(if similarity.mirrored { -1.0 } else { 1.0 })
 }
 
 fn constant_speed_curve(geometry: &CurveGeometry) -> bool {
@@ -458,48 +426,12 @@ fn curve_geometry<'a>(ir: &'a CadIr, curve_id: &CurveId) -> Option<&'a CurveGeom
         .map(|curve| &curve.geometry)
 }
 
-fn homogeneous_bezier_spans(
-    curve: &NurbsCurve,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<HomogeneousBezierSpan>>, CodecError> {
-    let Ok(degree) = usize::try_from(curve.degree()) else {
-        return Ok(None);
-    };
-    let count = curve.pole_count();
-    let weights = if curve.pole_rows().weight_at(0).is_some() {
-        if (0..count).any(|index| {
-            curve
-                .pole_rows()
-                .weight_at(index)
-                .is_none_or(|weight| weight <= 0.0)
-        }) {
-            return Ok(None);
-        }
-        let mut weights = Vec::new();
-        for index in 0..count {
-            let weight = curve
-                .pole_rows()
-                .weight_at(index)
-                .ok_or_else(|| CodecError::malformed("surface closure weight is missing"))?;
-            weights.push(weight);
-        }
-        Some(weights)
-    } else {
-        None
-    };
-    let mut points = Vec::new();
-    for index in 0..count {
-        points.push(
-            curve
-                .pole_rows()
-                .point_at(index)
-                .ok_or_else(|| CodecError::malformed("surface closure pole is missing"))?,
-        );
-    }
-    let Some(controls) = positive_controls(&points, weights.as_deref()) else {
-        return Ok(None);
-    };
-    homogeneous_bezier_extraction(ctx, degree, curve.knots(), &controls)
+/// The Bézier spans of `curve`, or `None` where a weight is not positive.
+fn homogeneous_bezier_spans(curve: &NurbsCurve) -> Option<Vec<HomogeneousBezierSpan>> {
+    let weights = curve.pole_rows().weights();
+    let controls = positive_controls(&curve.control_points(), weights.as_deref())?;
+    let degree = usize::try_from(curve.degree()).ok()?;
+    homogeneous_spans(degree, curve.knots(), &controls)
 }
 
 fn bernstein_binomial(n: usize, k: usize) -> Option<f64> {
@@ -603,27 +535,7 @@ fn split_homogeneous_bezier_span(
     if !parameter.is_finite() || parameter <= 0.0 || parameter >= 1.0 {
         return None;
     }
-    // De Casteljau's levels, keeping only the level ends the halves use.
-    let mut level = span.controls.clone();
-    let mut left = Vec::new();
-    let mut right = Vec::new();
-    left.push(*level.first()?);
-    right.push(*level.last()?);
-    while level.len() > 1 {
-        for index in 0..level.len() - 1 {
-            let (first, second) = (level[index], level[index + 1]);
-            level[index] = std::array::from_fn(|axis| {
-                (1.0 - parameter) * first[axis] + parameter * second[axis]
-            });
-        }
-        level.pop();
-        if level.iter().flatten().any(|value| !value.is_finite()) {
-            return None;
-        }
-        left.push(*level.first()?);
-        right.push(*level.last()?);
-    }
-    right.reverse();
+    let [left, right] = split(&span.controls, parameter);
     Some((
         HomogeneousBezierSpan {
             domain: [span.domain[0], cut],
@@ -703,46 +615,19 @@ fn partition_homogeneous_spans(
 fn aligned_homogeneous_spans(
     first: &NurbsCurve,
     second: &NurbsCurve,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<(HomogeneousBezierSpan, HomogeneousBezierSpan)>>, CodecError> {
-    let Some(first_extraction) = homogeneous_bezier_spans(first, ctx)? else {
-        return Ok(None);
-    };
-    let first_spans = &*first_extraction;
-    let Some(second_extraction) = homogeneous_bezier_spans(second, ctx)? else {
-        return Ok(None);
-    };
-    let second_spans = &*second_extraction;
-    let (Some(first_domain), Some(second_domain)) = (
-        homogeneous_span_domain(first_spans),
-        homogeneous_span_domain(second_spans),
-    ) else {
-        return Ok(None);
-    };
-    let Some(mut boundaries) = normalized_span_boundaries(first_spans, first_domain) else {
-        return Ok(None);
-    };
-    let Some(second_boundaries) = normalized_span_boundaries(second_spans, second_domain) else {
-        return Ok(None);
-    };
-
-    boundaries.extend(second_boundaries);
+) -> Option<Vec<(HomogeneousBezierSpan, HomogeneousBezierSpan)>> {
+    let first_spans = homogeneous_bezier_spans(first)?;
+    let second_spans = homogeneous_bezier_spans(second)?;
+    let first_domain = homogeneous_span_domain(&first_spans)?;
+    let second_domain = homogeneous_span_domain(&second_spans)?;
+    let mut boundaries = normalized_span_boundaries(&first_spans, first_domain)?;
+    boundaries.extend(normalized_span_boundaries(&second_spans, second_domain)?);
     boundaries.sort_by(f64::total_cmp);
     boundaries.dedup();
-    let Some(first_spans) = partition_homogeneous_spans(first_spans, first_domain, &boundaries)
-    else {
-        return Ok(None);
-    };
-    let Some(second_spans) = partition_homogeneous_spans(second_spans, second_domain, &boundaries)
-    else {
-        return Ok(None);
-    };
-    if first_spans.len() != second_spans.len() {
-        return Ok(None);
-    }
-    let mut pairs = Vec::new();
-    pairs.extend(first_spans.into_iter().zip(second_spans));
-    Ok(Some(pairs))
+    let first_spans = partition_homogeneous_spans(&first_spans, first_domain, &boundaries)?;
+    let second_spans = partition_homogeneous_spans(&second_spans, second_domain, &boundaries)?;
+    (first_spans.len() == second_spans.len())
+        .then(|| first_spans.into_iter().zip(second_spans).collect())
 }
 
 fn projectively_shared_weights(
@@ -842,7 +727,6 @@ fn revolution_pole_count_exceeds_limit(generatrix_count: usize, angular_controls
 fn ruled_surface_carrier(
     first: &NurbsCurve,
     second: &NurbsCurve,
-    ctx: &DecodeContext<'_>,
 ) -> Result<Option<NurbsSurface>, cadmpeg_core::CodecError> {
     if first.degree() == second.degree()
         && first.knots() == second.knots()
@@ -856,7 +740,7 @@ fn ruled_surface_carrier(
             return same_basis_ruled_surface(first, second, &weights).map(Some);
         }
     }
-    let lanes = ruled_surface_span_lanes(first, second, ctx)?;
+    let lanes = ruled_surface_span_lanes(first, second)?;
     let Some((degree, u_knots, control_points, weights)) = lanes else {
         return Ok(None);
     };
@@ -914,7 +798,6 @@ type RuledSpanLanes = (u32, Vec<f64>, Vec<FinitePoint3>, Option<Vec<PositiveReal
 fn ruled_surface_span_lanes(
     first: &NurbsCurve,
     second: &NurbsCurve,
-    ctx: &DecodeContext<'_>,
 ) -> Result<Option<RuledSpanLanes>, CodecError> {
     let (Ok(first_degree), Ok(second_degree)) = (
         usize::try_from(first.degree()),
@@ -938,7 +821,7 @@ fn ruled_surface_span_lanes(
             "IGES ruled carrier of degree {degree} aligns up to {aligned_spans} Bézier spans, which exceeds MAX_BEZIER_BLENDS"
         )));
     }
-    let Some(spans) = aligned_homogeneous_spans(first, second, ctx)? else {
+    let Some(spans) = aligned_homogeneous_spans(first, second) else {
         return Ok(None);
     };
     let first_binomials = bernstein_binomial_row(first_degree);
@@ -1036,51 +919,38 @@ fn homogeneous_curve_boundary_matches(
     second: &NurbsCurve,
     range: [f64; 2],
     resolution: f64,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<bool>, CodecError> {
+) -> Option<bool> {
     if !resolution.is_finite()
         || resolution < 0.0
         || !range[0].is_finite()
         || !range[1].is_finite()
         || range[0] >= range[1]
     {
-        return Ok(None);
+        return None;
     }
-    let Some(first_extraction) = homogeneous_bezier_spans(first, ctx)? else {
-        return Ok(None);
-    };
-    let first_spans = &*first_extraction;
-    let Some(second_extraction) = homogeneous_bezier_spans(second, ctx)? else {
-        return Ok(None);
-    };
-    let second_spans = &*second_extraction;
+    let first_spans = homogeneous_bezier_spans(first)?;
+    let second_spans = homogeneous_bezier_spans(second)?;
     if first.degree() != second.degree()
         || first.knots() != second.knots()
         || first_spans.len() != second_spans.len()
     {
-        return Ok(None);
+        return None;
     }
-    for (first_span, second_span) in first_spans.iter().zip(second_spans) {
+    for (first_span, second_span) in first_spans.iter().zip(&second_spans) {
         if first_span.domain[1] <= range[0] || first_span.domain[0] >= range[1] {
             continue;
         }
         if first_span.domain != second_span.domain {
-            return Ok(None);
+            return None;
         }
-        let Some(within_resolution) =
-            boundaries_within_resolution(&first_span.controls, &second_span.controls, resolution)
-        else {
-            return Ok(None);
-        };
-        if !within_resolution {
-            return Ok(Some(false));
+        if !boundaries_within_resolution(&first_span.controls, &second_span.controls, resolution)? {
+            return Some(false);
         }
     }
-    Ok(Some(true))
+    Some(true)
 }
 
 pub(crate) fn surface_boundary_is_closed(
-    ctx: &DecodeContext<'_>,
     admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
     surface: &NurbsSurface,
     fixed_axis: SurfaceParameterAxis,
@@ -1098,7 +968,12 @@ pub(crate) fn surface_boundary_is_closed(
     else {
         return Ok(None);
     };
-    homogeneous_curve_boundary_matches(&first, &second, varying_range, resolution, ctx)
+    Ok(homogeneous_curve_boundary_matches(
+        &first,
+        &second,
+        varying_range,
+        resolution,
+    ))
 }
 
 /// The turn of a surface of revolution, on knots that are angles. A sweep that
@@ -1642,7 +1517,6 @@ fn stage_type128_entry(
         ),
     ] {
         let Some(actual) = surface_boundary_is_closed(
-            ctx,
             cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
             &surface,
             fixed_axis,
@@ -2032,7 +1906,7 @@ pub(super) fn project(
                 continue;
             }
         }
-        let carrier = ruled_surface_carrier(&first, &second, ctx);
+        let carrier = ruled_surface_carrier(&first, &second);
         let surface = match ruled_carrier_or_loss(carrier)? {
             Ok(surface) => surface,
             Err(message) => {

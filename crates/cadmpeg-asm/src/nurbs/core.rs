@@ -189,6 +189,9 @@ impl<'a> Opening<'a> {
         else {
             return None;
         };
+        if toks::marker_at(scope, 1).is_some() {
+            return None;
+        }
         let revision = matches!(fields.first(), Some(Token::Long(revision)) if *revision > 0);
         let form = matches!(fields.get(usize::from(revision)), Some(Token::Enum(_)));
         let next = 2 + usize::from(revision) + usize::from(form);

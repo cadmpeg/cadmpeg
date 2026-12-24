@@ -32,11 +32,11 @@ pub use name_references::NameReferences;
 pub(crate) use readers::attribute_record_end;
 pub use readers::{
     attribute_definitions, attribute_definitions_in, entity_51_records, entity_51_records_in,
-    field_names_record_at, field_names_records, field_names_records_in, omitted_entity_51_xmts,
-    omitted_entity_51_xmts_in, referenced_value_record_offsets, referenced_value_records,
-    referenced_value_records_in, referenced_value_xmts, terminated_nodes, AttributeDefinition,
-    Entity51Record, FieldNamesRecord, LegalOwnerFlags,
+    field_names_record_at, field_names_records, field_names_records_in,
+    referenced_value_record_offsets, referenced_value_records, referenced_value_records_in,
+    referenced_value_xmts, terminated_nodes, AttributeDefinition, Entity51Record, FieldNamesRecord,
+    LegalOwnerFlags,
 };
 pub use unicode_value::UnicodeValue;
-pub use value_records::value_record_candidates;
 pub(crate) use value_records::EntityValueRecords;
+pub use value_records::{real_values_at, value_record_candidates};

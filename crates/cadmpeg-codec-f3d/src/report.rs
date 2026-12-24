@@ -72,9 +72,7 @@ pub(crate) fn build_decode_report(
 /// Classify the document and every kernel carrier without refusing on a layer
 /// identity collision. Returns the layer set and any recoverable
 /// classification loss.
-pub(crate) fn classify_layers(
-    scan: &ContainerScan<'_>,
-) -> Result<(DialectLayers, Vec<LossNote>), cadmpeg_core::CodecError> {
+pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> (DialectLayers, Vec<LossNote>) {
     let primary = scan.kind.dialect().clone();
     let mut layers = DialectLayers::of(primary);
     let mut losses = Vec::new();
@@ -111,7 +109,7 @@ pub(crate) fn classify_layers(
         };
         add_layer(cadmpeg_asm::dialect::classify_layer(header, name, instance));
     }
-    Ok((layers, losses))
+    (layers, losses)
 }
 
 /// Constructs the document's source metadata once from route-owned identity.
@@ -127,7 +125,7 @@ pub(crate) fn classify_document(
 ) -> Result<SourceMeta, cadmpeg_core::CodecError> {
     let dialects = match scope {
         ReportScope::Standalone => {
-            let (dialects, mut losses) = classify_layers(scan)?;
+            let (dialects, mut losses) = classify_layers(scan);
             losses.extend(crate::dialect::dialect_losses(&dialects));
             losses.append(&mut body.losses);
             body.losses = losses;
@@ -146,7 +144,7 @@ pub(crate) fn classify_document(
 pub(crate) fn build_inspection_summary(
     scan: &ContainerScan<'_>,
 ) -> Result<ContainerSummary, cadmpeg_core::CodecError> {
-    let (layers, mut losses) = classify_layers(scan)?;
+    let (layers, mut losses) = classify_layers(scan);
     losses.extend(crate::dialect::dialect_losses(&layers));
     let mut summary = crate::container::summarize(scan, layers);
     header_losses(scan, &mut losses)?;

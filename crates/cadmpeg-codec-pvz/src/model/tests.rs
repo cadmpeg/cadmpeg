@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use cadmpeg_core::decode::ResourceDimension;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use super::{definitions, display_geometry, occurrences, placement, Placed};
@@ -45,7 +47,7 @@ fn expand_within(structure: &Structure, max_occurrences: usize) -> (CadIr, Vec<L
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
-    definitions(&ctx, structure, &mut ir, &mut losses).unwrap();
+    definitions(&ctx, structure, &mut ir).unwrap();
     occurrences(&ctx, structure, max_occurrences, &mut ir, &mut losses).unwrap();
     (ir, losses)
 }
@@ -105,15 +107,22 @@ fn basis_vectors_are_matrix_columns_and_their_length_is_the_scale() {
 }
 
 #[test]
-fn a_unit_basis_keeps_its_stored_values() {
+fn a_rounded_unit_basis_gives_the_nearest_rigid_transform() {
     let turn = [0.6, 0.8, 0.0, -0.8, 0.6, 0.0, 0.0, 0.0, 1.000_000_1];
-    let (rows, scale) = rows(&placement(&Placement {
+    let Placed::Similarity(rigid, scale) = placement(&Placement {
         translation: None,
         basis: Some(turn),
-    }));
-    assert_eq!(rows[0], [0.6, -0.8, 0.0, 0.0]);
-    assert_eq!(rows[2], [0.0, 0.0, 1.000_000_1, 0.0]);
-    assert_eq!(scale, 1.0);
+    }) else {
+        panic!("a rounded rotation");
+    };
+    let exact = Transform::affine([
+        [0.6, -0.8, 0.0, 0.0],
+        [0.8, 0.6, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .unwrap();
+    assert!(rigid.agrees_with(exact, 0.0, 1.0e-9));
+    assert_eq!(scale.get(), 1.0);
 }
 
 #[test]
@@ -390,7 +399,7 @@ fn the_document_root_over_several_leaf_tops_is_charged_once() {
             .expect("empty root fits the service input limit");
         let mut ir = CadIr::empty();
         let mut losses = Vec::new();
-        definitions(&ctx, &tops, &mut ir, &mut losses)?;
+        definitions(&ctx, &tops, &mut ir)?;
         occurrences(&ctx, &tops, LIMIT, &mut ir, &mut losses)?;
         Ok::<_, CodecError>(ir)
     };
@@ -434,8 +443,7 @@ fn a_shared_name_is_charged_each_time_it_enters_the_model() {
     assert!(retained_refusal(&definitions(
         &ctx,
         &structure(shared),
-        &mut ir,
-        &mut losses
+        &mut ir
     )));
 
     let mut root = repeated("ROOT", 1, 2);
@@ -454,7 +462,7 @@ fn a_shared_name_is_charged_each_time_it_enters_the_model() {
 }
 
 #[test]
-fn properties_become_bom_properties_keyed_by_stream() {
+fn every_property_but_the_title_is_an_attribute_keyed_by_stream() {
     let mut root = definition("TOP", &[]);
     for (stream, name, value) in [
         ("", "Title", "Bracket"),
@@ -462,6 +470,9 @@ fn properties_become_bom_properties_keyed_by_stream() {
         ("sbom", "PART_NUMBER", "X"),
         ("", "PART_NUMBER", "again"),
         ("", "PART_NUMBER", "TOP-001"),
+        ("", "Title", "Bracket"),
+        ("", "Title", "Plate"),
+        ("sbom", "Title", "Row"),
         ("", " ", "blank"),
     ] {
         root.properties.push(Property {
@@ -474,16 +485,28 @@ fn properties_become_bom_properties_keyed_by_stream() {
     let definition = &ir.model.product_definitions[0];
     assert_eq!(definition.source_name.as_deref(), Some("TOP"));
     assert_eq!(definition.title.as_deref(), Some("Bracket"));
-    let properties: Vec<_> = definition
-        .bom_properties
+    assert!(definition.bom_properties.is_empty());
+    let target = AttributeTarget::ProductDefinition(definition.id.clone());
+    let attributes: Vec<_> = ir
+        .model
+        .attributes
         .iter()
-        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .filter(|attribute| attribute.target.entity == target)
+        .map(|attribute| (attribute.name.as_str(), attribute.values.as_slice()))
         .collect();
+    let text = |value: &str| [Some(AttributeValue::String(value.to_owned()))];
     assert_eq!(
-        properties,
-        [("PART_NUMBER", "TOP-001"), ("sbom/PART_NUMBER", "X")]
+        attributes,
+        [
+            ("PART_NUMBER", text("TOP-001").as_slice()),
+            ("sbom/PART_NUMBER", text("X").as_slice()),
+            ("PART_NUMBER", text("again").as_slice()),
+            ("Title", text("Plate").as_slice()),
+            ("sbom/Title", text("Row").as_slice()),
+            (" ", text("blank").as_slice()),
+        ]
     );
-    assert_eq!(losses, [PvzLossCode::StructurePropertyKeyDropped.kind()]);
+    assert!(losses.is_empty());
 }
 
 #[test]
@@ -574,6 +597,7 @@ fn placement_defects_and_deep_chains_are_reported() {
     let (ir, losses) = expand(&structure(vec![root, definition("LEAF", &[])]));
     // §8.1: the root definition owns its two children; it has no occurrence.
     assert_eq!(ir.model.occurrences.len(), 2);
+    assert_eq!(ir.model.occurrences[1].transform, None);
     assert_eq!(
         losses,
         [

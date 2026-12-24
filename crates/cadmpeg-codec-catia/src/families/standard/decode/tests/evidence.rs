@@ -1,7 +1,6 @@
 use crate::families::b5::graph::B5Graph;
 use crate::families::b5::graph::B5Profile;
 use crate::families::b5::graph::B5Surface;
-use crate::families::standard::decode::edge_geometry::analytic_surface_uv;
 use crate::families::standard::decode::edge_geometry::attach_free_vertices;
 use crate::families::standard::decode::edge_geometry::build_standard_edge_curve;
 use crate::families::standard::decode::edge_geometry::circle_axis_from_endpoints;
@@ -265,52 +264,7 @@ fn object_evidence_exports_revolution_cache_and_construction() {
 }
 
 #[test]
-fn analytic_surface_uv_accepts_finite_nonzero_carrier_scales() {
-    let tiny = 1e-200;
-    let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-            tiny,
-            std::f64::consts::FRAC_PI_6,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
-    let cone_point = cadmpeg_ir::eval::decode::surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &cone,
-        0.5,
-        1.0,
-    )
-    .expect("cone point")
-    .get();
-    let cone_uv = analytic_surface_uv(&cone, cone_point).expect("cone parameters");
-    assert!((cone_uv.u - 0.5).abs() < 1.0e-12);
-    assert_eq!(cone_uv.v, 1.0);
-
-    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            -tiny,
-        )
-        .expect("valid SphereSurface fixture"),
-    ));
-    let sphere_point = cadmpeg_ir::eval::decode::surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &sphere,
-        0.5,
-        0.25,
-    )
-    .expect("sphere point")
-    .get();
-    let sphere_uv = analytic_surface_uv(&sphere, sphere_point).expect("sphere parameters");
-    assert!(sphere_uv.u.is_finite());
-    assert!((sphere_uv.v - 0.25).abs() < 1.0e-12);
-
+fn a_point_lies_on_a_carrier_with_a_negative_radius() {
     let signed_sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
         cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),

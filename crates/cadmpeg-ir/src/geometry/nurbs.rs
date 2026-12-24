@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NURBS curves, surfaces, pole layouts, and knot invariants.
 
-/// Rational quadratic circular and hyperbolic arcs.
+/// Quadratic circular, hyperbolic and parabolic arcs.
 pub mod arc;
 /// Homogeneous Bezier extraction and boundary certificates.
 pub mod bezier;
@@ -9,6 +9,10 @@ pub mod bezier;
 pub mod bounds;
 /// Crossings, direction, and area of planar curves.
 pub mod crossings;
+/// Exact cuts, degree elevation and joins on homogeneous poles.
+pub mod homogeneous;
+/// The splines of the other solved curves.
+pub mod solved;
 /// Surfaces swept by a profile curve.
 pub mod swept;
 

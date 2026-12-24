@@ -74,9 +74,9 @@ const MAX_UNREAD_NAMES: usize = 16;
 const MAX_LOSS_EXAMPLES: usize = 16;
 /// Extensions of the component files, in the order the decode tries them.
 const EXTENSIONS: [&str; 4] = ["AD_PRT", "AD_ASM", "ad_prt", "ad_asm"];
-/// Tolerance of the checks that a placement is a rigid motion: the length of
-/// each axis, the angle between two axes, and the stored third axis.
-const RIGID_TOLERANCE: f64 = 1e-6;
+/// Largest rounding of the stored axes of a placement
+/// ([`Transform::similarity`]) and of the values that a mate states.
+const AXIS_TOLERANCE: f64 = 1e-6;
 
 /// The state that one expansion shares across its nesting levels.
 #[derive(Debug)]
@@ -312,7 +312,7 @@ fn decode_assembly_with_datums<'a>(
         build
             .losses
             .push(AlibreLossCode::AssemblyPlacementUnreadable.note(format!(
-                "{} inclusion(s) have no readable rigid placement and their occurrences have none: {examples}{}",
+                "{} inclusion(s) have no readable placement and their occurrences have none: {examples}{}",
                 build.unplaced.len(),
                 more(build.unplaced.len())
             )));
@@ -1055,7 +1055,7 @@ fn nested_visibility(target: &OccurrenceId, visible: bool) -> NestedOverride {
 struct Operand {
     connector: JointConnector,
     /// The origin and the z axis of the connector frame in the frame of the
-    /// assembly, when the occurrence has a rigid placement.
+    /// assembly, when the occurrence has a placement.
     world: Option<([f64; 3], [f64; 3])>,
 }
 
@@ -1087,23 +1087,13 @@ fn datum_frame(datum: &Datum) -> Result<Transform, String> {
     .map_err(|why| format!("its frame is not a rigid motion: {why}"))
 }
 
-/// The origin and the z axis of the connector frame `local` of an occurrence
-/// that `placement` places.
-fn world(placement: &Transform, local: &Transform) -> ([f64; 3], [f64; 3]) {
-    let p = placement.affine_rows();
-    let l = local.affine_rows();
-    let apply = |v: [f64; 3]| {
-        [
-            p[0][0] * v[0] + p[0][1] * v[1] + p[0][2] * v[2],
-            p[1][0] * v[0] + p[1][1] * v[1] + p[1][2] * v[2],
-            p[2][0] * v[0] + p[2][1] * v[1] + p[2][2] * v[2],
-        ]
-    };
-    let mut origin = apply([l[0][3], l[1][3], l[2][3]]);
-    for (value, row) in origin.iter_mut().zip(p) {
-        *value += row[3];
-    }
-    (origin, apply([l[0][2], l[1][2], l[2][2]]))
+/// The origin and the unit z axis of the connector frame `local` of an
+/// occurrence that `placement` places.
+fn world(placement: &Transform, local: &Transform) -> Option<([f64; 3], [f64; 3])> {
+    let placed = placement.compose(*local).ok()?;
+    let [_, _, z] = placed.linear_columns();
+    let (origin, z) = (placed.translation().get(), z.unit_nonzero()?);
+    Some(([origin.x, origin.y, origin.z], [z.x, z.y, z.z]))
 }
 
 /// The connector that an operand of a mate names: a datum of the component
@@ -1180,7 +1170,7 @@ fn operand(
         .placement
         .as_ref()
         .and_then(|placement| transform(placement).ok())
-        .map(|placement| world(&placement, &frame));
+        .and_then(|placement| world(&placement, &frame));
     Ok(Operand {
         connector: connector(
             occurrence,
@@ -1311,7 +1301,7 @@ fn mate(
     let (kind, alignment) = match constraint.kind {
         MateKind::Concentric => {
             let (Some((origin0, z0)), Some((origin1, z1))) = (first.world, second.world) else {
-                return Err("an occurrence has no rigid placement to state the axes in".to_owned());
+                return Err("an occurrence has no placement to state the axes in".to_owned());
             };
             // The axes of a concentric mate coincide in the placements of
             // the file: parallel, and the second origin on the first axis.
@@ -1338,9 +1328,7 @@ fn mate(
         }
         kind => {
             let (Some((origin0, z0)), Some((origin1, z1))) = (first.world, second.world) else {
-                return Err(
-                    "an occurrence has no rigid placement to state the planes in".to_owned(),
-                );
+                return Err("an occurrence has no placement to state the planes in".to_owned());
             };
             let alignment = dot(z0, z1);
             if kind == MateKind::Angle {
@@ -1663,53 +1651,33 @@ fn configure(
     Some(ConfigurationId::compose(&namespace, base.id))
 }
 
-/// Whether two values agree within the rigid-motion tolerance; a value that is
+/// Whether two values agree within the axis tolerance; a value that is
 /// not a number agrees with nothing.
 fn near(a: f64, b: f64) -> bool {
-    (a - b).abs() <= RIGID_TOLERANCE
+    (a - b).abs() <= AXIS_TOLERANCE
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// The placement as a rigid transform, in millimetres. The operator maps a
-/// point `p` of the component to `origin + p.x * x + p.y * y + p.z * z`, so
-/// the images of the local axes are the columns of the rotation. The error
-/// names why the placement is not a rigid motion: the Alibre schema allows a
-/// scale and three free axes, and the IR transform carries rotation and
-/// translation only.
+/// The placement of a component, in millimetres. The operator maps a point `p`
+/// of the component to `origin + scale * (p.x * x + p.y * y + p.z * z)`, so the
+/// scaled images of the local axes are the columns of the linear part. The
+/// error names why the operator states no placement.
 fn transform(placement: &Placement) -> Result<Transform, String> {
-    let [x, y, z] = placement.axes;
-    if !near(placement.scale, 1.0) {
-        return Err(format!("scale {}", placement.scale));
-    }
-    for (axis, name) in [(x, "x"), (y, "y"), (z, "z")] {
-        if !near(dot(axis, axis).sqrt(), 1.0) {
-            return Err(format!("the {name} axis is not a unit vector"));
-        }
-    }
-    for (a, b, name) in [(x, y, "x and y"), (x, z, "x and z"), (y, z, "y and z")] {
-        if !near(dot(a, b), 0.0) {
-            return Err(format!("the {name} axes are not orthogonal"));
-        }
-    }
-    let third = cross(x, y);
-    if (0..3).any(|i| !near(third[i], z[i])) {
-        let handed = if dot(third, z) < 0.0 {
-            "a mirror"
-        } else {
-            "not the cross product of the x and y axes"
-        };
-        return Err(format!("the z axis is {handed}"));
-    }
+    let [x, y, z] = placement
+        .axes
+        .map(|axis| axis.map(|value| value * placement.scale));
     let [ox, oy, oz] = placement.origin;
     Transform::affine([
         [x[0], y[0], z[0], ox],
         [x[1], y[1], z[1], oy],
         [x[2], y[2], z[2], oz],
     ])
-    .ok_or_else(|| "a value is not finite".to_owned())
+    .ok_or("a value is not finite")?
+    .component_placement(AXIS_TOLERANCE)
+    .ok_or_else(|| "the images of the axes are not orthogonal and equally long".to_owned())
 }
 
 #[cfg(test)]
@@ -1843,7 +1811,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sheared_mirrored_or_scaled_operator_is_not_a_placement() {
+    fn a_mirrored_or_scaled_operator_is_kept_and_a_sheared_one_is_not() {
         let sheared = transform(&placement(
             [[1.0, 0.0, 0.0], [0.5, 1.0, 0.0], [0.0, 0.0, 1.0]],
             1.0,
@@ -1853,19 +1821,33 @@ mod tests {
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]],
             1.0,
         ))
-        .unwrap_err();
-        assert!(mirrored.contains("mirror"), "{mirrored}");
+        .unwrap();
+        assert_eq!(
+            mirrored.affine_rows(),
+            [
+                [1.0, 0.0, 0.0, 10.0],
+                [0.0, 1.0, 0.0, 20.0],
+                [0.0, 0.0, -1.0, 30.0]
+            ]
+        );
         let scaled = transform(&placement(
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             2.0,
-        ));
-        assert!(scaled.is_err());
+        ))
+        .unwrap();
+        assert_eq!(
+            scaled.affine_rows(),
+            [
+                [2.0, 0.0, 0.0, 10.0],
+                [0.0, 2.0, 0.0, 20.0],
+                [0.0, 0.0, 2.0, 30.0]
+            ]
+        );
         let short = transform(&placement(
             [[0.5, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             1.0,
         ));
         assert!(short.is_err());
-        // A third axis that is orthonormal but not x cross y.
         let third = transform(&placement(
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, f64::NAN]],
             1.0,

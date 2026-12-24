@@ -11,11 +11,11 @@ use super::{
     cacheless_variable_blend_point, model_axis_revolution_jet, model_axis_revolution_point,
     model_linear_sweep_jet, model_linear_sweep_point, model_native_extrusion_jet,
     model_native_extrusion_point, model_native_revolution_jet, model_native_revolution_point,
-    model_ruled_surface_jet, model_sum_surface_jet, offset, placed_jet, placed_reach,
-    record_u_interval, refusal_of, revision_surface_tail_has_current_cache, rolling_ball_jet_point,
-    surface_first_order, surface_jet, sweep_has_current_cache, unit_cross_direction,
-    variable_blend_has_current_cache, vector_sum, EvaluationFailure, ModelEvaluationDepthGuard,
-    ModelEvaluationIdentity, SurfaceFirstOrder, SurfaceJet, UNREACHED_POINT,
+    model_ruled_surface_jet, model_sum_surface_jet, offset, placed_jet, placed_reach, refusal_of,
+    revision_surface_tail_has_current_cache, rolling_ball_jet_point, surface_first_order,
+    surface_jet, sweep_has_current_cache, unit_cross_direction, variable_blend_has_current_cache,
+    vector_sum, EvaluationFailure, ModelEvaluationDepthGuard, ModelEvaluationIdentity,
+    SurfaceFirstOrder, SurfaceJet, UNREACHED_POINT,
 };
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -314,7 +314,7 @@ fn construction_mapping(
 ) -> Result<SurfaceMapping, EvaluationFailure<Point3>> {
     let [u, v] = uv;
     let point_alone = order.order == SurfaceOrder::Point;
-    let carrier_interval = record_u_interval(procedural.record_bounds());
+    let carrier_interval = procedural.directrix_carrier_interval();
     let at = |point: Result<FinitePoint3, EvaluationFailure<Point3>>| {
         point.map(|point| SurfaceMapping::direct(SurfaceJet::at(point)))
     };
