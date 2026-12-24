@@ -2,7 +2,7 @@
 //! Projection of the Alibre feature history into the design layer: one scope,
 //! one ordered timeline, one feature for each state, sketches, and parameters.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
@@ -28,7 +28,7 @@ use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSection, FilletSet,
     FilletSize, Hole, HoleHead, HolePositions, HoleShape, StationAt, Stations, ValueStation,
 };
-use cadmpeg_ir::design::ops::shared::{Interpolation, Limit, Span};
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, BendSpec, Relief, SheetMetalRule};
 use cadmpeg_ir::design::ops::sketch::{
     BoundedCurve, DefiningRole, DistanceAxis, EntityDefinition, EntityRole, Operand, Planar,
@@ -70,7 +70,7 @@ use crate::history::{
     Parameter, ParameterKind, PointRole, Sketch as HistorySketch, SketchAxis, Support, Vec3,
 };
 use crate::loss::AlibreLossCode;
-use crate::radius_law;
+use crate::radius_law::{self, Radius, Stored};
 use crate::selections::Selections;
 
 fn invalid(what: &str) -> CodecError {
@@ -173,9 +173,9 @@ struct Projection<'a> {
     /// The faces that the topology signatures select, where the part stores
     /// them.
     selections: Option<Selections>,
-    /// The positions of the variable fillets whose blend proves a linear
-    /// radius.
-    linear: BTreeSet<usize>,
+    /// What the blend of each variable fillet proves, or why it proves
+    /// nothing, by the position of the fillet.
+    radii: BTreeMap<usize, Result<Radius, &'static str>>,
 }
 
 impl Projection<'_> {
@@ -200,44 +200,98 @@ impl Projection<'_> {
         (!picks.is_empty()).then_some(picks)
     }
 
-    fn fillet_start(&self, signatures: &[String]) -> Option<Picked> {
+    /// The start of the variable fillet at `at` with the edges `signatures`:
+    /// the end that its blend shows to have the first radius, or the end that
+    /// the records give.
+    fn fillet_start(&self, at: usize, signatures: &[String]) -> Option<Picked> {
+        self.shown_start(at)
+            .cloned()
+            .or_else(|| self.recorded_start(signatures))
+    }
+
+    /// The radius that the blend of the variable fillet at `at` proves.
+    fn proven(&self, at: usize) -> Option<&Radius> {
+        self.radii.get(&at)?.as_ref().ok()
+    }
+
+    fn shown_start(&self, at: usize) -> Option<&Picked> {
+        self.proven(at)?.start.as_ref()
+    }
+
+    fn recorded_start(&self, signatures: &[String]) -> Option<Picked> {
         let [signature] = signatures else {
             return None;
         };
         self.selections.as_ref()?.fillet_start(signature)
     }
 
-    /// The positions of the variable fillets whose blend in `ir` proves a
-    /// linear radius.
-    fn linear_fillets(&self, ir: &CadIr) -> Result<BTreeSet<usize>, CodecError> {
-        let mut linear = BTreeSet::new();
-        let Some(selections) = &self.selections else {
-            return Ok(linear);
-        };
+    /// What the blend of each variable fillet proves in `ir`.
+    fn variable_radii(
+        &self,
+        ir: &CadIr,
+    ) -> Result<BTreeMap<usize, Result<Radius, &'static str>>, CodecError> {
+        let mut radii = BTreeMap::new();
         let mut rails = None;
         for (at, feature) in self.history.features.iter().enumerate() {
             let Operation::Fillet {
-                end_radius: Some(_),
+                radius,
+                end_radius: Some(end_radius),
                 edge_signatures,
-                ..
             } = &feature.operation
             else {
                 continue;
             };
-            let proven = radius_law::is_linear(
+            let Some(selections) = &self.selections else {
+                radii.insert(at, Err("the part stores no topology signatures"));
+                continue;
+            };
+            let stored = Stored {
+                fillet: &self.features[at],
+                earlier: &self.features[..at],
+                signatures: edge_signatures,
+                radii: [*radius, *end_radius]
+                    .map(|parameter| self.history.parameters[parameter].value),
+            };
+            let shown = radius_law::prove(
                 rails.get_or_insert_with(|| BlendRails::new(&ir.geometry)),
                 selections,
-                edge_signatures,
-                &self.features[at],
-                &self.features[..at],
+                stored,
                 ir.tolerances.linear.get(),
             )
             .map_err(CodecError::ResourceLimit)?;
-            if proven {
-                linear.insert(at);
+            radii.insert(at, shown);
+        }
+        Ok(radii)
+    }
+
+    /// The fields of the variable fillets that the geometry proves and no
+    /// record states.
+    fn derived_fields(&self) -> Vec<(FeatureId, FieldName)> {
+        let mut fields = Vec::new();
+        for (at, feature) in self.history.features.iter().enumerate() {
+            let Operation::Fillet {
+                edge_signatures, ..
+            } = &feature.operation
+            else {
+                continue;
+            };
+            let Some(radius) = self.proven(at) else {
+                continue;
+            };
+            fields.push((
+                self.features[at].clone(),
+                cadmpeg_ir::field_name!("definition.operation.value.sets.0.section.size.value.law"),
+            ));
+            if radius.start.is_some() && radius.start != self.recorded_start(edge_signatures) {
+                fields.push((
+                    self.features[at].clone(),
+                    cadmpeg_ir::field_name!(
+                        "definition.operation.value.sets.0.section.size.value.chain_start"
+                    ),
+                ));
             }
         }
-        Ok(linear)
+        fields
     }
 
     /// The selection of the face `signature` for a sketch with `frame`: the
@@ -619,9 +673,9 @@ impl Projection<'_> {
                                         })
                                     })
                                     .collect::<Result<_, CodecError>>()?,
-                                law: self.linear.contains(&at).then_some(Interpolation::Linear),
+                                law: self.proven(at).map(|radius| radius.law.clone()),
                                 chain_start: self
-                                    .fillet_start(edge_signatures)
+                                    .fillet_start(at, edge_signatures)
                                     .map(|pick| picks_of(vec![pick], Vec::new()))
                                     .transpose()?,
                             }),
@@ -1246,14 +1300,14 @@ pub(crate) fn project(
         sketches: BTreeMap::new(),
         scope: definition.clone(),
         selections: None,
-        linear: BTreeSet::new(),
+        radii: BTreeMap::new(),
     };
     for feature in &history.features {
         projection.features.push(mint("feature", feature.record)?);
     }
     projection.selections =
         autograph.map(|autograph| Selections::new(ir, autograph, history, &projection.features));
-    projection.linear = projection.linear_fillets(ir)?;
+    projection.radii = projection.variable_radii(ir)?;
     for feature in &history.features {
         match &feature.operation {
             Operation::Sketch(sketch) => {
@@ -1293,43 +1347,36 @@ pub(crate) fn project(
     let variable = history
         .features
         .iter()
-        .filter(|feature| {
+        .enumerate()
+        .filter(|(at, feature)| {
             matches!(
                 &feature.operation,
                 Operation::Fillet {
                     end_radius: Some(_),
                     edge_signatures,
                     ..
-                } if projection.fillet_start(edge_signatures).is_none()
+                } if projection.fillet_start(*at, edge_signatures).is_none()
             )
-        })
-        .map(|feature| feature.name.as_str())
-        .collect::<Vec<_>>();
-    if !variable.is_empty() {
-        notes.push(AlibreLossCode::HistoryVariableFilletDirectionAssumed.note(format!(
-            "variable fillet(s) {} take the radius at attribute 3 at the start of the edge chain, in the stored direction of the first picked edge, which no record checks against the sketch plane",
-            variable.join(", ")
-        )));
-    }
-    let unproven = history
-        .features
-        .iter()
-        .enumerate()
-        .filter(|(at, feature)| {
-            let variable = matches!(
-                &feature.operation,
-                Operation::Fillet {
-                    end_radius: Some(_),
-                    ..
-                }
-            );
-            variable && !projection.linear.contains(at)
         })
         .map(|(_, feature)| feature.name.as_str())
         .collect::<Vec<_>>();
+    if !variable.is_empty() {
+        notes.push(AlibreLossCode::HistoryVariableFilletDirectionAssumed.note(format!(
+            "variable fillet(s) {} take the radius at attribute 3 at the start of the edge chain, in the stored direction of the first picked edge, which neither a record nor the decoded blend checks",
+            variable.join(", ")
+        )));
+    }
+    let unproven = projection
+        .radii
+        .iter()
+        .filter_map(|(at, shown)| {
+            let reason = shown.as_ref().err()?;
+            Some(format!("{} ({reason})", history.features[*at].name))
+        })
+        .collect::<Vec<_>>();
     if !unproven.is_empty() {
         notes.push(AlibreLossCode::HistoryVariableFilletLawUnproven.note(format!(
-            "variable fillet(s) {} state a radius at each end and no law between them, because no record stores the law and the decoded blend does not prove a linear radius",
+            "variable fillet(s) state a radius at each end and no law between them, because no record stores the law and the decoded blend proves none: {}",
             unproven.join(", ")
         )));
     }
@@ -1530,13 +1577,5 @@ pub(crate) fn project(
     ir.design.sketch_entities.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketch_constraints.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(projection
-        .linear
-        .iter()
-        .map(|at| {
-            let law =
-                cadmpeg_ir::field_name!("definition.operation.value.sets.0.section.size.value.law");
-            (projection.features[*at].clone(), law)
-        })
-        .collect())
+    Ok(projection.derived_fields())
 }

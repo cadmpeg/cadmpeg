@@ -3030,7 +3030,11 @@ hold a `CLSID_JAsmReference` object with role `0x40` that no
 and the reference of a repeated copy are not occurrences. The occurrences of
 a pattern are its seed and the references of its copies that are the first of
 their index. Where a copy list or a listed copy does not read, the decoder
-excludes only the references of repeated copies.
+excludes only the references of repeated copies. Where the layout of a pattern
+does not read, the decoder keeps every reference that the copies of that
+pattern name, and excludes only the references of repeated copies of the other
+patterns. It reports each excluded reference with
+`assembly.pattern-copy-excluded`.
 
 ### 9.15 Mirrored occurrences
 

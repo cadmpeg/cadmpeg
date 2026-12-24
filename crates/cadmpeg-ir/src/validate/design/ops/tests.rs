@@ -816,6 +816,7 @@ fn bend() -> BendSpec {
 fn sheet(kind: SheetMetalKind) -> FeatureOperation {
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }))
@@ -875,6 +876,7 @@ fn a_flange_states_one_width_per_edge() {
         rule: None,
         height_datum: None,
         position: None,
+        corner: None,
         outline: None,
     };
     assert_finding(
@@ -1584,6 +1586,7 @@ mod chain_links;
 mod corner_relief;
 mod corner_seam;
 mod drivers;
+mod feature_allowance;
 mod forms;
 mod generators;
 mod hem_span_hole;

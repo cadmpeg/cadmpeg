@@ -251,7 +251,7 @@ fn reference_aware_lane_owners(
         }
         (Some(marked_record_reference(bytes, at.checked_add(crate::layout::current_extrude_face_target_payload::SECOND_SIDE_OFFSET_REFERENCE)?)?),
             Some(marked_record_reference(bytes, at.checked_add(crate::layout::current_extrude_face_target_payload::SECOND_SIDE_TAPER_REFERENCE)?)?))
-    } else if super::extrude::assumes_tapered_through_all(prologue) {
+    } else if super::extrude::is_tapered_through_all(prologue) {
         (
             None,
             marked_record_reference(

@@ -468,6 +468,7 @@ fn project(
         | Operation::Unfold { .. }
         | Operation::Refold => FeatureOperation::SheetMetal(Box::new(SheetMetal {
             kind: sheet_metal::kind(operation, sketches, nodes)?,
+            allowance: None,
             native_options: sheet_metal::native_options(operation)?,
             source_settings: BTreeMap::default(),
         })),

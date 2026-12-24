@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::body::{
     TransformMode, TransformStep, Transformation,
 };
 use cadmpeg_ir::design::ops::shared::Locus;
-use cadmpeg_ir::design::options::{NativeOptions, ProjectionDirection};
+use cadmpeg_ir::design::options::{BooleanOp, NativeOptions, ProjectionDirection};
 use cadmpeg_ir::design::selection::{
     MemberOrder, Members, NativeOwner, PickTarget, Picked, Picks, PrincipalEntity, Selection,
     SetSelection,
@@ -154,7 +154,12 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
         .unwrap_or_else(|| reader.unread_picks("the tool bodies of a combine"));
     let op = match super::swept::source_boolean(reader.record) {
         Some(super::swept::SourceBoolean::Apply(op)) => Some(op),
-        _ => None,
+        Some(super::swept::SourceBoolean::NewBody) => None,
+        None => match reader.context.read.combine_word(reader.record) {
+            Some(0) => Some(BooleanOp::Join),
+            Some(1) => Some(BooleanOp::Cut),
+            _ => None,
+        },
     };
     if op.is_none() {
         reader.unread("the combination of a combine");

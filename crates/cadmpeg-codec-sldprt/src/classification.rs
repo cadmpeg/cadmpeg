@@ -234,11 +234,18 @@ pub(crate) enum TreeNodeRole {
     Tables,
 }
 
-/// Whether the class `name` is that of an extrusion, with a wall or without
-/// one.
-pub(crate) fn is_extrusion_class(name: &str) -> bool {
-    matches!(name, "moBossThin_c" | "moCutThin_c")
-        || native_object_class(name) == NativeClassKind::Extrusion
+/// Whether the classes `left` and `right` are of extrusions, each with a wall
+/// or without one, or of sketches, each planar or spatial.
+pub(crate) fn are_variants(left: &str, right: &str) -> bool {
+    let kind = |name| match name {
+        "moBossThin_c" | "moCutThin_c" => NativeClassKind::Extrusion,
+        _ => native_object_class(name),
+    };
+    let left = kind(left);
+    matches!(
+        left,
+        NativeClassKind::Extrusion | NativeClassKind::ProfileFeature
+    ) && left == kind(right)
 }
 
 /// Resolve a serialized class name through the format-wide object taxonomy.

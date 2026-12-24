@@ -249,6 +249,18 @@ impl<'a> treatment_sets::Records<'a> for ScopeRecords<'_, 'a> {
             .map(|owner| owner.record_index())
     }
 
+    fn scalar_record(&self, scalar: Scalar<'a>) -> Option<u32> {
+        match scalar {
+            Scalar::Owner(record) => self
+                .owners()
+                .iter()
+                .any(|owner| owner.record_index() == record)
+                .then_some(record),
+            Scalar::Lane { record, .. } => Some(record),
+            Scalar::Parameter(_) => None,
+        }
+    }
+
     fn is_edge(&self, record: u32) -> bool {
         self.index.operands.contains(&(self.key(), record))
     }

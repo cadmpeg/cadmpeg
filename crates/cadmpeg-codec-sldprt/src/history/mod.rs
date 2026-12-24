@@ -13,7 +13,7 @@ pub(crate) mod write;
 
 use self::classify::classless_builtin_node;
 
-use crate::classification::is_extrusion_class;
+use crate::classification::are_variants;
 use crate::container::{ContainerScan, Section};
 use crate::records::FeatureSource;
 use crate::records::{
@@ -779,9 +779,9 @@ impl DesignClasses {
         drop_shared(histories);
     }
 
-    /// Give each extrusion the class that the archive walk gives its object, where that is another
-    /// extrusion class than the bound one. A scan reads a class token without the class map, so it
-    /// can take the token of one of these classes for another.
+    /// Give each extrusion and each sketch the class that the archive walk gives its object, where
+    /// that is another class of an extrusion or of a sketch than the bound one. A scan reads a class
+    /// token without the class map, so it can take the token of one of these classes for another.
     fn correct(&self, histories: &mut [FeatureHistory]) {
         let features = histories.iter_mut();
         for feature in features.flat_map(|history| &mut history.features) {
@@ -789,7 +789,7 @@ impl DesignClasses {
                 .source_value()
                 .and_then(|source| self.walked.get(&source));
             if let (Some(bound), Some(walked)) = (feature.input_class.as_deref(), walked) {
-                if is_extrusion_class(bound) && is_extrusion_class(walked) {
+                if are_variants(bound, walked) {
                     feature.input_class = Some(walked.clone());
                 }
             }

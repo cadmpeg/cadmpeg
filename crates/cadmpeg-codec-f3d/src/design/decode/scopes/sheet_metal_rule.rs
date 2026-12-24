@@ -160,7 +160,7 @@ fn scanned_settings_rule(
 }
 
 /// The values of the one frame of rule record `index` that reads.
-pub(super) fn rule_values(
+pub(in crate::design::decode) fn rule_values(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     types: &StreamTypes<'_>,

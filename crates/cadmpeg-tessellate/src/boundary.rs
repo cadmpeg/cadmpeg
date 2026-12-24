@@ -688,6 +688,8 @@ pub(crate) fn trace<'ir>(
             closure = snapped;
         }
     }
+    // A move by whole periods parts the coedges that meet at a pole.
+    span_degenerate(carrier, &mut traced)?;
     Ok(TracedLoop {
         coedges: traced,
         closure,
@@ -1082,7 +1084,12 @@ fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Re
             }
         }
     }
-    // A degenerate coedge runs between the ends of its neighbours.
+    span_degenerate(carrier, traced)
+}
+
+/// Runs each degenerate coedge between the ends of its neighbours, along the
+/// side of the domain that is one point of the surface.
+fn span_degenerate(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Refusal> {
     let count = traced.len();
     for at in 0..count {
         if !traced[at].degenerate {
@@ -1092,11 +1099,15 @@ fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Re
         let after = traced[(at + 1) % count].uv.first().copied();
         let coedge = &mut traced[at];
         if let (Some(before), Some(after)) = (before, after) {
-            let start = coedge.uv.first().copied().unwrap_or(before);
-            coedge.uv = vec![
-                [before[0], carrier.nearest_branch(1, start[1], before[1])],
-                [after[0], carrier.nearest_branch(1, start[1], after[1])],
-            ];
+            let place = coedge.uv.first().copied().unwrap_or(before);
+            let along_v = carrier.singular(place, 1)? && !carrier.singular(place, 0)?;
+            let across = usize::from(!along_v);
+            coedge.uv = [before, after]
+                .map(|mut end| {
+                    end[across] = carrier.nearest_branch(across, place[across], end[across]);
+                    end
+                })
+                .to_vec();
             let point = coedge.points.first().copied();
             if let Some(point) = point {
                 coedge.points = vec![point, point];

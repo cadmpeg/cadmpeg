@@ -432,6 +432,7 @@ fn wall(
                 .first()
                 .map(|rule| rule.id.clone()),
         },
+        allowance: None,
         native_options,
         source_settings: BTreeMap::new(),
     })))
@@ -630,6 +631,7 @@ fn insert_bend(
                 line_face: None,
                 fixed_side: None,
             },
+            allowance: None,
             native_options,
             source_settings: BTreeMap::new(),
         })),

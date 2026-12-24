@@ -710,7 +710,9 @@ fn a_planar_tail_that_marks_a_fixed_line_reads_the_fixed_state() {
         tail.push(1);
         tail.extend_from_slice(&0u32.to_le_bytes());
         tail.push(1);
-        tail.extend_from_slice(&[0; 12]);
+        for channel in [0.0, f32::from(fixed) * 0.4, 0.0] {
+            tail.extend_from_slice(&channel.to_le_bytes());
+        }
         tail.extend_from_slice(&1.0f32.to_le_bytes());
         tail.extend_from_slice(&1.0f32.to_le_bytes());
         tail.push(0);

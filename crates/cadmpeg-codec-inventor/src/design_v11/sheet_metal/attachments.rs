@@ -138,6 +138,7 @@ pub(crate) fn definition<'a>(
             vertex_bends: Vec::new(),
             rule: None,
         },
+        allowance: None,
         native_options: BTreeMap::from([(
             cadmpeg_ir::codec_name!("inventor:contour_controls"),
             NativeOption::Text(Dimension::Literal(controls)),

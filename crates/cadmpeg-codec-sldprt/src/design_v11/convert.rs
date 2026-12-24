@@ -82,6 +82,7 @@ pub(super) fn project(
                 }
                 feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
                     kind: SheetMetalKind::Convert(convert),
+                    allowance: None,
                     native_options: NativeOptions::new(),
                     source_settings: NativeOptions::new(),
                 }));

@@ -1423,6 +1423,7 @@ fn chamfer_shell_revolve_surface_contour_and_scale_link_via_table() {
                     vertex_bends: Vec::new(),
                     rule: None,
                 },
+                allowance: None,
                 native_options: std::collections::BTreeMap::new(),
                 source_settings: std::collections::BTreeMap::new(),
             })),

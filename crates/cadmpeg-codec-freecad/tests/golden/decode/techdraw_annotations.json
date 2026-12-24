@@ -2699,6 +2699,13 @@
             "fcstd:Label2": {
               "kind": "blank",
               "value": ""
+            },
+            "fcstd:Symbol": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "cc0_template.svg"
+              }
             }
           },
           "native_ref": "fcstd:native:object#Symbol",
@@ -2984,18 +2991,6 @@
           }
         },
         "message": "fcstd:native:object#Template: SVG stroke, fill and font appearance remain in the asset; specified text em sizes are millimetres",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "drawing.fact-unstated",
-            "kind": "record_not_typed",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "annotation fcstd:model:pmi#Symbol:presentation does not state Symbol",
         "severity": "warning"
       }
     ],

@@ -150,7 +150,7 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
                         Some(ScalarDimension::Length(Dimension::Literal(length))) => length.get(),
                         _ => 0.0,
                     };
-                    let list = read.plane_reference_face(record);
+                    let list = read.object_face(record);
                     let support = list
                         .as_ref()
                         .map(|list| support(&reader, list, placed.as_ref(), distance));

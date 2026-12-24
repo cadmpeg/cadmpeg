@@ -36,10 +36,11 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
-use crate::native::joint::{JointBody, JointParameter, JointParameters};
+use crate::native::joint::{JointBody, JointConnectorRecord, JointParameter, JointParameters};
 use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
 
 mod distance;
+mod saved;
 
 /// The joint records of a document as design records.
 pub(super) struct Joints {
@@ -118,16 +119,46 @@ pub(super) fn project(
                 let [first, second] = connectors.as_ref();
                 let float_distance = owned("Distance")
                     .is_some_and(|property| property.type_name == "App::PropertyFloat");
+                let detached = ["Detach1", "Detach2"]
+                    .map(|name| record.parameters().bool_value(name) == Some(true));
+                let mut assumed = false;
+                let mut refusal = None;
                 let classified = kind.as_str().eq_ignore_ascii_case("distance").then(|| {
                     let shapes = shapes.get_or_insert_with(|| {
                         distance::Shapes::of(ir, objects, properties, assembly.topology)
                     });
-                    let [Some(first), Some(second)] = [first, second]
-                        .map(|connector| connector.reference.as_ref().map(|r| shapes.side(r)))
+                    let [Some(first_side), Some(second_side)] =
+                        [(first, "Reference1"), (second, "Reference2")].map(|(connector, name)| {
+                            connector
+                                .reference
+                                .as_ref()
+                                .map(|reference| shapes.side(reference, owned(name)))
+                        })
                     else {
                         return Err(distance::Unresolved);
                     };
-                    distance::classify([&first, &second])
+                    let sides = [&first_side, &second_side];
+                    distance::classify(sides).or_else(|unresolved| {
+                        let Some(frames) = products.saved(definition, [first, second], detached)
+                        else {
+                            refusal = Some("its saved positions are not read");
+                            return Err(unresolved);
+                        };
+                        let stored = record
+                            .parameters()
+                            .scalar_value("Distance")
+                            .map_or(0.0, FiniteReal::get);
+                        match saved::settle(sides, &frames, stored) {
+                            Ok(settled) => {
+                                assumed = true;
+                                Ok(settled)
+                            }
+                            Err(reason) => {
+                                refusal = Some(reason.text());
+                                Err(unresolved)
+                            }
+                        }
+                    })
                 });
                 // `swapJCS` exchanges the references and placements of the two
                 // slots; each slot keeps its offset and detach flag, and an
@@ -137,32 +168,34 @@ pub(super) fn project(
                     _ => [first, second],
                 };
                 let mut native_options = NativeOptions::new();
-                let connectors = [("1", first, placed[0]), ("2", second, placed[1])].map(
-                    |(index, slot, placed)| {
-                        let reference = placed.reference.as_ref()?;
-                        if record.parameters().bool_value(&format!("Detach{index}")) != Some(true) {
-                            return products.connector(
-                                definition,
-                                reference,
-                                reslotted(placed.placement, placed.offset, slot.offset),
-                                slot.offset,
-                            );
-                        }
-                        let offset = (slot.offset.transform() != Transform::identity())
-                            .then(|| owned(&format!("Offset{index}")))
-                            .flatten()
-                            .and_then(crate::placement::placement_values);
-                        let (connector, options) = products.detached(
+                let connectors = [
+                    ("1", first, placed[0], detached[0]),
+                    ("2", second, placed[1], detached[1]),
+                ]
+                .map(|(index, slot, placed, detached)| {
+                    let reference = placed.reference.as_ref()?;
+                    if !detached {
+                        return products.connector(
                             definition,
                             reference,
-                            placed.placement,
-                            index,
-                            offset,
-                        )?;
-                        native_options.extend(options);
-                        Some(connector)
-                    },
-                );
+                            reslotted(placed.placement, placed.offset, slot.offset),
+                            slot.offset,
+                        );
+                    }
+                    let offset = (slot.offset.transform() != Transform::identity())
+                        .then(|| owned(&format!("Offset{index}")))
+                        .flatten()
+                        .and_then(crate::placement::placement_values);
+                    let (connector, options) = products.detached(
+                        definition,
+                        reference,
+                        placed.placement,
+                        index,
+                        offset,
+                    )?;
+                    native_options.extend(options);
+                    Some(connector)
+                });
                 let [Some(first), Some(second)] = connectors else {
                     losses.push(FreecadLossCode::FeatureJointUnresolved.note(format!(
                         "joint {} names no object for a connector; the joint stays in its \
@@ -239,18 +272,35 @@ pub(super) fn project(
                 joints.parameters.extend(minted);
                 match charge {
                     Some(code @ FreecadLossCode::FeatureJointDistanceUnresolved) => {
-                        losses.push(code.note(format!(
-                            "distance joint {} names an element whose shape is in another \
-                             document or is not decoded, or a distance and radii with no finite \
-                             sum; its distance stays the native option fcstd:Distance",
-                            record.object()
-                        )));
+                        losses.push(code.note(match refusal {
+                            Some(reason) => format!(
+                                "distance joint {} names an element whose shape is in another \
+                                 document or is not decoded, and {reason}; its distance stays \
+                                 the native option fcstd:Distance",
+                                record.object()
+                            ),
+                            None => format!(
+                                "distance joint {} has a distance and radii with no finite sum; \
+                                 its distance stays the native option fcstd:Distance",
+                                record.object()
+                            ),
+                        }));
                     }
                     Some(code) => losses.push(code.note(format!(
                         "distance joint {} states a negative separation of two points, which \
                          the solver cannot satisfy; it stays the native option fcstd:Distance",
                         record.object()
                     ))),
+                    None if assumed => {
+                        losses.push(FreecadLossCode::FeatureJointDistanceFormAssumed.note(
+                            format!(
+                                "distance joint {} names an element whose shape is in another \
+                                 document or is not decoded; the joint has the one form that the \
+                                 element types allow at the saved positions",
+                                record.object()
+                            ),
+                        ));
+                    }
                     None => {}
                 }
                 let member = Member::Feature(id.clone());
@@ -861,42 +911,31 @@ impl<'a> Products<'a> {
         placed.next().is_none().then_some(occurrence)
     }
 
-    /// The occurrence path from definition `root` that object `object` and
+    /// The occurrences from definition `root` that object `object` and
     /// sub-name `sub` name, with the rest of `sub`, the element. The object of
     /// `root` itself names the empty path. Each leading segment of `sub` that
-    /// names an object placed in the prototype reached extends the path. An
-    /// object with no occurrence names an element of `root` by `object.sub`.
-    fn resolve(
-        &self,
-        root: &ProductDefinitionId,
-        object: &str,
-        sub: &str,
-    ) -> (Vec<OccurrenceId>, String) {
+    /// names an object placed in the prototype reached extends the path.
+    /// `None` where the object has no occurrence.
+    fn route<'s>(
+        &'s self,
+        root: &'s ProductDefinitionId,
+        object: &'s str,
+        sub: &'s str,
+    ) -> Option<(Vec<&'s Occurrence>, &'s str)> {
         let own = self
             .definitions
             .get(root)
             .and_then(|d| d.native_ref.as_ref())
             .is_some_and(|id| id.as_str() == object);
-        let path = if own {
-            Some(Vec::new())
+        let mut path: Vec<&'s Occurrence> = if own {
+            Vec::new()
         } else {
-            Self::sole(
+            let occurrence = Self::sole(
                 object,
                 self.primary.get(object).into_iter().flatten().copied(),
-            )
-            .and_then(|occurrence| {
-                self.placements
-                    .path_to(occurrence, |owner| owner.id == *root, sole)
-            })
-        };
-        let Some(mut path) = path else {
-            let name = self.names.get(object).copied().unwrap_or(object);
-            let element = if sub.is_empty() {
-                name.to_owned()
-            } else {
-                format!("{name}.{sub}")
-            };
-            return (Vec::new(), element);
+            )?;
+            self.placements
+                .path_to(occurrence, |owner| owner.id == *root, sole)?
         };
         let mut rest = sub;
         while let Some((segment, tail)) = rest.split_once('.') {
@@ -910,12 +949,83 @@ impl<'a> Products<'a> {
             path.push(next);
             rest = tail;
         }
+        Some((path, rest))
+    }
+
+    /// The occurrence path of [`Self::route`] and the element. An object with
+    /// no occurrence names an element of `root` by `object.sub`.
+    fn resolve(
+        &self,
+        root: &ProductDefinitionId,
+        object: &str,
+        sub: &str,
+    ) -> (Vec<OccurrenceId>, String) {
+        let Some((path, element)) = self.route(root, object, sub) else {
+            let name = self.names.get(object).copied().unwrap_or(object);
+            let element = if sub.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{name}.{sub}")
+            };
+            return (Vec::new(), element);
+        };
         (
             path.into_iter()
                 .map(|occurrence| occurrence.id.clone())
                 .collect(),
-            rest.to_owned(),
+            element.to_owned(),
         )
+    }
+
+    /// The saved placement in definition `root` of the occurrence that
+    /// reference `reference` and its first sub-name reach. `None` where they
+    /// reach no occurrence or a placement on the path is unread or no rigid
+    /// motion.
+    fn pose(&self, root: &ProductDefinitionId, reference: &LinkTarget) -> Option<Transform> {
+        if reference.document().is_some() {
+            return None;
+        }
+        let sub = reference
+            .subelements()
+            .first()
+            .map(String::as_str)
+            .unwrap_or_default();
+        let (path, _) = self.route(root, reference.object()?, sub)?;
+        if path.is_empty() {
+            return None;
+        }
+        path.into_iter()
+            .try_fold(Transform::identity(), |pose, occurrence| {
+                pose.compose(occurrence.transform?).ok()
+            })
+            .filter(Transform::is_proper_rigid)
+    }
+
+    /// The saved frames of `connectors`, the slots of one joint in definition
+    /// `root`, for each order of the references. `detached` holds the detach
+    /// flag of each slot.
+    fn saved(
+        &self,
+        root: &ProductDefinitionId,
+        connectors: [&JointConnectorRecord; 2],
+        detached: [bool; 2],
+    ) -> Option<saved::Frames> {
+        let [first, second] = connectors;
+        let first_pose = self.pose(root, first.reference.as_ref()?)?;
+        let second_pose = self.pose(root, second.reference.as_ref()?)?;
+        let frame = |pose: Transform, placed: &JointConnectorRecord, slot: usize| {
+            let placement = if detached[slot] {
+                placed.placement
+            } else {
+                reslotted(placed.placement, placed.offset, connectors[slot].offset)
+            };
+            pose.compose(placement.transform()).ok()
+        };
+        Some(saved::Frames {
+            stored: [frame(first_pose, first, 0)?, frame(second_pose, second, 1)?],
+            exchanged: [frame(second_pose, second, 0)?, frame(first_pose, first, 1)?],
+            symmetric: detached[0] == detached[1] && (detached[0] || first.offset == second.offset),
+        })
     }
 
     /// The connector of reference `reference`, whose frame is `placement`

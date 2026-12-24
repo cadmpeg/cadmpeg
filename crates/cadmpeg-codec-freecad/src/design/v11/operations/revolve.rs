@@ -6,10 +6,12 @@ use std::collections::BTreeMap;
 use crate::design::operand::ReadMultiFace;
 use crate::design::revolve::{ReadAngular, ReadFuseOrder, ReadRevolve, ReadRevolveExtent};
 
+use cadmpeg_ir::design::construction::Relation;
+
 use super::{
-    face_maker_loops, kinds, stated_boolean, unread, Angle, AxisValue, BodyForm, Construction,
-    ConstructionInput, Dimension, FeatureOperation, InputReference, Limit, LoopNesting, LossNote,
-    NativeOption, Revolve, SolidOutput, Span, Stating, SymmetricMeasure,
+    along_line, face_maker_loops, kinds, stated_boolean, unread, Angle, AxisValue, BodyForm,
+    Construction, ConstructionInput, Dimension, FeatureOperation, InputReference, Limit,
+    LoopNesting, LossNote, NativeOption, Revolve, SolidOutput, Span, Stating, SymmetricMeasure,
 };
 
 /// The design revolution of `read`, and whether a stored operand is not in it.
@@ -32,11 +34,15 @@ pub(super) fn state(
     let axis = Construction::<kinds::Axis>::new(
         read.reference
             .iter()
-            .map(|selection| ConstructionInput {
-                role: None,
-                reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
-                value: None,
-                reversed: None,
+            .map(|selection| {
+                let mut input = ConstructionInput {
+                    role: None,
+                    reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
+                    value: None,
+                    reversed: None,
+                };
+                along_line(&mut input, selection, Relation::Coincident);
+                input
             })
             .collect(),
         Some(AxisValue {

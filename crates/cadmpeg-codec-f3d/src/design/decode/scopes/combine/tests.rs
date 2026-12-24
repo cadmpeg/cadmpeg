@@ -40,7 +40,7 @@ fn the_operation_flag_separates_a_tool_from_the_target_beside_another_property()
         ));
         assert!(matches!(
             combine_operation_identity_role(&tool, SELECTION),
-            Some(CombineOperandRole::Tool)
+            Some(CombineOperandRole::Tool { identity: 7 })
         ));
     }
     let untyped = operand(Some(("IntrinsicMetaTypebool", &[1])));

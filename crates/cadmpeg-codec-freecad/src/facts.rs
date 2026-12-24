@@ -242,9 +242,11 @@ pub(crate) fn codec_name(name: &str) -> Option<CodecName> {
     CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), name)
 }
 
-/// The `Symbol` of a drawing symbol is a picture, not a text.
+/// A `Symbol` that holds markup is a picture, not a text.
 fn is_picture(property: &PropertyRecord) -> bool {
-    property.name == "Symbol" && property.type_name == "App::PropertyString"
+    property.name == "Symbol"
+        && property.type_name == "App::PropertyString"
+        && attribute(property, "String").is_some_and(|text| text.contains('<'))
 }
 
 /// An expression table with no expression.
