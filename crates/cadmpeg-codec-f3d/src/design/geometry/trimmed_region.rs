@@ -39,7 +39,8 @@ const EPS_RING_GAP_FLOOR_MM: f64 = 4.0 * EPS_CUT_MM;
 
 /// Largest rise from a curve, as a share of the distance between a computed
 /// crossing and a curve end, at which the end lies on the curve as closely as
-/// the crossing does.
+/// the crossing does. The rise at a tangency is the distance over the diameter,
+/// which stays below this share for radii from 0.01 mm.
 const END_ON_CURVE_SLOPE: f64 = 1.0e-3;
 
 /// Smallest enclosed area in square millimetres for an oriented ring.
@@ -468,7 +469,7 @@ impl TrimmedCurve {
                     return Some(angle.rem_euclid(TAU));
                 };
                 let along = directed_angle_parameter(angle, *start, *end)?;
-                inside(along).then(|| *start + along * (*end - *start))
+                inside(along).then_some(*start + along * (*end - *start))
             }
             Self::Nurbs { .. } => None,
         }
