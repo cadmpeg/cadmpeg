@@ -53,6 +53,9 @@ pub(crate) enum SolidEdgeLossCode {
     SettingsNotTransferred,
     UnitCodeUnknown,
     UnitNotNeutral,
+    ParametersUnread,
+    ParameterValueUnread,
+    ParameterExpressionUnread,
     FeatureStorageUnread,
     FeatureChainAssumed,
     FeatureLegacyOperandsAssumed,
@@ -361,6 +364,15 @@ impl SolidEdgeLossCode {
             Self::UnitsUnread => ("units.unread", LossTaxonomy::MetadataNotTransferred),
             Self::UnitCodeUnknown => ("units.code-unknown", LossTaxonomy::MetadataNotTransferred),
             Self::UnitNotNeutral => ("units.not-neutral", LossTaxonomy::MetadataNotTransferred),
+            Self::ParametersUnread => ("parameters.unread", LossTaxonomy::MetadataNotTransferred),
+            Self::ParameterValueUnread => (
+                "parameters.value-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::ParameterExpressionUnread => (
+                "parameters.expression-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::AssemblyCopyHeaderUnread => (
                 "assembly.copy-header-unread",
                 LossTaxonomy::MetadataNotTransferred,
@@ -930,8 +942,32 @@ mod tests {
             SolidEdgeLossCode::PartitionIncomplete,
             SolidEdgeLossCode::ChainTruncated,
             SolidEdgeLossCode::CurveUnsupported,
+            SolidEdgeLossCode::ParametersUnread,
+            SolidEdgeLossCode::ParameterValueUnread,
+            SolidEdgeLossCode::ParameterExpressionUnread,
         ] {
             assert_eq!(code.note("").code.strict_floor(), None, "{code:?}");
         }
+        assert_eq!(
+            SolidEdgeLossCode::ParametersUnread
+                .note("")
+                .code
+                .local_code(),
+            "parameters.unread"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::ParameterValueUnread
+                .note("")
+                .code
+                .local_code(),
+            "parameters.value-unread"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::ParameterExpressionUnread
+                .note("")
+                .code
+                .local_code(),
+            "parameters.expression-unread"
+        );
     }
 }

@@ -617,3 +617,34 @@ graphs against the exported solid.
 **Known.** `solidedge.md` §16 stops reading at the four `0xED` bytes and charges `display.packed-trailer-extra`, accepts overstated `mv = 1` lengths and charges `display.mesh-size-overstated`, and leaves unmatched caches as `Meshed::Display` with `display.mesh-face-unbound`.
 
 **Need.** Inspect older files that write `hdr_size = 57` or overstated `mv = 1` sizes, and files whose packed streams retain trailing bytes after the closing trailer.
+
+### DR-4522. Older variable-table layout, remaining dimension encodings, and feature parameter bindings
+
+**Question.** What layout does an older `Name Manager object` use? What do the
+remaining `CLSID_JDim` kind bytes, non-zero tail words, driving/driven flags,
+and diameter-vs-radius indicators encode? What does a `1E`-prefixed relation
+formula mean?
+
+**Known.** Section 17 of [solidedge.md](solidedge.md) describes the
+`Name Manager object` (owner tags `0` to `3`), `Double Value Object` units
+and flags, `CLSID_JDim` tail layout, and `Assoc subsystem Standard Relation
+implementation` (`0E` expressions and `0M` links). An older `Name Manager
+object` form uses a different header/entry framing without the owner-tag
+word and emits `parameters.unread`. Further `CLSID_JDim` forms hold kind byte `9`, a non-zero `f64` inside the
+52-byte tail word-`2` block, a 28-byte zero tail, or an older body without
+the `0x01 0x00` tail marker. A `1E`-prefixed relation text with no input
+ports (`%>i`) carries no neutral translation and emits
+`parameters.expression-unread`. Finite-depth `tag == 2, (2, 3)` parameters
+bind to `Extrude::span` on `JMProtrusionFunction` and `JMCutoutFunction`;
+`JMExtrudedSurfaceAssocFunc` stores its depth parameter identifier at offset
+`156` after the function name. Revolve angles, fillet radii, chamfer
+distances, hole dimensions, thin-wall thicknesses, and scale-body factors keep
+literal values on their feature operations while emitting their named
+parameters with feature ownership.
+
+**Need.** Save a part in an early release with one named variable and one
+driven formula. Save a part with a radial/diameter dimension and change only
+driving vs driven state and diameter vs radius display. Save a part with a
+constant `1E`-prefixed relation, a revolve angle, a fillet radius, and a
+chamfer distance bound to named variables, and compare the `Name Manager
+object`, `CLSID_JDim` header and tail bytes, and relation texts.

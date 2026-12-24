@@ -51,17 +51,16 @@ const DEVIATIONAL_TOLERANCE: usize = 10;
 const BEND_DEDUCTION: usize = 11;
 const BEND_ALLOWANCE: usize = 12;
 const BEND_METHOD: usize = 13;
-/// The key of index `i` is `(i - 1) << 24 | 2` from this index up to
-/// [`KEY_GROUP_LIMIT`], and `i << 24` for the other indices (§15.1).
-const KEY_GROUP_FIRST: u32 = 2;
-/// The first index past the low key group.
-const KEY_GROUP_LIMIT: u32 = 4;
-/// The key of an index below [`KEY_GROUP_LIMIT`] stores this group.
+/// The key encodes `(variable_id << 24) | group`: group `2` names physical-
+/// property records `1..=3`, and group `0` names sheet-metal rule records
+/// `4..=13` (§15.1).
+const KEY_GROUP_MASK: u32 = 0x00FF_FFFF;
 const KEY_LOW_GROUP: u32 = 2;
-/// The key stores its ordinal in bits 24..31.
 const KEY_ORDINAL_SHIFT: u32 = 24;
-/// The largest ordinal bits 24..31 hold.
-const KEY_ORDINAL_MAX: u32 = 0xFF;
+/// Physical-property key ids stored in group [`KEY_LOW_GROUP`]: density (1),
+/// accuracy (2), and weld-bead density (3).
+const PHYS_KEY_FIRST: usize = 1;
+const PHYS_KEY_LAST: usize = 3;
 /// The number of index slots the reader keeps.
 const SLOTS: usize = BEND_METHOD + 1;
 
@@ -84,19 +83,29 @@ fn rule_id() -> SheetMetalRuleId {
     ))
 }
 
-/// The key §15.1 states for `index`; `None` for index 0 or an index above
-/// [`KEY_ORDINAL_MAX`].
-fn expected_key(index: u32) -> Option<u32> {
-    if index == 0 {
-        None
-    } else if (KEY_GROUP_FIRST..KEY_GROUP_LIMIT).contains(&index) {
-        Some(((index - 1) << KEY_ORDINAL_SHIFT) | KEY_LOW_GROUP)
+/// The variable identified by a record's `key` field (§15.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TableKey {
+    /// Physical-property record in group 2 (ids 1..=3).
+    Physical(usize),
+    /// Sheet-metal rule record in group 0 (ids 4..=13).
+    SheetMetal(usize),
+}
+
+/// Decodes a record `key` independently of its row `index`.
+fn decode_key(key: u32) -> Option<TableKey> {
+    let group = key & KEY_GROUP_MASK;
+    let id = usize::try_from(key >> KEY_ORDINAL_SHIFT).ok()?;
+    if group == KEY_LOW_GROUP && (PHYS_KEY_FIRST..=PHYS_KEY_LAST).contains(&id) {
+        Some(TableKey::Physical(id))
+    } else if group == 0 && (THICKNESS..=BEND_METHOD).contains(&id) {
+        Some(TableKey::SheetMetal(id))
     } else {
-        (index <= KEY_ORDINAL_MAX).then_some(index << KEY_ORDINAL_SHIFT)
+        None
     }
 }
 
-/// The values of the variable table `bytes`, by index.
+/// The values of the variable table `bytes`, by sheet-metal variable id.
 fn variables(bytes: &[u8]) -> Result<Variables, String> {
     let count = View::u32_le_at(bytes, header::COUNT)
         .ok_or_else(|| "the table has no record count".to_owned())?;
@@ -116,9 +125,10 @@ fn variables(bytes: &[u8]) -> Result<Variables, String> {
         ));
     }
     let mut found: Variables = [None; SLOTS];
+    let mut seen_physical = 0_u32;
     for ordinal in 0..count {
         let at = header::LEN + ordinal * record::LEN;
-        let index = View::u32_le_at(bytes, at + record::INDEX)
+        let _index = View::u32_le_at(bytes, at + record::INDEX)
             .ok_or_else(|| "a record is truncated".to_owned())?;
         let key = View::u32_le_at(bytes, at + record::KEY)
             .ok_or_else(|| "a record is truncated".to_owned())?;
@@ -128,24 +138,31 @@ fn variables(bytes: &[u8]) -> Result<Variables, String> {
             .ok_or_else(|| "a record is truncated".to_owned())?;
         let reserved = View::u16_le_at(bytes, at + record::RESERVED)
             .ok_or_else(|| "a record is truncated".to_owned())?;
-        if expected_key(index) != Some(key)
-            || object == 0
-            || !UNIT_TYPES.contains(&unit)
-            || reserved != record::RESERVED_VALUE
-        {
+        let Some(decoded_key) = decode_key(key) else {
+            return Err(format!("record {ordinal} does not match the record layout"));
+        };
+        if object == 0 || !UNIT_TYPES.contains(&unit) || reserved != record::RESERVED_VALUE {
             return Err(format!("record {ordinal} does not match the record layout"));
         }
         let value = View::f64_le_at(bytes, at + record::VALUE)
             .filter(|value| value.is_finite())
             .ok_or_else(|| format!("record {ordinal} does not hold a finite value"))?;
-        let Some(slot) = usize::try_from(index)
-            .ok()
-            .and_then(|index| found.get_mut(index))
-        else {
-            continue;
-        };
-        if slot.replace(value).is_some() {
-            return Err(format!("index {index} is listed twice"));
+        match decoded_key {
+            TableKey::Physical(id) => {
+                let bit = 1_u32 << id;
+                if seen_physical & bit != 0 {
+                    return Err(format!("physical key {key:#x} is listed twice"));
+                }
+                seen_physical |= bit;
+            }
+            TableKey::SheetMetal(id) => {
+                let Some(slot) = found.get_mut(id) else {
+                    continue;
+                };
+                if slot.replace(value).is_some() {
+                    return Err(format!("sheet-metal key {key:#x} is listed twice"));
+                }
+            }
         }
     }
     Ok(found)

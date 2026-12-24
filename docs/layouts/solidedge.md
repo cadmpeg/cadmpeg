@@ -3542,6 +3542,86 @@ Parsed by:
 | 12 | 4 | `strip_ends` | `u32` | little | spec | `u32 strip_ends` |
 | 16 | 4 | `flags` | `bytes[4]` | little | spec | four flag bytes `[f0, f1, f2, f3]` |
 
+## `name_manager_header`
+
+Spec §17.1 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/variables.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `count` | `u32` | little | spec | count `N` at object offset `8`, followed by `N` entries starting at object |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+
+## `double_value_object`
+
+Spec §17.2 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/variables.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 8 | `value` | `f64` | little | spec | units at object offset `8`, a `u16` unit code at offset `16`, and a `u16` |
+| 16 | 2 | `unit` | `u16` | little | spec | a `u16` unit code at offset `16`, and a `u16` |
+| 18 | 2 | `flags` | `u16` | little | spec | flag word at offset `18`. |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+
+## `jdim_kind_header`
+
+Spec §17.2 · layout: byte offsets · size: 9 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/variables.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 1 | `kind` | `u8` | little | spec | A `CLSID_JDim` object stores a `u8` dimension kind at object offset `8` |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+
+## `assoc_relation_header`
+
+Spec §17.3 · layout: byte offsets · size: 74 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/variables.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 70 | 4 | `sig_len` | `u32` | little | spec | port-signature byte count at object offset `70`. |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `8..70` (62 B): Fixed header bytes before the port-signature byte count (§17.3).
+
+## `assoc_relation_port`
+
+Spec §17.3 · layout: byte offsets · size: 28 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/variables.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 6 | 2 | `flag` | `u16` | little | spec | record offset `6` (`0x4000` for output port `0`, `0x8000` for input ports |
+| 8 | 4 | `object_id` | `u32` | little | spec | and a `u32` object identifier at record offset `8`. |
+
+Unstated regions:
+
+- `0..6` (6 B): §17.3 states no field before the port flag.
+- `12..28` (16 B): §17.3 states no field after the object identifier.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

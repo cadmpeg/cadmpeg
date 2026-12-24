@@ -8424,3 +8424,134 @@ offset = 16
 type = "bytes[4]"
 source = "spec"
 anchor = "four flag bytes `[f0, f1, f2, f3]`"
+
+[[record]]
+name = "name_manager_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/variables.rs"
+section = "17.1"
+anchor = "After its 8-byte object frame it holds a `u32` entry"
+size = 12
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "count"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "count `N` at object offset `8`, followed by `N` entries starting at object"
+
+[[record]]
+name = "double_value_object"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/variables.rs"
+section = "17.2"
+anchor = "A `Double Value Object` stores a 20-byte fixed prefix:"
+size = 20
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "value"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "units at object offset `8`, a `u16` unit code at offset `16`, and a `u16`"
+
+[[record.field]]
+name = "unit"
+offset = 16
+type = "u16"
+source = "spec"
+anchor = "a `u16` unit code at offset `16`, and a `u16`"
+
+[[record.field]]
+name = "flags"
+offset = 18
+type = "u16"
+source = "spec"
+anchor = "flag word at offset `18`."
+
+[[record]]
+name = "jdim_kind_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/variables.rs"
+section = "17.2"
+anchor = "A `CLSID_JDim` object stores a `u8` dimension kind at object offset `8`"
+size = 9
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "kind"
+offset = 8
+type = "u8"
+source = "spec"
+anchor = "A `CLSID_JDim` object stores a `u8` dimension kind at object offset `8`"
+
+[[record]]
+name = "assoc_relation_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/variables.rs"
+section = "17.3"
+anchor = "It starts with a 74-byte header"
+size = 74
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.gap]]
+offset = 8
+size = 62
+note = "Fixed header bytes before the port-signature byte count (§17.3)."
+
+[[record.field]]
+name = "sig_len"
+offset = 70
+type = "u32"
+source = "spec"
+anchor = "port-signature byte count at object offset `70`."
+
+[[record]]
+name = "assoc_relation_port"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/variables.rs"
+section = "17.3"
+anchor = "Each 28-byte port record stores a `u16` port flag at"
+size = 28
+
+[[record.gap]]
+offset = 0
+size = 6
+note = "§17.3 states no field before the port flag."
+
+[[record.field]]
+name = "flag"
+offset = 6
+type = "u16"
+source = "spec"
+anchor = "record offset `6` (`0x4000` for output port `0`, `0x8000` for input ports"
+
+[[record.field]]
+name = "object_id"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "and a `u32` object identifier at record offset `8`."
+
+[[record.gap]]
+offset = 12
+size = 16
+note = "§17.3 states no field after the object identifier."
