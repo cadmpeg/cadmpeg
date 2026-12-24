@@ -7,12 +7,12 @@
 
 use std::cell::Cell;
 
-use super::super::dimensions::{from_cache, Bound};
+use super::super::dimensions::from_cache;
 use super::super::parameters::cache_in;
 use super::super::records::DesignRecords;
 use super::{error, warning, Site};
 use crate::design::configuration::DesignConfiguration;
-use crate::design::dimension::Dimension;
+use crate::design::dimension::{Bound, Dimension};
 use crate::report::check::Finding;
 
 /// The values a bound rule reads: the literals, or, in a configuration, the
