@@ -4,12 +4,16 @@
 //! Regions, the design sketch builder, and sketch-entity selections read this
 //! record.
 
+use std::collections::BTreeMap;
+
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, Planar, PlanarCurve};
+use cadmpeg_ir::design::ops::sketch::{
+    EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
+};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
@@ -333,6 +337,22 @@ impl SolvedEntity {
             "endpoint_refs": self.endpoint_refs,
             "construction": self.construction,
             "geometry": self.geometry.json(),
+        })
+    }
+
+    /// The entity as the design states it in `sketch`.
+    pub(in crate::reader) fn planar(&self, sketch: &SketchId) -> Mapping<SketchEntity<Planar>> {
+        Ok(SketchEntity {
+            id: self.id.clone(),
+            sketch: sketch.clone(),
+            definition: self.geometry.design()?,
+            roles: Vec::new(),
+            construction: Some(self.construction),
+            centerline: None,
+            native: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+            native_ref: None,
         })
     }
 }
