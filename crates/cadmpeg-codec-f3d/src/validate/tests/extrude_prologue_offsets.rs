@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operation offsets and extent-slot spans of reference-aware Extrude scopes.
 
-use super::super::parameter_scopes::{direct_extrude_operation_valid, extent_slot_expansion_valid};
+use super::super::parameter_scopes::{
+    direct_extrude_operation_valid, extent_slot_expansion_valid, typed_extrude_anchor_valid,
+};
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::extrude::{
     DesignExtrudeDistanceTail, DesignExtrudeExtent, DesignExtrudeMeasurement,
@@ -25,6 +27,25 @@ fn plain_scope_starts_its_operation_at_23_24_26_27_or_28() {
     for operation in [121, 122, 125, 129] {
         assert!(!direct_extrude_operation_valid(100, false, operation));
     }
+}
+
+#[test]
+fn an_operation_can_follow_a_colour_block() {
+    for operation in [320, 321, 322] {
+        assert!(direct_extrude_operation_valid(100, false, operation));
+    }
+    assert!(direct_extrude_operation_valid(100, true, 320));
+    for (typed, operation) in [(false, 319), (false, 323), (true, 321), (true, 322)] {
+        assert!(!direct_extrude_operation_valid(100, typed, operation));
+    }
+}
+
+#[test]
+fn a_typed_prologue_reference_fixes_the_operation() {
+    assert!(typed_extrude_anchor_valid(100, 126, 176));
+    assert!(typed_extrude_anchor_valid(100, 122, 172));
+    assert!(!typed_extrude_anchor_valid(100, 122, 176));
+    assert!(!typed_extrude_anchor_valid(100, 126, 172));
 }
 
 /// A plain reference-aware Extrude scope whose operation fields start at
@@ -302,17 +323,23 @@ fn typed_scope_frame_takes_an_opaque_word_at_the_end_of_a_distance() {
     }
 }
 
-/// An eleven-byte-reference scope takes the word on one side only.
+/// An eleven-byte-reference scope takes the word of a symmetric distance only
+/// with two side extents.
 #[test]
-fn plain_scope_frame_rejects_an_opaque_word_of_a_symmetric_distance() {
+fn plain_scope_frame_takes_an_opaque_word_of_a_symmetric_distance_with_two_extents() {
     use crate::layout::current_extrude_non_target_extent_pair as pair;
-    for (word, invalid) in [(None, false), (Some(0x1234_abcd), true)] {
+    for (word, second_extent, invalid) in [
+        (None, 0, false),
+        (Some(0x1234_abcd), 0, true),
+        (Some(0x1234_abcd), 1, false),
+    ] {
         let mut scope = plain_one_sided_scope(24);
         scope
             .try_edit(|draft| {
                 if let DesignScopePayload::Extrude(Some(extrude)) = &mut draft.payload {
                     if let Some(DesignExtrudePrologue::ReferenceAware {
                         direction_face_extend_values,
+                        side_extent_discriminators,
                         side_extent_discriminator_offsets,
                         distance_tail,
                         opaque_distance_word,
@@ -324,6 +351,7 @@ fn plain_scope_frame_rejects_an_opaque_word_of_a_symmetric_distance() {
                         let option_offset =
                             first_side + cadmpeg_core::decode::u64_from_index(pair::TARGET_OPTION);
                         *direction_face_extend_values = [3, 2];
+                        side_extent_discriminators[1] = second_extent;
                         *extent = DesignExtrudeExtent::SymmetricDistance;
                         *distance_tail = Some(DesignExtrudeDistanceTail {
                             target_option: 0,

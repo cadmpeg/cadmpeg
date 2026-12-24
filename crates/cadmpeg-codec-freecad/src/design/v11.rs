@@ -9,9 +9,11 @@
 //! `Group` (§5.2), whose own result is its current state (§5.3), and each
 //! `App::Link` and each `Draft` array is a `Place` or `PlaceSet` feature in
 //! that `Group`, or a `ComponentPattern` where the numbers of the array give
-//! its copies (§6.7). Each `Spreadsheet::Sheet` is a `Spreadsheet` feature
-//! whose cells are its parameters (§5.12). A document with no design object,
-//! no link, and no parameter has no scope (§5.1).
+//! its copies (§6.7). A sheet-metal wall that stores its unfolded shape is two
+//! members of its Body, the wall and a derived unfold (`unfolds`). Each
+//! `Spreadsheet::Sheet` is a `Spreadsheet` feature whose cells are its
+//! parameters (§5.12). A document with no design object, no link, and no
+//! parameter has no scope (§5.1).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -65,6 +67,7 @@ pub(crate) mod parameters;
 pub(crate) mod sketches;
 pub(crate) mod states;
 mod text_outlines;
+pub(crate) mod unfolds;
 
 /// The link records of a document, its joint records, and the decoded
 /// topology the joints' element names select.
@@ -390,6 +393,7 @@ pub(crate) fn project(
         texts: &texts,
         geometry: &ir.geometry,
     };
+    let mut derived = BTreeMap::new();
     for feature in &mut features {
         let Some(read) = history.features.get(&feature.id) else {
             continue;
@@ -410,6 +414,9 @@ pub(crate) fn project(
                 feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
             }
         }
+        if let Some(operation) = operations::unfold(read, &operation_context, losses) {
+            derived.insert(feature.id.clone(), unfolds::after(feature, operation)?);
+        }
     }
     native_values::project(
         &mut features,
@@ -420,6 +427,14 @@ pub(crate) fn project(
         &source,
         losses,
     );
+    unfolds::insert(
+        ctx,
+        derived,
+        &mut features,
+        &mut sketches,
+        &mut containers,
+        &mut current,
+    )?;
     ir.design.sketches = sketches.sketches;
     ir.design.sketch_entities = sketches.entities;
     ir.design.sketch_constraints = sketches.constraints;

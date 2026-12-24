@@ -2772,6 +2772,20 @@ fn extend_related_design_records(
             &design.design_profile_curve_selections,
         ),
     );
+    crate::design::decode::operands::extrude_roles::restore_extrude_start_groups(
+        &design.design_parameter_scopes,
+        &mut design.design_construction_operand_groups,
+        design
+            .design_entity_selection_operands
+            .iter()
+            .map(|operand| {
+                (
+                    operand.id.as_str(),
+                    operand.scope_record_index,
+                    operand.group_record_index,
+                )
+            }),
+    );
     crate::history::selection::bind_selection_history(
         &mut design.design_entity_selection_operands,
         &mut design.design_parameter_scopes,
@@ -3003,6 +3017,17 @@ fn extend_related_design_records(
     });
     let mut vertex_operands = vertex_setup_res?;
     let (mut face_operands, face_operand_losses) = face_setup_res?;
+    crate::design::decode::operands::extrude_roles::restore_extrude_start_groups(
+        &design.design_parameter_scopes,
+        &mut design.design_construction_operand_groups,
+        face_operands.iter().filter_map(|operand| {
+            Some((
+                operand.id.as_str(),
+                operand.scope_record_index,
+                operand.group_record_index()?,
+            ))
+        }),
+    );
     let swept = crate::history::binding_histories::bind_related_history_sweep(
         ctx,
         crate::history::binding_histories::RelatedHistoryInputs {
