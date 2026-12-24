@@ -408,7 +408,7 @@ pub(crate) fn decode(
 
 /// State each design scope that a parameter or a sheet-metal rule names and no
 /// feature timeline states.
-fn complete_scopes(ir: &mut CadIr) {
+pub(crate) fn complete_scopes(ir: &mut CadIr) {
     let design = &mut ir.design;
     let parameters = design.parameters.iter().map(|parameter| &parameter.scope);
     let rules = design.sheet_metal_rules.iter().map(|rule| &rule.scope);

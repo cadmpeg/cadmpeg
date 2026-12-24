@@ -241,6 +241,7 @@ fn run_cluster_project(
         ));
     let mut losses = Vec::new();
     project(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
+    crate::decode::complete_scopes(&mut ir);
     ctx.finish_session().unwrap();
     (ir, losses)
 }
@@ -795,6 +796,7 @@ fn authoring_units_control_neutral_literals_while_unit_is_omitted() {
     ir.model.product_definitions.push(root);
     let mut losses = Vec::new();
     project(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
+    crate::decode::complete_scopes(&mut ir);
     ctx.finish_session().unwrap();
 
     assert!(losses.is_empty(), "unexpected losses: {losses:?}");
