@@ -28,9 +28,9 @@ const NORMALS_RAW: u8 = 0;
 /// MSB-first in little-endian `u32` words.
 const NORMALS_POLAR: u8 = 7;
 /// Narrowest accepted bit width for quantized polar normals.
-const MIN_QUANTIZED_BITS: u8 = 2;
+const NARROWEST_QUANTIZED_BITS: u8 = 2;
 /// Widest accepted bit width for quantized polar normals.
-const MAX_QUANTIZED_BITS: u8 = 31;
+const WIDEST_QUANTIZED_BITS: u8 = 31;
 
 /// Decodes `vertex_count` point positions in metres.
 pub(super) fn decode_points(
@@ -171,7 +171,7 @@ fn decode_polar_normals(
     bits: u8,
     values: &[u8],
 ) -> Result<Vec<[f64; 3]>, ShellError> {
-    if !(MIN_QUANTIZED_BITS..=MAX_QUANTIZED_BITS).contains(&bits) {
+    if !(NARROWEST_QUANTIZED_BITS..=WIDEST_QUANTIZED_BITS).contains(&bits) {
         return Err(ShellError::UnsupportedNormals);
     }
     let count = usize::try_from(vertex_count).map_err(|_| ShellError::TooLarge)?;
