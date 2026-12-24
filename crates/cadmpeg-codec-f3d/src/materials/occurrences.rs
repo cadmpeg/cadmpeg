@@ -68,6 +68,10 @@ struct OccurrenceAppearance {
 /// Whether a body has an appearance of its own. The greater one of two holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum OwnAppearance {
+    /// No decoded appearance has the visual token, and the pair of a snapshot
+    /// body map names the body. That the appearance of an occurrence holds is
+    /// assumed.
+    Undecoded,
     /// The physical-material library id follows the visual token of the body.
     /// That the appearance is that of the material is assumed.
     Unclear,
@@ -91,6 +95,9 @@ pub(crate) struct Unstated {
     /// Bodies inside an occurrence with an appearance that take it, although
     /// their own one is [`OwnAppearance::Unclear`].
     pub(crate) unclear: usize,
+    /// Bodies that take the appearance of an occurrence although their own one
+    /// is [`OwnAppearance::Undecoded`].
+    pub(crate) undecoded: usize,
     /// Bound records whose members are other occurrences than their path.
     pub(crate) paths: usize,
     /// Bound records of a type version without a settled grammar.
@@ -122,6 +129,12 @@ impl Unstated {
             losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
                 "{} body or bodies take the appearance of an occurrence in place of one of the physical-material library; that this is the appearance of their material, and none is set on them, is assumed (DR-4246).",
                 self.unclear
+            )));
+        }
+        if self.undecoded != 0 {
+            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
+                "{} body or bodies of a snapshot body map take the appearance of an occurrence in place of their own, which no decoded appearance gives; that the occurrence appearance holds is assumed (DR-4351).",
+                self.undecoded
             )));
         }
         if self.paths != 0 {
@@ -202,6 +215,16 @@ impl OccurrenceAppearances {
     pub(super) fn insert_own(&mut self, body: BodyId, origin: OwnAppearance) {
         let held = self.own.entry(body).or_insert(origin);
         *held = origin.max(*held);
+    }
+
+    /// Let the own appearance of a body that `undecoded` admits yield to that of
+    /// an occurrence.
+    pub(super) fn yield_undecoded(&mut self, undecoded: impl Fn(&BodyId) -> bool) {
+        for (body, origin) in &mut self.own {
+            if undecoded(body) {
+                *origin = OwnAppearance::Undecoded;
+            }
+        }
     }
 }
 
@@ -601,6 +624,7 @@ pub(crate) fn bind(
     let mut partial = BTreeSet::new();
     let mut assumed = BTreeSet::new();
     let mut unclear = BTreeSet::new();
+    let mut undecoded = BTreeSet::new();
     let mut paths = BTreeSet::new();
     let mut versions = BTreeSet::new();
     let mut tokens = BTreeSet::new();
@@ -680,15 +704,21 @@ pub(crate) fn bind(
                     assumed.insert(body);
                     continue;
                 }
-                Some(OwnAppearance::Unclear) | None => {}
+                Some(OwnAppearance::Unclear | OwnAppearance::Undecoded) | None => {}
             }
             if bound == limit {
                 partial.insert(nearest);
                 continue;
             }
             bound += 1;
-            if appearances.own.contains_key(body) {
-                unclear.insert(body);
+            match appearances.own.get(body) {
+                Some(OwnAppearance::Unclear) => {
+                    unclear.insert(body);
+                }
+                Some(OwnAppearance::Undecoded) => {
+                    undecoded.insert(body);
+                }
+                _ => {}
             }
             if appearances.set[nearest].path_assumed {
                 paths.insert(nearest);
@@ -718,6 +748,7 @@ pub(crate) fn bind(
 
     let kept = assumed.len();
     let unclear = unclear.len();
+    let undecoded = undecoded.len();
     let root_bodies = root_bodies.len();
     let root_hidden = root_hidden.len();
 
@@ -803,6 +834,7 @@ pub(crate) fn bind(
         native: appearances.unread + unbound,
         bodies: kept,
         unclear,
+        undecoded,
         paths: paths.len(),
         versions: versions.len(),
         root_bodies,

@@ -1195,7 +1195,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
     }
     if snapshot_owners != 0 {
         losses.push(F3dLossCode::SnapshotBodyMapOwnerAssumed.note(format!(
-            "{snapshot_owners} body-presentation record(s) give the appearance, physical material, face appearances, and display name that they state to the body of a snapshot body-map pair with their entity suffix; that the pair names their body is assumed (DR-4351)."
+            "{snapshot_owners} body-presentation record(s) give the appearance, physical material, face appearances, display name, display flag, and opacity that they state to the body of a snapshot body-map pair with their entity suffix; that the pair names their body is assumed (DR-4351)."
         )));
     }
     if shared_presets != 0 {
@@ -1355,9 +1355,19 @@ pub(crate) fn bind_with_body_bindings<'a>(
             );
         }
     }
+    let shown = bindings
+        .iter()
+        .filter(|binding| !undecoded.contains(&binding.appearance))
+        .filter_map(|binding| match &binding.target.entity {
+            AppearanceTarget::Body(body) => Some(body),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
+    occurrence_appearances
+        .yield_undecoded(|body| snapshot_bodies.contains(body) && !shown.contains(body));
     if unread_assignments != 0 {
         losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
-            "{unread_assignments} body or bodies of a snapshot body map have a material assignment whose visual token and preset no decoded appearance has; each keeps an appearance that states the identifiers of the record and no colour."
+            "{unread_assignments} body or bodies of a snapshot body map have a material assignment whose visual token and preset no decoded appearance has; each states the identifiers of the record and no colour, unless it takes the appearance of an occurrence."
         )));
     }
     if assumed_tokens != 0 {

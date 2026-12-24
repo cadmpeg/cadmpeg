@@ -161,6 +161,38 @@ pub(crate) struct BodyRecord {
     pub(crate) visual: &'static str,
     /// The library id after the visual token.
     pub(crate) library: &'static str,
+    /// Whether the record has the named-owner form with a colour, which states
+    /// a material assignment.
+    pub(crate) named: bool,
+}
+
+impl BodyRecord {
+    /// The bytes after the indexed header of the record of body `350`.
+    fn payload(self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        if self.named {
+            bytes.extend_from_slice(&[0; 10]);
+            lp_utf16(&mut bytes, "0_350");
+            for channel in [0.2_f32, 0.4, 0.6, 1.0] {
+                bytes.extend_from_slice(&channel.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            lp_utf16(&mut bytes, "22222222-2222-3333-4444-555555555551");
+        }
+        lp_utf16(&mut bytes, PHYSICAL_MATERIAL_LIBRARY_ID);
+        lp_utf16(&mut bytes, self.material);
+        if self.named {
+            push_reference_u64(&mut bytes, 7);
+            bytes.push(0);
+            push_reference_u64(&mut bytes, 351);
+            lp_utf16(&mut bytes, "Plate");
+            bytes.extend_from_slice(&1.0_f32.to_le_bytes());
+            bytes.extend_from_slice(&[1, 1]);
+        }
+        lp_utf16(&mut bytes, self.visual);
+        lp_utf16(&mut bytes, self.library);
+        bytes
+    }
 }
 
 /// The nested module design, whose body belongs to component `300`, with
@@ -171,13 +203,7 @@ pub(crate) fn f3d_with_occurrence_appearances(
     own: Option<BodyRecord>,
     appearances: &[Record],
 ) -> Vec<u8> {
-    let mut body = Vec::new();
-    if let Some(own) = own {
-        lp_utf16(&mut body, PHYSICAL_MATERIAL_LIBRARY_ID);
-        lp_utf16(&mut body, own.material);
-        lp_utf16(&mut body, own.visual);
-        lp_utf16(&mut body, own.library);
-    }
+    let body = own.map_or_else(Vec::new, BodyRecord::payload);
     let extra = (600_u32..)
         .zip(appearances)
         .map(|(entity, record)| ExtraRecord {
