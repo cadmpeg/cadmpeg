@@ -11,7 +11,6 @@ use cadmpeg_ir::units::UnitVector3;
 use super::super::body::Source;
 use super::super::read::{LimitReach, Read};
 use super::Group;
-use crate::pose_agreement::transforms_agree;
 
 const POSE_TRANSLATION_MM: f64 = 1.0e-4;
 const POSE_ROTATION: f64 = 1.0e-9;
@@ -51,9 +50,8 @@ pub(super) fn state(
     let Some(picked) = limit.target.placement_in(&limit.own) else {
         return;
     };
-    let stands = placement.is_some_and(|placement| {
-        transforms_agree(placement, picked, POSE_TRANSLATION_MM, POSE_ROTATION)
-    });
+    let stands = placement
+        .is_some_and(|placement| placement.agrees_with(picked, POSE_TRANSLATION_MM, POSE_ROTATION));
     if stands {
         return;
     }
