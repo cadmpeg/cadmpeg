@@ -9,9 +9,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AppearanceId, IdentityKey};
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::SourceProvenance;
 
+use super::color::decode_color;
 use super::lists::parse_color_list;
 use super::plan::{
     binding_id, edge_appearance_id, vertex_appearance_id, AppearancePlan, PlanStart,
@@ -218,20 +218,7 @@ pub(super) fn transfer_topology_colors(
                 physical_token: None,
                 schema: Some(kind.schema().into()),
                 category: None,
-                base_color: Some(Color::from_rgba8(
-                    u8::try_from((packed >> 24) & 0xff).map_err(|_| {
-                        CodecError::Malformed("GUI color channel exceeds byte range".into())
-                    })?,
-                    u8::try_from((packed >> 16) & 0xff).map_err(|_| {
-                        CodecError::Malformed("GUI color channel exceeds byte range".into())
-                    })?,
-                    u8::try_from((packed >> 8) & 0xff).map_err(|_| {
-                        CodecError::Malformed("GUI color channel exceeds byte range".into())
-                    })?,
-                    u8::try_from(packed & 0xff).map_err(|_| {
-                        CodecError::Malformed("GUI color channel exceeds byte range".into())
-                    })?,
-                )),
+                base_color: Some(decode_color(packed, None)?),
                 textures: Vec::new(),
                 properties: inherited_properties.clone(),
             });
