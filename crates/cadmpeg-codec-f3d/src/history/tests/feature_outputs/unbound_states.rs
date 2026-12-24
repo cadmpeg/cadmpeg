@@ -512,6 +512,7 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
             &[],
             Default::default(),
             &histories,
+            &[],
             &mut Vec::new(),
         );
         assert!(scope_histories.is_empty());

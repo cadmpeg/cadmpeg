@@ -40,10 +40,7 @@ pub(crate) fn records(bytes: &[u8]) -> Vec<B5Chamfer> {
     let Some(last) = bytes.len().checked_sub(7) else {
         return records;
     };
-    for pos in 0..last {
-        if bytes.get(pos..pos + 3) != Some(&[0xb5, 0x03, 0x3b]) {
-            continue;
-        }
+    for pos in memchr::memmem::find_iter(bytes, &[0xb5, 0x03, 0x3b]).take_while(|pos| *pos < last) {
         let start = pos + 8;
         let end = start + usize::from(bytes[pos + 3]);
         let Some((references, parameters)) = bytes.get(start..end).and_then(payload) else {

@@ -30,7 +30,7 @@ fn compact_0x20_line_payload(
     dv: f64,
     tail: &[u8],
 ) -> Vec<u8> {
-    let mut pl = vec![support_back_ref, 21, 9, 0x08, 9];
+    let mut pl = vec![support_back_ref, 21, 9, 0x0c];
     for k in [0.0_f64, 1.0] {
         pl.extend_from_slice(&k.to_le_bytes());
     }
@@ -297,6 +297,7 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
     });
     let mut annotations = AnnotationBuilder::new();
     let mut refusal = crate::nurbs::LaneRefusals::new();
+    let face_carriers = unique_5f_carriers(&stream, &[], &records, &journal);
     let bound = bind_journal_standard_surfaces(
         &ctx,
         &mut ir,
@@ -306,29 +307,32 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
             sources: &[],
             records: &records,
             journal: &journal,
+            face_carriers: &face_carriers,
             a5_carriers: &[],
+            tables: &FileCarrierTables::default(),
         },
         &mut refusal,
     )
     .expect("bind");
     assert_eq!(bound, 1);
 
-    let tables = CarrierTables::build(&stream, &[], &records, &[], &mut refusal);
-    let resolver = tables.resolver(&ctx, &stream, &[], &journal);
+    let tables = CarrierTables::build(&stream, &records, &mut refusal);
+    let a5_by_pos = HashMap::new();
+    let resolver = tables.resolver(&ctx, &stream, &[], &journal, &a5_by_pos);
     let (cyl_geom, cyl_chart) = resolver
-        .resolve_surface_and_chart(0, &records[0], &mut refusal, 0)
+        .resolve_surface_and_chart(&records[0], None, &mut refusal, 0)
         .expect("no err")
         .expect("cyl");
     let (sph_geom, sph_chart) = resolver
-        .resolve_surface_and_chart(1, &records[1], &mut refusal, 0)
+        .resolve_surface_and_chart(&records[1], None, &mut refusal, 0)
         .expect("no err")
         .expect("sph");
     let (cone_geom, cone_chart) = resolver
-        .resolve_surface_and_chart(2, &records[2], &mut refusal, 0)
+        .resolve_surface_and_chart(&records[2], None, &mut refusal, 0)
         .expect("no err")
         .expect("cone");
     let (tor_geom, tor_chart) = resolver
-        .resolve_surface_and_chart(3, &records[3], &mut refusal, 0)
+        .resolve_surface_and_chart(&records[3], None, &mut refusal, 0)
         .expect("no err")
         .expect("torus");
 
@@ -498,11 +502,12 @@ fn b2d_revolution_preserves_angular_chart_when_lifting_pcurves() {
         .expect("context");
     let journal = AllocationJournal::with_sources(&stream, &[], &records);
     let mut refusal = crate::nurbs::LaneRefusals::new();
-    let tables = CarrierTables::build(&stream, &[], &records, &[], &mut refusal);
-    let resolver = tables.resolver(&ctx, &stream, &[], &journal);
+    let tables = CarrierTables::build(&stream, &records, &mut refusal);
+    let a5_by_pos = HashMap::new();
+    let resolver = tables.resolver(&ctx, &stream, &[], &journal, &a5_by_pos);
 
     let (SolvedSurfaceGeometry::Nurbs(rev_surf), _) = resolver
-        .resolve_surface_and_chart(1, &records[1], &mut refusal, 0)
+        .resolve_surface_and_chart(&records[1], None, &mut refusal, 0)
         .expect("no err")
         .expect("rev surf")
     else {

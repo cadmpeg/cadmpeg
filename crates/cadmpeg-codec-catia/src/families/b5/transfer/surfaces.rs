@@ -19,6 +19,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, UnknownId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -46,7 +47,7 @@ pub(super) enum B5ProceduralSurface<'a> {
         axis_origin: FinitePoint3,
         axis_direction: UnitVector3,
         angular_scale: PositiveReal,
-        bounds: [[f64; 2]; 2],
+        bounds: [IncreasingParameterInterval; 2],
     },
 }
 
@@ -122,7 +123,7 @@ pub(super) fn surface_carrier(surface: &B5Surface) -> B5SurfaceCarrier<'_> {
             axis_origin: *axis_origin,
             axis_direction: *axis_direction,
             angular_scale: *angular_scale,
-            bounds: [profile_range.endpoints(), angular_range.endpoints()],
+            bounds: [*profile_range, *angular_range],
         }),
     }
 }
@@ -178,23 +179,35 @@ pub(super) fn neutral_surface(
             axis_direction,
             angular_scale,
             bounds,
-        } => match revolution_surface(
-            ctx,
-            graph.profiles.get(&profile_curve),
-            (axis_origin, axis_direction),
-            angular_scale,
-            bounds,
-            &format_args!("b5 revolution surface record #{surface_id}"),
-            refusal,
-        )? {
-            Some((surface, plan)) => {
-                procedure = Some(SurfaceProcedure::Revolution(plan));
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))
+        } => {
+            let record = format_args!("b5 revolution surface record #{surface_id}");
+            let directrix = match graph.profiles.get(&profile_curve) {
+                Some(profile) => profile_nurbs(profile, bounds[0].endpoints(), &record, refusal),
+                None => super::resolved_revolution_profile(
+                    ctx,
+                    graph,
+                    profile_curve,
+                    bounds[0],
+                    refusal,
+                )?,
+            };
+            match revolution_surface(
+                directrix,
+                (axis_origin, axis_direction),
+                angular_scale,
+                bounds.map(IncreasingParameterInterval::endpoints),
+                &record,
+                refusal,
+            ) {
+                Some((surface, plan)) => {
+                    procedure = Some(SurfaceProcedure::Revolution(plan));
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))
+                }
+                None => SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                    record: Some(payload.clone()),
+                }),
             }
-            None => SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                record: Some(payload.clone()),
-            }),
-        },
+        }
     };
 
     Ok(SurfacePlan {
@@ -242,28 +255,21 @@ mod carrier_resource_tests {
 }
 
 pub(super) fn revolution_surface(
-    ctx: &DecodeContext<'_>,
-    profile: Option<&B5Profile>,
+    directrix: Option<NurbsCurve>,
     axis: (FinitePoint3, UnitVector3),
     angular_scale: PositiveReal,
     bounds: [[f64; 2]; 2],
     record: &dyn std::fmt::Display,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Option<(NurbsSurface, RevolutionPlan)>, CodecError> {
+) -> Option<(NurbsSurface, RevolutionPlan)> {
     let (axis_origin, axis_direction) = axis;
-    let Some(profile) = profile else {
-        return Ok(None);
-    };
+    let directrix = directrix?;
     let [parameter_interval, native_angular_interval] = bounds;
-    let Some(directrix) = profile_nurbs(profile, parameter_interval, record, refusal) else {
-        return Ok(None);
-    };
     let angular_interval = [
         native_angular_interval[0] / angular_scale.get(),
         native_angular_interval[1] / angular_scale.get(),
     ];
     let surface = revolve_nurbs(
-        ctx,
         &directrix,
         coordinates(axis_origin),
         components(&axis_direction),
@@ -271,10 +277,7 @@ pub(super) fn revolution_surface(
         record,
         refusal,
     )?;
-    let Some(surface) = surface else {
-        return Ok(None);
-    };
-    Ok(Some((
+    Some((
         surface,
         RevolutionPlan {
             directrix,
@@ -284,22 +287,17 @@ pub(super) fn revolution_surface(
             angular_parameter_interval: native_angular_interval,
             parameter_interval,
         },
-    )))
+    ))
 }
 
-fn profile_nurbs(
+pub(super) fn profile_nurbs(
     profile: &B5Profile,
     interval: [f64; 2],
     record: &dyn std::fmt::Display,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<NurbsCurve> {
-    if !profile
-        .parameter_range()
-        .endpoints()
-        .into_iter()
-        .zip(interval)
-        .all(|(profile, surface)| profile.to_bits() == surface.to_bits())
-    {
+    let [lower, upper] = profile.parameter_range().endpoints();
+    if interval[0] < lower || interval[1] > upper {
         return None;
     }
     match profile {
@@ -321,6 +319,22 @@ fn profile_nurbs(
             refusal,
             format_args!("b5 line profile of a revolution surface: {record}"),
         ),
+        B5Profile::Conic {
+            center,
+            directions,
+            scale,
+            ..
+        } => {
+            let [x, y] = directions.map(|direction| <[f64; 3]>::from(direction.get()));
+            rational_arc(
+                coordinates(*center),
+                (x, y),
+                scale.get(),
+                interval,
+                record,
+                refusal,
+            )
+        }
         B5Profile::Arc {
             center,
             direction_x,
@@ -413,116 +427,100 @@ pub(super) fn rational_arc(
     )
 }
 
-pub(super) fn revolve_nurbs(
-    ctx: &DecodeContext<'_>,
+pub(in crate::families) fn revolve_nurbs(
     profile: &NurbsCurve,
     axis_origin: [f64; 3],
     axis_direction: [f64; 3],
     intervals: [[f64; 2]; 2],
     record: &dyn std::fmt::Display,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Option<NurbsSurface>, CodecError> {
+) -> Option<NurbsSurface> {
     let [angular_interval, native_interval] = intervals;
-    (|| -> Option<Result<NurbsSurface, CodecError>> {
-        let span_count = ((angular_interval[1] - angular_interval[0]).abs()
-            / std::f64::consts::FRAC_PI_2)
-            .ceil();
-        if !span_count.is_finite() || span_count > crate::MAX_EXACT_ARC_SPANS {
+    let span_count =
+        ((angular_interval[1] - angular_interval[0]).abs() / std::f64::consts::FRAC_PI_2).ceil();
+    if !span_count.is_finite() || span_count > crate::MAX_EXACT_ARC_SPANS {
+        return None;
+    }
+    // `ceil` answers zero only for an angular span of exactly zero: an arc that
+    // sweeps no angle states no span, which this route refuses as it refuses
+    // every other degeneracy.
+    let span_count = std::num::NonZeroUsize::new(truncate_f64_to_usize(span_count)?)?.get();
+    let angular_count = span_count.checked_mul(2)?.checked_add(1)?;
+    crate::nurbs_surface_control_count(profile.pole_count(), angular_count)?;
+    let mut angles = Vec::new();
+    let mut angular_weights = Vec::new();
+    let mut v_knots = Vec::new();
+    for span in 0..span_count {
+        let fraction0 = f64_from_index(span)? / f64_from_index(span_count)?;
+        let fraction1 = f64_from_index(span + 1)? / f64_from_index(span_count)?;
+        let angle0 = angular_interval[0] + (angular_interval[1] - angular_interval[0]) * fraction0;
+        let angle1 = angular_interval[0] + (angular_interval[1] - angular_interval[0]) * fraction1;
+        let middle = (angle0 + angle1) * 0.5;
+        let middle_weight = ((angle1 - angle0) * 0.5).cos();
+        if middle_weight <= f64::EPSILON {
             return None;
         }
-        // `ceil` answers zero only for an angular span of exactly zero: an arc that
-        // sweeps no angle states no span, which this route refuses as it refuses
-        // every other degeneracy.
-        let span_count = std::num::NonZeroUsize::new(truncate_f64_to_usize(span_count)?)?.get();
-        let angular_count = span_count.checked_mul(2)?.checked_add(1)?;
-        crate::nurbs_surface_control_count(profile.pole_count(), angular_count)?;
-        let mut angles = Vec::new();
-        let mut angular_weights = Vec::new();
-        let mut v_knots = Vec::new();
-        for span in 0..span_count {
-            let fraction0 = f64_from_index(span)? / f64_from_index(span_count)?;
-            let fraction1 = f64_from_index(span + 1)? / f64_from_index(span_count)?;
-            let angle0 =
-                angular_interval[0] + (angular_interval[1] - angular_interval[0]) * fraction0;
-            let angle1 =
-                angular_interval[0] + (angular_interval[1] - angular_interval[0]) * fraction1;
-            let middle = (angle0 + angle1) * 0.5;
-            let middle_weight = ((angle1 - angle0) * 0.5).cos();
-            if middle_weight <= f64::EPSILON {
-                return None;
-            }
-            if span == 0 {
-                angles.push((angle0, 1.0));
-                angular_weights.push(1.0);
-            }
-            angles.push((middle, 1.0 / middle_weight));
-            angular_weights.push(middle_weight);
-            angles.push((angle1, 1.0));
+        if span == 0 {
+            angles.push((angle0, 1.0));
             angular_weights.push(1.0);
-            append_quadratic_span_knots(&mut v_knots, native_interval, span, span_count)?;
         }
-        let profile_weights = match profile.pole_rows() {
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => points
-                .iter()
-                .map(|point| point.weight.get())
-                .collect::<Vec<_>>(),
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { .. } => match ctx.alloc_filled(
-                profile.pole_count(),
-                1.0,
-                "catia b5 revolution profile weights",
-            ) {
-                Ok(weights) => weights,
-                Err(error) => return Some(Err(error)),
-            },
-        };
-        let mut control_points = Vec::new();
-        let mut weights = Vec::new();
-        for (index, profile_weight) in profile_weights.into_iter().enumerate() {
-            let profile_point = profile.pole_rows().point_at(index)?;
-            let relative = [
-                profile_point.x - axis_origin[0],
-                profile_point.y - axis_origin[1],
-                profile_point.z - axis_origin[2],
-            ];
-            let axial = scale(axis_direction, dot(relative, axis_direction));
-            let radial = subtract(relative, axial);
-            for ((angle, radial_scale), angular_weight) in
-                angles.iter().copied().zip(angular_weights.iter().copied())
-            {
-                let rotated = rotate_vector(radial, axis_direction, angle);
-                control_points.push(point3(add(
-                    axis_origin,
-                    add(axial, scale(rotated, radial_scale)),
-                )));
-                weights.push(profile_weight * angular_weight);
+        angles.push((middle, 1.0 / middle_weight));
+        angular_weights.push(middle_weight);
+        angles.push((angle1, 1.0));
+        angular_weights.push(1.0);
+        append_quadratic_span_knots(&mut v_knots, native_interval, span, span_count)?;
+    }
+    let mut control_points = Vec::new();
+    let mut weights = Vec::new();
+    for index in 0..profile.pole_count() {
+        let profile_weight = match profile.pole_rows() {
+            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => {
+                points.get(index)?.weight.get()
             }
+            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { .. } => 1.0,
+        };
+        let profile_point = profile.pole_rows().point_at(index)?;
+        let relative = [
+            profile_point.x - axis_origin[0],
+            profile_point.y - axis_origin[1],
+            profile_point.z - axis_origin[2],
+        ];
+        let axial = scale(axis_direction, dot(relative, axis_direction));
+        let radial = subtract(relative, axial);
+        for ((angle, radial_scale), angular_weight) in
+            angles.iter().copied().zip(angular_weights.iter().copied())
+        {
+            let rotated = rotate_vector(radial, axis_direction, angle);
+            control_points.push(point3(add(
+                axis_origin,
+                add(axial, scale(rotated, radial_scale)),
+            )));
+            weights.push(profile_weight * angular_weight);
         }
-        let profile_knots = profile.knots().as_slice().to_vec();
-        let point_rows = control_points
-            .chunks(angular_count)
-            .map(<[_]>::to_vec)
-            .collect::<Vec<_>>();
-        let weight_rows = weights
-            .chunks(angular_count)
-            .map(<[_]>::to_vec)
-            .collect::<Vec<_>>();
-        let surface = crate::nurbs::note_refusal(
-            cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                    profile.degree(),
-                    profile_knots,
-                    false,
-                ),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(2, v_knots, false),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(point_rows, Some(weight_rows)),
+    }
+    let profile_knots = profile.knots().as_slice().to_vec();
+    let point_rows = control_points
+        .chunks(angular_count)
+        .map(<[_]>::to_vec)
+        .collect::<Vec<_>>();
+    let weight_rows = weights
+        .chunks(angular_count)
+        .map(<[_]>::to_vec)
+        .collect::<Vec<_>>();
+    crate::nurbs::note_refusal(
+        cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                profile.degree(),
+                profile_knots,
                 false,
             ),
-            refusal,
-            format_args!("b5 revolution surface built from its profile: {record}"),
-        )?;
-        Some(Ok(surface))
-    })()
-    .transpose()
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(2, v_knots, false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(point_rows, Some(weight_rows)),
+            false,
+        ),
+        refusal,
+        format_args!("b5 revolution surface built from its profile: {record}"),
+    )
 }
 
 fn append_quadratic_span_knots(
@@ -604,6 +602,7 @@ pub(super) fn emit_surfaces(
         let id = crate::resource::compose_u32_id(&namespace, object_id, SurfaceId::mint)?;
         surface_ids.insert(object_id, id);
     }
+    let mut stated_directrices = HashSet::new();
     let mut face_surfaces = HashSet::new();
     for face in &graph.faces {
         face_surfaces.insert(face.surface);
@@ -651,7 +650,7 @@ pub(super) fn emit_surfaces(
         match plan.procedure {
             Some(SurfaceProcedure::Extrusion(extrusion)) => {
                 emit_extrusion_procedure(
-                    ir,
+                    (ir, &mut stated_directrices),
                     annotations,
                     &surface_ids,
                     &id,
@@ -768,8 +767,10 @@ pub(super) fn emit_surfaces(
     Ok(surface_ids)
 }
 
+/// Several surfaces can name one directrix, which `stated_directrices` holds
+/// after its first surface.
 fn emit_extrusion_procedure(
-    ir: &mut CadIr,
+    (ir, stated_directrices): (&mut CadIr, &mut HashSet<CurveId>),
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     surface_ids: &HashMap<u32, SurfaceId>,
     surface_id: &SurfaceId,
@@ -782,7 +783,9 @@ fn emit_extrusion_procedure(
         extrusion.directrix_object_id,
         CurveId::mint,
     )?;
+    let record_bounds = super::parameter_record_bounds(extrusion.parameter_bounds);
     match extrusion.directrix {
+        _ if !stated_directrices.insert(directrix_id.clone()) => {}
         super::ResolvedExtrusionDirectrix::SurfaceCurve { curve, .. } => {
             annotations.exactness(&directrix_id, Exactness::Derived);
             admission.charge()?;
@@ -806,14 +809,16 @@ fn emit_extrusion_procedure(
                 source_object_id,
                 CurveId::mint,
             )?;
-            annotations.exactness(&source_id, Exactness::Derived);
-            admission.charge()?;
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: source_id.clone(),
-                geometry: source_curve,
-                source_object: Some(cgm_source("curve", source_object_id)?),
-            });
+            if stated_directrices.insert(source_id.clone()) {
+                annotations.exactness(&source_id, Exactness::Derived);
+                admission.charge()?;
+                ir.geometry.curves.push(Curve {
+                    parameter_range: None,
+                    id: source_id.clone(),
+                    geometry: source_curve,
+                    source_object: Some(cgm_source("curve", source_object_id)?),
+                });
+            }
             annotations.exactness(&directrix_id, Exactness::Unknown);
             admission.charge()?;
             ir.geometry.curves.push(Curve {
@@ -849,7 +854,6 @@ fn emit_extrusion_procedure(
         ProceduralSurfaceId::mint,
     )?;
     annotations.exactness(&procedure_id, Exactness::ByteExact);
-    let record_bounds = super::parameter_record_bounds(extrusion.parameter_bounds);
     admission.charge()?;
     let _attached = ir.geometry.add_procedural_surface(
         surface_id,
@@ -933,8 +937,8 @@ mod tests {
             directrix_parameter_range: crate::test_support::test_b5::increasing([0.0, 1.0]),
             direction: crate::test_support::test_b5::unit([0.0, 0.0, 1.0]),
             parameter_bounds: crate::test_support::test_b5::increasing_bounds([
-                [-2.0, 3.0],
                 [0.0, 1.0],
+                [-2.0, 3.0],
             ]),
             directrix: ResolvedExtrusionDirectrix::SurfaceCurve {
                 support: ResolvedExtrusionSupport {
@@ -958,27 +962,34 @@ mod tests {
             },
         };
         let mut ir = CadIr::empty();
-        let surface_id = SurfaceId::mint("catia:test:surface#result-30").expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        let mut stated_directrices = std::collections::HashSet::new();
+        // Two surfaces name the same directrix object.
+        for surface_object_id in [30, 31] {
+            let surface_id =
+                SurfaceId::mint(format!("catia:test:surface#result-{surface_object_id}"))
+                    .expect("identity grammar");
+            ir.geometry.surfaces.push(Surface {
+                id: surface_id.clone(),
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+                source_object: None,
+            });
+            crate::test_support::with_service_context(|ctx| {
+                let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+                emit_extrusion_procedure(
+                    (&mut ir, &mut stated_directrices),
+                    &mut AnnotationBuilder::new(),
+                    &support_ids,
+                    &surface_id,
+                    surface_object_id,
+                    extrusion.clone(),
+                    &mut admission,
+                )
+                .expect("service limits admit the extrusion procedure");
+            });
+        }
 
-        crate::test_support::with_service_context(|ctx| {
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-            emit_extrusion_procedure(
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                &support_ids,
-                &surface_id,
-                30,
-                extrusion,
-                &mut admission,
-            )
-            .expect("service limits admit the extrusion procedure");
-        });
-
+        assert_eq!(ir.geometry.curves.len(), 1);
+        assert_eq!(ir.geometry.procedural_surfaces.len(), 2);
         assert!(matches!(
             &ir.geometry.curves[0].geometry,
             CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
@@ -993,7 +1004,7 @@ mod tests {
             ir.geometry.procedural_surfaces[0]
                 .record_bounds()
                 .map(cadmpeg_ir::geometry::RecordBounds::get),
-            Some([Some(-2.0), Some(3.0), Some(0.0), Some(1.0)])
+            Some([Some(0.0), Some(1.0), Some(-2.0), Some(3.0)])
         );
     }
 
@@ -1009,18 +1020,14 @@ mod tests {
             false,
         )
         .expect("valid revolution profile");
-        let run = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
-            revolve_nurbs(
-                ctx,
-                &profile,
-                [0.0; 3],
-                [0.0, 0.0, 1.0],
-                [[0.0, std::f64::consts::FRAC_PI_2], [0.0, 1.0]],
-                &"test record",
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        };
-        let admitted = crate::test_support::with_service_context(run).expect("revolve NURBS");
+        let admitted = revolve_nurbs(
+            &profile,
+            [0.0; 3],
+            [0.0, 0.0, 1.0],
+            [[0.0, std::f64::consts::FRAC_PI_2], [0.0, 1.0]],
+            &"test record",
+            &mut crate::nurbs::LaneRefusals::new(),
+        );
         assert!(admitted.is_some());
     }
 }
