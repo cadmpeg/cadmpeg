@@ -141,7 +141,8 @@ fn same_name(left: &DesignRecipeReference, right: &DesignRecipeReference) -> boo
 ///
 /// The edges whose persistent tag holds every Design reference of the name,
 /// and the edges between the ones that the clauses name at the two ends, prove
-/// an edge that alone satisfies both. Without such an edge, the tag that holds
+/// an edge that alone satisfies both. A recipe whose clauses name such ends
+/// proves no edge that does not lie between them. Without such an edge, the tag that holds
 /// exactly the list of the name, then the clauses, then the first Design
 /// reference select, and the reading is assumed.
 pub(super) fn named_edge(
@@ -174,26 +175,30 @@ pub(super) fn named_edge(
         }
     }
     let ends = structure.and_then(|structure| end_edges(structure, &reference_lanes(references)));
-    let between = ends.map_or_else(BTreeSet::new, |ends| {
+    let between = ends.map(|ends| {
         edges
             .iter()
             .copied()
             .filter(|&edge| lies_between(edge, &ends, topology))
-            .collect()
+            .collect::<BTreeSet<_>>()
     });
     let proven = edges
         .iter()
         .copied()
         .filter(|edge| {
-            [&complete, &between]
-                .into_iter()
-                .all(|evidence| evidence.is_empty() || evidence.contains(edge))
+            (complete.is_empty() || complete.contains(edge))
+                && between
+                    .as_ref()
+                    .is_none_or(|between| between.contains(edge))
         })
         .collect::<BTreeSet<_>>();
     if let Some(edge) = sole(&proven) {
         return Some((edge, EdgeReading::Plain));
     }
-    let likely = narrowed(narrowed(edges.clone(), &exact), &between);
+    let likely = narrowed(
+        narrowed(edges.clone(), &exact),
+        &between.unwrap_or_default(),
+    );
     sole(&likely)
         .or_else(|| {
             naming(own)

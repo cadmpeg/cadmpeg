@@ -341,6 +341,8 @@ fn the_edges_that_the_clauses_name_at_the_ends_select_the_edge() {
     let listed = |met| bound(&[50, 60], &[50, 60], met);
     assert_eq!(listed([1, 2]), (Some(FREE[0]), Vec::new()));
     assert_eq!(listed([4, 3]), (Some(FREE[0]), vec![FIRST_NAME.to_owned()]));
+    // No edge lies between the two neighbors.
+    assert_eq!(listed([1, 3]), (Some(FREE[0]), vec![FIRST_NAME.to_owned()]));
 }
 
 #[test]

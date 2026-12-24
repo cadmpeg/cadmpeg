@@ -1278,9 +1278,11 @@ fn resolve_swept_edge_in_topology<'a>(
                 edge_contexts,
             )
         } else {
-            // The faces of the first side can still select the edge.
-            own_edge
-                .filter(|_| crate::design::edge_resolve::resolved_edge_operand(operand).is_none())
+            // The faces of the first side can still select one of the edges.
+            own_edge.filter(|_| {
+                crate::design::edge_resolve::resolved_edge_operand(operand)
+                    .is_none_or(|edge| !own_edges.contains(&edge))
+            })
         };
         if let Some((edge, reading)) = named {
             operand.resolved_edge_slot = Some(edge);
