@@ -18,11 +18,11 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{AddOp, ExpressionToken, Function, MulOp, Node, UnaryOp};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::DesignParameter;
-use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use std::collections::HashMap;
 
 use super::Names;
-use crate::design_v11::parameters::{canonical, number_node, LITERAL_UNITS};
+use crate::design_v11::parameters::LITERAL_UNITS;
 
 /// The deepest nesting of parentheses and unary minus the parser reads.
 // resource-cap: MAX_DEPTH = 2
@@ -120,12 +120,10 @@ pub(super) fn literal(expression: &str) -> Option<(Node<ParameterRef>, Quantity,
     if !after.trim().is_empty() {
         return None;
     }
-    let (quantity, scale) = match unit {
-        Some(unit) => canonical(unit)?,
-        None => (Quantity::REAL, 1.0),
-    };
+    let unit = unit.map(Unit::from).unwrap_or_default();
+    let (scale, quantity) = unit.canonical()?;
     let signed = if negative { -value } else { value };
-    Some((number_node(signed, unit)?, quantity, signed * scale))
+    Some((Node::literal(signed, unit)?, quantity, signed * scale))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -330,14 +328,15 @@ impl Typing<'_> {
         let place = want.filter(|_| blind).unwrap_or(Quantity::REAL);
         match ast {
             Ast::Number(value, Some(unit)) => {
-                Some((number_node(*value, Some(*unit))?, canonical(*unit)?.0))
+                let (_, quantity) = unit.canonical();
+                Some((Node::literal(*value, (*unit).into())?, quantity))
             }
             Ast::Number(value, None) => {
                 let unit = match self.blind(place)? {
-                    Blind::Dimensionless => None,
-                    Blind::Unit(unit) => Some(unit),
+                    Blind::Dimensionless => Unit::default(),
+                    Blind::Unit(unit) => unit.into(),
                 };
-                Some((number_node(*value, unit)?, place))
+                Some((Node::literal(*value, unit)?, place))
             }
             Ast::Name(index) => {
                 let parameter = &self.parameters[*index];
@@ -348,7 +347,7 @@ impl Typing<'_> {
                 if self.is_global(*index) {
                     return Some(match self.blind(place)? {
                         Blind::Unit(unit) => (
-                            Node::mul(reference, MulOp::Multiply, number_node(1.0, Some(unit))?),
+                            Node::mul(reference, MulOp::Multiply, Node::literal(1.0, unit.into())?),
                             place,
                         ),
                         Blind::Dimensionless => (reference, Quantity::REAL),

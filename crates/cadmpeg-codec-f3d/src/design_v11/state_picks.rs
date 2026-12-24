@@ -41,6 +41,7 @@ use cadmpeg_ir::design::options::{
     Boolean, NativeOption, NativeOptions, ProfileRef, SolidOutput, Targets,
 };
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
+use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::design::selection::{
     Anchor, Keyed, MemberOrder, Members, Ordered, PickResolution, PickTarget, Picked, Picks,
     Selection, SelectionRule, UnresolvedPick, UnresolvedPickReason, Witness,
@@ -6863,13 +6864,14 @@ fn member_places<O: MemberOrder>(picks: &[Picked]) -> Vec<usize> {
 
 /// The first vertex in pick order with more than two of the selected edges, and
 /// the number of its edges.
-fn first_branch<'a>(
-    ends: &'a [[VertexId; 2]],
-    adjacency: &HashMap<&VertexId, Vec<usize>>,
-) -> Option<(&'a VertexId, usize)> {
+fn first_branch(ends: &[[VertexId; 2]]) -> Option<(&VertexId, usize)> {
+    let mut incident: HashMap<&VertexId, usize> = HashMap::new();
+    for vertex in ends.iter().flatten() {
+        *incident.entry(vertex).or_default() += 1;
+    }
     ends.iter()
         .flatten()
-        .map(|vertex| (vertex, adjacency[vertex].len()))
+        .map(|vertex| (vertex, incident[vertex]))
         .find(|(_, incident)| *incident > 2)
 }
 
@@ -6921,88 +6923,34 @@ fn order_loft_edge_picks(
         }
         ends.push(edge_ends.clone());
     }
-    let mut adjacency: HashMap<&VertexId, Vec<usize>> = HashMap::new();
-    for (idx, [start, end]) in ends.iter().enumerate() {
-        adjacency.entry(start).or_default().push(idx);
-        adjacency.entry(end).or_default().push(idx);
-    }
-    if let Some((vertex, incident)) = first_branch(&ends, &adjacency) {
-        return Err(format!(
-            "selected edges branch at vertex {vertex} ({incident} incident edges) rather than forming a single loop"
-        ));
-    }
-    let mut visited = vec![false; picks.len()];
-    let mut stack = vec![0usize];
-    visited[0] = true;
-    while let Some(cur) = stack.pop() {
-        for vertex in &ends[cur] {
-            for &next in &adjacency[vertex] {
-                if !visited[next] {
-                    visited[next] = true;
-                    stack.push(next);
-                }
-            }
-        }
-    }
-    if visited.iter().any(|seen| !seen) {
-        return Err(
-            "selected edges form multiple disconnected loops or chains in the input state"
-                .to_owned(),
-        );
-    }
-    let leaves: Vec<(usize, &VertexId)> = adjacency
+    // The vertices count in pick order, so that an open chain begins at the
+    // free end that is picked first.
+    let mut numbers: HashMap<&VertexId, usize> = HashMap::new();
+    let joints: Vec<[usize; 2]> = ends
         .iter()
-        .filter(|(_, list)| list.len() == 1)
-        .map(|(&vertex, list)| (list[0], vertex))
+        .map(|ends| {
+            ends.each_ref().map(|vertex| {
+                let next = numbers.len();
+                *numbers.entry(vertex).or_insert(next)
+            })
+        })
         .collect();
-    let (start_idx, mut cur_vertex, mut forward) = match leaves.as_slice() {
-        [] => (0, &ends[0][1], true),
-        [(a_idx, a_v), (b_idx, b_v)] => {
-            let (idx, vertex) = if a_idx <= b_idx {
-                (*a_idx, *a_v)
-            } else {
-                (*b_idx, *b_v)
-            };
-            let forward = &ends[idx][0] == vertex;
-            let next_v = if forward {
-                &ends[idx][1]
-            } else {
-                &ends[idx][0]
-            };
-            (idx, next_v, forward)
-        }
-        _ => {
-            return Err("selected edges do not form a single closed loop or open chain".to_owned());
-        }
+    let found = chains(&joints);
+    let [Chain::Open(links) | Chain::Closed(links)] = found.as_slice() else {
+        return Err(match first_branch(&ends) {
+            Some((vertex, incident)) => format!(
+                "selected edges branch at vertex {vertex} ({incident} incident edges) rather than forming a single loop"
+            ),
+            None => "selected edges form multiple disconnected loops or chains in the input state"
+                .to_owned(),
+        });
     };
-    let mut order = Vec::with_capacity(picks.len());
-    let mut used = vec![false; picks.len()];
-    let mut cur_idx = start_idx;
-    loop {
-        used[cur_idx] = true;
-        order.push((cur_idx, forward));
-        if order.len() == picks.len() {
-            break;
-        }
-        let next_idx = adjacency[cur_vertex]
-            .iter()
-            .copied()
-            .find(|&candidate| !used[candidate])
-            .ok_or_else(|| "selected edges break before completing one loop".to_owned())?;
-        forward = &ends[next_idx][0] == cur_vertex;
-        cur_vertex = if forward {
-            &ends[next_idx][1]
-        } else {
-            &ends[next_idx][0]
-        };
-        cur_idx = next_idx;
-    }
-    let mut index_remap = HashMap::with_capacity(order.len());
+    let mut index_remap = HashMap::with_capacity(links.len());
     let mut old_picks = std::mem::take(picks);
-    for (new_idx, &(old_idx, fwd)) in order.iter().enumerate() {
-        index_remap.insert(old_idx, new_idx);
-        let mut pick = std::mem::replace(&mut old_picks[old_idx], Picked::native_placeholder());
-        populate_edge_witness(&mut pick, &edge_ids[old_idx], fwd, topo);
+    for (new_idx, link) in links.iter().enumerate() {
+        index_remap.insert(link.curve, new_idx);
+        let mut pick = std::mem::replace(&mut old_picks[link.curve], Picked::native_placeholder());
+        populate_edge_witness(&mut pick, &edge_ids[link.curve], !link.reversed, topo);
         picks.push(pick);
     }
     for (idx, _) in marks.iter_mut() {

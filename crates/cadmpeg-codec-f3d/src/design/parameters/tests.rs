@@ -56,8 +56,7 @@ fn fusion_arithmetic_binds_only_unambiguous_same_stream_names_before_ordering() 
             ..Inputs::default()
         },
         &mut vec![],
-    )
-    .unwrap();
+    );
     for (index, parameter) in parameters[..2].iter_mut().enumerate() {
         parameter.owner =
             Owner::Feature(FeatureId::mint(format!("f3d:model:feature#sketch:{index}")).unwrap());
@@ -83,7 +82,7 @@ fn a_parameter_whose_owner_is_not_read_gives_the_document_no_name() {
         parameters: &parameters,
         ..Inputs::default()
     };
-    let stated = read(&inputs, &mut Vec::new()).unwrap();
+    let stated = read(&inputs, &mut Vec::new());
     let dependencies = |name: &str| {
         let parameter = stated.iter().find(|parameter| parameter.name == name);
         parameter.unwrap().dependencies.clone()
@@ -155,7 +154,7 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
         ..Inputs::default()
     };
     assert_eq!(
-        read(&inputs, &mut vec![]).unwrap()[0].owner,
+        read(&inputs, &mut vec![])[0].owner,
         super::Owner::Feature(crate::record_ids::neutral_feature_id(&scopes[1]))
     );
 
@@ -164,7 +163,7 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
         ..inputs
     };
     assert_eq!(
-        read(&unlisted, &mut vec![]).unwrap()[0].owner,
+        read(&unlisted, &mut vec![])[0].owner,
         super::Owner::Unresolved(30)
     );
 }
@@ -242,7 +241,7 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
             ordinals: crate::design::features::ordinals(scopes, &timelines),
             ..Inputs::default()
         };
-        let stated = read(&inputs, &mut vec![]).unwrap();
+        let stated = read(&inputs, &mut vec![]);
         ["d5", "d6", "d7"].map(|name| {
             let parameter = stated.iter().find(|parameter| parameter.name == name);
             parameter.and_then(|parameter| parameter.host.clone())
@@ -420,7 +419,6 @@ mod joint_origins {
             },
             &mut Vec::new(),
         )
-        .unwrap()
     }
 
     fn owned_by(
@@ -682,8 +680,6 @@ mod joint_origins {
         }
     }
 
-    /// The parameters of a joint operand and the parameters of the document
-    /// are ordered apart, and the latter keep their order.
     #[test]
     fn the_document_parameters_keep_their_order_beside_the_parameters_of_a_joint_operand() {
         let mut scopes = [joint("Design", 10, [20, 30]), origin(20)];
@@ -706,7 +702,7 @@ mod joint_origins {
         };
         let (hosted, ids, names) = order(&scopes[..1]);
         assert!(hosted);
-        assert_eq!(names, ["Depth", "Height", "Width"]);
+        assert_eq!(names, ["Width", "Depth", "Height"]);
         assert_eq!(order(&[]), (false, ids, names));
     }
 

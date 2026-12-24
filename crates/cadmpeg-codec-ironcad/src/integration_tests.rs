@@ -116,6 +116,11 @@ fn single_part_scenes_hold_two_parasolid_records() {
             0,
             "{name}"
         );
+        assert_eq!(
+            count(&result, IronCadLossCode::ParasolidAttributeUnresolved),
+            0,
+            "{name}"
+        );
         assert_eq!(result.ir().geometry.bodies.len(), 1, "{name}");
         assert_eq!(count(&result, IronCadLossCode::KernelPrologueUnreadable), 0);
         assert_eq!(count(&result, IronCadLossCode::RecordHeaderUnrecognized), 0);

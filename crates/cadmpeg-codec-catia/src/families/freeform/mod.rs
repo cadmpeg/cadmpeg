@@ -16,7 +16,8 @@ use cadmpeg_core::decode::{u64_from_index, WorkBudget};
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -2917,71 +2918,6 @@ pub(super) fn append_freeform_surface_pools(
 
 type ConsolidatedCarrierKey = (usize, Option<u64>);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct RevolutionChart {
-    pub(super) v0: f64,
-    pub(super) v1: f64,
-    pub(super) span: f64,
-    pub(super) segments: usize,
-}
-
-impl RevolutionChart {
-    /// The chart of the same revolution over the V range of `surface`.
-    pub(super) fn over(self, surface: &NurbsSurface) -> Option<Self> {
-        let knots = surface.v_knots().as_slice();
-        let [v0, v1] = [*knots.first()?, *knots.last()?];
-        Some(Self {
-            v0,
-            v1,
-            span: (v1 - v0) * self.span / (self.v1 - self.v0),
-            segments: knots.len().checked_sub(4)? / 2,
-        })
-    }
-
-    pub(super) fn map_v(self, v: f64) -> f64 {
-        let v_span = self.v1 - self.v0;
-        if !v.is_finite() || v_span <= 0.0 || self.segments == 0 {
-            return v;
-        }
-        let seg_count_f = match self.segments {
-            1 => 1.0,
-            2 => 2.0,
-            3 => 3.0,
-            _ => 4.0,
-        };
-        let seg_v = v_span / seg_count_f;
-        let seg_angle = self.span / seg_count_f;
-        let half = 0.5 * seg_angle;
-        let tan_quarter = (0.5 * half).tan();
-        if !tan_quarter.is_finite() || tan_quarter.abs() <= f64::EPSILON {
-            return v;
-        }
-        let mut seg_f = match self.segments {
-            1 => 0.0,
-            2 => 1.0,
-            3 => 2.0,
-            _ => 3.0,
-        };
-        for candidate in 0..self.segments {
-            let cand_f = match candidate {
-                0 => 0.0,
-                1 => 1.0,
-                2 => 2.0,
-                _ => 3.0,
-            };
-            if v < self.v0 + (cand_f + 1.0) * seg_v {
-                seg_f = cand_f;
-                break;
-            }
-        }
-        let seg_start = self.v0 + seg_f * seg_v;
-        let frac = (v - seg_start) / seg_v;
-        let delta = (frac - 0.5) * seg_angle;
-        let warped_frac = 0.5 * (1.0 + (0.5 * delta).tan() / tan_quarter);
-        seg_start + warped_frac * seg_v
-    }
-}
-
 enum ConsolidatedCarrierChart<'a> {
     Identity,
     Cylinder {
@@ -3004,7 +2940,8 @@ enum ConsolidatedCarrierChart<'a> {
         /// Stored V at the second rail.
         arc_length: f64,
     },
-    Revolution(RevolutionChart),
+    /// The angle of a revolution over the stored V.
+    Revolution(RationalArc),
     /// Plane isometry carrying a stored chart onto a target plane's chart.
     Rigid {
         /// Row-major linear part.
@@ -3055,7 +2992,7 @@ impl<'a> ConsolidatedCarrierChart<'a> {
             ],
             Self::Torus { torus } => [u / torus.major_scale.get(), v / torus.minor_scale.get()],
             Self::RollingBall { arc_length } => [u, v / arc_length],
-            Self::Revolution(rev) => [u, rev.map_v(v)],
+            Self::Revolution(turn) => [u, turn.parameter_from_even(v)],
             Self::Rigid { linear, offset } => [
                 linear[0][0] * u + linear[0][1] * v + offset[0],
                 linear[1][0] * u + linear[1][1] * v + offset[1],

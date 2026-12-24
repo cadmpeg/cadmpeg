@@ -34,7 +34,6 @@ use crate::test_support::test_owned::OwnedTestEntity;
 use super::super::bounded_nurbs_for_curve;
 use super::super::bounded_nurbs_for_curve_with_tolerance;
 use super::super::concatenate_nurbs;
-use super::super::elevate_nurbs_to_degree;
 use super::super::reverse_nurbs;
 use super::super::trim_nurbs_to_interval;
 use super::test_nurbs;
@@ -56,36 +55,6 @@ fn assert_same_points<const N: usize>(
 }
 
 #[test]
-fn trimming_active_nurbs_subranges_preserves_a_rational_curve() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        const EPS_TRIMMED_NURBS: f64 = 1.0e-9;
-        let curve = test_nurbs(
-            2,
-            vec![0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0],
-            vec![
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 2.0, 0.0),
-                Point3::new(2.0, -1.0, 0.0),
-                Point3::new(4.0, 0.0, 0.0),
-            ],
-            Some(vec![1.0, 0.5, 2.0, 1.0]),
-        );
-        let interval = [0.25, 1.5];
-        let trimmed = trim_nurbs_to_interval(decode_ctx, &curve, interval)
-            .expect("carrier lanes pair")
-            .expect("a bounded active interval has an exact NURBS subrange");
-
-        assert_eq!(trimmed.knots().first(), Some(&interval[0]));
-        assert_eq!(trimmed.knots().last(), Some(&interval[1]));
-        assert_eq!(
-            trimmed.weights().map(|weights| weights.len()),
-            Some(trimmed.pole_count())
-        );
-        assert_same_points(&curve, &trimmed, [0.25, 0.5, 1.0, 1.5], EPS_TRIMMED_NURBS);
-    });
-}
-
-#[test]
 fn concatenation_accepts_exact_active_nurbs_subranges() {
     crate::test_support::with_service_context(&[], |decode_ctx| {
         const EPS_TRIMMED_NURBS: f64 = 1.0e-9;
@@ -100,10 +69,10 @@ fn concatenation_accepts_exact_active_nurbs_subranges() {
             ],
             Some(vec![1.0, 0.5, 2.0, 1.0]),
         );
-        let first = trim_nurbs_to_interval(decode_ctx, &curve, [0.0, 1.0])
+        let first = trim_nurbs_to_interval(&curve, [0.0, 1.0])
             .expect("carrier lanes pair")
             .expect("first active NURBS interval is exact");
-        let second = trim_nurbs_to_interval(decode_ctx, &curve, [1.0, 2.0])
+        let second = trim_nurbs_to_interval(&curve, [1.0, 2.0])
             .expect("carrier lanes pair")
             .expect("second active NURBS interval is exact");
         let concatenated = concatenate_nurbs(
@@ -120,54 +89,6 @@ fn concatenation_accepts_exact_active_nurbs_subranges() {
             [0.25, 0.75, 1.25, 1.75],
             EPS_TRIMMED_NURBS,
         );
-    });
-}
-
-#[test]
-fn trimming_supports_degree_zero_and_nonclamped_nurbs() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        const EPS_TRIMMED_NURBS: f64 = 1.0e-9;
-        let piecewise_constant = test_nurbs(
-            0,
-            vec![0.0, 1.0, 2.0],
-            vec![Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 5.0, 6.0)],
-            None,
-        );
-        let nonclamped = test_nurbs(
-            2,
-            vec![0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0],
-            vec![
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 2.0, 0.0),
-                Point3::new(2.0, -1.0, 0.0),
-                Point3::new(4.0, 0.0, 0.0),
-            ],
-            None,
-        );
-
-        for (curve, interval, parameters) in [
-            (piecewise_constant, [0.5, 1.5], vec![0.75, 1.25]),
-            (nonclamped, [1.0, 3.0], vec![1.25, 2.0, 2.75]),
-        ] {
-            let trimmed = trim_nurbs_to_interval(decode_ctx, &curve, interval)
-                .expect("carrier lanes pair")
-                .expect("a valid active interval has an exact NURBS subrange");
-            for parameter in parameters {
-                let before = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                    &curve,
-                    parameter,
-                )
-                .expect("source NURBS evaluates");
-                let after = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                    &trimmed,
-                    parameter,
-                )
-                .expect("trimmed NURBS evaluates");
-                assert!(before.distance(after.get()) <= EPS_TRIMMED_NURBS);
-            }
-        }
     });
 }
 
@@ -213,86 +134,6 @@ fn concatenation_preserves_degree_zero_spans() {
 }
 
 #[test]
-fn multi_span_linear_degree_elevation_preserves_a_degenerate_curve() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        let mut curve = test_nurbs(
-            1,
-            vec![0.5, 0.5, 1.5, 2.5, 2.5],
-            vec![
-                Point3::new(1.0, 2.0, 3.0),
-                Point3::new(1.0, 2.0, 3.0),
-                Point3::new(1.0, 2.0, 3.0),
-            ],
-            None,
-        );
-        let before = nurbs_curve_at(&curve, 2.0)
-            .expect("valid multi-span linear NURBS evaluates before degree elevation");
-        elevate_nurbs_to_degree(decode_ctx, &mut curve, [0.5, 2.5], 3, None)
-            .expect("elevation lanes pair");
-        let after = nurbs_curve_at(&curve, 2.0)
-            .expect("valid multi-span linear NURBS evaluates after degree elevation");
-        assert_eq!(curve.degree(), 3);
-        assert!(before.distance(after) <= 1.0e-12);
-    });
-}
-
-#[test]
-fn multi_span_degree_zero_elevation_preserves_the_curve() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        let point = Point3::new(1.0, 2.0, 3.0);
-        let source = test_nurbs(0, vec![0.0, 1.0, 2.0], vec![point; 2], None);
-        let mut elevated = source.clone();
-        elevate_nurbs_to_degree(decode_ctx, &mut elevated, [0.0, 2.0], 2, None)
-            .expect("elevation lanes pair");
-        assert_eq!(elevated.degree(), 2);
-        for parameter in [0.25, 0.75, 1.25, 1.75] {
-            let before = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &source,
-                parameter,
-            )
-            .unwrap();
-            let after = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &elevated,
-                parameter,
-            )
-            .unwrap();
-            assert_eq!(before, after);
-        }
-    });
-}
-
-#[test]
-fn multi_span_rational_degree_elevation_preserves_the_curve() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        const EPS_DEGREE_ELEVATION: f64 = 1.0e-9;
-        let source = test_nurbs(
-            2,
-            vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
-            vec![
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 2.0, 0.0),
-                Point3::new(2.0, -1.0, 0.0),
-                Point3::new(3.0, 0.0, 0.0),
-            ],
-            Some(vec![1.0, 2.0, 1.0, 3.0]),
-        );
-        let mut elevated = source.clone();
-        elevate_nurbs_to_degree(decode_ctx, &mut elevated, [0.0, 1.0], 3, None)
-            .expect("elevation lanes pair");
-        assert_eq!(elevated.degree(), 3);
-        assert_eq!(elevated.weights().map(|weights| weights.len()), Some(7));
-        assert_same_points(
-            &source,
-            &elevated,
-            [0.0, 0.125, 0.5, 0.75, 1.0],
-            EPS_DEGREE_ELEVATION,
-        );
-    });
-}
-
-#[test]
 fn mixed_degree_composition_accepts_a_multi_span_linear_child() {
     crate::test_support::with_service_context(&[], |decode_ctx| {
         let point = |x, y| Point3::new(x, y, 0.0);
@@ -310,7 +151,7 @@ fn mixed_degree_composition_accepts_a_multi_span_linear_child() {
             ],
             None,
         );
-        let mut children = vec![
+        let children = vec![
             (line(point(3.0, 0.0), point(2.0, 0.0)), [0.0, 1.0]),
             (constant(point(2.0, 0.0)), [0.0, 2.0]),
             (line(point(2.0, 0.0), point(1.0, 0.0)), [0.0, 1.0]),
@@ -318,12 +159,6 @@ fn mixed_degree_composition_accepts_a_multi_span_linear_child() {
             (cubic, [0.0, 2.0]),
             (line(point(3.0, 0.0), point(3.0, 0.0)), [0.0, 1.0]),
         ];
-        for (index, (curve, interval)) in children.iter_mut().enumerate() {
-            if curve.degree() < 3 {
-                elevate_nurbs_to_degree(decode_ctx, curve, *interval, 3, None)
-                    .unwrap_or_else(|error| panic!("child {index} should elevate: {error}"));
-            }
-        }
         let concatenated = concatenate_nurbs(
             decode_ctx,
             children

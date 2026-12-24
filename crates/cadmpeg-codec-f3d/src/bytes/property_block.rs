@@ -2,8 +2,8 @@
 //! The property block of a design record
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
-use crate::bytes::utf16::Utf16View;
-use crate::bytes::{
+use super::utf16::Utf16View;
+use super::{
     lp_ascii_filtered_view, lp_u32_bytes_at, lp_utf16_bounded_view, take_reference,
     MIN_PROPERTY_LEN,
 };

@@ -182,7 +182,7 @@ struct Steps<'a> {
 /// The objects an operation takes the path of, where it is a modifier: one
 /// whose `Base` links whole objects.
 fn inputs<'a>(graph: &Graph<'a>, object: &ObjectRecord) -> Option<Vec<&'a ObjectRecord>> {
-    let base = graph.property(object, "Base")?;
+    let base = graph.names.property(object, "Base")?;
     let whole = base.type_name.starts_with("App::PropertyLink")
         && !base.type_name.starts_with("App::PropertyLinkSub");
     whole.then(|| graph.links(object, "Base"))

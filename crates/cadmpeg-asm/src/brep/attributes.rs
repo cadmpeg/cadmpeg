@@ -6,41 +6,20 @@ use crate::ids::{brep_id, IdFormat};
 use crate::nurbs::reader::LEN_TO_MM;
 use crate::sab::{Record, Token};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use cadmpeg_ir::ids::{AttributeId, Identity, IdentityComponent, UnknownId};
+use cadmpeg_ir::ids::{AttributeId, IdentityComponent, UnknownId};
 use cadmpeg_ir::topology::Color;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-/// Follow `entity`'s attribute chain, emitting each record not yet in
-/// `emitted` as a [`SourceAttribute`] bound to `target`.
-pub fn collect_attributes(
-    entity: &Record,
-    target: &AttributeTarget,
-    by_index: &HashMap<i64, &Record, impl std::hash::BuildHasher>,
-    emitted: &mut HashSet<i64, impl std::hash::BuildHasher>,
-    out: &mut Vec<SourceAttribute>,
-    format: IdFormat,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let Some(first) = entity.ref_at(0) else {
-        return Ok(());
-    };
-    collect_attributes_with(
-        first,
-        target,
-        |index| by_index.get(&index).copied(),
-        |index, _record| emitted.insert(index),
-        out,
-        None,
-        format,
-    )
-}
-
-pub(super) fn collect_attributes_with<'r>(
+/// Follow the attribute chain that starts at record `first`, emitting each
+/// record that `mark_emitted` accepts as a [`SourceAttribute`] bound to
+/// `target`.
+pub(super) fn collect_attributes<'r>(
     first: i64,
     target: &AttributeTarget,
     mut lookup: impl FnMut(i64) -> Option<&'r Record>,
-    mut mark_emitted: impl FnMut(i64, &'r Record) -> bool,
+    mut mark_emitted: impl FnMut(i64) -> bool,
     out: &mut Vec<SourceAttribute>,
-    mut id_cache: Option<&mut super::dense::IdCache>,
+    id_cache: &mut super::dense::IdCache,
     format: IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut current = first;
@@ -72,13 +51,8 @@ pub(super) fn collect_attributes_with<'r>(
         let Some(record) = lookup(current) else {
             break;
         };
-        if mark_emitted(current, record) {
-            out.push(source_attribute_inner(
-                record,
-                target.clone(),
-                id_cache.as_deref_mut(),
-                format,
-            )?);
+        if mark_emitted(current) {
+            out.push(source_attribute(record, target.clone(), id_cache, format)?);
         }
         let Some(next) = attribute_next(record) else {
             break;
@@ -195,18 +169,10 @@ pub fn attribute_key(attribute: &SourceAttribute) -> &str {
 
 /// Serialize one attribute record's value chunks as a [`SourceAttribute`]
 /// bound to `target`. A NaN or infinite number refuses the record.
-pub fn source_attribute(
+pub(super) fn source_attribute(
     record: &Record,
     target: AttributeTarget,
-    format: IdFormat,
-) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
-    source_attribute_inner(record, target, None, format)
-}
-
-pub(super) fn source_attribute_inner(
-    record: &Record,
-    target: AttributeTarget,
-    mut id_cache: Option<&mut super::dense::IdCache>,
+    id_cache: &mut super::dense::IdCache,
     format: IdFormat,
 ) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
     // Chunks, not raw tokens: the serialized value list is defined over the
@@ -214,7 +180,7 @@ pub(super) fn source_attribute_inner(
     // rather than carrying an attribute value.
     let mut values = Vec::with_capacity(record.tokens.len());
     for token in record.chunks() {
-        let value = attribute_value(token, id_cache.as_deref_mut(), format).ok_or_else(|| {
+        let value = attribute_value(token, id_cache).ok_or_else(|| {
             cadmpeg_core::CodecError::malformed(format_args!(
                 "attribute record {} ({}) holds a non-finite number",
                 record.index, record.name
@@ -232,11 +198,7 @@ pub(super) fn source_attribute_inner(
 
 /// The attribute value one token carries, or `None` for a number that is not
 /// finite.
-fn attribute_value(
-    token: &Token,
-    id_cache: Option<&mut super::dense::IdCache>,
-    format: IdFormat,
-) -> Option<AttributeValue> {
+fn attribute_value(token: &Token, id_cache: &mut super::dense::IdCache) -> Option<AttributeValue> {
     Some(match token {
         Token::Char(value) => AttributeValue::Integer(i64::from(*value)),
         Token::Short(value) => AttributeValue::Integer(i64::from(*value)),
@@ -249,13 +211,7 @@ fn attribute_value(
         Token::True => AttributeValue::Boolean(true),
         Token::False => AttributeValue::Boolean(false),
         Token::Ref(value) => {
-            let text = match id_cache {
-                Some(cache) => cache.for_raw_index(*value).as_str().to_owned(),
-                None => brep_id!(format, Identity, "entity", value)
-                    .as_str()
-                    .to_owned(),
-            };
-            AttributeValue::Reference(text)
+            AttributeValue::Reference(id_cache.for_raw_index(*value).as_str().to_owned())
         }
         Token::SubtypeOpen => AttributeValue::String("subtype_open".into()),
         Token::SubtypeClose => AttributeValue::String("subtype_close".into()),
@@ -542,6 +498,9 @@ pub(super) fn attribute_chain_name_with<'a>(
     None
 }
 
+/// The identity kind of a retained record whose name has no leading component.
+pub(super) const UNNAMED_RECORD: &str = "untyped-record";
+
 /// The `UnknownId` for a preserved carrier record. Shared by the passthrough
 /// `UnknownRecord` and any `SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown)` that links to it, so the
 /// reference resolves under validation.
@@ -552,7 +511,7 @@ pub fn unknown_record_id(
     // The record-table index remains its identity when the source name has
     // no leading component. Keep the source spelling in the retained bytes.
     let head = if rec.head().is_empty() {
-        "untyped-record"
+        UNNAMED_RECORD
     } else {
         rec.head()
     };
