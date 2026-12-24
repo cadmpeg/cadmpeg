@@ -39,7 +39,6 @@ fn select_without_structure(clause_edges: &[i64]) -> GroupEdges {
         Some(7),
         None,
     )
-    .unwrap()
 }
 
 #[test]
@@ -80,8 +79,7 @@ fn a_member_with_several_edges_stays_open_beside_a_member_with_one() {
         &[],
         Some(7),
         None,
-    )
-    .unwrap();
+    );
     let GroupEdges::State {
         slots, unresolved, ..
     } = selection
