@@ -1499,9 +1499,9 @@ pub(crate) fn annotation_can_follow_parameter(
 
 /// Decode paired `EntityGenesis` dimensional frames carrying annotation data
 /// and a direct backlink to the governed parameter owner. The second value is
-/// the number of frames of each stream scope that are read after a parameter
-/// only because a Position scope without ordered references does not end the
-/// interval (f3d-open-items.md DR-4471).
+/// the number of frames of each stream scope that are read after a parameter or
+/// before an owner without a scope only because a Position scope without
+/// ordered references does not limit the interval (f3d-open-items.md DR-4471).
 pub(crate) fn decode_dimension_annotation_frames(
     inputs: &DimensionDecodeInputs<'_>,
     entities: &[DesignEntityHeader],
@@ -1609,9 +1609,9 @@ pub(crate) fn decode_dimension_annotation_frames(
             bounds
                 .before_unscoped_owners(owners)
                 .filter(|(owner_stream, _)| *owner_stream == stream)
-                .map(|(_, (start, end))| (start, end, None, false)),
+                .map(|(_, (start, end))| (start, end, None, true)),
         );
-        for (start, end, containing_companion_record_index, after_parameter) in intervals {
+        for (start, end, containing_companion_record_index, may_pass_a_position) in intervals {
             let scan_end = end
                 .checked_add(11)
                 .map_or(bytes.len(), |limit| limit.min(bytes.len()));
@@ -1653,7 +1653,7 @@ pub(crate) fn decode_dimension_annotation_frames(
                     if !decoded_offsets.contains(&key) {
                         decoded_offsets.insert(key);
                         let before = u64_from_index(start)..frame.byte_offset();
-                        if after_parameter && bounds.passes_a_position(stream, before) {
+                        if may_pass_a_position && bounds.passes_a_position(stream, before) {
                             *past_a_position.entry(stream.to_owned()).or_default() += 1;
                         }
 
@@ -2228,9 +2228,8 @@ pub(crate) struct CompanionBounds<'a> {
     record_offsets: HashMap<&'a str, Vec<usize>>,
     /// Sorted offsets of the parameters that a companion interval passes.
     passed_parameters: HashMap<&'a str, Vec<usize>>,
-    /// Sorted offsets of the Position scopes without ordered references. The
-    /// interval of a companion and the interval after a parameter pass them
-    /// (f3d-open-items.md DR-4471).
+    /// Sorted offsets of the Position scopes without ordered references, which
+    /// every interval passes (f3d-open-items.md DR-4471).
     passed_scopes: HashMap<&'a str, Vec<usize>>,
     /// Record headers that a scope lists as a reference member, sorted by
     /// offset.
@@ -2348,7 +2347,8 @@ impl<'a> CompanionBounds<'a> {
     }
 
     /// The bytes before each parameter owner without a scope, from the owner,
-    /// parameter, or scope record before it, with the stream of the owner.
+    /// parameter, or scope record before it, past the scopes of `passed_scopes`,
+    /// with the stream of the owner.
     pub(crate) fn before_unscoped_owners(
         &self,
         owners: &'a [DesignParameterOwner],
@@ -2359,15 +2359,11 @@ impl<'a> CompanionBounds<'a> {
             .filter_map(|owner| {
                 let stream = native_stream(owner.id())?;
                 let end = usize::try_from(owner.byte_offset()).ok()?;
-                let start = [&self.record_offsets, &self.passed_scopes]
-                    .into_iter()
-                    .filter_map(|records| {
-                        let offsets = records.get(stream)?;
-                        let before = offsets.partition_point(|&offset| offset < end);
-                        Some(offsets[before.checked_sub(1)?] + 1)
-                    })
-                    .max()
-                    .unwrap_or(0);
+                let offsets = self.record_offsets.get(stream)?;
+                let before = offsets
+                    .partition_point(|&offset| offset < end)
+                    .checked_sub(1);
+                let start = before.map_or(0, |last| offsets[last] + 1);
                 Some((stream, (start, end)))
             })
     }

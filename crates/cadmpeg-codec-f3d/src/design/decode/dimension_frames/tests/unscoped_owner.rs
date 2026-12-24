@@ -54,9 +54,10 @@ fn frames(owner: impl Fn(u64) -> DesignParameterOwner) -> Vec<(Option<u32>, u32,
             points: &[],
             curves: &[],
         };
-        super::super::decode_dimension_annotation_frames(&inputs, &entities)
-            .unwrap()
-            .0
+        let (frames, past_a_position) =
+            super::super::decode_dimension_annotation_frames(&inputs, &entities).unwrap();
+        assert!(past_a_position.is_empty());
+        frames
             .iter()
             .map(|frame| {
                 (
