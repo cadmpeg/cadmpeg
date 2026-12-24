@@ -8529,7 +8529,7 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 219 B
 
-Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 219.
+The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 219.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/components.rs`
@@ -8549,7 +8549,7 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 223 B
 
-Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 223.
+The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 223.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/components.rs`
