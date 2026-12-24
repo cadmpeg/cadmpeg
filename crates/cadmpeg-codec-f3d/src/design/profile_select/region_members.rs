@@ -307,10 +307,22 @@ fn add_open_exteriors(
         )? {
             continue;
         }
+        let inside = members
+            .into_iter()
+            .map(|(member, piece)| {
+                (
+                    SketchEntityUse {
+                        reversed: !member.reversed,
+                        ..member
+                    },
+                    piece,
+                )
+            })
+            .collect::<Vec<_>>();
         let Some(selected) = crate::design::geometry::arrangement_regions_matching_counted_rings(
             sketch,
             entities,
-            &[members],
+            &[inside],
             (unnamed, &std::collections::HashSet::new()),
             resolution.linear_tolerance,
             resolution.profile_work,
