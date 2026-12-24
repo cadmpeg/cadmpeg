@@ -44,6 +44,7 @@ use cadmpeg_ir::products::{
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 
 use crate::assembly::{
@@ -1063,8 +1064,8 @@ fn norm(a: [f64; 3]) -> f64 {
 }
 
 /// The frame of a datum: its origin, its direction as the z axis, and its
-/// reference direction as the x axis, or, where it has none, the x axis
-/// that turns the world axis least aligned with z into the plane of z.
+/// reference direction as the x axis, or, where it has none, the x axis of
+/// [`ReferenceRule::ALIBRE_DATUM`].
 fn datum_frame(datum: &Datum) -> Result<Transform, String> {
     let z = datum.direction;
     if !near(norm(z), 1.0) {
@@ -1073,19 +1074,9 @@ fn datum_frame(datum: &Datum) -> Result<Transform, String> {
     let x = match datum.reference {
         Some(x) => x,
         None => {
-            let reference = if z[0].abs() < 0.9 {
-                [1.0, 0.0, 0.0]
-            } else {
-                [0.0, 1.0, 0.0]
-            };
-            let along = dot(reference, z);
-            let flat = [
-                reference[0] - along * z[0],
-                reference[1] - along * z[1],
-                reference[2] - along * z[2],
-            ];
-            let length = norm(flat);
-            [flat[0] / length, flat[1] / length, flat[2] / length]
+            let normal = UnitVector3::normalized(Vector3::new(z[0], z[1], z[2]))
+                .ok_or("its direction is not a unit vector")?;
+            (*ReferenceRule::ALIBRE_DATUM.direction(normal).as_raw()).into()
         }
     };
     transform(&Placement {

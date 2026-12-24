@@ -4796,10 +4796,7 @@ pub(super) fn emit_faces_dense(
             view.kinds[sp] == RecordKind::Spline && record_reversed(records[sp].as_ref())
         }) ^ surf_pos.is_some_and(|sp| reach.has(sp, R_INWARD_NORMAL));
         if carrier_flipped {
-            sense = match sense {
-                Sense::Forward => Sense::Reversed,
-                Sense::Reversed => Sense::Forward,
-            };
+            sense = sense.reversed();
         }
         let record_index = u32::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM native record index exceeds the u32 range")
@@ -5415,7 +5412,7 @@ pub fn emit_attributes(
         let index = i64::try_from(record.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
-        if !record.name.ends_with("-attrib") || emitted_attributes.contains(&index) {
+        if !record.is_attribute() || emitted_attributes.contains(&index) {
             continue;
         }
         if let Some(target) = attribute_owner(record).and_then(|owner| {
@@ -5478,8 +5475,7 @@ pub(super) fn emit_passthrough_unknowns_dense(
                 && edge_tolerance(r).is_some_and(|value| {
                     cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM).is_none()
                 }))
-            || (view.flags[pos] & FLAG_EMPTY_HEAD) != 0
-            || (view.kinds[pos] == RecordKind::Face && view.ref_at(pos, r, 5).is_none());
+            || (view.flags[pos] & FLAG_EMPTY_HEAD) != 0;
         if keep {
             retain_record_dense(ctx, out, r, canon, reach, bytes, format)?;
         }

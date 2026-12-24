@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::ops::body::{
     Pattern, PatternInstances, PatternSeeds, ScaleFactors, TransformBodies, TransformMode,
     TransformStep, Transformation,
@@ -19,7 +18,7 @@ use crate::design::shape_copy::{ReadFactors, ReadMirror, ReadOffset, ReadOffsetE
 
 use super::dressup::{face_meeting, offset_join, offset_settings};
 use super::{
-    across, kinds, unresolved, Boolean, Construction, ConstructionInput, Dimension, EntityRef,
+    kinds, plane, unresolved, Boolean, Construction, ConstructionInput, Dimension, EntityRef,
     FeatureOperation, FinitePoint3, InputReference, Length, LossNote, Members, NativeOption,
     OperationFamily, Stating,
 };
@@ -42,16 +41,8 @@ pub(super) fn mirror(
     if picks.is_none() {
         dropped.push("mirror source");
     }
-    let resolved = across(read.normal).map(|x_axis| PlaneValue {
-        origin: read.origin,
-        normal: read.normal,
-        x_axis,
-    });
-    if resolved.is_none() {
-        dropped.push("mirror plane frame");
-    }
     stating.note(&dropped, losses);
-    let plane = Construction::<kinds::Plane> {
+    let mirror = Construction::<kinds::Plane> {
         inputs: read
             .plane
             .iter()
@@ -65,7 +56,7 @@ pub(super) fn mirror(
         after: Vec::new(),
         solution: None,
         mode: None,
-        resolved,
+        resolved: Some(plane(read.origin, read.normal)),
         resolved_in: BTreeMap::new(),
     };
     let operation = FeatureOperation::Pattern(Box::new(Pattern {
@@ -74,7 +65,7 @@ pub(super) fn mirror(
             join: Some(false),
         },
         layout: PatternLayout::Mirror(MirrorLayout {
-            plane,
+            plane: mirror,
             stitch_tolerance: None,
         }),
         instances: PatternInstances::Implicit(Vec::new()),

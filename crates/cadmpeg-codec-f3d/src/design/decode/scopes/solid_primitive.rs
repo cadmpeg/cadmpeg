@@ -6,7 +6,7 @@ use cadmpeg_core::decode::u64_from_index;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
-use crate::bytes::f64s_at;
+use super::shared_frames::rigid_transform_at;
 use crate::design::decode::text::fixed_guid_end;
 use crate::ids::native_stream;
 use crate::layout::extended_prefixed_marked_reference_box_prefix as extended_box;
@@ -136,13 +136,8 @@ pub(super) fn exact_solid_primitive(
     };
     let matrix = |relative_offset: usize| {
         let matrix_at = start.checked_add(relative_offset)?;
-        let values = f64s_at::<16>(bytes, matrix_at)?;
-        let mut transform = [[0.0; 4]; 4];
-        for (ordinal, value) in values.into_iter().enumerate() {
-            transform[ordinal / 4][ordinal % 4] = value;
-        }
         Some((
-            crate::records::sketch_placement::SketchPlacementMatrix::try_from(transform).ok()?,
+            rigid_transform_at(bytes, matrix_at)?,
             u64_from_index(matrix_at),
         ))
     };
@@ -301,9 +296,7 @@ pub(super) fn exact_solid_primitive(
 struct ExactShiftedCylinderPrimitivePrologue {
     operation: DesignExtrudeOperation,
     operation_offset: usize,
-    transform: Option<
-        crate::records::identity::Located<crate::records::sketch_placement::SketchPlacementMatrix>,
-    >,
+    transform: Option<crate::records::identity::Located<SketchPlacementMatrix>>,
 }
 
 fn exact_named_solid_primitive_operation(bytes: &[u8], start: usize) -> Option<usize> {
@@ -320,8 +313,7 @@ fn exact_named_solid_primitive_operation(bytes: &[u8], start: usize) -> Option<u
 struct ExactBoxPrologue {
     operation: DesignExtrudeOperation,
     operation_offset: usize,
-    transform:
-        crate::records::identity::Located<crate::records::sketch_placement::SketchPlacementMatrix>,
+    transform: crate::records::identity::Located<SketchPlacementMatrix>,
     /// The table position after the last of the eight box members.
     members_end: usize,
 }
@@ -408,13 +400,7 @@ fn exact_marked_reference_box_prologue(
     let members_end = [count, BOX_MEMBERS]
         .into_iter()
         .find(|end| names_box_members(*end) == Some(true))?;
-    let values = f64s_at::<16>(bytes, prefix_at(marked_box::MATRIX)?)?;
-    let mut transform = [[0.0; 4]; 4];
-    for (ordinal, value) in values.into_iter().enumerate() {
-        transform[ordinal / 4][ordinal % 4] = value;
-    }
-    let transform = SketchPlacementMatrix::try_from(transform)
-        .ok()
+    let transform = rigid_transform_at(bytes, prefix_at(marked_box::MATRIX)?)
         .filter(SketchPlacementMatrix::is_right_handed)?;
     let operation_offset = prefix_at(marked_box::OPERATION)?;
     Some(ExactBoxPrologue {
@@ -489,13 +475,7 @@ fn exact_typed_reference_box_prologue(
     {
         return None;
     }
-    let values = f64s_at::<16>(bytes, at(typed_box::MATRIX)?)?;
-    let mut transform = [[0.0; 4]; 4];
-    for (ordinal, value) in values.into_iter().enumerate() {
-        transform[ordinal / 4][ordinal % 4] = value;
-    }
-    let transform = SketchPlacementMatrix::try_from(transform)
-        .ok()
+    let transform = rigid_transform_at(bytes, at(typed_box::MATRIX)?)
         .filter(SketchPlacementMatrix::is_right_handed)?;
     Some(ExactBoxPrologue {
         operation,
@@ -712,22 +692,14 @@ fn exact_shifted_cylinder_primitive_prologue(
             {
                 return None;
             }
-            let values = f64s_at::<16>(bytes, start + shifted_cylinder_502::MATRIX)?;
-            let mut transform = [[0.0; 4]; 4];
-            for (ordinal, value) in values.into_iter().enumerate() {
-                transform[ordinal / 4][ordinal % 4] = value;
-            }
+            let transform = rigid_transform_at(bytes, start + shifted_cylinder_502::MATRIX)?;
             let guid_end =
                 fixed_guid_end(bytes, start + shifted_cylinder_502::GUID_CODE_UNIT_COUNT)?;
-            if guid_end != start + shifted_cylinder_502::ZERO_RUN_3_AFTER_GUID {
+            if guid_end != start + shifted_cylinder_502::ZERO_RUN_3_AFTER_GUID
+                || !cylinder_transform_preserves_projected_geometry(&transform)
+            {
                 return None;
             }
-            let transform =
-                SketchPlacementMatrix::try_from(transform)
-                    .ok()
-                    .filter(|transform| {
-                        cylinder_transform_preserves_projected_geometry(transform.as_ref())
-                    })?;
             Some(crate::records::identity::Located {
                 value: transform,
                 offset: u64::try_from(start + shifted_cylinder_502::MATRIX).ok()?,
@@ -742,7 +714,7 @@ fn exact_shifted_cylinder_primitive_prologue(
     })
 }
 
-fn cylinder_transform_preserves_projected_geometry(transform: &[[f64; 4]; 4]) -> bool {
+fn cylinder_transform_preserves_projected_geometry(transform: &SketchPlacementMatrix) -> bool {
     const EPS_CYLINDER_FRAME: f64 = 1.0e-10;
     transform[0][3].abs() <= EPS_CYLINDER_FRAME
         && transform[1][3].abs() <= EPS_CYLINDER_FRAME
