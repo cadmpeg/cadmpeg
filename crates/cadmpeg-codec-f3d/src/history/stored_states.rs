@@ -294,7 +294,7 @@ pub(crate) struct Read {
     /// selects.
     pub(crate) head_consumed: BTreeMap<u64, BodyId>,
     /// The bodies of the head that are not current, that no consumed key
-    /// selects, and that are no sketch region.
+    /// selects, and that are no sketch region and no working body.
     pub(crate) head_unnamed: BTreeSet<BodyId>,
     /// Why the want of the head state that keeps no consumed body is not
     /// read, where it is wanted.
@@ -513,7 +513,7 @@ pub(crate) struct HeadBodies<'a> {
     /// The body-map keys whose consumed bodies the head holds.
     pub(crate) keys: &'a BTreeSet<u64>,
     /// The states keep the bodies of the head that are not current, that no
-    /// key selects, and that are no sketch region.
+    /// key selects, and that are no sketch region and no working body.
     pub(crate) unnamed: bool,
     /// The keys of `keys` whose consumed bodies no timeline item consumes,
     /// which the states keep.
@@ -1523,8 +1523,20 @@ struct Head {
     /// Its body of each consumed body-map key that selects one.
     consumed: BTreeMap<u64, BodyId>,
     /// Its bodies that are not current, that no consumed key selects, and
-    /// that are no sketch region.
+    /// that are no sketch region and no working body.
     unnamed: BTreeSet<BodyId>,
+}
+
+/// The bodies of `body_keys` that store a null key where another body stores
+/// a key (f3d.md, "States of a document").
+fn working_bodies(
+    body_keys: &[cadmpeg_asm::brep::records::BodyNativeKey],
+) -> impl Iterator<Item = &BodyId> {
+    let keyed = body_keys.iter().any(|body| body.asm_body_key.is_some());
+    body_keys
+        .iter()
+        .filter(move |body| keyed && body.asm_body_key.is_none())
+        .map(|body| &body.body)
 }
 
 /// What decodes the record table of one state of a history.
@@ -1601,11 +1613,21 @@ impl StateDecoder<'_> {
             }
             Err(reason) => return Ok(Err(reason)),
         }
+        let working = if held.ordinal_keys {
+            BTreeSet::new()
+        } else {
+            working_bodies(&asm.body_native_keys)
+                .map(|body| self.qualified(body))
+                .collect::<Result<BTreeSet<_>, _>>()?
+        };
         let selected = keyed.values().collect::<BTreeSet<_>>();
         let unnamed = bodies
             .iter()
             .filter(|body| {
-                !(current.contains(*body) || selected.contains(body) || regions.contains(*body))
+                !(current.contains(*body)
+                    || selected.contains(body)
+                    || regions.contains(*body)
+                    || working.contains(*body))
             })
             .cloned()
             .collect();

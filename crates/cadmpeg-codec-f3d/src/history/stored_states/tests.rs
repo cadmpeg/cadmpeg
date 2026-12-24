@@ -456,6 +456,57 @@ fn head_bodies_and_states(bytes: &[u8]) -> (BTreeSet<cadmpeg_ir::ids::BodyId>, B
     (current, wanted)
 }
 
+/// Stores a null key on each body record of `bytes` that `null` selects by
+/// its position among them.
+fn null_body_keys(bytes: &mut [u8], null: impl Fn(usize) -> bool) {
+    /// A body record's name, attribute reference, and key tag.
+    const NAME: &[u8] = b"\x0d\x04body\x0c";
+    const KEY: usize = NAME.len() + size_of::<i64>() + 1;
+    let records = bytes
+        .windows(NAME.len())
+        .enumerate()
+        .filter(|(_, window)| *window == NAME)
+        .map(|(at, _)| at + KEY)
+        .collect::<Vec<_>>();
+    assert!(records.len() > 1);
+    for (_, key) in records.iter().enumerate().filter(|(at, _)| null(*at)) {
+        bytes[*key..key + size_of::<i64>()].copy_from_slice(&(-1_i64).to_le_bytes());
+    }
+}
+
+#[test]
+fn a_body_without_a_key_beside_keyed_bodies_is_in_no_state() {
+    let keyed = CHANGES.history_smbh();
+    let (all, wanted) = head_bodies_and_states(&keyed);
+    let mut bytes = keyed.clone();
+    null_body_keys(&mut bytes, |at| at == 2);
+    let (named, _) = head_bodies_and_states(&bytes);
+    let working = all.difference(&named).collect::<Vec<_>>();
+    let [working] = working.as_slice() else {
+        panic!("one working body: {working:?}");
+    };
+    for (bytes, stated) in [(&keyed, true), (&bytes, false)] {
+        crate::test_support::with_decode_context(|ctx| {
+            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+            let (_, states) = read_unnamed(ctx, bytes, &wanted, &reader).expect("history read");
+            let holds = states.0.iter().any(|(_, state)| {
+                let state = state.as_ref().unwrap_or_else(|reason| panic!("{reason}"));
+                state.records.bodies.iter().any(|body| body.id == **working)
+            });
+            assert_eq!(holds, stated);
+        });
+    }
+}
+
+#[test]
+fn the_bodies_of_a_head_that_stores_no_key_stay_unnamed() {
+    let keyed = CHANGES.history_smbh();
+    let (all, _) = head_bodies_and_states(&keyed);
+    let mut bytes = keyed;
+    null_body_keys(&mut bytes, |_| true);
+    assert_eq!(head_bodies_and_states(&bytes).0, all);
+}
+
 /// The states `wanted` of the history `bytes` whose head bodies `current`
 /// are current, read on `ctx`.
 fn read_states(
