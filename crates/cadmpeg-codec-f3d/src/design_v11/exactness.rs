@@ -256,32 +256,32 @@ impl<'a> Walk<'a> {
                     .push((format!("{path}.witness"), Exactness::Inferred));
             }
         }
-        let seed = value
-            .pointer("/terms/0/seeds/0")
-            .and_then(|seed| self.group(seed));
-        if let (Some((record, selected)), Some(_)) = (seed, value.get("resolved")) {
-            let exactness = if selected.inferred {
+        let result = value.get("resolved").is_some();
+        // The rule of an operand group states the sets of all the groups that
+        // its seeds name. Another rule goes from its first seed.
+        let rule = value.pointer("/terms/0/rule/value").and_then(Value::as_str);
+        let named = if rule == Some("f3d:operand_group") {
+            usize::MAX
+        } else {
+            1
+        };
+        let seeds = value.pointer("/terms/0/seeds").and_then(Value::as_array);
+        let groups = seeds
+            .into_iter()
+            .flatten()
+            .take(named)
+            .filter_map(|seed| self.group(seed))
+            .collect::<Vec<_>>();
+        if result && !groups.is_empty() {
+            let inferred = groups.iter().any(|(_, selected)| selected.inferred);
+            self.stated.extend(groups.iter().map(|(record, _)| *record));
+            let exactness = if inferred {
                 Exactness::Inferred
             } else {
                 Exactness::Derived
             };
-            self.stated.insert(record);
             self.marks.push((format!("{path}.resolved"), exactness));
-            // The rule of an operand group states the sets of all the groups
-            // that its seeds name.
-            let rule = value.pointer("/terms/0/rule/value").and_then(Value::as_str);
-            if rule == Some("f3d:operand_group") {
-                let seeds = value.pointer("/terms/0/seeds").and_then(Value::as_array);
-                let records = seeds
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|seed| self.group(seed))
-                    .map(|(record, _)| record)
-                    .collect::<Vec<_>>();
-                self.stated.extend(records);
-            }
         }
-        let result = value.get("resolved").is_some();
         let mut within = |key: &str, value: &Value| {
             let separator = if path.is_empty() { "" } else { "." };
             let settled = settled || (result && key == "terms");
