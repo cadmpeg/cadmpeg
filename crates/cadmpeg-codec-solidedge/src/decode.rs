@@ -713,9 +713,13 @@ impl Partitions {
                 cause = Cause::Undecoded;
                 CodecError::Malformed("too many partition streams".into())
             })?;
+            let nodes = brep::index_nodes(&records)?;
             let projected = brep::project(
                 ctx,
-                &records,
+                brep::Partition {
+                    nodes: &nodes,
+                    terminated: records.is_terminated(),
+                },
                 stream,
                 &origin,
                 displays,
@@ -730,6 +734,7 @@ impl Partitions {
                 design_bodies,
                 design,
                 construction,
+                roleless,
             } = projected;
             candidate.finalize();
             // A partition is admitted as a document of its own; the decoded
@@ -771,7 +776,7 @@ impl Partitions {
                 candidate.native,
                 |_| Ok(Ok::<_, CodecError>(())),
             )??;
-            if !primary && design > 0 {
+            if !primary && (design > 0 || roleless > 0) {
                 partition_losses.push(SolidEdgeLossCode::BodyConstruction.note(
                     "a construction partition holds a body without the construction role; each \
                      of its bodies is a construction body, not design geometry",
@@ -787,7 +792,7 @@ impl Partitions {
                 construction,
                 terminated: records.is_terminated(),
                 resolutions,
-                names: face_names::read_partition(&records, stream, !embedded),
+                names: face_names::read_partition(&nodes, stream, !embedded),
             })
         })?;
         match result {

@@ -21,11 +21,12 @@ use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId, RegionId, ShellId, VertexI
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
+use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
-use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
 
 use crate::brep;
 use crate::features::feature_id;
+use crate::geometry::Nodes;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::monikers::{
     format_guid, parse_edge_moniker, parse_face_moniker, parse_guid_ascii, GUID_BYTES,
@@ -35,8 +36,6 @@ const GUID_TABLE_DEF: &[u8] = b"MONIKER/GUID_TABLE_ATTRIB";
 const MONIKER_DATA_DEF: &[u8] = b"MONIKER/MONIKER_DATA_ATTRIB";
 const PRODUCER_CID_DEF: &[u8] = b"SolidEdge/MNKR_ATTR_CID";
 const GUID_TAG_SE: &[u8] = b"SE";
-const NODE_SHELL: u16 = 13;
-const NODE_LOOP: u16 = 15;
 
 /// One resolved persistent moniker pair `(guid, index)`.
 type MonikerPair = ([u8; GUID_BYTES], u32);
@@ -86,7 +85,7 @@ fn ptr(node: Node<'_>, field: &str) -> Option<u32> {
 }
 
 fn for_chain(
-    nodes: &FastMap<u32, Node<'_>>,
+    nodes: &Nodes<'_>,
     seen: &mut FastSet<u32>,
     start: Option<u32>,
     link: &str,
@@ -112,7 +111,7 @@ struct EntityBodyMaps {
 /// Map faces to their owning body node, and (when `need_edges_vertices` is
 /// set) edges and vertices to the body nodes that own them.
 fn entity_bodies(
-    nodes: &FastMap<u32, Node<'_>>,
+    nodes: &Nodes<'_>,
     regions: &[Node<'_>],
     bodies: &[Node<'_>],
     need_edges_vertices: bool,
@@ -224,7 +223,7 @@ fn entity_bodies(
     }
 }
 
-fn single_int(nodes: &FastMap<u32, Node<'_>>, field_id: u32) -> Option<u32> {
+fn single_int(nodes: &Nodes<'_>, field_id: u32) -> Option<u32> {
     if field_id <= 1 {
         return None;
     }
@@ -250,44 +249,17 @@ fn classify_attr_def(name: &[u8]) -> Option<AttrKind> {
 /// stream. When `link_features` is `false` (embedded documents), producer
 /// identifiers are skipped because they belong to the embedded document's
 /// feature cluster.
-pub(crate) fn read_partition(
-    records: &PrimaryRecords<'_>,
-    stream: u32,
-    link_features: bool,
-) -> BodyNames {
-    let mut nodes: FastMap<u32, Node<'_>> = FastMap::default();
+pub(crate) fn read_partition(nodes: &Nodes<'_>, stream: u32, link_features: bool) -> BodyNames {
     let mut def_nodes = Vec::new();
     let mut attributes = Vec::new();
     let mut bodies = Vec::new();
     let mut regions = Vec::new();
-    for node in records.nodes() {
-        let k = node.kind();
-        match k {
-            kind::BODY => {
-                bodies.push(node);
-                nodes.insert(node.index(), node);
-            }
-            kind::REGION => {
-                regions.push(node);
-                nodes.insert(node.index(), node);
-            }
-            kind::ATTRIB_DEF => {
-                def_nodes.push(node);
-            }
-            kind::ATTRIBUTE => {
-                attributes.push(node);
-            }
-            NODE_SHELL
-            | kind::FACE
-            | NODE_LOOP
-            | kind::EDGE
-            | kind::FIN
-            | kind::VERTEX
-            | kind::ATT_DEF_ID
-            | kind::INT_VALUES
-            | kind::CHAR_VALUES => {
-                nodes.insert(node.index(), node);
-            }
+    for &node in nodes.values() {
+        match node.kind() {
+            kind::BODY => bodies.push(node),
+            kind::REGION => regions.push(node),
+            kind::ATTRIB_DEF => def_nodes.push(node),
+            kind::ATTRIBUTE => attributes.push(node),
             _ => {}
         }
     }
@@ -345,7 +317,7 @@ pub(crate) fn read_partition(
                     continue;
                 }
                 let (Some(guid_raw), Some(index)) =
-                    (gnode.chars("values"), single_int(&nodes, fields[2]))
+                    (gnode.chars("values"), single_int(nodes, fields[2]))
                 else {
                     continue;
                 };
@@ -368,7 +340,7 @@ pub(crate) fn read_partition(
                     continue;
                 }
                 let (Some(gi), Some(fi)) =
-                    (single_int(&nodes, fields[0]), single_int(&nodes, fields[1]))
+                    (single_int(nodes, fields[0]), single_int(nodes, fields[1]))
                 else {
                     continue;
                 };
@@ -382,7 +354,7 @@ pub(crate) fn read_partition(
             AttrKind::ProducerCid
                 if link_features && owner_node.kind() == kind::FACE && !fields.is_empty() =>
             {
-                if let Some(cid) = single_int(&nodes, fields[0]) {
+                if let Some(cid) = single_int(nodes, fields[0]) {
                     raw_face_cids.entry(owner).or_default().insert(cid);
                 }
             }
@@ -392,7 +364,7 @@ pub(crate) fn read_partition(
 
     let need_edges_vertices = !raw_edge_monikers.is_empty() || !raw_vertex_monikers.is_empty();
     let maps = (!raw_face_monikers.is_empty() || need_edges_vertices)
-        .then(|| entity_bodies(&nodes, &regions, &bodies, need_edges_vertices));
+        .then(|| entity_bodies(nodes, &regions, &bodies, need_edges_vertices));
 
     let lookup_body = |body: u32, gi: u32| -> Option<[u8; GUID_BYTES]> {
         guid_tables.get(&body)?.get(&gi).copied().flatten()
@@ -765,6 +737,7 @@ enum SideState {
 struct PickCounts {
     missing: usize,
     ambiguous: usize,
+    unresolved: usize,
 }
 
 struct ResolveCtx<'a> {
@@ -855,28 +828,40 @@ fn resolve_edge_pick(
             counts.missing += 1;
         }
         (SideState::Named(_, _) | SideState::Unresolved, SideState::Unresolved)
-        | (SideState::Unresolved, SideState::Named(_, _)) => {}
+        | (SideState::Unresolved, SideState::Named(_, _)) => {
+            counts.unresolved += 1;
+        }
     }
 }
 
-fn resolve_face_pick(ctx: &ResolveCtx<'_>, pick: &mut Picked, feature_pos: usize) -> bool {
+enum FacePickOutcome {
+    Named,
+    Missing,
+    Unresolved,
+}
+
+fn resolve_face_pick(
+    ctx: &ResolveCtx<'_>,
+    pick: &mut Picked,
+    feature_pos: usize,
+) -> FacePickOutcome {
     let Some(NativeName {
         value: NativeNameValue::Bytes(raw),
         ..
     }) = &pick.native
     else {
-        return false;
+        return FacePickOutcome::Named;
     };
     let Some(parsed) = parse_face_moniker(&raw.0) else {
-        return false;
+        return FacePickOutcome::Named;
     };
     match resolve_face_list(ctx, &parsed.guids, &parsed.pairs, feature_pos) {
         SideState::Named(name, _) => {
             pick.target = PickTarget::Entity(name);
-            false
+            FacePickOutcome::Named
         }
-        SideState::Missing => true,
-        SideState::Unresolved => false,
+        SideState::Missing => FacePickOutcome::Missing,
+        SideState::Unresolved => FacePickOutcome::Unresolved,
     }
 }
 
@@ -960,6 +945,7 @@ fn for_each_named_pick<O: MemberOrder>(
                     term.seeds = rebuilt;
                     totals.missing += counts.missing;
                     totals.ambiguous += counts.ambiguous;
+                    totals.unresolved += counts.unresolved;
                 }
             }
             selection.picks = Picks::Rule {
@@ -1026,6 +1012,18 @@ fn collect_unstated_pattern_features(
         }
         TopoName::Instance { of, .. } => {
             collect_unstated_pattern_features(of, pattern_features, found)
+        }
+        TopoName::Modified { from, .. } | TopoName::Split { from, .. } => {
+            collect_unstated_pattern_features(from, pattern_features, found)
+        }
+        TopoName::Bounded { faces, ends, .. } => {
+            let mut hit = false;
+            for part in faces.iter().chain(ends.iter()) {
+                if collect_unstated_pattern_features(part, pattern_features, found) {
+                    hit = true;
+                }
+            }
+            hit
         }
         TopoName::Merged { from, .. } => {
             let mut hit = false;
@@ -1195,6 +1193,7 @@ pub(crate) fn project(
                         });
                         totals.missing += c.missing;
                         totals.ambiguous += c.ambiguous;
+                        totals.unresolved += c.unresolved;
                     }
                 }
             }
@@ -1205,32 +1204,52 @@ pub(crate) fn project(
                     });
                     totals.missing += c.missing;
                     totals.ambiguous += c.ambiguous;
+                    totals.unresolved += c.unresolved;
                 }
             }
             FeatureOperation::Shell(shell) => {
-                // discarded-value: shell removes its selected open faces, so absence is expected.
-                let _ = for_each_named_pick(&mut shell.removed, |pick, _| {
-                    // discarded-value: shell removes its selected open faces, so absence is expected.
-                    let _ = resolve_face_pick(&ctx, pick, feature_pos);
+                let c = for_each_named_pick(&mut shell.removed, |pick, counts| {
+                    // Shell removes its selected open faces, so absence is expected.
+                    if matches!(
+                        resolve_face_pick(&ctx, pick, feature_pos),
+                        FacePickOutcome::Unresolved
+                    ) {
+                        counts.unresolved += 1;
+                    }
                 });
+                totals.unresolved += c.unresolved;
             }
             FeatureOperation::Offset(offset) => {
                 for set in &mut offset.sets {
-                    let c = for_each_named_pick(&mut set.faces, |pick, counts| {
-                        counts.missing += usize::from(resolve_face_pick(&ctx, pick, feature_pos));
-                    });
+                    let c =
+                        for_each_named_pick(
+                            &mut set.faces,
+                            |pick, counts| match resolve_face_pick(&ctx, pick, feature_pos) {
+                                FacePickOutcome::Named => {}
+                                FacePickOutcome::Missing => counts.missing += 1,
+                                FacePickOutcome::Unresolved => counts.unresolved += 1,
+                            },
+                        );
                     totals.missing += c.missing;
+                    totals.unresolved += c.unresolved;
                 }
             }
             FeatureOperation::Extrude(extrude) => {
                 if let Some(Span::Between { start, end }) = &mut extrude.span {
                     for limit in [start.as_mut(), end.as_mut()] {
                         if let Limit::ToGeometry { target, .. } = limit {
-                            let c = for_each_named_pick(target, |pick, counts| {
-                                counts.missing +=
-                                    usize::from(resolve_face_pick(&ctx, pick, feature_pos));
-                            });
+                            let c =
+                                for_each_named_pick(
+                                    target,
+                                    |pick, counts| match resolve_face_pick(&ctx, pick, feature_pos)
+                                    {
+                                        FacePickOutcome::Named => {}
+                                        FacePickOutcome::Missing => counts.missing += 1,
+                                        FacePickOutcome::Unresolved => counts.unresolved += 1,
+                                    },
+                                );
                             totals.missing += c.missing;
+                            totals.unresolved += c.unresolved;
                         }
                     }
                 }
@@ -1292,6 +1311,14 @@ pub(crate) fn project(
              same feature stay native with moniker bytes, and ambiguous two-sided bounded picks \
              keep their moniker bytes",
             totals.ambiguous
+        )));
+    }
+    if totals.unresolved > 0 {
+        losses.push(SolidEdgeLossCode::FeaturePickUnresolved.note(format!(
+            "{} pick(s) reference a surviving face whose structured name is absent, ambiguous, \
+             or not strictly earlier than the selecting feature; each stays native and keeps its \
+             native moniker bytes",
+            totals.unresolved
         )));
     }
 }

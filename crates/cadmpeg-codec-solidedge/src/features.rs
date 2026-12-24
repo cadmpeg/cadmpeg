@@ -35,13 +35,13 @@ use crate::parts_lite::DesignEntries;
 use crate::psm::{Cluster, Object, TypeTable};
 
 /// The class of a feature stored as a part function.
-const PART_CLASS: &str = "CLSID_JMPart";
+pub(crate) const PART_CLASS: &str = "CLSID_JMPart";
 /// The class of a feature stored as a mirror copy or pattern.
 pub(crate) const GROUP_CLASS: &str = "CLSID_JMGroup";
 /// The class of a feature-tree folder.
 const FOLDER_CLASS: &str = "CLSID_JMFeatureGroup";
 /// The class of a feature that creates a construction body.
-const CONSTRUCTION_CLASS: &str = "CLSID_JMConstruction";
+pub(crate) const CONSTRUCTION_CLASS: &str = "CLSID_JMConstruction";
 /// The class of the object that owns the part's features.
 const OWNER_CLASS: &str = "CLSID_JMPartOwner";
 
@@ -1670,18 +1670,27 @@ fn expand_hole_groups(
     if !expanded_members.is_empty() {
         for entry in &mut listed {
             if let Kind::Folder(Some(members)) = &mut entry.kind {
-                if !expanded_members.contains_key(&entry.object)
-                    && members.iter().any(|id| expanded_members.contains_key(id))
-                {
-                    let mut rewritten = Vec::with_capacity(members.len());
-                    for id in members.drain(..) {
-                        if let Some(children) = expanded_members.get(&id) {
-                            rewritten.extend(children.iter().copied());
-                        } else {
-                            rewritten.push(id);
+                if !expanded_members.contains_key(&entry.object) {
+                    loop {
+                        if !members.iter().any(|id| expanded_members.contains_key(id)) {
+                            break;
+                        }
+                        let mut seen = BTreeSet::new();
+                        let mut rewritten = Vec::with_capacity(members.len());
+                        for id in members.drain(..) {
+                            if let Some(children) = expanded_members.get(&id) {
+                                if seen.insert(id) {
+                                    rewritten.extend(children.iter().copied());
+                                }
+                            } else {
+                                rewritten.push(id);
+                            }
+                        }
+                        *members = rewritten;
+                        if !seen.is_empty() && members.iter().any(|id| seen.contains(id)) {
+                            break;
                         }
                     }
-                    *members = rewritten;
                 }
             }
         }

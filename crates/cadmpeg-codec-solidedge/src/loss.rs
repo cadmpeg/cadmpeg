@@ -130,6 +130,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureSelectionUnread,
     FeaturePickFaceMissing,
     FeaturePickNameAmbiguous,
+    FeaturePickUnresolved,
     FaceProducerUnlinked,
     FacePatternCopyUnstated,
     FeaturePatternUnread,
@@ -600,6 +601,10 @@ impl SolidEdgeLossCode {
                 "feature.pick-name-ambiguous",
                 LossTaxonomy::MetadataNotTransferred,
             ),
+            Self::FeaturePickUnresolved => (
+                "feature.pick-unresolved",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::FaceProducerUnlinked => (
                 "face.producer-unlinked",
                 LossTaxonomy::MetadataNotTransferred,
@@ -949,14 +954,12 @@ impl SolidEdgeLossCode {
                 "body.placement-unread",
                 LossTaxonomy::AssemblyPlacementsNotTransferred,
             ),
-            Self::BodyRoleAssumed => ("body.role-assumed", LossTaxonomy::MetadataNotTransferred),
+            Self::BodyRoleAssumed => ("body.role-assumed", LossTaxonomy::DecodeDiagnostic),
             Self::BodyDisplayUnread => {
                 ("body.display-unread", LossTaxonomy::MetadataNotTransferred)
             }
-            Self::BodyNameAssumed => ("body.name-assumed", LossTaxonomy::MetadataNotTransferred),
-            Self::BodyDisplayAssumed => {
-                ("body.display-assumed", LossTaxonomy::MetadataNotTransferred)
-            }
+            Self::BodyNameAssumed => ("body.name-assumed", LossTaxonomy::DecodeDiagnostic),
+            Self::BodyDisplayAssumed => ("body.display-assumed", LossTaxonomy::DecodeDiagnostic),
             Self::BodyConstruction => ("body.construction", LossTaxonomy::MetadataNotTransferred),
             Self::ScaleBodyUnread => ("feature.scale-body-unread", LossTaxonomy::RecordNotTyped),
             Self::ScaleOriginUnread => {
@@ -978,14 +981,12 @@ impl SolidEdgeLossCode {
                 "display.packed-trailer-extra",
                 LossTaxonomy::DecodeDiagnostic,
             ),
-            Self::DisplayBodyStyleAssumed => (
-                "display.body-style-assumed",
-                LossTaxonomy::MetadataNotTransferred,
-            ),
-            Self::DisplayFaceStyleAssumed => (
-                "display.face-style-assumed",
-                LossTaxonomy::MetadataNotTransferred,
-            ),
+            Self::DisplayBodyStyleAssumed => {
+                ("display.body-style-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DisplayFaceStyleAssumed => {
+                ("display.face-style-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::DisplayMeshVertexColorUnread => (
                 "display.mesh-vertex-color-unread",
                 LossTaxonomy::MetadataNotTransferred,
@@ -1204,6 +1205,10 @@ mod tests {
             (
                 SolidEdgeLossCode::FeatureThreadAssumed,
                 "feature.thread-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeaturePickUnresolved,
+                "feature.pick-unresolved",
             ),
         ] {
             assert_eq!(code.note("").code.local_code(), expected);

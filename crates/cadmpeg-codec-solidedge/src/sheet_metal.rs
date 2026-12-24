@@ -30,7 +30,7 @@ use crate::extents::{
     double_slot, entity_pick_filter, is, measure_slot, optional_double_slot, slot, MM_PER_M,
     SIDE_AGAINST, SIDE_ALONG,
 };
-use crate::features::{feature_id, part_functions, Listed};
+use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::{variable_record as record, variable_table_header as header};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
@@ -432,13 +432,17 @@ pub(crate) fn project_base_tabs(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let feature_indices = feature_indices(&ir.design.features);
     for (object_id, _, object, end) in part_functions(cluster, types, listed, |function| {
         function == BASE_TAB_FUNCTION
     }) {
         let id = feature_id(object_id);
         match wall(cluster, types, &object, end, ir, &id, false) {
             Ok(operation) => {
-                if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                if let Some(feature) = feature_indices
+                    .get(&id)
+                    .and_then(|&index| ir.design.features.get_mut(index))
+                {
                     feature.definition.operation = operation;
                 }
             }
@@ -458,13 +462,17 @@ pub(crate) fn project_tabs(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let feature_indices = feature_indices(&ir.design.features);
     for (object_id, _, object, end) in
         part_functions(cluster, types, listed, |function| function == TAB_FUNCTION)
     {
         let id = feature_id(object_id);
         match wall(cluster, types, &object, end, ir, &id, true) {
             Ok(operation) => {
-                if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                if let Some(feature) = feature_indices
+                    .get(&id)
+                    .and_then(|&index| ir.design.features.get_mut(index))
+                {
                     feature.definition.operation = operation;
                 }
                 losses.push(SolidEdgeLossCode::SheetMetalTabAssumed.note(format!(
@@ -485,7 +493,7 @@ fn insert_bend(
     end: usize,
     ir: &CadIr,
     id: &FeatureId,
-) -> Result<FeatureOperation, String> {
+) -> Result<(FeatureOperation, Vec<String>), String> {
     let profile = slot(object, end, crate::sketches::PROFILE_AFTER_NAME_SHORT)?;
     let selection = crate::sketches::profiles_selection(
         ir,
@@ -538,6 +546,7 @@ fn insert_bend(
         .map(Dimension::Literal)
         .ok_or_else(|| format!("the bend angle {angle_rad} is not finite"))?;
     let mut native_options = NativeOptions::new();
+    let mut unread_options = Vec::new();
     for (after, name, is_length) in [
         (
             crate::layout::insert_bend_slots::THICKNESS,
@@ -565,17 +574,24 @@ fn insert_bend(
             false,
         ),
     ] {
-        if let Ok(Some(value)) = optional_double_slot(cluster, types, object, end, after, name) {
-            if let Some(key) = option_key(name) {
+        match optional_double_slot(cluster, types, object, end, after, name) {
+            Ok(None) => {}
+            Ok(Some(value)) => {
                 let option = if is_length {
                     millimetres(value).map(|v| NativeOption::Length(Dimension::Literal(v)))
                 } else {
                     FiniteReal::new(value).map(|v| NativeOption::Real(Dimension::Literal(v)))
                 };
-                if let Some(option) = option {
-                    native_options.insert(key, option);
+                match option {
+                    Some(option) => {
+                        if let Some(key) = option_key(name) {
+                            native_options.insert(key, option);
+                        }
+                    }
+                    None => unread_options.push(format!("{name}: value {value} is not valid")),
                 }
             }
+            Err(reason) => unread_options.push(format!("{name}: {reason}")),
         }
     }
     let line = Selection {
@@ -594,20 +610,23 @@ fn insert_bend(
         ),
         native: None,
     };
-    Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind: SheetMetalKind::Bend {
-            line,
-            angle: Some(angle),
-            radius: Some(radius),
-            radius_side: Some(RadiusSide::Inside),
-            flat_length: None,
-            zone: None,
-            line_face: None,
-            fixed_side: None,
-        },
-        native_options,
-        source_settings: BTreeMap::new(),
-    })))
+    Ok((
+        FeatureOperation::SheetMetal(Box::new(SheetMetal {
+            kind: SheetMetalKind::Bend {
+                line,
+                angle: Some(angle),
+                radius: Some(radius),
+                radius_side: Some(RadiusSide::Inside),
+                flat_length: None,
+                zone: None,
+                line_face: None,
+                fixed_side: None,
+            },
+            native_options,
+            source_settings: BTreeMap::new(),
+        })),
+        unread_options,
+    ))
 }
 
 /// State each `JMInsertBendFunction` as a bend with
@@ -619,15 +638,24 @@ pub(crate) fn project_insert_bends(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let feature_indices = feature_indices(&ir.design.features);
     for (object_id, _, object, end) in part_functions(cluster, types, listed, |function| {
         function == INSERT_BEND_FUNCTION
     }) {
         let id = feature_id(object_id);
         match insert_bend(cluster, types, &object, end, ir, &id) {
-            Ok(operation) => {
-                if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+            Ok((operation, unread_options)) => {
+                if let Some(feature) = feature_indices
+                    .get(&id)
+                    .and_then(|&index| ir.design.features.get_mut(index))
+                {
                     feature.definition.operation = operation;
                     feature.unstated = Some(Unstated::Members);
+                }
+                for detail in unread_options {
+                    losses.push(SolidEdgeLossCode::SheetMetalBendOperandUnread.note(format!(
+                        "the insert bend of feature object {object_id:#x} does not read {detail}"
+                    )));
                 }
                 losses.push(SolidEdgeLossCode::SheetMetalInsertBendAssumed.note(format!(
                     "feature object {object_id:#x}: the inserted bend assumes inside radius at +208 and deflection angle at +236 over its single sketch line; fixed side, bend zone, line face, neutral factor, thickness, option codes, and the scalar at +284 stay unstated or native and could differ"

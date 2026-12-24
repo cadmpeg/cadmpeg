@@ -395,20 +395,11 @@ fn structure_item(
         return Ok(None);
     };
     let leaf = first != occurrence_structure_node::MARKER_VALUE;
-    let head = if leaf {
-        (
-            at.checked_add(occurrence_structure_entry::DETAIL),
-            at.checked_add(occurrence_structure_entry::OBJECT),
-            at.checked_add(occurrence_structure_node::LEN),
-        )
-    } else {
-        (
-            at.checked_add(occurrence_structure_node::DETAIL),
-            at.checked_add(occurrence_structure_node::OBJECT),
-            at.checked_add(occurrence_structure_node::LEN),
-        )
-    };
-    let (Some(detail), Some(object), Some(mut next)) = head else {
+    let (Some(detail), Some(object), Some(mut next)) = (
+        at.checked_add(occurrence_structure_node::DETAIL),
+        at.checked_add(occurrence_structure_node::OBJECT),
+        at.checked_add(occurrence_structure_node::LEN),
+    ) else {
         return Ok(None);
     };
     let (Some(detail), Some(object)) = (

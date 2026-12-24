@@ -810,3 +810,65 @@ fn helix_cutout_and_axis_length_fallback_ignore_non_list_tail() {
     ));
     assert!(codes(&refused).contains(&"feature.extent-unread".to_owned()));
 }
+
+#[test]
+fn helix_notes_name_object_and_truncated_thin_wall_slot_is_unread() {
+    use crate::test_support::{
+        feature_with_groups, part_body_with_profile, profile_group, slot_object, Object,
+        EXTENT_CLASSES, EXTENT_SET,
+    };
+    let mut body = part_body_with_profile("JMHelixProtrusionFunction", 128, EXTENT_SET + 1);
+    let end = body.len() - 128 - 4;
+    // Truncate inside the 5-entry thin-wall list after writing its header.
+    body.resize(end + 660, 0);
+    body[end + 624..end + 628].copy_from_slice(&0x8000_0010_u32.to_le_bytes());
+    body[end + 628..end + 632].copy_from_slice(&5_u32.to_le_bytes());
+    body[end + 632..end + 636].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+    let mut extra = profile_group(EXTENT_SET, &XY, 1, 200, &circle());
+    let mut axis = vec![0_u8; 77 - 8];
+    axis[12 - 8] = 3;
+    axis[45 - 8..45 - 8 + 8].copy_from_slice(&1.0_f64.to_le_bytes());
+    body[end + 68..end + 72].copy_from_slice(&600_u32.to_le_bytes());
+    extra.push(Object {
+        id: 600,
+        form: 16,
+        flags: 0,
+        body: axis,
+    });
+    for (index, (after, value)) in [
+        (96, 29.0),
+        (156, 13.0),
+        (184, 0.02),
+        (212, 0.01),
+        (240, 2.0),
+        (268, 2.0),
+        (380, 9.0),
+        (352, 0.1),
+        (520, 1.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = 601 + u32::try_from(index).unwrap();
+        body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+        extra.push(slot_object(id, Slot::Double(value)).unwrap());
+    }
+    let result = decode(feature_with_groups(body, extra, &EXTENT_CLASSES));
+    let taper_note = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code.local_code() == "feature.helix-taper-side-assumed")
+        .unwrap();
+    assert!(
+        taper_note.message.contains("feature object 0x"),
+        "{}",
+        taper_note.message
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.extent-unread"
+            && loss.message.contains("thin_wall_")));
+}

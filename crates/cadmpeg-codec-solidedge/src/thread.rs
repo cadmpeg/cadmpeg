@@ -118,35 +118,48 @@ fn read_utf16_counted(bytes: &[u8], at: usize) -> Option<(String, usize)> {
     Some((text, end))
 }
 
-fn parse_standard_after_designation(bytes: &[u8], after_designation: usize) -> Option<String> {
+fn parse_standard_after_designation(
+    bytes: &[u8],
+    after_designation: usize,
+) -> Result<Option<String>, ()> {
     let mut at = after_designation;
     for expected in [1_u32, 2, 1] {
-        if View::u32_le_at(bytes, at)? != expected {
-            return None;
+        if View::u32_le_at(bytes, at).ok_or(())? != expected {
+            return Err(());
         }
-        at = at.checked_add(4)?;
+        at = at.checked_add(4).ok_or(())?;
     }
     // Three f64 values follow the header triple.
-    at = at.checked_add(24)?;
-    if View::u32_le_at(bytes, at)? != 1 {
-        return None;
+    at = at.checked_add(24).ok_or(())?;
+    if View::u32_le_at(bytes, at).ok_or(())? != 1 {
+        return Err(());
     }
-    at = at.checked_add(4)?;
-    if bytes.get(at..at.checked_add(28)?)?.iter().any(|&b| b != 0) {
-        return None;
+    at = at.checked_add(4).ok_or(())?;
+    if bytes
+        .get(at..at.checked_add(28).ok_or(())?)
+        .ok_or(())?
+        .iter()
+        .any(|&b| b != 0)
+    {
+        return Err(());
     }
-    at = at.checked_add(28)?;
-    let (_, after_prefix) = read_utf16_counted(bytes, at)?;
+    at = at.checked_add(28).ok_or(())?;
+    let (_, after_prefix) = read_utf16_counted(bytes, at).ok_or(())?;
     at = after_prefix;
-    if View::u32_le_at(bytes, at)? != 0 || View::u32_le_at(bytes, at.checked_add(4)?)? != 3 {
-        return None;
+    if View::u32_le_at(bytes, at).ok_or(())? != 0
+        || View::u32_le_at(bytes, at.checked_add(4).ok_or(())?).ok_or(())? != 3
+    {
+        return Err(());
     }
-    let entry_count = usize::try_from(View::u32_le_at(bytes, at.checked_add(8)?)?).ok()?;
+    let entry_count =
+        usize::try_from(View::u32_le_at(bytes, at.checked_add(8).ok_or(())?).ok_or(())?)
+            .map_err(|_| ())?;
     at = at
-        .checked_add(12)?
-        .checked_add(entry_count.checked_mul(6)?)?;
-    let (standard, _) = read_utf16_counted(bytes, at)?;
-    (!standard.is_empty()).then_some(standard)
+        .checked_add(12)
+        .and_then(|base| base.checked_add(entry_count.checked_mul(6)?))
+        .ok_or(())?;
+    let (standard, _) = read_utf16_counted(bytes, at).ok_or(())?;
+    Ok((!standard.is_empty()).then_some(standard))
 }
 
 /// Parse the inline thread block following a counted update function name
@@ -158,6 +171,9 @@ fn parse_standard_after_designation(bytes: &[u8], after_designation: usize) -> O
 pub(crate) fn parse_inline_thread(bytes: &[u8], marker_end: usize) -> Option<InlineThread> {
     let slot_count = usize::try_from(View::u32_le_at(bytes, marker_end)?).ok()?;
     let mut at = marker_end.checked_add(4)?;
+    if slot_count > bytes.len().checked_sub(at)? / 8 {
+        return None;
+    }
     for _ in 0..slot_count {
         at = skip_slot(bytes, at)?;
     }
@@ -184,7 +200,7 @@ pub(crate) fn parse_inline_thread(bytes: &[u8], marker_end: usize) -> Option<Inl
     if designation.is_empty() {
         return None;
     }
-    let standard = parse_standard_after_designation(bytes, after_designation);
+    let standard = parse_standard_after_designation(bytes, after_designation).ok()?;
     let unit_scale = if standard.as_deref().is_some_and(|s| s.contains("Inch")) {
         MM_PER_IN
     } else {
@@ -251,12 +267,19 @@ fn read_double_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Opti
     View::f64_le_at(object.bytes, double_value::VALUE).filter(|value| value.is_finite())
 }
 
+struct ThreadRead {
+    thread: Thread,
+    selection_incomplete: bool,
+    standard_absent: bool,
+    unread_fields: Vec<&'static str>,
+}
+
 fn read_thread(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
-) -> Result<(Thread, bool), String> {
+) -> Result<ThreadRead, String> {
     let prop_id = typed_one_slot(object.bytes, end.checked_add(PROP_SLOT).ok_or("overflow")?)
         .ok_or("missing properties slot")?;
     let prop = cluster
@@ -275,6 +298,7 @@ fn read_thread(
     let (face, face_complete): (SetSelection, bool) = face_selection(&face_obj);
 
     let mut native_options = NativeOptions::new();
+    let mut unread_fields = Vec::new();
     let key = |name| CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name);
     if let (Some(name), Some(value)) = (
         key("thread-internal-minor-diameter"),
@@ -288,25 +312,33 @@ fn read_thread(
     ) {
         native_options.insert(name, NativeOption::Real(Dimension::Literal(value)));
     }
-    if let Some(dir_id) = end
+    match end
         .checked_add(DIRECTION_SLOT)
         .and_then(|at| typed_list1_slot(object.bytes, at))
     {
-        if let Some(dir_val) = read_double_object(cluster, types, dir_id).and_then(FiniteReal::new)
-        {
-            if let Some(name) = key("thread-direction") {
-                native_options.insert(name, NativeOption::Real(Dimension::Literal(dir_val)));
+        Some(0) => {}
+        Some(dir_id) => {
+            if let Some(dir_val) =
+                read_double_object(cluster, types, dir_id).and_then(FiniteReal::new)
+            {
+                if let Some(name) = key("thread-direction") {
+                    native_options.insert(name, NativeOption::Real(Dimension::Literal(dir_val)));
+                }
+            } else {
+                unread_fields.push("direction slot target");
             }
         }
+        None => unread_fields.push("direction slot"),
     }
 
     let mut start = None;
     let selection_incomplete = !face_complete;
-    if let Some(start_id) = end
+    match end
         .checked_add(START_SLOT)
         .and_then(|at| typed_list1_slot(object.bytes, at))
     {
-        if start_id != 0 {
+        Some(0) => {}
+        Some(start_id) => {
             if let Some(start_obj) = cluster
                 .object(start_id)
                 .filter(|item| types.class_name(item.form, item.flags) == Some(PROXY_CLASS))
@@ -314,14 +346,26 @@ fn read_thread(
                 let (sel, complete): (SetSelection, bool) = edge_selection(&start_obj);
                 if matches!(sel.picks, Picks::Named(_)) && complete {
                     start = Some(sel);
-                } else if let Some(name) = key("thread-start-object") {
+                } else {
+                    if let Some(name) = key("thread-start-object") {
+                        native_options.insert(
+                            name,
+                            NativeOption::Integer(Dimension::Literal(i64::from(start_id))),
+                        );
+                    }
+                    unread_fields.push("start edge selection");
+                }
+            } else {
+                if let Some(name) = key("thread-start-object") {
                     native_options.insert(
                         name,
                         NativeOption::Integer(Dimension::Literal(i64::from(start_id))),
                     );
                 }
+                unread_fields.push("start slot target");
             }
         }
+        None => unread_fields.push("start slot"),
     }
 
     let depth_id = typed_one_slot(object.bytes, end.checked_add(DEPTH_SLOT).ok_or("overflow")?)
@@ -335,7 +379,11 @@ fn read_thread(
     } else {
         None
     };
+    if length.is_none() {
+        unread_fields.push("depth");
+    }
 
+    let standard_absent = parsed.thread.standard.is_none();
     let standard = standard_size(parsed.thread.designation, parsed.thread.standard)
         .ok_or("thread designation is blank")?;
     let spec = ThreadSpec {
@@ -348,8 +396,8 @@ fn read_thread(
         length,
         modeled: None,
     };
-    Ok((
-        Thread {
+    Ok(ThreadRead {
+        thread: Thread {
             face,
             start,
             spec,
@@ -357,7 +405,9 @@ fn read_thread(
             source_settings: BTreeMap::new(),
         },
         selection_incomplete,
-    ))
+        standard_absent,
+        unread_fields,
+    })
 }
 
 /// Project listed `JMThreadFunction` features onto [`FeatureOperation::Thread`].
@@ -380,16 +430,29 @@ pub(crate) fn project(
             continue;
         };
         match read_thread(cluster, types, &object, end) {
-            Ok((thread, incomplete)) => {
-                let has_length = thread.spec.length.is_some();
-                feature.definition.operation = FeatureOperation::Thread(Box::new(thread));
-                if !has_length {
+            Ok(read) => {
+                let has_length = read.thread.spec.length.is_some();
+                let has_unread = !read.unread_fields.is_empty();
+                feature.definition.operation = FeatureOperation::Thread(Box::new(read.thread));
+                if !has_length || has_unread {
                     feature.unstated = Some(Unstated::Members);
                 }
-                unread_selections += usize::from(incomplete);
+                if has_unread {
+                    losses.push(SolidEdgeLossCode::FeatureThreadUnread.note(format!(
+                        "thread feature {id:#x}: unreadable or incomplete {}",
+                        read.unread_fields.join(", ")
+                    )));
+                }
+                let standard_note = if read.standard_absent {
+                    "; no thread standard name is stored, so the designation is placed in \
+                     standard with size omitted and metric scale is assumed"
+                } else {
+                    ""
+                };
+                unread_selections += usize::from(read.selection_incomplete);
                 losses.push(SolidEdgeLossCode::FeatureThreadAssumed.note(format!(
                     "thread feature {id:#x} leaves pitch, hand, modeled flag, and the \
-                     direction code unread"
+                     direction code unread{standard_note}"
                 )));
             }
             Err(reason) => {
@@ -760,12 +823,195 @@ mod tests {
         let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
         let object = cluster.object(10).unwrap();
         let (_, end) = crate::features::function_span(&object).unwrap();
-        let (thread, _) = read_thread(&cluster, &types, &object, end).unwrap();
-        assert_eq!(thread.spec.length, Some(ThreadLength::Full));
+        let read = read_thread(&cluster, &types, &object, end).unwrap();
+        assert_eq!(read.thread.spec.length, Some(ThreadLength::Full));
         assert_eq!(
-            thread.spec.standard.as_ref().map(|s| s.standard.as_str()),
+            read.thread
+                .spec
+                .standard
+                .as_ref()
+                .map(|s| s.standard.as_str()),
             Some("M8")
         );
+        assert!(read.unread_fields.is_empty());
+        assert!(read.standard_absent);
+    }
+
+    #[test]
+    fn absent_standard_and_unread_depth_report_notes() {
+        let prop = prop_object(99, THREAD_EXTERNAL, 8.0, 6.647, 6.466, "M8", "");
+        let classes = ["CLSID_JMPart", PROP_DATA_CLASS, PROXY_CLASS, DOUBLE_CLASS];
+        let objects = [
+            TestObject {
+                id: 10,
+                form: 0,
+                flags: 0,
+                body: thread_part(11, 12, 13, 0, 0),
+            },
+            TestObject {
+                id: 11,
+                form: 1,
+                flags: 0,
+                body: prop[8..].to_vec(),
+            },
+            TestObject {
+                id: 12,
+                form: 2,
+                flags: 0,
+                body: cylinder_proxy(),
+            },
+            TestObject {
+                id: 13,
+                form: 3,
+                flags: 0,
+                body: double_object(29.0)[8..].to_vec(),
+            },
+        ];
+        let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
+        let map = SpaceMap::parse(&map_bytes).unwrap();
+        let maps = [(0, map)];
+        let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+        let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
+        let listed = [Listed {
+            object: 10,
+            kind: crate::features::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
+            suppressed: Some(false),
+        }];
+        let mut ir = CadIr::empty();
+        ir.design
+            .features
+            .push(cadmpeg_ir::design::feature::Feature {
+                id: feature_id(10),
+                name: None,
+                suppressed: Some(Dimension::Literal(false)),
+                definition: cadmpeg_ir::design::feature::FeatureDefinition {
+                    operation: FeatureOperation::unresolved(
+                        cadmpeg_ir::design::feature::OperationFamily::Thread,
+                    ),
+                    assembly: None,
+                    refine: None,
+                    fuzzy_tolerance: None,
+                },
+                placement: None,
+                component: None,
+                driven_by: None,
+                unstated: None,
+                native_ref: None,
+            });
+        let mut losses = Vec::new();
+        project(&cluster, &types, &listed, &mut ir, &mut losses);
+        assert_eq!(ir.design.features[0].unstated, Some(Unstated::Members));
+        let unread_note = losses
+            .iter()
+            .find(|loss| loss.code.local_code() == "feature.thread-unread")
+            .unwrap();
+        assert!(unread_note.message.contains("depth"));
+        let assumed_note = losses
+            .iter()
+            .find(|loss| loss.code.local_code() == "feature.thread-assumed")
+            .unwrap();
+        assert!(assumed_note.message.contains("no thread standard name"));
+        assert!(assumed_note.message.contains("metric scale is assumed"));
+    }
+
+    #[test]
+    fn unparseable_standard_tail_rejects_inline_thread() {
+        let mut prop = prop_object(
+            DEPTH_MODE_BLIND,
+            THREAD_INTERNAL,
+            0.4375,
+            0.3834,
+            0.3762,
+            "7/16-20 UNF",
+            "ANSI Inch",
+        );
+        prop.truncate(prop.len() - 4);
+        assert!(parse_hole_prop_thread(&prop).is_none());
+    }
+
+    #[test]
+    fn unreadable_direction_and_start_slots_retain_id_and_report_unread() {
+        let prop = prop_object(
+            DEPTH_MODE_FULL,
+            THREAD_EXTERNAL,
+            8.0,
+            6.647,
+            6.466,
+            "M8",
+            "ISO Test",
+        );
+        let classes = ["CLSID_JMPart", PROP_DATA_CLASS, PROXY_CLASS, DOUBLE_CLASS];
+        let objects = [
+            TestObject {
+                id: 10,
+                form: 0,
+                flags: 0,
+                body: thread_part(11, 12, 99, 88, 0),
+            },
+            TestObject {
+                id: 11,
+                form: 1,
+                flags: 0,
+                body: prop[8..].to_vec(),
+            },
+            TestObject {
+                id: 12,
+                form: 2,
+                flags: 0,
+                body: cylinder_proxy(),
+            },
+        ];
+        let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
+        let map = SpaceMap::parse(&map_bytes).unwrap();
+        let maps = [(0, map)];
+        let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+        let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
+        let listed = [Listed {
+            object: 10,
+            kind: crate::features::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
+            suppressed: Some(false),
+        }];
+        let mut ir = CadIr::empty();
+        ir.design
+            .features
+            .push(cadmpeg_ir::design::feature::Feature {
+                id: feature_id(10),
+                name: None,
+                suppressed: Some(Dimension::Literal(false)),
+                definition: cadmpeg_ir::design::feature::FeatureDefinition {
+                    operation: FeatureOperation::unresolved(
+                        cadmpeg_ir::design::feature::OperationFamily::Thread,
+                    ),
+                    assembly: None,
+                    refine: None,
+                    fuzzy_tolerance: None,
+                },
+                placement: None,
+                component: None,
+                driven_by: None,
+                unstated: None,
+                native_ref: None,
+            });
+        let mut losses = Vec::new();
+        project(&cluster, &types, &listed, &mut ir, &mut losses);
+        let FeatureOperation::Thread(thread) = &ir.design.features[0].definition.operation else {
+            panic!("expected Thread");
+        };
+        assert_eq!(
+            thread.native_options.get(
+                &CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "thread-start-object")
+                    .unwrap()
+            ),
+            Some(&NativeOption::Integer(Dimension::Literal(88)))
+        );
+        assert_eq!(ir.design.features[0].unstated, Some(Unstated::Members));
+        let note = losses
+            .iter()
+            .find(|loss| loss.code.local_code() == "feature.thread-unread")
+            .unwrap();
+        assert!(note.message.contains("0xa"));
+        assert!(note.message.contains("direction slot target"));
+        assert!(note.message.contains("start slot target"));
     }
 
     #[test]

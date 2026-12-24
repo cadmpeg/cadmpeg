@@ -1395,10 +1395,13 @@ fn record_group_links(
             let single_seed = (carrier.function == FAST_MIRROR_FUNCTION && is_mirror_op)
                 .then(|| {
                     match carrier_seed_list(&carrier.part, carrier.end, FAST_MIRROR_SEED_LAYOUT) {
-                        CarrierSeedList::Seeds(seeds) => match seeds.as_slice() {
-                            [single] => Some(*single),
-                            _ => None,
-                        },
+                        CarrierSeedList::Seeds(seeds) => {
+                            let mut unique = BTreeSet::new();
+                            unique.extend(seeds);
+                            (unique.len() == 1)
+                                .then(|| unique.into_iter().next())
+                                .flatten()
+                        }
                         _ => None,
                     }
                 })

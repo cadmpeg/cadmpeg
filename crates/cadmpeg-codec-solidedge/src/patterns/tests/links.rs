@@ -8,44 +8,7 @@ fn project_links(
     objects: &[crate::test_support::Object],
     listed: &[crate::features::Listed],
 ) -> crate::face_names::ProducerLinks {
-    use crate::features::Kind;
-    use crate::psm::{Cluster, SpaceMap, TypeTable};
-    use crate::test_support::{cluster_and_map, type_table};
-    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
-    use cadmpeg_ir::CadIr;
-
-    let (bytes, map) = cluster_and_map(objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
-    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
-    let types = TypeTable::parse(&type_table(classes, &[])).unwrap();
-    let mut ir = CadIr::empty();
-    for entry in listed {
-        let operation = match entry.kind {
-            Kind::Group => FeatureOperation::unresolved(OperationFamily::Pattern),
-            Kind::Function(_) => FeatureOperation::unresolved(OperationFamily::Extrude),
-            Kind::Construction(_) => FeatureOperation::unresolved(OperationFamily::Datum),
-            Kind::Folder(_) | Kind::Other(_) | Kind::Unreadable => continue,
-        };
-        ir.design.features.push(Feature {
-            id: feature_id(entry.object),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation,
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: None,
-        });
-    }
-    let mut losses = Vec::new();
-    super::super::project(&cluster, &types, listed, &mut ir, &mut losses)
+    project_with_losses(classes, objects, listed).1
 }
 
 fn pattern_profile_directed(

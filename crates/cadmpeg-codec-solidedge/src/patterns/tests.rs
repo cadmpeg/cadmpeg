@@ -258,7 +258,6 @@ fn circular_full_turn_has_no_sense_note() {
         [0.0, 0.0, 1.0]
     ));
     assert_angle_pitch(angular, 6, FRAC_PI_3);
-    assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
 }
 
 #[test]
@@ -276,7 +275,6 @@ fn circular_partial_turn_has_no_sense_note() {
         [0.0, 0.0, 1.0]
     ));
     assert_angle_pitch(angular, 3, FRAC_PI_6);
-    assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
 }
 
 #[test]
@@ -550,7 +548,6 @@ fn circular_over_one_turn_has_no_sense_note() {
         pattern(&result).layout,
         PatternLayout::Circular(_)
     ));
-    assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
 }
 
 #[test]

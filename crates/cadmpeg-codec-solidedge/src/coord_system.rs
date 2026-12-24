@@ -18,7 +18,7 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::extents::{scalar_object, typed_one_slot, vec3_at, MM_PER_M};
-use crate::features::{feature_id, Kind, Listed};
+use crate::features::{feature_id, feature_indices, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::counted_name_end;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -138,13 +138,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = ir
-        .design
-        .features
-        .iter()
-        .enumerate()
-        .map(|(index, feature)| (feature.id.clone(), index))
-        .collect::<BTreeMap<_, _>>();
+    let feature_indices = feature_indices(&ir.design.features);
     for entry in listed {
         if !matches!(&entry.kind, Kind::Other(class) if class == CSYS_CLASS) {
             continue;

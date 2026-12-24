@@ -18,7 +18,7 @@ use cadmpeg_ir::scalar::{FiniteReal, SlopeAngle};
 use cadmpeg_ir::topology::Unstated;
 
 use crate::extents::{scalar_object, typed_list1_slot, typed_one_slot};
-use crate::features::{feature_id, part_functions, Listed};
+use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{face_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
@@ -202,13 +202,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = ir
-        .design
-        .features
-        .iter()
-        .enumerate()
-        .map(|(index, feature)| (feature.id.clone(), index))
-        .collect::<BTreeMap<_, _>>();
+    let feature_indices = feature_indices(&ir.design.features);
     let mut selection_unread = false;
     for (id, function, object, end) in part_functions(cluster, types, listed, |name| {
         name == DRAFT_FUNCTION || name == MOVE_FACE_FUNCTION

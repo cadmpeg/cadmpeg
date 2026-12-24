@@ -14,7 +14,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 
 use crate::body_records;
-use crate::features::{feature_id, Kind, Listed};
+use crate::features::{feature_id, feature_indices, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
@@ -49,13 +49,7 @@ pub(crate) fn project(
         return;
     }
     let creators = body_records::creator_body_ids(cluster, types);
-    let feature_indices = ir
-        .design
-        .features
-        .iter()
-        .enumerate()
-        .map(|(index, feature)| (feature.id.clone(), index))
-        .collect::<BTreeMap<_, _>>();
+    let feature_indices = feature_indices(&ir.design.features);
     for entry in listed {
         if !is_handled(&entry.kind) {
             continue;

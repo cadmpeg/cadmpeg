@@ -201,13 +201,15 @@ fn open_chain(
         }
     }
     let mut result = None;
-    for sketch in order {
+    let mut merge_profiles = |profiles: &[u32],
+                              sketch: Option<&cadmpeg_ir::design::ids::SketchId>|
+     -> Result<(), String> {
         let mut curves = Vec::new();
         let mut seen = BTreeSet::new();
         let mut unread = false;
         let mut clockwise = BTreeSet::new();
         let mut pairs = Vec::new();
-        for profile in &grouped[&sketch] {
+        for profile in profiles {
             let Ok(crate::sketches::ProfileSideCurves {
                 curves: profile_curves,
                 unread: profile_unread,
@@ -228,7 +230,12 @@ fn open_chain(
                 curves.push((key, curve));
             }
         }
-        let written = crate::sketches::written_in_sketch(ir, &sketch, &pairs);
+        let written = match sketch {
+            Some(sketch) => crate::sketches::written_in_sketch(ir, sketch, &pairs),
+            None => {
+                crate::sketches::written_members(ir, profiles[0], curves.iter().map(|(k, _)| *k))
+            }
+        };
         if let Some(mut side) = chain_side(&curves, unread, &clockwise, &written)? {
             side.assumed.separate = result.is_some();
             result = Some(
@@ -236,25 +243,13 @@ fn open_chain(
                     .ok_or("open profiles select different sides")?,
             );
         }
+        Ok(())
+    };
+    for sketch in order {
+        merge_profiles(&grouped[&sketch], Some(&sketch))?;
     }
     for profile in ungrouped {
-        let Ok(crate::sketches::ProfileSideCurves {
-            curves,
-            unread,
-            clockwise,
-        }) = crate::sketches::profile_side_curves(cluster, types, profile)
-        else {
-            continue;
-        };
-        let keys = curves.iter().map(|(key, _)| *key);
-        let written = crate::sketches::written_members(ir, profile, keys);
-        if let Some(mut side) = chain_side(&curves, unread, &clockwise, &written)? {
-            side.assumed.separate = result.is_some();
-            result = Some(
-                side.join(result)
-                    .ok_or("open profiles select different sides")?,
-            );
-        }
+        merge_profiles(&[profile], None)?;
     }
     Ok(result)
 }

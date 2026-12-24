@@ -24,7 +24,7 @@ use super::millimetres;
 use super::option_key;
 use super::positive;
 use crate::extents::{double_slot, is, measure_slot};
-use crate::features::{feature_id, part_functions, Listed};
+use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::contour_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
@@ -68,13 +68,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = ir
-        .design
-        .features
-        .iter()
-        .enumerate()
-        .map(|(i, row)| (row.id.clone(), i))
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let feature_indices = feature_indices(&ir.design.features);
     for (entry, _, object, end) in part_functions(cluster, types, listed, |name| name == FUNCTION) {
         let loss_start = losses.len();
         let id = feature_id(entry);
@@ -139,6 +133,7 @@ pub(crate) fn project(
             },
             Err(reason) => unread(losses, entry, &reason),
         }
+        let mut neutral_factor_read = false;
         match double_slot(
             cluster,
             types,
@@ -149,6 +144,7 @@ pub(crate) fn project(
         ) {
             Ok(stored) => match FiniteReal::new(stored) {
                 Some(factor) => {
+                    neutral_factor_read = true;
                     if let Some(key) = option_key("neutral_factor") {
                         native_options.insert(key, NativeOption::Real(Dimension::Literal(factor)));
                     }
@@ -304,10 +300,15 @@ pub(crate) fn project(
             }
             continue;
         }
+        let neutral_factor_note = if neutral_factor_read {
+            "its native neutral factor is retained"
+        } else {
+            "its neutral factor is not stated"
+        };
         losses.push(
             SolidEdgeLossCode::SheetMetalContourFlangeUnread.note(format!(
                 "the contour flange of feature object {entry:#x} states its profile, bend radius and extent; \
-                 its native neutral factor is retained; its reliefs and width are not stated"
+                 {neutral_factor_note}; its reliefs and width are not stated"
             )),
         );
         if let Some(feature) = feature_indices
