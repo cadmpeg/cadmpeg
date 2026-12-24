@@ -190,15 +190,20 @@ pub(super) fn project(
             )),
         );
     }
-    for record in timeline.iter().filter(|record| matches!(
-        &record.operation,
-        Operation::Shell { removed, thickness, side, .. }
-            if matches!(removed, crate::decode::operation::Faces::Unread | crate::decode::operation::Faces::Native(_))
-                || thickness.is_none() || side.is_none()
-    )) {
-        losses.push(crate::loss::CreoLossCode::FeatureShellDefinitionIncomplete.note(format!(
-            "Shell wall dimension, direction, or removed-face selection is unread: {}", record.id
-        )));
+    for record in timeline.iter().filter(|record| {
+        matches!(
+            &record.operation,
+            Operation::Shell { removed, thickness, side, .. }
+                if *removed == crate::decode::operation::Faces::Unread || removed.is_native()
+                    || thickness.is_none() || side.is_none()
+        )
+    }) {
+        losses.push(
+            crate::loss::CreoLossCode::FeatureShellDefinitionIncomplete.note(format!(
+                "Shell wall dimension, direction, or removed-face selection is unread: {}",
+                record.id
+            )),
+        );
     }
     ir.design.names = names.table(ctx, ir)?;
     Ok(())

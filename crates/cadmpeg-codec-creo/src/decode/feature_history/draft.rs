@@ -41,7 +41,7 @@ use super::outputs::{
     sweep_output_kind, sweep_solid, CommaList,
 };
 use super::round::{chamfer_constant_distance, round_constant_radius};
-use super::selections::{feature_edge_selection, generated_entity_refs};
+use super::selections::{faces_by_id, feature_edge_selection, generated_entity_refs};
 use crate::container::ContainerScan;
 use crate::decode::analytic::planes::{
     placed_plane_surfaces, placed_planes, reconciled_model_plane,
@@ -116,7 +116,7 @@ pub(super) fn thicken_operation(
         )? {
             Faces::generated(faces, native)
         } else {
-            Faces::Native(native)
+            faces_by_id(scan, feature_id, &source_ids, native)
         }
     } else {
         Faces::Unread
