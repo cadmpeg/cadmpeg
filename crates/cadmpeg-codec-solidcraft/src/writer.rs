@@ -175,7 +175,7 @@ pub(crate) fn plan(
     } else {
         Consumption::NotConsumed
     };
-    builder::write(input, encoding, consumption, step_exporter)
+    builder::write(ctx, input, encoding, consumption, step_exporter)
 }
 
 /// Replay the image of an unedited design, or patch an edited one. Both

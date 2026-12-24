@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+use cadmpeg_core::decode::{DecodeContext, ResourceLimits};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
@@ -43,7 +43,10 @@ pub(super) struct StoredRequest<'a> {
     pub step_exporter: Option<crate::StepExporter>,
 }
 
-pub(super) fn import(request: &StoredRequest<'_>) -> Result<StoredImport, CodecError> {
+pub(super) fn import(
+    ctx: &DecodeContext<'_>,
+    request: &StoredRequest<'_>,
+) -> Result<StoredImport, CodecError> {
     if !request.tessellations.is_empty() {
         return Err(refuse("stored feature has tessellations"));
     }
@@ -69,7 +72,7 @@ pub(super) fn import(request: &StoredRequest<'_>) -> Result<StoredImport, CodecE
         request.bodies,
         request.has_later_features,
     )?;
-    let subset = selected_bodies(&topology, request.bodies)?;
+    let subset = selected_bodies(ctx, &topology, request.bodies)?;
     let names: Vec<String> = request
         .bodies
         .iter()
@@ -150,13 +153,17 @@ pub(super) fn selected_bodies_for_test(
     topology: &Topology,
     ids: &[BodyId],
 ) -> Result<Topology, CodecError> {
-    selected_bodies(topology, ids)
+    crate::test_support::with_context(|ctx| selected_bodies(ctx, topology, ids))
 }
 
 /// The bodies `ids` of `topology`, in the order of `ids`, with each record
 /// that they use and each carrier that a construction of theirs names. STEP
 /// treats a carrier that no written face uses as a geometry loss.
-fn selected_bodies(topology: &Topology, ids: &[BodyId]) -> Result<Topology, CodecError> {
+fn selected_bodies(
+    ctx: &DecodeContext<'_>,
+    topology: &Topology,
+    ids: &[BodyId],
+) -> Result<Topology, CodecError> {
     let mut order = HashMap::new();
     for (position, id) in ids.iter().enumerate() {
         if order.insert(id, position).is_some() {
@@ -185,10 +192,7 @@ fn selected_bodies(topology: &Topology, ids: &[BodyId]) -> Result<Topology, Code
             reached.insert(record.as_str())
         });
     }
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
-    reach_named_carriers(&ctx, topology, &mut reached)?;
+    reach_named_carriers(ctx, topology, &mut reached)?;
     let mut subset = topology.subset(|id| reached.contains(id));
     let place = |body: &BodyId| order.get(body).copied();
     subset.bodies.sort_by_key(|body| place(&body.id));
