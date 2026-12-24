@@ -540,6 +540,21 @@ fn source_tokens(parameter: &DesignParameter) -> &[ExpressionToken<ParameterRef>
     tokens
 }
 
+/// The text and the reference of a parameter whose text is that reference.
+fn bare_source(parameter: &DesignParameter) -> (&str, &ParameterRef) {
+    let ParameterDefinition::Expression(Expression::Source {
+        tokens, unplaced, ..
+    }) = &parameter.definition
+    else {
+        panic!("{:?} is not source", parameter.definition);
+    };
+    let ([ExpressionToken::Text(text)], [reference]) = (tokens.as_slice(), unplaced.as_slice())
+    else {
+        panic!("{:?} is not one reference", parameter.definition);
+    };
+    (text, reference)
+}
+
 fn messages(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
     cadmpeg_test_support::losses::charged_kind(losses, &code.kind())
 }
@@ -828,8 +843,8 @@ fn an_integer_parameter_takes_the_rounded_line_unless_it_links_an_integer() {
         ("round($0 * 3)".to_owned(), vec![reference_to(width)])
     );
     assert_eq!(
-        source_tokens(disagreeing),
-        [ExpressionToken::Text("\"W\"".into())],
+        bare_source(disagreeing),
+        ("\"W\"", &reference_to(width)),
         "round(2.5) is 3, not the stored 2"
     );
     assert_eq!(
