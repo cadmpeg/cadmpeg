@@ -4292,6 +4292,17 @@ pub(in super::super) fn transfer_native_brep(
             diagnostics.reject_face(FaceAdmissionRejection::TwoEdgeParameterProof, face_id);
             continue;
         }
+        if let Some(regions) = regions::nested_planar_regions(
+            &scan.curves.two_chart_pcurves,
+            loops,
+            (face_id, source_carriers.surface_geometry(surface)),
+            &incidence,
+            solved_vertices,
+        ) {
+            eligible_faces.insert(face_id, regions.iter().flatten().copied().collect());
+            face_regions.insert(face_id, regions);
+            continue;
+        }
         let ordered = ordered_face_loops(
             loops,
             planes.get(&face_id).copied(),

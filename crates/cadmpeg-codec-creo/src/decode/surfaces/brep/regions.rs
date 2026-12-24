@@ -535,6 +535,29 @@ pub(super) fn disjoint_planar_regions<'a>(
     incidence: &BTreeMap<HalfEdgeId, &crate::topology::HalfEdgeVertexIncidence>,
     vertices: &BTreeMap<u32, [f64; 3]>,
 ) -> Option<Vec<Vec<&'a crate::topology::Loop>>> {
+    planar_regions(two_chart_pcurves, loops, face, incidence, vertices, false)
+}
+
+/// Splits a planar face that carries a nested loop with the same winding as
+/// its outer loop into independent regions.
+pub(super) fn nested_planar_regions<'a>(
+    two_chart_pcurves: &[crate::curve::TwoChartPcurveSamples],
+    loops: &[&'a crate::topology::Loop],
+    face: (u32, &SurfaceGeometry),
+    incidence: &BTreeMap<HalfEdgeId, &crate::topology::HalfEdgeVertexIncidence>,
+    vertices: &BTreeMap<u32, [f64; 3]>,
+) -> Option<Vec<Vec<&'a crate::topology::Loop>>> {
+    planar_regions(two_chart_pcurves, loops, face, incidence, vertices, true)
+}
+
+fn planar_regions<'a>(
+    two_chart_pcurves: &[crate::curve::TwoChartPcurveSamples],
+    loops: &[&'a crate::topology::Loop],
+    face: (u32, &SurfaceGeometry),
+    incidence: &BTreeMap<HalfEdgeId, &crate::topology::HalfEdgeVertexIncidence>,
+    vertices: &BTreeMap<u32, [f64; 3]>,
+    nested_only: bool,
+) -> Option<Vec<Vec<&'a crate::topology::Loop>>> {
     let (face_id, surface) = face;
     if !matches!(
         surface,
@@ -554,7 +577,7 @@ pub(super) fn disjoint_planar_regions<'a>(
         for edge in lp.half_edges() {
             let binding = incidence.get(edge)?;
             let start_id = binding.start_vertex_id.get();
-            let end_id = binding.end_vertex_id?.get();
+            let end_id = binding.end_vertex_id.map(std::num::NonZero::get)?;
             let start = project(*vertices.get(&start_id)?)?;
             let end = project(*vertices.get(&end_id)?)?;
             polygon.push(start);
@@ -593,12 +616,56 @@ pub(super) fn disjoint_planar_regions<'a>(
         }
         polygons.push(polygon);
     }
+    let groups = group_planar_polygons(&polygons, nested_only)?;
+    Some(
+        groups
+            .into_iter()
+            .map(|group| group.into_iter().map(|index| loops[index]).collect())
+            .collect(),
+    )
+}
+
+fn group_planar_polygons(polygons: &[Vec<[f64; 2]>], nested_only: bool) -> Option<Vec<Vec<usize>>> {
+    let signed_area = |polygon: &[[f64; 2]]| -> f64 {
+        let mut sum = 0.0;
+        for (index, point) in polygon.iter().enumerate() {
+            let next = polygon[(index + 1) % polygon.len()];
+            sum += point[0] * next[1] - point[1] * next[0];
+        }
+        0.5 * sum
+    };
+    let areas: Vec<f64> = polygons
+        .iter()
+        .map(|polygon| signed_area(polygon))
+        .collect();
+    let outer_sign = areas
+        .iter()
+        .copied()
+        .max_by(|first, second| first.abs().total_cmp(&second.abs()))?
+        .signum();
+    if outer_sign == 0.0 {
+        return None;
+    }
+    let count = polygons.len();
+    let mut contains = vec![vec![false; count]; count];
+    let mut has_containment = false;
+    let mut has_nested_same_sign = false;
     for (index, first) in polygons.iter().enumerate() {
-        for second in polygons.iter().skip(index + 1) {
-            if polygon_strictly_contains_polygon(first, second)
-                || polygon_strictly_contains_polygon(second, first)
-            {
-                return None;
+        for (other, second) in polygons.iter().enumerate().skip(index + 1) {
+            let first_contains = polygon_strictly_contains_polygon(first, second);
+            let second_contains = polygon_strictly_contains_polygon(second, first);
+            if first_contains || second_contains {
+                has_containment = true;
+                if areas[index].signum() == areas[other].signum() {
+                    has_nested_same_sign = true;
+                }
+                if first_contains {
+                    contains[index][other] = true;
+                }
+                if second_contains {
+                    contains[other][index] = true;
+                }
+                continue;
             }
             let scale = first
                 .iter()
@@ -629,7 +696,34 @@ pub(super) fn disjoint_planar_regions<'a>(
             }
         }
     }
-    Some(loops.iter().map(|lp| vec![*lp]).collect())
+    if nested_only {
+        if !has_nested_same_sign {
+            return None;
+        }
+    } else if has_containment {
+        return None;
+    }
+    if !has_containment {
+        return Some((0..count).map(|index| vec![index]).collect());
+    }
+    let same_sign = |index: usize| areas[index].signum() == outer_sign;
+    let outer_indices: Vec<usize> = (0..count).filter(|index| same_sign(*index)).collect();
+    if outer_indices.is_empty() {
+        return None;
+    }
+    let mut groups: Vec<Vec<usize>> = outer_indices.iter().map(|index| vec![*index]).collect();
+    for index in (0..count).filter(|index| !same_sign(*index)) {
+        let mut owner: Option<(f64, usize)> = None;
+        for (group, &outer) in outer_indices.iter().enumerate() {
+            if contains[outer][index] && owner.is_none_or(|(area, _)| areas[outer].abs() < area) {
+                owner = Some((areas[outer].abs(), group));
+            }
+        }
+        let (_, group) = owner?;
+        groups[group].push(index);
+    }
+    groups.sort_by_key(|group| group[0]);
+    Some(groups)
 }
 
 pub(super) fn partition<'a>(
