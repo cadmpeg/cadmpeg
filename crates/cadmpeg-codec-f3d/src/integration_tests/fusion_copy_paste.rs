@@ -5,6 +5,8 @@
 use std::collections::HashMap;
 
 use crate::loss::F3dLossCode;
+use crate::records::entity_header::DesignFeatureTimeline;
+use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::design_facts::{operation, pick_records, resolved_bodies, rows, wire};
 
@@ -30,6 +32,24 @@ fn paste_scope(native: &crate::native::F3dNative) -> &DesignParameterScope {
     let scope = scopes.next().expect("a paste-owned scope");
     assert!(scopes.next().is_none());
     scope
+}
+
+/// Checks that the tail of the one paste object of a decode links the scope
+/// that takes the position of the object.
+fn assert_the_paste_links(native: &crate::native::F3dNative, scope: &DesignParameterScope) {
+    let pastes = native
+        .design_feature_timelines
+        .iter()
+        .flat_map(DesignFeatureTimeline::pastes)
+        .collect::<Vec<_>>();
+    let [paste] = pastes.as_slice() else {
+        panic!("one paste object")
+    };
+    let owner = scope
+        .base_feature_construction()
+        .and_then(DesignBaseFeatureConstruction::timeline_owner);
+    assert_eq!(owner.map(u64::from), Some(paste.record_index));
+    assert_eq!(paste.scope_record_index, u64::from(scope.record_index));
 }
 
 /// Relative allowance on a volume, beyond the two measurements' numeric
@@ -175,6 +195,7 @@ fn a_paste_inserts_its_copies_and_each_copy_names_its_source() {
     ] {
         let result = decoded(bytes);
         let native = crate::test_support::native_fixture::f3d_native(result.ir());
+        assert_the_paste_links(&native, paste_scope(&native));
         assert_paste_inserts_its_copies(result.ir(), &native, copies);
         if volumes_pair_sources {
             assert_each_copy_has_its_source_volume(result.ir(), &native, copies);
@@ -197,6 +218,7 @@ fn a_cut_and_paste_links_the_moved_body_to_its_source() {
     });
     let scope = scopes.next().expect("a scope of moved bodies");
     assert!(scopes.next().is_none());
+    assert_the_paste_links(&native, scope);
     let construction = scope.base_feature_construction().expect("a paste");
     let [moved] = construction.moved_bodies() else {
         panic!("one moved body")
