@@ -71,13 +71,18 @@ pub(crate) enum Node<'a> {
         value: f64,
         unit: Option<Unit>,
     },
-    /// A `<<…>>` string.
-    Text,
+    /// A `<<…>>` string, with its marks.
+    Text(&'a str),
     Path(Path),
     Negate(Box<Node<'a>>),
     Plus(Box<Node<'a>>),
     Binary {
         op: Operator,
+        left: Box<Node<'a>>,
+        right: Box<Node<'a>>,
+    },
+    Compare {
+        comparison: Comparison,
         left: Box<Node<'a>>,
         right: Box<Node<'a>>,
     },
@@ -106,6 +111,38 @@ pub(crate) enum Operator {
     Equal,
     /// `<`, `<=`, `>`, or `>=`.
     Order,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Comparison {
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+}
+
+impl Comparison {
+    /// The mark, the same in a formula and in neutral expression syntax.
+    pub(crate) const fn symbol(self) -> &'static str {
+        match self {
+            Self::Equal => "==",
+            Self::NotEqual => "!=",
+            Self::Less => "<",
+            Self::LessEqual => "<=",
+            Self::Greater => ">",
+            Self::GreaterEqual => ">=",
+        }
+    }
+
+    /// The operator whose kind rule the comparison follows.
+    const fn operator(self) -> Operator {
+        match self {
+            Self::Equal | Self::NotEqual => Operator::Equal,
+            Self::Less | Self::LessEqual | Self::Greater | Self::GreaterEqual => Operator::Order,
+        }
+    }
 }
 
 /// The Python type of a value as `FreeCAD` hands it to an operator.
@@ -276,7 +313,7 @@ impl<'a> Node<'a> {
                 }
                 _ => Value::new(REAL, Python::Float),
             },
-            Node::Text => Value::new(Kind::Text, Python::Object),
+            Node::Text(_) => Value::new(Kind::Text, Python::Object),
             Node::Path(path) => scope.path(path),
             Node::Negate(operand) | Node::Plus(operand) => {
                 let operand = operand.value(scope);
@@ -294,6 +331,14 @@ impl<'a> Node<'a> {
             Node::Binary { op, left, right } => {
                 let exponent = right.constant();
                 binary(*op, left.value(scope), right.value(scope), exponent, scope)
+            }
+            Node::Compare {
+                comparison,
+                left,
+                right,
+            } => {
+                let (left, right) = (left.value(scope), right.value(scope));
+                binary(comparison.operator(), left, right, None, scope)
             }
             Node::Conditional {
                 then, otherwise, ..
@@ -344,7 +389,7 @@ impl<'a> Node<'a> {
         match self {
             Node::Path(path) => found.push(Reference::Path(path)),
             Node::Negate(inner) | Node::Plus(inner) | Node::Group(inner) => inner.collect(found),
-            Node::Binary { left, right, .. } => {
+            Node::Binary { left, right, .. } | Node::Compare { left, right, .. } => {
                 left.collect(found);
                 right.collect(found);
             }
@@ -365,7 +410,7 @@ impl<'a> Node<'a> {
                     }
                 }
             }
-            Node::Number { .. } | Node::Unit(_) | Node::Constant { .. } | Node::Text => {}
+            Node::Number { .. } | Node::Unit(_) | Node::Constant { .. } | Node::Text(_) => {}
         }
     }
 
@@ -389,7 +434,7 @@ impl<'a> Node<'a> {
     }
 
     /// The value of a node of numbers and constants only.
-    fn constant(&self) -> Option<f64> {
+    pub(super) fn constant(&self) -> Option<f64> {
         match self {
             Node::Number { text, unit: None } => text.replace(',', ".").parse().ok(),
             Node::Constant {
@@ -416,7 +461,7 @@ impl<'a> Node<'a> {
     }
 }
 
-fn unit_kind(unit: &Unit) -> Kind {
+pub(super) fn unit_kind(unit: &Unit) -> Kind {
     if unit.native {
         Kind::Unknown
     } else {
@@ -542,7 +587,7 @@ fn arithmetic(op: Operator, left: Python, right: Python, exponent: Option<f64>) 
 }
 
 /// The quantity of a number: a bool is a dimensionless `int`.
-fn numeric(kind: Kind) -> Option<Quantity> {
+pub(super) fn numeric(kind: Kind) -> Option<Quantity> {
     match kind {
         Kind::Quantity(quantity) => Some(quantity),
         Kind::Boolean => Some(Quantity::REAL),
@@ -552,7 +597,7 @@ fn numeric(kind: Kind) -> Option<Quantity> {
 
 /// `base ^ exponent`: the exponent is dimensionless, and with a unit it is
 /// a constant whose product with each exponent of the unit is an integer.
-fn power(base: Quantity, exponent: Quantity, value: Option<f64>) -> Kind {
+pub(super) fn power(base: Quantity, exponent: Quantity, value: Option<f64>) -> Kind {
     if exponent != Quantity::REAL {
         return Kind::Unknown;
     }
@@ -566,7 +611,7 @@ fn power(base: Quantity, exponent: Quantity, value: Option<f64>) -> Kind {
 
 /// Each exponent of `quantity` times `factor`, where each product is an
 /// integer.
-fn scaled(quantity: Quantity, factor: f64) -> Option<Quantity> {
+pub(super) fn scaled(quantity: Quantity, factor: f64) -> Option<Quantity> {
     let one = |exponent: i8| {
         let product = f64::from(exponent) * factor;
         (i8::MIN..=i8::MAX).find(|integer| (f64::from(*integer) - product).abs() < INTEGRAL)
@@ -809,7 +854,7 @@ enum Token<'a> {
     /// A function name with its `(`.
     Function(&'a str),
     Minus,
-    Compare(Operator),
+    Compare(Comparison),
     Symbol(char),
 }
 
@@ -851,14 +896,10 @@ fn lexeme(rest: &str) -> Option<(Token<'_>, usize)> {
             return Some((Token::Text(&rest[..length]), length));
         }
     }
-    if ["==", "!="].iter().any(|symbol| rest.starts_with(symbol)) {
-        return Some((Token::Compare(Operator::Equal), 2));
-    }
-    if [">=", "<="].iter().any(|symbol| rest.starts_with(symbol)) {
-        return Some((Token::Compare(Operator::Order), 2));
+    if let Some(comparison) = comparison(rest) {
+        return Some((Token::Compare(comparison), comparison.symbol().len()));
     }
     match ch {
-        '<' | '>' => Some((Token::Compare(Operator::Order), 1)),
         '-' | '\u{2212}' => Some((Token::Minus, ch.len_utf8())),
         '\'' | '"' => Some((Token::UsUnit(unit_word(&rest[..1])?), 1)),
         '°' | '′' | '″' => Some((
@@ -874,6 +915,20 @@ fn lexeme(rest: &str) -> Option<(Token<'_>, usize)> {
         ch if ch.is_alphabetic() || ch == '_' => Some(word(rest)),
         _ => None,
     }
+}
+
+/// The comparison at the start of `rest`, the longer mark first.
+fn comparison(rest: &str) -> Option<Comparison> {
+    [
+        Comparison::Equal,
+        Comparison::NotEqual,
+        Comparison::LessEqual,
+        Comparison::GreaterEqual,
+        Comparison::Less,
+        Comparison::Greater,
+    ]
+    .into_iter()
+    .find(|comparison| rest.starts_with(comparison.symbol()))
 }
 
 /// The length of a `<<…>>` string at the start of `rest`.
@@ -1066,7 +1121,16 @@ impl<'a> Parser<'a> {
         let mut left = self.binary(level + 1)?;
         loop {
             let op = match (level, self.peek()) {
-                (1, Some(Token::Compare(op))) => *op,
+                (1, Some(Token::Compare(comparison))) => {
+                    let comparison = *comparison;
+                    self.at += 1;
+                    left = Node::Compare {
+                        comparison,
+                        left: Box::new(left),
+                        right: Box::new(self.binary(level + 1)?),
+                    };
+                    continue;
+                }
                 (2, Some(Token::Symbol('+'))) => Operator::Add,
                 (2, Some(Token::Minus)) => Operator::Subtract,
                 (3, Some(Token::Symbol('*'))) => Operator::Multiply,
@@ -1118,9 +1182,9 @@ impl<'a> Parser<'a> {
                 let unit = self.attempt(Self::unit_suffix).map(|(unit, _)| unit);
                 Ok(Node::Constant { name, value, unit })
             }
-            Token::Text(_) if !matches!(self.peek_at(1), Some(Token::Symbol('.' | '#'))) => {
+            Token::Text(quoted) if !matches!(self.peek_at(1), Some(Token::Symbol('.' | '#'))) => {
                 self.at += 1;
-                Ok(Node::Text)
+                Ok(Node::Text(quoted))
             }
             Token::Text(_) | Token::Identifier(_) | Token::Cell(_) | Token::Symbol('.') => {
                 self.path()

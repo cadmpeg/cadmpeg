@@ -94,7 +94,7 @@ pub(super) fn validate_face_operands<'a>(
                     .unwrap_or_default()
             });
         let topology_recipe_member = stream_types
-            .get(&u64::from(operand.record_index()))
+            .get(u64::from(operand.record_index()))
             .is_some_and(|(guid, _)| {
                 guid.eq_ignore_ascii_case(records::feature::path_features::pipe::RECIPE_GUID)
             });

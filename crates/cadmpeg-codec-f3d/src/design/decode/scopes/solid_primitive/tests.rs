@@ -656,6 +656,19 @@ mod typed_reference_box {
     }
 }
 
+/// The runs of the created and consumed bodies and of the body group `group`
+/// after a zero u32. The consumed run holds one body when `consumed`.
+fn box_body_runs(group: u32, consumed: bool) -> Vec<u8> {
+    let mut runs = vec![0; 8];
+    runs.extend_from_slice(&u32::from(consumed).to_le_bytes());
+    if consumed {
+        crate::test_support::push_marked_reference(&mut runs, 77);
+    }
+    runs.extend_from_slice(&1u32.to_le_bytes());
+    crate::test_support::push_marked_reference(&mut runs, group);
+    runs
+}
+
 #[test]
 fn marked_reference_boxes_project_both_selection_cardinalities() {
     use crate::records::feature::scope::DesignFeatureKind;
@@ -672,6 +685,11 @@ fn marked_reference_boxes_project_both_selection_cardinalities() {
         (4, 8, 8, 8),
         (4, 8, 10, 10),
         (4, 8, 10, 8),
+        // Two target bodies, and with a tail shift of 15 a consumed body too.
+        (0, 4, 11, 11),
+        (0, 4, 11, 8),
+        (0, 15, 11, 11),
+        (0, 15, 11, 8),
     ] {
         let mut bytes = vec![0; 600];
         if prefix_shift != 0 {
@@ -701,6 +719,12 @@ fn marked_reference_boxes_project_both_selection_cardinalities() {
         for (ordinal, value) in matrix.into_iter().enumerate() {
             let at = 105 + prefix_shift + ordinal * 8;
             bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        if count == 11 {
+            let group = references[if end == count { 0 } else { end }];
+            let runs = box_body_runs(group, tail_shift == 15);
+            assert_eq!(runs.len(), 23 + tail_shift);
+            bytes[233..233 + runs.len()].copy_from_slice(&runs);
         }
         bytes[256 + tail_shift..260 + tail_shift].copy_from_slice(&36u32.to_le_bytes());
         for (ordinal, unit) in "00000000-0000-0000-0000-000000000000"
@@ -793,6 +817,15 @@ fn marked_reference_boxes_project_both_selection_cardinalities() {
                 "offset {at}"
             );
             bytes[at] = saved;
+        }
+        if count == 11 {
+            // The count and the group of the target run, which ends at the GUID.
+            for at in [241 + tail_shift, 246 + tail_shift] {
+                let saved = bytes[at];
+                bytes[at] ^= 2;
+                assert!(exact_solid_primitive(&bytes, &records, &scope, &owners, &[]).is_none());
+                bytes[at] = saved;
+            }
         }
         if prefix_shift != 0 {
             for at in [20, 24] {

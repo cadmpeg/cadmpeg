@@ -264,7 +264,7 @@ fn settings_reference(
     types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<()> {
     let (target, inline) = typed_reference(view)?;
-    let registered = types.get(&u64::from(target)).map(|(guid, _)| *guid);
+    let registered = types.get(u64::from(target)).map(|(guid, _)| guid);
     let mut guids = inline.into_iter().chain(registered);
     guids
         .all(|guid| guid.eq_ignore_ascii_case(SETTINGS_GUID))
@@ -294,8 +294,8 @@ fn allowance<'a>(
     types: &crate::design::decode::meta::StreamTypes<'_>,
     frame: impl Fn(u32) -> Option<View<'a>>,
 ) -> Option<Located<FiniteReal>> {
-    let (guid, version) = types.get(&u64::from(target))?;
-    if !guid.eq_ignore_ascii_case(ALLOWANCE_GUID) || *version != 0 {
+    let (guid, version) = types.get(u64::from(target))?;
+    if !guid.eq_ignore_ascii_case(ALLOWANCE_GUID) || version != 0 {
         return None;
     }
     let mut view = frame(target)?;

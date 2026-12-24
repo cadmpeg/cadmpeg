@@ -159,6 +159,9 @@ pub(crate) struct ExactProfiles {
     edge_refs: HashMap<String, HashMap<u64, Vec<Vec<u32>>>>,
     /// The `moFromEndSpec_c` objects that start at a face, by lane id.
     starts: HashMap<String, Vec<crate::carchive::reader::WalkedStart>>,
+    /// The start type of each `moFromEndSpec_c` object of each lane, with its
+    /// place, in stream order.
+    start_types: HashMap<String, Vec<(usize, u32)>>,
     /// The length dimensions that the stream of each lane and its `Config-N` stream measure.
     measured_lengths: HashMap<String, Vec<super::setbacks::MeasuredLength>>,
     known_tags: HashMap<String, HashMap<u16, String>>,
@@ -463,6 +466,16 @@ impl ExactProfiles {
         starts: Vec<crate::carchive::reader::WalkedStart>,
     ) {
         self.starts.insert(lane.to_owned(), starts);
+    }
+
+    /// Keep the start types of the `moFromEndSpec_c` objects of the lane `lane`.
+    pub(crate) fn insert_start_types(&mut self, lane: &str, types: Vec<(usize, u32)>) {
+        self.start_types.insert(lane.to_owned(), types);
+    }
+
+    /// The start types of the `moFromEndSpec_c` objects, by lane id.
+    pub(crate) fn start_types(&self) -> &HashMap<String, Vec<(usize, u32)>> {
+        &self.start_types
     }
 
     /// The `moFromEndSpec_c` objects that start at a face, by lane id.

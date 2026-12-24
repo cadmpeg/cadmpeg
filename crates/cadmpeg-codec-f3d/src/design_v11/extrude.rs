@@ -112,6 +112,10 @@ struct Extent {
     reversed: Option<bool>,
     span: Option<Span<Length>>,
     sides: Sides,
+    /// The side whose limit ends the span.
+    last: usize,
+    /// The sides that end at a body.
+    at_body: [bool; 2],
 }
 
 pub(super) fn extrude(
@@ -133,8 +137,10 @@ pub(super) fn extrude(
     let profile = profile(source);
     let Extent {
         reversed,
-        span,
+        mut span,
         sides,
+        last,
+        at_body,
     } = extent(
         prologue,
         &measures,
@@ -164,7 +170,7 @@ pub(super) fn extrude(
         }
     }
     unused(prologue, &measures, &faces, source);
-    at_target::charge(stored, span.as_ref(), faces.end(), source, losses);
+    at_target::state(stored, last, at_body, &mut span, &faces, source, losses);
     if let Some(Span::Between { start, end }) = &span {
         if [start, end]
             .iter()
@@ -585,6 +591,15 @@ pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
     if part_of_sketch(&profile.picks) {
         source.unread.push("the regions of the profile selection");
     }
+    let whole = matches!(&profile.picks, Picks::Named(picks) if picks.as_slice().iter().any(|pick| {
+        matches!(pick.target, PickTarget::Sketch(_))
+    }));
+    if whole && source.read.selects_part_of_sketch(source.scope) {
+        source.assume(
+            F3dLossCode::FeatureProfileWholeSketchAssumed,
+            "its profile is assumed to be the whole Sketch, because no region is read from its stored selection (DR-780)",
+        );
+    }
     super::selections::profile_anchor(
         profile,
         &source.read.unordered_sketches,
@@ -592,7 +607,8 @@ pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
     )
 }
 
-/// The bodies that an extrusion or a revolution acts on.
+/// The bodies that an extrusion, a revolution, a pipe, or a solid primitive acts
+/// on.
 pub(super) fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>) -> Targets {
     let bodies = |source: &Source<'_>, group: &Group| {
         names_bodies(group.role()) || participant_group(operation, group, source)
@@ -759,6 +775,14 @@ fn extent(
     let mut stored = StoredSides::read(prologue, measures, faces);
     let assumed = target_side::settle(&mut stored, prologue, measures, faces, source);
     let StoredSides { reversed, extent } = stored;
+    let last = match extent {
+        StoredExtent::Between {
+            end: StoredEnd::Target { side, .. },
+            ..
+        } => side,
+        _ => 0,
+    };
+    let mut at_body = [false; 2];
     let (span, sides) = match extent {
         StoredExtent::Unread => (None, Sides::One),
         StoredExtent::Symmetric {
@@ -790,6 +814,7 @@ fn extent(
                 StoredEnd::Origin => Limit::AtOrigin,
                 StoredEnd::Distance { number, sign, .. } => amount(number, sign, source),
                 StoredEnd::Target { group, side } => {
+                    at_body[side] = at_target::names_a_body(group, source);
                     let offset = measures.offsets[side].as_ref();
                     let sense = Sense { sign, settled };
                     to_group(group, (side, offset), sense, native_options, source, losses)
@@ -816,6 +841,8 @@ fn extent(
         reversed,
         span,
         sides,
+        last,
+        at_body,
     }
 }
 

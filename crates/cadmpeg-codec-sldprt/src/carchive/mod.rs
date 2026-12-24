@@ -107,6 +107,8 @@ pub(crate) struct Walk {
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
     pub(crate) starts: Vec<reader::WalkedStart>,
+    /// Where the start type of each `moFromEndSpec_c` object read stands, and that type.
+    pub(crate) start_types: Vec<(usize, u32)>,
     /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
     /// Class names known from `Config-N` and walked declarations, by u16 map tag.
@@ -486,6 +488,7 @@ fn read<'b>(
         mesh_sources: r.mesh_sources,
         mirrors: r.mirrors,
         starts: r.starts,
+        start_types: r.start_types,
         plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,
         long_tags,

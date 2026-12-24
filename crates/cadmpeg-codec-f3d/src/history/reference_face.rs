@@ -109,8 +109,8 @@ mod tests {
         });
         for second_edges in [[31, 32], [30, 31]] {
             let mut topology = AsmHistoricalTopology {
-                faces: vec![10, 20],
-                edges: vec![30, 31, 32],
+                faces: vec![10, 20].into(),
+                edges: vec![30, 31, 32].into(),
                 ..Default::default()
             };
             for (face, edges) in [(10, [30, 31]), (20, second_edges)] {

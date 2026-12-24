@@ -1837,6 +1837,7 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
     assert_eq!(neutral.error_count(), 0, "{:?}", neutral.findings);
 }
 
+mod dressup;
 mod extrude_bodies;
 mod mirror;
 mod pattern_pitches;

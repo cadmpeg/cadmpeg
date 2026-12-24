@@ -338,3 +338,40 @@ fn ordinary_ring_torus_stays_plain_without_sheet_losses() {
         InventorLossCode::SurfaceTorusSheetAssumed
     ));
 }
+
+#[test]
+fn history_states_share_the_sheet_construction_and_repeat_no_loss() {
+    use crate::feature::history_bodies::StateRecords;
+
+    // Two faces on different sheets leave the torus plain, so each geometry
+    // below starts without a construction.
+    let mut ir = decode_torus(0.3, 0.5, &[[0.8, 0.0, 0.0], [0.2, 0.0, 0.0]])
+        .ir()
+        .clone();
+    let unresolved = ir.geometry.clone();
+    ir.geometry.faces.truncate(1);
+    let state = |geometry: &cadmpeg_ir::document::Topology| StateRecords {
+        geometry: geometry.clone(),
+        ..Default::default()
+    };
+    let mut states = std::collections::BTreeMap::from([
+        (1, state(&ir.geometry)),
+        (2, state(&unresolved)),
+        (3, state(&unresolved)),
+    ]);
+    let mut losses = Vec::new();
+    crate::test_support::test_fixtures::parse(&[], |ctx, _| {
+        crate::decode::state_sheets(ctx, &mut ir, &mut states, &mut losses)
+    })
+    .expect("state the sheets");
+
+    assert_eq!(ir.geometry.faces.len(), 1);
+    assert_eq!(ir.geometry.procedural_surfaces.len(), 1);
+    assert_eq!(states[&1].geometry, ir.geometry);
+    assert_eq!(states[&2].geometry, unresolved);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::SurfaceTorusSheetUnresolved.note("").code
+    );
+}

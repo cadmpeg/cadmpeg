@@ -1702,6 +1702,25 @@ fn an_offset_axis_an_expression_binds_stays_its_stored_value() {
 }
 
 #[test]
+fn a_bound_offset_of_a_translate_attachment_is_charged_at_the_identity() {
+    let document = BODY_SKETCH
+        .replace(r#"<Properties Count="7">"#, r#"<Properties Count="8">"#)
+        .replace(r#"<Integer value="5"/>"#, r#"<Integer value="1"/>"#)
+        .replace(
+            r#"Px="1" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>"#,
+            r#"Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1">
+   <Expression path=".AttachmentOffset.Base.z" expression="0"/>
+  </ExpressionEngine></Property>"#,
+        );
+    assert!(charges(
+        &document,
+        crate::loss::FreecadLossCode::DesignSketchOffsetUnstated,
+        "offsets its Translate attachment"
+    ));
+}
+
+#[test]
 fn an_external_geometry_that_stores_no_link_has_an_unread_source() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch"/></Objects>
