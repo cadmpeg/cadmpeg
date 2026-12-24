@@ -166,9 +166,10 @@ fn properties(
                 if !bytes.len().is_multiple_of(width) {
                     return Err(CodecError::malformed("property-set string size"));
                 }
-                let letters = bytes.len().saturating_sub(width);
-                for unit in bytes[..letters].chunks_exact_mut(width) {
-                    unit[0] = b' ';
+                if let Some(letters) = bytes.len().checked_sub(width) {
+                    for unit in bytes[..letters].chunks_exact_mut(width) {
+                        unit[0] = b' ';
+                    }
                 }
             }
             if patched[range.clone()] != stream.window()[range] {

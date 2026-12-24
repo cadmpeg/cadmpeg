@@ -210,7 +210,10 @@ fn is_padding(bytes: &[u8]) -> bool {
 }
 
 fn text(ctx: &DecodeContext<'_>, stored: StoredText<'_>) -> Result<String, CodecError> {
-    ctx.retain_bytes(stored.decoded_bound(), "retain saved property text")?;
+    let bound = stored
+        .decoded_bound()
+        .ok_or_else(|| unsupported("saved property text length overflow"))?;
+    ctx.retain_bytes(bound, "retain saved property text")?;
     Ok(stored.decode()?)
 }
 

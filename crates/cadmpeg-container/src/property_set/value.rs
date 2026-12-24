@@ -334,13 +334,14 @@ impl<'a> StoredText<'a> {
         Ok(Self { view, code_page })
     }
 
-    /// The most bytes that the decoded text takes.
+    /// The most bytes that the decoded text takes, or `None` when `u64` cannot
+    /// state them.
     #[must_use]
-    pub fn decoded_bound(&self) -> u64 {
+    pub fn decoded_bound(&self) -> Option<u64> {
         let units = u64_from_index(self.view.window().len() / unit_width(self.code_page));
         // A code unit of 16 bits gives at most three bytes, and a byte of a
         // code page one character of at most three.
-        units.saturating_mul(if self.code_page == 65001 { 1 } else { 3 })
+        units.checked_mul(if self.code_page == 65001 { 1 } else { 3 })
     }
 
     /// Decodes the text without its terminating NUL. Text without bytes is
