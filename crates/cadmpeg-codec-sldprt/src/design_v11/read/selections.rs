@@ -493,6 +493,14 @@ impl Read<'_> {
         })
     }
 
+    /// What the object of the face move `record` holds.
+    pub(in crate::design_v11) fn face_move(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::face_moves::FaceMove> {
+        self.held(record, |exact, lane, span| exact.face_move(&lane.id, span))
+    }
+
     /// The boxes of the pieces that the object of `record` holds after its
     /// lists of references, in stream order.
     pub(in crate::design_v11) fn kept_pieces(

@@ -61,18 +61,21 @@ pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The distance `distance`, with the opposite sign where `reversed`.
+pub(super) fn against(distance: Dimension<Length>, reversed: bool) -> Option<Dimension<Length>> {
+    match distance {
+        Dimension::Literal(value) if reversed => Length::new(-value.get()).map(Dimension::Literal),
+        Dimension::Parameter(parameter) if reversed => Some(Dimension::Negated(parameter)),
+        stated => Some(stated),
+    }
+}
+
 pub(super) fn offset(mut reader: Reader<'_>) -> FeatureOperation {
     let distance = reader.size(&LENGTH, Length::new, "the distance of a surface offset");
     let distance = match reader.context.read.surface_words(reader.record) {
         Some(SurfaceWords::Offset { reversed }) => {
             reader.out.offset_sides.push(reader.feature.id.clone());
-            distance.and_then(|distance| match distance {
-                Dimension::Literal(value) if reversed => {
-                    Length::new(-value.get()).map(Dimension::Literal)
-                }
-                Dimension::Parameter(parameter) if reversed => Some(Dimension::Negated(parameter)),
-                stated => Some(stated),
-            })
+            distance.and_then(|distance| against(distance, reversed))
         }
         _ => {
             reader.unread("the side of a surface offset");

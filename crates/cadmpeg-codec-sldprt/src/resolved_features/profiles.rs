@@ -365,6 +365,17 @@ impl ExactProfiles {
         words.next().is_none().then_some(*first)
     }
 
+    /// The one face move in `span` of the lane `lane`.
+    pub(crate) fn face_move(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::face_moves::FaceMove> {
+        let moves = self.surfaces.get(lane)?.moves.iter();
+        let mut moves = moves.filter(|read| span.start < read.end && read.end <= span.end);
+        moves.next().filter(|_| moves.next().is_none())
+    }
+
     /// The boxes of pieces in `span` of the lane `lane`, in stream order.
     pub(crate) fn piece_boxes(
         &self,
