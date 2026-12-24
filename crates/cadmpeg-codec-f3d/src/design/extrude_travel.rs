@@ -178,8 +178,10 @@ impl TravelSides {
 pub(crate) struct LimitGroups<'a> {
     pub(crate) start: Vec<&'a DesignConstructionOperandGroup>,
     pub(crate) ends: Vec<&'a DesignConstructionOperandGroup>,
-    /// Whether the start group is one that does not close.
-    pub(crate) start_unclosed: bool,
+    /// Whether a selected-face start stores no start group: the one group that
+    /// can select its faces belongs to the first side (DR-322), and no group
+    /// that does not close can be the start group.
+    pub(crate) start_absent: bool,
 }
 
 /// Whether `groups`, the groups of an extrusion or a sweep, hold its one
@@ -264,17 +266,34 @@ impl<'a> LimitGroups<'a> {
             .clone()
             .filter(role(DesignExtrudeFaceRole::Start))
             .collect::<Vec<_>>();
-        let start_unclosed = start.is_empty()
-            && groups
-                .clone()
-                .find(end)
-                .is_some_and(|face| start_group_unclosed(scope, face, groups.clone()));
+        let ends = groups
+            .clone()
+            .filter(|group| targeted && (end(group) || shape(group)))
+            .collect::<Vec<_>>();
+        let through_all = prologue.extent() == Some(DesignExtrudeExtent::OneSidedThroughAll);
+        let start_unclosed = groups
+            .clone()
+            .find(|group| end(group) || (through_all && Self::shape(group)))
+            .is_some_and(|group| start_group_unclosed(scope, group, groups.clone()));
+        let start_absent = prologue.start() == DesignExtrudeStart::FromFace
+            && start.is_empty()
+            && !start_unclosed
+            && match prologue.extent() {
+                Some(DesignExtrudeExtent::OneSidedToFace) => {
+                    matches!(ends[..], [group] if group.extrude_face_role().is_some())
+                }
+                Some(DesignExtrudeExtent::OneSidedThroughAll) => {
+                    groups
+                        .filter(|group| group.role() == DesignOperandRole::ROLE_0X5)
+                        .count()
+                        == 1
+                }
+                _ => false,
+            };
         Self {
             start,
-            ends: groups
-                .filter(|group| targeted && (end(group) || shape(group)))
-                .collect(),
-            start_unclosed,
+            ends,
+            start_absent,
         }
     }
 
@@ -799,13 +818,7 @@ fn start(
             TravelStart::ProfilePlane
         }
         (DesignExtrudeStart::OffsetProfilePlane, [], Some(offset)) => TravelStart::Offset(offset),
-        (DesignExtrudeStart::FromFace, [], Some(offset))
-            if !limits.start_unclosed
-                && prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
-                && limits
-                    .end()
-                    .is_some_and(|group| group.extrude_face_role().is_some()) =>
-        {
+        (DesignExtrudeStart::FromFace, [], Some(offset)) if limits.start_absent => {
             TravelStart::Offset(offset)
         }
         (DesignExtrudeStart::FromFace, [group], Some(offset)) => TravelStart::Faces {
