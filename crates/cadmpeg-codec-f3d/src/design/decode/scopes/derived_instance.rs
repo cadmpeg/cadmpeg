@@ -3,6 +3,7 @@
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
+use crate::design::decode::scope_tables::SCOPE_MEMBER_BYTE;
 use crate::layout::{
     derived_instance_count_prefix as count_prefix, derived_instance_guid_trailer as guid_trailer,
     derived_instance_matrix as matrix_layout, derived_instance_prefix as prefix_layout,
@@ -330,12 +331,12 @@ fn read_relation(
         let Some(frame) = bytes.get(*origin..end) else {
             continue;
         };
-        match relation_frame(ctx, frame, scope.record_index, SCOPE_TYPE_GUID) {
-            Ok((value, _)) => {
+        match step_frame(ctx, frame, scope.record_index, SCOPE_TYPE_GUID) {
+            Ok(step) => {
                 if found.is_some() {
                     return Ok(None);
                 }
-                found = Some(value);
+                found = Some(step.relation);
             }
             Err(ReadError::Form) => {}
             Err(error) => return Err(error),
@@ -383,91 +384,96 @@ fn read_relation(
     Ok(Some(relation))
 }
 
-/// The relation of `frame`, with whether it stores the scope-member byte.
-/// The item's no-result and rolled-back flags follow that byte, or the carrier
-/// reference where the frame stores none.
-fn relation_frame(
+/// One occurrence step: the relation of the item that creates an occurrence.
+pub(in crate::design::decode) struct OccurrenceStep {
+    pub(in crate::design::decode) relation: DesignDerivedInstanceRelation,
+    /// Whether the step stores the scope-member byte.
+    pub(in crate::design::decode) member_byte: bool,
+    /// The no-result flag and the rolled-back flag of the item.
+    pub(in crate::design::decode) flags: [bool; 2],
+}
+
+/// The occurrence step `frame`, when it names the record `owner` of type
+/// `owner_type`.
+pub(in crate::design::decode) fn occurrence_step(
     ctx: &DecodeContext<'_>,
     frame: &[u8],
-    scope_record_index: u32,
+    owner: u32,
     owner_type: &str,
-) -> ReadResult<(DesignDerivedInstanceRelation, bool)> {
+) -> Result<Option<OccurrenceStep>, CodecError> {
+    match step_frame(ctx, frame, owner, owner_type) {
+        Ok(step) => Ok(Some(step)),
+        Err(ReadError::Form) => Ok(None),
+        Err(ReadError::Codec(error)) => Err(error),
+    }
+}
+
+fn step_frame(
+    ctx: &DecodeContext<'_>,
+    frame: &[u8],
+    owner: u32,
+    owner_type: &str,
+) -> ReadResult<OccurrenceStep> {
     if frame.get(header_layout::LEN..prefix_layout::REFERENCE_MARKER) != Some(&[0; 10]) {
         return Err(ReadError::Form);
     }
     let mut at = prefix_layout::REFERENCE_MARKER;
     let carrier_reference = read_reference(ctx, frame, &mut at)?;
-    // The end of the frame tells the scope-member byte from a set flag.
     for member_byte in [false, true] {
-        let mut at = at;
-        if member_byte && take(frame, &mut at, 1)? != [1] {
-            break;
-        }
-        match relation_closing(ctx, frame, at, scope_record_index, owner_type) {
-            Ok((middle_reference, scope_reference)) => {
-                return Ok((
-                    DesignDerivedInstanceRelation {
+        match step_tail(ctx, frame, at, member_byte) {
+            Ok((flags, middle_reference, scope_reference))
+                if scope_reference.target == u64::from(owner)
+                    && scope_reference.matches_type(owner_type) =>
+            {
+                return Ok(OccurrenceStep {
+                    relation: DesignDerivedInstanceRelation {
                         carrier_reference,
                         middle_reference,
                         scope_reference,
                         carrier: None,
                     },
                     member_byte,
-                ));
+                    flags,
+                });
             }
-            Err(ReadError::Form) => {}
+            Ok(_) | Err(ReadError::Form) => {}
             Err(error) => return Err(error),
         }
     }
     Err(ReadError::Form)
 }
 
-/// The middle and the scope reference of a relation whose flags start at `at`.
-fn relation_closing(
+type StepTail = (
+    [bool; 2],
+    DesignDerivedInstanceReference,
+    DesignDerivedInstanceReference,
+);
+
+/// The flags and the last two references of the step `frame`, whose carrier
+/// reference ends at `at`.
+fn step_tail(
     ctx: &DecodeContext<'_>,
     frame: &[u8],
     mut at: usize,
-    scope_record_index: u32,
-    owner_type: &str,
-) -> ReadResult<(
-    DesignDerivedInstanceReference,
-    DesignDerivedInstanceReference,
-)> {
-    if take(frame, &mut at, 2)?.iter().any(|flag| *flag > 1) {
+    member_byte: bool,
+) -> ReadResult<StepTail> {
+    if member_byte && take(frame, &mut at, 1)? != [SCOPE_MEMBER_BYTE] {
         return Err(ReadError::Form);
     }
+    let &[no_result @ (0 | 1), rolled_back @ (0 | 1)] = take(frame, &mut at, 2)? else {
+        return Err(ReadError::Form);
+    };
     let middle_reference = read_reference(ctx, frame, &mut at)?;
     if take(frame, &mut at, 1)? != [0] {
         return Err(ReadError::Form);
     }
     let scope_reference = read_reference(ctx, frame, &mut at)?;
-    if at != frame.len()
-        || scope_reference.target != u64::from(scope_record_index)
-        || !scope_reference.matches_type(owner_type)
-    {
+    if at != frame.len() {
         return Err(ReadError::Form);
     }
-    Ok((middle_reference, scope_reference))
-}
-
-/// The plain relation of a creation step, with whether it has the 58-byte form,
-/// which stores the scope-member byte.
-pub(in crate::design::decode) fn group_relation(
-    ctx: &DecodeContext<'_>,
-    frame: &[u8],
-    group_record_index: u32,
-    group_type: &str,
-) -> Result<Option<(DesignDerivedInstanceRelation, bool)>, CodecError> {
-    match relation_frame(ctx, frame, group_record_index, group_type) {
-        Ok((relation, member_byte))
-            if relation.carrier_reference.type_guid.is_none()
-                && relation.middle_reference.type_guid.is_none()
-                && relation.scope_reference.type_guid.is_none() =>
-        {
-            Ok(Some((relation, member_byte)))
-        }
-        Ok(_) => Ok(None),
-        Err(ReadError::Form) => Ok(None),
-        Err(ReadError::Codec(error)) => Err(error),
-    }
+    Ok((
+        [no_result == 1, rolled_back == 1],
+        middle_reference,
+        scope_reference,
+    ))
 }
