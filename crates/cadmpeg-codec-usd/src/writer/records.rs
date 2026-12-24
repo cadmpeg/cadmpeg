@@ -1208,7 +1208,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 }
                 SolvedSurfaceGeometry::Cone(cone) => {
                     return (cone.ratio().get() == 1.0
-                        && cone.half_angle().get().abs() < std::f64::consts::FRAC_PI_2)
+                        && cone.principal_half_angle().abs() < std::f64::consts::FRAC_PI_2)
                         .then_some(DerivedUse::Guide);
                 }
                 SolvedSurfaceGeometry::Torus(torus) => {
