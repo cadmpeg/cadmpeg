@@ -127,6 +127,9 @@ fn dictionary_entries(
         .map_err(Fault::reason)?;
     for entry in entries {
         let (id, name) = entry.map_err(Fault::reason)?;
+        if name.view.window().is_empty() {
+            return Err(Fault::Unterminated.reason());
+        }
         let name = text(name, left)?;
         names
             .entry(id)
