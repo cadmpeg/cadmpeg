@@ -485,6 +485,9 @@ pub(crate) struct DesignFeatureTimeline {
     item_tails: Vec<DesignTimelineItemTail>,
     /// Each pin whose occurrence path reads, in item order.
     pins: Vec<DesignTimelinePin>,
+    /// Each paste object whose tail links one `Base Feature` scope, in item
+    /// order.
+    pastes: Vec<DesignTimelinePaste>,
 }
 
 /// The type of a timeline item that pins one occurrence in place.
@@ -498,6 +501,17 @@ pub(crate) struct DesignTimelinePin {
     pub(crate) record_index: u64,
     /// The keys of the occurrence path, outermost first.
     pub(crate) occurrence_keys: Vec<DesignOccurrenceKey>,
+}
+
+/// The `Base Feature` scope that the tail of one paste object links.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignTimelinePaste {
+    /// Design record index of the paste object.
+    pub(crate) record_index: u64,
+    /// Design record index of the scope, which stores the history state of the
+    /// paste.
+    pub(crate) scope_record_index: u64,
 }
 
 /// The state that the item tail of one timeline item stores.
@@ -536,6 +550,7 @@ impl Clone for DesignFeatureTimeline {
             context_record_index: self.context_record_index,
             item_tails: self.item_tails.clone(),
             pins: self.pins.clone(),
+            pastes: self.pastes.clone(),
         }
     }
 }
@@ -576,6 +591,7 @@ impl DesignFeatureTimeline {
             context_record_index,
             item_tails: Vec::new(),
             pins: Vec::new(),
+            pastes: Vec::new(),
         })
     }
 
@@ -609,6 +625,24 @@ impl DesignFeatureTimeline {
         }
         self.pins = pins;
         Ok(self)
+    }
+
+    /// This timeline with the linked scopes of some of its paste objects.
+    pub(crate) fn with_pastes(mut self, pastes: Vec<DesignTimelinePaste>) -> Result<Self, String> {
+        let mut items = self.frame.items().iter();
+        for paste in &pastes {
+            if !items.any(|item| item.value == paste.record_index) {
+                return Err("timeline.pastes must name items of the timeline in item order".into());
+            }
+        }
+        self.pastes = pastes;
+        Ok(self)
+    }
+
+    /// Each paste object whose tail links one `Base Feature` scope, in item
+    /// order.
+    pub(crate) fn pastes(&self) -> &[DesignTimelinePaste] {
+        &self.pastes
     }
 
     /// Each pin whose occurrence path reads, in item order.
@@ -683,6 +717,8 @@ struct DesignFeatureTimelineWireRef<'a> {
     item_tails: &'a [DesignTimelineItemTail],
     #[serde(skip_serializing_if = "<[DesignTimelinePin]>::is_empty")]
     pins: &'a [DesignTimelinePin],
+    #[serde(skip_serializing_if = "<[DesignTimelinePaste]>::is_empty")]
+    pastes: &'a [DesignTimelinePaste],
 }
 
 impl Serialize for DesignFeatureTimeline {
@@ -701,6 +737,7 @@ impl Serialize for DesignFeatureTimeline {
             item_record_index_offsets: TimelineOffsets(&self.frame.items),
             item_tails: &self.item_tails,
             pins: &self.pins,
+            pastes: &self.pastes,
         }
         .serialize(serializer)
     }
@@ -737,6 +774,9 @@ struct DesignFeatureTimelineWire {
     /// The occurrence paths of the pins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pins: Vec<DesignTimelinePin>,
+    /// The linked scopes of the paste objects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pastes: Vec<DesignTimelinePaste>,
 }
 
 impl TryFrom<DesignFeatureTimelineWire> for DesignFeatureTimeline {
@@ -770,7 +810,8 @@ impl TryFrom<DesignFeatureTimelineWire> for DesignFeatureTimeline {
                 .ok_or("timeline.context_record_index must be nonzero")?,
         )?
         .with_item_tails(wire.item_tails)?
-        .with_pins(wire.pins)
+        .with_pins(wire.pins)?
+        .with_pastes(wire.pastes)
     }
 }
 
@@ -788,6 +829,7 @@ impl From<DesignFeatureTimeline> for DesignFeatureTimelineWire {
             item_record_index_offsets,
             item_tails: value.item_tails,
             pins: value.pins,
+            pastes: value.pastes,
             id: value.id.into_string(),
             byte_offset: value.frame.byte_offset,
             class_tag: value.class_tag.into(),

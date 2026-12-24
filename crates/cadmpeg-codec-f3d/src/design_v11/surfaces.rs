@@ -460,6 +460,13 @@ pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
         [target, tool] if target.role() == DesignOperandRole::BODIES_A => {
             (Some(*target), Some(*tool))
         }
+        [tool]
+            if source
+                .scope
+                .unclosed_group_precedes(tool.scope_reference_ordinal) =>
+        {
+            (None, Some(*tool))
+        }
         [target] if target.role() == DesignOperandRole::BODIES_A => (Some(*target), None),
         _ => (None, None),
     };

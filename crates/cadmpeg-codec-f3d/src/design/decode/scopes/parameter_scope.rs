@@ -18,7 +18,7 @@ use super::base_feature::{
     exact_base_feature_construction, timeline_body_owners, timeline_owned_base_feature,
     TimelineBodyOwner,
 };
-use super::chamfer_set::chamfer_set_list;
+use super::chamfer_set::{chamfer_set_list, ChamferVersions};
 use super::coil::bind_coil_extent_from_parameters;
 use super::coil::exact_coil_discriminators;
 use super::coil::exact_coil_placement;
@@ -101,7 +101,7 @@ use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope_layout::{
     fixed_tail_previous_history_offset, parameter_scope_tail_length_is_valid, sole,
     typed_scope_previous_history_offset, OptionalTailReference, OrdinaryRigidGroupTail,
-    RigidGroupLayout,
+    RigidGroupLayout, TYPED_CLOSING_REFERENCE_EXTRA,
 };
 use crate::records::feature::{assembly, coil, direct_face, scope, scope::DesignParameterScope};
 use cadmpeg_core::container::ContainerRole;
@@ -265,6 +265,7 @@ struct StreamScopeContext<'a> {
     class_types: &'a HashMap<u32, &'a crate::records::entity_header::SegmentType>,
     operation_base: Option<u32>,
     axis_classes: &'a HashMap<u32, (&'a str, u32)>,
+    chamfer_versions: ChamferVersions,
     body_owners: &'a HashMap<u32, Vec<TimelineBodyOwner>>,
     split_face_frames: &'a [crate::design::decode::meta::DesignPrimaryFrame<'a>],
     paste_nodes: &'a super::base_feature::PasteNodes,
@@ -436,6 +437,7 @@ fn read_streams(
             class_types: &class_types,
             operation_base: super::position::operation_base_version(&class_types),
             axis_classes: &axis_classes,
+            chamfer_versions: ChamferVersions::from_rows(&class_types),
             body_owners: &body_owners,
             split_face_frames: &split_face_frames,
             paste_nodes: &paste_nodes,
@@ -1147,7 +1149,8 @@ fn decode_header_chunk(
         {
             let construction =
                 exact_fixed_chamfer_parameters(bytes, records, &scope, parameter_owners);
-            let sets = chamfer_set_list(bytes, records, &scope);
+            let versions = stream_ctx.chamfer_versions.of_scope(&scope, class_types);
+            let sets = chamfer_set_list(bytes, records, &scope, versions, losses);
             if let scope::DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() {
                 *slot = crate::records::feature::chamfer_set::DesignChamferScope {
                     fixed: construction,
@@ -2393,7 +2396,8 @@ pub(super) struct TailStateAt {
 }
 
 /// The timeline state offsets of a typed-reference tail in the 196-byte form,
-/// or the Assemble form with one more typed reference.
+/// or the Assemble form with one more typed reference. A typed reference can
+/// stand in the null reference slot that ends either form.
 fn typed_scope_tail(
     bytes: &[u8],
     kind_end: usize,
@@ -2415,7 +2419,15 @@ fn typed_scope_tail(
     let state = tail.get(typed_tail::STATE_BYTES + label..first)?;
     let no_result = *tail.get(typed_tail::NO_RESULT_FLAG + shift)?;
     let rolled_back = *tail.get(typed_tail::ROLLED_BACK_FLAG + shift)?;
-    (tail.len() == typed_tail::LEN + shift
+    let closing = typed_tail::THIRD_ZERO_RUN_2 + shift;
+    let closed = if tail.len() == typed_tail::LEN + shift {
+        tail.get(closing..)? == [0; 2]
+    } else {
+        tail.len() == typed_tail::LEN + shift + TYPED_CLOSING_REFERENCE_EXTRA
+            && target(tail, closing).is_some()
+            && tail.last() == Some(&0)
+    };
+    (closed
         && counts
         && no_result <= 1
         && rolled_back <= 1
@@ -2423,12 +2435,11 @@ fn typed_scope_tail(
         && target(tail, first).is_some()
         && (!extended || target(tail, typed_tail::PREVIOUS_HISTORY_STATE_ID + label).is_some())
         && target(tail, typed_tail::SECOND_REFERENCE + shift).is_some()
-        && target(tail, typed_tail::THIRD_REFERENCE + shift).is_some()
-        && tail.get(typed_tail::THIRD_ZERO_RUN_2 + shift..typed_tail::LEN + shift)? == [0; 2])
-        .then_some(TailStateAt {
-            state: typed_tail::STATE_BYTES + label,
-            flags: typed_tail::NO_RESULT_FLAG + shift,
-        })
+        && target(tail, typed_tail::THIRD_REFERENCE + shift).is_some())
+    .then_some(TailStateAt {
+        state: typed_tail::STATE_BYTES + label,
+        flags: typed_tail::NO_RESULT_FLAG + shift,
+    })
 }
 
 #[cfg(test)]
@@ -2578,7 +2589,8 @@ pub(super) fn parse_registered_parameter_scope(
             if kind != "Canvas"
                 && typed_scope_previous_history_offset(kind, unlabeled_length).is_some()
             {
-                let extended = unlabeled_length != typed_tail::LEN;
+                let extended =
+                    unlabeled_length == typed_tail::LEN + crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
                 let form = if extended {
                     ScopeTailForm::TypedExtended
                 } else {

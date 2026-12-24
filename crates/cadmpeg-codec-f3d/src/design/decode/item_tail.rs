@@ -16,6 +16,7 @@ use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTai
 use crate::records::feature::derived_base::CONTEXT_TYPE_GUID;
 use crate::records::feature::scope::DesignScopeTailFlags;
 
+mod paste;
 mod pin;
 
 const RESULTS_TYPE_GUID: &str = "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA";
