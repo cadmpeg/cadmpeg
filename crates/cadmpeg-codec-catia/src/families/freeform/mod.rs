@@ -15,6 +15,7 @@ use cadmpeg_core::decode::{u64_from_index, WorkBudget};
 
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -63,7 +64,6 @@ use crate::families::b5::graph::controls::{
 };
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
 use crate::loss::{identity_statement, CatiaLossCode};
-use crate::math::distance;
 
 const EPS_TORUS_FRAME: f64 = 1.0e-12;
 const EPS_APEX_ALIGNMENT: f64 = 1.0e-12;
@@ -4215,7 +4215,6 @@ fn pcurve_lift_reaches_endpoints(
     if matches!(surface, SolvedSurfaceGeometry::Unknown { .. }) {
         return Ok(false);
     }
-    // A non-finite lift is measured as a finite one is.
     let lift = |parameter| {
         let uv = match cadmpeg_ir::eval::decode::outer_refusal(
             cadmpeg_ir::eval::decode::pcurve_uv(ctx, pcurve, parameter),
@@ -4234,9 +4233,9 @@ fn pcurve_lift_reaches_endpoints(
     let (Some(start), Some(end)) = (lift(range[0])?, lift(range[1])?) else {
         return Ok(false);
     };
-    let forward = distance(start, endpoints[0]).max(distance(end, endpoints[1]));
-    let reversed = distance(start, endpoints[1]).max(distance(end, endpoints[0]));
-    Ok(forward.min(reversed) <= allowance)
+    Ok(EndMisses::of_known_images([start, end], endpoints)
+        .within(allowance)
+        .is_some())
 }
 
 fn unique_endpoint_pair_match<T>(
@@ -4244,11 +4243,9 @@ fn unique_endpoint_pair_match<T>(
     candidates: impl Iterator<Item = (T, [Point3; 2])>,
 ) -> Option<(T, bool)> {
     const TOLERANCE: f64 = 2e-3;
-    let close = |left: Point3, right: Point3| distance(left, right) < TOLERANCE;
     let mut matches = candidates.filter_map(|(identity, endpoints)| {
-        let forward = close(loci[0], endpoints[0]) && close(loci[1], endpoints[1]);
-        let reversed = close(loci[0], endpoints[1]) && close(loci[1], endpoints[0]);
-        (forward != reversed).then_some((identity, reversed))
+        let sense = EndMisses::new(loci, endpoints).within(TOLERANCE)?.sense()?;
+        Some((identity, sense == Sense::Reversed))
     });
     let winner = matches.next()?;
     matches.next().is_none().then_some(winner)

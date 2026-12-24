@@ -84,6 +84,25 @@ fn the_tolerance_decides_a_point_beside_a_sheet() {
 }
 
 #[test]
+fn a_point_within_the_rounding_of_its_coordinates_lies_on_a_sheet() {
+    // 2^-6 is one unit in the last place of 1e14.
+    for (height, above, expected) in [
+        (1.0e10, 0.015_625, false),
+        (1.0e14, 0.015_625, true),
+        (1.0e14, 10.0, false),
+    ] {
+        let sheet = extruded(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            &[[0.0, height], [1.0, height]],
+            None,
+        );
+        let point = Point3::new(0.3, 0.7, height + above);
+        assert_eq!(holds(&sheet, point), expected, "{height} {above}");
+    }
+}
+
+#[test]
 fn a_chart_with_unequal_scales_holds_its_points() {
     let sheet = extruded(
         1,

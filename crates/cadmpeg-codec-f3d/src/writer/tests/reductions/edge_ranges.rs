@@ -448,6 +448,49 @@ fn an_open_edge_against_its_nurbs_curve_is_written_with_its_ends_exchanged() {
     assert_eq!(edge_errors(&decoded, 0), Vec::<String>::new());
 }
 
+/// Both signs of a symmetric interval lie in the knot domain, so only the
+/// written direction of the pcurve tells them apart.
+#[test]
+fn both_uses_of_a_symmetric_interval_run_with_their_coedges() {
+    let mut ir = cube_with_unranged_nurbs_edge(
+        vec![-1.0, -1.0, 1.0, 1.0],
+        vec![Point3::new(10.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)],
+        false,
+    );
+    let edge = &mut ir.geometry.edges[0];
+    let ends = edge.ends.take().expect("edge ends");
+    edge.ends = Some(EdgeEnds::new(ends.end, ends.start));
+    edge.carrier = EdgeCarrier::new(edge.curve().cloned(), Some([-1.0, 1.0])).expect("a range");
+    let edge = edge.id.clone();
+    put_plane_pcurves(&mut ir, [-1.0, 1.0]);
+    for coedge in &mut ir.geometry.coedges {
+        if coedge.edge == edge {
+            coedge.sense = coedge.sense.reversed();
+            let pcurve = coedge.pcurves[0].pcurve.clone();
+            let against = coedge.sense == Sense::Reversed;
+            coedge.pcurves =
+                vec![PcurveUse::over(pcurve, [-1.0, 1.0], against).expect("an interval")];
+        }
+    }
+    assert_eq!(edge_errors(&ir, 0), Vec::<String>::new());
+    let (_, decoded) = write(&ir);
+    let uses = decoded
+        .geometry
+        .coedges
+        .iter()
+        .filter(|coedge| coedge.edge == decoded.geometry.edges[0].id)
+        .filter(|coedge| {
+            coedge
+                .pcurves
+                .first()
+                .and_then(|use_| use_.parameter_range)
+                .is_some()
+        })
+        .count();
+    assert_eq!(uses, 2);
+    assert_eq!(edge_errors(&decoded, 0), Vec::<String>::new());
+}
+
 #[test]
 fn edges_with_and_against_one_nurbs_curve_both_take_ranges_on_it() {
     // Edge 0 runs from 10 to 0 on the curve and the edge from (0,0,0) to

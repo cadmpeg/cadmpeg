@@ -34,6 +34,7 @@ use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, EntityRewrite};
 use cadmpeg_ir::eval::arc_chart::ArcChart;
+use cadmpeg_ir::eval::foot::rounding_at;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
@@ -6029,38 +6030,33 @@ fn nurbs_surface_control_bounds(surface: &NurbsSurface) -> Option<[[f64; 2]; 3]>
     Some(bounds)
 }
 
-fn point_outside_nurbs_control_bounds(point: Point3, surface: &NurbsSurface) -> bool {
+fn point_outside_nurbs_control_bounds(point: Point3, surface: &NurbsSurface, reach: f64) -> bool {
     nurbs_surface_control_bounds(surface).is_some_and(|bounds| {
         [point.x, point.y, point.z]
             .into_iter()
             .enumerate()
             .any(|(axis, coordinate)| {
-                coordinate < bounds[axis][0] - NURBS_SURFACE_MEMBERSHIP_TOLERANCE
-                    || coordinate > bounds[axis][1] + NURBS_SURFACE_MEMBERSHIP_TOLERANCE
+                coordinate < bounds[axis][0] - reach || coordinate > bounds[axis][1] + reach
             })
     })
 }
 
-/// Whether `point` lies on `surface` within the membership tolerance.
+/// Whether `point` lies on `surface` within the membership tolerance, or within
+/// the rounding of coordinates that no longer resolve it.
 fn point_on_nurbs_surface(
     ctx: &DecodeContext<'_>,
     point: Point3,
     surface: &NurbsSurface,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
+    let reach = NURBS_SURFACE_MEMBERSHIP_TOLERANCE.max(rounding_at(point, 1.0));
     // Positive weights bound the surface by its control net.
-    if point_outside_nurbs_control_bounds(point, surface) {
+    if point_outside_nurbs_control_bounds(point, surface, reach) {
         return Ok(false);
     }
     // The search from the nearest pole finds most points on the surface before
     // the complete search splits the surface into patches.
     let mut parameters = nearest_pole_parameters(surface, point);
-    on_nurbs_surface(
-        ctx,
-        surface,
-        point,
-        NURBS_SURFACE_MEMBERSHIP_TOLERANCE,
-        &mut parameters,
-    )
+    on_nurbs_surface(ctx, surface, point, reach, &mut parameters)
 }
 
 fn invariant_face_carrier_bindings(

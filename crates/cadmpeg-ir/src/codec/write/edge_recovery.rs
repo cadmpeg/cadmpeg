@@ -11,6 +11,7 @@ use super::approximation::Approximator;
 use crate::document::CadIr;
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::composition_bounds::CompositionBound;
+use crate::eval::end_order::EndMisses;
 use crate::eval::{
     decode, finite_or_refusal, model_curve_point_by_id, model_surface_point_by_id,
     nurbs_curve_parameter_domain, nurbs_pcurve_parameter_domain, surface_isocurve,
@@ -31,7 +32,7 @@ use crate::ids::{CurveId, EdgeId, ProceduralCurveId, SurfaceId};
 use crate::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::FiniteReal;
-use crate::topology::{Coedge, Edge, EdgeCarrier, PcurveUse};
+use crate::topology::{Coedge, Edge, EdgeCarrier, PcurveUse, Sense};
 
 // resource-cap: MAX_RECOVERY_WORK = N
 const MAX_RECOVERY_WORK: usize = 1 << 26;
@@ -498,14 +499,12 @@ fn existing_curve(
             .map(crate::units::FinitePoint3::get)
     };
     let (first, last) = (at(range[0])?, at(range[1])?);
-    let forward = first.distance(start) <= tolerance && last.distance(end) <= tolerance;
-    let backward = first.distance(end) <= tolerance && last.distance(start) <= tolerance;
-    match (forward, backward) {
-        (true, false) => Some(Recovery::Existing {
+    match edge_direction([first, last], [start, end], tolerance)? {
+        Sense::Forward => Some(Recovery::Existing {
             curve: first_use.curve.clone(),
             range,
         }),
-        (false, true) => {
+        Sense::Reversed => {
             let mut geometry = curve.geometry.solved()?.clone();
             match &mut geometry {
                 SolvedCurveGeometry::Line(line) => line.reverse_parameterization(),
@@ -519,8 +518,13 @@ fn existing_curve(
                 range: [-range[1], -range[0]],
             })
         }
-        _ => None,
     }
+}
+
+/// The direction in which a range runs along the edge, where exactly one order
+/// of its ends meets the vertices.
+fn edge_direction(images: [Point3; 2], ends: [Point3; 2], tolerance: f64) -> Option<Sense> {
+    EndMisses::new(images, ends).within(tolerance)?.sense()
 }
 
 fn candidate_point(
@@ -563,12 +567,10 @@ fn coedge_curves_agree(
         let (Some(first), Some(last)) = (at(range[0]), at(range[1])) else {
             return false;
         };
-        let forward = first.distance(start) <= tolerance && last.distance(end) <= tolerance;
-        let backward = first.distance(end) <= tolerance && last.distance(start) <= tolerance;
-        match (forward, backward) {
-            (true, false) => {}
-            (false, true) => range.swap(0, 1),
-            _ => return false,
+        match edge_direction([first, last], [start, end], tolerance) {
+            Some(Sense::Forward) => {}
+            Some(Sense::Reversed) => range.swap(0, 1),
+            None => return false,
         }
         for fraction in AGREEMENT_PARAMETERS {
             let parameter = range[0] * (1.0 - fraction) + range[1] * fraction;
@@ -617,12 +619,8 @@ fn pcurve_candidate<'a>(
         };
         let first = candidate_point(&candidate, 0.0, index, work)?;
         let last = candidate_point(&candidate, 1.0, index, work)?;
-        let forward = first.distance(start) <= tolerance && last.distance(end) <= tolerance;
-        let backward = first.distance(end) <= tolerance && last.distance(start) <= tolerance;
-        match (forward, backward) {
-            (true, false) => {}
-            (false, true) => candidate.range.swap(0, 1),
-            _ => return None,
+        if edge_direction([first, last], [start, end], tolerance)? == Sense::Reversed {
+            candidate.range.swap(0, 1);
         }
         if let Some(previous) = &chosen {
             if previous.surface == candidate.surface
