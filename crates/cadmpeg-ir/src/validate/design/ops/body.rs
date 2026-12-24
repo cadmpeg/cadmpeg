@@ -15,8 +15,8 @@ use crate::design::ids::{FeatureId, ParameterId};
 use crate::design::names::InstanceIndex;
 use crate::design::ops::body::{
     Combine, DeleteFaces, Flex, Graft, InstanceChange, Kept, MoveFaces, Pattern, PatternInstances,
-    PatternSeeds, ReplaceFaces, Split, SplitMethod, SplitMode, SplitTool, TemplateInstance,
-    TransformBodies, TransformMode, TransformStep, Transformation,
+    PatternSeeds, ReplaceFaces, ReverseBodies, Split, SplitMethod, SplitMode, SplitTool,
+    TemplateInstance, TransformBodies, TransformMode, TransformStep, Transformation,
 };
 use crate::design::ops::shared::{
     CircularLayout, CompositeStage, InstanceOrientation, JointKind, LinearLayout, PatternLayout,
@@ -1290,6 +1290,23 @@ fn check_kept<S>(site: Site<'_, '_>, kept: &Kept<S>, findings: &mut Vec<Finding>
                 crate::rule!("design.piece-picks-one-list-do-not", "piece picks of one list do not share one fragment count, or an index is not below it"),
             );
         }
+    }
+}
+
+pub(super) fn check_reverse_bodies(
+    site: Site<'_, '_>,
+    reverse: &ReverseBodies,
+    findings: &mut Vec<Finding>,
+) {
+    if let Some(class) = picks::refused(&reverse.bodies, picks::is_body) {
+        error(
+            findings,
+            site.entity,
+            crate::rule!(
+                "design.reversebodies-bodies-picks-picks-bodies",
+                "ReverseBodies.bodies picks {class}; it picks bodies"
+            ),
+        );
     }
 }
 
