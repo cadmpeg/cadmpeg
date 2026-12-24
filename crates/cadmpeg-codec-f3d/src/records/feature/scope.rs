@@ -4440,9 +4440,7 @@ impl DesignParameterScope {
         record_index: u32,
         owners: &'a [crate::records::parameters::DesignParameterOwner],
     ) -> Option<&'a crate::records::parameters::DesignParameterOwner> {
-        let mut owners = self.owners_at(record_index, owners);
-        let owner = owners.next()?;
-        owners.next().is_none().then_some(owner)
+        super::scope_layout::sole(self.owners_at(record_index, owners))
     }
     pub(crate) fn payload(&self) -> &DesignScopePayload {
         &self.payload
