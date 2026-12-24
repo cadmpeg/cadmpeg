@@ -254,3 +254,30 @@ fn a_sweep_orientation_validates_only_where_its_scope_form_stores_it() {
         assert_eq!(refused, 1);
     }
 }
+
+#[test]
+fn a_sweep_solid_flag_and_orientation_validate_only_in_one_body_form() {
+    let scaled = Some(DesignSweepProfileScaling::Stretch);
+    for operation in [21, 25] {
+        let findings = |solid, orientation, scaling| {
+            sweep_findings_with(6, operation, Some(solid), orientation, scaling)
+        };
+        for held in [
+            findings(7, None, None),
+            findings(7, Some((1, 124)), None),
+            findings(7, Some((2, 124)), None),
+            findings(7, Some((4, 134)), scaled),
+            findings(11, Some((2, 128)), None),
+        ] {
+            assert_eq!(held, 0);
+        }
+        for refused in [
+            findings(7, Some((2, 128)), None),
+            findings(11, Some((2, 124)), None),
+            findings(7, Some((2, 134)), None),
+            findings(7, Some((4, 124)), scaled),
+        ] {
+            assert_eq!(refused, 1);
+        }
+    }
+}
