@@ -5,6 +5,7 @@ use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::shared_frames::{extrude_operation_at, marked_record_reference};
 use crate::bytes::f64s_at;
+use crate::layout::current_extrude_operation_fields as operation_fields;
 use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
 };
@@ -40,6 +41,13 @@ pub(super) fn u32_pair_at(bytes: &[u8], [first, second]: [usize; 2]) -> Option<[
         View::u32_le_at(bytes, first)?,
         View::u32_le_at(bytes, second)?,
     ])
+}
+
+/// Whether the bytes of `range` exist and are zero.
+pub(super) fn zeros_in(bytes: &[u8], range: std::ops::Range<usize>) -> bool {
+    bytes
+        .get(range)
+        .is_some_and(|run| run.iter().all(|byte| *byte == 0))
 }
 
 /// Walk the seven nullable reference slots at `at`. Each slot is present as
@@ -85,63 +93,65 @@ pub(super) fn member_slots_end(bytes: &[u8], at: usize, members: &[u32]) -> Opti
     Some(cursor)
 }
 
-/// Frame offsets of the operation fields of one prologue layout.
-#[derive(Clone, Copy)]
-pub(super) struct FieldOffsets {
-    pub(super) operation: usize,
-    pub(super) direction: usize,
-    pub(super) face_extend: usize,
-    pub(super) direction_reversed: usize,
-    pub(super) geometry_kind: usize,
-    pub(super) start_support: usize,
-}
-
-/// The operation fields of one prologue with their byte offsets.
+/// The operation fields of one prologue. Each field has a fixed distance from
+/// the operation word.
 #[derive(Clone, Copy)]
 pub(super) struct Fields {
+    pub(super) prefix_marker_offset: Option<usize>,
     pub(super) operation_offset: usize,
     pub(super) operation: DesignExtrudeOperation,
-    pub(super) direction_face_extend_offsets: [usize; 2],
     pub(super) direction_face_extend_values: [u32; 2],
-    pub(super) direction_reversed_offset: usize,
     pub(super) direction_reversed: bool,
-    pub(super) solid_operation_offset: usize,
     pub(super) solid_operation: bool,
-    pub(super) start_offset: usize,
     pub(super) start: DesignExtrudeStart,
 }
 
-impl FieldOffsets {
-    pub(super) fn read(self, bytes: &[u8], start: usize) -> Option<Fields> {
-        let operation_offset = start.checked_add(self.operation)?;
-        let operation = extrude_operation_at(bytes, operation_offset)?;
-        let direction_face_extend_offsets = [
-            start.checked_add(self.direction)?,
-            start.checked_add(self.face_extend)?,
-        ];
-        let direction_face_extend_values = u32_pair_at(bytes, direction_face_extend_offsets)?;
-        let direction_reversed_offset = start.checked_add(self.direction_reversed)?;
-        let direction_reversed = flag_byte_at(bytes, direction_reversed_offset)?;
-        let solid_operation_offset = start.checked_add(self.geometry_kind)?;
-        let solid_operation = flag_byte_at(bytes, solid_operation_offset)?;
-        let start_offset = start.checked_add(self.start_support)?;
-        Some(Fields {
+impl Fields {
+    /// Read the fields whose operation word is at `operation_offset`.
+    pub(super) fn read(bytes: &[u8], operation_offset: usize) -> Option<Self> {
+        let field = |offset: usize| operation_offset.checked_add(offset);
+        Some(Self {
+            prefix_marker_offset: None,
             operation_offset,
-            operation,
-            direction_face_extend_offsets,
-            direction_face_extend_values,
-            direction_reversed_offset,
-            direction_reversed,
-            solid_operation_offset,
-            solid_operation,
-            start_offset,
-            start: extrude_start_at(bytes, start_offset)?,
+            operation: extrude_operation_at(bytes, operation_offset)?,
+            direction_face_extend_values: u32_pair_at(
+                bytes,
+                [
+                    field(operation_fields::DIRECTION)?,
+                    field(operation_fields::FACE_EXTEND)?,
+                ],
+            )?,
+            direction_reversed: flag_byte_at(bytes, field(operation_fields::DIRECTION_REVERSED)?)?,
+            solid_operation: flag_byte_at(bytes, field(operation_fields::GEOMETRY_KIND)?)?,
+            start: extrude_start_at(bytes, field(operation_fields::START_SUPPORT)?)?,
         })
     }
-}
 
-impl Fields {
-    /// A legacy shifted prologue that has no operation prefix marker.
+    /// The fields that `prologue` states, at `operation_offset`.
+    pub(super) fn stated(prologue: DesignExtrudePrologue, operation_offset: usize) -> Option<Self> {
+        operation_offset.checked_add(operation_fields::LEN)?;
+        Some(Self {
+            prefix_marker_offset: None,
+            operation_offset,
+            operation: prologue.operation(),
+            direction_face_extend_values: prologue.direction_face_extend_values()?,
+            direction_reversed: prologue.direction_reversed(),
+            solid_operation: prologue.solid_operation(),
+            start: prologue.start(),
+        })
+    }
+
+    fn offset(self, field: usize) -> u64 {
+        u64_from_index(self.operation_offset + field)
+    }
+
+    fn direction_face_extend_offsets(self) -> [u64; 2] {
+        [
+            self.offset(operation_fields::DIRECTION),
+            self.offset(operation_fields::FACE_EXTEND),
+        ]
+    }
+
     pub(super) fn legacy_shifted(
         self,
         side_extent_discriminator_offsets: [usize; 2],
@@ -149,22 +159,76 @@ impl Fields {
         extent: DesignExtrudeExtent,
     ) -> DesignExtrudePrologue {
         DesignExtrudePrologue::LegacyShifted {
-            operation_prefix_marker_offset: None,
+            operation_prefix_marker_offset: self.prefix_marker_offset.map(u64_from_index),
             operation: self.operation,
-            operation_offset: u64_from_index(self.operation_offset),
+            operation_offset: self.offset(operation_fields::OPERATION),
             direction_face_extend_values: self.direction_face_extend_values,
             side_extent_discriminators,
             side_extent_discriminator_offsets: side_extent_discriminator_offsets
                 .map(u64_from_index),
             extent: Some(extent),
             distance_tail: None,
-            direction_face_extend_offsets: self.direction_face_extend_offsets.map(u64_from_index),
+            direction_face_extend_offsets: self.direction_face_extend_offsets(),
             direction_reversed: self.direction_reversed,
-            direction_reversed_offset: u64_from_index(self.direction_reversed_offset),
+            direction_reversed_offset: self.offset(operation_fields::DIRECTION_REVERSED),
             solid_operation: self.solid_operation,
-            solid_operation_offset: u64_from_index(self.solid_operation_offset),
+            solid_operation_offset: self.offset(operation_fields::GEOMETRY_KIND),
             start: self.start,
-            start_offset: u64_from_index(self.start_offset),
+            start_offset: self.offset(operation_fields::START_SUPPORT),
+        }
+    }
+
+    pub(super) fn shifted_reference_aware(
+        self,
+        side_extent_discriminator_offsets: [usize; 2],
+        side_extent_discriminators: [u32; 2],
+        extent: DesignExtrudeExtent,
+    ) -> DesignExtrudePrologue {
+        DesignExtrudePrologue::ShiftedReferenceAware {
+            operation: self.operation,
+            operation_offset: self.offset(operation_fields::OPERATION),
+            direction_face_extend_values: self.direction_face_extend_values,
+            side_extent_discriminators,
+            side_extent_discriminator_offsets: side_extent_discriminator_offsets
+                .map(u64_from_index),
+            extent,
+            direction_face_extend_offsets: self.direction_face_extend_offsets(),
+            direction_reversed: self.direction_reversed,
+            direction_reversed_offset: self.offset(operation_fields::DIRECTION_REVERSED),
+            solid_operation: self.solid_operation,
+            solid_operation_offset: self.offset(operation_fields::GEOMETRY_KIND),
+            start: self.start,
+            start_offset: self.offset(operation_fields::START_SUPPORT),
+        }
+    }
+
+    /// A reference-aware prologue without a prologue reference, a target
+    /// ordinal or a distance tail.
+    pub(super) fn reference_aware(
+        self,
+        side_extent_discriminator_offsets: [usize; 2],
+        side_extent_discriminators: [u32; 2],
+        extent: DesignExtrudeExtent,
+    ) -> DesignExtrudePrologue {
+        DesignExtrudePrologue::ReferenceAware {
+            reference: None,
+            operation: self.operation,
+            operation_offset: self.offset(operation_fields::OPERATION),
+            direction_face_extend_values: self.direction_face_extend_values,
+            side_extent_discriminators,
+            side_extent_discriminator_offsets: side_extent_discriminator_offsets
+                .map(u64_from_index),
+            first_side_target_ordinal: None,
+            distance_tail: None,
+            opaque_distance_word: None,
+            extent,
+            direction_face_extend_offsets: self.direction_face_extend_offsets(),
+            direction_reversed: self.direction_reversed,
+            direction_reversed_offset: self.offset(operation_fields::DIRECTION_REVERSED),
+            solid_operation: self.solid_operation,
+            solid_operation_offset: self.offset(operation_fields::GEOMETRY_KIND),
+            start: self.start,
+            start_offset: self.offset(operation_fields::START_SUPPORT),
         }
     }
 }

@@ -985,6 +985,25 @@ impl DesignExtrudePrologue {
         }
     }
 
+    /// Raw travel-direction and face-extension values.
+    pub(crate) fn direction_face_extend_values(self) -> Option<[u32; 2]> {
+        match self {
+            Self::LegacyDistance { .. } => None,
+            Self::ReferenceAware {
+                direction_face_extend_values,
+                ..
+            }
+            | Self::ShiftedReferenceAware {
+                direction_face_extend_values,
+                ..
+            }
+            | Self::LegacyShifted {
+                direction_face_extend_values,
+                ..
+            } => Some(direction_face_extend_values),
+        }
+    }
+
     /// Per-side extent values selected by the prologue.
     pub(crate) fn side_extent_discriminators(self) -> Option<[u32; 2]> {
         match self {

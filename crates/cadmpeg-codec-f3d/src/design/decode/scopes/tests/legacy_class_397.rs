@@ -57,13 +57,16 @@ fn legacy_class_397_symmetric_extrude_scope_decodes_473_byte_frame() {
         &(u32::try_from(REFERENCE_MEMBERS.len()).expect("fixture value fits u32")).to_le_bytes(),
     );
 
+    let frame = super::super::extrude::frame_layouts::ScopeFrame {
+        classes: ("397", "262"),
+        length: layout::LEN,
+        reference_count: layout::REFERENCE_COUNT,
+        references: REFERENCE_MEMBERS.len(),
+    };
     let prologue = super::super::legacy_class_397::exact_symmetric_extrude_prologue(
         &bytes,
         0,
-        layout::LEN,
-        "397",
-        "262",
-        layout::REFERENCE_COUNT,
+        frame,
         &REFERENCE_MEMBERS,
     )
     .expect("class-397 symmetric shifted Extrude prologue");
@@ -95,10 +98,7 @@ fn legacy_class_397_symmetric_extrude_scope_decodes_473_byte_frame() {
         super::super::legacy_class_397::exact_symmetric_extrude_prologue(
             &invalid_side,
             0,
-            layout::LEN,
-            "397",
-            "262",
-            layout::REFERENCE_COUNT,
+            frame,
             &REFERENCE_MEMBERS,
         )
         .is_none()

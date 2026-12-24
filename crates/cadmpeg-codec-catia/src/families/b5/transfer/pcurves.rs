@@ -10,7 +10,7 @@ use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::PcurveId;
-use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::math::{reflected_knots, Point2, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
@@ -25,7 +25,7 @@ use super::edges::ordered_subrange;
 use super::{dot, point3, subtract, vector, CurvePlan, HelixPlan, TransferPlan, POINT_TOLERANCE};
 use crate::analytic::signed_reference_frame;
 use crate::math::{distance, unit_vector};
-use crate::nurbs::{reverse_knots, reverse_nurbs_curve};
+use crate::nurbs::reverse_nurbs_curve;
 
 const EPS_PCURVE_RESIDUAL: f64 = 1.0e-9;
 const EPS_PCURVE_PARAMETER: f64 = 1.0e-12;
@@ -305,7 +305,7 @@ pub(super) fn oriented_nurbs_range(
             .map(|parameter| interval_end(parameter, domain_ends).unwrap_or(parameter));
         let range = bounded_occurrence_range(ends, domain_ends)?.map(FiniteReal::get);
         let (curve, range) = if range[0] > range[1] {
-            let reflected = reverse_knots(&[range[1], range[0]], domain);
+            let reflected = reflected_knots(&[range[1], range[0]], domain);
             (
                 reverse_nurbs_curve(curve, domain).ok()?,
                 [*reflected.first()?, *reflected.last()?],

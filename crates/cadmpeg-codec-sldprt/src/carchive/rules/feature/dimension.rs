@@ -7,7 +7,7 @@ use super::{
     TOLERANCE_ZEROS_BEFORE_10000,
 };
 use super::{DISPLAY_LEAD_MARKS, DISPLAY_PROBE};
-use crate::carchive::reader::{bad, Ptr, Reader, Res, Stop, V};
+use crate::carchive::reader::{bad, Ptr, Reader, Res, V};
 use crate::carchive::rules::favhandle::view_block_end;
 use crate::layout::dimension_handle_end_before_5000 as end_before_5000;
 use crate::layout::display_object_lead as display_lead;
@@ -586,8 +586,7 @@ fn feature_dimension_value(r: &mut Reader<'_>) -> Res<V> {
 /// object, the rest of the handle, a back-reference and its placement block.
 /// `None` when the bytes do not take that form.
 pub(super) fn component_dimension_handle(r: &mut Reader<'_>) -> Res<Option<V>> {
-    let saved = r.snapshot();
-    let result = (|| -> Res<V> {
+    let handle = r.attempt(|r| {
         r.ptr(Some(&["moUnitComponent_c"]))?;
         dimhandle_tail(r)?;
         let pointer = r.ptr(None)?;
@@ -607,21 +606,14 @@ pub(super) fn component_dimension_handle(r: &mut Reader<'_>) -> Res<Option<V>> {
             return Err(bad("component dimension favourite boundary"));
         }
         Ok(V::from(pointer))
-    })();
-    match result {
-        Ok(value) => {
-            r.layout_assumptions.push(
-                "feature dimension handle: assume the opening unit-component tag names an object"
-                    .to_owned(),
-            );
-            Ok(Some(value))
-        }
-        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
-        Err(_) => {
-            r.restore(saved);
-            Ok(None)
-        }
+    })?;
+    if handle.is_ok() {
+        r.layout_assumptions.push(
+            "feature dimension handle: assume the opening unit-component tag names an object"
+                .to_owned(),
+        );
     }
+    Ok(handle.ok())
 }
 
 /// The zero bytes that open a sketch dimension handle written among a placement's values.

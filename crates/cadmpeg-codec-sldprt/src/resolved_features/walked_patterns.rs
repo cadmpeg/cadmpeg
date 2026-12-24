@@ -10,7 +10,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::axes::line_segment;
-use super::scalars::FeatureObjectNames;
+use super::scalars::FeatureObjects;
 use super::selections::generated_surface_identities;
 use crate::carchive::reader::V;
 use crate::carchive::PatternSeeds;
@@ -198,26 +198,10 @@ fn interval_states_other_sources(
     pattern: &Feature,
     cache: &mut Option<Vec<crate::records::FeatureInputGeneratedSurfaceIdentity>>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
-    let names = FeatureObjectNames::new(&lane.names);
-    let Some(start) = names
-        .of(pattern)
-        .and_then(|name| usize::try_from(name.offset).ok())
-    else {
+    let Some(span) = FeatureObjects::among(&history.features, lane).span(pattern) else {
         return Ok(false);
     };
-    let end = history
-        .features
-        .iter()
-        .filter_map(|feature| usize::try_from(names.of(feature)?.offset).ok())
-        .filter(|offset| *offset > start)
-        .min()
-        .unwrap_or(lane.native_payload.len())
-        .min(lane.native_payload.len());
-    if lane.native_payload.get(start..end).is_some_and(|interval| {
-        interval
-            .windows(CARRIER.len())
-            .any(|window| window == CARRIER)
-    }) {
+    if memchr::memmem::find(&lane.native_payload[span.clone()], CARRIER).is_some() {
         return Ok(true);
     }
     let Some(source) = pattern.source_value() else {
@@ -232,7 +216,7 @@ fn interval_states_other_sources(
         &lane.generated_surface_identities
     };
     Ok(identities.iter().any(|identity| {
-        usize::try_from(identity.offset).is_ok_and(|offset| (start..end).contains(&offset))
+        usize::try_from(identity.offset).is_ok_and(|offset| span.contains(&offset))
             && identity.components.first().is_some_and(|component| {
                 cadmpeg_core::decode::View::u32_le_at(component.type_signature.as_ref(), 4)
                     == Some(source)
