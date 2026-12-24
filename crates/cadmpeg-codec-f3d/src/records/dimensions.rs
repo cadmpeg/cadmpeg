@@ -5,6 +5,7 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_core::decode::{u64_from_index, View};
 
+use crate::bytes::MIN_PROPERTY_LEN;
 use crate::layout::dimension_annotation_absent_metadata as annotation_absent_metadata;
 use crate::layout::dimension_annotation_genesis_metadata as annotation_genesis;
 use crate::layout::dimension_annotation_metadata_header as annotation_metadata;
@@ -688,6 +689,8 @@ pub(crate) struct DesignDimensionAnnotationFrame {
     entity_genesis: Option<u64>,
     /// Whether the frame stores `u8 0` alone instead of a metadata block.
     metadata_absent: bool,
+    /// Byte length of the metadata properties other than `EntityGenesis`.
+    other_properties_length: u64,
     /// Opaque annotation bytes between the metadata block and governing owner.
     annotation_bytes: NativeBytes<Vec<u8>>,
     /// Indexed parameter-owner record selecting the governed dimension.
@@ -723,6 +726,7 @@ impl Clone for DesignDimensionAnnotationFrame {
             operands: self.operands.clone(),
             entity_genesis: self.entity_genesis,
             metadata_absent: self.metadata_absent,
+            other_properties_length: self.other_properties_length,
             annotation_bytes: (self.annotation_bytes.clone()),
             governing_owner_record_index: self.governing_owner_record_index,
             return_members: self.return_members.clone(),
@@ -733,6 +737,7 @@ impl Clone for DesignDimensionAnnotationFrame {
     }
 }
 
+/// The length of a metadata block with no property but `EntityGenesis`.
 fn annotation_metadata_length(entity_genesis: Option<u64>, metadata_absent: bool) -> u64 {
     if metadata_absent {
         u64_from_index(annotation_absent_metadata::LEN)
@@ -824,16 +829,6 @@ impl DesignDimensionAnnotationFrame {
         if draft.metadata_absent && draft.entity_genesis.is_some() {
             return Err("an absent metadata block carries no EntityGenesis entry".into());
         }
-        if draft.entity_genesis.is_none()
-            && !draft.metadata_absent
-            && !(draft.operands.len() == 3
-                && draft.operands[0].geometry_record_index.is_none()
-                && draft.operands[1..]
-                    .iter()
-                    .all(|operand| operand.geometry_record_index.is_some()))
-        {
-            return Err("empty metadata requires one null and two non-null operands".into());
-        }
         if draft.operands.is_empty() {
             return Err("operands must not be empty".into());
         }
@@ -841,7 +836,7 @@ impl DesignDimensionAnnotationFrame {
             .ok()
             .and_then(|count| count.checked_mul(operand_stride))
             .ok_or("operands length overflows frame offsets")?;
-        let annotation_byte_offset = draft
+        let other_properties_offset = draft
             .byte_offset
             .checked_add(24)
             .and_then(|offset| offset.checked_add(operand_bytes))
@@ -852,9 +847,28 @@ impl DesignDimensionAnnotationFrame {
                 ))
             })
             .ok_or("annotation_byte_offset overflows")?;
+        let other_properties_length = draft
+            .annotation_byte_offset
+            .checked_sub(other_properties_offset)
+            .filter(|&length| {
+                length == 0
+                    || (!draft.metadata_absent && length >= u64_from_index(MIN_PROPERTY_LEN))
+            })
+            .ok_or("annotation_byte_offset disagrees with frame layout")?;
+        if draft.entity_genesis.is_none()
+            && !draft.metadata_absent
+            && other_properties_length == 0
+            && !(draft.operands.len() == 3
+                && draft.operands[0].geometry_record_index.is_none()
+                && draft.operands[1..]
+                    .iter()
+                    .all(|operand| operand.geometry_record_index.is_some()))
+        {
+            return Err("empty metadata requires one null and two non-null operands".into());
+        }
         let governing_owner_reference_offset = u64::try_from(draft.annotation_bytes.len())
             .ok()
-            .and_then(|len| annotation_byte_offset.checked_add(len))
+            .and_then(|len| draft.annotation_byte_offset.checked_add(len))
             .and_then(|offset| offset.checked_add(1))
             .ok_or("governing_owner_reference_offset overflows")?;
         let paired_byte_offset = draft
@@ -864,9 +878,6 @@ impl DesignDimensionAnnotationFrame {
         let owner_reference_offset = paired_byte_offset
             .checked_add(20)
             .ok_or("owner_reference_offset overflows")?;
-        if draft.annotation_byte_offset != annotation_byte_offset {
-            return Err("annotation_byte_offset disagrees with frame layout".into());
-        }
         if draft.governing_owner_reference_offset != governing_owner_reference_offset {
             return Err("governing_owner_reference_offset disagrees with frame layout".into());
         }
@@ -944,6 +955,7 @@ impl DesignDimensionAnnotationFrame {
                 .collect::<Vec<_>>(),
             entity_genesis: draft.entity_genesis,
             metadata_absent: draft.metadata_absent,
+            other_properties_length,
             annotation_bytes: (draft.annotation_bytes).into(),
             governing_owner_record_index: draft.governing_owner_record_index,
             return_members: draft
@@ -1011,6 +1023,7 @@ impl DesignDimensionAnnotationFrame {
     pub(crate) fn annotation_byte_offset(&self) -> u64 {
         self.operand_offset(self.operands.len())
             + annotation_metadata_length(self.entity_genesis, self.metadata_absent)
+            + self.other_properties_length
     }
 
     /// Derived governing owner reference offset.

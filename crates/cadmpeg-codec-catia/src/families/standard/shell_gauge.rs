@@ -220,7 +220,7 @@ impl DisplayBoundary {
                 }
             }
         }
-        let next = cadmpeg_core::collections::unique_values(
+        let next = cadmpeg_core::decode::unique_index(
             edges
                 .iter()
                 .copied()

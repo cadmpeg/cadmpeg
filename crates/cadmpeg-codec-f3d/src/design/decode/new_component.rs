@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The occurrence step of a new-component group.
 
-use std::collections::HashMap;
-
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback};
 use cadmpeg_core::CodecError;
@@ -13,7 +11,7 @@ use crate::container::ContainerScan;
 use crate::design::assembly::OPERAND_PATH_LOCATOR_TYPE_GUID;
 use crate::layout::{indexed_design_record_header as header, new_component_group_prefix as prefix};
 use crate::loss::F3dLossCode;
-use crate::metastream::PrimaryRecordFrame;
+use crate::metastream::RecordIndex;
 use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use crate::records::feature::assembly_features::{
     DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
@@ -82,21 +80,19 @@ fn read_group(ctx: &DecodeContext<'_>, mut fields: Fields<'_>) -> Option<Group> 
 
 /// The records of one Design stream and the types that its type table registers.
 struct Segment<'a> {
-    bytes: &'a [u8],
-    frames: HashMap<u64, &'a PrimaryRecordFrame>,
+    index: RecordIndex<'a>,
     types: RegisteredTypes<'a>,
 }
 
-impl Segment<'_> {
-    /// The start and the members of the record `entity`, when its header
-    /// selects the type row `tag`.
-    fn record(&self, tag: usize, entity: u64) -> Option<(u64, &[u8])> {
-        let frame = self.frames.get(&entity)?;
-        let bytes = self.bytes.get(frame.start..frame.member_end)?;
-        crate::metastream::indexed_header_selects(bytes, tag, entity)
-            .then(|| (u64_from_index(frame.start), bytes))
-    }
+/// One group, its step, and where their records start.
+struct Creation {
+    group: Group,
+    group_offset: u64,
+    step: OccurrenceStep,
+    step_offset: u64,
+}
 
+impl Segment<'_> {
     /// The group `entity` and its step. `tags` are the type rows of the group,
     /// the step, and the carrier.
     fn read(
@@ -104,18 +100,19 @@ impl Segment<'_> {
         ctx: &DecodeContext<'_>,
         tags: [usize; 3],
         entity: u32,
-    ) -> Result<Option<(Group, OccurrenceStep)>, CodecError> {
+    ) -> Result<Option<Creation>, CodecError> {
         let [group_tag, step_tag, carrier_tag] = tags;
-        let Some((_, bytes)) = self.record(group_tag, u64::from(entity)) else {
+        let Some(group_record) = self.index.record(u64::from(entity), group_tag) else {
             return Ok(None);
         };
-        let Some(group) = read_group(ctx, Fields::after_header(bytes, &self.types)) else {
+        let fields = Fields::after_header(group_record.members, &self.types);
+        let Some(group) = read_group(ctx, fields) else {
             return Ok(None);
         };
-        let Some((_, bytes)) = self.record(step_tag, group.step) else {
+        let Some(step_record) = self.index.record(group.step, step_tag) else {
             return Ok(None);
         };
-        let Some(step) = occurrence_step(ctx, bytes, entity, GROUP_TYPE)? else {
+        let Some(step) = occurrence_step(ctx, step_record.members, entity, GROUP_TYPE)? else {
             return Ok(None);
         };
         let relation = &step.relation;
@@ -134,8 +131,13 @@ impl Segment<'_> {
         });
         let admitted = typed
             && self.types.has(carrier, OCCURRENCE_PLACEMENT_TYPE_GUID)
-            && self.record(carrier_tag, carrier).is_some();
-        Ok(admitted.then_some((group, step)))
+            && self.index.record(carrier, carrier_tag).is_some();
+        Ok(admitted.then_some(Creation {
+            group,
+            group_offset: u64_from_index(group_record.frame.start),
+            step,
+            step_offset: u64_from_index(step_record.frame.start),
+        }))
     }
 }
 
@@ -226,7 +228,7 @@ pub(crate) fn decode(
                     .eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID)
             })
             .collect::<Vec<_>>();
-        let ([(group_tag, group_type)], [(step_tag, step_type)], [(carrier_tag, carrier_type)]) =
+        let ([(group_tag, group_type)], [(step_tag, _)], [(carrier_tag, _)]) =
             (groups.as_slice(), steps.as_slice(), carriers.as_slice())
         else {
             continue;
@@ -239,18 +241,14 @@ pub(crate) fn decode(
             continue;
         };
         let bytes = scan.entry_bytes(&bulk_entry.name)?;
-        let frames = match crate::metastream::primary_record_frames(&meta, bytes.len()) {
-            Ok(frames) => frames,
+        let index = match RecordIndex::new(bytes, &meta) {
+            Ok(index) => index,
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(_) => continue,
         };
         let states_member_byte = stores_member_byte(&meta);
         let segment = Segment {
-            bytes,
-            frames: frames
-                .iter()
-                .map(|frame| (frame.entity_id, frame))
-                .collect(),
+            index,
             types: RegisteredTypes::new(&meta),
         };
         for &entity in group_type.entities.values() {
@@ -265,7 +263,12 @@ pub(crate) fn decode(
                     Err(error) => Err(Some(error)),
                 }
             });
-            let (group, step) = match read {
+            let Creation {
+                group,
+                group_offset,
+                step,
+                step_offset,
+            } = match read {
                 Ok(read) => read,
                 Err(Rollback::Unfit) => {
                     assumed.refused += 1;
@@ -273,12 +276,6 @@ pub(crate) fn decode(
                 }
                 Err(Rollback::Failed(None)) => continue,
                 Err(Rollback::Failed(Some(error))) => return Err(error),
-            };
-            let (Some((group_offset, _)), Some((step_offset, _))) = (
-                segment.record(*group_tag, entity),
-                segment.record(*step_tag, group.step),
-            ) else {
-                continue;
             };
             let (Ok(step_index), Ok(occurrence_index)) = (
                 u32::try_from(group.step),

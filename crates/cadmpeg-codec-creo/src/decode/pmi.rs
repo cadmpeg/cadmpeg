@@ -26,7 +26,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-use crate::container::ContainerScan;
+use crate::container::{ContainerScan, UnitHeapConflict};
 use crate::loss::CreoLossCode;
 
 use self::attributes::{Attribute, Value};
@@ -140,7 +140,10 @@ pub(super) fn transfer(
                 continue;
             }
             let key = (element.owner, element.owner_type);
-            crate::insert_unique(&mut owners, key, (element, name));
+            owners
+                .entry(key)
+                .and_modify(|held| *held = None)
+                .or_insert(Some((element, name)));
         }
         element_tables.push((name, elements));
     }
@@ -148,6 +151,7 @@ pub(super) fn transfer(
         .framing
         .principal_unit
         .and_then(crate::legacy::PrincipalUnitSystem::length_scale_mm);
+    let unit_conflict = scan.framing.unit_heap_conflict.as_ref();
     let dimension_targets = targets::dimension_targets(scan, &element_tables, ir, losses);
     let ownerless_dimensions = dimensions::transfer(
         ctx,
@@ -158,6 +162,7 @@ pub(super) fn transfer(
         },
         &dimensions::DimensionSource {
             length_scale_mm: scale.map(cadmpeg_ir::scalar::PositiveReal::get),
+            length_unit_conflict: unit_conflict.map(UnitHeapConflict::disagreement),
             release_major: crate::container::banner_release_major(&scan.framing.data),
         },
         ir,
@@ -373,7 +378,12 @@ pub(super) fn transfer(
         losses.push(CreoLossCode::PmiModifiersUnresolved.note(format!(
             "{emitted} geometric tolerance(s) retain unresolved modifiers and zone constraints."
         )));
-        if scale.is_none() {
+        if let Some(conflict) = unit_conflict {
+            losses.push(CreoLossCode::PmiLengthUnitAssumed.note(format!(
+                "Geometric-tolerance values use the stored scale while {}",
+                conflict.disagreement()
+            )));
+        } else if scale.is_none() {
             losses.push(
                 CreoLossCode::PmiLengthUnitAssumed
                     .note("Geometric-tolerance values use the default millimetre unit."),
