@@ -319,12 +319,12 @@
           "geometry": {
             "direction": {
               "u": 0.0,
-              "v": 1.0
+              "v": -1.0
             },
             "kind": "line",
             "origin": {
-              "u": 3.141592653589793,
-              "v": 3.141592653589793
+              "u": 0.0,
+              "v": 0.0
             }
           },
           "id": "sldprt:brep:pcurve#sphere:45",
