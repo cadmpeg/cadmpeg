@@ -1954,8 +1954,21 @@ The strings after a row's tolerance literal and before the next row or the
 four-string block are its compartments. A compartment string that equals the
 `DatumIdentifier` of a semantic `GdtDatum` names a datum reference; datum
 references take precedence in row order, and a `<MOD-` token after one
-modifies it. A row that names a datum that does not transfer leaves its
-tolerance without a datum system and marked, in the same way.
+modifies it. A row has at most nine such strings when each compartment holds
+one datum: three strings that name no datum, then three datums with an optional
+modifier each. A row with more strings holds a common datum in one compartment.
+Each datum of a common datum is a string of its own, and the three modifiers of
+that compartment follow its three datums, so the strings do not state which
+datums are common or which datum a modifier belongs to. A row names a datum
+that does not read when the datum does not transfer, when several datums have
+its identifier, when a `<MOD-` token modifies it, or when a string joins it to
+other text with `-`. Such a row, and a row of more than nine strings that names
+several datums, leaves its tolerance without a datum system and marked, in the
+same way. Every tolerance of a display that has
+no stored datum system is marked when a row disagrees with the stored datum
+system of its tolerance, or when each row names a datum and the rows do not
+pair with the tolerances. All other compartment strings, such as a projected
+height, name no datum.
 
 A geometric-tolerance display without a feature path attaches to faces through
 `moFaceRef_c` objects (§2.3). A first hop of class `moSimpleSurfIdRep_c`,
