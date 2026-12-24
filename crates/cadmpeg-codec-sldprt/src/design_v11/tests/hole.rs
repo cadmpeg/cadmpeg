@@ -1090,13 +1090,17 @@ fn a_thread_uses_the_face_of_its_active_configuration() {
 }
 
 /// The faces of a thread that shows no diameter are of one hole, or of two
-/// whose profiles state threads of one diameter or of two.
+/// whose profiles state threads of one diameter or of two. The profile of a
+/// hole of a counterbore family shows its counterbore in these dimensions.
 #[test]
 fn a_cosmetic_thread_takes_the_diameter_that_its_holes_agree_on() {
-    for (holes, second, agreed) in [
-        (["Hole7", "Hole7"], "5", false),
-        (["Hole7", "Hole8"], "5", true),
-        (["Hole7", "Hole8"], "6", false),
+    const TAPPED: u32 = 3;
+    const COUNTERBORE: u32 = 1;
+    for (holes, second, family, agreed) in [
+        (["Hole7", "Hole7"], "5", TAPPED, false),
+        (["Hole7", "Hole8"], "5", TAPPED, true),
+        (["Hole7", "Hole8"], "6", TAPPED, false),
+        (["Hole7", "Hole7"], "5", COUNTERBORE, false),
     ] {
         let profile = |source: u32, major: &str| {
             let dimensions = [
@@ -1140,6 +1144,10 @@ fn a_cosmetic_thread_takes_the_diameter_that_its_holes_agree_on() {
             record.unwrap().id.clone()
         };
         let mut lane = EdgeLane::new().lane();
+        let mut payload = vec![0; 320];
+        payload.extend(hole_record(&data_header(0), 220, family));
+        lane.native_payload = payload.into();
+        lane.names = vec![hole_name_record(&lane.id, 0, 300, "Hole7", 17)];
         lane.surface_selections = holes
             .into_iter()
             .zip(0..)
@@ -1173,7 +1181,7 @@ fn a_cosmetic_thread_takes_the_diameter_that_its_holes_agree_on() {
             PositiveLength::new(5.0).map(Dimension::Literal)
         } else {
             drawn
-                .filter(|_| holes[0] == holes[1])
+                .filter(|_| holes[0] == holes[1] && family == TAPPED)
                 .cloned()
                 .map(Dimension::Parameter)
         };

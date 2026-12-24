@@ -332,6 +332,27 @@ fn a_swallowed_depth_stop_cannot_register_objects_or_resolve_later_tags() {
     }
 }
 
+#[test]
+fn an_attempt_that_does_not_fit_leaves_the_reader_where_it_was() {
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &[7, 0, 9, 0], 0, HashMap::new(), 5, None);
+    let misfit = reader.attempt(|reader| {
+        reader.u16()?;
+        reader.bump_counter()?;
+        reader.u32()
+    });
+    assert!(matches!(misfit, Ok(Err(Stop::End(2)))));
+    assert_eq!((reader.p, reader.counter), (0, 5));
+    assert_eq!(reader.look_ahead(Reader::u16), Ok(7));
+    assert_eq!(reader.p, 0);
+    assert_eq!(reader.attempt(Reader::u16), Ok(Ok(7)));
+    assert_eq!(reader.p, 2);
+    assert_eq!(
+        reader.attempt(|_| Err::<(), _>(Stop::DepthLimit)),
+        Err(Stop::DepthLimit)
+    );
+}
+
 /// An entry of a face or edge vector can refer back to a hop that an earlier object wrote. The
 /// list keeps that hop at the place of the entry.
 #[test]
