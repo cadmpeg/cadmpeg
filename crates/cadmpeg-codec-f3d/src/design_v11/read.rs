@@ -1707,6 +1707,23 @@ impl<'a> Read<'a> {
         self.sketch_entity(&curve.id)
     }
 
+    /// The unit normal of the stored plane of the spatial sketch that holds the
+    /// curve `pick`.
+    pub(super) fn spatial_curve_normal(&self, pick: &Picked) -> Option<UnitVector3> {
+        let PickTarget::SpatialSketchEntity(entity) = &pick.target else {
+            return None;
+        };
+        let sketch = &self.spatial_entities_by_id.get(entity)?.sketch;
+        let placement = self
+            .index
+            .sketch_placements
+            .values()
+            .flatten()
+            .find(|placement| crate::record_ids::neutral_spatial_sketch_id(placement) == *sketch)?;
+        let rows = placement.transform();
+        UnitVector3::normalized(Vector3::new(rows[0][2], rows[1][2], rows[2][2]))
+    }
+
     /// The free and derived planar curves of the sketch entities `ids`, in
     /// order, or `None` when an entity is absent or is another kind of entity.
     pub(super) fn planar_curves(&self, ids: &[&SketchEntityId]) -> Option<Vec<&'a PlanarCurve>> {

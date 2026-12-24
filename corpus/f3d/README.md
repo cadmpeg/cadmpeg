@@ -301,6 +301,16 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `chamfer_distance_angle_reversed.f3d` | box, `y = 0, z = 10` | `3 mm` and `30°`, reversed | `3 mm` on `y = 0`, `1.7321 mm` on `z = 10` |
 | `chamfer_distance_angle_oblique.f3d` | prism, `x = 30, z = 30`, faces at `45°` | `2 mm` and `30°`, reversed | `2 mm` on `x = 30`, `1.0353 mm` on the inclined face |
 
+### Split Faces by Sketch curves
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Each design has a `40 × 30 × 10 mm` block whose top face is split.
+
+| File | Tool | Method |
+| --- | --- | --- |
+| `split_face_line_on_face.f3d` | Line at `x = 15 mm` across the face, in a Sketch on the face | Surface intersection |
+| `split_face_inclined_circle.f3d` | Circle of radius `5 mm` about `(20, 15, 15) mm`, in a Sketch inclined `30°` to the face about a line parallel to `X` | Surface intersection without tool extension; the new face is an ellipse of `90.69 mm²`, from `y = 12.113249 mm` to `y = 23.660254 mm` |
+| `split_face_spatial_line.f3d` | Line from `(-5, 12, 44.4338) mm` to `(45, 12, 15.5662) mm`, an edge of a second body that a Sketch on the `XY` plane includes as 3D geometry | Surface intersection without tool extension; the cut is the line `y = 12 mm` |
+
 ### Fillet edges
 
 Built through the Fusion API in Fusion `2706.1.17` for the endpoint clauses of an edge recipe (`f3d.md` §3.1). The box is `40 × 30 × 10 mm` with one corner at the origin.

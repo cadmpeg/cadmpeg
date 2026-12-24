@@ -1551,15 +1551,15 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Note.** The operand takes the slot on which the operands with its recipe identity agree, and reports `history.body-recipe-history-inferred` with the histories of these operands.
 
-### DR-4065G. `SplitFace` tool-group members selecting Sketch curves
+### DR-4065G. `SplitFace` surface intersection with a curve of a spatial Sketch
 
-**Question.** How does a `SplitFace` tool-group member whose selection names a Sketch curve state the splitting face or extrusion direction?
+**Question.** Along which direction does a `SplitFace` scope with the surface-intersection method sweep a curve of a spatial Sketch?
 
-**Known.** A `SplitFace` tool group can contain members that select Sketch curves directly rather than planar faces or construction planes. When a member resolves to no splitting face, the tool group retains its native picks.
+**Known.** `f3d.md` §3.1 "A `SplitFace` scope stores its u32 ordered-reference count" gives the cut of a curve of a planar Sketch, which is the sweep along its own Sketch normal. An included line that is inclined to its stored Sketch plane cuts a target face that is parallel to that plane along the projection of the line in the direction of the common normal. The most likely reading is the sweep along the normal of the stored Sketch plane.
 
-**Need.** Controlled saves of `SplitFace` using a single sketch line, a closed sketch profile, and an offset sketch plane as splitting tools, comparing the tool-group members and projection-direction fields.
+**Need.** A save of `SplitFace` with the surface-intersection method, without tool extension, with an included 3D line as the tool, a target face that is inclined to the stored Sketch plane, and the edges of the resulting faces.
 
-**Note.** Unresolved Sketch-curve tool members report `feature.split-tool-face-unresolved`.
+**Note.** The decoder states the projection along the normal of the stored Sketch plane and reports `feature.split-sketch-normal-assumed`. When that plane is unread, it reports `feature.split-tool-face-unresolved`.
 
 ### DR-4065H. `CoilPrimitive` placement selection identity
 
