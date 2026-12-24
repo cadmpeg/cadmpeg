@@ -5160,8 +5160,13 @@ An `Extrude` whose profile is a native pick outside a `Sketch` records the same 
 - The recipes of members of its profile group store names that no face of the preceding state carries.
 - The recipes of members of its profile group name faces of the preceding state and select no one face.
 - The selection of a member of its profile group is not read.
+- A member of its profile group selects a whole body.
 - The regions of several operands of one `Sketch` do not resolve to one selection.
 - The `Sketch` of its operand has no placement.
+
+A `Sweep` whose one profile group is a native pick outside a `Sketch` records the same loss for the causes of its members and of its `Sketch` operand.
+
+A `Loft` section whose pick outside a `Sketch` names no entity records `feature.loft-section-unresolved` when the document does not store the input state of the `Loft`.
 
 ### 3.2 Materials
 

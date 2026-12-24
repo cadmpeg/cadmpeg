@@ -1389,7 +1389,7 @@ pub(crate) enum F3dLossCode {
     FeatureLoftEndConditionAssumed,
     /// A `Loft` section stays native because its selection is ambiguous across multiple loops or branches in its input state.
     FeatureLoftSectionAmbiguous,
-    /// A `Loft` section stays native because its operand does not resolve in its input state.
+    /// A `Loft` section stays native because its operand does not resolve in its input state, or because the document does not store that state.
     FeatureLoftSectionUnresolved,
     /// A `Loft` terminal point section stays native or has no resolved position in its input state.
     FeatureLoftPointUnresolved,

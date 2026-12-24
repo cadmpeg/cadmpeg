@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The reason of each Extrude profile that stays a native pick and that no
-//! reader of its selection charges.
+//! The reason of each Extrude and Sweep profile that stays a native pick and
+//! that no reader of its selection charges.
 
 use std::collections::HashMap;
 
@@ -13,11 +13,14 @@ use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::decal::DesignRecordHeader;
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload, DesignSweepScope};
 use crate::records::sketch_placement::DesignSketchPlacement;
+use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::entity_selection::DesignProfileCurveSelection;
-use crate::records::topology::extrude_selection::DesignExtrudeOperandRole;
+use crate::records::topology::extrude_selection::{DesignExtrudeOperandRole, DesignOperandRole};
 use crate::records::topology::face::DesignFaceOperand;
+use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -27,17 +30,20 @@ pub(crate) struct MemberRecords<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) headers: &'a [DesignRecordHeader],
     pub(crate) faces: &'a [DesignFaceOperand],
+    pub(crate) bodies: &'a [DesignBodyRecipeOperand],
     pub(crate) curves: &'a [DesignProfileCurveSelection],
     pub(crate) placements: &'a [DesignSketchPlacement],
 }
 
-/// The members of the profile groups of one Extrude that name no face.
+/// The members of the profile groups of one feature that name no face.
 #[derive(Debug, Default, PartialEq)]
 struct Members {
     /// Members whose face names occur on no face of the preceding state.
     absent: Vec<u32>,
     /// Members whose face names occur there and select no one face.
     open: Vec<u32>,
+    /// Members that select a whole body.
+    bodies: Vec<u32>,
     /// Members of a record form that no reader takes.
     unread: Vec<u32>,
 }
@@ -62,16 +68,7 @@ pub(crate) fn unstated_profile_losses(
             continue;
         };
         let reason = if let Some(operand) = extrusion.scope.extrude_profile() {
-            let placed = records.placements.iter().any(|placement| {
-                native_stream(&placement.id) == Some(stream)
-                    && placement.entity_id == operand.entity_id
-            });
-            (!placed).then(|| {
-                format!(
-                    "the Sketch {} that its operand names has no placement",
-                    operand.entity_id.as_str()
-                )
-            })
+            records.unplaced_sketch(stream, operand)
         } else if let Some(operands) = extrusion.scope.extrude_native_profiles() {
             composable_sketch_profiles(operands).then(|| {
                 format!(
@@ -93,7 +90,11 @@ pub(crate) fn unstated_profile_losses(
                     .or_insert_with(|| IndexedRecordOffsets::build(bytes));
                 Ok(sketchless_profile_selection_asset(bytes, offsets, header).is_some())
             };
-            members(extrusion, stream, records, sketchless)?.and_then(|members| members.reason())
+            let groups = records.groups_of(extrusion.scope, stream, |group| {
+                group.extrude_role() == Some(DesignExtrudeOperandRole::Profile)
+            });
+            members(extrusion.scope, stream, &groups, records, sketchless)?
+                .and_then(|members| members.reason())
         };
         if let Some(reason) = reason {
             losses.push(F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
@@ -105,24 +106,92 @@ pub(crate) fn unstated_profile_losses(
     Ok(losses)
 }
 
-/// The members of the profile groups of `extrusion`. `None` where a member is
-/// a Sketch curve selection or a selection that names no Sketch.
+/// One `feature.profile-region-unresolved` note for each Sweep whose section is
+/// a native pick outside a Sketch. The region reader of a Sketch operand
+/// charges its own reasons.
+pub(crate) fn unstated_sweep_profile_losses(
+    scopes: &[DesignParameterScope],
+    records: &MemberRecords<'_>,
+) -> Result<Vec<LossNote>, CodecError> {
+    let mut losses = Vec::new();
+    for scope in scopes {
+        let DesignScopePayload::Sweep(Some(DesignSweepScope {
+            construction: Some(_),
+            sweep_profile,
+        })) = scope.payload()
+        else {
+            continue;
+        };
+        let Some(stream) = native_stream(&scope.id) else {
+            continue;
+        };
+        let groups = records.groups_of(scope, stream, |group| {
+            group.role() == DesignOperandRole::PROFILE
+        });
+        let [group] = groups.as_slice() else {
+            continue;
+        };
+        let reason = match sweep_profile.as_ref().or(group.sketch_profile.as_ref()) {
+            Some(operand) => records.unplaced_sketch(stream, operand),
+            None => members(scope, stream, &groups, records, |_| Ok(false))?
+                .and_then(|members| members.reason()),
+        };
+        if let Some(reason) = reason {
+            losses.push(F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+                "Feature {} keeps its profile as a native pick: {reason}.",
+                crate::record_ids::neutral_feature_id(scope)
+            )));
+        }
+    }
+    Ok(losses)
+}
+
+impl<'a> MemberRecords<'a> {
+    /// The groups of `scope` in `stream` that `is_profile` takes.
+    fn groups_of(
+        &self,
+        scope: &DesignParameterScope,
+        stream: &str,
+        is_profile: impl Fn(&DesignConstructionOperandGroup) -> bool,
+    ) -> Vec<&'a DesignConstructionOperandGroup> {
+        self.groups
+            .iter()
+            .filter(|group| {
+                group.scope_record_index == scope.record_index
+                    && is_profile(group)
+                    && native_stream(&group.id) == Some(stream)
+            })
+            .collect()
+    }
+
+    /// The reason of `operand` where its Sketch has no placement in `stream`.
+    fn unplaced_sketch(
+        &self,
+        stream: &str,
+        operand: &DesignSketchProfileOperand,
+    ) -> Option<String> {
+        let placed = self.placements.iter().any(|placement| {
+            native_stream(&placement.id) == Some(stream) && placement.entity_id == operand.entity_id
+        });
+        (!placed).then(|| {
+            format!(
+                "the Sketch {} that its operand names has no placement",
+                operand.entity_id.as_str()
+            )
+        })
+    }
+}
+
+/// The members of the profile groups `groups` of `scope`. `None` where a member
+/// is a Sketch curve selection or a selection that names no Sketch.
 fn members(
-    extrusion: &Extrusion<'_>,
+    scope: &DesignParameterScope,
     stream: &str,
+    groups: &[&DesignConstructionOperandGroup],
     records: &MemberRecords<'_>,
     mut sketchless: impl FnMut(u32) -> Result<bool, CodecError>,
 ) -> Result<Option<Members>, CodecError> {
-    let scope = extrusion.scope.record_index;
-    let groups = records
-        .groups
-        .iter()
-        .filter(|group| {
-            group.scope_record_index == scope
-                && group.extrude_role() == Some(DesignExtrudeOperandRole::Profile)
-                && native_stream(&group.id) == Some(stream)
-        })
-        .collect::<Vec<_>>();
+    let scope = scope.record_index;
     let mut members = Members::default();
     for record in groups
         .iter()
@@ -143,7 +212,15 @@ fn members(
                 && operand.scope_record_index == scope
                 && native_stream(&operand.id) == Some(stream)
         });
+        let body = || {
+            records.bodies.iter().any(|operand| {
+                operand.record_index() == record
+                    && operand.scope_record_index == scope
+                    && native_stream(&operand.id) == Some(stream)
+            })
+        };
         match face {
+            None if body() => members.bodies.push(record),
             None => members.unread.push(record),
             Some(face)
                 if !face.resolved_face_slots.is_empty() || face.resolved_active_face.is_some() => {}
@@ -183,6 +260,9 @@ impl Members {
                 "the recipes of its members {:?} name faces of the state before it and select no one face",
                 self.open
             ));
+        }
+        if !self.bodies.is_empty() {
+            causes.push(format!("its members {:?} select whole bodies", self.bodies));
         }
         (!causes.is_empty()).then(|| causes.join(", and "))
     }

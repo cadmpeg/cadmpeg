@@ -6664,7 +6664,20 @@ impl FeatureWalker<'_, '_> {
                 .of_feature(self.feature)
                 .names_unstored(&selection.at)
             {
+                let cleared = self.unstored;
                 self.unstored_selection(at, selection);
+                let native = matches!(
+                    &selection.picks,
+                    Picks::Named(members) if members.as_slice().iter().any(has_unscoped_native)
+                );
+                if native && self.unstored == cleared {
+                    self.loft_losses.push((
+                        F3dLossCode::FeatureLoftSectionUnresolved,
+                        format!(
+                            "its {at} section keeps its native references because the document does not store the input state of the feature"
+                        ),
+                    ));
+                }
             } else {
                 self.loft_losses.push((
                     F3dLossCode::FeatureLoftSectionUnresolved,
