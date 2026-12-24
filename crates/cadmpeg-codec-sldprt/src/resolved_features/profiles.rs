@@ -368,12 +368,16 @@ impl ExactProfiles {
     }
 
     /// The lengths in metres that the display dimensions of the lane `lane` in
-    /// `span` show. `None` where one of them shows no length.
+    /// `span` show. `None` where one of them shows no length, and where the
+    /// walk stopped before the end of the span, which can hold more of them.
     pub(crate) fn displayed_lengths(
         &self,
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> Option<Vec<f64>> {
+        if self.stopped_in(lane, span) {
+            return None;
+        }
         let displayed = self.displayed.get(lane)?.iter();
         displayed
             .filter(|(at, _)| span.contains(at))
