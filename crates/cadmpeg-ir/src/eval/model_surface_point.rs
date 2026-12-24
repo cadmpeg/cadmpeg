@@ -268,7 +268,8 @@ fn selected_procedural_surface<'ir>(
 }
 
 /// The walk that ends at a carrier's solved geometry, whose oriented normal
-/// a NURBS surface can state against the cross product of its partials.
+/// a NURBS surface can state against the cross product of its partials. A
+/// placed carrier keeps that relation to its own partials, also in a mirror.
 fn solved_mapping(
     admission: EvaluationAdmission<'_, '_>,
     geometry: &SurfaceGeometry,
@@ -278,7 +279,7 @@ fn solved_mapping(
     let base = solved_jet(admission, geometry, uv, order)?;
     Ok(SurfaceMapping {
         normal_reversed: matches!(
-            geometry.solved(),
+            geometry.solved().map(SolvedSurfaceGeometry::leaf),
             Some(SolvedSurfaceGeometry::Nurbs(nurbs)) if nurbs.normal_reversed()
         ),
         ..SurfaceMapping::direct(base)

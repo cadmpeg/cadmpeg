@@ -491,6 +491,43 @@ fn an_offset_has_one_side_at_each_partial_order() {
 }
 
 #[test]
+fn an_offset_of_a_placed_net_keeps_the_stated_side_of_the_net() {
+    use crate::geometry::{PlacedSurface, SolvedSurfaceGeometry};
+    for (mirrored, x) in [(1.0, 1.25), (-1.0, 0.75)] {
+        for (normal_reversed, side) in [(false, 1.0), (true, -1.0)] {
+            let SurfaceGeometry::Solved(net) = planar_net(normal_reversed) else {
+                unreachable!()
+            };
+            let placement = crate::transform::Transform::affine([
+                [mirrored, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ])
+            .unwrap();
+            let placed = SolvedSurfaceGeometry::Transformed(
+                PlacedSurface::try_new(Box::new(net), placement).unwrap(),
+            );
+            let (ir, surface) = construction_chain(
+                SurfaceGeometry::Solved(placed),
+                [offset_by_two as fn(SurfaceId) -> ProceduralSurfaceDefinition],
+            );
+            let index = ModelIndex::build(&ir);
+            let point = model_surface_point_by_id(
+                EvaluationAdmission::Standard,
+                &index,
+                &surface,
+                0.25,
+                0.75,
+            );
+            // The partials of the mirrored net cross at (0, 0, -1).
+            let expected = Point3::new(x, 0.75, 2.0 * mirrored * side);
+            let point = point.unwrap().get();
+            assert!(point.distance(expected) < 1.0e-12, "{point:?}");
+        }
+    }
+}
+
+#[test]
 fn a_zero_parallel_offset_keeps_the_point_of_a_degenerate_support() {
     let (mut ir, support, offset) = fixture(false, true, 0.0);
     ir.geometry.procedural_surfaces[1] = ProceduralSurface::new(

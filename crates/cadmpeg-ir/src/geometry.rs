@@ -199,14 +199,19 @@ pub enum SolvedSurfaceGeometry {
 }
 
 impl SolvedSurfaceGeometry {
-    /// Whether this is geometry, or the link to a native record that holds it.
-    /// A placed carrier states what its basis states.
-    pub(crate) fn is_stated(&self) -> bool {
+    /// The carrier inside every placement.
+    pub(crate) fn leaf(&self) -> &Self {
         let mut geometry = self;
         while let Self::Transformed(placed) = geometry {
             geometry = placed.basis();
         }
-        !matches!(geometry, Self::Unknown { record: None })
+        geometry
+    }
+
+    /// Whether this is geometry, or the link to a native record that holds it.
+    /// A placed carrier states what its basis states.
+    pub(crate) fn is_stated(&self) -> bool {
+        !matches!(self.leaf(), Self::Unknown { record: None })
     }
 
     /// Placements enclosing the leaf of this carrier's inline basis chain.
