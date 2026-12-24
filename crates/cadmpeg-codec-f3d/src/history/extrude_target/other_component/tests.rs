@@ -58,6 +58,12 @@ fn other_component() -> AsmHistory {
 /// [`other_component`], where a further face 104 in the plane z = `twin` has
 /// the name of face 100 also.
 fn other_component_with(twin: Option<f64>) -> AsmHistory {
+    other_component_facing(twin, true)
+}
+
+/// [`other_component_with`], whose faces look down where `reversed`, and else
+/// up.
+fn other_component_facing(twin: Option<f64>, reversed: bool) -> AsmHistory {
     let mut topology = tetrahedron_topology();
     topology.faces.clear();
     topology.surfaces.clear();
@@ -80,7 +86,7 @@ fn other_component_with(twin: Option<f64>) -> AsmHistory {
         samples.push(AsmHistoricalFaceSample {
             face,
             surface: HistoricalFaceSurface::Plane(plane),
-            reversed: true,
+            reversed,
         });
     }
     topology.face_samples = samples.into();
@@ -494,8 +500,9 @@ fn a_linked_scope_stands_at_the_item_that_links_it() {
 }
 
 /// Bind an Extrude that starts `offset` from the face in [`other_component`],
-/// which lies at z = 7 in the component of the Extrude, and runs 5 mm.
-fn run_start(planes: [f64; 2], offset: f64, reversed: Option<bool>) -> LimitFaces {
+/// which lies at z = 7 in the component of the Extrude and looks down where
+/// `down`, and runs 5 mm.
+fn run_start(planes: [f64; 2], (offset, down): (f64, bool), reversed: Option<bool>) -> LimitFaces {
     let end = TravelEnd::Distance {
         length: 5.0,
         drafted: false,
@@ -511,7 +518,7 @@ fn run_start(planes: [f64; 2], offset: f64, reversed: Option<bool>) -> LimitFace
     let source = (source_scope(SOURCE_RECORD, 3), Some("a"));
     run_travel(
         std::slice::from_ref(&source),
-        &[other_component(), own_planes(planes)],
+        &[other_component_facing(None, down), own_planes(planes)],
         &mut operand(),
         (travel, DesignExtrudeFaceRole::Start),
         AUTHORED,
@@ -522,21 +529,25 @@ fn run_start(planes: [f64; 2], offset: f64, reversed: Option<bool>) -> LimitFace
 fn the_two_caps_of_a_distance_confirm_the_face_that_starts_it() {
     let (up, down) = (Some(false), Some(true));
     for (planes, offset, reversed, confirmed) in [
-        ([7.0, 12.0], 0.0, up, true),
-        ([9.0, 14.0], 2.0, up, true),
-        ([10.0, 5.0], -2.0, up, true),
-        ([7.0, 2.0], 0.0, down, true),
+        ([7.0, 12.0], (0.0, true), up, true),
+        ([7.0, 2.0], (0.0, true), down, true),
+        // The offset runs along the outward normal of the face.
+        ([9.0, 14.0], (2.0, false), up, true),
+        ([5.0, 10.0], (2.0, false), up, false),
+        ([5.0, 10.0], (2.0, true), up, true),
+        ([9.0, 14.0], (2.0, true), up, false),
+        ([10.0, 5.0], (-2.0, false), up, true),
         // The face lies in the plane of the end, or in the plane of no cap.
-        ([2.0, 7.0], 0.0, up, false),
-        ([7.0, 13.0], 0.0, up, false),
-        ([8.0, 13.0], 0.0, up, false),
-        ([7.0, 12.0], 0.0, None, false),
+        ([2.0, 7.0], (0.0, true), up, false),
+        ([7.0, 13.0], (0.0, true), up, false),
+        ([8.0, 13.0], (0.0, true), up, false),
+        ([7.0, 12.0], (0.0, true), None, false),
     ] {
         let faces = run_start(planes, offset, reversed);
         let [(_, face)] = faces.as_slice() else {
             panic!("one limit face: {faces:?}");
         };
-        let case = format!("{planes:?} {offset} {reversed:?}");
+        let case = format!("{planes:?} {offset:?} {reversed:?}");
         assert_eq!((face.face.slot, face.state_id), (100, 3), "{case}");
         assert_eq!(face.by_own_name, !confirmed, "{case}");
     }

@@ -10,7 +10,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::body::Source;
-use super::super::read::{LimitReach, Read};
+use super::super::read::{record, LimitReach, Read};
 use super::Group;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
@@ -59,6 +59,10 @@ pub(super) fn state(
     else {
         return;
     };
+    if limited == FaceLimit::Start {
+        // The start group can hold a face of the component of the Extrude.
+        *target = record(limit.record_index);
+    }
     let Picks::Named(members) = &target.picks else {
         return;
     };

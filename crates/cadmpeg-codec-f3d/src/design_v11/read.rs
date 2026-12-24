@@ -2336,13 +2336,14 @@ impl<'a> Read<'a> {
         group: &DesignConstructionOperandGroup,
     ) -> Option<(Point3, Vector3)> {
         if let Some(limit) = Self::limit_face(scope, group) {
-            self.limit_reach(limit, None)?;
-            let placement = limit.target.placement_in(&limit.own)?;
-            let (point, normal) = plane_outward(&limit.face)?;
-            return Some((
-                placement.apply_point(point)?.get(),
-                *placement.apply_normal(normal)?.as_raw(),
-            ));
+            if self.limit_reach(limit, None).is_some() {
+                let placement = limit.target.placement_in(&limit.own)?;
+                let (point, normal) = plane_outward(&limit.face)?;
+                return Some((
+                    placement.apply_point(point)?.get(),
+                    *placement.apply_normal(normal)?.as_raw(),
+                ));
+            }
         }
         let [member] = group.members() else {
             return None;

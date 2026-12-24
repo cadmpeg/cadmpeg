@@ -324,3 +324,59 @@ fn a_start_in_another_component_by_its_own_name_is_charged() {
         assert_eq!(charged, by_own_name);
     }
 }
+
+/// Where the design does not hold the occurrence of the face, the start keeps
+/// the face that its operand has in the component of the Extrude.
+#[test]
+fn a_start_in_an_occurrence_that_the_design_does_not_hold_keeps_its_own_face() {
+    let mut document = from_other_component(17.0);
+    let scope = &mut document.records.design_parameter_scopes[0];
+    let limit = &mut scope.extrude_mut().unwrap().extrude_limit_faces[0];
+    limit.target = place("3", 1.7);
+    limit.face.slot = 9;
+    let face = limit.face.clone();
+    scope.input_states[0]
+        .entities
+        .insert(0, DesignInputEntity { slot: 7, ..face });
+    document.records.design_face_operands[0].resolved_face_slots = vec![7];
+    let stated = document.stated();
+    let (pick, _) = start(&stated);
+    assert!(pick.context.is_none() && pick.witness.is_some(), "{pick:?}");
+    assert!(!stated.noted(F3dLossCode::FeatureFaceRecipeOwnNameAssumed));
+}
+
+/// The start plane lies at z 15 in the component of the Extrude, and the
+/// target plane above it, or below it for the second side. Both faces lie in
+/// other components, and the direction is charged where the start has its place
+/// by its name alone.
+#[test]
+fn a_start_by_its_own_name_charges_the_direction_to_a_target() {
+    for (extent, z) in [
+        (DesignExtrudeExtent::OneSidedToFace, 2.7),
+        (DesignExtrudeExtent::TwoSidedDistanceToFace, 0.7),
+    ] {
+        for by_own_name in [false, true] {
+            let form = Form {
+                start: DesignExtrudeStart::FromFace,
+                ..to(extent)
+            };
+            let group = faces(1, 120, 121, DesignExtrudeFaceRole::Start);
+            let mut document = limited(form, group, 17.0).groups([end(2, 130, 131)]);
+            let limits = &mut document.records.design_parameter_scopes[0]
+                .extrude_mut()
+                .unwrap()
+                .extrude_limit_faces;
+            let target = DesignExtrudeLimitFace {
+                group_record_index: 130,
+                record_index: 131,
+                target: place("2", z),
+                ..limits[0].clone()
+            };
+            limits[0].by_own_name = by_own_name;
+            limits.push(target);
+            let stated = length(document, "AlongDistance", 5.0).stated();
+            let case = format!("{extent:?} {by_own_name}: {:?}", stated.losses);
+            assert_eq!(stated.noted(DIRECTION), by_own_name, "{case}");
+        }
+    }
+}
