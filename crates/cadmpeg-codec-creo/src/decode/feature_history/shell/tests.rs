@@ -3,6 +3,7 @@
 use super::{removed_faces, wall_side};
 use crate::decode::operation::Faces;
 use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::test_support::cylinder_geometry;
 use crate::test_support::feature_entity_table;
 use crate::test_support::model_surface;
 use crate::test_support::plane_geometry;
@@ -132,6 +133,41 @@ fn every_linked_wall_offset_must_agree_in_magnitude_and_direction() {
     assert_eq!(read(&mixed, Some(2.0)), None);
     let unequal = scan_with_pairs(&[(11, 12, 2.0), (13, 14, 4.0)]);
     assert_eq!(read(&unequal, Some(2.0)), None);
+}
+
+#[test]
+fn plane_walls_give_the_side_beside_curved_and_unplaced_walls() {
+    let curved = |id: u8| {
+        let geometry = cylinder_geometry([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], f64::from(id));
+        model_surface(u32::from(id), geometry)
+    };
+    let mut fixture = scan_with_pairs(&[(11, 12, 2.0), (13, 14, 2.0), (15, 16, 2.0)]);
+    for id in [13, 14] {
+        fixture.carriers.record_surface(&curved(id));
+        *surface_mut(&mut fixture, id) = curved(id);
+    }
+    let unplaced = curved(16).id;
+    fixture.carriers.remove_surface(&unplaced);
+    fixture
+        .ir
+        .geometry
+        .surfaces
+        .retain(|surface| surface.id != unplaced);
+    assert_eq!(read(&fixture, Some(2.0)), Some(WallSide::Outside));
+    *surface_mut(&mut fixture, 12) = curved(12);
+    fixture.carriers.record_surface(&curved(12));
+    assert_eq!(read(&fixture, Some(2.0)), None);
+}
+
+fn surface_mut(fixture: &mut Fixture, id: u8) -> &mut cadmpeg_ir::geometry::Surface {
+    let target = surface(id, 0.0, 1.0).id;
+    fixture
+        .ir
+        .geometry
+        .surfaces
+        .iter_mut()
+        .find(|surface| surface.id == target)
+        .expect("fixture surface")
 }
 
 #[test]

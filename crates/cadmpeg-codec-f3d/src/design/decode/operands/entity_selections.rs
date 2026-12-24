@@ -4,7 +4,7 @@
 use super::face_sources::indexed_operand_headers;
 use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
 use crate::container::ContainerScan;
-use crate::design::decode::text::design_record_id;
+use crate::design::decode::text::{design_record_id, unbraced_guid};
 use crate::ids::native_stream;
 use crate::layout::{
     coil_compact_face_selection_prefix as coil_face_sel,
@@ -212,20 +212,6 @@ pub(in crate::design::decode) struct EntitySelectionPrefix {
     pub(in crate::design::decode) context_id_offset: u64,
     pub(in crate::design::decode) serialization_form: SelectionSerializationForm,
     pub(super) after_context_id: usize,
-}
-
-/// The UUID of `text`, whose UTF-16 code units start at `units_at`, without
-/// the enclosing braces of the 38-code-unit spelling, and the byte offset of
-/// its first UUID code unit.
-fn unbraced_guid(text: String, units_at: usize) -> Option<(String, usize)> {
-    match text
-        .strip_prefix('{')
-        .and_then(|rest| rest.strip_suffix('}'))
-    {
-        Some(inner) if inner.len() == 36 => Some((inner.to_owned(), units_at.checked_add(2)?)),
-        Some(_) => None,
-        None => Some((text, units_at)),
-    }
 }
 
 pub(in crate::design::decode) fn parse_entity_selection_prefix(

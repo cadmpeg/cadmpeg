@@ -10,7 +10,7 @@ use cadmpeg_asm::test_support::sab::record;
 
 mod native;
 
-/// The content header of a PmDc record that carries `source`.
+/// The content header of a `PmDc` record that carries `source`.
 fn header(source: u32) -> Vec<u8> {
     let mut bytes = 0_u32.to_le_bytes().to_vec();
     bytes.extend_from_slice(&1_u16.to_le_bytes());

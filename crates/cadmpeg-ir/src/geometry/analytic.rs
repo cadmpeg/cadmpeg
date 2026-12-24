@@ -1238,6 +1238,53 @@ impl EllipseCurve {
         Self::try_from_parts(center, frame, major_radius, minor_radius)
     }
 
+    /// Build an ellipse from two semiaxes in either order: `radii[0]` along
+    /// the frame's reference direction and `radii[1]` along its binormal.
+    ///
+    /// The second value is the shift of the parameters. The point
+    /// `center + radii[0]·cos(t)·reference + radii[1]·sin(t)·binormal` is the
+    /// point of the ellipse at `t` plus the shift.
+    #[must_use]
+    pub fn from_semiaxes(
+        center: FinitePoint3,
+        frame: OrthonormalFrame3,
+        radii: [PositiveLength; 2],
+    ) -> (Self, f64) {
+        let [first, second] = radii;
+        if let Some(radii) = OrderedMajorRadius::new(first, second) {
+            return (Self::new(center, frame, radii), 0.0);
+        }
+        let radii = OrderedMajorRadius {
+            major: second,
+            minor: first,
+        };
+        (
+            Self::new(center, frame.quarter_turn(), radii),
+            -std::f64::consts::FRAC_PI_2,
+        )
+    }
+
+    /// Admit the parts of [`Self::from_semiaxes`]: the axis and the direction
+    /// of the first semiaxis, and the two radii.
+    pub fn try_from_semiaxes(
+        center: Point3,
+        axis: Vector3,
+        first_direction: Vector3,
+        radii: [f64; 2],
+    ) -> Result<(Self, f64), &'static str> {
+        let frame = OrthonormalFrame3::new(axis, first_direction)
+            .ok_or("EllipseCurve.axis/major_direction must form an orthonormal frame")?;
+        let center = FinitePoint3::new(center).ok_or("EllipseCurve.center must be finite")?;
+        let [Some(first), Some(second)] = radii.map(PositiveLength::new) else {
+            return Err(if PositiveLength::new(radii[0].max(radii[1])).is_none() {
+                "EllipseCurve.major_radius must be positive and finite"
+            } else {
+                "EllipseCurve.minor_radius must be positive and finite"
+            });
+        };
+        Ok(Self::from_semiaxes(center, frame, [first, second]))
+    }
+
     /// Return the center.
     #[must_use]
     pub const fn center(&self) -> FinitePoint3 {

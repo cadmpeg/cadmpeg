@@ -1502,6 +1502,22 @@ fn an_elliptical_arc_bounds_the_profile_side_of_the_axis() {
 }
 
 #[test]
+fn a_spline_bounds_the_profile_side_of_the_axis_by_its_poles() {
+    const CLAMPED: [(u32, f64); 2] = [(4, 0.), (4, 1.)];
+    const RIGHT: [[f64; 2]; 4] = [[0., 0.], [0.02, 0.], [0.02, 0.01], [0., 0.01]];
+    const LEFT: [[f64; 2]; 4] = [[0., 0.], [-0.02, 0.], [-0.02, 0.01], [0., 0.01]];
+    const BOTH: [[f64; 2]; 4] = [[0., 0.], [0.02, 0.], [-0.02, 0.01], [0., 0.01]];
+    let turned = |poles| {
+        let spline = Member2d::Spline(poles, &CLAMPED);
+        revolution_of(&[spline], 2.0, Slot::Double(FRAC_PI_2), [0.0; 3])
+    };
+    for (poles, sign) in [(&RIGHT, -1.0), (&LEFT, 1.0)] {
+        assert!((sweep(revolve_of(&turned(poles))) - sign * FRAC_PI_2).abs() <= EPS_VALUE);
+    }
+    assert!(codes(&turned(&BOTH)).contains(&"feature.extent-unread".to_owned()));
+}
+
+#[test]
 fn several_open_chains_of_one_cutout_profile_select_the_stored_side() {
     let chains = [
         Member2d::Line([0., 0., 0.01, 0.]),

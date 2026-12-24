@@ -4,6 +4,8 @@
 
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::eval::SpanBasis;
+
 use super::model::{BsplineCurve, BsplineSurface, CurveGeometry, SurfaceGeometry, Vec2, Vec3};
 
 /// Uniform samples of the nearest-point search of [`nearest_distance`].
@@ -50,40 +52,17 @@ fn combine(terms: &[(f64, Vec3)]) -> Vec3 {
     })
 }
 
-/// The knot span and the `order` nonzero basis values at `t`, with `t`
-/// clamped to the knot domain `[knots[order - 1], knots[pole_count]]`.
-fn basis(knots: &[f64], order: usize, t: f64) -> Option<(usize, Vec<f64>)> {
-    let degree = order.checked_sub(1)?;
-    let pole_count = knots.len().checked_sub(order)?;
-    let low = *knots.get(degree)?;
-    let high = *knots.get(pole_count)?;
+/// The basis of an axis at `t` moved to the nearer end of its knot domain.
+fn basis(knots: &[f64], order: usize, t: f64) -> Option<SpanBasis> {
+    let [low, high] = knot_domain(knots, order)?;
     if !(low.is_finite() && high.is_finite()) {
         return None;
     }
-    let t = t.clamp(low.min(high), high.max(low));
-    let interior = knots.get(degree + 1..pole_count)?;
-    let span = degree + interior.partition_point(|knot| *knot <= t);
-    let mut values: Vec<f64> = (0..order).map(|_| 0.0).collect();
-    let mut left = values.clone();
-    let mut right = values.clone();
-    *values.first_mut()? = 1.0;
-    for j in 1..order {
-        left[j] = t - knots.get(span + 1 - j)?;
-        right[j] = knots.get(span + j)? - t;
-        let mut saved = 0.0;
-        for r in 0..j {
-            let denominator = right[r + 1] + left[j - r];
-            let term = if denominator == 0.0 {
-                0.0
-            } else {
-                values[r] / denominator
-            };
-            values[r] = saved + right[r + 1] * term;
-            saved = left[j - r] * term;
-        }
-        values[j] = saved;
-    }
-    Some((span, values))
+    SpanBasis::at(
+        knots,
+        knots.len().checked_sub(order)?,
+        t.clamp(low.min(high), high.max(low)),
+    )
 }
 
 /// Knot domain of a curve.
@@ -97,15 +76,9 @@ pub(crate) fn bspline_curve_point<const N: usize>(
     curve: &BsplineCurve<N>,
     t: f64,
 ) -> Option<[f64; N]> {
-    let (span, values) = basis(&curve.knots, curve.order, t)?;
-    let first = span.checked_sub(curve.order - 1)?;
-    let mut weighted = [0.0; N];
-    let mut weight = 0.0;
-    for (offset, value) in values.iter().enumerate() {
-        let index = first + offset;
-        weighted = add(weighted, scale(*curve.weighted.get(index)?, *value));
-        weight += value * curve.weights.get(index)?;
-    }
+    let basis = basis(&curve.knots, curve.order, t)?;
+    let weighted = basis.blend(|index| curve.weighted.get(index).copied())?;
+    let [weight] = basis.blend(|index| Some([*curve.weights.get(index)?]))?;
     (weight != 0.0).then(|| scale(weighted, weight.recip()))
 }
 
@@ -128,20 +101,12 @@ pub(crate) fn bspline_surface_point(surface: &BsplineSurface, uv: Vec2) -> Optio
     let [u_periodic, v_periodic] = surface.periodic;
     let u_at = wrap(&surface.u_knots, surface.u_order, u_periodic, uv[0])?;
     let v_at = wrap(&surface.v_knots, surface.v_order, v_periodic, uv[1])?;
-    let (u_span, u_values) = basis(&surface.u_knots, surface.u_order, u_at)?;
-    let (v_span, v_values) = basis(&surface.v_knots, surface.v_order, v_at)?;
-    let u_first = u_span.checked_sub(surface.u_order - 1)?;
-    let v_first = v_span.checked_sub(surface.v_order - 1)?;
-    let mut sum = [0.0; 4];
-    for (i, u_value) in u_values.iter().enumerate() {
-        for (j, v_value) in v_values.iter().enumerate() {
-            let index = (u_first + i)
-                .checked_mul(surface.v_count)?
-                .checked_add(v_first + j)?;
-            sum = add(sum, scale(*surface.poles.get(index)?, u_value * v_value));
-        }
-    }
-    let [weighted @ .., weight] = sum;
+    let u_basis = basis(&surface.u_knots, surface.u_order, u_at)?;
+    let v_basis = basis(&surface.v_knots, surface.v_order, v_at)?;
+    let [weighted @ .., weight] = u_basis.blend(|u| {
+        let row = u.checked_mul(surface.v_count)?;
+        v_basis.blend(|v| surface.poles.get(row.checked_add(v)?).copied())
+    })?;
     (weight != 0.0).then(|| scale(weighted, weight.recip()))
 }
 

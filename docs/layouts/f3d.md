@@ -1849,8 +1849,12 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `selector` | `u32` | little | spec | a u32 selector at relative offset 0 |
-| 4 | 8 | `raw_lane` | `bytes[8]` | little | spec | an eight-byte raw lane at relative offset 4 |
+| 0 | 1 | `multiple_bodies` | `u8` | little | spec | the Multiple Bodies byte at relative offset 0 |
+| 1 | 1 | `keep_body` | `u8` | little | spec | the Keep Body byte at 1 |
+| 2 | 4 | `separation` | `u32` | little | spec | a u32 separation type at 2 |
+| 6 | 1 | `output_geometry` | `u8` | little | spec | a null output-geometry reference at 6 · value `0` |
+| 7 | 1 | `input_geometry` | `u8` | little | spec | a null input-geometry reference at 7 · value `0` |
+| 8 | 4 | `zero` | `u32` | little | spec | a zero u32 at 8 · value `0` |
 | 12 | 11 | `source_group` | `bytes[11]` | little | spec | a source-group reference at relative offset 12 |
 | 23 | 1 | `separator` | `u8` | little | spec | the separator is at relative offset 23 · value `0` |
 
@@ -3178,7 +3182,7 @@ Parsed by:
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | its eleven-byte indexed header, eleven zero bytes |
 | 11 | 11 | `zero_run_11` | `bytes[11]` | little | spec | its eleven-byte indexed header, eleven zero bytes |
 | 22 | 11 | `nested_record_reference` | `bytes[11]` | little | spec | a marked same-segment reference to the selector-record index plus three |
-| 33 | 4 | `constant_one` | `u32` | little | spec | and u32 value 1. Two 36-code-unit LP-UTF16 GUIDs follow |
+| 33 | 4 | `constant_one` | `u32` | little | spec | and u32 value 1. Two LP-UTF16 GUIDs follow |
 
 ## `assembly_axial_role_prefix`
 
@@ -6828,6 +6832,22 @@ Unstated regions:
 
 - `0..116` (116 B): The shifted prologue, profile-normal envelope, and unselected fields precede the widened extent lane.
 - `120..130` (10 B): The fixed widened-lane payload separates the side extent values.
+
+## `shifted_extrude_five_slot_extent_lane`
+
+Spec §3.1 · layout: byte offsets · size: 144 B
+
+Offsets are relative to the shifted Extrude primary indexed header. The lane follows seven nullable reference slots of which five are present, and ends before the remaining scope envelope.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 126 | 4 | `first_side_extent` | `u32` | little | spec | at offset 126 after five |
+| 140 | 4 | `second_side_extent` | `u32` | little | spec | The lane after five slots has its second-side extent at offset 140 |
+
+Unstated regions:
+
+- `0..126` (126 B): The shifted prologue, the profile normal, and the seven reference slots precede the extent lane.
+- `130..140` (10 B): The control fields of the first side separate the side extent values.
 
 ## `marked_shifted_extrude_symmetric_extent_lane`
 

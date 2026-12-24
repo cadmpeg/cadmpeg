@@ -19,6 +19,7 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use super::text::{stored_scale, Text};
 use super::{Patcher, Unwritable};
 use crate::design_read::configurations::Configuration;
+use crate::design_v11::parameters::typed_cache;
 use crate::history::configuration::configuration_lane_assignments;
 use crate::history::literals::format_parameter_value;
 use crate::history::parameters::eval::exact_integer_f64;
@@ -268,7 +269,8 @@ impl Patcher<'_> {
     }
 
     /// Writes the value of each of `driven`, whose text the decoder's
-    /// evaluation reads and the design's does not.
+    /// evaluation reads and the design's does not. A parameter whose text has
+    /// another kind of value than the parameter keeps its stored value.
     pub(super) fn write_driven(&mut self, driven: &[&DesignParameter]) -> Result<(), CodecError> {
         evaluate_parameters(
             self.ctx,
@@ -281,7 +283,11 @@ impl Patcher<'_> {
                 .parameters
                 .iter()
                 .find(|stated| stated.id == parameter.id)
-                .and_then(|stated| stated.value.clone());
+                .and_then(|stated| stated.value.clone())
+                .filter(|value| {
+                    let kind = parameter.kind.as_ref();
+                    kind.is_none_or(|kind| has_kind(kind, value))
+                });
             if let Some(value) = value {
                 self.write_value(parameter, &value)?;
             }
@@ -539,6 +545,15 @@ pub(super) fn scalar_number(value: &HistoryValue) -> Option<f64> {
         HistoryValue::Integer(integer) => exact_integer_f64(*integer),
         HistoryValue::Boolean(flag) => Some(f64::from(*flag)),
         HistoryValue::String(_) => None,
+    }
+}
+
+/// Whether a parameter of the kind `kind` can have `value`. A whole real is an
+/// integer.
+fn has_kind(kind: &ValueKind, value: &HistoryValue) -> bool {
+    match (kind, value) {
+        (ValueKind::Integer, HistoryValue::Real(number)) => number.get().fract() == 0.0,
+        _ => typed_cache(kind, value.clone()).is_some(),
     }
 }
 

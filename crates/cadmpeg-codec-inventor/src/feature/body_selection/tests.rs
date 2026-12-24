@@ -288,7 +288,7 @@ pub(crate) fn carrier() -> ActiveCarrierRecord {
         segment_token: "seg".into(),
         record_ordinal: 0,
         segment_version_major: 19,
-        family: crate::kernel::KernelFamily::Asm,
+        family: cadmpeg_asm::kernel_header::KernelFamily::Asm,
         header_state: 0,
         header_kind: 0,
         header_value: 0,
