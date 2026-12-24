@@ -30428,7 +30428,7 @@ kind = "byte"
 section = "3.1"
 anchor = "A typed-reference parameter scope, written by the container generation that writes typed references, has a 196-byte form"
 size = 196
-note = "Offsets are relative to the u32 feature ordinal that begins the fixed scope tail after the LP-UTF16 kind."
+note = "Offsets are relative to the u32 feature ordinal that begins the fixed scope tail after the LP-UTF16 kind. In a `Base Feature` scope that a paste object owns, a 51-byte typed reference to the object stands at offset 194 in place of the null reference slot, and the size is 246."
 
 [[record.field]]
 name = "ordinal"
