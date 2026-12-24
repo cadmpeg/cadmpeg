@@ -44,10 +44,7 @@ fn saved_profile_fixture() -> (SketchId, Vec<(u32, SectionGeometry)>) {
 #[test]
 fn saved_profile_collections_preserve_circle_and_line_order() {
     let (sketch, geometries) = saved_profile_fixture();
-    let profiles = crate::decode::with_service_context(|ctx| {
-        super::saved_profile_chains(ctx, &sketch, &geometries)
-    })
-    .expect("admitted profiles");
+    let profiles = super::saved_profile_chains(&sketch, &geometries);
     assert_eq!(profiles.len(), 2);
     assert_eq!(
         profiles[0][0].entity.as_str(),

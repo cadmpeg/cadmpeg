@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::nurbs::{
-    circular_helix_cache, quintic_jet_bspline, reverse_curve_geometry, reverse_knots,
-    reverse_nurbs_curve, reverse_pcurve_geometry, CurveGeometry, LaneRefusals, PcurveGeometry,
-    PcurveNurbs, SolvedCurveGeometry,
+    circular_helix_cache, quintic_jet_bspline, reverse_curve_geometry, reverse_nurbs_curve,
+    reverse_pcurve_geometry, CurveGeometry, LaneRefusals, PcurveGeometry, PcurveNurbs,
+    SolvedCurveGeometry,
 };
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -155,21 +155,6 @@ fn wide_finite_line_pcurve_range_reverses_when_its_origin_is_finite() {
     assert_eq!(reversed.origin().as_raw().u, 0.0);
     assert_eq!(reversed.direction().as_raw().u, -0.25);
     assert!(refusal.take_notes().is_empty());
-}
-
-#[test]
-fn reflected_knots_include_exterior_knots_and_canonical_zero() {
-    assert_eq!(
-        reverse_knots(
-            &[1e16 - 2.0, 1e16, 1e16 + 2.0, 1e16 + 4.0],
-            [1e16, 1e16 + 2.0]
-        ),
-        vec![1e16 - 2.0, 1e16, 1e16 + 2.0, 1e16 + 4.0]
-    );
-    assert_eq!(
-        reverse_knots(&[-0.0, 1.0], [0.0, 1.0])[0].to_bits(),
-        0.0_f64.to_bits()
-    );
 }
 
 #[test]

@@ -258,7 +258,6 @@ fn circular_full_turn_has_no_sense_note() {
         [0.0, 0.0, 1.0]
     ));
     assert_angle_pitch(angular, 6, FRAC_PI_3);
-    assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
 }
 
 #[test]
@@ -276,7 +275,53 @@ fn circular_partial_turn_has_no_sense_note() {
         [0.0, 0.0, 1.0]
     ));
     assert_angle_pitch(angular, 3, FRAC_PI_6);
-    assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
+}
+
+#[test]
+fn circular_partial_turn_warns_only_when_clockwise() {
+    use crate::loss::SolidEdgeLossCode;
+    let sense_code = SolidEdgeLossCode::FeaturePatternSenseAssumed
+        .note("")
+        .code
+        .local_code()
+        .to_owned();
+    let decode_directed = |count: u32, step: f64, dir: u8| {
+        decode(pattern_document(&PatternSpec {
+            frame: &XY,
+            seed: 10,
+            kind: 2,
+            counts: [count, 0],
+            steps: [step, 0.0],
+            geometry: &[Member2d::DirectedArc([0.020, 0.015, 0.01, 0.0, TAU], dir)],
+            guid: true,
+        }))
+    };
+
+    for (count, step, dir, expect_note) in [
+        (3, FRAC_PI_6, 0, true),
+        (3, FRAC_PI_6, 1, false),
+        (3, 5.0 * FRAC_PI_6, 0, true),
+        (6, FRAC_PI_3, 0, false),
+        (1, FRAC_PI_6, 0, false),
+    ] {
+        let result = decode_directed(count, step, dir);
+        let PatternLayout::Circular(CircularLayout { axis, angular, .. }) =
+            &pattern(&result).layout
+        else {
+            panic!("expected a circular layout");
+        };
+        let direction = axis.resolved.as_ref().unwrap().direction.as_raw();
+        assert!(near3(
+            [direction.x, direction.y, direction.z],
+            [0.0, 0.0, 1.0]
+        ));
+        assert_angle_pitch(angular, count, step);
+        assert_eq!(
+            codes(&result).contains(&sense_code),
+            expect_note,
+            "count={count} step={step} dir={dir}"
+        );
+    }
 }
 
 fn plane_of(result: &DecodeResult) -> ([f64; 3], [f64; 3]) {
@@ -406,7 +451,8 @@ fn fast_mirror_reads_the_group_seed_and_function_plane() {
     ];
     let (bytes, map) = cluster_and_map(&objects);
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let types = TypeTable::parse(&type_table(
         &["CLSID_JMGroup", "CLSID_JMPart", "ReferencePlaneObject"],
         &[],
@@ -419,13 +465,15 @@ fn fast_mirror_reads_the_group_seed_and_function_plane() {
     }];
     let part = cluster.object(2).unwrap();
     let (_, end) = crate::features::function_span(&part).unwrap();
+    let listed_index = super::ListedIndex::from_listed(&listed);
     let operation = super::read_fast_mirror(
         &cluster,
         &types,
-        &listed,
+        &listed_index,
         &cluster.object(1).unwrap(),
         &part,
         end,
+        None,
     )
     .unwrap();
     let FeatureOperation::Pattern(pattern) = operation else {
@@ -500,7 +548,6 @@ fn circular_over_one_turn_has_no_sense_note() {
         pattern(&result).layout,
         PatternLayout::Circular(_)
     ));
-    assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
 }
 
 #[test]
@@ -553,7 +600,8 @@ fn an_unlisted_seed_is_refused_with_its_class() {
     ];
     let (bytes, map) = cluster_and_map(&objects);
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let types =
         TypeTable::parse(&type_table(&["CLSID_JMPart", "ReferencePlaneObject"], &[])).unwrap();
     let listed = [Listed {
@@ -561,14 +609,19 @@ fn an_unlisted_seed_is_refused_with_its_class() {
         kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
         suppressed: Some(false),
     }];
-    assert_eq!(super::seed_of(&cluster, &types, &listed, 9, 1).unwrap(), 1);
-    assert!(super::seed_of(&cluster, &types, &[], 9, 1)
+    let listed_index = super::ListedIndex::from_listed(&listed);
+    let empty_index = super::ListedIndex::from_listed(&[]);
+    assert_eq!(
+        super::seed_of(&cluster, &types, &listed_index, 9, 1).unwrap(),
+        1
+    );
+    assert!(super::seed_of(&cluster, &types, &empty_index, 9, 1)
         .unwrap_err()
         .contains("CLSID_JMPart"));
-    assert!(super::seed_of(&cluster, &types, &listed, 9, 2)
+    assert!(super::seed_of(&cluster, &types, &listed_index, 9, 2)
         .unwrap_err()
         .contains("ReferencePlaneObject"));
-    assert!(super::seed_of(&cluster, &types, &listed, 9, 3).is_err());
+    assert!(super::seed_of(&cluster, &types, &listed_index, 9, 3).is_err());
 }
 
 /// The older form of a pattern of `kind` with four instances at 30 degrees.
@@ -712,3 +765,707 @@ fn a_copy_of_a_later_mirror_or_of_another_list_class_is_unread() {
         assert_eq!(second_mirror_seeds(&result), None);
     }
 }
+
+fn counted(body: &mut Vec<u8>, bytes: &[u8]) {
+    body.extend_from_slice(&u32::try_from(bytes.len()).unwrap().to_le_bytes());
+    body.extend_from_slice(bytes);
+}
+
+fn push_triple(body: &mut Vec<u8>, id: u32) {
+    for word in [0x10_u32, 0x8000_0000, id] {
+        body.extend_from_slice(&word.to_le_bytes());
+    }
+    body.extend_from_slice(&[0; 16]);
+}
+
+/// Build a `JMGroupDummyFastPatternFunction` wrapper object whose variable
+/// ASCII occurrence label shifts fixed offsets after it.
+fn dummy_wrapper_body(occ_label: &str, carrier: u32, seed: u32) -> Vec<u8> {
+    let mut object = vec![0_u8; 80];
+    counted(&mut object, format!("{occ_label}\0").as_bytes());
+    object.resize(object.len() + 120, 0);
+    counted(&mut object, b"JMGroupDummyFastPatternFunction\0");
+    object.extend_from_slice(&[0; 32]);
+    push_triple(&mut object, carrier);
+    push_triple(&mut object, seed);
+    object.split_off(8)
+}
+
+fn dummy_fast_doc(
+    occ_label: &str,
+    carrier_fn: &str,
+    plane_or_profile: u32,
+    extra: Vec<crate::test_support::Object>,
+) -> Vec<u8> {
+    use crate::test_support::{
+        cluster_and_map, document, navigator_body, part_body, part_body_with_profile, type_table,
+        Object,
+    };
+    let classes = [
+        "ReferencePlaneObject",
+        "CLSID_JMPart",
+        "CLSID_JMGroup",
+        "FeatureNavigatorObject",
+        "CLSID_JProfile",
+        "CLSID_JProfile2d",
+        "CLSID_JPattern2d",
+        "CLSID_JArc2d",
+        "CLSID_JLine2d",
+    ];
+    let mut objects = vec![
+        Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 2,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 3,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 10,
+            form: 1,
+            flags: 0,
+            body: part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 11,
+            form: 2,
+            flags: 0,
+            body: dummy_wrapper_body(occ_label, 12, 10),
+        },
+        Object {
+            id: 12,
+            form: 1,
+            flags: 0,
+            body: part_body_with_profile(carrier_fn, 68, plane_or_profile),
+        },
+        Object {
+            id: 5000,
+            form: 3,
+            flags: 0,
+            body: navigator_body([1, 2, 3], &[10, 11]),
+        },
+    ];
+    objects.extend(extra);
+    objects.sort_by_key(|object| object.id);
+    let (cluster, map) = cluster_and_map(&objects);
+    document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+        ("PSMtypetable", type_table(&classes, &[])),
+    ])
+}
+
+#[test]
+fn malformed_dummy_fast_wrapper_does_not_fall_back_to_fixed_offsets() {
+    use crate::layout::reference_plane;
+    use crate::test_support::{
+        cluster_and_map, document, navigator_body, part_body, part_body_with_profile, type_table,
+        Object,
+    };
+    let mut wrapper = dummy_wrapper_body("GeometricOcc12", 12, 10);
+    // Corrupt the reference tag at name_end + 32 so wrapper parsing fails.
+    let marker = b"JMGroupDummyFastPatternFunction\0";
+    let pos = wrapper
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .unwrap();
+    let tag_at = pos + marker.len() + 32;
+    wrapper[tag_at..tag_at + 4].copy_from_slice(&0_u32.to_le_bytes());
+    // Put valid fixed-offset slots at 106 and 337 (minus 8-byte frame) to prove
+    // they are not consulted as a fallback.
+    if wrapper.len() < 341 - 8 {
+        wrapper.resize(341 - 8, 0);
+    }
+    wrapper[106 - 8..106 - 4].copy_from_slice(&12_u32.to_le_bytes());
+    wrapper[337 - 8..337 - 4].copy_from_slice(&10_u32.to_le_bytes());
+
+    let mut plane = vec![0; reference_plane::NORMAL + 24 - 8];
+    plane[reference_plane::POINT - 8..reference_plane::POINT]
+        .copy_from_slice(&0.015_f64.to_le_bytes());
+    plane[reference_plane::NORMAL - 8..reference_plane::NORMAL]
+        .copy_from_slice(&1.0_f64.to_le_bytes());
+    let objects = vec![
+        Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 2,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 3,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 10,
+            form: 1,
+            flags: 0,
+            body: part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 11,
+            form: 2,
+            flags: 0,
+            body: wrapper,
+        },
+        Object {
+            id: 12,
+            form: 1,
+            flags: 0,
+            body: part_body_with_profile("JMFastMirrorFunction", 68, 20),
+        },
+        Object {
+            id: 20,
+            form: 0,
+            flags: 0,
+            body: plane,
+        },
+        Object {
+            id: 5000,
+            form: 3,
+            flags: 0,
+            body: navigator_body([1, 2, 3], &[10, 11]),
+        },
+    ];
+    let classes = [
+        "ReferencePlaneObject",
+        "CLSID_JMPart",
+        "CLSID_JMGroup",
+        "FeatureNavigatorObject",
+    ];
+    let (cluster, map) = cluster_and_map(&objects);
+    let result = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+        ("PSMtypetable", type_table(&classes, &[])),
+    ]));
+    assert!(unresolved(&result));
+    let unread = result_messages(&result, "feature.pattern-unread");
+    assert!(unread
+        .iter()
+        .any(|msg| msg.contains("JMGroupDummyFastPatternFunction")));
+}
+
+#[test]
+fn dummy_fast_mirror_reads_name_relative_slots_across_digit_lengths() {
+    use crate::layout::reference_plane;
+    use crate::test_support::Object;
+    for label in [
+        "GeometricOcc672",
+        "GeometricOcc2393",
+        "GeometricOcc25696",
+        "GeometricOcc103131",
+    ] {
+        let mut plane = vec![0; reference_plane::NORMAL + 24 - 8];
+        plane[reference_plane::POINT - 8..reference_plane::POINT]
+            .copy_from_slice(&0.015_f64.to_le_bytes());
+        plane[reference_plane::NORMAL - 8..reference_plane::NORMAL]
+            .copy_from_slice(&1.0_f64.to_le_bytes());
+        let doc = dummy_fast_doc(
+            label,
+            "JMFastMirrorFunction",
+            20,
+            vec![Object {
+                id: 20,
+                form: 0,
+                flags: 0,
+                body: plane,
+            }],
+        );
+        let result = decode(doc);
+        assert_seed(pattern(&result));
+        let (origin, normal) = plane_of(&result);
+        assert!(near3(origin, [15.0, 0.0, 0.0]), "{label}");
+        assert!(near3(normal, [1.0, 0.0, 0.0]), "{label}");
+        assert!(
+            !codes(&result).contains(&"feature.mirror-layout-assumed".to_owned()),
+            "{label}"
+        );
+        assert!(
+            !codes(&result).contains(&"feature.pattern-unread".to_owned()),
+            "{label}"
+        );
+    }
+}
+
+fn smart_group_body(
+    occurrences: &[&str],
+    seeds: &[u32],
+    results: &[(u32, &str)],
+    driver: u32,
+) -> Vec<u8> {
+    let mut object = vec![0_u8; 48];
+    object[32..36].copy_from_slice(&u32::try_from(occurrences.len()).unwrap().to_le_bytes());
+    object[36..40].copy_from_slice(&1_u32.to_le_bytes());
+    object[40..44].copy_from_slice(&0_u32.to_le_bytes());
+    object[44..48].copy_from_slice(&1_u32.to_le_bytes());
+    for (index, name) in occurrences.iter().enumerate() {
+        counted(&mut object, format!("{name}\0").as_bytes());
+        if index + 1 < occurrences.len() {
+            object.extend_from_slice(&1_u32.to_le_bytes());
+            object.extend_from_slice(&1_u32.to_le_bytes());
+        } else {
+            object.extend_from_slice(&0_u32.to_le_bytes());
+        }
+    }
+    object.extend_from_slice(&u32::try_from(seeds.len()).unwrap().to_le_bytes());
+    for &seed in seeds {
+        object.extend_from_slice(&seed.to_le_bytes());
+    }
+    object.extend_from_slice(&1_u32.to_le_bytes());
+    object.push(3);
+    object.extend_from_slice(&u32::try_from(results.len()).unwrap().to_le_bytes());
+    object.resize(object.len() + results.len().div_ceil(8), 0);
+    for (id, name) in results {
+        object.extend_from_slice(&id.to_le_bytes());
+        object.push(u8::try_from(4 * (name.len() + 1)).unwrap());
+        object.extend_from_slice(name.as_bytes());
+        object.push(0);
+    }
+    object.extend_from_slice(&[0; 24]);
+    counted(&mut object, b"JMSmartPatternFunction\0");
+    object.extend_from_slice(&[0; 68]);
+    object.extend_from_slice(&driver.to_le_bytes());
+    object
+}
+
+fn smart_result_group_body(parts: &[u32]) -> Vec<u8> {
+    let mut object = vec![0_u8; 48];
+    object[32..36].copy_from_slice(&u32::try_from(parts.len()).unwrap().to_le_bytes());
+    for word in [36, 40, 44] {
+        object[word..word + 4].copy_from_slice(&1_u32.to_le_bytes());
+    }
+    for index in 0..parts.len() {
+        counted(&mut object, format!("OccFor{index}\0").as_bytes());
+        if index + 1 < parts.len() {
+            object.extend_from_slice(&1_u32.to_le_bytes());
+            object.extend_from_slice(&1_u32.to_le_bytes());
+        } else {
+            object.extend_from_slice(&1_u32.to_le_bytes());
+        }
+    }
+    object.push(3);
+    object.extend_from_slice(&u32::try_from(parts.len()).unwrap().to_le_bytes());
+    object.resize(object.len() + parts.len().div_ceil(8), 0);
+    for &part in parts {
+        object.extend_from_slice(&part.to_le_bytes());
+        object.push(4);
+        object.push(0);
+    }
+    object
+}
+
+/// Build a `CLSID_JProfile` (id 101), `CLSID_JProfile2d` (id 100),
+/// `CLSID_JPattern2d` (id 200), and its referenced arc (id 201) using
+/// `test_support::profile_group`.
+fn pattern_profile_for_doc(count: u32, step: f64) -> Vec<crate::test_support::Object> {
+    use crate::test_support::{profile_group, Member2d};
+    const PATTERN_GUID: [u8; 16] = [
+        0xc0, 0xee, 0x45, 0x01, 0x02, 0x16, 0xce, 0x11, 0xb7, 0xee, 0x08, 0x00, 0x36, 0x01, 0xe5,
+        0x3b,
+    ];
+    let mut objects = profile_group(
+        100,
+        &XY,
+        1,
+        200,
+        &[
+            Member2d::Constraint,
+            Member2d::Arc([0.020, 0.015, 0.01, 0.0, TAU]),
+        ],
+    );
+    let mut p2d = vec![0_u8; 20];
+    for word in [0x10_u32, 0x8000_0000, 201] {
+        p2d.extend_from_slice(&word.to_le_bytes());
+    }
+    p2d.extend_from_slice(&PATTERN_GUID);
+    let base = p2d.len();
+    p2d.resize(base + 50, 0);
+    p2d[base + 14..base + 18].copy_from_slice(&2_u32.to_le_bytes());
+    p2d[base + 26..base + 30].copy_from_slice(&count.to_le_bytes());
+    p2d[base + 30..base + 34].copy_from_slice(&1_u32.to_le_bytes());
+    p2d[base + 34..base + 42].copy_from_slice(&step.to_le_bytes());
+    for object in &mut objects {
+        if object.id == 200 {
+            object.form = 20;
+            object.body = p2d.clone();
+        }
+    }
+    objects
+}
+
+fn dressup_pattern_classes(extra: &str) -> Vec<&str> {
+    let mut classes = crate::test_support::DRESSUP_CLASSES.to_vec();
+    classes.push("CLSID_JPattern2d");
+    if !extra.is_empty() {
+        classes.push(extra);
+    }
+    classes
+}
+
+#[test]
+fn dummy_fast_pattern_and_body_pattern_read_name_relative_slots() {
+    use crate::test_support::{
+        cluster_and_map, document, navigator_body, part_body, part_body_with_profile, type_table,
+        Object,
+    };
+    let classes = dressup_pattern_classes("");
+    for (carrier_fn, occ_label, expect_body_loss) in [
+        ("JMFastPatternFunction", "GeometricOcc25696", false),
+        ("JMBodyPatternFunction", "GeometricOcc398", true),
+    ] {
+        let mut objects = vec![
+            Object {
+                id: 1,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 2,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 3,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 10,
+                form: 1,
+                flags: 0,
+                body: part_body("JMProtrusionFunction"),
+            },
+            Object {
+                id: 11,
+                form: 2,
+                flags: 0,
+                body: dummy_wrapper_body(occ_label, 12, 10),
+            },
+            Object {
+                id: 12,
+                form: 1,
+                flags: 0,
+                body: part_body_with_profile(carrier_fn, 68, 101),
+            },
+            Object {
+                id: 5000,
+                form: 4,
+                flags: 0,
+                body: navigator_body([1, 2, 3], &[10, 11]),
+            },
+        ];
+        objects.extend(pattern_profile_for_doc(4, PI / 2.0));
+        objects.sort_by_key(|object| object.id);
+        let (cluster, map) = cluster_and_map(&objects);
+        let result = decode(document(&[
+            ("PSMcluster0", cluster),
+            ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+            ("PSMtypetable", type_table(&classes, &[])),
+        ]));
+        let pat = pattern(&result);
+        assert_seed(pat);
+        let PatternLayout::Circular(CircularLayout { angular, .. }) = &pat.layout else {
+            panic!("expected circular layout for {carrier_fn}");
+        };
+        assert_angle_pitch(angular, 4, PI / 2.0);
+        let all_codes = codes(&result);
+        assert!(!all_codes.contains(&"feature.pattern-unread".to_owned()));
+        assert_eq!(
+            all_codes.contains(&"feature.body-pattern-assumed".to_owned()),
+            expect_body_loss
+        );
+    }
+}
+
+#[test]
+fn smart_pattern_reads_profile_driver_and_rejects_mismatch_or_curve_driver() {
+    use crate::test_support::{
+        cluster_and_map, document, navigator_body, part_body, type_table, Object,
+    };
+    let classes = dressup_pattern_classes("CLSID_JMPattern3dCurve");
+    let build = |occs: &[&str], results: &[(u32, &str)], driver: u32, extra: Vec<Object>| {
+        let mut objects = vec![
+            Object {
+                id: 1,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 2,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 3,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 10,
+                form: 1,
+                flags: 0,
+                body: part_body("JMProtrusionFunction"),
+            },
+            Object {
+                id: 11,
+                form: 2,
+                flags: 0,
+                body: smart_group_body(occs, &[10], results, driver),
+            },
+            Object {
+                id: 5000,
+                form: 4,
+                flags: 0,
+                body: navigator_body([1, 2, 3], &[10, 11]),
+            },
+        ];
+        objects.extend(extra);
+        objects.sort_by_key(|object| object.id);
+        let (cluster, map) = cluster_and_map(&objects);
+        decode(document(&[
+            ("PSMcluster0", cluster),
+            ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+            ("PSMtypetable", type_table(&classes, &[])),
+        ]))
+    };
+
+    let mut ok_extra = pattern_profile_for_doc(3, TAU / 3.0);
+    ok_extra.push(Object {
+        id: 30,
+        form: 2,
+        flags: 0,
+        body: smart_result_group_body(&[40]),
+    });
+    ok_extra.push(Object {
+        id: 31,
+        form: 2,
+        flags: 0,
+        body: smart_result_group_body(&[41]),
+    });
+    let ok = build(
+        &["R0", "R1", "R2"],
+        &[(30, "R1"), (31, "R2")],
+        101,
+        ok_extra,
+    );
+    assert_seed(pattern(&ok));
+    let PatternLayout::Circular(CircularLayout { angular, .. }) = &pattern(&ok).layout else {
+        panic!("expected circular smart pattern");
+    };
+    assert_angle_pitch(angular, 3, TAU / 3.0);
+    assert!(!codes(&ok).contains(&"feature.pattern-unread".to_owned()));
+
+    let mismatch_extra = pattern_profile_for_doc(4, TAU / 4.0);
+    let mismatch = build(
+        &["R0", "R1", "R2"],
+        &[(30, "R1"), (31, "R2")],
+        101,
+        mismatch_extra,
+    );
+    assert!(unresolved(&mismatch));
+    assert!(codes(&mismatch).contains(&"feature.pattern-unread".to_owned()));
+
+    let curve = build(
+        &["R0", "R1"],
+        &[(30, "R1")],
+        300,
+        vec![Object {
+            id: 300,
+            form: 21,
+            flags: 0,
+            body: vec![0; 16],
+        }],
+    );
+    assert!(unresolved(&curve));
+    let unread = result_messages(&curve, "feature.pattern-unread");
+    assert!(unread
+        .iter()
+        .any(|msg| msg.contains("CLSID_JMPattern3dCurve")));
+}
+
+fn result_messages(result: &DecodeResult, code: &str) -> Vec<String> {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == code)
+        .map(|loss| loss.message.clone())
+        .collect()
+}
+
+#[test]
+fn mirror_collapses_all_copies_of_an_earlier_smart_pattern() {
+    use crate::test_support::{
+        cluster_and_map, document, navigator_body, part_body, type_table, Object,
+    };
+    let put_words = |body: &mut [u8], at: usize, values: &[u32]| {
+        for (index, &value) in values.iter().enumerate() {
+            let start = at - 8 + index * 4;
+            body[start..start + 4].copy_from_slice(&value.to_le_bytes());
+        }
+    };
+    let put_reals = |body: &mut [u8], at: usize, values: &[f64]| {
+        for (index, &value) in values.iter().enumerate() {
+            let start = at - 8 + index * 8;
+            body[start..start + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    };
+    let classes = dressup_pattern_classes("");
+    let mirror_body = |seeds: &[u32]| {
+        let mut body = vec![0_u8; 341 - 8];
+        let shift = 4 * seeds.len();
+        put_words(&mut body, 92, &[u32::try_from(seeds.len()).unwrap()]);
+        put_words(&mut body, 96, seeds);
+        put_words(&mut body, 325 + shift, &[20]);
+        body
+    };
+    let mut plane = vec![0_u8; 61 - 8];
+    put_reals(&mut plane, 13, &[0.02, 0.0, 0.0]);
+    put_reals(&mut plane, 37, &[1.0, 0.0, 0.0]);
+
+    for (mirror_seeds, expect_resolved) in [(&[40_u32, 41][..], true), (&[40_u32][..], false)] {
+        let mut objects = vec![
+            Object {
+                id: 1,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 2,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 3,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            },
+            Object {
+                id: 10,
+                form: 1,
+                flags: 0,
+                body: part_body("JMProtrusionFunction"),
+            },
+            Object {
+                id: 11,
+                form: 2,
+                flags: 0,
+                body: smart_group_body(&["R0", "R1", "R2"], &[10], &[(30, "R1"), (31, "R2")], 101),
+            },
+            Object {
+                id: 14,
+                form: 2,
+                flags: 0,
+                body: mirror_body(mirror_seeds),
+            },
+            Object {
+                id: 20,
+                form: 0,
+                flags: 0,
+                body: plane.clone(),
+            },
+            Object {
+                id: 30,
+                form: 2,
+                flags: 0,
+                body: smart_result_group_body(&[40]),
+            },
+            Object {
+                id: 31,
+                form: 2,
+                flags: 0,
+                body: smart_result_group_body(&[41]),
+            },
+            Object {
+                id: 40,
+                form: 1,
+                flags: 0,
+                body: part_body("JMProtrusionFunction"),
+            },
+            Object {
+                id: 41,
+                form: 1,
+                flags: 0,
+                body: part_body("JMProtrusionFunction"),
+            },
+            Object {
+                id: 5000,
+                form: 4,
+                flags: 0,
+                body: navigator_body([1, 2, 3], &[10, 11, 14, 20]),
+            },
+        ];
+        objects.extend(pattern_profile_for_doc(3, TAU / 3.0));
+        objects.sort_by_key(|object| object.id);
+        let (cluster, map) = cluster_and_map(&objects);
+        let result = decode(document(&[
+            ("PSMcluster0", cluster),
+            ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+            ("PSMtypetable", type_table(&classes, &[])),
+        ]));
+        let mirror = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.id == feature_id(14))
+            .unwrap();
+        if expect_resolved {
+            let FeatureOperation::Pattern(pat) = &mirror.definition.operation else {
+                panic!("expected mirror pattern");
+            };
+            let PatternSeeds::Features { features, .. } = &pat.seeds else {
+                panic!("expected feature seeds");
+            };
+            let Picks::Named(members) = &features.picks else {
+                panic!("expected named picks");
+            };
+            assert_eq!(
+                members.as_slice()[0].target,
+                PickTarget::FeatureResult(feature_id(11))
+            );
+            assert!(!codes(&result).contains(&"feature.pattern-unread".to_owned()));
+        } else {
+            assert_eq!(
+                mirror.definition.operation,
+                FeatureOperation::unresolved(OperationFamily::Pattern)
+            );
+            assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
+        }
+    }
+}
+
+mod links;

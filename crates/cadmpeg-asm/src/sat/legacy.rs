@@ -3,6 +3,9 @@
 
 use super::{take_slot, Cur, Prim, Slot, Token, TypedRecordFailure};
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::reference::ReferenceRule;
+use cadmpeg_ir::units::UnitVector3;
 use Slot::{DLen, DLenSentinel, OptB, Sense, Sides, Sub, UvSense, VLen, VUnit, B, D, L, P, R, S};
 
 /// These subtype layouts start with the solved block, with an optional `full`
@@ -164,19 +167,15 @@ pub(super) fn type_record(
                 cur.push_token(out, Token::False);
             }
             if head == "plane" && save_format < 103 {
-                // The plane stores no chart axis. Select a perpendicular
-                // reference for the neutral carrier from its normal.
-                let Some(Token::Vector3(normal)) = out.last() else {
+                // The plane stores no chart axis. A unit axis keeps the
+                // coordinates of the plane in the length unit of the stream.
+                let Some(Token::Vector3([x, y, z])) = out.last() else {
                     return None;
                 };
-                let [x, y, z] = *normal;
-                let reference = if x.abs() <= y.abs() && x.abs() <= z.abs() {
-                    [0.0, z, -y]
-                } else if y.abs() <= z.abs() {
-                    [-z, 0.0, x]
-                } else {
-                    [y, -x, 0.0]
-                };
+                let reference =
+                    UnitVector3::normalized(Vector3::new(*x, *y, *z)).map_or([0.0; 3], |normal| {
+                        <[f64; 3]>::from(*ReferenceRule::ACIS_PLANE.direction(normal).as_raw())
+                    });
                 cur.push_token(out, Token::Vector3(reference));
                 cur.push_token(out, Token::False);
             }

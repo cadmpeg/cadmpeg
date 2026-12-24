@@ -17,8 +17,8 @@ use super::expression::Operand;
 use super::program::Program as Statements;
 use super::record::Program;
 use super::{
-    agree, charge_text, is_false, native_text, parameter_target, read_text, reference_tokens,
-    Candidates, Definition, FormulaTransfer,
+    charge_text, is_false, native_text, parameter_target, read_text, reference_tokens, Candidates,
+    Definition, FormulaTransfer,
 };
 use crate::decode::ModelingGraphScope;
 use crate::native::entity_record::CatiaEntityRecord;
@@ -234,11 +234,9 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
             if *value_kind != kind || matches!(kind, ValueKind::Native(_)) {
                 continue;
             }
-            let checked = match (candidates.stored(output), candidates.stored(input)) {
-                (Some(stored), Some(value)) if agree(&stored, &value) => true,
-                (Some(_), Some(_)) => continue,
-                (None, _) => true,
-                (Some(_), None) => false,
+            let result = candidates.stored(input);
+            let Some(checked) = candidates.confirmed(output, result.as_ref()) else {
+                continue;
             };
             drivers.relations.insert(record.entity.id.as_str());
             drivers.definitions.insert(
@@ -294,10 +292,8 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
         let Some(reading) = read_text(source, &occurrences, &symbols, &kind, candidates) else {
             return Ok(());
         };
-        let checked = match (candidates.stored(output), &reading.result) {
-            (Some(stored), Some(result)) if !agree(&stored, result) => return Ok(()),
-            (Some(_), None) => false,
-            _ => true,
+        let Some(checked) = candidates.confirmed(output, reading.result.as_ref()) else {
+            return Ok(());
         };
         if let Some(candidate) = candidates.0.get_mut(output) {
             let options = &mut candidate.parameter.options;
@@ -390,12 +386,13 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
             let Some(id) = parameter_target(reference) else {
                 continue;
             };
-            if let Some(stored) = candidates.stored(id) {
-                match outcome.as_ref().map(|outcome| outcome.get(id)) {
-                    Some(Some(Some(value))) if !agree(&stored, value) => return Ok(None),
-                    Some(Some(None)) | None => checked = false,
-                    Some(Some(Some(_)) | None) => {}
-                }
+            let result = outcome.as_ref().map(|outcome| outcome.get(id));
+            if !matches!(result, Some(None)) {
+                let result = result.flatten().and_then(Option::as_ref);
+                let Some(confirmed) = candidates.confirmed(id, result) else {
+                    return Ok(None);
+                };
+                checked &= confirmed;
             }
             outputs.push((id.clone(), target.entity.id.as_str()));
         }

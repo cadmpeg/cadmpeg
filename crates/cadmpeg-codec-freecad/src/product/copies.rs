@@ -32,8 +32,8 @@ pub(crate) struct ComponentMirror {
     pub(crate) normal: UnitVector3,
 }
 
-/// Why the copies of an array are not stated.
-enum Refusal {
+/// Why the copies of an array, or their layout, are not stated.
+pub(super) enum Refusal {
     Reason(String),
     /// A failure that ends the decode.
     Stop(CodecError),
@@ -94,7 +94,9 @@ pub(crate) fn repeats_copies(property: &PropertyRecord, records: &[ProductNodeRe
 
 /// Adds to `nodes` the product record of each `Draft` array and each mirrored
 /// product of the document whose copies the file proves. An array it does not
-/// prove keeps its stored shape and is reported to `losses`.
+/// prove keeps its stored shape and is reported to `losses`. An array whose
+/// numbers give the stored placement of each copy is also a pattern of
+/// `nodes`; one whose numbers do not is reported.
 ///
 /// # Errors
 ///
@@ -196,6 +198,23 @@ pub(crate) fn transfer<'a>(
             Placed::Unknown => {}
         }
     }
+    for record in &records {
+        if record.element_transforms().len() < 2 {
+            continue;
+        }
+        match super::array_layout::read(record, document.owned(&record.object)) {
+            Ok(pattern) => {
+                nodes.patterns.push(pattern);
+            }
+            Err(Refusal::Reason(reason)) => {
+                losses.push(FreecadLossCode::FeatureArrayLayoutUnstated.note(format!(
+                    "array {} is stated as placed copies and not as a pattern: {reason}",
+                    record.object
+                )));
+            }
+            Err(Refusal::Stop(error)) => return Err(error),
+        }
+    }
     nodes.records.extend(records);
     if mirrored {
         let (records, mirrors) = mirrors(&document, nodes, objects);
@@ -282,9 +301,12 @@ fn array(
         parse_placement_list(property, document.entries)
     }))?
     .unwrap_or_default();
-    let (copies, root) = match (list.is_empty(), document.shape(object)) {
-        (false, None) => (list, None),
-        (true, Some(shape)) => {
+    let (copies, root) = match document.shape(object) {
+        None if list.is_empty() => {
+            return Err("it stores no PlacementList and no shape".into());
+        }
+        None => (list, None),
+        Some(shape) => {
             if let Some(taker) = document.takers.get(object) {
                 return Err(Refusal::Reason(format!("{taker} takes its shape")));
             }
@@ -308,10 +330,11 @@ fn array(
                 .into_iter()
                 .map(frame)
                 .collect::<Result<Vec<_>, _>>()?;
+            if !list.is_empty() && !same_copies(&list, &copies) {
+                return Err("its PlacementList and its shape place different copies".into());
+            }
             (copies, Some(frame(stored.root)?))
         }
-        (false, Some(_)) => return Err("it stores both a PlacementList and a shape".into()),
-        (true, None) => return Err("it stores no PlacementList and no shape".into()),
     };
     if u64_from_index(copies.len()) != count {
         return Err(Refusal::Reason(format!(
@@ -346,6 +369,15 @@ fn array(
         copy_on_change: None,
         scale,
     })
+}
+
+/// Whether `list` and `shape` place the same copies in the same order.
+fn same_copies(list: &[FiniteFrame], shape: &[FiniteFrame]) -> bool {
+    list.len() == shape.len()
+        && list
+            .iter()
+            .zip(shape)
+            .all(|(left, right)| crate::brep::copies::agrees(left.transform(), right.transform()))
 }
 
 fn value<T>(value: Stored<'_, T>) -> Result<Option<T>, Refusal> {
@@ -536,7 +568,7 @@ fn mirror(object: &str, owned: &[&PropertyRecord]) -> Option<(ComponentMirror, L
     ))
 }
 
-fn vector(property: &PropertyRecord) -> Option<Vector3> {
+pub(super) fn vector(property: &PropertyRecord) -> Option<Vector3> {
     let [value] = property.values() else {
         return None;
     };

@@ -1,13 +1,13 @@
 //! Relation instance records and scalar roles.
 
+use super::bindings::history_metadata_ids;
 use super::parameter_classes::{
     declaration_end, relation_kind, stated_parameters, token_relation_classes, Statement,
 };
-use super::scalars::FeatureObjectNames;
+use super::scalars::FeatureObjects;
 use super::{is_class_token, RELATION_INSTANCE_ID_PREFIX, SKETCH_POINT_TOLERANCE};
 use crate::archive::compound_opening;
 use crate::classification::{native_object_class, NativeClassKind};
-use crate::history::classify::HistoryMetadata;
 use crate::layout::feature_input_scalar_class_prefix as class_prefix;
 use crate::layout::feature_input_shifted_scalar_trailer as shifted_trailer;
 use crate::records::operand_tag::NativeOperandTag;
@@ -17,7 +17,7 @@ use crate::records::{
     FeatureInputScalar, FeatureInputScalarRole,
 };
 use crate::writer::native::streams::MILLIMETRES_PER_METRE;
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::{HashMap, HashSet};
@@ -31,27 +31,18 @@ pub(super) fn feature_intervals(
     histories: &[crate::records::FeatureHistory],
     lane: &FeatureInputLane,
 ) -> Vec<(u64, Option<u64>, String)> {
-    let names = FeatureObjectNames::new(&lane.names);
-    let mut starts = Vec::new();
-    for history in histories {
-        let metadata = HistoryMetadata::new(&history.features);
-        for feature in &history.features {
-            if metadata.contains(feature) {
-                continue;
-            }
-            if let Some(name) = names.of(feature) {
-                starts.push((name.offset, feature.id.clone()));
-            }
-        }
-    }
-    starts.sort_unstable_by_key(|(left, _)| *left);
-    starts.dedup_by_key(|(offset, _)| *offset);
-    let mut intervals = Vec::new();
-    let mut starts = starts.into_iter().peekable();
-    while let Some((start, feature)) = starts.next() {
-        intervals.push((start, starts.peek().map(|(next, _)| *next), feature));
-    }
-    intervals
+    let metadata_ids = history_metadata_ids(histories);
+    let counted = histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|feature| !metadata_ids.contains(feature.id.as_str()));
+    FeatureObjects::among(counted, lane)
+        .intervals()
+        .map(|(start, end, feature)| {
+            let end = end.map(u64_from_index);
+            (u64_from_index(start), end, feature.id.clone())
+        })
+        .collect()
 }
 
 /// The interval that contains `offset`, if one does.
@@ -1038,10 +1029,7 @@ impl<'l> LaneForms<'l, '_> {
         let mut instances = Vec::new();
         let mut gates = HashMap::new();
         let mut claimed_scalar_refs = HashSet::new();
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         for (ordinal, group) in groups.into_iter().enumerate() {
             for (_, scalar) in &group.scalars {
                 claimed_scalar_refs.insert(scalar.id.as_str());

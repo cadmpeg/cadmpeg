@@ -284,12 +284,13 @@ pub(crate) fn mark_inferred_booleans(
 /// that no current state holds (§5.5). Returns the losses that name the
 /// unread results and the unstated face names.
 pub(crate) fn state_unproduced(
+    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     token: cadmpeg_ir::native::NativeToken,
     origins: current::Origins<'_>,
 ) -> Result<Vec<LossNote>, CodecError> {
     let assigned = current::assign(ir, token, origins);
-    let mut losses = Vec::from_iter(unbuilt::settle(ir)?);
+    let mut losses = Vec::from_iter(unbuilt::settle(ctx, ir)?);
     losses.extend(names::settle(ir)?);
     losses.extend(stored_losses(ir, &assigned.by_count));
     let Some(scope) = ir.design.scopes.first() else {

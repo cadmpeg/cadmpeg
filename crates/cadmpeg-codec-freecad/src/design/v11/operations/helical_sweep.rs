@@ -13,7 +13,7 @@ use crate::design::helical_sweep::{ReadHelicalSweep, ReadHelixMode};
 
 use super::{
     axis_frame, kinds, sloped, stated_boolean, BodyForm, Construction, ConstructionInput,
-    Dimension, FeatureOperation, InputReference, LossNote, NativeOption, SolidOutput, Stating,
+    FeatureOperation, InputReference, LossNote, NativeOption, SolidOutput, Stating,
 };
 
 /// The design sweep of `read`, and whether a stored operand is not in it. A

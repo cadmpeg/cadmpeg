@@ -20,29 +20,6 @@ fn affine_parameter_map_retains_identity_between_overflowing_spans() {
 }
 
 #[test]
-fn directed_cycle_detection_handles_long_branching_graphs_iteratively() {
-    let mut graph = (1..=100_000_u32)
-        .map(|sequence| (sequence, vec![sequence + 1]))
-        .collect::<BTreeMap<_, _>>();
-    graph.entry(50_000).or_default().push(100_001);
-    let mut visited = std::collections::BTreeSet::new();
-
-    assert!(!crate::entities::directed_cycle(
-        1,
-        &mut visited,
-        |sequence| graph.get(&sequence).into_iter().flatten().copied()
-    ));
-    assert_eq!(visited.len(), 100_001);
-
-    graph.insert(100_001, vec![50_000]);
-    assert!(crate::entities::directed_cycle(
-        1,
-        &mut std::collections::BTreeSet::new(),
-        |sequence| graph.get(&sequence).into_iter().flatten().copied()
-    ));
-}
-
-#[test]
 fn diagnostic_error_text_keeps_a_non_resource_error() {
     assert_eq!(
         super::non_resource_error(cadmpeg_core::CodecError::Malformed("invalid source".into()))
@@ -109,7 +86,7 @@ fn invalid_entity_parameters_report_projection_losses() {
     }
 }
 
-fn curve_entry(sequence: u32) -> crate::directory::DirectoryEntry {
+pub(super) fn curve_entry(sequence: u32) -> crate::directory::DirectoryEntry {
     crate::directory::DirectoryEntry {
         source_offset: u64::from(sequence) * 80,
         label: *b"CURVE   ",

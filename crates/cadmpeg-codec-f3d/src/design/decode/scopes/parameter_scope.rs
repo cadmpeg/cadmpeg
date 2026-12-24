@@ -85,6 +85,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
 use crate::design::decode::canvas::typed_canvas_reference;
 use crate::design::decode::operands::construction_groups::RecordFrame;
+use crate::design::decode::property_block::PropertyBlock;
 use crate::design::decode::text::design_record_id;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -262,6 +263,7 @@ struct StreamScopeContext<'a> {
     records: &'a IndexedRecordOffsets,
     stream_types: &'a HashMap<u64, (&'a str, u32)>,
     class_types: &'a HashMap<u32, &'a crate::records::entity_header::SegmentType>,
+    operation_base: Option<u32>,
     axis_classes: &'a HashMap<u32, (&'a str, u32)>,
     body_owners: &'a HashMap<u32, Vec<TimelineBodyOwner>>,
     split_face_frames: &'a [crate::design::decode::meta::DesignPrimaryFrame<'a>],
@@ -427,6 +429,7 @@ fn read_streams(
             records: &records,
             stream_types: &stream_types,
             class_types: &class_types,
+            operation_base: super::position::operation_base_version(&class_types),
             axis_classes: &axis_classes,
             body_owners: &body_owners,
             split_face_frames: &split_face_frames,
@@ -512,6 +515,24 @@ fn read_streams(
             &mut losses,
         );
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
+        if mode == PrereqMode::FullDesign {
+            losses.extend(super::position::records_without_scope(
+                headers
+                    .iter()
+                    .filter(|header| {
+                        class_types
+                            .get(&header.class_tag.code())
+                            .is_some_and(|row| {
+                                row.type_guid
+                                    .as_str()
+                                    .eq_ignore_ascii_case(super::position::TYPE_GUID)
+                            })
+                    })
+                    .map(|header| header.record_index),
+                &out[stream_scope_start..],
+                &entry.name,
+            ));
+        }
     }
     Ok(DecodedParameterScopes {
         given_up,
@@ -569,13 +590,14 @@ fn decode_header_chunk(
                 }
             }
         }
-        let Some(mut scope) = parse_parameter_scope_with_type_guid(
+        let Some(mut scope) = parse_registered_parameter_scope(
             bytes,
             records,
             header.record_index,
             &header.class_tag,
             header.byte_offset,
             type_guid,
+            stream_ctx.operation_base,
         )?
         else {
             if let Some((tail_length, end)) =
@@ -723,13 +745,21 @@ fn decode_header_chunk(
         }
         if type_info.is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(super::position::TYPE_GUID))
         {
-            scope.captured_positions =
-                super::position::decode(ctx, bytes, records, &scope, stream_types)?;
-            if scope.captured_positions.is_none() {
-                losses.push(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
-                        "Position scope {} has no admitted captured-position envelope; the decoder retains its native scope.", scope.id
-                    )));
-            }
+            scope.captured_positions = super::position::decode(
+                ctx,
+                bytes,
+                records,
+                &scope,
+                stream_types,
+                stream_ctx.operation_base,
+            )?
+            .map(Box::new);
+            losses.extend(match &scope.captured_positions {
+                Some(positions) => super::position::assumptions(bytes, &scope, positions),
+                None => Some(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
+                    "Position scope {} has no admitted captured-position envelope, or its rows, joints and paths exceed the retained budget; the decoder retains its native scope.", scope.id
+                ))),
+            });
         }
         let normal = super::super::patch::surface_patch_normal(bytes, &scope, type_info);
         let selection =
@@ -1335,6 +1365,12 @@ fn decode_header_chunk(
                         })
                     },
                 )?;
+                losses.extend(super::assembly_v3::fixed_layout_losses(
+                    bytes,
+                    &scope,
+                    alignment,
+                    stream_types,
+                ));
             }
             if let Some(alignment) = construction
                 .as_mut()
@@ -1625,7 +1661,9 @@ pub(crate) fn has_duplicate_scope_keys(scopes: &[DesignParameterScope]) -> bool 
 /// companion suppression flag, it takes the flags of the latest earlier
 /// envelope that stores them before its own start. Groups are resolved in record order,
 /// so their notes and the first unresolved group are the same on every decode.
-/// An unresolved group remains an error.
+/// An unresolved group remains an error. Position envelopes without ordered
+/// references take no part in a group that has other envelopes, and an
+/// unresolved group of them alone is not decoded.
 pub(crate) fn admit_history_bound_scope_variants(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scopes: &mut Vec<DesignParameterScope>,
@@ -1643,6 +1681,35 @@ pub(crate) fn admit_history_bound_scope_variants(
     }
 
     for indices in groups.values() {
+        let without_references = indices
+            .iter()
+            .copied()
+            .filter(|index| super::position::has_no_references(&scopes[*index]))
+            .collect::<Vec<_>>();
+        let left_out = |count: usize| {
+            format!(
+                "{count} duplicate envelope(s) of Position record {} without ordered references were not decoded.",
+                scopes[indices[0]].record_index
+            )
+        };
+        let all_without_references = without_references.len() == indices.len();
+        let referenced;
+        let indices = if without_references.is_empty() || all_without_references {
+            indices
+        } else {
+            superseded
+                .tail_flags
+                .push(left_out(without_references.len()));
+            for index in &without_references {
+                admitted[*index] = false;
+            }
+            referenced = indices
+                .iter()
+                .copied()
+                .filter(|index| admitted[*index])
+                .collect::<Vec<_>>();
+            &referenced
+        };
         let [first, following @ ..] = indices.as_slice() else {
             continue;
         };
@@ -1757,6 +1824,13 @@ pub(crate) fn admit_history_bound_scope_variants(
                 superseded.tail_flags.push(note);
                 carried_flags.extend(carried.map(|flags| (later, flags)));
                 later
+            }
+            _ if all_without_references => {
+                superseded.tail_flags.push(left_out(indices.len()));
+                for index in indices {
+                    admitted[*index] = false;
+                }
+                continue;
             }
             _ => {
                 return Err(CodecError::Malformed(
@@ -1882,7 +1956,7 @@ pub(crate) struct SupersededScopeEnvelopes {
     /// effective preceding history state.
     pub(crate) primary_indexed: usize,
     /// One note for each record whose envelopes differ only in their tail
-    /// state bytes or lane flags.
+    /// state bytes or lane flags, or whose Position envelopes were not decoded.
     pub(crate) tail_flags: Vec<String>,
 }
 
@@ -2076,86 +2150,15 @@ fn strip_scope_variant_provenance(
     Ok(())
 }
 
-/// Skip the payload prologue at `at`: a leading-block presence byte, a property
-/// presence byte, and the property block that byte gates. The leading-block
-/// byte belongs to classes that write one, so this reader only steps over it.
+/// Skip the payload prologue at `at`: a leading-block presence byte and the
+/// property block. The leading-block byte belongs to classes that write one,
+/// so this reader only steps over it.
 pub(in crate::design::decode) fn payload_prologue(
     bytes: &[u8],
     at: usize,
     end: usize,
 ) -> Option<usize> {
-    read_payload_prologue(bytes, at, end).map(|prologue| prologue.end)
-}
-
-pub(super) struct PayloadPrologue {
-    pub(super) end: usize,
-    pub(super) property_count: u32,
-    pub(super) saved_hole_depth:
-        Option<crate::records::identity::Located<cadmpeg_ir::scalar::FiniteReal>>,
-}
-
-pub(super) fn read_payload_prologue(
-    bytes: &[u8],
-    at: usize,
-    end: usize,
-) -> Option<PayloadPrologue> {
-    fn graphic_ascii_at(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
-        let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-        if !(1..=64).contains(&length) {
-            return None;
-        }
-        let start = at.checked_add(4)?;
-        let end = start.checked_add(length)?;
-        let raw = bytes.get(start..end)?;
-        raw.iter().all(u8::is_ascii_graphic).then_some((raw, end))
-    }
-    let bytes = bytes.get(..end)?;
-    let mut cursor = at.checked_add(1)?;
-    let present = *bytes.get(cursor)?;
-    cursor = cursor.checked_add(1)?;
-    let count = match present {
-        0 => 0,
-        1 => {
-            let count = View::u32_le_at(bytes, cursor)?;
-            cursor = cursor.checked_add(4)?;
-            count
-        }
-        _ => return None,
-    };
-    if count > 16 {
-        return None;
-    }
-    let mut saved_hole_depth = None;
-    for _ in 0..count {
-        let (key, after_key) = graphic_ascii_at(bytes, cursor)?;
-        let (type_name, after_type) = graphic_ascii_at(bytes, after_key)?;
-        match type_name {
-            b"IntrinsicMetaTypeuint64" => {
-                View::u64_le_at(bytes, after_type)?;
-            }
-            b"IntrinsicMetaTypedouble" if key == b"SavedHoleDepthInNonDistanceExtentsCase" => {
-                let value =
-                    cadmpeg_ir::scalar::FiniteReal::try_from(View::f64_le_at(bytes, after_type)?)
-                        .ok()?;
-                if saved_hole_depth
-                    .replace(crate::records::identity::Located {
-                        value,
-                        offset: u64::try_from(after_type).ok()?,
-                    })
-                    .is_some()
-                {
-                    return None;
-                }
-            }
-            _ => return None,
-        }
-        cursor = after_type.checked_add(8)?;
-    }
-    (cursor <= end).then_some(PayloadPrologue {
-        end: cursor,
-        property_count: count,
-        saved_hole_depth,
-    })
+    Some(PropertyBlock::read(bytes.get(..end)?, at.checked_add(1)?)?.end())
 }
 
 /// Every indexed-record header that can open a parameter scope: a scope is
@@ -2435,6 +2438,28 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
     byte_offset: u64,
     type_guid: Option<&str>,
 ) -> Result<Option<DesignParameterScope>, CodecError> {
+    parse_registered_parameter_scope(
+        bytes,
+        records,
+        record_index,
+        class_tag,
+        byte_offset,
+        type_guid,
+        None,
+    )
+}
+
+/// Parse a scope with the type GUID of its class and the version of the
+/// operation base type.
+pub(super) fn parse_registered_parameter_scope(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    record_index: u32,
+    class_tag: &crate::records::references::DesignClassTag,
+    byte_offset: u64,
+    type_guid: Option<&str>,
+    operation_base: Option<u32>,
+) -> Result<Option<DesignParameterScope>, CodecError> {
     (|| {
         let start = usize::try_from(byte_offset).ok()?;
         let paired_at = records.first_at_or_after(start.checked_add(11)?, record_index)?;
@@ -2485,6 +2510,14 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             };
             let kind = kind_view.to_owned_string();
             let selected = scope_feature_kind(&kind, type_family.as_ref());
+            // The null GUID of a Position suffix is not the scope's kind.
+            if kind == super::position::NULL_GUID
+                && selected
+                    .as_ref()
+                    .is_some_and(|kind| kind.as_str() == super::position::KIND)
+            {
+                continue;
+            }
             let kind = selected
                 .as_ref()
                 .map_or(kind.as_str(), scope::DesignFeatureKind::as_str);
@@ -2637,14 +2670,20 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         let mut reference_table = None;
         for count_at in start + 11..reference_table_end {
             let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
-            if !scope_reference_table_ends_at(
-                kind.as_str(),
-                start,
-                count_at,
-                count,
-                stride,
-                reference_table_end,
-            ) {
+            let empty_position_table = kind.as_str() == super::position::KIND
+                && history_state_id.is_none()
+                && count_at.checked_add(4) == Some(reference_table_end)
+                && super::position::empty_reference_table_at(bytes, count_at, operation_base);
+            if !empty_position_table
+                && !scope_reference_table_ends_at(
+                    kind.as_str(),
+                    start,
+                    count_at,
+                    count,
+                    stride,
+                    reference_table_end,
+                )
+            {
                 continue;
             }
             let first = count_at.checked_add(4)?;

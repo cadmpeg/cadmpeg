@@ -12,6 +12,8 @@ use serde_json::Value;
 use super::decode;
 use crate::test_support::test_archive::{archive_entries, rewrite_entry, CORE_OPERATIONS};
 
+mod build_order;
+mod helix_parameters;
 mod tool_payload;
 
 /// A document of objects `(name, type, properties)`, decoded.
@@ -21,6 +23,11 @@ fn document(objects: &[(&str, &str, &str)]) -> CadIr {
 
 /// A document with side entries.
 fn document_with(objects: &[(&str, &str, &str)], lists: &[(&str, &[u8])]) -> CadIr {
+    decode(&document_archive(objects, lists), DecodeDepth::Design)
+}
+
+/// The archive of a document of `objects` with the side entries `lists`.
+fn document_archive(objects: &[(&str, &str, &str)], lists: &[(&str, &[u8])]) -> Vec<u8> {
     let declared = objects
         .iter()
         .map(|(name, kind, _)| format!("<Object type=\"{kind}\" name=\"{name}\"/>"))
@@ -41,7 +48,7 @@ fn document_with(objects: &[(&str, &str, &str)], lists: &[(&str, &[u8])]) -> Cad
         "<Document SchemaVersion=\"4\" FileVersion=\"1\"><Objects Count=\"{count}\">{declared}</Objects><ObjectData Count=\"{count}\">{stored}</ObjectData></Document>"
     );
     let entries = [&[("Document.xml", document.as_bytes())], lists].concat();
-    decode(&archive_entries(&entries), DecodeDepth::Design)
+    archive_entries(&entries)
 }
 
 /// The entry of a list of `count` members.
@@ -688,67 +695,6 @@ fn a_part_helix_states_its_hand_and_its_cone() {
         helix["shape"]["value"]["law"]["value"]["pitch"],
         json!({"kind": "parameter", "value": "fcstd:design:parameter#Object:Pitch"})
     );
-}
-
-/// The number that parameter `name` of feature `object` caches.
-fn cached(ir: &CadIr, object: &str, name: &str) -> Option<f64> {
-    let id = format!("fcstd:design:parameter#{object}:{name}");
-    let parameter = ir.design.parameters.iter().find(|p| p.id.as_str() == id)?;
-    match parameter.value {
-        Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => Some(value.get()),
-        _ => None,
-    }
-}
-
-#[test]
-fn a_helix_has_a_parameter_for_each_value_its_mode_drives() {
-    for (mode, driven) in [
-        (0, &["Pitch", "Height"][..]),
-        (1, &["Pitch", "Turns"][..]),
-        (2, &["Height", "Turns"][..]),
-        (3, &["Height", "Turns", "Growth"][..]),
-    ] {
-        let ir = document(&[
-            SKETCH,
-            (
-                "Spring",
-                "PartDesign::AdditiveHelix",
-                &helix(mode, 10.0, ""),
-            ),
-        ]);
-        for (name, value) in [
-            ("Pitch", 4.0),
-            ("Height", 10.0),
-            ("Turns", 2.5),
-            ("Growth", 2.0),
-        ] {
-            assert_eq!(
-                cached(&ir, "Spring", name),
-                driven.contains(&name).then_some(value),
-                "{mode} {name}"
-            );
-        }
-    }
-}
-
-#[test]
-fn a_helix_value_its_mode_does_not_drive_keeps_its_binding_as_a_parameter() {
-    let engine = property(
-        "ExpressionEngine",
-        "ExpressionEngine",
-        "<ExpressionEngine count=\"1\"><Expression path=\"Turns\" expression=\"5 / 2\"/></ExpressionEngine>",
-    );
-    let ir = document(&[
-        SKETCH,
-        (
-            "Spring",
-            "PartDesign::AdditiveHelix",
-            &helix(0, 10.0, &engine),
-        ),
-    ]);
-    assert_eq!(cached(&ir, "Spring", "Turns"), Some(2.5));
-    let law = &operation(&ir, "Spring")["value"]["helix"]["shape"]["value"]["law"];
-    assert_eq!(law["kind"], json!("pitch_height"));
 }
 
 #[test]

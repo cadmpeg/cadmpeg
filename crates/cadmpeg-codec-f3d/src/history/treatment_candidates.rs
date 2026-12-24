@@ -3,7 +3,7 @@
 
 use super::body_closures::stable_ref;
 use super::treatment_index::TreatmentCache;
-use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
+use crate::history_records::AsmHistoricalTopology;
 use std::collections::{HashMap, HashSet};
 
 type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
@@ -333,49 +333,6 @@ pub(super) fn treatment_face_supports(
         selected.push((inserted, carrier, supports, complete));
     }
     selected
-}
-
-pub(super) fn face_boundary_edge_index(
-    topology: &AsmHistoricalTopology,
-) -> FastMap<i64, FastSet<i64>> {
-    fn unique_relations(relations: &[AsmHistoricalRelation]) -> FastMap<i64, Option<&[i64]>> {
-        let mut out = FastMap::<i64, Option<&[i64]>>::default();
-        for relation in relations {
-            out.entry(relation.owner_ref)
-                .and_modify(|members| *members = None)
-                .or_insert(Some(&relation.member_refs));
-        }
-        out
-    }
-    let face_loops = unique_relations(&topology.face_loops);
-    let loop_coedges = unique_relations(&topology.loop_coedges);
-    let mut coedge_edges = FastMap::<i64, Option<i64>>::default();
-    for coedge in &topology.coedge_topology {
-        coedge_edges
-            .entry(coedge.coedge)
-            .and_modify(|edge| *edge = None)
-            .or_insert(Some(coedge.edge));
-    }
-    let mut boundaries = FastMap::default();
-    'faces: for face in &topology.faces {
-        let Some(loops) = face_loops.get(face).copied().flatten() else {
-            continue;
-        };
-        let mut edges = FastSet::default();
-        for loop_slot in loops {
-            let Some(coedges) = loop_coedges.get(loop_slot).copied().flatten() else {
-                continue 'faces;
-            };
-            for coedge in coedges {
-                let Some(edge) = coedge_edges.get(coedge).copied().flatten() else {
-                    continue 'faces;
-                };
-                edges.insert(edge);
-            }
-        }
-        boundaries.insert(*face, edges);
-    }
-    boundaries
 }
 
 pub(super) fn unique_face_carriers(topology: &AsmHistoricalTopology) -> FastMap<i64, Option<i64>> {

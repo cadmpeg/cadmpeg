@@ -24,7 +24,8 @@ fn document(stored: f64, formula: &str, cells: &[(String, String)]) -> String {
     let cells = cells
         .iter()
         .map(|(address, content)| format!(r#"<Cell address="{address}" content="{content}"/>"#))
-        .collect::<String>();
+        .collect::<Vec<_>>()
+        .concat();
     format!(
         r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2"><Object name="Sheet" type="Spreadsheet::Sheet"/><Object name="Box" type="Part::Box"/></Objects>

@@ -14,14 +14,15 @@ impl<'a> SourcedFeature<'a> {
     /// `feature` with the source it states, or else the one that the lane of
     /// `names` gives its object.
     fn in_lane(feature: &'a Feature, names: &FeatureObjectNames<'_>) -> Self {
-        let source = feature.source_id.or_else(|| {
-            names
-                .of(feature)?
-                .object_id
+        let mut sourced = Self::from(feature);
+        if feature.source_id.is_none() && feature.names_object() {
+            sourced.source = names
+                .of(feature)
+                .and_then(|name| name.object_id)
                 .and_then(ObjectId::value)
-                .and_then(FeatureSource::from_value)
-        });
-        Self { feature, source }
+                .and_then(FeatureSource::from_value);
+        }
+        sourced
     }
 
     pub(crate) fn source_value(self) -> Option<u32> {
@@ -33,7 +34,7 @@ impl<'a> From<&'a Feature> for SourcedFeature<'a> {
     fn from(feature: &'a Feature) -> Self {
         Self {
             feature,
-            source: feature.source_id,
+            source: feature.source_id.filter(|_| feature.names_object()),
         }
     }
 }

@@ -153,7 +153,15 @@ pub(in crate::families::standard::decode) fn ranges(
         else {
             continue;
         };
-        if surface_revolution_axis(surface).is_none() {
+        if !matches!(
+            surface,
+            SurfaceGeometry::Solved(
+                SolvedSurfaceGeometry::Cylinder(_)
+                    | SolvedSurfaceGeometry::Cone(_)
+                    | SolvedSurfaceGeometry::Torus(_)
+                    | SolvedSurfaceGeometry::Sphere(_)
+            )
+        ) {
             continue;
         }
         for boundary in face_topology.boundaries() {
@@ -253,14 +261,16 @@ pub(in crate::families::standard::decode) fn ranges(
                 continue;
             };
             // A sphere states no axis, so azimuth on it is not a boundary relation.
-            if matches!(
-                surface,
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_))
-            ) {
+            let SurfaceGeometry::Solved(solved) = surface else {
                 continue;
-            }
-            let Some((surf_origin, surf_axis, cyl_ref)) = surface_revolution_axis(surface) else {
+            };
+            let Some((surf_origin, surf_axis)) = solved.revolution_axis() else {
                 continue;
+            };
+            let (surf_origin, surf_axis) = (surf_origin.get(), *surf_axis.as_raw());
+            let cyl_ref = match solved {
+                SolvedSurfaceGeometry::Cylinder(cylinder) => Some(cylinder),
+                _ => None,
             };
             for boundary in face_topology.boundaries() {
                 let coedges = boundary.coedges();
@@ -1093,7 +1103,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
     >,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    use cadmpeg_ir::topology::Sense;
+    use cadmpeg_ir::topology::{PcurveUse, Sense};
     use std::f64::consts::{PI, TAU};
 
     struct IrFlip {
@@ -1634,10 +1644,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
         for &ci in &coedges_by_edge[ei] {
             let coedge = &mut ir.geometry.coedges[ci];
             if need_swap {
-                coedge.sense = match coedge.sense {
-                    Sense::Forward => Sense::Reversed,
-                    Sense::Reversed => Sense::Forward,
-                };
+                coedge.sense = coedge.sense.reversed();
             }
             coedge.use_curve = None;
             if coedge.pcurves.is_empty() {
@@ -1679,7 +1686,8 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                 None => None,
             };
             let mut kept_pcurves = Vec::new();
-            for mut usage in coedge.pcurves.drain(..) {
+            let against = coedge.sense == Sense::Reversed;
+            for usage in coedge.pcurves.drain(..) {
                 if let Some((ref geom, range, fit_tolerance, isoparametric)) = rebuilt {
                     if pcurve_use_count.get(&usage.pcurve).copied() == Some(1) {
                         if let Some(&pi) = pcurve_idx_by_id.get(&usage.pcurve) {
@@ -1696,16 +1704,11 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                                     fit_tolerance,
                                 );
                             annotations.derived(&usage.pcurve, "geometry")?;
-                            usage.parameter_range = (coedge.sense == Sense::Reversed)
-                                .then(|| {
-                                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-                                        [range[1], range[0]],
-                                    )
-                                })
-                                .transpose()
-                                .map_err(cadmpeg_core::CodecError::malformed)?;
-                            usage.isoparametric = isoparametric;
-                            kept_pcurves.push(usage);
+                            kept_pcurves.push(PcurveUse {
+                                isoparametric,
+                                ..PcurveUse::over(usage.pcurve, range, against)
+                                    .map_err(cadmpeg_core::CodecError::malformed)?
+                            });
                             continue;
                         }
                     }
@@ -2158,26 +2161,6 @@ fn merge_proposal_with_excess(
             bounds_excess,
             antipodal_inferred: false,
         }));
-}
-
-fn surface_revolution_axis(
-    surface: &SurfaceGeometry,
-) -> Option<(Point3, Vector3, Option<&CylinderSurface>)> {
-    match surface {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(c)) => {
-            Some((c.origin().get(), *c.frame().axis().as_raw(), Some(c)))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(c)) => {
-            Some((c.origin().get(), *c.frame().axis().as_raw(), None))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(t)) => {
-            Some((t.center().get(), *t.frame().axis().as_raw(), None))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(s)) => {
-            Some((s.center().get(), *s.frame().axis().as_raw(), None))
-        }
-        _ => None,
-    }
 }
 
 /// A point of a boundary loop that constrains one arc of that loop.
@@ -3333,6 +3316,13 @@ mod tests {
                 .code));
         // Coplanar planar cap pcurve must be rebuilt cleanly rather than dropped.
         assert_eq!(ir.geometry.coedges[4].pcurves.len(), 1);
+        assert_eq!(
+            crate::test_support::test_geometry::assert_pcurve_uses_follow_their_coedges(
+                &ir.geometry,
+                1.0e-9
+            ),
+            1
+        );
         let rebuilt = ir
             .geometry
             .pcurves
