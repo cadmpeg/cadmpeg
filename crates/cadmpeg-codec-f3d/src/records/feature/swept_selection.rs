@@ -11,6 +11,7 @@ use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_axis, AxisValue, "axis");
+cadmpeg_core::named_optional_field!(deserialize_axis_sense, DesignAxisSense, "axis_sense");
 cadmpeg_core::named_optional_field!(deserialize_profile, DesignSelectedProfile, "profile");
 
 /// The profile and the axis of a scope.
@@ -32,9 +33,30 @@ pub(crate) struct DesignSweptSelection {
         deserialize_with = "deserialize_axis"
     )]
     pub(crate) axis: Option<AxisValue>,
+    /// What the direction of `axis` is assumed from, where the profile shows
+    /// no side of the axis.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_axis_sense"
+    )]
+    pub(crate) axis_sense: Option<DesignAxisSense>,
     /// Whether the history shows the profile under an assumption.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) inferred: bool,
+}
+
+/// What the assumed direction of the axis of a partial revolution follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignAxisSense {
+    /// The side of the axis with most of the curves that the profile selection
+    /// names.
+    NamedCurves,
+    /// The side of the axis with most of the curves of the profile sketch.
+    SketchCurves,
+    /// The direction of the selected line.
+    SelectedLine,
 }
 
 /// The part of a sketch that a profile selects.

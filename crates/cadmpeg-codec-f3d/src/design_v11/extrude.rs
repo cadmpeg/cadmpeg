@@ -1335,6 +1335,34 @@ fn side_controls(
             spelling.name()
         )));
     }
+    let mut unread = Vec::new();
+    for (key, name, value) in [
+        (
+            cadmpeg_ir::codec_name!("f3d:first_side_target_option"),
+            "target option",
+            controls.target_option,
+        ),
+        (
+            cadmpeg_ir::codec_name!("f3d:second_side_extent_word"),
+            "second-side extent word",
+            controls.second_extent_word,
+        ),
+    ] {
+        if let Some(value) = value {
+            native_options.insert(
+                key,
+                NativeOption::Integer(Dimension::Literal(i64::from(value.get()))),
+            );
+            unread.push(format!("{name} {value}"));
+        }
+    }
+    if !unread.is_empty() {
+        losses.push(F3dLossCode::FeatureExtrudeSideControlAssumed.note(format!(
+            "Extrude {feature} assumes that {} does not change the stored extent in the {} spelling (DR-4683).",
+            unread.join(", "),
+            spelling.name()
+        )));
+    }
     if let Some(target) = controls.shape_target {
         losses.push(F3dLossCode::FeatureExtrudeShapeTargetOrdinalAssumed.note(format!(
             "Extrude {feature} reads the value {} at offset {} as a through-all extent; the bytes also spell a shape target at that scope-reference ordinal (DR-4208A).",

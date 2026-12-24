@@ -640,7 +640,9 @@ stores no measurement word? Which reading applies when the indexed parameter
 and the fixed lane store the same distance?
 
 **Known.** `f3d.md` §3.1 "In the current reference-aware layout, a one-sided
-direction" gives the measurement word of the current reference-aware layout.
+direction" gives the measurement word of the current reference-aware layout, and
+"A symmetric distance form of the shifted and compact legacy Extrude layouts"
+gives that of the legacy layouts.
 A symmetric `Extrude` without indexed parameters can store lane zero as `1.2`
 cm while its operation history holds planes `12` mm on each side of its Sketch
 plane, for example at `x = 138.5` mm and `x = 162.5` mm for a Sketch in the
@@ -2508,7 +2510,7 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Conflict.** None.
 
-**Note.** A complete neutral-loop match requires distinct identities. Revolve profiles resolve through stored loops or directed member rings. An ambiguous match or a match that requires an interpretation assumption retains the native selection with `feature.design-operand-native`.
+**Note.** A complete neutral-loop match requires distinct identities. Revolve profiles resolve through stored loops or directed member rings. An ambiguous match or a match that requires an interpretation assumption retains the native selection with `feature.design-operand-native`. A partial Revolve with an unresolved region states its axis line and an assumed axis direction, and reports `feature.revolve-axis-sense-assumed`.
 
 ### DR-125. Counted face-target recipe without a unique historical face
 
@@ -3465,7 +3467,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** Which source member tail fields select face groups or subsets of a mesh body?
 
-**Known.** A source member contains a body reference followed by a marked reference, a u32 word, two GUID texts, a second u32 word, and further bytes. A member that takes a whole body stores the words `1` and `2`. The decoder keeps both words. It reads a member with the words `1` and `2` of a `MeshReduce`, `MeshSmooth`, `MeshReverseNormals` or `MeshRemove` as its whole mesh body and reports `feature.mesh-source-whole-body-assumed`. For a member with another tail, it keeps the feature native and reports `feature.design-operand-omitted`. It retains the members of `Convert Mesh`; for other mesh operations it reports omitted membership with `feature.native-value-omitted` and keeps the feature native.
+**Known.** A source member contains a body reference followed by a marked reference, a u32 word, two GUID texts, a second u32 word, and further bytes. A member that takes a whole body stores the words `1` and `2`. The decoder keeps both words. It reads a member with the words `1` and `2` as its whole mesh body and reports `feature.mesh-source-whole-body-assumed`. For a member with another tail, it keeps the feature native and reports `feature.design-operand-omitted`.
 
 **Need.** Controlled saves with whole-body and face-group selections changed independently.
 
@@ -3477,253 +3479,141 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** Which mesh shell fields encode the wall direction, offset construction, corner continuation, and intersection settings?
 
-**Known.** The mesh shell scope names its thickness owner and source mesh. The decoder does not project a neutral mesh Shell input or thickness; it reports omitted fields with `feature.native-value-omitted` and keeps the feature native.
+**Known.** The mesh shell scope names its thickness owner and source mesh. The decoder states a mesh operation of the native kind `f3d:MeshShell` with the source mesh and the thickness.
 
 **Need.** Controlled saves that change each shell construction control independently.
 
 **Conflict.** None.
 
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
+**Note.** The decoder reports the native kind with `feature.design-operand-native`.
 
 ### MC-01. Mesh conversion controls
 
 **Question.** Which conversion control selects the organic method, and which construction settings do the wrapper control fields select?
 
-**Known.** Conversion control `1` selects the prismatic method and `3` selects the faceted method. An output wrapper stores a control byte before its body reference. The decoder retains `Convert Mesh` input wrappers in `out.sources` without projecting a typed conversion method or output wrapper controls; it reports omitted fields with `feature.native-value-omitted` and keeps the feature native.
+**Known.** Conversion control `1` selects the prismatic method and `3` selects the faceted method. An output wrapper stores a control byte before its body reference. The decoder states the faceted method, keeps another conversion control as the native option `f3d:mesh_convert_method`, and reports the output wrapper controls with `feature.native-value-omitted`.
 
 **Need.** Controlled saves with faceted, prismatic, and organic conversion methods and construction settings changed independently.
 
 **Conflict.** None.
 
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
-
 ### MC-02. Mesh conversion output envelope
 
 **Question.** Which format discriminator selects the optional four-byte control before the output count?
 
-**Known.** The two output-list forms contain two or six control bytes after the fixed u32. The output list is followed by eight zero bytes and the counted scope GUID. The decoder reads the unique envelope with this following prefix during scope validation and reports the optional envelope word as omitted with `feature.native-value-omitted`; the feature stays native.
+**Known.** The two output-list forms contain two or six control bytes after the fixed u32. The output list is followed by eight zero bytes and the counted scope GUID. The decoder reads the unique envelope with this following prefix during scope validation and reports the optional envelope word as omitted with `feature.native-value-omitted`.
 
 **Need.** Controlled saves across the producing application versions and operation settings that select each envelope.
 
 **Conflict.** None.
 
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
-
 ### MC-03. Mesh conversion geometry identities
 
 **Question.** Which historical tessellation and neutral result body does each conversion wrapper identify?
 
-**Known.** Each input wrapper names one mesh operation group. Each output wrapper stores a body GUID and body-record reference. The decoder retains input wrappers and their group/body references in `out.sources`; output wrapper GUIDs, controls, and body references are reported omitted with `feature.native-value-omitted` and the feature stays native.
+**Known.** Each input wrapper names one mesh operation group. Each output wrapper stores a body GUID and body-record reference. The decoder states the source mesh bodies that the input wrappers name; it reports the output wrapper GUIDs, controls, and body references as omitted with `feature.native-value-omitted`.
 
 **Need.** A controlled conversion with known input tessellations and output body identities, joined through the wrapper records and historical geometry states.
 
 **Conflict.** None.
 
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`. DR-504 tracks input member-tail selections.
+**Note.** DR-504 tracks input member-tail selections.
 
-### MC-04. Mesh combination selector three
+### MC-05. Mesh combination destination
 
-**Question.** Which result structure does mesh combination selector `3` create?
+**Question.** Which fields select the component that receives the result of a mesh combination?
 
-**Known.** The selector follows the mesh scope prefix. The decoder does not project a neutral mesh compound operation; it reports the combine controls and target/tool references as omitted with `feature.native-value-omitted` and keeps the feature native.
+**Known.** The control byte of a version-2 scope states whether the tool bodies are kept. A combine into a new component stores equal output-geometry and input-geometry references. The decoder reports a combine with equal references with `feature.design-operand-omitted`.
 
-**Need.** Controlled saves that distinguish preserved interior structures, ordered compound members, and the resulting mesh-body identity.
-
-**Conflict.** None.
-
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
-
-### MC-05. Mesh combination retention and destination
-
-**Question.** Which fields select tool retention and the result component of a mesh combination?
-
-**Known.** The version-2 prefix contains an additional control word. Both versions contain a control byte. The decoder does not project a neutral mesh Boolean or compound operation; it reports the combine controls and references as omitted with `feature.native-value-omitted` and keeps the feature native.
-
-**Need.** Controlled saves that change Keep Tools and New Component independently, with both scope versions.
+**Need.** One combine into the target component and one into a new component, with the records that name the result body compared.
 
 **Conflict.** None.
-
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
-
-### MS-01. Mesh separation method selector
-
-**Question.** Which Separate selector values identify shell and face-group partitioning?
-
-**Known.** Shell-correlated scopes store selector 0. A face-group-correlated scope stores 65536. The decoder does not project a neutral mesh separation method; it reports the separation scope bytes as omitted with `feature.native-value-omitted` and keeps the feature native.
-
-**Need.** Matched saves that change each method alone and distinguish method encoding from selection state.
-
-**Conflict.** Labels and body counts also vary between these scopes. The 131072 reading extrapolates the dialog choices. Separate control bytes before a narrower method field also fit the raw words.
-
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### MS-02. Mesh separation face-group scope
 
 **Question.** Which Separate fields select all groups or an ordered subset of groups?
 
-**Known.** The decoder does not project a neutral face-group scope; it reports the separation scope, source group, and source member bytes as omitted with `feature.native-value-omitted` and keeps the feature native.
+**Known.** Separation type `1` makes a body of each face group. The decoder keeps the type as the native option `f3d:mesh_separate_type`.
 
 **Need.** Matched All and Selected saves with known, independently varied group identities and historical triangle assignments.
 
-**Conflict.** An independent scope field or member-tail selection could carry the selection category. The unseen 131072 reading follows UI choice order while retaining the observed high-word spacing.
+**Conflict.** An independent scope field or member-tail selection could carry the selection category.
 
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`. DR-504 tracks general member-tail selection semantics.
-
-### MS-03. Mesh separation Multiple Bodies carrier and polarity
-
-**Question.** Which bytes encode Multiple Bodies, and which value enables it?
-
-**Known.** The stored eight-byte lanes hold zero bytes. The decoder does not project a neutral Multiple Bodies flag; it reports the separation scope bytes as omitted with `feature.native-value-omitted` and keeps the feature native.
-
-**Need.** Matched face-group saves that vary Multiple Bodies alone, including the inactive Shells state.
-
-**Conflict.** Reserved or count words, narrower flags, reversed word order or polarity, and different controls fit the same lane.
-
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
-
-### MS-04. Mesh separation Keep Body carrier and polarity
-
-**Question.** Which bytes encode Keep Body, and which value enables it?
-
-**Known.** The decoder does not project a neutral Keep Body flag; it reports the separation scope bytes as omitted with `feature.native-value-omitted` and keeps the feature native.
-
-**Need.** Matched saves that vary Keep Body alone across the separation methods and Multiple Bodies states.
-
-**Conflict.** Reserved or count words, narrower flags, reversed word order or polarity, and different controls fit the zero-filled lane.
-
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
+**Note.** DR-504 tracks general member-tail selection semantics.
 
 ### MS-05. Flagged Separate prefix applicability
 
 **Question.** Does Separate flag 1 insert the common mesh-family u32 prefix word?
 
-**Known.** Separate scopes establish flag 0 framing. The decoder parses flag 1 through the mesh-family insertion rule during validation, reports the separation scope bytes as omitted with `feature.native-value-omitted`, and keeps the feature native.
+**Known.** Separate scopes establish flag 0 framing. The decoder parses flag 1 through the mesh-family insertion rule, keeps the word as the native option `f3d:mesh_prefix_word`, and reports it with `feature.design-operand-native`.
 
 **Need.** A Separate save with flag 1 and checked scope, count and tail bounds.
 
 **Conflict.** A Separate-specific flag meaning could move the later fields differently.
 
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`. DR-372 tracks the inserted word's meaning.
+**Note.** DR-372 tracks the inserted word's meaning.
 
 ### MS-06. Separate reference roles and neutral identities
 
 **Question.** Which native references identify produced bodies, whole-mesh inputs and common-table associations?
 
-**Known.** Counted body records reference the Separate scope; source-group members reference different mesh bodies. The common table repeats the source group and a member. The decoder does not project neutral Separate input or output roles; it reports the separation scope, source group, and source member bytes as omitted with `feature.native-value-omitted` and keeps the feature native.
+**Known.** Counted body records reference the Separate scope; source-group members reference different mesh bodies. The common table repeats the source group and a member. The decoder states the mesh bodies of the source group as the source and reports the counted body references with `feature.native-value-omitted`.
 
 **Need.** Controlled source and result membership changes with independent body-identity and history joins.
 
 **Conflict.** Stored reference runs can describe cached or intermediate states. Native record identities and counts alone do not establish neutral result ownership.
 
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
-
 ### MS-07. Separate group and member auxiliary fields
 
 **Question.** What do the Separate auxiliary references, group role, two native identifiers and member words encode?
 
-**Known.** The group carries an auxiliary reference and a u64 role. A member carries an auxiliary reference, a word, two UTF-16 identifiers and two further words. The final word varies independently between source members. The decoder does not project these auxiliary fields; it reports the separation source group and member bytes as omitted with `feature.native-value-omitted` and keeps the feature native.
+**Known.** The group carries an auxiliary reference and a u64 role. A member carries an auxiliary reference, a word, two UTF-16 identifiers and two further words. The final word varies independently between source members. The decoder reports these auxiliary fields as omitted with `feature.native-value-omitted`.
 
 **Need.** Matched saves changing whole-mesh selection, selected groups, controls and serialization generation independently.
 
 **Conflict.** State, selection detail and serialization generation can each explain the varying word. Body references and these identifiers do not yet establish selected face-group names.
 
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`. DR-504 tracks selection-tail semantics across mesh operations.
+**Note.** DR-504 tracks selection-tail semantics across mesh operations.
 
 ### MS-08. Separate historical source geometry
 
 **Question.** How do Separate source-member bodies bind to historical tessellations and face-group assignments?
 
-**Known.** The decoder does not project a neutral Separate selection, face-group definition, or Shell control; it reports the separation source bytes as omitted with `feature.native-value-omitted` and keeps the feature native.
+**Known.** The decoder names each source mesh body by its record. A Separate scope stores null geometry references.
 
 **Need.** A history-aware join from source member records to geometry states and triangle-group identities.
 
 **Conflict.** Current displayed geometry can differ from the operation's input state.
 
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
-
 ### MC-06. Legacy mesh combination Boolean selectors
 
 **Question.** Which operations do version-1 mesh combination selectors `0`, `1`, and `2` select?
 
-**Known.** Both scope versions store an operation selector. The decoder does not project a neutral mesh Boolean operation for either version; it reports the combine controls as omitted with `feature.native-value-omitted` and keeps the feature native.
+**Known.** Both scope versions store an operation selector and a control byte. The decoder reads those of version `1` with the values of version `2` and reports `feature.mesh-combine-version-assumed`.
 
 **Need.** Version-1 saves with independently selected join, cut, and intersection operations.
 
 **Conflict.** None.
 
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
+### MC-07. Plane-cut matrix
 
-### MC-07. Plane-cut matrix orientation
+**Question.** What does the matrix of a plane cut move, and which convention, length unit, and coordinate space does it use?
 
-**Question.** Which matrix convention maps the plane-cut component run to its origin and normal?
+**Known.** The scope stores a counted run of sixteen f64 components, and its construction group selects the cutting plane. An identity matrix leaves the selected plane in its place, also in a component whose occurrence is translated. For another matrix, the decoder states no cutting plane, keeps the matrix and the selected plane as the native options `f3d:plane_cut_matrix` and `f3d:plane_cut_plane`, and reports `feature.design-operand-omitted`.
 
-**Known.** The scope stores a counted run of sixteen f64 components. The decoder does not project a neutral plane-cut frame; it reports the plane-cut matrix values as omitted with `feature.native-value-omitted` and keeps the feature native.
-
-**Need.** Controlled saves with independent translations and rotations around each axis.
+**Need.** Cuts whose plane is moved and turned in the cut dialog, and one in a component whose occurrence is rotated.
 
 **Conflict.** None.
 
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
+### MC-10. Kept side of a cut at a face or an origin plane
 
-### MC-08. Plane-cut translation units
+**Question.** Which side does a plane-cut trim keep where its cutting plane is a planar face or an origin plane?
 
-**Question.** Which length unit applies to plane-cut matrix translations?
+**Known.** With control byte `0`, a trim at a work plane keeps the piece on the side that the normal of the work plane points to, and with `1` the other piece. The decoder reads other cutting planes in the same way and reports `feature.mesh-cut-side-assumed`.
 
-**Known.** The decoder does not project a neutral plane-cut translation; it reports the plane-cut matrix values as omitted with `feature.native-value-omitted` and keeps the feature native.
-
-**Need.** Controlled saves with known translations and different display units.
+**Need.** Trims at a planar face and at each origin plane with Flip off.
 
 **Conflict.** None.
-
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
-
-### MC-09. Plane-cut coordinate space
-
-**Question.** Which coordinate space contains the plane-cut matrix?
-
-**Known.** The decoder does not project a neutral plane-cut frame; it reports the plane-cut matrix values as omitted with `feature.native-value-omitted` and keeps the feature native.
-
-**Need.** Controlled cuts in translated and rotated nested components.
-
-**Conflict.** None.
-
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
-
-### MC-10. Plane-cut retained side
-
-**Question.** Which control selects the retained half-space of a trim?
-
-**Known.** The scope stores one control byte after the fill selector. The decoder does not project a neutral plane-cut retained side; it reports the retained-side selector as omitted with `feature.native-value-omitted` and keeps the feature native.
-
-**Need.** Controlled trims that change Flip while keeping the plane and fill fixed.
-
-**Conflict.** None.
-
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
-
-### MC-11. Plane-cut face splitting selector
-
-**Question.** Which cut selector splits faces while retaining one mesh body?
-
-**Known.** Selectors zero and one select Trim and Split Body. The decoder does not project a neutral plane-cut mode; it reports the mode selector as omitted with `feature.native-value-omitted` and keeps the feature native.
-
-**Need.** A controlled Split Faces save with its cut selector isolated.
-
-**Conflict.** None.
-
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
-
-### MC-12. Plane-cut uniform fill selector
-
-**Question.** Which fill selector creates uniform closing faces?
-
-**Known.** Fill selectors zero and one select No Fill and Minimal. The decoder does not project a neutral plane-cut fill selector; it reports the fill selector as omitted with `feature.native-value-omitted` and keeps the feature native. Fill applies to Trim and Split Body.
-
-**Need.** Controlled saves that select each fill type while keeping the mesh, cut plane and cut type fixed.
-
-**Conflict.** None.
-
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### DR-373. Mesh body and collection-owner payload fields
 
@@ -3779,11 +3669,11 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-1030. Circular-pattern spacing control
 
-**Question.** Which spacing does a one-sided circular pattern over a partial turn, or a symmetric one over a full turn, use, and which bytes store the spacing and symmetric controls of a circular pattern whose payload does not read?
+**Question.** Which spacing does a one-sided circular pattern over a partial turn, or a symmetric one over a full turn, use, on which side does a symmetric pattern over a negative angle put its unpaired instance, and which bytes store the spacing and symmetric controls of a circular pattern whose payload does not read?
 
-**Known.** `f3d.md` §3.1 "A Design circular-pattern scope stores one seed operand group" gives the payload, its symmetric byte and Compute option, and the equal spacing of a one-sided full turn and of a symmetric partial turn whose payload reads. A pattern of six over a full turn places its instances at 60 degree steps, and a pattern of four over a quarter turn places them at 30 degree steps with the last at the total angle; both store Compute option `2` and the symmetric byte `0`. A symmetric pattern of five over a quarter turn places its instances at 22.5 degree steps from −45 to +45 degrees. A symmetric pattern of four over a quarter turn places them at 30 degree steps from −60 to +30 degrees about the stored axis direction. A one-sided partial turn, a symmetric full turn, a symmetric partial turn whose 130-byte axis record has the separator byte, a full turn whose 130-byte axis record has the separator byte and whose payload suppresses an instance, and every pattern whose payload does not read assume equal spacing (a partial turn: total angle divided by count minus one, the last instance at the total angle) and report `feature.circular-pattern-controls-assumed`. The note names equal spacing and, on a partial turn or a suppressed full turn with a 130-byte axis record, the separator byte, which is assumed not to reverse the direction of travel (DR-327): the suppressed keys name positions along that direction. A partial turn with an unread symmetric byte reports `feature.design-operand-omitted` for its distribution.
+**Known.** `f3d.md` §3.1 "A Design circular-pattern scope stores one seed operand group" gives the payload, its symmetric byte and Compute option, and the equal spacing of a one-sided full turn and of a symmetric partial turn whose payload reads. A pattern of six over a full turn places its instances at 60 degree steps, and a pattern of four over a quarter turn places them at 30 degree steps with the last at the total angle; both store Compute option `2` and the symmetric byte `0`. A symmetric pattern of five over a quarter turn places its instances at 22.5 degree steps from −45 to +45 degrees. A symmetric pattern of four over a quarter turn places them at 30 degree steps from −60 to +30 degrees about the stored axis direction. A symmetric pattern over a negative total angle assumes that the sign exchanges the two sides of the seed, and reports the same loss. A one-sided partial turn, a symmetric full turn, a symmetric partial turn whose 130-byte axis record has the separator byte, a full turn whose 130-byte axis record has the separator byte and whose payload suppresses an instance, a pattern whose total angle is above a full turn, and every pattern whose payload does not read assume equal spacing (a partial turn: total angle divided by count minus one, the last instance at the total angle) and report `feature.circular-pattern-controls-assumed`. The note names equal spacing and, on a partial turn or a suppressed full turn with a 130-byte axis record, the separator byte, which is assumed not to reverse the direction of travel (DR-327): the suppressed keys name positions along that direction. A partial turn with an unread symmetric byte reports `feature.design-operand-omitted` for its distribution.
 
-**Need.** Saves of one-sided partial turns over three instances with asymmetric seed geometry and of symmetric full turns with even and odd counts, with the stored result bodies, and saves of the patterns whose payload does not read, with the symmetric control and the instance angles changed separately.
+**Need.** Saves of one-sided partial turns over three instances with asymmetric seed geometry and of symmetric full turns with even and odd counts, and a symmetric partial turn of an even count over a negative angle, with the stored result bodies, and saves of the patterns whose payload does not read, with the symmetric control and the instance angles changed separately.
 
 **Note.** The raw distribution controls of an unread payload stay in the native payload.
 
@@ -3799,9 +3689,9 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** Which instance does each suppressed-instance key name in a symmetric circular pattern?
 
-**Known.** `f3d.md` §3.1 "A Design circular-pattern scope stores one seed operand group" gives the key `k + 1` of instance `k` of a one-sided pattern. A one-sided pattern of four instances over a quarter turn with instance two suppressed stores the single key `3`, and its result body lacks the instance at two steps from the seed. In a symmetric pattern of five instances over a partial turn, key `2` names the instance one step from the seed in the negative sense, and key `5` names the instance two steps in the positive sense. The decoder projects a symmetric pattern with suppressed instances (and any pattern with a 130-byte axis separator byte) with all its instances and charges `feature.design-operand-omitted`.
+**Known.** `f3d.md` §3.1 "A Design circular-pattern scope stores one seed operand group" gives the key `k + 1` of instance `k` of a one-sided pattern. A one-sided pattern of four instances over a quarter turn with instance two suppressed stores the single key `3`, and its result body lacks the instance at two steps from the seed. In a symmetric pattern of five instances over a partial turn, key `2` names the instance one step from the seed in the negative sense, and key `5` names the instance two steps in the positive sense. On a partial turn the decoder reads the keys in alternation between the two sides of the seed, the even keys in the negative sense, and charges `feature.circular-pattern-controls-assumed`. It projects a symmetric full turn with suppressed instances (and any pattern with a 130-byte axis separator byte) with all its instances and charges `feature.design-operand-omitted`.
 
-**Need.** Symmetric patterns with other counts, over a partial and a full turn, with suppressed instances on both sides of the seed.
+**Need.** Symmetric patterns with other counts, over a partial and a full turn, with suppressed instances on both sides of the seed, one of them with key `3` or `4`.
 
 ### DR-644. Atomic regions with holes
 
@@ -4093,9 +3983,9 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Question.** Which entities do extended circular-pattern axis selection runs select, and how do the 216-, 220-, and 241-byte forms determine their directed axes?
 
-**Known.** The decoder admits the 195- and 215-byte inline axis frames, the 220- and 221-byte frames with selection kind `8` as inline axes, and the 118-, 129-, and 130-byte identity forms. It retains the 195-byte and 221-byte precedence, gives a 215-byte frame the precedence of a 195-byte frame, and uses a 220-byte frame when those forms are absent. A 220-byte frame with control `7`, origin `(0, 0.175, 0)` cm and displacement `(0, 2.075, 0)` cm occurs in a pattern of count 20 over one turn and in patterns of count 2 over a quarter turn. The two bodies of such a quarter-turn pattern have centroids approximately `(4.3174141013582314, 14.75, 0)` mm and `(0, 14.75, -4.3174141013582314)` mm, a positive quarter turn about the stored axis. An extended frame carries an origin and displacement in the same positions as the rectangular-pattern direction frame. Three body instances over a quarter turn about a 221-byte frame with a Z displacement lie at 0, 45, and 90 degrees counterclockwise about that displacement. A 221-byte component-pattern frame can carry a unit X displacement and an origin at Z = 1.92 cm. The saved occurrence transforms of its pattern are positive quarter turns about that line. A 220-byte feature-pattern frame carries a Z displacement. Its seed holes occur in symmetric pairs, so positive and negative quarter turns yield the same saved hole set. A 241-byte body-pattern frame carries an X displacement and three consecutive selection references. Its total-angle owner stores a full turn. A 216-byte frame stores control `7` at offset 89 and three consecutive marked references at offsets 97, 108, and 119. The count of its pattern is two and the total angle is a quarter turn. A 215-byte frame stores the same three references and a unit displacement. Most vertices that a pattern of count three over a full turn adds repeat at thirds of a turn about the axis of its 215-byte frame, and none repeat at halves or quarters.
+**Known.** The decoder admits the 195- and 215-byte inline axis frames, the 220- and 221-byte frames with selection kind `8` as inline axes, the 221-byte frame also with entity kind `6` for a face, `9` for a circular edge, and `11` for a sketch circle or arc, and the 118-, 129-, and 130-byte identity forms. For an axis that no 220- or 221-byte frame stores, it assumes that a positive total angle turns counterclockwise about the stored displacement or about the direction of the historical carrier, and reports `feature.circular-pattern-controls-assumed` where the reversed sense places other instances: a pattern with a suppressed instance, or a partial turn that neither closes a full turn with one more step nor lies evenly on both sides of the seed. It retains the 195-byte and 221-byte precedence, gives a 215-byte frame the precedence of a 195-byte frame, and uses a 220-byte frame when those forms are absent. A 220-byte frame with control `7`, origin `(0, 0.175, 0)` cm and displacement `(0, 2.075, 0)` cm occurs in a pattern of count 20 over one turn and in patterns of count 2 over a quarter turn. The two bodies of such a quarter-turn pattern have centroids approximately `(4.3174141013582314, 14.75, 0)` mm and `(0, 14.75, -4.3174141013582314)` mm, a positive quarter turn about the stored axis. An extended frame carries an origin and displacement in the same positions as the rectangular-pattern direction frame. Three body instances over a quarter turn about a 221-byte frame with a Z displacement lie at 0, 45, and 90 degrees counterclockwise about that displacement. A 221-byte component-pattern frame can carry a unit X displacement and an origin at Z = 1.92 cm. The saved occurrence transforms of its pattern are positive quarter turns about that line. A 220-byte feature-pattern frame carries a Z displacement. Its seed holes occur in symmetric pairs, so positive and negative quarter turns yield the same saved hole set. A 241-byte body-pattern frame carries an X displacement and three consecutive selection references. Its total-angle owner stores a full turn. A 216-byte frame stores control `7` at offset 89 and three consecutive marked references at offsets 97, 108, and 119. The count of its pattern is two and the total angle is a quarter turn. A 215-byte frame stores the same three references and a unit displacement. Most vertices that a pattern of count three over a full turn adds repeat at thirds of a turn about the axis of its 215-byte frame, and none repeat at halves or quarters.
 
-**Need.** Bind each extended selection run to its selected entity. Compare the controls of the 216-, 220-, and 241-byte forms for three instances over a partial turn in each travel direction, with asymmetric seeds. Bind each instance to its saved BREP geometry.
+**Need.** Bind each extended selection run to its selected entity. Compare the controls of the 216-, 220-, and 241-byte forms for three instances over a partial turn in each travel direction, with asymmetric seeds. Compare the travel sense of a partial turn about a 195-, 215-, or 241-byte frame and about the historical carrier of an identity form. Bind each instance to its saved BREP geometry.
 
 **Conflict.** None.
 
@@ -4170,6 +4060,18 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 **Conflict.** One-sided through-all Extrudes store control word `0` or `2` in the same extent form, and the other fields of the extent form do not separate the two.
 
 **Note.** The decoder keeps each nonzero field in the native scope record and as a native option of the feature. It reads control prefix `1`, and control word `2` with other side extents or in the typed-reference and legacy shifted spellings, as through all, and charges `feature.extrude-side-control-assumed`. It charges the same loss for a block with thin flag `1` behind a nonzero control field of the second side. A field with a value outside `f3d.md` §3.1 leaves a reference-aware prologue unread on the first side, and on the second side with target option `1`. On the second side with target option `0` or in a typed-reference scope, and on the first side of a legacy shifted prologue, the decoder keeps the value and charges the same loss.
+
+### DR-4683. Target option and second extent word of a legacy Extrude
+
+**Question.** What does a nonzero target option of a through-next or through-all side encode in the shifted and compact legacy `Extrude` layouts? What does a nonzero word 13 bytes after the first-side extent of a one-sided form encode, and a word greater than `1` there in a symmetric distance form?
+
+**Known.** `f3d.md` §3.1 "A symmetric distance form of the shifted and compact legacy Extrude layouts" gives the places of both fields and their stated values. In the current reference-aware layout the word 13 bytes after the first-side extent is the second-side extent, and a one-sided form stores `0` in it.
+
+**Need.** One-sided legacy `Extrude` scopes that store a nonzero value in each field, with their evaluated extents.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the travel direction and the first-side extent, and keeps the value of the field in the native scope record and as a native option of the feature, with `feature.extrude-side-control-assumed`. It charges a target option other than `0` and `1` of a distance side in the same way where the distance tail does not read. Where the second-side extent lane is at offset 130 or 140, a word greater than `255` at offset 129 or 139 leaves the prologue unread, with `feature.extrude-prologue-unparsed`.
 
 ### DR-4208A. Shape target at scope-reference ordinal 4
 
@@ -4572,7 +4474,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** The user-facing tolerance is described as a proportion of mesh extent; the native parameter is dimensioned as length.
 
-**Note.** The design states no operation for these scopes and reports `feature.native-value-omitted`. The native records keep the method, the tolerance, the mesh references, the settings and the UUID run. A mesh import states the current mesh of a body whose GUID record a face-group scope names, also where an operation made an earlier state of that mesh, and reports `feature.mesh-import-state-assumed`. Where a mesh operation scope of `f3d.md` §3.1 made the current state itself, the import leaves that mesh to the operation. A mesh operation scope of another type version has the effect of a face-group scope on the import.
+**Note.** The decoder states a `GenerateFaceGroups` as a mesh operation of the native kind `f3d:GenerateFaceGroups` with the source mesh body, the method and the bounds, and reports `feature.design-operand-native`. For listed groups, a null first mesh reference and a bound whose parameter is not read, it reports `feature.design-operand-omitted`. It states no operation for a `CombineFaceGroups` and reports `feature.native-value-omitted`. The native records keep the method, the tolerance, the owner references of the bounds, the mesh references, the settings and the UUID run. A mesh import states the current mesh of a body whose GUID record a face-group scope names, also where an operation made an earlier state of that mesh, and reports `feature.mesh-import-state-assumed`. Where a mesh operation scope of `f3d.md` §3.1 made the current state itself, the import leaves that mesh to the operation. A mesh operation scope of another type version has the effect of a face-group scope on the import.
 
 ### DR-493. Partial PathPattern seed and placement semantics
 
@@ -5062,7 +4964,7 @@ A role-`0x4` group at the start of the ordered-reference table can thus hold bod
 
 **Question.** What does a nonzero opaque distance word encode? What does a nonzero word at the end of the distance tail of a typed one-sided or two-sided distance form encode? Does a thin-wall block with thin flag `1` keep its place behind the word in a scope with eleven-byte references?
 
-**Known.** Scopes with this word store a solid operation, a profile-plane start, and fixed distance and taper carriers. The word occurs in one-sided distance forms, and in typed symmetric distance forms whose tail holds a measurement. A typed two-sided distance form with face-extend option `2` stores `2` in this field and `2` in the place of its measurement word. The same form with face-extend option `0` stores `0` in both. A typed one-sided distance form stores `0` or `2` in the place of its measurement word, also with target option `0`. In every typed form, the word is nonzero only when the word that ends the distance tail is nonzero. A Join transition inserts an end cap at the stored distance. A Cut transition opens the material between the start plane and the existing end cap within the stored travel.
+**Known.** Scopes with this word store a solid operation, a profile-plane start, and fixed distance and taper carriers. The reading of the legacy shifted layouts takes the word with every start. The word occurs in one-sided distance forms, and in symmetric distance forms whose tail holds a measurement. A typed two-sided distance form with face-extend option `2` stores `2` in this field and `2` in the place of its measurement word. The same form with face-extend option `0` stores `0` in both. A typed one-sided distance form stores `0` or `2` in the place of its measurement word, also with target option `0`. In every typed form, the word is nonzero only when the word that ends the distance tail is nonzero. A Join transition inserts an end cap at the stored distance. A Cut transition opens the material between the start plane and the existing end cap within the stored travel.
 
 **Need.** Paired saves that vary this word and identify the Extrude setting or record that supplies it. A typed two-sided save for each face-extend option. A thin Extrude with this word in a scope with eleven-byte references.
 
@@ -5314,6 +5216,18 @@ A role-`0x4` group at the start of the ordered-reference table can thus hold bod
 **Conflict.** None.
 
 **Note.** The decoder gives the parameters to the joint, without a position, and charges one `parameter.joint-origin-owner-assumed` loss that names them. A joint scope with no decoded operand frame and no datum envelope can name the same `JointOrigin` scope; the decoder does not compare it. When another joint scope also names a `JointOrigin` scope with no timeline position, or another parameter of the stream has the name, the design omits the parameter. The source setting `f3d:role` keeps the source kind of each parameter. The neutral joint does not state the operand to which a group belongs.
+
+### DR-4352. Two-clause edge recipes outside one shared edge of one shared face
+
+**Question.** Which edge does a `SurfacePatch` or `SurfaceExtend` operand with the two-clause recipe tail select when its clauses share no edge ordinal or several face ordinals, when the shared edge does not bound the shared face, or when the shared face name has several faces? Do the clause ordinals count prefix operands or Design references, where an operand has several Design references? When the words of the tail also match the standard two-side grammar and the two rules select different edges, which edge is the selected one? Which edge does the operand select when the recipe prologue does not name exactly the shared edge and the one shared face? When a scope has no history state and the stream has several histories, which history does the operand of the tail name?
+
+**Known.** `f3d.md` §3.1 "An edge operand of a `SurfacePatch` or `SurfaceExtend` scope can use an alternate recipe tail" gives the tail and the rule for one shared edge and one shared face. The two grammars read the same ordinals differently: the clause ordinals are zero-based, and the first-side values are one-based. The counted-name standard prefix of §3.1 gives all names and Design references of one operand one recipe-program ordinal. The fields of a face-recipe node in the standard program (`f3d.md` §3.1 "The fields of an edge-recipe program after the sentinel") count prefix operands; no file shows that the clause ordinals of this tail count in the same way.
+
+**Need.** A `SurfaceExtend` and a `SurfacePatch` that each select one edge of a face with two or more faces around an end vertex of the edge, saved with the picked edge known; the same pick after an edit that splits the supporting face; the same pick after an edit that gives one name a second Design reference; an operand whose clauses share no edge ordinal, with the picked edge known; an operand whose words match both grammars where the two rules select different edges, with the picked edge known; an operand whose prologue does not name exactly the shared edge and the one shared face, with the picked edge known; and a `SurfaceExtend` scope without a history state in a design with two histories, with the picked edge known.
+
+**Conflict.** The rule for the historical edge of one operand counts Design references. The rule for a member of a `SurfacePatch` boundary path counts prefix operands. They read one ordinal as two different references when an earlier operand of the prefix has several Design references.
+
+**Note.** The two counts of a `SurfacePatch` stay as they are, and a `SurfacePatch` takes the edge of the tail without a test of the prologue. A `SurfaceExtend` operand takes no edge from the tail when the prefix has another form than the standard one, when an operand of the prefix has several names or Design references, when the shared face reference has several faces, or when the prologue does not name exactly the shared edge and the one shared face, and it keeps the edge of the standard rules when these rules select one. Its edge then has the losses of the standard rules. An edge that the operand takes from the tail charges `history.edge-selection-two-clause-tail-assumed`. In a scope without a preceding history state and with several terminal histories, the decoder assumes the one history in which the tail selects an edge, and the loss names this assumption. In a scope without a preceding history state, a `SurfaceExtend` operand also takes no edge from the tail when the tail selects an edge in several terminal states, when the standard rules take the terminal candidates from another state, when they select another edge in the state of the tail, or when the terminal states of two histories have the number of the state.
 
 ### DR-4360. Component Insert frames outside the generation map
 

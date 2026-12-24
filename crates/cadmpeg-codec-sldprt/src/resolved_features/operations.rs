@@ -129,8 +129,8 @@ fn extrusion_operation(class: Option<&str>, code: u32) -> Option<(BooleanOp, boo
             Some((BooleanOp::Join, false))
         }
         (None | Some("moCut_c" | "moICE_c"), 11)
-        | (Some("moICE_c"), 0 | 2 | 5 | 7 | 10 | 14 | 15 | 22_993) => Some((BooleanOp::Cut, false)),
-        (Some("moICE_c"), 1) => Some((BooleanOp::Cut, true)),
+        | (Some("moICE_c"), 0 | 2 | 7 | 10 | 14 | 15 | 22_993) => Some((BooleanOp::Cut, false)),
+        (Some("moICE_c"), 1 | 5) => Some((BooleanOp::Cut, true)),
         _ => None,
     }
 }

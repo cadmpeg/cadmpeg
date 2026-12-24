@@ -81,7 +81,8 @@ pub(crate) struct DesignGroupSelection {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) inferred: bool,
     /// Per-member alias or unresolved evidence, in member order; empty when
-    /// every member is an independent unique resolution.
+    /// no member has such evidence. A member without a slot and without
+    /// evidence keeps what its own operand selects.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) member_evidence: Vec<Option<DesignMemberEvidence>>,
 }
