@@ -994,8 +994,8 @@ const SEPARABLE_VALUES: usize = 16;
 
 /// The sum of the products `left[i] · right[j] · factor` over every pair,
 /// settled as [`ExactSignedSum::finish`] rounds it; [`LaneSum::Replay`] where
-/// a side has more than [`SEPARABLE_VALUES`] values or a value or partial sum
-/// that is not finite.
+/// a side has more than [`SEPARABLE_VALUES`] values, or a value, a partial sum
+/// or its error term that is not finite.
 ///
 /// The exact sum is `factor · (Σ left) · (Σ right)`. Each side is summed
 /// exactly into a short expansion, and only the products of the expansion
@@ -1033,8 +1033,8 @@ pub(crate) fn separable_product_sum(left: &[f64], right: &[f64], factor: f64) ->
 
 /// Write the exact sum of `values` into `terms` as a nonoverlapping
 /// expansion of nonzero components (Shewchuk's grow-expansion with zero
-/// elimination), and return its length; none where a value or a partial sum
-/// is not finite, or where `values` do not fit.
+/// elimination), and return its length; none where a value, a partial sum or
+/// its error term is not finite, or where `values` do not fit.
 fn expansion(values: &[f64], terms: &mut [f64; SEPARABLE_VALUES]) -> Option<usize> {
     if values.len() > SEPARABLE_VALUES {
         return None;
@@ -1048,7 +1048,7 @@ fn expansion(values: &[f64], terms: &mut [f64; SEPARABLE_VALUES]) -> Option<usiz
         let mut kept = 0;
         for at in 0..len {
             let (sum, error) = two_sum(carried, terms[at]);
-            if !sum.is_finite() {
+            if !sum.is_finite() || !error.is_finite() {
                 return None;
             }
             carried = sum;

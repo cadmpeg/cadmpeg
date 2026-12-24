@@ -235,6 +235,17 @@ why the saved list and shape have different counts.
 An admitted edge or vertex color array replaces the corresponding default color bindings on its
 indexed targets. The effective array appearances retain the default line width or point size.
 An empty or mismatched array leaves those default bindings in place.
+The default style comes from `LineColor` or `PointColor`, or from the diffuse color of `LineMaterial`
+or `PointMaterial` where the first is absent. A width or a size without a color is still an
+appearance.
+
+A list with several records on a shape without mapped faces is a count mismatch with the count 0.
+A Body with one material takes the list of its visible `Tip` only when both stored shapes have the
+same faces in the same order. The decoder charges that reading as an assumption.
+
+The material of a link with a true `OverrideMaterial` binds to the occurrences of the link as an
+outer appearance. Overrides of single elements remain native with a loss. The material UUID of an
+object is the physical-material token of its shape appearances; no stored density accompanies it.
 
 ## Exact location identity
 

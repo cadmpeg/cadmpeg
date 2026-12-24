@@ -667,12 +667,12 @@ pub(crate) fn typed_path_wrapper_gap(
     use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
     const PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
 
-    let registered = |index: u32| types.get(&u64::from(index));
+    let registered = |index: u32| types.get(u64::from(index));
     let locator_versions = if rigid_as_built_scope(scope) || compact_placement_as_built_scope(scope)
     {
         3..=3
     } else if super::decode::scopes::assembly_v3::registered(scope, types)
-        && registered(scope.record_index).is_some_and(|(_, version)| *version == 3)
+        && registered(scope.record_index).is_some_and(|(_, version)| version == 3)
         && path
             .checked_add(1)
             .is_some_and(|skipped| registered(skipped).is_none())
@@ -690,7 +690,7 @@ pub(crate) fn typed_path_wrapper_gap(
         .into_iter()
         .all(|(index, guid, versions)| {
             registered(index).is_some_and(|(type_guid, version)| {
-                versions.contains(version) && guid.eq_ignore_ascii_case(type_guid)
+                versions.contains(&version) && guid.eq_ignore_ascii_case(type_guid)
             })
         })
 }
@@ -1720,9 +1720,9 @@ pub(super) fn compact_as_built_relation_only(
     let older_joint = scope
         .record_index
         .checked_sub(1)
-        .and_then(|index| stream_types.get(&u64::from(index)))
+        .and_then(|index| stream_types.get(u64::from(index)))
         .is_some_and(|(guid, version)| {
-            *version == 4 && guid.eq_ignore_ascii_case(super::decode::joint_motion::JOINT_TYPE_GUID)
+            version == 4 && guid.eq_ignore_ascii_case(super::decode::joint_motion::JOINT_TYPE_GUID)
         });
     older_joint
         || matches!(

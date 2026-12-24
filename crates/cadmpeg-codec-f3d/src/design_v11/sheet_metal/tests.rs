@@ -22,6 +22,7 @@ mod bend;
 mod bend_radius;
 mod contour;
 mod convert;
+mod width;
 
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
 const SETTINGS: u32 = 150;
@@ -373,6 +374,8 @@ fn face_over_a_sketch() -> (Document, cadmpeg_ir::design::ids::SketchId) {
     });
     let operand = DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
         sketch_absent: false,
+        text_record_index: None,
+        selection_unread: false,
         scope_reference_ordinal: 1,
         record_index: 102,
         byte_offset: 300,

@@ -236,6 +236,28 @@ fn a_component_path_from_before_a_move_into_a_component_gives_no_pose() {
     }
 }
 
+/// The operation table of the copy has a path of references and ends at the
+/// last captured pose.
+#[test]
+fn the_component_path_of_a_nested_copy_decides_against_its_operation_table() {
+    let result = decoded(include_bytes!(
+        "../../../../corpus/f3d/occurrence_nested_copy_moved.f3d"
+    ));
+    assert_placements(
+        &result,
+        &[
+            ("Outer", [100.0, 0.0, 0.0], Y, MINUS_X),
+            ("Leaf", [0.0, 0.0, 7.0], X, Y),
+            ("Leaf (1)", [5.0, 30.0, 9.0], X, Y),
+        ],
+    );
+    let overruled = result.report().losses.iter().any(|loss| {
+        loss.code == F3dLossCode::OperationPoseNative.kind()
+            && loss.message.contains("takes precedence")
+    });
+    assert!(overruled);
+}
+
 fn messages(result: &cadmpeg_ir::DecodeResult, code: F3dLossCode) -> Vec<&str> {
     result
         .report()

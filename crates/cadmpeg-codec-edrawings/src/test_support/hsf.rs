@@ -33,25 +33,39 @@ pub(crate) fn translation(t: [f32; 3]) -> [f32; 12] {
 }
 
 /// A record writer.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub(crate) struct Stream {
     bytes: Vec<u8>,
+    version: (u16, u16),
     solidworks: bool,
     short_image: bool,
 }
 
+impl Default for Stream {
+    fn default() -> Self {
+        Self {
+            bytes: Vec::new(),
+            version: (19, 10),
+            solidworks: false,
+            short_image: false,
+        }
+    }
+}
+
 impl Stream {
-    /// An empty stream of the re-saved grammar.
+    /// An empty stream of the `19.10` grammar.
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// An empty stream of `grammar`.
     pub(crate) fn of(grammar: Grammar) -> Self {
+        let version = grammar.version();
         Self {
             bytes: Vec::new(),
-            solidworks: grammar.solidworks_layout(),
-            short_image: grammar.short_image_header(),
+            version,
+            solidworks: matches!(version, (18 | 19, 0)),
+            short_image: version < (19, 0),
         }
     }
 
@@ -104,14 +118,41 @@ impl Stream {
         self
     }
 
-    /// The header block with `payload` bytes after the length.
-    pub(crate) fn header(&mut self, payload: usize) -> &mut Self {
+    /// The initial `0xbe` application-data block with an include path of
+    /// `include_len` bytes.
+    pub(crate) fn header(&mut self, include_len: usize) -> &mut Self {
+        let revision: u32 = match self.version {
+            (18, 0) => 44,
+            (19, 0) => 45,
+            _ => 51,
+        };
+        let mut payload = vec![0xbe];
+        payload.extend([0_u8; 4]); // four empty leading strings
+        payload.push(0); // flag0
+        payload.extend([0_u8; 64]); // matrix
+        payload.extend_from_slice(&revision.to_le_bytes());
+        payload.push(0); // flag1
+        payload.extend([0_u8; 16]); // opaque words
+        payload.push(u8::try_from(include_len).unwrap());
+        payload.extend(std::iter::repeat_n(b'a', include_len));
+        payload.push(16);
+        payload.extend([0_u8; 16]); // blob0
+        payload.push(16);
+        payload.extend([0_u8; 16]); // blob1
+        payload.push(0); // configuration
+        payload.extend([0_u8; 2]); // opaque flags
+        let rev_text = format!("{revision};");
+        payload.push(u8::try_from(rev_text.len()).unwrap());
+        payload.extend_from_slice(rev_text.as_bytes());
+        payload.push(0); // opaque flag
+        payload.push(24);
+        payload.extend([0_u8; 24]); // blob2
+        payload.extend([0_u8; 48]); // revision tail
+        let deficit = 1 + usize::from(include_len == 0);
+        let declared = u32::try_from(payload.len() - deficit).unwrap();
         self.bytes.push(b'[');
-        self.bytes
-            .extend_from_slice(&u32::try_from(payload).unwrap().to_le_bytes());
-        let slack = if self.solidworks { 2 } else { 1 };
-        self.bytes
-            .extend(std::iter::repeat_n(0xbe, payload + slack));
+        self.bytes.extend_from_slice(&declared.to_le_bytes());
+        self.bytes.extend_from_slice(&payload);
         self.bytes.push(b']');
         self
     }
@@ -281,10 +322,10 @@ impl Stream {
     }
 
     /// An `R` attribute with mask `[0x00001000]`; with mask `[0x00100000]`
-    /// and two default pairs in a `SolidWorks` stream.
+    /// and 36 default pairs in a `SolidWorks` stream.
     pub(crate) fn r_attribute(&mut self) -> &mut Self {
         if self.solidworks {
-            return self.solidworks_r_run(2);
+            return self.solidworks_r_run(36);
         }
         self.raw(&[b'R', 0x00, 0x10, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00])
     }
@@ -431,7 +472,7 @@ impl Stream {
             self.bytes.extend_from_slice(&163_u32.to_le_bytes());
         }
         self.pstr("tex");
-        self.raw(&[0, 2, 0, 0, 0, 2, 0, 0, 2]);
+        self.raw(&[2, 0, 0, 0, 2, 0, 0, 0, 2]);
         self.bytes
             .extend_from_slice(&u32::try_from(image.len()).unwrap().to_le_bytes());
         self.raw(image);
@@ -735,16 +776,18 @@ pub(crate) fn box_shells(size: [f32; 3]) -> Vec<Item> {
         .collect()
 }
 
-/// The range block of a shell with `vertices` vertices: `03 01 02`, two
-/// `(u, v)` pairs, `08`, and one 16-bit value per vertex.
+/// The vertex parameter block (attribute 3) of a shell with `vertices`
+/// vertices: `03 01 02`, minimum and maximum `(u, v)` bounds, `08`, and
+/// word-aligned 8-bit packed pairs.
 pub(crate) fn range_block(vertices: usize, v: [f32; 2]) -> Vec<u8> {
     let mut block = vec![3, 1, 2];
     for value in [0.0_f32, v[0], 0.0, v[1]] {
         block.extend_from_slice(&value.to_le_bytes());
     }
+    let packed = (2 * vertices).div_ceil(4) * 4;
     block.push(8);
-    block.extend_from_slice(&u32::try_from(2 * vertices).unwrap().to_le_bytes());
-    block.extend(std::iter::repeat_n(0xff, 2 * vertices));
+    block.extend_from_slice(&u32::try_from(packed).unwrap().to_le_bytes());
+    block.extend(std::iter::repeat_n(0xff, packed));
     block
 }
 

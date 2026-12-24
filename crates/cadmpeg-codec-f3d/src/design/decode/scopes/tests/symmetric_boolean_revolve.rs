@@ -135,7 +135,7 @@ fn a_symmetric_boolean_scope_reads_one_angle_for_both_sides() {
                 opposite_angle: None,
                 second_side: Some(DesignRevolveSecondSide {
                     symmetric: true,
-                    angle,
+                    angle: angle.into(),
                     angle_record_index: OPPOSITE,
                     angle_offset: 9340,
                 }),

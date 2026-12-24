@@ -187,7 +187,7 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
     .is_none());
 
     let previous_topology = AsmHistoricalTopology {
-        faces: vec![10, 11, 20],
+        faces: vec![10, 11, 20].into(),
         face_surfaces: vec![
             AsmHistoricalCarrierBinding {
                 entity: 10,
@@ -231,7 +231,7 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
     let current = state(
         2,
         Some(AsmHistoricalTopology {
-            faces: vec![20],
+            faces: vec![20].into(),
             ..Default::default()
         }),
         Some(1),
@@ -247,7 +247,7 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
     let mut unrelated_history = history.clone();
     unrelated_history.id = "f3d:other-history".into();
     crate::test_support::history::edit(&mut unrelated_history, 0, |topology, _| {
-        topology.faces = vec![30, 31, 40];
+        topology.faces = vec![30, 31, 40].into();
     });
     let histories = vec![history, unrelated_history];
     let scope_histories = HashMap::from([(scope.id.clone(), bound_history_id)]);
@@ -313,7 +313,7 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
         })
         .collect();
     let current_box = AsmHistoricalTopology {
-        faces: vec![30, 40, 50, 60],
+        faces: vec![30, 40, 50, 60].into(),
         ..AsmHistoricalTopology::default()
     };
     let box_histories = vec![crate::test_support::history::history(

@@ -41,7 +41,7 @@ pub(crate) fn decode_hidden_occurrences(
         let entities = stream_types
             .iter()
             .filter(|(_, (guid, _))| guid.eq_ignore_ascii_case(HIDDEN_OCCURRENCE_TYPE_GUID))
-            .filter_map(|(entity, _)| u32::try_from(*entity).ok())
+            .filter_map(|(entity, _)| u32::try_from(entity).ok())
             .collect::<BTreeSet<_>>();
         if entities.is_empty() {
             continue;
@@ -66,7 +66,7 @@ pub(crate) fn decode_hidden_occurrences(
                     crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
                 )
                     })
-                    .filter_map(|(entity, _)| u32::try_from(*entity).ok()),
+                    .filter_map(|(entity, _)| u32::try_from(entity).ok()),
             )
             .collect::<BTreeSet<_>>();
         let bytes = scan.entry_bytes(&entry.name)?;

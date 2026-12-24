@@ -55,28 +55,28 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 
 <!-- generated: ladder-table -->
 
-| Format                                            | Level |
-| ------------------------------------------------- | ----- |
-| Autodesk Inventor `.ipt` and `.iam`               | L3    |
-| ASM/ACIS bare `.sat`/`.smt`/`.smb`/`.sab` streams | L3    |
-| FreeCAD `.FCStd`                                  | L5    |
-| IGES                                              | L9    |
-| Rhino `.3dm`                                      | L3    |
-| SolidWorks `.sldprt`                              | L4    |
-| Fusion 360 `.f3d`                                 | L5    |
-| Siemens NX `.prt`                                 | L3    |
-| CATIA V5 `.CATPart`                               | L3    |
-| Creo Parametric `.prt`                            | L1    |
-| Creo View `.pvz`                                  | L3    |
-| SolidWorks eDrawings `.eprt` and `.easm`          | L2    |
-| Alibre Design `.AD_PRT` and `.AD_ASM`             | L4    |
-| OpenUSD layers                                    | L2    |
-| SolidCraft `.sc` and `.solidcraft`                | L5    |
-| STEP Part 21                                      | L8    |
-| Solid Edge `.par`, `.psm`, and `.asm`             | L2    |
-| IronCAD `.ics`                                    | L3    |
-| Onshape bundle                                    | L4    |
-| Parasolid transmit files                          | L0    |
+| Format                                             | Level |
+| -------------------------------------------------- | ----- |
+| Autodesk Inventor `.ipt` and `.iam`                | L3    |
+| ASM/ACIS bare `.sat`/`.smt`/`.smb`/`.sab` streams  | L3    |
+| FreeCAD `.FCStd`                                   | L5    |
+| IGES                                               | L9    |
+| Rhino `.3dm`                                       | L3    |
+| SolidWorks `.sldprt`                               | L4    |
+| Fusion 360 `.f3d`                                  | L5    |
+| Siemens NX `.prt`                                  | L3    |
+| CATIA V5 `.CATPart`                                | L3    |
+| Creo Parametric `.prt`                             | L1    |
+| Creo View `.pvz`                                   | L3    |
+| SolidWorks eDrawings `.eprt`, `.easm`, and `.edrw` | L2    |
+| Alibre Design `.AD_PRT` and `.AD_ASM`              | L4    |
+| OpenUSD layers                                     | L2    |
+| SolidCraft `.sc` and `.solidcraft`                 | L5    |
+| STEP Part 21                                       | L8    |
+| Solid Edge `.par`, `.psm`, and `.asm`              | L2    |
+| IronCAD `.ics`                                     | L3    |
+| Onshape bundle                                     | L4    |
+| Parasolid transmit files                           | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -483,9 +483,9 @@ Connected B-rep from `.ol` exact-geometry streams establishes L3. Absence of fea
 
 See [`formats/creo_view_pvz.md`](formats/creo_view_pvz.md) and [`formats/creo_view_pvz-open-items.md`](formats/creo_view_pvz-open-items.md).
 
-## SolidWorks eDrawings `.eprt` and `.easm`
+## SolidWorks eDrawings `.eprt`, `.easm`, and `.edrw`
 
-**Container:** ZIP package whose `eModel` member contains a HOOPS Stream Format (HSF) stream.
+**Container:** ZIP package (optionally preceded by a 92-byte archive prefix) whose `eModel` member contains a HOOPS Stream Format (HSF) stream, or a bare HSF model stream.
 
 <!-- generated: dialects edrawings -->
 
@@ -496,16 +496,20 @@ See [`formats/creo_view_pvz.md`](formats/creo_view_pvz.md) and [`formats/creo_vi
 | `edrawings:hsf-19-10` | detected               | none  |
 | `edrawings:hsf-18-00` | detected               | none  |
 | `edrawings:hsf-19-00` | detected               | none  |
+| `edrawings:hsf-20-90` | detected               | none  |
 | `edrawings:unknown`   | unclassified-recovered | none  |
 
 <!-- /generated: dialects edrawings -->
 
-Placed faceted bodies reconstructed from HSF display meshes establish L2 (`edrawings:hsf-19-10` for eDrawings viewer saves; `18-00`/`19-00` for SolidWorks direct exports).
+Placed faceted bodies reconstructed from HSF display meshes establish L2 (`edrawings:hsf-19-10`, `edrawings:hsf-20-90`, and `18-00`/`19-00` for SolidWorks direct exports).
 
 ### Read profile
 
-- **Container and geometry (Partial):** Lists ZIP members, inflates `eModel` under decode caps, classifies dialect from the header comment, and reconstructs faceted planar B-rep bodies in millimeters with colors, names, and display state (`edrawings/geometry.reconstructed-from-mesh`). Non-watertight shells become sheets (`edrawings/geometry.open-body`). Assemblies build shared part definitions, group definitions, and an occurrence tree with absolute placements.
-- **Known gaps:** No exact B-rep in source (`EDR-08`), materials/properties/lighting (`EDR-06`), unknown attribute masks (`EDR-07`), other stream versions (`EDR-04`), and face-group/override colors in `18-00`/`19-00` (`EDR-13`).
+- **Container and versions (Partial):** Lists the members of a ZIP package, with or without the archive prefix, or opens a bare HSF stream. Inflates the model stream under decode caps and classifies the dialect from its header comment. Any other version is read with the rules of `edrawings:hsf-19-10` and charged (`edrawings/source.dialect-unverified`).
+- **Geometry and assemblies (Partial):** Reconstructs faceted planar B-rep bodies in millimeters, with display meshes that carry the stored normals (`edrawings/geometry.reconstructed-from-mesh`). Shells that are not watertight become sheets (`edrawings/geometry.open-body`). Assemblies build shared part definitions, group definitions, and an occurrence tree with placements, names, and visibility. Configurations and display states transfer; bodies come from the active configuration.
+- **Appearance (Partial):** Transfers body and face-group colors, transparency, material channels, embedded textures with their coordinates, `materials.xml` fields, and occurrence and display-state overrides.
+- **Drawings and annotations (Partial):** Transfers sheets, views, curves, clips, layers, texts, and drawing images; 3D notes, dimensions, and hole markers; mass properties, file and node properties, and attachments.
+- **Known gaps:** The source holds no exact B-rep (`EDR-08`), and open shells are not closed or joined (`EDR-19`). Saved views, cameras, section planes, markups, exploded states, and animations are reported, not transferred. Drawings lack trimmed NURBS curves and ellipses with conjugate axes (`EDR-24`) and shaded view images (`EDR-25`), and the axis order of the sheet size is inferred (`EDR-22`). Scene lighting and custom file properties (`EDR-06`) and the faces that a dimension refers to (`EDR-28`) are not read.
 - **Write:** None.
 
 See [`formats/edrawings.md`](formats/edrawings.md) and [`formats/edrawings-open-items.md`](formats/edrawings-open-items.md).

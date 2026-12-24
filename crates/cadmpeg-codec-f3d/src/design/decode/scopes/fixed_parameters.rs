@@ -613,18 +613,6 @@ pub(super) fn unique_revolve_angle_owner<'a>(
     )
 }
 
-/// The opposite-side angle owner at local ordinal one that a Symmetric
-/// `Revolve` scope names; its angle can be zero.
-pub(super) fn opposite_revolve_angle_owner<'a>(
-    scope: &DesignParameterScope,
-    parameter_owners: &'a [DesignParameterOwner],
-    record_index: u32,
-) -> Option<&'a DesignParameterOwner> {
-    revolve_angle_owner(scope, parameter_owners, Some(record_index), 1, |angle| {
-        angle >= 0.0
-    })
-}
-
 /// The angle owner at local ordinal zero that a referenced-angle `Revolve`
 /// scope names; its angle can be negative.
 pub(super) fn referenced_revolve_angle_owner<'a>(
@@ -633,6 +621,16 @@ pub(super) fn referenced_revolve_angle_owner<'a>(
     record_index: u32,
 ) -> Option<&'a DesignParameterOwner> {
     revolve_angle_owner(scope, parameter_owners, Some(record_index), 0, |_| true)
+}
+
+/// The angle owner at local ordinal one that a `Revolve` scope to both sides
+/// names; its angle can be negative.
+pub(super) fn two_sides_revolve_angle_owner<'a>(
+    scope: &DesignParameterScope,
+    parameter_owners: &'a [DesignParameterOwner],
+    record_index: u32,
+) -> Option<&'a DesignParameterOwner> {
+    revolve_angle_owner(scope, parameter_owners, Some(record_index), 1, |_| true)
 }
 
 /// The zero-valued owner at local ordinal zero that a to-object `Revolve`

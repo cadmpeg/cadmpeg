@@ -245,6 +245,8 @@ pub(in crate::feature) fn selected(
 enum Treatment {
     Fillet,
     Chamfer,
+    /// A face draft, whose record is read only with an explicit selection.
+    Draft,
 }
 
 fn controls<'a>(
@@ -260,6 +262,7 @@ fn controls<'a>(
         Treatment::Chamfer => {
             crate::feature::chamfer::explicit_selection_controls(source, property)
         }
+        Treatment::Draft => true,
     }
 }
 
@@ -369,6 +372,7 @@ pub(crate) fn project(
         let treatment = match operation {
             Operation::Fillet { .. } => Treatment::Fillet,
             Operation::Chamfer { .. } => Treatment::Chamfer,
+            Operation::Draft { .. } => Treatment::Draft,
             _ => continue,
         };
         let token = source.identity.segment_token.as_str();
@@ -514,7 +518,7 @@ fn join_input_states(
         };
         if !matches!(
             operation,
-            Operation::Fillet { .. } | Operation::Chamfer { .. }
+            Operation::Fillet { .. } | Operation::Chamfer { .. } | Operation::Draft { .. }
         ) {
             continue;
         }

@@ -12726,12 +12726,36 @@ pub(crate) mod edge_flange_two_offset_wrapper {
     pub(crate) const MEMBER_COUNT_VALUE: u32 = 0x0000_0005;
     /// Stated value of `control` (`u32`). Spec §3.1.
     pub(crate) const CONTROL_VALUE: u32 = 0x0000_0001;
-    /// Offset of `middle_zero` (`bytes[2]`). Spec §3.1.
-    pub(crate) const MIDDLE_ZERO: usize = 87;
-    /// Offset of `nested` (`bytes[11]`). Spec §3.1.
-    pub(crate) const NESTED: usize = 89;
     /// Stated value of `closing_zero` (`u8`). Spec §3.1.
     pub(crate) const CLOSING_ZERO_VALUE: u8 = 0;
+}
+
+/// Byte offsets for the `edge_flange_full_edge_wrapper` record.
+///
+/// Spec §3.1. Record length 73 B.
+///
+/// ```text
+/// Offsets are relative to the indexed header with compact local references. An inline-type reference width shifts the following fields.
+/// ```
+pub(crate) mod edge_flange_full_edge_wrapper {
+    /// Stated value of `member_count` (`u32`). Spec §3.1.
+    pub(crate) const MEMBER_COUNT_VALUE: u32 = 0x0000_0001;
+    /// Stated value of `control` (`u32`). Spec §3.1.
+    pub(crate) const CONTROL_VALUE: u32 = 0x0000_0000;
+}
+
+/// Byte offsets for the `edge_flange_v7_prefix` record.
+///
+/// Spec §3.1.
+///
+/// ```text
+/// Offsets are relative to the primary indexed header of the scope. Extension byte `1` inserts a zero u32 before the miter flag.
+/// ```
+pub(crate) mod edge_flange_v7_prefix {
+    /// Offset of `zero_run` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `extension` (`u8`). Spec §3.1.
+    pub(crate) const EXTENSION: usize = 20;
 }
 
 /// Byte offsets for the `sheet_metal_contour_short_prefix` record.
