@@ -46,7 +46,7 @@ fn native_patch_edits_nurbs_surfaces_beside_untyped_surfaces() {
 
     let decoded = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
+            &mut Cursor::new(native_envelope_fixture(&sldprt_with_body(&body))),
             &DecodeOptions::default(),
         )
         .unwrap();
@@ -169,7 +169,10 @@ fn native_patch_edits_points_without_dropping_untyped_surfaces() {
     let mut source = sldprt_with_body(&body);
     source.extend(make_block(0x21, "Contents/Config-0-Deltas", &deltas));
     let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
     let moved = decoded.ir_mut().geometry.points[1].position().get();
@@ -293,7 +296,7 @@ fn native_patch_edits_analytic_carriers_beside_untyped_surfaces() {
 
     let decoded = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
+            &mut Cursor::new(native_envelope_fixture(&sldprt_with_body(&body))),
             &DecodeOptions::default(),
         )
         .unwrap();
@@ -527,7 +530,7 @@ fn opaque_curve_is_retained_and_does_not_block_point_edits() {
     let body = nodes.stream_body();
     let decoded = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
+            &mut Cursor::new(native_envelope_fixture(&sldprt_with_body(&body))),
             &DecodeOptions::default(),
         )
         .unwrap();

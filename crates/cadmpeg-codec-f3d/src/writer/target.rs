@@ -228,7 +228,7 @@ pub(crate) fn with_source_native<'c: 'a, 'a>(
                 &mut native.asm_histories,
             )?;
         }
-        if !compacted && !(needs_history_children && !headers_only(&native)) {
+        if !compacted && (!needs_history_children || headers_only(&native)) {
             return Ok(None);
         }
         let mut ir = ir.clone();

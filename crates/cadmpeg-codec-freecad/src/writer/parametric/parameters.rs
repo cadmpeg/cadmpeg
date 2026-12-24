@@ -339,10 +339,10 @@ impl Parameters {
         // A formula supplies its evaluated value, never its input cache.
         let table = parameter_table(
             &expressions,
-            |index, table| {
+            |index, expression| {
                 let quantity = quantity(index)
                     .ok_or_else(|| Unstated::NoForm("expected a typed numeric quantity".into()))?;
-                let expression = expressions[index].1.ok_or_else(|| {
+                let expression = expression.ok_or_else(|| {
                     Unstated::NoForm(match parameters[index].definition {
                         ParameterDefinition::Driven => "driven parameter".into(),
                         _ => "unsupported parameter definition".into(),
@@ -350,6 +350,9 @@ impl Parameters {
                 })?;
                 let (text, node) = formula_of(expression, &|target| rows.get(target).copied())
                     .map_err(Unstated::NoForm)?;
+                Ok((quantity, text, node))
+            },
+            |index, (quantity, text, node), table| {
                 let evaluated = evaluate(node, &mut |reference| {
                     let cell: &Cell = table.held(reference.local()?)?;
                     Some(Value::Number {

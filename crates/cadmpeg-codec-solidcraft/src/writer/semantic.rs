@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, View};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::edit_dropped_note;
 use cadmpeg_ir::codec::write::edits::{
@@ -104,7 +105,7 @@ fn edits(
         if parameter.definition == base.definition {
             continue;
         }
-        let name = base.name.as_ref().map(|name| name.as_str());
+        let name = base.name.as_ref().map(NonBlankString::as_str);
         let text = match name.filter(|name| records.contains(name)) {
             Some(name) => super::expression_text(before, parameter).map(|expression| Edit {
                 name: name.to_owned(),
@@ -258,15 +259,12 @@ pub(super) fn patch(
 
 const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 
-/// The document of a retained source file, and the file around it.
+/// A retained source file and its document.
 struct Source<'a> {
     document: Value,
-    file: File<'a>,
-}
-
-enum File<'a> {
-    Container(Package<'a>),
-    Json(&'a [u8]),
+    image: &'a [u8],
+    /// The container that holds the document; `None` for a bare document.
+    package: Option<Package<'a>>,
 }
 
 impl<'a> Source<'a> {
@@ -275,16 +273,18 @@ impl<'a> Source<'a> {
         let parse = |bytes: &[u8]| {
             cadmpeg_core::serde_erase::json::from_slice(bytes).map_err(|error| json_error(&error))
         };
-        if image.starts_with(b"PK") {
-            let package = Package::open(ctx, root)?;
-            return Ok(Self {
-                document: parse(package.member(ctx, DOCUMENT_MEMBER)?.window())?,
-                file: File::Container(package),
-            });
-        }
+        let package = image
+            .starts_with(b"PK")
+            .then(|| Package::open(ctx, root))
+            .transpose()?;
+        let document = match &package {
+            Some(package) => parse(package.member(ctx, DOCUMENT_MEMBER)?.window())?,
+            None => parse(image.strip_prefix(BOM).unwrap_or(image))?,
+        };
         Ok(Self {
-            document: parse(image.strip_prefix(BOM).unwrap_or(image))?,
-            file: File::Json(image),
+            document,
+            image,
+            package,
         })
     }
 
@@ -295,22 +295,23 @@ impl<'a> Source<'a> {
         edits: &[Edit],
         losses: &mut Vec<LossNote>,
     ) -> Result<Vec<u8>, CodecError> {
-        let Self { mut document, file } = self;
+        let Self {
+            mut document,
+            image,
+            package,
+        } = self;
         patch_params(&mut document, edits)?;
-        let package = match file {
-            File::Container(package) => package,
-            File::Json(image) => {
-                let mut out = Vec::new();
-                if image.starts_with(BOM) {
-                    out.extend_from_slice(BOM);
-                }
-                serde_json::to_writer_pretty(&mut out, &document)
-                    .map_err(|error| json_error(&error))?;
-                if image.ends_with(b"\n") {
-                    out.push(b'\n');
-                }
-                return Ok(out);
+        let Some(package) = package else {
+            let mut out = Vec::new();
+            if image.starts_with(BOM) {
+                out.extend_from_slice(BOM);
             }
+            serde_json::to_writer_pretty(&mut out, &document)
+                .map_err(|error| json_error(&error))?;
+            if image.ends_with(b"\n") {
+                out.push(b'\n');
+            }
+            return Ok(out);
         };
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         let mut dropped = 0_usize;

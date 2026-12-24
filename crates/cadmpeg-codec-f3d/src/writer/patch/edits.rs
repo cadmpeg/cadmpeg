@@ -15,7 +15,7 @@ use crate::records::{
     sketch_geometry::SketchCurveGeometry,
 };
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::record_edits::{edited_records, UnwritableEdit};
+use cadmpeg_ir::codec::write::record_edits::{edited_records, EditedRecords, UnwritableEdit};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -71,10 +71,6 @@ impl<'a> PatchNatives<'a> {
     }
 }
 
-/// The records of an arena that an edit changed, each with its id and its
-/// baseline record.
-type EditedRecords<'a, T> = Vec<(&'a str, &'a T, &'a T)>;
-
 /// Indexes both sides by the key of `entry`, and refuses with `changed_ids`
 /// unless the two sides hold the same keys.
 fn maps_by_id<'a, T, K: Ord, V>(
@@ -115,7 +111,7 @@ fn edited<'a, T: Clone + PartialEq, K: Ord + Display>(
     changed_ids: &str,
     changed_elsewhere: &str,
     restore: impl Fn(&mut T, &T) -> Result<(), CodecError>,
-) -> Result<Vec<(K, &'a T, &'a T)>, CodecError> {
+) -> Result<EditedRecords<'a, K, T>, CodecError> {
     edited_records(baseline, target, key, restore).map_err(|refused| match refused {
         UnwritableEdit::Records => CodecError::NotImplemented(changed_ids.into()),
         UnwritableEdit::Field(key) => {
@@ -197,7 +193,7 @@ pub(super) fn validate_edge_continuity_edits(
     let mut edits = BTreeMap::new();
     for (id, _, after) in edited(
         [baseline, target],
-        |metadata| metadata.id(),
+        cadmpeg_asm::brep::records::EdgeContinuity::id,
         "F3D edge-continuity regeneration requires the unchanged metadata-id set",
         "F3D edge-continuity edit changes structural fields",
         |rest, before| {
@@ -228,7 +224,7 @@ pub(super) fn validate_edge_ownership_edits(
     let mut edits = BTreeMap::new();
     for (id, _, after) in edited(
         [baseline, target_ownerships],
-        |ownership| ownership.id(),
+        cadmpeg_asm::brep::records::EdgeOwnership::id,
         "F3D edge-ownership regeneration requires the unchanged metadata-id set",
         "F3D edge-ownership edit changes structural fields",
         |rest, before| {
@@ -273,7 +269,7 @@ pub(super) fn validate_vertex_ownership_edits(
     let mut edits = BTreeMap::new();
     for (id, _, after) in edited(
         [baseline, target_native],
-        |metadata| metadata.id(),
+        cadmpeg_asm::brep::records::VertexOwnership::id,
         "F3D vertex-ownership regeneration requires the unchanged metadata-id set",
         "F3D vertex-ownership edit changes structural fields",
         |rest, before| {
@@ -323,7 +319,7 @@ pub(super) fn validate_face_sidedness_edits(
     let mut edits = BTreeMap::new();
     for (id, before, after) in edited(
         [baseline, target],
-        |metadata| metadata.id(),
+        cadmpeg_asm::brep::records::FaceSidedness::id,
         "F3D face-sidedness regeneration requires the unchanged metadata-id set",
         "F3D face-sidedness edit changes structural fields",
         |rest, before| {
@@ -386,7 +382,7 @@ pub(super) fn validate_tolerant_vertex_edits(
     }
     edited(
         [baseline_tails, target_tails],
-        |tail| tail.id(),
+        cadmpeg_asm::brep::records::TolerantVertexTail::id,
         "F3D tolerant-vertex regeneration requires the unchanged tail-id set",
         "F3D tolerant-vertex tail edit changes structural fields",
         |rest, before| {
@@ -536,7 +532,7 @@ pub(super) fn validate_tolerant_coedge_edits(
     let mut edits = BTreeMap::new();
     for (_, _, after) in edited(
         [baseline_parameters, target_parameters],
-        |parameters| parameters.id(),
+        cadmpeg_asm::brep::records::TolerantCoedgeParameters::id,
         "F3D tolerant-coedge regeneration requires the unchanged metadata-id set",
         "F3D tolerant-coedge edit changes structural fields",
         |rest, before| {
@@ -559,7 +555,7 @@ pub(super) fn validate_wire_topology_edits(
     let mut edits = BTreeMap::new();
     for (_, _, after) in edited(
         [baseline_wires, target_wires],
-        |wire| wire.id(),
+        cadmpeg_asm::brep::records::WireTopology::id,
         "F3D wire regeneration requires the unchanged metadata-id set",
         "F3D wire edit changes structural fields",
         |rest, before| {
@@ -1548,7 +1544,7 @@ pub(super) fn validate_transform_hint_edits(
     let mut edits = BTreeMap::new();
     for (_, _, after) in edited(
         [baseline, target],
-        |hints| hints.id(),
+        cadmpeg_asm::brep::records::TransformHints::id,
         "F3D transform-hint regeneration requires the unchanged metadata-id set",
         "F3D transform-hint edit changes structural fields",
         |rest, before| {
@@ -1581,7 +1577,7 @@ pub(in crate::writer) fn validate_body_native_key_edits(
     let mut edits = BodyNativeKeyEdits::default();
     for (id, before, after) in edited(
         [baseline, target],
-        |key| key.id(),
+        cadmpeg_asm::brep::records::BodyNativeKey::id,
         "F3D body-key regeneration requires the unchanged metadata-id set",
         "F3D body-key edit changes structural fields",
         |rest, before| {
@@ -2178,7 +2174,7 @@ fn collect_sketch_reference_edits(
 pub(super) fn edited_bodies<'a>(
     baseline: &'a CadIr,
     target: &'a CadIr,
-) -> Result<EditedRecords<'a, Body>, CodecError> {
+) -> Result<EditedRecords<'a, &'a str, Body>, CodecError> {
     edited(
         [&baseline.geometry.bodies, &target.geometry.bodies],
         |body| body.id.as_str(),
@@ -2285,7 +2281,7 @@ pub(super) fn validate_edge_range_edits(
 pub(super) fn edited_faces<'a>(
     baseline: &'a CadIr,
     target: &'a CadIr,
-) -> Result<EditedRecords<'a, Face>, CodecError> {
+) -> Result<EditedRecords<'a, &'a str, Face>, CodecError> {
     edited(
         [&baseline.geometry.faces, &target.geometry.faces],
         |face| face.id.as_str(),

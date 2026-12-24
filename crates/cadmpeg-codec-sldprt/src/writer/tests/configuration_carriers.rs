@@ -480,7 +480,7 @@ fn a_hidden_body_is_reported_as_written_shown() {
             .losses
             .iter()
             .any(|loss| {
-                loss.code.to_string() == "export:value.unwritable"
+                loss.code.local_code() == "value.unwritable"
                     && loss.message.contains("hidden")
                     && loss.message.contains(&body)
             })

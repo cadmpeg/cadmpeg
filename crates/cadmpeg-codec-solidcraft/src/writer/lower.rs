@@ -338,10 +338,11 @@ pub(super) fn lower_parameters(
         .collect::<Vec<_>>();
     let mut table = parameter_table(
         &expressions,
-        |index, _| {
-            let expression = expressions[index].1.ok_or("no expression")?;
+        |_, expression| {
+            let expression = expression.ok_or("no expression")?;
             expr::translate(expression, &names, &original_names, base)
         },
+        |_, rendered, _| Ok(rendered),
         |index, _| {
             let parameter = parameters[index];
             let text = cached_literal(parameter, configured.get(&parameter.id))?;

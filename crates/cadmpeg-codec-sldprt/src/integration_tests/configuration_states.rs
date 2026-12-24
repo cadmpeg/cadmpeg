@@ -401,7 +401,7 @@ fn an_edit_beside_a_coarser_configuration_patches_the_active_partition() {
     let mut partitions = outer_header();
     partitions.extend(make_block(0x20, "Contents/Config-0-Partition", &first));
     partitions.extend(make_block(0x21, "Contents/Config-1-Partition", &second));
-    let mut result = decode(two_configurations_of(partitions));
+    let mut result = decode(native_envelope_fixture(&two_configurations_of(partitions)));
     assert_eq!(
         Some(result.ir().tolerances.linear),
         cadmpeg_parasolid::precision::linear_precision(1.0e-6)

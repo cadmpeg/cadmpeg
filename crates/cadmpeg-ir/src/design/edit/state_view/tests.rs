@@ -377,7 +377,10 @@ fn a_usable_state_is_current_through_its_whole_chain() {
             })
     };
     let (one, two) = (position(2), position(3));
-    assert_eq!(usable(&ir, &[two.clone()]), Some(id("evaluation", 2)));
+    assert_eq!(
+        usable(&ir, std::slice::from_ref(&two)),
+        Some(id("evaluation", 2))
+    );
     assert_eq!(usable(&ir, &[position(7)]), None);
     assert_eq!(
         usable(&ir, &[position(7), two.clone(), one.clone()]),
@@ -387,15 +390,15 @@ fn a_usable_state_is_current_through_its_whole_chain() {
     for status in [EvaluationStatus::Stale, EvaluationStatus::Failed] {
         let mut stale = ir.clone();
         stale.design.evaluations[0].status = status;
-        assert_eq!(usable(&stale, &[one.clone()]), None);
-        assert_eq!(usable(&stale, &[two.clone()]), None);
+        assert_eq!(usable(&stale, std::slice::from_ref(&one)), None);
+        assert_eq!(usable(&stale, std::slice::from_ref(&two)), None);
         let mut stale = ir.clone();
         stale.design.scopes[0].current[0].status = status;
-        assert_eq!(usable(&stale, &[two.clone()]), None);
+        assert_eq!(usable(&stale, std::slice::from_ref(&two)), None);
     }
     let mut incomplete = ir.clone();
     incomplete.design.evaluations[0].content = None;
-    assert_eq!(usable(&incomplete, &[two.clone()]), None);
+    assert_eq!(usable(&incomplete, std::slice::from_ref(&two)), None);
     assert_eq!(
         ir.usable_state_at(
             &id("definition", 1),

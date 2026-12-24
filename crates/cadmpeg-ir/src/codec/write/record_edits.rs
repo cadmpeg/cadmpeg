@@ -15,8 +15,12 @@ pub enum UnwritableEdit<K, E> {
     Restore(E),
 }
 
+/// The records that an edit changed, each as its key, the source's record and
+/// the edited record.
+pub type EditedRecords<'a, K, T> = Vec<(K, &'a T, &'a T)>;
+
 /// The records of `after` that differ from the record of `before` with the
-/// same key, each as its key, the source's record and the edited record.
+/// same key.
 ///
 /// `restore` puts the source's value back into every field that the patch
 /// writes. A record that still differs then has an edit that the patch would
@@ -30,7 +34,7 @@ pub fn edited_records<'a, T, K, E>(
     after: &'a [T],
     key: impl Fn(&'a T) -> K,
     restore: impl Fn(&mut T, &T) -> Result<(), E>,
-) -> Result<Vec<(K, &'a T, &'a T)>, UnwritableEdit<K, E>>
+) -> Result<EditedRecords<'a, K, T>, UnwritableEdit<K, E>>
 where
     T: Clone + PartialEq,
     K: Ord,
@@ -54,7 +58,7 @@ fn edited<'a, T, K, E>(
     pairs: impl Iterator<Item = (&'a T, &'a T)>,
     key: impl Fn(&'a T) -> K,
     restore: impl Fn(&mut T, &T) -> Result<(), E>,
-) -> Result<Vec<(K, &'a T, &'a T)>, UnwritableEdit<K, E>>
+) -> Result<EditedRecords<'a, K, T>, UnwritableEdit<K, E>>
 where
     T: Clone + PartialEq,
 {
@@ -72,7 +76,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{edited_records, UnwritableEdit};
+    use super::{edited_records, EditedRecords, UnwritableEdit};
     use std::convert::Infallible;
 
     #[derive(Debug, Clone, PartialEq)]
@@ -90,7 +94,7 @@ mod tests {
     fn colours<'a>(
         before: &'a [Record],
         after: &'a [Record],
-    ) -> Result<Vec<(u32, &'a Record, &'a Record)>, UnwritableEdit<u32, Infallible>> {
+    ) -> Result<EditedRecords<'a, u32, Record>, UnwritableEdit<u32, Infallible>> {
         edited_records(
             before,
             after,

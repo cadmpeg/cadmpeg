@@ -5,6 +5,7 @@
 //! (f3d.md §3.1, "Feature item tail").
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::MissingStateForm;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -365,7 +366,7 @@ fn the_report_names_the_items_of_each_feature_and_what_the_base_feature_holds() 
             .features
             .iter()
             .map(|row| {
-                let names = row.target_features.iter().map(|name| name.as_str());
+                let names = row.target_features.iter().map(NonBlankString::as_str);
                 (
                     row.source_feature.to_string(),
                     row.outcome,
@@ -405,7 +406,7 @@ fn the_report_names_the_items_of_each_feature_and_what_the_base_feature_holds() 
     let extrude = FeatureId::mint(EXTRUDE).expect("identity grammar");
     assert_eq!(boundary.trigger_feature, fillet);
     assert_eq!(boundary.frozen_features, [extrude, fillet]);
-    assert_eq!(boundary.severed_features, [sketch.clone()]);
+    assert_eq!(boundary.severed_features, std::slice::from_ref(&sketch));
 
     let (ir, later, fillet) = rolled_back_after_the_extrude();
     let (report, _, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);

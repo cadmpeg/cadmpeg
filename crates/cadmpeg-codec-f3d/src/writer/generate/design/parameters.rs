@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::parameter_table::{parameter_table, NoExpression};
+use cadmpeg_ir::codec::write::parameter_table::{parameter_table, NoExpression, ParameterTable};
 use cadmpeg_ir::codec::write::{
     dependency_cycle_broken, edit_dropped, fit_dropped, parameter_flattened, parameter_renamed,
     record_residual_unavailable, value_unwritable,
@@ -400,8 +400,7 @@ pub(in crate::writer::generate) fn plan(
 }
 
 /// What the record of a user parameter states.
-struct Stated<'a> {
-    name: &'a str,
+struct Stated {
     form: Form,
     expression: String,
     unit: Option<UnitSymbol>,
@@ -477,28 +476,33 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
         .iter()
         .map(|(parameter, _)| (&parameter.id, parameter.definition.expression()))
         .collect::<Vec<_>>();
-    let table = parameter_table::<Stated<'_>, Unstated>(
+    let candidate_names = candidates
+        .iter()
+        .enumerate()
+        .map(|(index, (parameter, _))| (&parameter.id, names.of(index)))
+        .collect::<HashMap<_, _>>();
+    let name_of = |id: &ParameterId| {
+        let held = held.names.get(id).map(String::as_str);
+        held.or_else(|| candidate_names.get(id).copied())
+    };
+    let table = parameter_table(
         &expressions,
-        |index, table| {
-            let (parameter, form) = candidates[index];
-            let stated = |id: &ParameterId| table.held(id);
-            let name_of = |id: &ParameterId| {
-                held.names
-                    .get(id)
-                    .map(String::as_str)
-                    .or_else(|| Some(stated(id)?.name))
-            };
-            let Some(expression) = printed_expression(&parameter.definition, &name_of) else {
-                let reads = reference_ids(&parameter.definition);
-                return Err(if reads.into_iter().all(|id| name_of(id).is_some()) {
+        |index, _| {
+            let definition = &candidates[index].0.definition;
+            printed_expression(definition, &name_of).ok_or_else(|| {
+                let reads = reference_ids(definition);
+                if reads.into_iter().all(|id| name_of(id).is_some()) {
                     Unstated::NoForm
                 } else {
                     Unstated::ReadsUnwritten
-                });
-            };
+                }
+            })
+        },
+        |index, expression, table: &ParameterTable<'_, Stated, _>| {
+            let (parameter, form) = candidates[index];
             let value_of = |id: &ParameterId| {
                 held.values.get(id).cloned().or_else(|| {
-                    let stated = stated(id)?;
+                    let stated = table.held(id)?;
                     Some(Value::Number {
                         value: FiniteReal::new(stated.canonical)?,
                         quantity: stated.form.quantity(),
@@ -515,7 +519,6 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
                 return Err(Unstated::Unbounded);
             }
             Ok(Stated {
-                name: names.of(index),
                 form,
                 expression,
                 unit: form.unit(parameter.unit.as_ref()),
@@ -529,7 +532,6 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
                 .into_iter()
                 .find_map(|unit| Some((unit, expression::quantity_literal(canonical, unit)?)))?;
             Some(Stated {
-                name: names.of(index),
                 form,
                 expression,
                 unit,
@@ -565,8 +567,8 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
     }
     for row in table.rows {
         let (parameter, form) = candidates[row.index];
+        let name = names.of(row.index);
         let Stated {
-            name,
             expression: text,
             unit,
             canonical,

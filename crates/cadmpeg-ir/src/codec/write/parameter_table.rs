@@ -65,15 +65,17 @@ impl<T, R> ParameterTable<'_, T, R> {
 }
 
 /// The table of `parameters`, each with its expression. A parameter comes
-/// after those its expression reads, else in list order. `expression` gives
-/// the content of the parameter at a position by its expression, or why it has
-/// none; the table it takes holds the listed parameters that the expression
-/// reads. `value` gives the content by the stored value, for a parameter whose
-/// expression has no form, reads one that is left out, or closes a cycle of
-/// references.
-pub fn parameter_table<'a, T, R>(
+/// after those its expression reads, else in list order. `form` gives the
+/// target form of the expression of the parameter at a position, or why it has
+/// none. `content` gives the content with that form; the table it takes holds
+/// the listed parameters that the expression reads. `value` gives the content
+/// by the stored value, for a parameter whose expression has no form, reads
+/// one that is left out, or closes a cycle of references. A parameter without
+/// a form reads nothing in the target, so it closes no cycle.
+pub fn parameter_table<'a, F, T, R>(
     parameters: &[(&'a ParameterId, Option<&'a Expression>)],
-    mut expression: impl FnMut(usize, &ParameterTable<'a, T, R>) -> Result<T, R>,
+    mut form: impl FnMut(usize, Option<&'a Expression>) -> Result<F, R>,
+    mut content: impl FnMut(usize, F, &ParameterTable<'a, T, R>) -> Result<T, R>,
     mut value: impl FnMut(usize, &NoExpression<R>) -> Option<T>,
 ) -> ParameterTable<'a, T, R> {
     let positions = parameters
@@ -81,10 +83,17 @@ pub fn parameter_table<'a, T, R>(
         .enumerate()
         .map(|(position, (id, _))| (*id, position))
         .collect::<HashMap<_, _>>();
+    let mut forms = parameters
+        .iter()
+        .enumerate()
+        .map(|(index, (_, expression))| Some(form(index, *expression)))
+        .collect::<Vec<_>>();
     let reads = parameters
         .iter()
-        .map(|(_, expression)| {
+        .zip(&forms)
+        .map(|((_, expression), form)| {
             expression
+                .filter(|_| matches!(form, Some(Ok(_))))
                 .map(Expression::references)
                 .unwrap_or_default()
                 .into_iter()
@@ -117,7 +126,10 @@ pub fn parameter_table<'a, T, R>(
         omitted: Vec::new(),
         places: HashMap::with_capacity(parameters.len()),
     };
-    for index in order {
+    for (index, form) in order
+        .into_iter()
+        .filter_map(|index| Some((index, forms[index].take()?)))
+    {
         let absent = reads[index]
             .iter()
             .map(|&read| parameters[read].0)
@@ -127,7 +139,8 @@ pub fn parameter_table<'a, T, R>(
         } else if let Some(read) = absent {
             Err(NoExpression::ReadsOmitted(read.clone()))
         } else {
-            expression(index, &table).map_err(NoExpression::NoForm)
+            form.and_then(|form| content(index, form, &table))
+                .map_err(NoExpression::NoForm)
         };
         let (content, instead) = match stated {
             Ok(content) => (content, None),

@@ -7,7 +7,7 @@ use std::mem::discriminant;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::record_edits::edited_records;
+use cadmpeg_ir::codec::write::record_edits::{edited_records, EditedRecords};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -147,9 +147,9 @@ pub(crate) fn patch_partition(
 /// The records whose stored values an edit replaces, each with its id and its
 /// source record.
 struct CarrierEdits<'a> {
-    points: Vec<(&'a PointId, &'a Point, &'a Point)>,
-    surfaces: Vec<(&'a SurfaceId, &'a Surface, &'a Surface)>,
-    curves: Vec<(&'a CurveId, &'a Curve, &'a Curve)>,
+    points: EditedRecords<'a, &'a PointId, Point>,
+    surfaces: EditedRecords<'a, &'a SurfaceId, Surface>,
+    curves: EditedRecords<'a, &'a CurveId, Curve>,
 }
 
 impl CarrierEdits<'_> {
@@ -172,8 +172,9 @@ impl CarrierEdits<'_> {
 
 /// The edits of positions and of carrier values that turn the B-rep of
 /// `stored` into `edited`, or `None` where another part of it changed. The
-/// writer states the names and the colours of the bodies outside the
-/// partition, and has baked their placements into the geometry.
+/// writer states the names and the colours of the bodies, and that it shows a
+/// hidden one, outside the partition, and has baked their placements into the
+/// geometry.
 fn carrier_edits<'a>(edited: &'a Topology, stored: &'a Topology) -> Option<CarrierEdits<'a>> {
     changed(
         &stored.bodies,
@@ -182,6 +183,7 @@ fn carrier_edits<'a>(edited: &'a Topology, stored: &'a Topology) -> Option<Carri
         |rest, before| {
             rest.name.clone_from(&before.name);
             rest.color = before.color;
+            rest.visible = before.visible;
             rest.transform = before.transform;
         },
     )?;
@@ -254,7 +256,7 @@ fn changed<'a, T: Clone + PartialEq, K: Ord>(
     edited: &'a [T],
     id: impl Fn(&'a T) -> K,
     restore: impl Fn(&mut T, &T),
-) -> Option<Vec<(K, &'a T, &'a T)>> {
+) -> Option<EditedRecords<'a, K, T>> {
     edited_records(stored, edited, id, |rest, before| {
         restore(rest, before);
         Ok::<(), Infallible>(())

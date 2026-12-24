@@ -35,8 +35,8 @@ fn table(
         .collect::<Vec<_>>();
     let table = parameter_table(
         &list,
-        |index, table| {
-            let expression = list[index].1.ok_or("no expression")?;
+        |_, expression| expression.ok_or("no expression"),
+        |_, expression, table| {
             for read in expression.references() {
                 assert!(table.held(read.local().unwrap()).is_some());
             }
@@ -91,4 +91,24 @@ fn one_member_of_a_cycle_takes_its_value_and_a_reader_of_the_cycle_does_not() {
     assert_eq!(rows, [(1, false), (0, true), (2, true)]);
     assert_eq!(omitted, [3]);
     assert_eq!(broken, [1, 3]);
+}
+
+#[test]
+fn a_parameter_without_a_form_closes_no_cycle() {
+    let list = [parameter(0, &[1]), parameter(1, &[0])];
+    let list = list
+        .iter()
+        .map(|(id, expression)| (id, expression.as_ref()))
+        .collect::<Vec<_>>();
+    let table = parameter_table(
+        &list,
+        |index, _| (index == 0).then_some(()).ok_or("no form"),
+        |_, (), _| Ok(()),
+        |_, _| Some(()),
+    );
+    let instead = table.rows.iter().map(|row| (row.index, &row.instead));
+    assert_eq!(
+        instead.collect::<Vec<_>>(),
+        [(1, &Some(NoExpression::NoForm("no form"))), (0, &None)]
+    );
 }

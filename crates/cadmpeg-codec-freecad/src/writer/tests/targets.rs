@@ -1054,12 +1054,19 @@ fn a_neutral_edit_of_a_retained_document_is_constructed() {
     );
 
     let mut edited = decoded.ir().clone();
-    edited
-        .geometry
-        .bodies
-        .first_mut()
-        .expect("the fixture decodes a body")
-        .name = Some("renamed after decode".to_owned());
+    let extrude = |ir: &mut CadIr| {
+        ir.design.features.iter_mut().find_map(|feature| {
+            matches!(
+                feature.definition.operation,
+                cadmpeg_ir::design::feature::FeatureOperation::Extrude(_)
+            )
+            .then_some(&mut feature.name)
+        })
+    };
+    let renamed = Some("renamed after decode".to_owned());
+    extrude(&mut edited)
+        .expect("the fixture decodes an extrusion")
+        .clone_from(&renamed);
     let mut bytes = Vec::new();
     let report = inherit(&edited, Some(decoded.source_fidelity()))
         .expect("the edited document is constructed")
@@ -1080,12 +1087,10 @@ fn a_neutral_edit_of_a_retained_document_is_constructed() {
     let written = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode output");
-    assert!(written
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .any(|body| body.name.as_deref() == Some("renamed after decode")));
+    assert_eq!(
+        extrude(&mut written.ir().clone()).as_deref(),
+        Some(&renamed)
+    );
 }
 
 /// A neutral edit that neither the patch nor the construction writes leaves
