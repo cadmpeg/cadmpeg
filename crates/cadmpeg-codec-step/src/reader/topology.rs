@@ -17,11 +17,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::draft::{CommitSession, DraftError, ModelDraft};
+use cadmpeg_ir::eval::edge_range::model_curve_interval;
 use cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance;
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
-use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::eval::pcurve_tangent;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -2162,9 +2162,10 @@ fn boundary_segments(
     };
     let mut bounded = Vec::new();
     for segment in segments {
-        let Some(range) = segment_parameter_range(index, &segment.curve) else {
+        let Some((range, _)) = model_curve_interval(index, &segment.curve) else {
             return Ok(None);
         };
+        let range = range.endpoints();
         let mut ends = [Point3::new(0.0, 0.0, 0.0); 2];
         for (end, parameter) in ends.iter_mut().zip(range) {
             match model_curve_point_by_id(
@@ -2188,37 +2189,6 @@ fn boundary_segments(
         });
     }
     Ok(Some(bounded))
-}
-
-/// The parameter interval of a bounded segment curve: a trimmed curve runs
-/// over `[0, span]`, a NURBS curve over its knot domain, and a circle or
-/// ellipse over one turn.
-fn segment_parameter_range(index: &ModelIndex<'_>, curve: &CurveId) -> Option<[f64; 2]> {
-    if let Some(procedural) = index
-        .procedural_curves_for_curve(curve.as_str(), cadmpeg_ir::index::StandardIndex)
-        .and_then(|procedurals| procedurals.first().copied())
-    {
-        let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(subset) =
-            procedural.definition()
-        else {
-            return None;
-        };
-        let [start, end] = subset.parameter_range().endpoints();
-        let span = (end - start).abs();
-        return (span.is_finite() && span > 0.0).then_some([0.0, span]);
-    }
-    match index
-        .curves(curve.as_str(), cadmpeg_ir::index::StandardIndex)
-        .and_then(|curve| curve.geometry.solved())?
-    {
-        SolvedCurveGeometry::Nurbs(nurbs) => {
-            Some(cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints())
-        }
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            Some([0.0, std::f64::consts::TAU])
-        }
-        _ => None,
-    }
 }
 
 /// Twice the signed area of a boundary in the parameter plane of the
@@ -5538,10 +5508,10 @@ fn curve_selection_parameter_domain_from_geometry(
     geometry: &SolvedCurveGeometry,
 ) -> Option<[f64; 2]> {
     match geometry {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            Some([0.0, std::f64::consts::TAU])
-        }
-        SolvedCurveGeometry::Nurbs(curve) => nurbs_curve_parameter_domain(curve)
+        SolvedCurveGeometry::Circle(_)
+        | SolvedCurveGeometry::Ellipse(_)
+        | SolvedCurveGeometry::Nurbs(_) => geometry
+            .closed_traversal_range()
             .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
         SolvedCurveGeometry::Polyline(polyline) => {
             let mut parameters = polyline.parameters()?;

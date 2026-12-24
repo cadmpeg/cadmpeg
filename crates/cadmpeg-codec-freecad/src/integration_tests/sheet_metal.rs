@@ -9,9 +9,9 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendLineFace, BendZone, LineSide, RadiusSide, SheetMetal, SheetMetalKind,
+    BendAllowance, BendLineFace, BendZone, LineSide, RadiusSide, SheetMetal, SheetMetalKind,
 };
-use cadmpeg_ir::design::options::{NativeOption, Thickness, WallSide};
+use cadmpeg_ir::design::options::{Thickness, WallSide};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions, DecodeResult};
@@ -194,11 +194,10 @@ fn a_fold_is_a_bend_along_its_line() {
         assert_eq!(*zone, Some(BendZone::MovingSide));
         assert_eq!(*line_face, Some(BendLineFace::Inner));
         assert_eq!(*fixed_side, Some(LineSide::Left));
-        let options = operation.native_options.iter().collect::<Vec<_>>();
-        let [(name, NativeOption::Real(factor))] = options.as_slice() else {
-            panic!("{options:?}")
+        assert!(operation.native_options.is_empty());
+        let Some(BendAllowance::KFactor(factor)) = &operation.allowance else {
+            panic!("{:?}", operation.allowance)
         };
-        assert_eq!(name.to_string(), "fcstd:kfactor");
         assert_eq!(bound(ir, factor, "kfactor"), 0.44);
         assert!(result
             .report()

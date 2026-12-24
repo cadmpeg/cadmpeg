@@ -440,6 +440,7 @@ fn standard_spline_uses_identity_bound_native_support_pcurves() {
                 )),
             ),
         ],
+        charts: <[_; 2]>::default(),
         pcurves: [pcurve.clone(), pcurve],
         parameter_range: [2.0, 5.0],
     };
@@ -526,6 +527,7 @@ fn native_support_pcurves_bind_standard_edge_endpoints() {
                 )),
             ),
         ],
+        charts: <[_; 2]>::default(),
         pcurves: [pcurve.clone(), pcurve],
         parameter_range: [1.0, 4.0],
     };
@@ -1066,6 +1068,7 @@ fn native_support_keeps_its_pcurves_without_bound_endpoints() {
     let native = StandardEdgeSupport {
         surface_object_ids: [20, 21],
         carriers: [carrier.clone(), carrier],
+        charts: <[_; 2]>::default(),
         pcurves: [pcurve.clone(), pcurve],
         parameter_range: [0.0, 1.0],
     };
@@ -1118,6 +1121,7 @@ fn native_support_matches_endpoints_and_reverses_pcurves() {
     let native = StandardEdgeSupport {
         surface_object_ids: [20, 21],
         carriers: [plane.clone(), plane],
+        charts: <[_; 2]>::default(),
         pcurves: [pcurve.clone(), pcurve],
         parameter_range: [1.0, 4.0],
     };

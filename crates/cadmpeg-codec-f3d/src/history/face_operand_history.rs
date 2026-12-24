@@ -332,7 +332,7 @@ fn stale_reference_face(
     for reference in &mut candidate.recipe_references {
         for tag in &topology.persistent_subentity_tags {
             if tag.entity_kind == AsmHistoricalEntityKind::Face
-                && tag.token == reference.token
+                && tag.token.as_str() == reference.token.as_str()
                 && tag.token_integer == reference.token_integer
                 && tag.discriminator == reference.discriminator
             {

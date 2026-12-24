@@ -6,7 +6,6 @@ use crate::records::feature::assembly::{
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
 use crate::validate::assembly::valid_assembly_operand_path_link;
-use std::collections::HashMap;
 
 const LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 const WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
@@ -124,8 +123,8 @@ fn path_of_class(
 
 /// The registered scope, its locator, `typed_paths` typed path records after
 /// the locator, and the wrapper at record index `wrapper`.
-fn types(typed_paths: u32, wrapper: u32) -> HashMap<u64, (&'static str, u32)> {
-    let mut types = HashMap::from([
+fn types(typed_paths: u32, wrapper: u32) -> crate::design::decode::meta::StreamTypes<'static> {
+    let mut types = crate::design::decode::meta::StreamTypes::from_iter([
         (
             3,
             (crate::design::decode::scopes::assembly_v3::TYPE_GUID, 3),
@@ -142,7 +141,8 @@ fn types(typed_paths: u32, wrapper: u32) -> HashMap<u64, (&'static str, u32)> {
 #[test]
 fn a_registered_assemble_path_has_its_wrapper_after_its_last_path_record() {
     let scope = registered_scope();
-    let link = |path: &DesignAssemblyOperandPath, types: &HashMap<u64, (&str, u32)>| {
+    let link = |path: &DesignAssemblyOperandPath,
+                types: &crate::design::decode::meta::StreamTypes<'_>| {
         valid_assembly_operand_path_link(&scope, path, LOCATOR_MARKER, types)
     };
 
@@ -248,7 +248,8 @@ fn a_registered_assemble_wrapper_can_skip_an_index_after_one_path_record() {
     for (class, paired) in [("499", "498"), ("283", "264")] {
         scope.class_tag = class.to_owned().try_into().unwrap();
         scope.paired_class_tag = paired.to_owned().try_into().unwrap();
-        let link = |path: &DesignAssemblyOperandPath, types: &HashMap<u64, (&str, u32)>| {
+        let link = |path: &DesignAssemblyOperandPath,
+                    types: &crate::design::decode::meta::StreamTypes<'_>| {
             valid_assembly_operand_path_link(&scope, path, LOCATOR_MARKER, types)
         };
         for keys in [2, 3, 4] {

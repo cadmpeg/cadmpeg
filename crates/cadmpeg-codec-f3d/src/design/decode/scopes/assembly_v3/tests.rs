@@ -603,10 +603,13 @@ fn version_three_decoder_keeps_qualified_scope_connectors_and_reports_partial_bi
         joint.sense,
         Some(crate::records::feature::assembly::DesignJointFrameSense::Opposed)
     );
-    let crate::records::feature::scope_joint::JointForm::Fixed { angle, offset, .. } = &joint.form
-    else {
-        panic!("fixed relation with scope alignment");
-    };
+    let crate::records::feature::scope_joint::ScopeMotion {
+        kind,
+        angle,
+        offset,
+        ..
+    } = joint.motion();
+    assert_eq!(kind, &cadmpeg_ir::design::ops::shared::JointMotion::Rigid);
     assert!((angle.get() - std::f64::consts::FRAC_PI_2).abs() < EPS_ALIGNMENT);
     for (actual, expected) in offset.iter().zip([20.0, -30.0, 40.0]) {
         assert!((actual.get() - expected).abs() < EPS_ALIGNMENT);

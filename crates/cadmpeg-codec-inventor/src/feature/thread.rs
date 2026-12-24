@@ -152,7 +152,7 @@ pub(crate) fn hole_fields(
     hole_diameter: PositiveLength,
 ) -> Option<HoleThreadFields> {
     let definition = definition(source, label, definitions, super::HOLE_CLASS_ID)?;
-    let minor_diameter = decimal_locale(&definition.values[5]).and_then(|value| {
+    let minor_diameter = decimal(&definition.values[5]).and_then(|value| {
         let tolerance = MINOR_DIAMETER_TOLERANCE * hole_diameter.get().max(1.0);
         if (value - hole_diameter.get()).abs() <= tolerance {
             PositiveLength::new(value)
@@ -160,7 +160,7 @@ pub(crate) fn hole_fields(
             None
         }
     });
-    let pitch = decimal_locale(&definition.values[7])
+    let pitch = decimal(&definition.values[7])
         .and_then(|count| designation_pitch(&definition.designation, count))
         .and_then(PositiveLength::new);
     Some(HoleThreadFields {
@@ -173,7 +173,7 @@ pub(crate) fn hole_fields(
 }
 
 /// A positive decimal text that accepts either decimal separator.
-fn decimal_locale(text: &str) -> Option<f64> {
+fn decimal(text: &str) -> Option<f64> {
     let mut separator = false;
     let mut digits = 0usize;
     for byte in text.bytes() {
@@ -190,20 +190,36 @@ fn decimal_locale(text: &str) -> Option<f64> {
     (value.is_finite() && value > 0.0).then_some(value)
 }
 
+/// The number texts of a thread designation.
+pub(crate) enum Designation<'a> {
+    /// `M<diameter>x<pitch>`, in millimetres.
+    Metric { diameter: &'a str, pitch: &'a str },
+    /// `<size>-<count> <series>` of the `UNC` or `UNF` series, in inches and
+    /// threads per inch.
+    Unified { size: &'a str, count: &'a str },
+}
+
+impl<'a> Designation<'a> {
+    pub(crate) fn read(text: &'a str) -> Option<Self> {
+        if let Some(metric) = text.strip_prefix('M') {
+            let (diameter, pitch) = metric.split_once('x')?;
+            return Some(Self::Metric { diameter, pitch });
+        }
+        let (size, rest) = text.split_once('-')?;
+        let (count, series) = rest.split_once(' ')?;
+        matches!(series, "UNC" | "UNF").then_some(Self::Unified { size, count })
+    }
+}
+
 /// The pitch in millimetres that a designation states when its count field
 /// equals `count`. The count field holds the pitch for a metric designation
 /// and the threads-per-inch value for a Unified designation.
 fn designation_pitch(designation: &str, count: f64) -> Option<f64> {
-    if let Some(rest) = designation.strip_prefix('M') {
-        let (_, pitch) = rest.split_once('x')?;
-        return (decimal_locale(pitch) == Some(count)).then_some(count);
-    }
-    let (_, rest) = designation.split_once('-')?;
-    let (tpi, series) = rest.split_once(' ')?;
-    if !matches!(series, "UNC" | "UNF") || decimal_locale(tpi) != Some(count) {
-        return None;
-    }
-    Some(MILLIMETRES_PER_INCH / count)
+    let (stated, pitch) = match Designation::read(designation)? {
+        Designation::Metric { pitch, .. } => (pitch, count),
+        Designation::Unified { count: stated, .. } => (stated, MILLIMETRES_PER_INCH / count),
+    };
+    (decimal(stated)? == count).then_some(pitch)
 }
 
 fn definition<'a>(
@@ -239,19 +255,6 @@ fn definition<'a>(
     Some(definition)
 }
 
-fn decimal(text: &str) -> Option<f64> {
-    if text.is_empty()
-        || !text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'.')
-        || !text.bytes().any(|byte| byte.is_ascii_digit())
-    {
-        return None;
-    }
-    let value: f64 = text.parse().ok()?;
-    (value.is_finite() && value > 0.0).then_some(value)
-}
-
 impl DefinitionPayload {
     fn sizing(&self) -> Option<Sizing> {
         let [zero, form, a, b, c, d] = self.controls;
@@ -264,36 +267,29 @@ impl DefinitionPayload {
         }
         let nominal = decimal(&self.nominal_size)?;
         let pitch = decimal(&self.values[7])?;
-        let (diameter, pitch) = match self.standard.as_str() {
-            standard
-                if (standard == "ANSI Metric M Profile"
-                    && matches!(form, 0x00ca | 0x10ca | 0x10ce | 0x10ea | 0x10ee))
-                    || (standard == "ISO Metric profile" && matches!(form, 0x00ca | 0x10ee)) =>
-            {
-                let (diameter, designated_pitch) =
-                    self.designation.strip_prefix('M')?.split_once('x')?;
-                if decimal(diameter)? != nominal || decimal(designated_pitch)? != pitch {
-                    return None;
-                }
-                (nominal, pitch)
+        let metric = (self.standard == "ANSI Metric M Profile"
+            && matches!(form, 0x00ca | 0x10ca | 0x10ce | 0x10ea | 0x10ee))
+            || (self.standard == "ISO Metric profile" && matches!(form, 0x00ca | 0x10ee));
+        let unified = self.standard == "ANSI Unified Screw Threads" && form == 0x18f2;
+        let (stated_nominal, stated_pitch, scale) = match Designation::read(&self.designation)? {
+            Designation::Metric { diameter, pitch } if metric => {
+                (decimal(diameter)?, decimal(pitch)?, None)
             }
-            "ANSI Unified Screw Threads" if form == 0x18f2 => {
-                let (size, rest) = self.designation.split_once('-')?;
-                let (tpi, series) = rest.split_once(' ')?;
-                if !matches!(series, "UNC" | "UNF") || decimal(tpi)? != pitch {
-                    return None;
-                }
-                let diameter = if let Some((numerator, denominator)) = size.split_once('/') {
-                    decimal(numerator)? / decimal(denominator)?
-                } else {
-                    decimal(size)?
+            Designation::Unified { size, count } if unified => {
+                let size = match size.split_once('/') {
+                    Some((numerator, denominator)) => decimal(numerator)? / decimal(denominator)?,
+                    None => decimal(size)?,
                 };
-                if diameter != nominal {
-                    return None;
-                }
-                (nominal * MILLIMETRES_PER_INCH, MILLIMETRES_PER_INCH / pitch)
+                (size, decimal(count)?, Some(MILLIMETRES_PER_INCH))
             }
             _ => return None,
+        };
+        if stated_nominal != nominal || stated_pitch != pitch {
+            return None;
+        }
+        let (diameter, pitch) = match scale {
+            Some(inch) => (nominal * inch, inch / pitch),
+            None => (nominal, pitch),
         };
         Some(Sizing {
             diameter: PositiveLength::new(diameter)?,

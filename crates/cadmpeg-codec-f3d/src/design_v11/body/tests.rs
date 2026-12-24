@@ -7,7 +7,6 @@ use super::super::parameters::OwnerPlace;
 use super::super::read::{Index, Scope};
 use super::super::records::Records;
 use super::*;
-use crate::design::assembly::operand_keys::OperandKeys;
 use crate::records::feature::input_state::{DesignInputEntity, DesignInputState};
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::{Located, ReferenceRun};
@@ -20,6 +19,7 @@ use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
 };
 use crate::test_support::{operand_group_frame, real};
+use crate::tree::operand_keys::OperandKeys;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
 use cadmpeg_ir::design::names::NativeNameValue;
@@ -47,6 +47,7 @@ mod split_sketch_tool;
 mod split_tool_resolution;
 mod stored_form;
 mod sweep_rails;
+pub(in crate::design_v11) mod unclosed_groups;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
@@ -386,7 +387,7 @@ impl Document {
         let places = Places::new(
             &self.definitions,
             &self.occurrences,
-            OperandKeys::new(&[], &[], &[]),
+            &OperandKeys::new(&[], &[], &[]),
         );
         let scope = Scope {
             definition: &root,
