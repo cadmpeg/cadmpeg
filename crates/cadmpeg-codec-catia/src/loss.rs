@@ -396,6 +396,10 @@ pub(crate) enum CatiaLossCode {
     /// A feature stores a `Profile` or `ExtendedProfile` field that gives no
     /// profile (DI-23).
     DesignProfileUnread,
+    /// The `ProfileList` of a feature's profile and the `_FtrList` of the body
+    /// that lists the feature state different persistent identities for one
+    /// sketch.
+    DesignProfileIdentityMismatch,
     /// A compact sketch still holds a ConstraintDYS record that did not transfer.
     DesignSketchConstraintsUnstated,
     /// A limit kind other than a length is read as the last material, as a
@@ -929,6 +933,7 @@ impl CatiaLossCode {
             Self::DesignSketchSplineConditionsUnread => "design.sketch-spline-conditions-unread",
             Self::DesignProfileContoursAssumed => "design.profile-contours-assumed",
             Self::DesignProfileUnread => "design.profile-unread",
+            Self::DesignProfileIdentityMismatch => "design.profile-identity-mismatch",
             Self::DesignSketchConstraintsUnstated => "design.sketch-constraints-unstated",
             Self::DesignLimitKindAssumed => "design.limit-kind-assumed",
             Self::DesignLimitUnread => "design.limit-unread",
@@ -1229,6 +1234,7 @@ impl CatiaLossCode {
             | Self::DesignLimitKindAssumed
             | Self::DesignLimitUnread
             | Self::DesignProfileUnread
+            | Self::DesignProfileIdentityMismatch
             | Self::DesignBlendSizeUnread
             | Self::DesignOperandsUnread
             | Self::DesignOperandSenseAssumed
@@ -1425,6 +1431,7 @@ mod tests {
                 "design.sketch-spline-conditions-unread",
                 "design.profile-contours-assumed",
                 "design.profile-unread",
+                "design.profile-identity-mismatch",
                 "design.sketch-constraints-unstated",
                 "design.limit-kind-assumed",
                 "design.limit-unread",

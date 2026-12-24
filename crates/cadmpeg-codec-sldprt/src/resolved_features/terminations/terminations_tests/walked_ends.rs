@@ -415,3 +415,32 @@ fn a_compact_blind_end_takes_its_second_end_from_the_walk() {
         assert!(unknown.second.is_none());
     }
 }
+
+/// A start object after a block that the scan does not know has its type from the walk.
+#[test]
+fn a_walked_start_type_gives_the_start_condition() {
+    use crate::resolved_features::extrusion_start::StartCondition;
+
+    let (histories, lane, _) = extrusion(1, 1, 0, &[]);
+    let span_end = lane.native_payload.len();
+    for (types, start) in [
+        (vec![(200, 5)], Some(StartCondition::Offset)),
+        (vec![(200, 0)], Some(StartCondition::ProfilePlane)),
+        (vec![(span_end, 5)], None),
+        (vec![], None),
+    ] {
+        let mut exact = ExactProfiles::default();
+        exact.insert_start_types(&lane.id, types);
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let spec = extrusion_end_specs(
+            &ctx,
+            &histories,
+            std::slice::from_ref(&lane),
+            &WalkedStartTags::of(&exact),
+        )
+        .unwrap()
+        .remove("extrusion")
+        .expect("the extrusion's end spec");
+        assert_eq!(spec.start, start);
+    }
+}

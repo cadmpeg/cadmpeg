@@ -46,11 +46,12 @@ use crate::design::decode::meta::{
     classify_origin_entity, component_origins, is_construction_plane_entity, sole_origin,
     OriginClassification, OriginEntity,
 };
+use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::face_resolve::placement_origin;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
-use crate::records::entity_header::SegmentType;
+use crate::records::entity_header::{SegmentType, SegmentTypeData};
 use crate::records::feature::combine::DesignCombineOperation;
 use crate::records::feature::derived_base::{
     derived_base_groups, derived_base_owner, partly_captured_owners,
@@ -1002,6 +1003,21 @@ impl<'a> Read<'a> {
         *self.index.entities.get(&key)?
     }
 
+    /// The one type registration of `record` in the bulk stream entry
+    /// `stream`, where the stream's type table lists it under exactly one type.
+    pub(super) fn sole_type(&self, stream: &str, record: u32) -> Option<&'a SegmentTypeData> {
+        let mut types = self.index.design_types.iter().filter(|design_type| {
+            native_stream(design_type.id()).is_some_and(|scope| {
+                crate::design::decode::meta::meta_scope_matches_bulk(scope, stream)
+            }) && design_type
+                .entities
+                .values()
+                .any(|entity| *entity == u64::from(record))
+        });
+        let design_type = types.next()?;
+        types.next().is_none().then_some(&**design_type)
+    }
+
     /// Whether the operand record of `scope` at `record` is read, as a face, a
     /// body recipe or an entity selection.
     pub(super) fn is_typed(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
@@ -1144,13 +1160,15 @@ impl<'a> Read<'a> {
         // The numbers of a selection that names a design object belong to the
         // Design stream. The history numbers its entities on its own, so an
         // edge with one of these numbers has no relation to the object. One
-        // number that names a sketch curve can be meant as that of an edge.
+        // number of an identity record of no known type that names a sketch
+        // curve can be meant as that of an edge.
         let witness = match &target {
             None => self.witness(scope, record),
             Some(PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_))
                 if self.is_one_number(scope, record) =>
             {
                 self.witness(scope, record)
+                    .filter(|_| !self.identifies_a_design_record(scope, record))
             }
             Some(PickTarget::Native { .. }) => self.face_witness(scope, record),
             Some(_) => None,
@@ -1171,8 +1189,29 @@ impl<'a> Read<'a> {
         })
     }
 
+    /// Whether the type of the identity record of the selection of `scope` at
+    /// `record` makes its number that of a Design record.
+    fn identifies_a_design_record(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
+        let stream = native_stream(&scope.id)
+            .and_then(|stream| stream.strip_prefix("f3d:"))
+            .and_then(crate::ids::decode_identity_key_component);
+        self.entity(scope, record)
+            .zip(stream)
+            .and_then(|(selection, stream)| {
+                self.sole_type(&stream, selection.identity_record_index())
+            })
+            .is_some_and(|identity| {
+                identity.version == 0
+                    && identity
+                        .type_guid
+                        .as_str()
+                        .eq_ignore_ascii_case(TRACKED_ENTITY_IDENTITY_TYPE_GUID)
+            })
+    }
+
     /// The operands of `scope` whose one number names a design object and an
-    /// entity of the state before the feature.
+    /// entity of the state before the feature, and whose identity record has
+    /// no type that says which of them it is.
     pub(super) fn design_or_body_operands(&self, scope: &'a DesignParameterScope) -> BTreeSet<u32> {
         let members = self.groups(scope).iter().flat_map(|group| group.members());
         let members = members.map(|member| member.value);
@@ -1182,6 +1221,7 @@ impl<'a> Read<'a> {
                 self.is_one_number(scope, *record)
                     && self.target(scope, *record).is_some()
                     && self.witness(scope, *record).is_some()
+                    && !self.identifies_a_design_record(scope, *record)
             })
             .collect()
     }
@@ -2634,13 +2674,7 @@ impl<'a> Read<'a> {
     ) -> Option<Selection<O>> {
         let sketch = operand
             .or(group.sketch_profile.as_ref())
-            .filter(|profile| {
-                group
-                    .members()
-                    .iter()
-                    .map(|member| member.value)
-                    .eq([profile.record_index])
-            })
+            .filter(|profile| group.holds_only(profile.record_index))
             .and_then(|profile| self.sketch_profile(scope, profile));
         match sketch {
             Some(selection) => Some(selection),

@@ -19,6 +19,7 @@ pub(crate) fn charge(ir: &CadIr, features: &[ReadFeature], losses: &mut Vec<Loss
         .iter()
         .map(|feature| &feature.id)
         .collect::<HashSet<_>>();
+    let unfolds = super::unfolds::derived(&ir.design.features);
     let available = ir
         .geometry
         .bodies
@@ -29,10 +30,14 @@ pub(crate) fn charge(ir: &CadIr, features: &[ReadFeature], losses: &mut Vec<Loss
         if !designed.contains(&read.id) {
             continue;
         }
+        let holder = unfolds
+            .get(read.object.as_str())
+            .copied()
+            .unwrap_or(&read.id);
         let missing = read
             .outputs
             .iter()
-            .filter(|body| available.contains(body) && !stated.contains(&(*body, &read.id)));
+            .filter(|body| available.contains(body) && !stated.contains(&(*body, holder)));
         losses.extend(
             unstated_outputs(&read.id, missing)
                 .map(|text| FreecadLossCode::FeatureOutputNotStated.note(text)),

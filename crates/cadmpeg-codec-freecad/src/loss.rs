@@ -107,6 +107,9 @@ pub(crate) enum FreecadLossCode {
     /// A flat pattern of the `SheetMetal` add-on whose shape is absent or does
     /// not follow from its properties, or whose options have no neutral form.
     FeatureSheetMetalFlatPatternNotTransferred,
+    /// A wall of the `SheetMetal` add-on stores its unfolded shape. The unfold
+    /// after it is a step that the file does not store.
+    FeatureSheetMetalUnfoldDerived,
     /// A removal feature starts from an empty body.
     FeatureRemovalWithoutBase,
     /// A primitive has no admitted local-to-model frame.
@@ -155,7 +158,7 @@ pub(crate) enum FreecadLossCode {
     /// An expression references a property that is no parameter; the
     /// reference stays the source's text.
     ParameterDependencyDropped,
-    /// A composite-pattern stage parameter has no design owner.
+    /// No feature lists the composite-pattern stage that holds a parameter.
     ParameterStageNotTransferred,
     /// A bound enumeration configuration table is not stated as configurations.
     ParameterConfigurationTableNotTransferred,
@@ -314,6 +317,7 @@ impl FreecadLossCode {
             Self::FeatureSheetMetalFlatPatternNotTransferred => {
                 "feature.sheet-metal-flat-pattern-not-transferred"
             }
+            Self::FeatureSheetMetalUnfoldDerived => "feature.sheet-metal-unfold-derived",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
             Self::ParameterKindUnread => "parameter.kind-unread",
@@ -437,6 +441,7 @@ impl FreecadLossCode {
             | Self::FeatureArrayLayoutUnstated
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated
+            | Self::FeatureSheetMetalUnfoldDerived
             | Self::AssemblyPlacementAliasNoncanonical
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved
@@ -520,6 +525,7 @@ impl FreecadLossCode {
             | Self::FeatureArrayLayoutUnstated
             | Self::FeatureNativeValueOmitted
             | Self::FeatureSheetMetalNotTransferred
+            | Self::FeatureSheetMetalUnfoldDerived
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchConicNormalAssumed
             | Self::SketchExternalCacheUnresolved
@@ -655,6 +661,7 @@ mod tests {
                 "feature.sheet-metal-wall-not-transferred",
                 "feature.sheet-metal-corner-relief-not-transferred",
                 "feature.sheet-metal-flat-pattern-not-transferred",
+                "feature.sheet-metal-unfold-derived",
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
                 "feature.link-placement-unresolved",

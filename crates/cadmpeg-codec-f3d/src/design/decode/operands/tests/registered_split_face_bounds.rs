@@ -6,7 +6,7 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::split_face::metadata;
-use crate::test_support::{indexed_header, lp_ascii};
+use crate::test_support::{indexed_header, lp_ascii, push_marked_reference};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::report::loss::LossNote;
@@ -396,4 +396,69 @@ fn split_face_with_an_unusable_scan_requires_complete_unambiguous_registered_met
             assert!(decode(&fixture, &meta, role).is_empty());
         }
     }
+}
+
+#[test]
+fn split_face_with_a_separate_status_record_reads_the_recipe_of_its_second_record() {
+    let mut bytes = Vec::new();
+    let mut primary = Vec::new();
+    let mut open = |bytes: &mut Vec<u8>, index: u32| {
+        primary.push((u64::from(index), u64_from_index(bytes.len())));
+        indexed_header(bytes, *b"256", index);
+    };
+    open(&mut bytes, 100);
+    push_marked_reference(&mut bytes, 900);
+    bytes.extend_from_slice(&[1, 0, 0]);
+    push_marked_reference(&mut bytes, 101);
+    bytes.push(0);
+    push_marked_reference(&mut bytes, 50);
+    let secondary = vec![(100, u64_from_index(bytes.len()))];
+    indexed_header(&mut bytes, *b"257", 100);
+    open(&mut bytes, 101);
+    let mut names = Vec::new();
+    for index in [102, 103] {
+        open(&mut bytes, index);
+        names.push(bytes.len() + 4);
+        lp_ascii(&mut bytes, "face_recipe_data");
+        for word in [0i32, -1, 4] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+    }
+    open(&mut bytes, 104);
+    open(&mut bytes, 900);
+    bytes.extend_from_slice(&[0; 18]);
+    open(&mut bytes, 901);
+    let fixture = Fixture {
+        recipe: ConstructionRecipe {
+            id: format!("{STREAM}:construction-recipe#{}", names[0]),
+            byte_offset: u64_from_index(names[0]),
+            kind: ConstructionRecipeKind::Face,
+            design: None,
+            recipe_index: 0,
+            record_index: None,
+        },
+        bytes,
+        primary,
+        secondary,
+        program: vec![0, -1, 4],
+    };
+    let meta = metadata_for(&fixture);
+    let (operands, losses) =
+        decode_with_scanned_header(&fixture, &meta, Some(DesignOperandRole::ROLE_0X10), 0);
+    let [operand] = operands.as_slice() else {
+        panic!("one split face operand");
+    };
+    let [loss] = losses.as_slice() else {
+        panic!("one indexed-frame assumption");
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::FeatureSplitFaceIndexedOperandAssumed.kind()
+    );
+    assert!(loss
+        .message
+        .contains("does not apply to an operand with a separate status record"));
+    assert_eq!(operand.recipe_record_index(), 102);
+    assert_eq!(operand.recipe_program, fixture.program);
+    assert_eq!(operand.next_record_index, 103);
 }

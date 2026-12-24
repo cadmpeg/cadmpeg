@@ -211,6 +211,30 @@ that identify the side of the travel.
 
 **Need.** Saved parametric documents containing sketches and features whose output bodies trigger `fcstd/feature.output-not-stated`, identifying whether those shapes represent standalone intermediate results, tip aliases, or non-body helpers.
 
+## PT-01. The extent that a pattern in Spacing mode stores
+
+**Question.** Does `Length` or `Angle` of a pattern in Spacing mode follow from `Offset` and
+`Occurrences`, or does it keep the value last set?
+
+**Known.** In Extent mode the stored `Offset` follows from `Length` and `Occurrences`
+(`freecad_fcstd.md` §10, `PartDesign::MultiTransform`). No committed file holds a pattern in Spacing mode. The decoder states the
+stored extent as a parameter with its stored value, and the layout does not name it.
+
+**Need.** A saved linear pattern and a saved polar pattern in Spacing mode whose `Length` and
+`Angle` were not set by hand, one of them with uneven `Spacings`.
+
+## PT-02. A MultiTransform stage with originals of its own
+
+**Question.** Does an object that a MultiTransform lists in `Transformations`, and that also has a
+nonempty `Originals`, make a shape of its own in the Body?
+
+**Known.** In recipes `0.21.2-F05a` and `1.0.2-F05b` each listed stage has an empty `Originals`. The
+Body's `Group` lists the stages, and its `Tip` is the MultiTransform. The decoder states each listed
+object as a stage only and not as a feature.
+
+**Need.** A saved Body with a pattern that has its own `Originals` and that a MultiTransform also
+lists.
+
 ## SM-01. Lengths, bend positions, and reliefs of a sheet-metal wall with no stored example
 
 **Question.** Which line do the `LengthSpec` values `Leg` and `Tangential` measure from, where do `BendType` `Thickness Outside` and `Offset` start the bend, and what outline does a cut `Round` relief have?
@@ -300,3 +324,17 @@ the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
 **Conflict.** None.
 
 **Note.** `maxExtendDist` remains native and emits `fcstd/feature.operand-not-transferred`. A corner whose planes do not show `minGap`, and a `kfactor` below 0 or above 1, remain native under the same code.
+
+---
+
+## SM-07. Unfolded walls and refolds with no stored example
+
+**Question.** Which flat shape do an unfolded wall with a gap, on more than one edge, or on a plate that already has a bend, store, and which part of the sheet does a refold with another `Position` keep in place?
+
+**Known.** The stored unfolded walls are on one full edge of a flat plate, with `angle` 90, `radius` 1, thickness 2, and `kfactor` 0.44. Their flat length agrees with `a (r + kfactor t)`. One angle, one radius, and one K-factor do not separate this rule from another rule with the same value there. The stored refolds have `Position` 3, `forward`, with the line at the start of the bend zone, and fold back the one unfolded wall. Only straight edges cross the limits of the bend zone. The decoder tests each other line position and each other size on the stored shape.
+
+**Need.** Saved unfolded walls with a gap, on two edges, and with another angle, radius, and K-factor. Saved refolds with each other `Position`, with a K-factor other than that of the wall, of one of two unfolded walls, and of a sheet with a round hole across the bend zone.
+
+**Conflict.** None.
+
+**Note.** An unfolded wall outside the known form remains native and emits `fcstd/feature.sheet-metal-wall-not-transferred`. A refold outside it remains native and emits `fcstd/feature.sheet-metal-not-transferred`.

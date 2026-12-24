@@ -9,6 +9,18 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct DesignChamferScope {
     pub(crate) fixed: Option<DesignFixedChamferParameters>,
     pub(crate) sets: Option<DesignChamferSetList>,
+    pub(crate) specification: Option<DesignChamferSpecification>,
+}
+
+/// The one specification that the prefix of a `Chamfer` scope stores in place
+/// of a set list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignChamferSpecification {
+    /// Parameter owners of the specification.
+    pub(crate) spec: DesignChamferSetSpec,
+    /// Construction-operand group that takes the specification.
+    pub(crate) group_record_index: u32,
 }
 
 /// Ordered chamfer sets named by the prefix of a `Chamfer` scope.
