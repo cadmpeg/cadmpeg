@@ -32,7 +32,7 @@ fn to_face(offset: f64) -> TravelSides {
 
 /// The fixture starts at 7.5 above the plane of the sketch and ends 1.5 below
 /// its face.
-fn fixture() -> (
+pub(super) fn fixture() -> (
     ExtrudeTravel,
     Sketch,
     DesignParameterScope,

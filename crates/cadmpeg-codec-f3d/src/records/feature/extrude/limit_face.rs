@@ -25,8 +25,11 @@ pub(crate) struct DesignOccurrencePlace {
 impl DesignOccurrencePlace {
     /// The placement in millimetres.
     fn placement_mm(&self) -> Option<Transform> {
-        let [x, y, z, _] = self.placement.rows();
-        Transform::affine([x, y, z].map(|[a, b, c, offset]| [a, b, c, offset * MM_PER_CM]))
+        let [mut first, mut second, mut third, _] = self.placement.rows();
+        for row in [&mut first, &mut second, &mut third] {
+            row[3] *= MM_PER_CM;
+        }
+        Transform::affine([first, second, third])
     }
 
     /// The placement of `self` in the component at `frame`, in millimetres.

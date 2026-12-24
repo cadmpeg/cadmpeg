@@ -3,7 +3,7 @@ use super::{bind, Inputs, LimitFaces};
 use crate::design::decode::operands::limit_places::{LimitPlace, LimitPlaces};
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::history::extrude_target::tests::{add_plane, state};
+use crate::history::extrude_target::tests::{add_plane, fixture, state};
 use crate::history_records::{
     AsmHistoricalFaceSample, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
 };
@@ -44,12 +44,19 @@ fn history(source: &str, states: Vec<crate::test_support::history::State>) -> As
 /// The recipe names face 100, in the plane z = 0, and no face boundary holds
 /// all of its nodes.
 fn other_component() -> AsmHistory {
+    other_component_with(None)
+}
+
+/// [`other_component`], where a further face 104 in the plane z = `twin` has
+/// the name of face 100 also.
+fn other_component_with(twin: Option<f64>) -> AsmHistory {
     let mut topology = tetrahedron_topology();
     topology.faces.clear();
     topology.surfaces.clear();
     let mut samples = Vec::new();
-    for (ordinal, z) in (0..).zip([0.0, 4.0, 5.0, 6.0]) {
-        let face = 100 + ordinal;
+    let named = (0..).zip([0.0, 4.0, 5.0, 6.0]);
+    let faces = named.map(|(ordinal, z)| (100 + ordinal, ordinal, z));
+    for (face, ordinal, z) in faces.chain(twin.map(|z| (104, 0, z))) {
         add_plane(&mut topology, face, z);
         topology.persistent_subentity_tags.push(face_name_tag(
             face,
@@ -135,13 +142,31 @@ fn operand() -> DesignFaceOperand {
     operand
 }
 
-/// Bind the Extrude, which works 1 cm above the root component and ends
-/// `offset` from its target, a face of a component 1.7 cm above it.
+/// Bind the Extrude to the face in [`other_component`], where its history is
+/// [`own_component`].
 fn run(
     operand: &mut DesignFaceOperand,
     (cap, offset): (f64, f64),
     order: [u32; 2],
 ) -> (LimitFaces, Vec<LossNote>) {
+    run_in(
+        &[other_component(), own_component(cap)],
+        operand,
+        offset,
+        order,
+    )
+}
+
+/// Bind the Extrude, which starts at z = 0 along +Z in a component 1 cm above
+/// the root component and ends `offset` from its target, a face of a component
+/// 1.7 cm above it.
+fn run_in(
+    histories: &[AsmHistory],
+    operand: &mut DesignFaceOperand,
+    offset: f64,
+    order: [u32; 2],
+) -> (LimitFaces, Vec<LossNote>) {
+    let sketch = fixture().1;
     let kind = DesignFeatureKind::Extrude;
     let source = format!("{STREAM}:scope#{SOURCE_RECORD}");
     let scope = format!("{STREAM}:scope#{EXTRUDE_RECORD}");
@@ -158,13 +183,14 @@ fn run(
     };
     let extrusion = extrusion(
         &scopes[1],
-        ProfileRef::Planar(PlanarProfileRef::Native("profile".into())),
+        ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone())),
         travel(DesignExtrudeOperation::NewBody, TravelSides::One(end)),
     );
     bind(
         std::slice::from_ref(&extrusion),
         std::slice::from_mut(operand),
         &Inputs {
+            sketches: &[sketch],
             groups: &[group],
             places: &HashMap::from([(
                 GROUP.to_owned(),
@@ -176,7 +202,7 @@ fn run(
             naming_spaces: &[naming_space(20, TARGET, "a"), naming_space(30, OWN, "b")],
             scopes: &scopes,
             timelines: &[two_scope_timeline(STREAM, order.map(u64::from))],
-            histories: &[other_component(), own_component(cap)],
+            histories,
             scope_histories: &HashMap::from([(source, history_id("a")), (scope, history_id("b"))]),
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
@@ -237,4 +263,45 @@ fn a_recipe_that_names_a_face_of_its_own_history_keeps_its_reading() {
     let (faces, losses) = run(&mut operand, (7.0, 0.0), AUTHORED);
     assert!(faces.is_empty() && losses.is_empty());
     assert!(operand.resolved_active_face.is_some());
+}
+
+/// The target is face 100, 7 mm above the start. Face 104 has the same name.
+#[test]
+fn only_an_end_cap_tells_two_faces_of_one_name_apart() {
+    // The start plane, and a plane beyond the target.
+    for twin in [-7.0, 4.0] {
+        let histories = [other_component_with(Some(twin)), own_component(7.0)];
+        let (faces, losses) = run_in(&histories, &mut operand(), 0.0, AUTHORED);
+        let [(_, face)] = faces.as_slice() else {
+            panic!("one limit face: {faces:?}");
+        };
+        assert_eq!(face.face.slot, 100, "{twin}");
+        assert!(losses.is_empty(), "{losses:?}");
+    }
+}
+
+/// The Extrude cuts the body between the planes z = 0 and z = 11, updates its
+/// upper face and leaves no end cap. Face 104 touches the upper face.
+#[test]
+fn an_updated_face_of_the_cut_body_confirms_no_target() {
+    let mut before = AsmHistoricalTopology::default();
+    add_plane(&mut before, 600, 11.0);
+    let mut after = before.clone();
+    // A piece that the cut splits off the updated face.
+    add_plane(&mut after, 601, 11.0);
+    let mut after = state(2, after);
+    let updated = after
+        .2
+        .iter_mut()
+        .find(|version| version.entity_ref == 600)
+        .unwrap();
+    updated.record_ref = 1600;
+    let own = history("b", vec![after, state(1, before)]);
+    let histories = [other_component_with(Some(4.0)), own];
+    let (faces, losses) = run_in(&histories, &mut operand(), 0.0, AUTHORED);
+    assert!(
+        faces.iter().all(|(_, face)| face.face.slot != 104),
+        "{faces:?}"
+    );
+    assert_eq!(losses.len(), faces.len());
 }

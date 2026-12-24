@@ -87,7 +87,7 @@ fn a_target_in_another_component_states_its_occurrence_and_its_plane() {
 #[test]
 fn a_target_component_that_moved_since_the_pick_keeps_its_placement_at_the_pick() {
     let stated = to_other_component(30.0).stated();
-    assert!(stated.lost("the placement that the component of a target of the extent had"));
+    assert!(stated.lost("the stored placement of the component of a target of the extent"));
     let kept = extrude(&stated)
         .native_options
         .iter()
@@ -119,4 +119,17 @@ fn the_offset_of_a_target_in_another_component_runs_along_its_outward_normal() {
     let stated = document.stated();
     let offset = target(limits(&stated).1).1;
     assert_eq!(offset, Some(&LimitOffset::Distance(negated(0))));
+}
+
+#[test]
+fn the_offset_of_a_target_in_an_unknown_occurrence_stays_an_option() {
+    let mut document = length(to_other_component(17.0), "Side1Offset", 2.0);
+    document.records.design_parameter_scopes[0]
+        .extrude_mut()
+        .unwrap()
+        .extrude_limit_faces[0]
+        .target = place("3", 1.7);
+    let stated = document.stated();
+    assert!(stated.lost("the side of a target offset"));
+    assert_eq!(target(limits(&stated).1).1, None);
 }
