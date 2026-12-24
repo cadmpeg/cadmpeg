@@ -1744,7 +1744,7 @@ pub(super) fn attachment(
     let offset = property("AttachmentOffset");
     match offset.map(crate::placement::placement_matrix_unreported) {
         Some(Some(matrix)) if mode == "Translate" => {
-            if matrix.transform() != Transform::identity() {
+            if matrix.transform() != Transform::identity() || binds_offset(scope, object) {
                 losses.push(attached.code(FreecadLossCode::DesignSketchOffsetUnstated).note(format!(
                     "{} offsets its Translate attachment along axes the decoder does not state; its resolved frame holds the offset",
                     attached.label
@@ -1939,7 +1939,24 @@ fn support(
     vec![input(None, selection)]
 }
 
-/// The parameters that bind the components of a sketch's `AttachmentOffset`
+/// Whether an expression binds the `AttachmentOffset` of `object` or a
+/// component of it.
+fn binds_offset(scope: &Scope<'_>, object: &str) -> bool {
+    scope
+        .source
+        .property(object, "ExpressionEngine")
+        .is_some_and(|engine| {
+            engine.values().iter().any(|value| {
+                value.tag == "Expression"
+                    && value
+                        .attributes
+                        .get("path")
+                        .is_some_and(|path| path.starts_with(".AttachmentOffset"))
+            })
+        })
+}
+
+/// The parameters that bind the components of an object's `AttachmentOffset`
 /// (§5.9 After).
 #[derive(Debug, Default)]
 struct OffsetBindings {

@@ -5025,6 +5025,30 @@ license = "CC0-1.0"
 sha256 = "3611da0c6b59d0195d1a0a8acba167c7b7e02974bd0babab4025944dcf33a9b5"
 notes = "CC0 recipe S12a, SheetMetal add-on. flattened 2 mm sheet with a cutout, folded 90 degrees along a sketched line, bend radius 1 mm."
 
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.1.4-F13b.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "086f7bb1167810494ec0748d5c3be36abeed19489fd4c5247a856489bbf3555a"
+notes = "CC0 recipe F13b: left-handed coil whose height, pitch, hand, and sketch offset angle are bound to spreadsheet cells."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.1.4-F16d.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "a198004f921a5c4f238d97a0b9b349bfc9e5a157fff327bfc46ac7be72af026d"
+notes = "CC0 recipe F16d: datum plane on a pad face, turned 30 degrees and offset by half a sketch dimension."
+
 
 [[file]]
 filename = "f3d/component_reedit_after_later_component.f3d"
