@@ -3629,7 +3629,7 @@ fn build_one(
                                         surface,
                                         coedge_use: use_step,
                                     });
-                                    vec![(selected.id, selected.parameter_range)]
+                                    vec![(selected.id, selected.curve_interval)]
                                 }
                                 Err(PcurveSelectionFailure::ResourceLimit(limit)) => {
                                     return Err(CodecError::ResourceLimit(limit).into());
@@ -3674,13 +3674,25 @@ fn build_one(
                         )));
                         Vec::new()
                     };
+                    let sense = if (o.forward == edge.same()) == bound_forward {
+                        Sense::Forward
+                    } else {
+                        Sense::Reversed
+                    };
                     let mut pcurve_uses = Vec::new();
-                    for (pcurve, parameter_range) in pcurves {
-                        let parameter_range = match parameter_range
-                            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new)
-                            .transpose()
-                        {
-                            Ok(range) => range,
+                    for (pcurve, curve_interval) in pcurves {
+                        let pcurve_use = match curve_interval {
+                            Some(interval) => {
+                                PcurveUse::over(pcurve, interval, sense == Sense::Reversed)
+                            }
+                            None => Ok(PcurveUse {
+                                pcurve,
+                                isoparametric: None,
+                                parameter_range: None,
+                            }),
+                        };
+                        match pcurve_use {
+                            Ok(pcurve_use) => pcurve_uses.push(pcurve_use),
                             Err(error) => {
                                 losses.push(
                                     StepLossCode::DecodeWarning
@@ -3688,12 +3700,7 @@ fn build_one(
                                 );
                                 return Err(BuildError::Absent);
                             }
-                        };
-                        pcurve_uses.push(PcurveUse {
-                            pcurve,
-                            isoparametric: None,
-                            parameter_range,
-                        });
+                        }
                     }
                     coedge_ids.push(cid.clone());
                     coedges.push(Coedge {
@@ -3701,11 +3708,7 @@ fn build_one(
                         owner_loop: lid.clone(),
                         edge: scoped_edge_id(o.edge, id, shell_step, scope_edges, scope_root),
                         radial_next: cid,
-                        sense: if (o.forward == edge.same()) == bound_forward {
-                            Sense::Forward
-                        } else {
-                            Sense::Reversed
-                        },
+                        sense,
                         pcurves: pcurve_uses,
                         use_curve: None,
                     });
@@ -4412,7 +4415,8 @@ fn associated_pcurves(
 /// global equality proof.
 struct SelectedPcurve {
     id: PcurveId,
-    parameter_range: Option<[f64; 2]>,
+    /// The interval that the edge runs over, in the direction of its curve.
+    curve_interval: Option<[f64; 2]>,
 }
 
 #[derive(Debug)]
@@ -4543,7 +4547,7 @@ fn select_associated_pcurve(
         .is_none_or(|miss| !miss.is_finite() || miss <= allowance),
         None => true,
     };
-    let parameter_range = if whole_is_the_edge {
+    let curve_interval = if whole_is_the_edge {
         None
     } else {
         let seeds = cached_pcurve_selection_seeds(
@@ -4555,12 +4559,12 @@ fn select_associated_pcurve(
             seed_cache,
             ctx,
         )?;
-        let middle = edge_middle(ctx, index, exchange, edge, witness)?;
+        let middle = || edge_middle(ctx, index, exchange, edge, witness);
         pcurve_interval_of_edge(ctx, index, &surface_id, geometry, witness, middle, &seeds)?
     };
     Ok(SelectedPcurve {
         id: candidate,
-        parameter_range,
+        curve_interval,
     })
 }
 
@@ -4610,7 +4614,7 @@ fn pcurve_interval_of_edge(
     surface_id: &SurfaceId,
     geometry: &PcurveGeometry,
     witness: PcurveWitness,
-    middle: Option<Point3>,
+    middle: impl FnOnce() -> Result<Option<Point3>, CodecError>,
     seeds: &[f64],
 ) -> Result<Option<[f64; 2]>, CodecError> {
     let PcurveWitness {
@@ -4641,7 +4645,7 @@ fn pcurve_interval_of_edge(
             [false, true] => [[start, end], [start, low], [start, high]],
             [true, true] => return Ok(None),
         };
-        let Some(middle) = middle else {
+        let Some(middle) = middle()? else {
             return Ok(None);
         };
         pcurve_surface_closest(ctx, index, surface_id, geometry, middle, seeds)?
@@ -4929,8 +4933,8 @@ fn surface_selection_point(
     v: f64,
 ) -> Result<Option<Point3>, ResourceLimit> {
     let [u, v] = surface_selection_parameters(index, surface_id, u, v, ctx)?;
-    // A non-finite point is returned as the evaluation reached it; the
-    // selection measures read it as a miss.
+    // A non-finite point is returned as the evaluation reached it. The
+    // endpoint measures leave a distance that is not a number to the other end.
     match model_surface_point_by_id(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
         index,
@@ -4999,9 +5003,8 @@ fn pcurve_declared_endpoint_fit_directed(
     ))
 }
 
-/// The pcurve point at `parameter`. A non-finite offset-pcurve point is
-/// returned as the evaluation reached it; the selection measures read it as a
-/// miss.
+/// The pcurve point at `parameter`. A non-finite point is returned as the
+/// evaluation reached it; its distance decides in `surface_selection_point`.
 fn pcurve_selection_uv(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &PcurveGeometry,
