@@ -10,6 +10,7 @@
 
 mod annotations;
 mod emit;
+mod mesh_decode;
 mod shape;
 mod structure;
 mod tree;
@@ -128,6 +129,12 @@ pub(crate) fn decode_body(
                 "{code}: an earlier object has the id {id}, and the decode keeps the earlier object"
             )),
         )?);
+    }
+    if let Some((offset, reason)) = tree.unparsed_trailer {
+        losses.push(EdrawingsLossCode::StreamTrailingBytes.note(format!(
+            "the trailing user-data block at byte {offset} was not parsed ({reason}); earlier \
+             records were kept"
+        )));
     }
     let transferred = emit::emit(ctx, &tree, &structure, ir, losses, given_up)?;
     annotations::apply(ctx, &tree, ir, losses)?;

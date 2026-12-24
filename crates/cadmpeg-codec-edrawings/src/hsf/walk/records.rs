@@ -20,6 +20,9 @@ const TRAILER_DECLARED_LEN: u32 = 9;
 const BITMAP_CARRIER_LEN: u32 = 96;
 /// Size of the `BITMAPINFOHEADER` prefix inside a bitmap carrier.
 const DIB_HEADER_LEN: u32 = 40;
+/// Zero bytes following the revision in a plain terminal envelope.
+const TRAILER_ZERO_BYTES: usize = 12;
+
 /// Maximum bitmap width or height accepted in a terminal envelope.
 // resource-cap: MAX_BITMAP_DIM = 2
 const MAX_BITMAP_DIM: u32 = 4096;
@@ -63,30 +66,6 @@ fn packed_length(count: u32, width: u8, bits: u8) -> u64 {
     }
 }
 
-/// Returns whether a semicolon-terminated revision history ends with `revision`.
-fn revision_history_matches(text: &[u8], revision: u32) -> bool {
-    let text = text.strip_prefix(b"<none>").unwrap_or(text);
-    let Some(body) = text.strip_suffix(b";") else {
-        return false;
-    };
-    if body.is_empty() || body.len() > 128 {
-        return false;
-    }
-    let mut last = None;
-    for part in body.split(|&b| b == b';') {
-        if part.is_empty() || part.len() > 10 || !part.iter().all(u8::is_ascii_digit) {
-            return false;
-        }
-        last = std::str::from_utf8(part)
-            .ok()
-            .and_then(|s| s.parse::<u32>().ok());
-        if last.is_none() {
-            return false;
-        }
-    }
-    last == Some(revision)
-}
-
 impl<'a> Walker<'a> {
     pub(super) fn rgb8(&mut self) -> Result<[u8; 3], WalkError> {
         match self.take(3)? {
@@ -104,92 +83,55 @@ impl<'a> Walker<'a> {
     }
 
     fn first_user_data(&mut self) -> Result<Record<'a>, WalkError> {
-        let declared_length = self.u32()?;
-        let payload_start = self.view.read_len();
-        let marker = self.u8()?;
-        if marker != USER_DATA_MARKER {
-            return self.undecoded_flag(u32::from(marker), "unsupported user data header marker");
-        }
-        for _ in 0..4 {
-            self.pstr()?;
-        }
-        let flag0 = self.u8()?;
-        if flag0 > 1 {
-            return self.undecoded_flag(u32::from(flag0), "unsupported user data header flag");
-        }
-        self.skip(64)?;
-        let revision = self.u32()?;
-        let tail_len = match revision {
-            17 => None,
-            22 => Some(4),
-            26 => Some(12),
-            33 | 35 | 39 | 41 | 43..=51 => Some(48),
-            _ => {
-                return self.undecoded_flag(revision, "unsupported user data header revision");
+        let stream_bytes = self.view.window().get(self.mark..).unwrap_or(&[]);
+        let parsed = match crate::header::parse(View::over_retained(stream_bytes)) {
+            Ok(parsed) => parsed,
+            Err(crate::header::HeaderError::Undecoded { flag, reason }) => {
+                return self.undecoded_flag(flag, reason);
+            }
+            Err(crate::header::HeaderError::Malformed {
+                flag: Some(flag),
+                reason,
+            }) => {
+                return self.fail_flag(flag, reason);
+            }
+            Err(crate::header::HeaderError::Malformed { flag: None, reason }) => {
+                return self.fail(reason);
             }
         };
-        let flag1 = self.u8()?;
-        if flag1 > 1 {
-            return self.undecoded_flag(u32::from(flag1), "unsupported user data header flag");
-        }
-        self.skip(16)?;
-        let include_path = self.pstr()?;
-        let blob0 = self.u8()?;
-        if !matches!(blob0, 16 | 24) {
-            return self.undecoded_flag(u32::from(blob0), "unsupported user data blob size");
-        }
-        self.skip(usize::from(blob0))?;
-        let blob1 = self.u8()?;
-        if blob1 != 16 {
-            return self.undecoded_flag(u32::from(blob1), "unsupported user data blob size");
-        }
-        self.skip(usize::from(blob1))?;
-        self.pstr()?;
-        self.skip(2)?;
-        let revision_text = self.pstr()?;
-        if !revision_history_matches(revision_text, revision) {
-            return self.fail_flag(revision, "user data revision integer and history disagree");
-        }
-        if let Some(tail) = tail_len {
-            self.skip(1)?;
-            let blob2 = self.u8()?;
-            if !matches!(blob2, 16 | 24) {
-                return self.undecoded_flag(u32::from(blob2), "unsupported user data blob size");
-            }
-            self.skip(usize::from(blob2))?;
-            self.skip(tail)?;
-        }
-        let payload = self.slice_from(payload_start);
-        let Ok(payload_len) = u32::try_from(payload.len()) else {
-            return self.fail("user data payload overflows u32");
+        let Some(already_read) = self.view.read_len().checked_sub(self.mark) else {
+            return self.fail("user data header cursor precedes opcode");
         };
-        let deficit = match tail_len {
-            None => u32::from(include_path.is_empty()),
-            Some(_) => 1 + u32::from(include_path.is_empty()),
+        let Some(remaining) = parsed.consumed.checked_sub(already_read) else {
+            return self.fail("user data header ended before opcode");
         };
-        let short_by = payload_len.checked_sub(declared_length);
-        let flagged =
-            (tail_len.is_some() && flag0 == 1 && !include_path.is_empty()).then_some(deficit + 3);
-        if short_by != Some(deficit) && (flagged.is_none() || short_by != flagged) {
-            return self.fail_flag(
-                declared_length,
-                "user data header length accounting mismatch",
-            );
-        }
-        if self.u8()? != b']' {
-            return self.fail("user data header is missing closing bracket");
-        }
+        self.skip(remaining)?;
         Ok(Record::UserData(UserData {
             kind: UserDataKind::Header {
-                revision,
-                include_path,
+                revision: parsed.revision,
+                include_path: parsed.include_path,
             },
-            declared_length,
-            payload,
+            declared_length: parsed.declared_length,
+            payload: parsed.payload,
         }))
     }
 
     fn last_user_data(&mut self) -> Result<Record<'a>, WalkError> {
+        match self.parse_last_user_data() {
+            Ok(record) => Ok(record),
+            Err(error) => {
+                let remaining = self.view.unread().len();
+                self.skip(remaining)?;
+                self.finished = true;
+                Ok(Record::UnparsedTrailer {
+                    offset: self.mark,
+                    reason: error.reason,
+                })
+            }
+        }
+    }
+
+    fn parse_last_user_data(&mut self) -> Result<Record<'a>, WalkError> {
         let declared_length = self.u32()?;
         let payload_start = self.view.read_len();
         let marker = self.u8()?;
@@ -200,11 +142,10 @@ impl<'a> Walker<'a> {
             return self.undecoded_flag(declared_length, "unsupported user data trailer length");
         }
         let revision = self.u32()?;
-        let zeros = if matches!(revision, 17 | 22 | 26) {
-            8
-        } else {
-            12
-        };
+        if revision < 44 {
+            return self.undecoded_flag(revision, "unsupported user data trailer layout");
+        }
+        let zeros = TRAILER_ZERO_BYTES;
         let rest = self.view.unread();
         if rest.len() >= zeros + 2
             && rest.get(zeros..zeros + 2) == Some(b"]z".as_slice())

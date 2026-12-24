@@ -477,6 +477,10 @@ pub(super) enum Record<'a> {
     RepeatObject(Instance),
     GeometryAttributes,
     CloseGeometryAttributes,
+    UnparsedTrailer {
+        offset: usize,
+        reason: &'static str,
+    },
     End,
 }
 

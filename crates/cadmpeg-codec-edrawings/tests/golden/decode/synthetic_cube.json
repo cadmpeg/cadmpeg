@@ -1145,6 +1145,7 @@
     },
     "source": {
       "attributes": {
+        "hsf_revision": "51",
         "hsf_version": "19.10",
         "member_count": "4",
         "model_stream_bytes": "1545"
@@ -1204,6 +1205,30 @@
           }
         },
         "message": "1 bodies were rebuilt from display meshes (12 triangles) as 6 planar faces with straight edges; the source stores no analytic surfaces or curves",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "annotation.cameras-dropped",
+            "kind": "object_records_untransferred",
+            "namespace": "edrawings"
+          }
+        },
+        "message": "1 cameras have no neutral IR type and were not transferred",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "annotation.text-dropped",
+            "kind": "attributes_not_transferred",
+            "namespace": "edrawings"
+          }
+        },
+        "message": "2 text objects were not transferred (2 source paths omitted, 0 configuration names, 0 animation texts, 0 non-primary configuration annotations, 0 unlinked texts)",
         "severity": "warning"
       }
     ],

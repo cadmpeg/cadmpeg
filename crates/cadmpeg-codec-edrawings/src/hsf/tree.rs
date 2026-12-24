@@ -296,6 +296,8 @@ pub(super) struct SegmentTree<'a> {
     pub(super) duplicate_objects: Vec<(u32, Span)>,
     #[allow(dead_code)]
     pub(super) records: usize,
+    /// Trailing user-data block that could not be parsed; earlier records were kept.
+    pub(super) unparsed_trailer: Option<(usize, &'static str)>,
 }
 
 /// Decodes Latin-1 bytes into text.
@@ -415,6 +417,7 @@ impl<'a> SegmentTree<'a> {
                 texts: BTreeMap::new(),
                 duplicate_objects: Vec::new(),
                 records: 0,
+                unparsed_trailer: None,
             },
             stack: vec![Frame::Segment(SegmentId(0))],
             next_slot: 0,
@@ -425,6 +428,10 @@ impl<'a> SegmentTree<'a> {
         loop {
             let record = walker.next()?;
             if matches!(record, Record::End) {
+                break;
+            }
+            if let Record::UnparsedTrailer { offset, reason } = record {
+                builder.tree.unparsed_trailer = Some((offset, reason));
                 break;
             }
             let span = Span {
@@ -880,7 +887,7 @@ impl<'a> TreeBuilder<'a> {
             Record::CloseGeometryAttributes => {
                 self.push_record(RecordKind::CloseGeometryAttributes, span);
             }
-            Record::End => {}
+            Record::UnparsedTrailer { .. } | Record::End => {}
         }
         if !preserve_slot
             && !matches!(

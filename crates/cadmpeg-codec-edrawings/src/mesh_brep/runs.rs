@@ -165,27 +165,41 @@ impl RunSet {
         &mut self,
         component_of_region: &[usize],
     ) -> Result<usize, MeshBrepError> {
-        let mut faces = std::collections::BTreeMap::<usize, usize>::new();
-        let mut open = std::collections::BTreeSet::new();
+        let mut components = 0_usize;
+        for &c in component_of_region {
+            let next = c
+                .checked_add(1)
+                .ok_or(MeshBrepError::Internal("component count overflow"))?;
+            components = components.max(next);
+        }
+        let mut faces: Vec<usize> = (0..components).map(|_| 0).collect();
+        let mut open: Vec<bool> = (0..components).map(|_| false).collect();
         for (region, region_rings) in self.rings.iter().enumerate() {
             if region_rings.is_empty() {
                 continue;
             }
             let component = *component_of_region.slot(region)?;
-            *faces.entry(component).or_insert(0) += 1;
+            *faces.slot_mut(component)? += 1;
             for &run in region_rings.iter().flatten() {
                 if self.runs.slot(run)?.partner == run {
-                    open.insert(component);
+                    *open.slot_mut(component)? = true;
                 }
             }
         }
-        let flat: std::collections::BTreeSet<usize> = faces
-            .iter()
-            .filter(|&(component, &count)| count < 4 && !open.contains(component))
-            .map(|(&component, _)| component)
-            .collect();
+        let mut flat: Vec<bool> = (0..components).map(|_| false).collect();
+        let mut dropped = 0_usize;
+        for c in 0..components {
+            let count = *faces.slot(c)?;
+            if count > 0 && count < 4 && !*open.slot(c)? {
+                *flat.slot_mut(c)? = true;
+                dropped += 1;
+            }
+        }
+        if dropped == 0 {
+            return Ok(0);
+        }
         for region in 0..self.rings.len() {
-            if flat.contains(component_of_region.slot(region)?) {
+            if *flat.slot(*component_of_region.slot(region)?)? {
                 let runs: Vec<usize> = self.rings.slot(region)?.iter().flatten().copied().collect();
                 for run in runs {
                     self.runs.slot_mut(run)?.live = false;
@@ -193,6 +207,6 @@ impl RunSet {
                 self.rings.slot_mut(region)?.clear();
             }
         }
-        Ok(flat.len())
+        Ok(dropped)
     }
 }
