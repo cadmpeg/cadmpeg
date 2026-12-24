@@ -27,8 +27,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
 
 use crate::extents::{
-    dimension_slot, double_slot, is, measure_slot, optional_double_slot, profile_of,
-    profiles_selection, slot, MM_PER_M, SIDE_AGAINST, SIDE_ALONG,
+    dimension_slot, double_slot, entity_pick_filter, is, measure_slot, optional_double_slot, slot,
+    MM_PER_M, SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::{variable_record as record, variable_table_header as header};
@@ -381,21 +381,12 @@ fn wall(
     is_tab: bool,
 ) -> Result<FeatureOperation, String> {
     let tab = tab_profiles(object, end, types.has_legacy_feature_storage())?;
-    let mut sketches = Vec::new();
-    for profile in tab.profiles {
-        let sketch = crate::sketches::stated_sketch(
-            ir,
-            id,
-            profile,
-            if is_tab { "tab" } else { "base tab" },
-        )?;
-        let geometry = profile_of(ir, &sketch)
-            .ok_or_else(|| "the profile is not a stated sketch".to_owned())?;
-        sketches.push(geometry.id);
-    }
-    if sketches.is_empty() {
+    let what = if is_tab { "tab" } else { "base tab" };
+    if tab.profiles.is_empty() {
         return Err("the tab stores no profile".to_owned());
     }
+    let selection =
+        crate::sketches::profiles_selection(ir, cluster, types, id, &tab.profiles, false, what)?;
     let (thickness_after, side_after) = if is_tab {
         (tab.first_slot + 28, tab.first_slot)
     } else {
@@ -420,7 +411,7 @@ fn wall(
     };
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind: SheetMetalKind::Wall {
-            profile: profiles_selection(&sketches)?,
+            profile: selection,
             thickness: Some(thickness),
             side,
             rule: ir
@@ -498,9 +489,23 @@ fn insert_bend(
     id: &FeatureId,
 ) -> Result<FeatureOperation, String> {
     let profile = slot(object, end, crate::sketches::PROFILE_AFTER_NAME_SHORT)?;
+    let selection = crate::sketches::profiles_selection(
+        ir,
+        cluster,
+        types,
+        id,
+        &[profile],
+        false,
+        "insert bend",
+    )?;
     let sketch = crate::sketches::stated_sketch(ir, id, profile, "insert bend")?;
+    let selected_ids = entity_pick_filter(ir, &sketch, &selection);
     let mut lines = ir.design.sketch_entities.iter().filter(|entity| {
-        entity.sketch == sketch
+        let in_profile = match &selected_ids {
+            Some(ids) => ids.contains(&entity.id),
+            None => entity.sketch == sketch,
+        };
+        in_profile
             && matches!(
                 entity.definition,
                 EntityDefinition::Free(PlanarCurve::Line { .. })

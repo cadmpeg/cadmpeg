@@ -294,6 +294,26 @@ Unstated regions:
 
 - `0..12` (12 B): §5.4 states no field before the member count.
 
+## `profile_set`
+
+Spec §5.1 · layout: byte offsets · size: 33 B
+
+The fixed head of a CLSID_JProfileSet object. The first profile list, a second counted profile list, and the trailing marker follow.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/profile_sets.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 1 | `marker` | `u8` | little | spec | \| 8 \| `u8` `1` \| · value `1` |
+| 9 | 16 | `class` | `bytes[16]` | little | spec | \| 9 \| the class identifier `{44F66D50-4DD1-11CE-BF4E-08003601C72A}` \| · value `[80, 109, 246, 68, 209, 77, 206, 17, 191, 78, 8, 0, 54, 1, 199, 42]` |
+| 25 | 4 | `first_count` | `u32` | little | spec | \| 25 \| `u32` entry count `a` of the first profile list \| |
+| 29 | 4 | `first_member` | `u32` | little | spec | \| 29 \| `a` `u32` `CLSID_JProfile` identifiers \| |
+
+Unstated regions:
+
+- `0..8` (8 B): §5.1 states no field before the marker byte; these bytes hold the cluster object frame.
+
 ## `profile_2d`
 
 Spec §5.1 · layout: byte offsets · size: 16 B

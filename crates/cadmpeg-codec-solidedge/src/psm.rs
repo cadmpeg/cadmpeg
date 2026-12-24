@@ -481,6 +481,7 @@ impl TypeTable {
 /// The class whose layout an older operand class name takes by assumption (§4.2).
 fn assumed_layout(name: &str) -> Option<&'static str> {
     Some(match name {
+        "ProfileSet Object" => "CLSID_JProfileSet",
         "Profile Object" => "CLSID_JProfile",
         "Pattern Profile Object" => "CLSID_JPatternProfile",
         "Profile2d Object" => "CLSID_JProfile2d",

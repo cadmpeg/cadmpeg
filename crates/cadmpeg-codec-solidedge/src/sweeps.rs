@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use crate::construction_features::INTERSECTION_FUNCTION;
-use crate::extents::{double_slot, output, profile_selection};
+use crate::extents::{double_slot, output};
 use crate::layout::{smooth_edge_proxy, sweep_scale};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -29,7 +29,7 @@ use crate::features::{feature_id, part_functions, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, curve_path, edge_selection, has_counted_name, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::sketches::{stated_sketch, sweep_profiles, SWEEP_CUTOUT_FUNCTION, SWEEP_FUNCTION};
+use crate::sketches::{profiles_selection, sweep_profiles, SWEEP_CUTOUT_FUNCTION, SWEEP_FUNCTION};
 use cadmpeg_ir::design::selection::Picks;
 
 fn scale(
@@ -102,9 +102,9 @@ fn trace(
         .object(id)
         .filter(|object| types.class_name(object.form, object.flags) == Some(PROXY_CLASS));
     let Some(proxy) = proxy else {
-        let sketch = stated_sketch(ir, owner, id, what)?;
+        let selection = profiles_selection(ir, cluster, types, owner, &[id], false, what)?;
         return Ok(Trace {
-            selection: profile_selection(&sketch)?,
+            selection,
             losses: Vec::new(),
             stated: true,
         });
@@ -200,7 +200,7 @@ fn sweep(
         .sections
         .split_first()
         .ok_or_else(|| "the sweep stores no section profile".to_owned())?;
-    let section = stated_sketch(ir, owner, *section, "section")?;
+    let section = profiles_selection(ir, cluster, types, owner, &[*section], false, "section")?;
     let mut guide_curves = Vec::new();
     for guide in guides {
         let guide = trace(cluster, types, listed, ir, owner, *guide, "guide")?;
@@ -227,7 +227,7 @@ fn sweep(
         }
     };
     let operation = FeatureOperation::Sweep(Box::new(Sweep {
-        section: SweepSection::Profile(profile_selection(&section)?),
+        section: SweepSection::Profile(section),
         path: path.selection,
         controls: SweepControls {
             orientation: None,

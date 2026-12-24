@@ -716,6 +716,50 @@ source = "spec"
 anchor = "| 16 | `n` `u32` member identifiers |"
 
 [[record]]
+name = "profile_set"
+note = "The fixed head of a CLSID_JProfileSet object. The first profile list, a second counted profile list, and the trailing marker follow."
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/profile_sets.rs"
+section = "5.1"
+anchor = "A `CLSID_JProfileSet` object groups one or more `CLSID_JProfile` objects"
+size = 33
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "§5.1 states no field before the marker byte; these bytes hold the cluster object frame."
+
+[[record.field]]
+name = "marker"
+offset = 8
+type = "u8"
+value = 1
+source = "spec"
+anchor = "| 8 | `u8` `1` |"
+
+[[record.field]]
+name = "class"
+offset = 9
+type = "bytes[16]"
+value = [0x50, 0x6d, 0xf6, 0x44, 0xd1, 0x4d, 0xce, 0x11, 0xbf, 0x4e, 0x08, 0x00, 0x36, 0x01, 0xc7, 0x2a]
+source = "spec"
+anchor = "| 9 | the class identifier `{44F66D50-4DD1-11CE-BF4E-08003601C72A}` |"
+
+[[record.field]]
+name = "first_count"
+offset = 25
+type = "u32"
+source = "spec"
+anchor = "| 25 | `u32` entry count `a` of the first profile list |"
+
+[[record.field]]
+name = "first_member"
+offset = 29
+type = "u32"
+source = "spec"
+anchor = "| 29 | `a` `u32` `CLSID_JProfile` identifiers |"
+
+[[record]]
 name = "profile_2d"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"

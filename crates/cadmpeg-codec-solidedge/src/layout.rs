@@ -254,6 +254,29 @@ pub(crate) mod pattern_profile {
     pub(crate) const FIRST_MEMBER: usize = 16;
 }
 
+/// Byte offsets for the `profile_set` record.
+///
+/// Spec §5.1. Record length 33 B.
+///
+/// ```text
+/// The fixed head of a CLSID_JProfileSet object. The first profile list, a second counted profile list, and the trailing marker follow.
+/// ```
+pub(crate) mod profile_set {
+    /// Offset of `marker` (`u8`). Spec §5.1.
+    pub(crate) const MARKER: usize = 8;
+    /// Stated value of `marker` (`u8`). Spec §5.1.
+    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `class` (`bytes[16]`). Spec §5.1.
+    pub(crate) const CLASS: usize = 9;
+    /// Stated value of `class` (`bytes[16]`). Spec §5.1.
+    pub(crate) const CLASS_VALUE: [u8; 16] = [
+        0x50, 0x6d, 0xf6, 0x44, 0xd1, 0x4d, 0xce, 0x11, 0xbf, 0x4e, 0x08, 0x00, 0x36, 0x01, 0xc7,
+        0x2a,
+    ];
+    /// Offset of `first_count` (`u32`, little-endian). Spec §5.1.
+    pub(crate) const FIRST_COUNT: usize = 25;
+}
+
 /// Byte offsets for the `profile_2d` record.
 ///
 /// Spec §5.1. Record length 16 B.

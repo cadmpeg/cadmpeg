@@ -16,7 +16,7 @@ use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::extents::{double_slot, is, output, profile_selection, slot};
+use crate::extents::{double_slot, is, output, slot};
 use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::loft_slots;
 use crate::loss::SolidEdgeLossCode;
@@ -24,7 +24,8 @@ use crate::proxy::{edge_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::loft_guides::loft_guides;
 use crate::sketches::{
-    loft_section_words, stated_sketch, LOFT_CUTOUT_FUNCTION, LOFT_FUNCTION, LOFT_SECTION_STRIDE,
+    loft_section_words, profiles_selection, LOFT_CUTOUT_FUNCTION, LOFT_FUNCTION,
+    LOFT_SECTION_STRIDE,
 };
 
 /// The fewest sections a loft has.
@@ -113,8 +114,7 @@ fn loft(
             proxy_sections += 1;
             selection
         } else {
-            let sketch = stated_sketch(ir, owner, profile, "section")?;
-            profile_selection(&sketch)?
+            profiles_selection(ir, cluster, types, owner, &[profile], false, "section")?
         };
         sections.push(Section {
             form: SectionForm::Profile(selection),
@@ -147,9 +147,9 @@ fn loft(
     let stored = loft_guides(cluster, types, object, end, sections.len());
     for word in stored.words {
         let profile = word.map_err(|()| "the guide list does not read".to_owned())?;
-        let sketch = stated_sketch(ir, owner, profile, "guide")?;
+        let selection = profiles_selection(ir, cluster, types, owner, &[profile], false, "guide")?;
         guides.push(Guide {
-            path: profile_selection(&sketch)?,
+            path: selection,
             tangency: None,
             influence: None,
         });

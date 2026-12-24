@@ -38,9 +38,9 @@ use cadmpeg_ir::scalar::{Fraction, InteriorAngle, Length, NonNegativeLength, Pos
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::extents::{
-    dimension_slot, double_slot, is, measure_slot, named, named_of_class, profile_selection,
-    real_at, slot, DOUBLE_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL,
-    KIND_THROUGH_NEXT, MM_PER_M, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
+    dimension_slot, double_slot, is, measure_slot, named, named_of_class, real_at, slot,
+    DOUBLE_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, KIND_THROUGH_NEXT, MM_PER_M,
+    SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
 };
 use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::{
@@ -52,7 +52,9 @@ use crate::proxy::{
     PROXY_CLASS,
 };
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::sketches::{profile_members, sketch_id, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT};
+use crate::sketches::{
+    profile_members, profiles_selection, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT,
+};
 
 /// The native option of a hole that drills to both sides of its profile plane
 /// (§7.2).
@@ -502,6 +504,8 @@ fn frame_of(ir: &CadIr, owner: &FeatureId, object: &Object<'_>, end: usize) -> O
 /// The hole positions of the profile the feature names: the points of its
 /// sketch, which states one point per stored hole position (§7.2).
 fn positions(
+    ir: &CadIr,
+    owner: &FeatureId,
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
@@ -529,9 +533,18 @@ fn positions(
     if count == 0 {
         return Err("its profile holds no hole position".to_owned());
     }
+    let points = profiles_selection(ir, cluster, types, owner, &[profile], true, "hole")?;
+    let whole_sketch = matches!(
+        &points.picks,
+        Picks::Named(members)
+            if members
+                .as_slice()
+                .iter()
+                .any(|pick| matches!(pick.target, cadmpeg_ir::design::selection::PickTarget::Sketch(_)))
+    );
     Ok(HolePositions::Points {
-        points: profile_selection(&sketch_id(profile))?,
-        centers: Some(BTreeSet::from([CenterSource::Points])),
+        points,
+        centers: whole_sketch.then(|| BTreeSet::from([CenterSource::Points])),
     })
 }
 
@@ -573,13 +586,15 @@ fn side_options(side: f64) -> NativeOptions {
 
 /// The hole of a `JMHoleFunction` feature (§7.2).
 fn hole(
+    ir: &CadIr,
+    owner: &FeatureId,
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
     frame: &FrameValue,
 ) -> Result<Read, String> {
-    let positions = positions(cluster, types, object, end)?;
+    let positions = positions(ir, owner, cluster, types, object, end)?;
     let prop = named_of_class(
         cluster,
         types,
@@ -995,7 +1010,7 @@ pub(crate) fn project(
         let read = match function {
             "JMHoleFunction" => frame_of(ir, &id, &object, end)
                 .ok_or_else(|| "its profile is not a stated sketch".to_owned())
-                .and_then(|frame| hole(cluster, types, &object, end, &frame)),
+                .and_then(|frame| hole(ir, &id, cluster, types, &object, end, &frame)),
             "JMRoundFunction" => round(cluster, types, &object, end),
             "JMChamferFunction" => chamfer(cluster, types, &object, end),
             _ => thinwall(cluster, types, &object, end),

@@ -197,7 +197,7 @@ fn project_linear(
         rctx.ctx
             .charge_entities(1, "project Solid Edge sketch linear dimension")?;
         rctx.out.constraints.push(make_constraint(
-            constraint_id(rctx.sketch.profile, member),
+            constraint_id(rctx.source_profile, member),
             rctx.sketch.sketch.clone(),
             SketchRelation::Distance {
                 a: Operand::Entity(a_id),
@@ -237,7 +237,7 @@ fn project_linear(
                 rctx.ctx
                     .charge_entities(1, "project Solid Edge sketch parallel-line dimension")?;
                 rctx.out.constraints.push(make_constraint(
-                    constraint_id(rctx.sketch.profile, member),
+                    constraint_id(rctx.source_profile, member),
                     rctx.sketch.sketch.clone(),
                     SketchRelation::Distance {
                         a: Operand::Entity(id0),
@@ -316,7 +316,7 @@ fn project_linear(
     rctx.ctx
         .charge_entities(1, "project Solid Edge sketch keypoint distance dimension")?;
     rctx.out.constraints.push(make_constraint(
-        constraint_id(rctx.sketch.profile, member),
+        constraint_id(rctx.source_profile, member),
         rctx.sketch.sketch.clone(),
         SketchRelation::Distance {
             a: Operand::Entity(a_id),
@@ -387,7 +387,7 @@ fn project_radial(
     rctx.ctx
         .charge_entities(1, "project Solid Edge sketch radial dimension")?;
     rctx.out.constraints.push(make_constraint(
-        constraint_id(rctx.sketch.profile, object.id),
+        constraint_id(rctx.source_profile, object.id),
         rctx.sketch.sketch.clone(),
         SketchRelation::Radial {
             of: id,
@@ -436,7 +436,7 @@ fn project_angle(
     rctx.ctx
         .charge_entities(1, "project Solid Edge sketch angular dimension")?;
     rctx.out.constraints.push(make_constraint(
-        constraint_id(rctx.sketch.profile, member),
+        constraint_id(rctx.source_profile, member),
         rctx.sketch.sketch.clone(),
         SketchRelation::Angle {
             between: AngleOperands::Between([Operand::Entity(id0), Operand::Entity(id1)]),

@@ -7,7 +7,6 @@
 //! does not state, stays unresolved and adds `feature.extent-unread`. Stored
 //! lengths are metres; the design states millimetres.
 
-mod combined;
 mod open_side;
 
 use std::collections::BTreeMap;
@@ -719,6 +718,7 @@ fn sketch_frame(ir: &CadIr, id: &SketchId) -> Option<FrameValue> {
 struct ProfileRun<'a> {
     sketches: &'a [SketchId],
     geometry: &'a [Profile],
+    profiles_read: usize,
     stored: usize,
     cut: bool,
     keys: &'a BTreeMap<u32, BodyId>,
@@ -1019,6 +1019,7 @@ fn revolve(
     object: &Object<'_>,
     end: usize,
     profile: &Profile,
+    selection: OrderedSelection,
     losses: &mut Vec<LossNote>,
 ) -> Result<FeatureOperation, String> {
     let kind = double_slot(cluster, types, object, end, KIND_AFTER_NAME, "extent kind")?;
@@ -1066,7 +1067,7 @@ fn revolve(
         )));
     }
     let operation = FeatureOperation::Revolve(Box::new(Revolve {
-        profile: profile_selection(&profile.id)?,
+        profile: selection,
         loops: None,
         axis: Some(Construction::<kinds::Axis> {
             resolved: Some(axis),
@@ -1099,24 +1100,61 @@ pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
     )
 }
 
-/// The sketch with sample points of its curves.
-pub(crate) fn profile_of(ir: &CadIr, id: &SketchId) -> Option<Profile> {
-    let sketch = ir.design.sketches.iter().find(|s| &s.id == id)?;
-    let frame = sketch_frame(ir, &sketch.id)?;
-    Some(profile_geometry(ir, &sketch.id, frame))
+/// Entity identifiers in `selection` belonging to `sketch`, or `None` when
+/// `selection` picks the whole `sketch` (or selects no entity of `sketch`).
+pub(crate) fn entity_pick_filter(
+    ir: &CadIr,
+    sketch: &SketchId,
+    selection: &OrderedSelection,
+) -> Option<std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchEntityId>> {
+    let Picks::Named(picks) = &selection.picks else {
+        return None;
+    };
+    let mut entities = std::collections::BTreeSet::new();
+    for pick in picks.as_slice() {
+        match &pick.target {
+            PickTarget::Sketch(picked) if picked == sketch => return None,
+            PickTarget::SketchEntity(entity)
+                if ir
+                    .design
+                    .sketch_entities
+                    .iter()
+                    .any(|row| &row.id == entity && &row.sketch == sketch) =>
+            {
+                entities.insert(entity.clone());
+            }
+            _ => {}
+        }
+    }
+    (!entities.is_empty()).then_some(entities)
 }
 
-fn profile_geometry(ir: &CadIr, id: &SketchId, frame: FrameValue) -> Profile {
+pub(crate) fn profile_of_selection(
+    ir: &CadIr,
+    id: &SketchId,
+    selection: &OrderedSelection,
+) -> Option<Profile> {
+    let sketch = ir.design.sketches.iter().find(|s| &s.id == id)?;
+    let frame = sketch_frame(ir, &sketch.id)?;
+    let filter = entity_pick_filter(ir, &sketch.id, selection);
+    Some(profile_geometry(ir, &sketch.id, frame, filter.as_ref()))
+}
+
+fn profile_geometry(
+    ir: &CadIr,
+    id: &SketchId,
+    frame: FrameValue,
+    filter: Option<&std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchEntityId>>,
+) -> Profile {
     let mut points = Vec::new();
     let mut arcs = Vec::new();
     let mut poles = Vec::new();
     let (x, y) = (Vector3::from(frame.x_axis), Vector3::from(frame.y_axis));
     let scaled = |axis: Vector3, r: f64| Vector3::new(axis.x * r, axis.y * r, axis.z * r);
-    for entity in ir
-        .design
-        .sketch_entities
-        .iter()
-        .filter(|entity| &entity.sketch == id)
+    for entity in
+        ir.design.sketch_entities.iter().filter(|entity| {
+            &entity.sketch == id && filter.is_none_or(|set| set.contains(&entity.id))
+        })
     {
         let EntityDefinition::Free(curve) = &entity.definition else {
             continue;
@@ -1262,26 +1300,41 @@ pub(crate) fn project(
         };
         let id = feature_id(object_id);
         let mut unread = 0_usize;
-        let mut combined = None;
         let read = match shape {
             Shape::Extrude { cut } => (|| {
                 let profiles = crate::sketches::extrusion_profiles(cluster, types, &object, end)?;
-                let sketches = profiles
-                    .iter()
-                    .filter_map(|profile| {
-                        crate::sketches::stated_sketch(ir, &id, *profile, "extrusion").ok()
-                    })
-                    .collect::<Vec<_>>();
+                let mut stated_profiles = Vec::new();
+                let mut sketches = Vec::new();
+                for &profile in &profiles {
+                    if let Ok(sketch) =
+                        crate::sketches::stated_sketch(ir, &id, profile, "extrusion")
+                    {
+                        stated_profiles.push(profile);
+                        if !sketches.contains(&sketch) {
+                            sketches.push(sketch);
+                        }
+                    }
+                }
                 if sketches.is_empty() {
                     return Err("no profile of the extrusion is a stated sketch".to_owned());
                 }
+                let selection = crate::sketches::profiles_selection(
+                    ir,
+                    cluster,
+                    types,
+                    &id,
+                    &stated_profiles,
+                    false,
+                    "extrusion",
+                )?;
                 let geometry = sketches
                     .iter()
-                    .filter_map(|id| Some(profile_geometry(ir, id, sketch_frame(ir, id)?)))
+                    .filter_map(|id| profile_of_selection(ir, id, &selection))
                     .collect::<Vec<_>>();
                 let run = ProfileRun {
                     sketches: &sketches,
                     geometry: &geometry,
+                    profiles_read: stated_profiles.len(),
                     stored: profiles.len(),
                     cut,
                     keys,
@@ -1291,14 +1344,12 @@ pub(crate) fn project(
                     profile_side_unread,
                     limit_note,
                 } = extrude(cluster, types, &object, end, &run)?;
+                if let FeatureOperation::Extrude(extrude) = &mut operation {
+                    extrude.profile = selection;
+                }
                 losses.extend(limit_note);
-                combined = combined::read(ir, &id, &profiles, &sketches);
-                let side = if combined.is_some() {
-                    Ok((BTreeMap::new(), open_side::Assumed::default()))
-                } else {
-                    open_side::read(ir, cluster, types, &object, end, &profiles, &run)
-                };
-                let all_closed = profiles.len() == sketches.len()
+                let side = open_side::read(ir, cluster, types, &object, end, &profiles, &run);
+                let all_closed = profiles.len() == stated_profiles.len()
                     && !profile_side_unread
                     && matches!(&side, Ok((options, _)) if options.is_empty())
                     && profiles.iter().all(|profile| {
@@ -1313,7 +1364,7 @@ pub(crate) fn project(
                         "feature object {object_id:#x}: the profile side does not read; the feature keeps its profiles and extent and leaves its members unstated"
                     )));
                 }
-                unread = profiles.len() - sketches.len();
+                unread = profiles.len() - stated_profiles.len();
                 if unread > 0 {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
                         "feature object {:#x}: {unread} of {} profiles do not read; the feature \
@@ -1367,14 +1418,7 @@ pub(crate) fn project(
                         format!("feature object {object_id:#x}: the key point limit uses the topology proxy identifier as a native vertex pick; its portable persistent topology reference is not resolved")
                     ));
                 }
-                if let (Some(combined), FeatureOperation::Extrude(extrude)) =
-                    (&combined, &mut operation)
-                {
-                    extrude.profile = profile_selection(&combined.sketch)?;
-                    losses.push(SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(
-                        format!("feature object {object_id:#x}: the curves of {} consecutive profiles are assumed to bound one region set, where a profile completely inside another profile bounds holes; one sketch states the curves", profiles.len())
-                    ));
-                } else if sketches.len() > 1 {
+                if profiles.len() > 1 {
                     losses.push(
                         SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(format!(
                             "feature object {object_id:#x}: consecutive profiles are assumed to \
@@ -1399,36 +1443,55 @@ pub(crate) fn project(
                         let owned = ir.design.sketches.iter().find(|sketch| sketch.owner == id);
                         owned.map(|sketch| sketch.id.clone())
                     });
-                let Some(profile) = sketch.as_ref().and_then(|sketch| profile_of(ir, sketch))
-                else {
+                let Some(sketch) = sketch else {
                     continue;
                 };
-                revolve(cluster, types, &object, end, &profile, losses).map(|mut operation| {
-                    if let FeatureOperation::Revolve(ref mut definition) = operation {
-                        definition.output = output(cut);
-                        let run = ProfileRun {
-                            sketches: std::slice::from_ref(&profile.id),
-                            geometry: std::slice::from_ref(&profile),
-                            stored: 1,
-                            cut,
-                            keys,
-                        };
-                        let profiles = stored.as_slice();
-                        let side =
-                            open_side::read(ir, cluster, types, &object, end, profiles, &run);
-                        let target = &mut definition.native_options;
-                        // Several chains are settled for extruded cutouts only.
-                        open_side::state(side, object.id, true, target, losses);
-                    }
-                    operation
-                })
+                let selection = stored
+                    .and_then(|profile| {
+                        crate::sketches::profiles_selection(
+                            ir,
+                            cluster,
+                            types,
+                            &id,
+                            &[profile],
+                            false,
+                            "revolution",
+                        )
+                        .ok()
+                    })
+                    .or_else(|| profile_selection(&sketch).ok());
+                let (Some(selection), Some(profile)) = (
+                    selection.clone(),
+                    selection.and_then(|sel| profile_of_selection(ir, &sketch, &sel)),
+                ) else {
+                    continue;
+                };
+                revolve(cluster, types, &object, end, &profile, selection, losses).map(
+                    |mut operation| {
+                        if let FeatureOperation::Revolve(ref mut definition) = operation {
+                            definition.output = output(cut);
+                            let run = ProfileRun {
+                                sketches: std::slice::from_ref(&profile.id),
+                                geometry: std::slice::from_ref(&profile),
+                                profiles_read: 1,
+                                stored: 1,
+                                cut,
+                                keys,
+                            };
+                            let profiles = stored.as_slice();
+                            let side =
+                                open_side::read(ir, cluster, types, &object, end, profiles, &run);
+                            let target = &mut definition.native_options;
+                            // Several chains are settled for extruded cutouts only.
+                            open_side::state(side, object.id, true, target, losses);
+                        }
+                        operation
+                    },
+                )
             }
         };
         match read {
             Ok(operation) => {
-                if let Some(combined) = combined {
-                    combined.state(ir);
-                }
                 if let Some(feature) = feature_indices
                     .get(&id)
                     .and_then(|&i| ir.design.features.get_mut(i))
