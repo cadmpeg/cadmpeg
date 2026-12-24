@@ -10,7 +10,9 @@ use crate::history_records::{
 use crate::records::feature::component_item::DesignComponentItem;
 use crate::records::feature::extrude::limit_face::DesignOccurrencePlace;
 use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
+};
 use crate::records::identity::Located;
 use crate::records::recipes::{DesignComponentBodyContext, DesignComponentNamingSpace};
 use crate::records::sketch_placement::SketchPlacementMatrix;
@@ -368,31 +370,86 @@ fn the_scopes_of_a_created_component_stand_at_the_item_that_creates_it() {
 
 /// Both histories store the state 2.
 #[test]
-fn a_scope_of_a_created_component_with_an_open_history_gives_no_face() {
+fn a_scope_without_a_binding_takes_the_history_of_its_component() {
     let known = (created_scope(10, 3), Some("a"));
     let open = (created_scope(11, 2), None);
+    let mut other = open.clone();
+    other.0.component_item.as_mut().unwrap().collection.value = 79;
     let created = [CREATING_ITEM, EXTRUDE_RECORD];
-    for sources in [vec![known.clone(), open.clone()], vec![open, known.clone()]] {
-        assert!(run_created(&sources, created).is_empty());
-    }
+    let read = |sources: Vec<_>| run_created(&sources, created).len();
+    assert_eq!(read(vec![known.clone(), open.clone()]), 1);
+    assert_eq!(read(vec![open, known.clone()]), 1);
+    // The history of another component is not known.
+    assert_eq!(read(vec![known.clone(), other.clone()]), 0);
+    assert_eq!(read(vec![other, known.clone()]), 0);
     // A scope that keeps the state of its history leaves the reading as it is.
     let mut sketch = created_scope(12, 2);
     sketch
         .try_edit(|draft| draft.previous_history_state_id = Some(2))
         .unwrap();
     sketch.component_item = known.0.component_item;
-    let sources = vec![known, (sketch, None)];
-    assert_eq!(run_created(&sources, created).len(), 1);
+    assert_eq!(read(vec![known, (sketch, None)]), 1);
+}
+
+#[test]
+fn a_scope_of_a_created_component_without_a_state_leaves_the_state_open() {
+    let known = (created_scope(10, 3), Some("a"));
+    let mut stateless = source_scope(11, 3);
+    stateless
+        .try_edit(|draft| draft.history_state_id = None)
+        .unwrap();
+    stateless.component_item = known.0.component_item;
+    let created = [CREATING_ITEM, EXTRUDE_RECORD];
+    for sources in [
+        vec![known.clone(), (stateless.clone(), None)],
+        vec![(stateless, None), known],
+    ] {
+        assert!(run_created(&sources, created).is_empty());
+    }
+}
+
+#[test]
+fn a_scope_of_a_created_component_without_a_current_result_leaves_the_state_open() {
+    let created = [CREATING_ITEM, EXTRUDE_RECORD];
+    for (no_result, rolled_back) in [(false, false), (true, false), (false, true)] {
+        let mut scope = created_scope(10, 3);
+        scope.tail_flags = Some(DesignScopeTailFlags {
+            suppression: [false; 2],
+            unevaluated: false,
+            wide_state: None,
+            state_offset: 0,
+            no_result,
+            rolled_back,
+            no_result_offset: 0,
+            envelope_offset: None,
+        });
+        let sources = vec![(scope, Some("a"))];
+        let holds = !no_result && !rolled_back;
+        assert_eq!(run_created(&sources, created).len(), usize::from(holds));
+    }
+}
+
+#[test]
+fn a_scope_whose_creating_item_is_not_read_leaves_its_history_open() {
+    let known = (created_scope(10, 3), Some("a"));
+    let mut unread = source_scope(11, 3);
+    unread.component_unread = true;
+    let created = [CREATING_ITEM, EXTRUDE_RECORD];
+    let read = |sources: Vec<_>| run_created(&sources, created).len();
+    assert_eq!(read(vec![known.clone(), (unread.clone(), Some("a"))]), 0);
+    assert_eq!(read(vec![known, (unread, Some("b"))]), 1);
 }
 
 /// The timeline lists the Extrude before the item that links the scope.
 #[test]
-fn a_linked_scope_of_a_created_component_stands_at_the_item_that_links_it() {
+fn a_linked_scope_stands_at_the_item_that_links_it() {
     const LINKING: u32 = 90;
-    let linked = (created_scope(10, 3), Some("a"));
-    let mut linking = source_scope(LINKING, 2);
-    linking.linked_scopes = vec![10];
-    let sources = vec![linked, (linking, Some("b"))];
-    assert!(run_created(&sources, [EXTRUDE_RECORD, LINKING]).is_empty());
-    assert_eq!(run_created(&sources, [LINKING, EXTRUDE_RECORD]).len(), 1);
+    for scope in [created_scope, source_scope] {
+        let linked = scope(10, 3);
+        let mut linking = source_scope(LINKING, 2);
+        linking.linked_scopes = vec![10];
+        let sources = vec![(linked, Some("a")), (linking, Some("b"))];
+        assert!(run_created(&sources, [EXTRUDE_RECORD, LINKING]).is_empty());
+        assert_eq!(run_created(&sources, [LINKING, EXTRUDE_RECORD]).len(), 1);
+    }
 }

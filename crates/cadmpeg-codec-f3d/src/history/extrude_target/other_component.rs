@@ -188,10 +188,11 @@ impl Inputs<'_> {
     }
 
     /// The state of `history` before `scope`: that of the last scope before it
-    /// in the timeline that commits to the history. A scope of a component that
-    /// a timeline item creates stands at that item, and the highest state of
-    /// the scopes at one position is the state after it. A scope that can
-    /// commit to several histories leaves the state open.
+    /// in the timeline that commits to the history. The highest state of the
+    /// scopes at one position is the state after it. The state is open where a
+    /// scope at that position can commit to several histories, and where a scope
+    /// that is no timeline item stores no state or no current result, or has no
+    /// known position.
     fn entered_state<'h>(
         &self,
         scope: &DesignParameterScope,
@@ -200,40 +201,47 @@ impl Inputs<'_> {
     ) -> Option<&'h AsmDeltaState> {
         let stream = native_stream(&scope.id)?;
         let position = *ordinals.positions.get(&(stream, scope.record_index))?;
-        let mut last: Option<(u64, bool, i64)> = None;
-        for other in self.scopes {
-            if native_stream(&other.id) != Some(stream) {
+        let mut last: Option<(u64, Option<i64>)> = None;
+        for other in self.in_stream(stream) {
+            let bound = self.history_of(stream, other);
+            if bound.is_some_and(|bound| bound != history.id) {
                 continue;
             }
-            let Some((at, state_id)) = self
-                .position(stream, other, ordinals)
-                .zip(other.history_state_id())
-            else {
-                continue;
-            };
-            let stored = history
-                .states()
-                .iter()
-                .any(|state| state.state_id == state_id);
-            if !stored || at >= position || last.is_some_and(|(held, ..)| held > at) {
-                continue;
-            }
-            let commits = match self.scope_histories.get(&other.id) {
-                Some(bound) if *bound != history.id => continue,
-                Some(_) => true,
-                None => unique_history_state(self.histories, state_id).is_some(),
-            };
-            last = match last {
-                Some((held, sure, highest)) if held == at => {
-                    Some((at, sure && commits, highest.max(state_id)))
+            let Some(at) = self.position(stream, other, ordinals) else {
+                if other.component_unread && bound.is_some() {
+                    return None;
                 }
-                _ => Some((at, commits, state_id)),
+                continue;
             };
+            if at >= position || last.is_some_and(|(held, _)| held > at) {
+                continue;
+            }
+            let is_item = ordinals
+                .positions
+                .contains_key(&(stream, other.record_index));
+            let state = match other.history_state_id() {
+                Some(id) if history.states().iter().any(|state| state.state_id == id) => {
+                    let commits =
+                        bound.is_some() || unique_history_state(self.histories, id).is_some();
+                    let holds = other
+                        .tail_flags
+                        .is_none_or(|flags| !flags.no_result && !flags.rolled_back);
+                    (commits && (is_item || holds)).then_some(id)
+                }
+                None if !is_item && bound.is_some() => None,
+                _ => continue,
+            };
+            last = Some(match last {
+                Some((held, highest)) if held == at => (
+                    at,
+                    highest
+                        .zip(state)
+                        .map(|(highest, state)| highest.max(state)),
+                ),
+                _ => (at, state),
+            });
         }
-        let (_, commits, state_id) = last?;
-        if !commits {
-            return None;
-        }
+        let state_id = last?.1?;
         sole(
             history
                 .states()
@@ -242,9 +250,35 @@ impl Inputs<'_> {
         )
     }
 
-    /// The position of `scope` in the timeline. A scope that changes the bodies
-    /// of a component that an item creates, and that is no item, stands at the
-    /// item that links it, or else at the item that creates the component.
+    fn in_stream(&self, stream: &str) -> impl Iterator<Item = &DesignParameterScope> {
+        self.scopes
+            .iter()
+            .filter(move |scope| native_stream(&scope.id) == Some(stream))
+    }
+
+    /// The history that `scope` binds. The scopes of one component that an item
+    /// creates commit to one history, which any of them can bind.
+    fn history_of(&self, stream: &str, scope: &DesignParameterScope) -> Option<&str> {
+        let bound =
+            |scope: &DesignParameterScope| self.scope_histories.get(&scope.id).map(String::as_str);
+        bound(scope).or_else(|| {
+            let collection = scope.component_item?.collection.value;
+            let mut histories = self
+                .in_stream(stream)
+                .filter(|other| {
+                    other
+                        .component_item
+                        .is_some_and(|created| created.collection.value == collection)
+                })
+                .filter_map(bound);
+            let first = histories.next()?;
+            histories.all(|other| other == first).then_some(first)
+        })
+    }
+
+    /// The position of `scope` in the timeline. A scope that changes bodies and
+    /// is no item stands at the item that links it, or else at the item that
+    /// creates its component.
     fn position(
         &self,
         stream: &str,
@@ -253,14 +287,14 @@ impl Inputs<'_> {
     ) -> Option<u64> {
         let listed = |record| ordinals.positions.get(&(stream, record)).copied();
         listed(scope.record_index).or_else(|| {
-            let created = scope.component_item.filter(|_| can_change_bodies(scope))?;
-            self.scopes
-                .iter()
-                .filter(|other| native_stream(&other.id) == Some(stream))
+            if !can_change_bodies(scope) {
+                return None;
+            }
+            self.in_stream(stream)
                 .filter(|other| other.linked_scopes.contains(&scope.record_index))
                 .find_map(|other| listed(other.record_index))
                 .or_else(|| {
-                    let item = u64::from(created.item.value);
+                    let item = u64::from(scope.component_item?.item.value);
                     ordinals.items.get(&(stream, item)).copied()
                 })
         })
