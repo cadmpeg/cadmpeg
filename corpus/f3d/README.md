@@ -126,6 +126,10 @@ Built through the Fusion API in Fusion `2706.1.17`. `Extrude1` creates a `20 × 
 
 Built through the Fusion API in Fusion `2706.1.17`. `extrude_to_cylinder_face.f3d` extrudes a `6 × 10 mm` rectangle from `z = 20 mm` down to the side face of a radius-`10 mm` cylinder about the line `x = 20`, `z = 0`, as a new body of `609.1256 mm³`. Its cylinder-face end carries two equal generic-tag attributes.
 
+### Extrude by a distance and to a face
+
+Built through the Fusion API in Fusion `2706.1.17`. `extrude_distance_then_face.f3d` holds a `40 × 30 × 10 mm` block from `z = 0..10 mm` and a two-sided New Body Extrude of a `10 × 10 mm` rectangle on its top face. Side one travels `3 mm` along `+Z`, and side two ends at the bottom face of the block. The new body spans `z = 0..13 mm` and has `1300 mm³`.
+
 ### Tapered Cuts
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `Extrude1` creates a `40 × 30 × 10 mm` block from `z = 0..10 mm`. Sketch `T` contains a radius-`4 mm` circle at `(20, 15) mm`. `Extrude2` cuts that circle through all of the block with a taper angle. The API read the edges and the volume at the end of the timeline.
@@ -228,6 +232,15 @@ Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `S
 | `shell_two_faces.f3d` | top and bottom | `5280` | 10 | 1 |
 | `shell_two_faces_tangent_chain_off.f3d` | top and bottom, `isTangentChaining = False` | `5280` | 10 | 1 |
 
+### Ribs and webs
+
+Built through the Fusion API in Fusion `2706.1.17` for the curve list of a `Rib` or `Web` scope (DR-1250). Each wall is symmetric and grows to the next material. Every fixture yields `1 body`.
+
+| File | Profile curves | Thickness (mm) | Volume (mm³) | Faces |
+| --- | --- | ---: | ---: | ---: |
+| `rib_two_lines.f3d` | two connected lines, one chain; `isFlipped = True` | `4` | `11250` | 12 |
+| `web_two_chains.f3d` | two separate chains of two connected lines; `isFlipped = False`, `isExtended = True` | `2` | `11040` | 23 |
+
 ### Folds
 
 Built through the Fusion API in Fusion `2706.1.17`. Each design converts a 60 x 40 x 2 mm plate to sheet metal and folds it along two sketch lines in one `Fold`: 30° at x = 20 mm and 60° at x = 40 mm. Every fixture yields `1 body` of `4815.08 mm³` with 22 faces.
@@ -306,6 +319,15 @@ Built through the Fusion API in Fusion `2706.1.17` with one `Combine` as the fin
 | `combine_cut_split.f3d` | Cut | Target `T`, tool bar `x = −30..30`, `y = −4..4`, `z = −1..11` (splits `T`), `Keep Tools` off | `T` and `T (1)`; bar is consumed |
 | `combine_new_component.f3d` | Join | Target `T`, tool `B`, `New Component` on, `Keep Tools` off | `T` remains in root; result `T` is in `Component1`; a hidden `RemoveBody` removes `B` |
 | `combine_cross_component.f3d` | Join in `Comp1` | Target `T`, tools `B1` (`x = −18..−2`, `y = −8..8`, `z = 0..20`) in `Comp2` and `B2` (`x = 2..18`, `y = −8..8`, `z = 0..20`) in `Comp1`, `Keep Tools` off | `T`; a hidden `RemoveBody` removes `B1`, and the Combine consumes `B2` |
+
+### Boundary Fill
+
+Built through the Fusion API in Fusion `2706.1.17` with one new-body `Boundary Fill` as the final timeline item and `Remove Tools` off. Box `T` spans `x = −20..20`, `y = −20..20`, `z = 0..10 mm`; box `B` spans `x = −10..10`, `y = −10..10`, `z = 0..20 mm`.
+
+| File | Tools | Kept cells | Result bodies |
+| --- | --- | --- | --- |
+| `boundary_fill_solids.f3d` | Boxes `T` and `B` | The part of `B` above `T` | `T`, `B`, and one solid of `4000 mm³` at `z = 10..20 mm` |
+| `boundary_fill_two_cells.f3d` | Surface `S1` with the four sides of a `40 × 30 × 10 mm` box, and offset planes at `z = 0`, `5`, and `10 mm` | Both cells, `z = 0..5` and `z = 5..10 mm` | `S1` and one solid of `12000 mm³` |
 
 ### Contour flange travel
 

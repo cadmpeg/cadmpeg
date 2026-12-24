@@ -28,7 +28,7 @@ use super::direct_face::{
 use super::emboss::DesignEmbossConstruction;
 use super::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
-    DesignExtrudeStart, DesignExtrudeWalls,
+    DesignExtrudeStart, DesignExtrudeTargetWords, DesignExtrudeWalls,
 };
 use super::fixed_parameters::{
     DesignFixedChamferParameters, DesignFixedExtrudeParameters, DesignFixedFilletParameters,
@@ -327,6 +327,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_extrude_side_controls,
     DesignExtrudeSideControls,
     "extrude_side_controls"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_extrude_target_words,
+    DesignExtrudeTargetWords,
+    "extrude_target_words"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_fixed_chamfer_parameters,
@@ -2209,6 +2214,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
         Some(extrude) => {
             extrude.extrude_prologue.is_none()
                 && extrude.extrude_side_controls.is_none()
+                && extrude.extrude_target_words.is_none()
                 && extrude.fixed_extrude_parameters.is_none()
                 && extrude.extrude_profile.is_none()
                 && extrude.extrude_native_profiles.is_none()
@@ -2262,6 +2268,13 @@ pub(crate) struct DesignExtrudeScope {
         deserialize_with = "deserialize_extrude_side_controls"
     )]
     pub(crate) extrude_side_controls: Option<DesignExtrudeSideControls>,
+    /// Target words of the sides of the prologue that end at a target.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_extrude_target_words"
+    )]
+    pub(crate) extrude_target_words: Option<DesignExtrudeTargetWords>,
     /// Thin-wall block of a current reference-aware Extrude.
     #[serde(
         default,
@@ -4917,6 +4930,11 @@ impl DesignParameterScope {
     pub(crate) fn extrude_side_controls(&self) -> Option<DesignExtrudeSideControls> {
         self.extrude()
             .and_then(|extrude| extrude.extrude_side_controls)
+    }
+
+    pub(crate) fn extrude_target_words(&self) -> Option<DesignExtrudeTargetWords> {
+        self.extrude()
+            .and_then(|extrude| extrude.extrude_target_words)
     }
 
     pub(crate) fn is_legacy_class_330_symmetric_distance(&self) -> bool {
