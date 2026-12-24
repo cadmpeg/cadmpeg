@@ -429,6 +429,22 @@ fn scope_needs_combine_history(scope: &DesignParameterScope) -> bool {
     })
 }
 
+/// Whether the bodies that the transition of `scope` inserts give its form:
+/// a new-body Loft or Sweep without a current output body.
+fn scope_needs_form_history(scope: &DesignParameterScope) -> bool {
+    use crate::records::feature::extrude::DesignExtrudeOperation::NewBody;
+    use crate::records::feature::scope::DesignScopePayload;
+    let operation = match scope.payload() {
+        DesignScopePayload::Loft(Some(loft)) => Some(loft.operation),
+        DesignScopePayload::Sweep(Some(sweep)) => sweep
+            .construction
+            .as_ref()
+            .map(|construction| construction.operation),
+        _ => None,
+    };
+    scope.output_bodies.is_empty() && operation == Some(NewBody)
+}
+
 fn scope_needs_move_face_history(scope: &DesignParameterScope) -> bool {
     matches!(
         scope.payload(),
@@ -643,9 +659,9 @@ impl Records {
             },
         );
         for scope in &self.design_parameter_scopes {
-            let is_combine = scope_needs_combine_history(scope);
+            let reads_pair = scope_needs_combine_history(scope) || scope_needs_form_history(scope);
             let is_move_face = scope_needs_move_face_history(scope);
-            if !is_combine && !is_move_face {
+            if !reads_pair && !is_move_face {
                 continue;
             }
             let Some(state_id) = scope.history_state_id() else {
@@ -669,7 +685,7 @@ impl Records {
                 }
                 continue;
             }
-            if is_combine {
+            if reads_pair {
                 if let Some((h_idx, _, _)) = self
                     .body_slots
                     .unique_history_state_pair_index(state_id, previous_state_id)
@@ -690,8 +706,9 @@ impl Records {
     }
 
     /// Index tail-relevant history metadata and retain only the `AsmHistory`
-    /// streams referenced by `MoveFace`, `OffsetFaces`, or kept-tools Join
-    /// `Combine` scopes when `scope_histories` is given.
+    /// streams referenced by `MoveFace`, `OffsetFaces`, kept-tools Join
+    /// `Combine`, or new-body `Loft` and `Sweep` scopes without a current
+    /// output body when `scope_histories` is given.
     pub(crate) fn compact_histories(
         &mut self,
         tail_nodes: &[TailBodyNodes],
@@ -718,7 +735,9 @@ impl Records {
         }
         let Some(scope_histories) = scope_histories else {
             if !self.design_parameter_scopes.iter().any(|scope| {
-                scope_needs_combine_history(scope) || scope_needs_move_face_history(scope)
+                scope_needs_combine_history(scope)
+                    || scope_needs_form_history(scope)
+                    || scope_needs_move_face_history(scope)
             }) {
                 self.histories = Vec::new();
             }
@@ -947,6 +966,37 @@ mod tests {
             })
             .unwrap();
 
+        let h_loft = make_history("f3d:BREP.loft.smbh:asm-history#6", 51, 50);
+        let mut loft_scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#5",
+            DesignFeatureKind::Loft,
+            5,
+        );
+        loft_scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(51);
+                draft.previous_history_state_id = Some(50);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let DesignScopePayloadMut::Loft(slot) = loft_scope.payload_mut() else {
+            panic!("loft scope");
+        };
+        *slot = Some(
+            crate::records::feature::path_features::DesignLoftConstruction {
+                operation: crate::records::feature::extrude::DesignExtrudeOperation::NewBody,
+                operation_offset: 29,
+                reference_target: None,
+                section_records: Vec::new(),
+                rail_groups: Vec::new(),
+                closed_flag: None,
+                solid_flag: None,
+                merge_flag: None,
+                first_condition: None,
+                last_condition: None,
+            },
+        );
+
         let mut ambiguous_move = DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#4",
             DesignFeatureKind::MoveFace,
@@ -970,6 +1020,7 @@ mod tests {
                 combine_scope,
                 extrude_scope,
                 ambiguous_move.clone(),
+                loft_scope,
             ],
             histories: vec![
                 h_move.clone(),
@@ -977,6 +1028,7 @@ mod tests {
                 h_unused,
                 h_ambiguous_a,
                 h_ambiguous_b,
+                h_loft.clone(),
             ],
             ..Default::default()
         };
@@ -986,10 +1038,11 @@ mod tests {
         )]);
         records.compact_histories(&[], Some(&scope_histories));
 
-        assert_eq!(records.body_slots.histories.len(), 5);
-        assert_eq!(records.histories.len(), 2);
+        assert_eq!(records.body_slots.histories.len(), 6);
+        assert_eq!(records.histories.len(), 3);
         assert_eq!(records.histories[0].id, h_move.id);
         assert_eq!(records.histories[1].id, h_combine.id);
+        assert_eq!(records.histories[2].id, h_loft.id);
         assert!(records
             .body_slots
             .unique_history_with_states(41, 40)
