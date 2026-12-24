@@ -252,7 +252,10 @@ fn frame_rows(texts: &[&Text]) -> Vec<Row> {
         let Some(row) = rows.last_mut() else {
             continue;
         };
-        row.strings += 1;
+        let Some(strings) = row.strings.checked_add(1) else {
+            continue;
+        };
+        row.strings = strings;
         if text.starts_with(MODIFIER_PREFIX) {
             if let Some(label) = row.labels.last_mut() {
                 label.1 = true;

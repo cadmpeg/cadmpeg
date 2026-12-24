@@ -1948,8 +1948,13 @@ fn tolerance_modifiers(
     if let Some(word) =
         named_parameter(record, "MODIFIED_GEOMETRIC_TOLERANCE", 0).and_then(ValueExt::enumeration)
     {
-        let modifier = pmi_words::limit_condition(word).unwrap_or(Some(word));
-        modifiers.extend(modifier.and_then(pmi_words::tolerance_modifier));
+        let words = pmi_words::limit_condition(word).unwrap_or(std::slice::from_ref(&word));
+        modifiers.extend(
+            words
+                .iter()
+                .copied()
+                .filter_map(pmi_words::tolerance_modifier),
+        );
     }
     if tolerance_target(record)
         .and_then(|target| exchange.records().get(target))

@@ -30,11 +30,12 @@ pub(super) fn listed(
         let record = exchange.records().get(id)?;
         let precedence = attribute(record, 0)?.integer()?;
         let precedence = NonZeroU32::new(u32::try_from(precedence).ok()?)?;
-        let modifier = match introduced(record, "REFERENCED_MODIFIED_DATUM", 2, 0) {
+        let words = match introduced(record, "REFERENCED_MODIFIED_DATUM", 2, 0) {
             Some(word) => pmi_words::limit_condition(word.enumeration()?)?,
-            None => None,
+            None => &[],
         };
-        let modifiers = modifier.and_then(pmi_words::datum_modifier);
+        let modifiers = words.iter().copied().filter_map(pmi_words::datum_modifier);
+        let modifiers = modifiers.collect::<Vec<_>>();
         let datum = attribute(record, 1)?.reference()?;
         let datums = aspects
             .members_of_common_datum(datum)
@@ -45,7 +46,7 @@ pub(super) fn listed(
                 annotations.get(datum).map(|_| DatumReference {
                     datum: pmi_id(datum),
                     precedence,
-                    modifiers: modifiers.iter().cloned().collect(),
+                    modifiers: modifiers.clone(),
                 })
             })
             .collect::<Option<Vec<_>>>()

@@ -512,16 +512,16 @@ fn an_axis_lies_on_the_planes_of_its_own_feature_tree() {
             storing(frame([0.0, 0.0, x], Z, X)),
         ]
     };
-    let ([a, b, c], [d, e, f]) = (at(2.0), at(5.0));
+    let ([left_40, left_41, left_42], [right_40, right_41, right_42]) = (at(2.0), at(5.0));
     let datums = placed(
         &trees,
         [
-            ("left-40", a),
-            ("left-41", b),
-            ("left-42", c),
-            ("right-40", d),
-            ("right-41", e),
-            ("right-42", f),
+            ("left-40", left_40),
+            ("left-41", left_41),
+            ("left-42", left_42),
+            ("right-40", right_40),
+            ("right-41", right_41),
+            ("right-42", right_42),
         ],
     );
     for (axis, x) in [("left-43", 2.0), ("right-43", 5.0)] {
@@ -570,7 +570,9 @@ fn an_axis_that_names_a_repeated_plane_id_has_no_line() {
             .into(),
             ..Datums::default()
         };
-        datums.place(&[history(records)], &[lane.clone()]).unwrap();
+        datums
+            .place(&[history(records)], std::slice::from_ref(&lane))
+            .unwrap();
         assert_eq!(datums.axes["axis"].planes, Some([30, 31]));
         datums.axes["axis"].line
     };

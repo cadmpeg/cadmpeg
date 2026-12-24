@@ -247,20 +247,16 @@ pub(crate) fn datum_enumerator(modifier: &DatumModifier) -> Option<&'static str>
     enumerator(DATUM_MODIFIERS, modifier)
 }
 
-/// The enumerator of a datum reference or tolerance modifier that states the
-/// `limit_condition` `word`, which has none regardless of feature size. The
-/// outer `None` is another word.
-pub(crate) fn limit_condition(word: &str) -> Option<Option<&'static str>> {
-    let conditions = [
+/// The enumerators of a datum reference or tolerance modifier that state the
+/// `limit_condition` `word`. Regardless of feature size is no modifier.
+pub(crate) fn limit_condition(word: &str) -> Option<&'static [&'static str]> {
+    let conditions: [(&str, &[&str]); 3] = [
         (
             "MAXIMUM_MATERIAL_CONDITION",
-            Some("MAXIMUM_MATERIAL_REQUIREMENT"),
+            &["MAXIMUM_MATERIAL_REQUIREMENT"],
         ),
-        (
-            "LEAST_MATERIAL_CONDITION",
-            Some("LEAST_MATERIAL_REQUIREMENT"),
-        ),
-        ("REGARDLESS_OF_FEATURE_SIZE", None),
+        ("LEAST_MATERIAL_CONDITION", &["LEAST_MATERIAL_REQUIREMENT"]),
+        ("REGARDLESS_OF_FEATURE_SIZE", &[]),
     ];
     arm(&conditions, word)
 }

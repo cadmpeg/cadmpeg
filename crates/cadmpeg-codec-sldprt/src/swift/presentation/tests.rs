@@ -873,12 +873,13 @@ fn marked(projected: &[PmiAnnotation]) -> Vec<&str> {
 
 #[test]
 fn a_row_with_a_modified_or_common_datum_marks_its_tolerance() {
-    for upper in [
-        &["D", "<MOD-MMC>", "G", "H"] as &[&str],
+    let rows: [&[&str]; 4] = [
+        &["D", "<MOD-MMC>", "G", "H"],
         &["D-G", "H"],
         &["D-K", "H"],
         &["", "", "", "D", "G", "", "", "", "", "", ""],
-    ] {
+    ];
+    for upper in rows {
         let projected = composite_transfer(
             &[
                 ("<GTOL-SPROF>", "2", upper),

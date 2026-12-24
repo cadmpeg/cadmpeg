@@ -265,6 +265,10 @@ impl Datums {
         let by_source = unique_index(nodes.0.iter().zip(&placed).filter_map(|(node, frame)| {
             Some(((node.history, node.record.source_value()?), *frame))
         }));
+        let by_source = by_source
+            .into_iter()
+            .filter_map(|(source, frame)| Some((source, frame??)))
+            .collect();
         self.axes = reference_axes(histories, lanes, &by_source);
         self.placed = nodes
             .0

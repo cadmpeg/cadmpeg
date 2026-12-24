@@ -2056,12 +2056,12 @@ fn sketch_block_compact_local_id(
 /// What the object of each reference axis stores, by the id of its record.
 /// `planes` holds the frame of each plane by the index of its history and the
 /// source id of its record: the axis of two planes is the intersection of the
-/// planes that its own history has with these ids. `None` marks an id that
-/// more than one record states.
+/// planes that its own history has with these ids. It has no plane without a
+/// frame, and none whose id more than one record of the history states.
 pub(super) fn reference_axes(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
-    planes: &HashMap<(usize, u32), Option<Option<PlaneFrame>>>,
+    planes: &HashMap<(usize, u32), PlaneFrame>,
 ) -> HashMap<String, Axis> {
     let mut axes = HashMap::<String, Axis>::new();
     let mut known_sources = HashSet::new();
@@ -2158,7 +2158,7 @@ pub(super) fn reference_axes(
         let (None, Some([first, second])) = (axis.line, axis.planes) else {
             continue;
         };
-        let frame = |source| planes.get(&(history, source)).copied().flatten().flatten();
+        let frame = |source| planes.get(&(history, source)).copied();
         axis.line = frame(first)
             .zip(frame(second))
             .and_then(|(first, second)| plane_intersection_axis_frame(first, second));
