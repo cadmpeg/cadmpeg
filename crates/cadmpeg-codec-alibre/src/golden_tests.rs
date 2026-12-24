@@ -12,7 +12,7 @@ use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::AlibreCodec;
 
-const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test-fast golden";
+const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-alibre golden";
 
 fn harness() -> Harness {
     Harness::new(env!("CARGO_MANIFEST_DIR"), "alibre", REGENERATE)

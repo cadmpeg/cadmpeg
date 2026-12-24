@@ -2738,6 +2738,7 @@ fn extend_related_design_records(
             tags: geometry.persistent_subentity_tags,
         },
         &design.asm_histories,
+        timelines,
         &mut scope_history_losses,
     );
     let owner_sources = owner_sources_res?;
@@ -2881,12 +2882,6 @@ fn extend_related_design_records(
         &mut profile_losses,
         &mut placement_given_up,
     )?;
-    let foot_origin =
-        crate::design::decode::placement_construction::work_planes::foot_origin_placements(
-            &design.design_sketch_placements,
-            &design.design_parameter_scopes,
-            &design.design_placement_constructions,
-        );
     crate::history::sketch_derivations::resolve_sketch_derivation_sources(
         ctx,
         scan,
@@ -2900,8 +2895,13 @@ fn extend_related_design_records(
             scope_histories: &scope_histories,
             sketch_points,
             sketch_curves: sketch_curve_identities,
-            placements: &design.design_sketch_placements,
-            foot_origin: &foot_origin,
+            sketch_placements: &design.design_sketch_placements,
+            foot_origins:
+                &crate::design::decode::placement_construction::work_planes::foot_origin_placements(
+                    &design.design_sketch_placements,
+                    &design.design_parameter_scopes,
+                    &design.design_placement_constructions,
+                ),
             linear_tolerance: geometry.tolerances.linear.get(),
         },
     )?;

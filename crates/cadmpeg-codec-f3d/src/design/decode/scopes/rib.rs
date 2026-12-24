@@ -6,11 +6,12 @@ use super::shared_frames::marked_record_reference;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{
-    rib_scope_head as rib_head, rib_scope_head_no_block as rib_no_block_head,
-    rib_scope_tail as tail, rib_wall_controls as wall, web_scope_head as web_head,
+    rib_curve_entry as curve_entry, rib_scope_head as rib_head,
+    rib_scope_head_no_block as rib_no_block_head, rib_scope_tail as tail,
+    rib_wall_controls as wall, web_scope_head as web_head,
     web_scope_head_no_block as web_no_block_head,
 };
-use crate::records::feature::rib::DesignRibOperation;
+use crate::records::feature::rib::{DesignRibCurve, DesignRibOperation};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -20,6 +21,7 @@ pub(super) const RIB_TYPE_GUID: &str = "3ADC8F37-EE17-4A94-AFC6-36188081F201";
 pub(super) const WEB_TYPE_GUID: &str = "0D9CECE3-B155-4796-8422-2F1F29C072AC";
 const RIB_TYPE_VERSION: u32 = 5;
 const WEB_TYPE_VERSION: u32 = 2;
+const GROUP_COUNT_LEN: usize = 4;
 const NULL_REFERENCE: u8 = 0;
 const NULL_LINK_GUID: &str = "00000000-0000-0000-0000-000000000000";
 const EXTENT_TO_NEXT: u32 = 0;
@@ -30,10 +32,7 @@ struct Head {
     property_presence: u8,
     zero_word: Option<usize>,
     extended: Option<usize>,
-    one_word: usize,
-    first_curve: usize,
-    group_marker: usize,
-    group_count: usize,
+    curve_count: usize,
     len: usize,
 }
 
@@ -41,10 +40,7 @@ const RIB_HEAD: Head = Head {
     property_presence: rib_head::PROPERTY_PRESENCE_VALUE,
     zero_word: Some(rib_head::ZERO_WORD),
     extended: None,
-    one_word: rib_head::ONE_WORD,
-    first_curve: rib_head::FIRST_CURVE,
-    group_marker: rib_head::GROUP_MARKER,
-    group_count: rib_head::GROUP_COUNT,
+    curve_count: rib_head::CURVE_COUNT,
     len: rib_head::LEN,
 };
 
@@ -52,10 +48,7 @@ const RIB_NO_BLOCK_HEAD: Head = Head {
     property_presence: rib_no_block_head::PROPERTY_PRESENCE_VALUE,
     zero_word: None,
     extended: None,
-    one_word: rib_no_block_head::ONE_WORD,
-    first_curve: rib_no_block_head::FIRST_CURVE,
-    group_marker: rib_no_block_head::GROUP_MARKER,
-    group_count: rib_no_block_head::GROUP_COUNT,
+    curve_count: rib_no_block_head::CURVE_COUNT,
     len: rib_no_block_head::LEN,
 };
 
@@ -63,10 +56,7 @@ const WEB_HEAD: Head = Head {
     property_presence: web_head::PROPERTY_PRESENCE_VALUE,
     zero_word: Some(web_head::ZERO_WORD),
     extended: Some(web_head::EXTENDED),
-    one_word: web_head::ONE_WORD,
-    first_curve: web_head::FIRST_CURVE,
-    group_marker: web_head::GROUP_MARKER,
-    group_count: web_head::GROUP_COUNT,
+    curve_count: web_head::CURVE_COUNT,
     len: web_head::LEN,
 };
 
@@ -74,10 +64,7 @@ const WEB_NO_BLOCK_HEAD: Head = Head {
     property_presence: web_no_block_head::PROPERTY_PRESENCE_VALUE,
     zero_word: None,
     extended: Some(web_no_block_head::EXTENDED),
-    one_word: web_no_block_head::ONE_WORD,
-    first_curve: web_no_block_head::FIRST_CURVE,
-    group_marker: web_no_block_head::GROUP_MARKER,
-    group_count: web_no_block_head::GROUP_COUNT,
+    curve_count: web_no_block_head::CURVE_COUNT,
     len: web_no_block_head::LEN,
 };
 
@@ -131,8 +118,6 @@ pub(super) fn decode(
     if bytes.get(at(rib_head::ZERO_RUN)?..at(rib_head::PROPERTY_PRESENCE)?)?
         != [0; rib_head::PROPERTY_PRESENCE - rib_head::ZERO_RUN]
         || !empty_block
-        || View::u32_le_at(bytes, at(head.one_word)?)? != rib_head::ONE_WORD_VALUE
-        || *bytes.get(at(head.group_marker)?)? != rib_head::GROUP_MARKER_VALUE
     {
         return None;
     }
@@ -140,12 +125,25 @@ pub(super) fn decode(
         Some(offset) => Some(located_flag(bytes, at(offset)?)?),
         None => None,
     };
-    let first_curve = Located {
-        value: View::u64_le_at(bytes, at(head.first_curve)?)?,
-        offset: u64_from_index(at(head.first_curve)?),
-    };
     let mut cursor = at(head.len)?;
-    let count = usize::try_from(View::u32_le_at(bytes, at(head.group_count)?)?).ok()?;
+    let curve_count = usize::try_from(View::u32_le_at(bytes, at(head.curve_count)?)?).ok()?;
+    if curve_count == 0 || curve_count.checked_mul(curve_entry::LEN)? > end.checked_sub(cursor)? {
+        return None;
+    }
+    let mut curves = Vec::new();
+    for _ in 0..curve_count {
+        let curve = cursor.checked_add(curve_entry::CURVE)?;
+        curves.push(DesignRibCurve {
+            curve: Located {
+                value: View::u64_le_at(bytes, curve)?,
+                offset: u64_from_index(curve),
+            },
+            flag: located_flag(bytes, cursor.checked_add(curve_entry::FLAG)?)?,
+        });
+        cursor = cursor.checked_add(curve_entry::LEN)?;
+    }
+    let count = usize::try_from(View::u32_le_at(bytes, cursor)?).ok()?;
+    cursor = cursor.checked_add(GROUP_COUNT_LEN)?;
     if count == 0 || count.checked_mul(MARKED_REFERENCE_LEN)? > end.checked_sub(cursor)? {
         return None;
     }
@@ -155,15 +153,14 @@ pub(super) fn decode(
         cursor = cursor.checked_add(MARKED_REFERENCE_LEN)?;
     }
 
-    let controls = bytes.get(cursor..cursor.checked_add(wall::LEN)?)?;
-    if controls[wall::ZERO_FIRST] != wall::ZERO_FIRST_VALUE
-        || controls[wall::ZERO_SECOND] != wall::ZERO_SECOND_VALUE
-        || controls[wall::ZERO_THIRD] != wall::ZERO_THIRD_VALUE
-    {
-        return None;
-    }
-    let flipped = located_flag(bytes, cursor + wall::FLIPPED)?;
-    let symmetric = located_flag(bytes, cursor + wall::SYMMETRIC)?;
+    let control = |offset: usize| located_flag(bytes, cursor.checked_add(offset)?);
+    let flipped = control(wall::FLIPPED)?;
+    let symmetric = control(wall::SYMMETRIC)?;
+    let wall_controls = [
+        control(wall::CONTROL_0)?,
+        control(wall::CONTROL_2)?,
+        control(wall::CONTROL_4)?,
+    ];
     cursor += wall::LEN;
 
     let depth_owner = if *bytes.get(cursor)? == NULL_REFERENCE {
@@ -205,10 +202,11 @@ pub(super) fn decode(
         return None;
     }
     Some(DesignRibOperation {
-        first_curve,
+        curves,
         profile_groups,
         flipped,
         symmetric,
+        wall_controls,
         extended,
         depth_owner,
         draft_owner,

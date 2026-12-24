@@ -195,8 +195,8 @@ fn solved(
         scope_histories: &scope_histories,
         sketch_points: &[],
         sketch_curves: &curves,
-        placements,
-        foot_origin,
+        sketch_placements: placements,
+        foot_origins: foot_origin,
         linear_tolerance: 1.0e-6,
     });
     records.points.insert((STREAM, 40), Some(42));
