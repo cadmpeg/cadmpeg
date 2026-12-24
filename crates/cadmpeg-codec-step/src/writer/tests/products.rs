@@ -866,7 +866,19 @@ fn writer_omits_a_suppressed_occurrence_and_reports_it() {
 
 #[test]
 fn writer_omits_an_occurrence_placed_after_the_rollback() {
-    let placed = placed_subassembly();
+    let mut placed = placed_subassembly();
+    placed
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|row| row.id.as_str() == "test:model:occurrence#second-assembly")
+        .expect("second assembly")
+        .overrides
+        .push(nested_override(
+            Some(translation(5.0, 0.0, 0.0)),
+            None,
+            None,
+        ));
     let first = OccurrenceId::mint("test:model:occurrence#first-assembly").unwrap();
     let written = |built| {
         let mut ir = placed.clone();
@@ -879,10 +891,9 @@ fn writer_omits_an_occurrence_placed_after_the_rollback() {
         let omitted = losses(&report, StepLossCode::OccurrenceRolledBackOmitted);
         (translations, omitted)
     };
-    assert_eq!(written(false), (vec![[1.0, 22.0, 3.0]], 1));
-    let (_, translations) = written_body_translations(&placed);
-    assert_eq!(translations.len(), 2);
-    assert_eq!(written(true), (translations, 0));
+    let (first_body, second_body) = ([11.0, 2.0, 3.0], [5.0, 20.0, 0.0]);
+    assert_eq!(written(false), (vec![second_body], 1));
+    assert_eq!(written(true), (vec![second_body, first_body], 0));
 }
 
 #[test]
