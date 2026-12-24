@@ -385,14 +385,44 @@ fn design_projection_gaps(
         .filter_map(|scope| Some((crate::ids::native_stream(&scope.id)?, scope.record_index)))
         .collect::<std::collections::HashSet<_>>();
     let item_owners = crate::design::parameters::item_owners(&native.design_feature_timelines);
+    let projected_sketch_refs = sketches
+        .planar
+        .iter()
+        .filter_map(|sketch| sketch.native_ref.as_deref())
+        .chain(
+            sketches
+                .spatial
+                .iter()
+                .filter_map(|sketch| sketch.native_ref.as_deref()),
+        )
+        .collect::<std::collections::HashSet<_>>();
+    let projected_sketches = native
+        .design_sketch_placements
+        .iter()
+        .filter(|placement| projected_sketch_refs.contains(placement.id.as_str()))
+        .filter_map(|placement| {
+            Some((
+                crate::ids::native_stream(&placement.id)?,
+                placement.entity_id.suffix(),
+            ))
+        })
+        .collect::<std::collections::HashSet<_>>();
+    let sketch_owners = crate::design::parameters::sketch_owners(
+        &native.design_parameter_owners,
+        &native.design_dimension_annotation_frames,
+    );
     let resolved_owners = native
         .design_parameter_owners
         .iter()
         .filter_map(|owner| {
             let stream = crate::ids::native_stream(owner.id())?;
             let item = u64::from(owner.scope_record_index());
+            let named_sketch = sketch_owners.get(&(stream, owner.record_index()));
             // The legacy 68-byte owner form names no scope.
-            (owner.scope_record_index() == 0
+            ((owner.is_unscoped()
+                && named_sketch.is_none_or(|sketch| {
+                    projected_sketches.contains(&(stream, u64::from(*sketch)))
+                }))
                 || scope_keys.contains(&(stream, owner.scope_record_index()))
                 || item_owners.contains(&(stream, item, u64::from(owner.record_index()))))
             .then_some((stream, owner.record_index()))
@@ -407,17 +437,6 @@ fn design_projection_gaps(
                 .spatial_constraints
                 .iter()
                 .filter_map(|constraint| constraint.native_ref.as_deref()),
-        )
-        .collect::<std::collections::HashSet<_>>();
-    let projected_sketch_refs = sketches
-        .planar
-        .iter()
-        .filter_map(|sketch| sketch.native_ref.as_deref())
-        .chain(
-            sketches
-                .spatial
-                .iter()
-                .filter_map(|sketch| sketch.native_ref.as_deref()),
         )
         .collect::<std::collections::HashSet<_>>();
     let projected_sketch_entity_refs = sketches
@@ -2873,6 +2892,11 @@ impl<'a> F3dDecodeSession<'a> {
                     Ok(None) | Err(_) => false,
                 };
                 let brep_streams = container::design_breps(scan).count();
+                let holds_past_bodies_only = !self.native.design_body_bindings.is_empty()
+                    && !declares_current_body(
+                        &self.native.design_body_bindings,
+                        &self.native.design_body_members,
+                    );
                 apply_carrier_classification(
                     &mut self.report,
                     &DesignCarriers {
@@ -2880,7 +2904,11 @@ impl<'a> F3dDecodeSession<'a> {
                         unjoined_mesh_containers: mesh_projection.unjoined,
                         paramesh_entries: container::paramesh_entries(scan).count(),
                         brep_entries: container::brep_entries(scan).count(),
-                        brep_streams,
+                        current_brep_streams: if holds_past_bodies_only {
+                            0
+                        } else {
+                            brep_streams
+                        },
                         selected_brep_streams: if inputs.model_body_maps_empty {
                             0
                         } else {
@@ -4275,7 +4303,9 @@ pub(crate) struct DesignCarriers {
     pub(crate) paramesh_entries: usize,
     /// Binary and text BREP entries, whether or not their payload opened.
     pub(crate) brep_entries: usize,
-    pub(crate) brep_streams: usize,
+    /// BREP streams, or `0` where every body that the Design names is in the
+    /// past of the design.
+    pub(crate) current_brep_streams: usize,
     /// BREP streams that the model-body maps select.
     pub(crate) selected_brep_streams: usize,
     /// Every selected modern model-body map has zero pairs and no basename.
@@ -4314,7 +4344,11 @@ pub(crate) fn apply_carrier_classification(
         .checked_sub(carriers.unjoined_mesh_containers)
         .filter(|containers| *containers > 0);
     if carriers.decoded_meshes > 0 {
-        apply_mesh_body_classification(report, carriers.brep_streams, carriers.decoded_meshes);
+        apply_mesh_body_classification(
+            report,
+            carriers.current_brep_streams,
+            carriers.decoded_meshes,
+        );
     } else if !assembly {
         if let (Some(untransferred_mesh_containers), 0) =
             (untransferred_mesh_containers, carriers.brep_entries)
@@ -4357,8 +4391,12 @@ pub(crate) fn apply_carrier_classification(
 ///
 /// Mesh bodies use tessellation as their geometry carrier. The report marks
 /// geometry as transferred and records vertex precision.
-fn apply_mesh_body_classification(report: &mut DecodeBody, brep_streams: usize, bodies: usize) {
-    if brep_streams > 0 {
+fn apply_mesh_body_classification(
+    report: &mut DecodeBody,
+    current_brep_streams: usize,
+    bodies: usize,
+) {
+    if current_brep_streams > 0 {
         return;
     }
     report.losses.retain(|loss| {

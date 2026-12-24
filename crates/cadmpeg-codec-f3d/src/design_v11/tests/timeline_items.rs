@@ -159,6 +159,30 @@ fn an_item_of_an_unregistered_type_is_a_native_timeline_item() {
     ));
 }
 
+#[test]
+fn a_remove_of_an_occurrence_is_a_native_item_that_a_loss_names() {
+    const REMOVE: &str = "D3DC9613-9714-4DBE-99C4-0A76DB3327F1";
+    let types = [record_type(REMOVE, vec![7]), record_type(GROUND, vec![8])];
+    let (documents, losses) = documents(&[], &[timeline(STREAM, 0, &[7, 8])], &types);
+    let [remove, ground] = documents[""].features.as_slice() else {
+        panic!("two features")
+    };
+    assert!(matches!(
+        &remove.definition.operation,
+        FeatureOperation::Native { kind, marker: None, .. }
+            if kind.as_str() == format!("f3d:{REMOVE}")
+    ));
+    let omitted = losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind())
+        .collect::<Vec<_>>();
+    let [loss] = omitted.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert!(loss.message.contains(remove.id.as_str()));
+    assert!(!loss.message.contains(ground.id.as_str()));
+}
+
 /// Tail flags with state bytes 0 and 1 `suppression`, the no-result flag
 /// `no_result` and the rolled-back flag `rolled_back`.
 #[test]
