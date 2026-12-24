@@ -506,11 +506,13 @@ fn divide_loop_regions(
     }))
 }
 
-/// The profile that the stored rings of the Extrude of `scope` state. The
-/// reading has a work budget of its own, so it leaves the budget that the
+/// The profile that the stored rings of the Extrude of `scope` state. With
+/// `outlines` it is the profile that needs the outline of picked parts instead.
+/// The reading has a work budget of its own, so it leaves the budget that the
 /// profiles of the design share unchanged.
 fn own_ring_profile(
     scope: &DesignParameterScope,
+    outlines: bool,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: &ExtrudeProfileResolution<'_>,
     coincident: own_rings::Coincident,
@@ -522,7 +524,11 @@ fn own_ring_profile(
         ..*resolution
     }
     .scoped(histories);
-    let own = own_rings::of_extrude(scope, selection, scoped, coincident)?;
+    let own = if outlines {
+        absent_curves::from_outlines(scope, selection, scoped, coincident)?
+    } else {
+        own_rings::of_extrude(scope, selection, scoped, coincident)?
+    };
     resolution.profile_work.note_skips_of(&work);
     if own.is_some() && work.coincident_direction_assumed() {
         resolution.profile_work.note_coincident_direction_assumed();
@@ -1653,6 +1659,7 @@ fn bind_one_extrude_profile_selection_indexed(
         ) {
             if let Some(selected) = own_ring_profile(
                 scope,
+                false,
                 curve_resolution,
                 &resolution,
                 own_rings::Coincident::Assumed,
@@ -1747,10 +1754,32 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
+        if matches!(
+            &*profile,
+            ProfileRef::Planar(
+                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+            )
+        ) {
+            if let Some(selected) = own_ring_profile(
+                scope,
+                true,
+                curve_resolution,
+                &resolution,
+                own_rings::Coincident::Assumed,
+            )? {
+                *profile = ProfileRef::Planar(selected);
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfilePartsOutlineAssumed.note(
+                    format!("Feature {feature_id} takes its profile from the stored outline of its picked parts; the stored rings of a part state no area in the Sketch, and each curve that the outline does not name lies between parts (DR-4294).")
+                ));
+            }
+        }
+
         losses.extend(transition_loss);
         if let Some(whole) = divide_loop_regions(profile, sketches, &resolution, fast)? {
             let own = own_ring_profile(
                 scope,
+                false,
                 curve_resolution,
                 &resolution,
                 own_rings::Coincident::Refused,

@@ -9,7 +9,7 @@ use crate::loss::F3dLossCode;
 use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
 use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::{
-    slot_roles_hold, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
+    slot_roles_hold, DesignRuleReliefs, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
     DesignSheetMetalSettingsWire, V3RuleReferenceTail, PAIRED_GUID, PRESENTATION_GUID, RULE_GUID,
     SETTINGS_GUID, SETTINGS_VERSIONS,
 };
@@ -238,11 +238,13 @@ fn typed_local(
 }
 
 /// What the settings of a rule repeat from its record.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Rule {
     thickness: Option<(PositiveReal, u64)>,
     bend_radius: Option<Located<NonNegativeReal>>,
     k_factor: Option<Located<FiniteReal>>,
+    name: Option<String>,
+    reliefs: Option<DesignRuleReliefs>,
     assumed: bool,
 }
 
@@ -276,16 +278,18 @@ impl SettingsStream<'_> {
         let bend_radius = values.as_ref().and_then(|values| values.bend_radius);
         let k_factor = values.as_ref().and_then(|values| values.k_factor);
         let assumed = match version {
-            0 | 1 => {
-                (bend_radius.is_some() || k_factor.is_some())
-                    && values.is_some_and(|values| values.assumed)
-            }
+            0 | 1 => values
+                .as_ref()
+                .is_some_and(|values| values.assumed && values.any_from_version_one()),
             _ => thickness.is_some(),
         };
+        let reliefs = values.as_ref().and_then(|values| values.reliefs);
         Some(Rule {
             thickness,
             bend_radius,
             k_factor,
+            name: values.and_then(|values| values.name),
+            reliefs,
             assumed,
         })
     }
@@ -308,9 +312,10 @@ impl SettingsStream<'_> {
         .ok_or_else(|| {
             CodecError::malformed("F3D sheet-metal settings frame or typed link is invalid")
         })?;
-        let rule = *rules
+        let rule = rules
             .entry(fields.rule)
-            .or_insert_with(|| self.rule(fields.rule).unwrap_or_default());
+            .or_insert_with(|| self.rule(fields.rule).unwrap_or_default())
+            .clone();
         let id = super::text::design_record_id(
             self.entry_name,
             ":design-sheet-metal-settings#",
@@ -336,6 +341,8 @@ impl SettingsStream<'_> {
             rule_thickness_offset: rule.thickness.map(|(_, offset)| offset),
             rule_bend_radius: rule.bend_radius,
             rule_k_factor: rule.k_factor,
+            rule_name: rule.name,
+            rule_reliefs: rule.reliefs,
             rule_values_assumed: rule.assumed,
             mask_order_assumed: fields.mask_order_assumed,
             slot_roles_assumed: !slot_roles,
