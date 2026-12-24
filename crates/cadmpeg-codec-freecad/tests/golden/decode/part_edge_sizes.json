@@ -2429,8 +2429,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                1.500000000000004,
-                28.499999999999996
+                28.499999999999996,
+                1.500000000000004
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:8%3A2%3A1"
             }
@@ -2445,8 +2445,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:7%3A3%3A1"
             }
@@ -2493,8 +2493,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                1.500000000000004,
-                28.499999999999996
+                28.499999999999996,
+                1.500000000000004
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:3%3A3%3A1"
             }
@@ -2525,8 +2525,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                6.602695527986585,
-                9.518171475409236
+                9.518171475409236,
+                6.602695527986585
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:14%3A3%3A1"
             }
@@ -2557,8 +2557,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                2.5,
-                18.0
+                18.0,
+                2.5
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:18%3A3%3A1"
             }
@@ -2605,8 +2605,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                -1.114740803426307,
-                1.800735143996345
+                1.800735143996345,
+                -1.114740803426307
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:12%3A2%3A1"
             }
@@ -2637,8 +2637,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:5%3A2%3A1"
             }
@@ -2669,8 +2669,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                6.602695527986585,
-                9.518171475409236
+                9.518171475409236,
+                6.602695527986585
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:30%3A2%3A1"
             }
@@ -2701,8 +2701,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:31%3A2%3A1"
             }
@@ -2733,8 +2733,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                2.121320343559643,
-                4.949747468305833
+                4.949747468305833,
+                2.121320343559643
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:40%3A3%3A1"
             }
@@ -2749,8 +2749,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                28.0
+                28.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:39%3A3%3A1"
             }
@@ -2781,8 +2781,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                2.5,
-                20.0
+                20.0,
+                2.5
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:35%3A3%3A1"
             }
@@ -2813,8 +2813,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                -1.114740803426307,
-                1.800735143996345
+                1.800735143996345,
+                -1.114740803426307
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:25%3A3%3A1"
             }
@@ -2845,8 +2845,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                2.5,
-                20.0
+                20.0,
+                2.5
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:16%3A2%3A1"
             }
@@ -2877,8 +2877,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:26%3A3%3A1"
             }
@@ -2909,8 +2909,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                2.5,
-                18.0
+                18.0,
+                2.5
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:37%3A2%3A1"
             }
@@ -2941,8 +2941,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:46%3A3%3A1"
             }
@@ -2973,8 +2973,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                28.0
+                28.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:20%3A2%3A1"
             }
@@ -3005,8 +3005,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:43%3A2%3A1"
             }
@@ -3037,8 +3037,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                2.121320343559643,
-                4.949747468305833
+                4.949747468305833,
+                2.121320343559643
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:21%3A2%3A1"
             }
@@ -3069,8 +3069,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Chamfer:Shape:Chamfer.Shape.brp:49%3A2%3A1"
             }
@@ -3101,8 +3101,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                30.0
+                30.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ChamferBox:Shape:ChamferBox.Shape.brp:8%3A2%3A1"
             }
@@ -3117,8 +3117,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ChamferBox:Shape:ChamferBox.Shape.brp:7%3A2%3A1"
             }
@@ -3165,8 +3165,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ChamferBox:Shape:ChamferBox.Shape.brp:13%3A2%3A1"
             }
@@ -3181,8 +3181,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                30.0
+                30.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ChamferBox:Shape:ChamferBox.Shape.brp:15%3A2%3A1"
             }
@@ -3229,8 +3229,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ChamferBox:Shape:ChamferBox.Shape.brp:3%3A3%3A1"
             }
@@ -3245,8 +3245,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                20.0
+                20.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ChamferBox:Shape:ChamferBox.Shape.brp:22%3A2%3A1"
             }
@@ -3293,8 +3293,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                20.0
+                20.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ChamferBox:Shape:ChamferBox.Shape.brp:25%3A2%3A1"
             }
@@ -3309,8 +3309,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ChamferBox:Shape:ChamferBox.Shape.brp:17%3A3%3A1"
             }
@@ -3357,8 +3357,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                20.0
+                20.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ChamferBox:Shape:ChamferBox.Shape.brp:21%3A3%3A1"
             }
@@ -3373,8 +3373,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                30.0
+                30.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ChamferBox:Shape:ChamferBox.Shape.brp:18%3A3%3A1"
             }
@@ -3421,8 +3421,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                30.0
+                30.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ChamferBox:Shape:ChamferBox.Shape.brp:5%3A3%3A1"
             }
@@ -3437,8 +3437,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                20.0
+                20.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ChamferBox:Shape:ChamferBox.Shape.brp:26%3A3%3A1"
             }
@@ -3485,8 +3485,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                1.553669196609508,
-                29.99999999999998
+                29.99999999999998,
+                1.553669196609508
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:8%3A3%3A1"
             }
@@ -3501,8 +3501,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                1.0,
-                10.0
+                10.0,
+                1.0
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:7%3A2%3A1"
             }
@@ -3549,8 +3549,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                3.0,
-                30.0
+                30.0,
+                3.0
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:3%3A3%3A1"
             }
@@ -3581,8 +3581,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                18.0
+                18.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:14%3A3%3A1"
             }
@@ -3661,8 +3661,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                2.959366487240448,
-                9.999999999999988
+                9.999999999999988,
+                2.959366487240448
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:5%3A2%3A1"
             }
@@ -3693,8 +3693,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:12%3A2%3A1"
             }
@@ -3709,8 +3709,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                1.000000000000001,
-                18.0
+                18.0,
+                1.000000000000001
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:29%3A2%3A1"
             }
@@ -3725,8 +3725,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:30%3A3%3A1"
             }
@@ -3741,8 +3741,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:31%3A3%3A1"
             }
@@ -3789,8 +3789,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                -1.5e-14,
-                29.99999999999998
+                29.99999999999998,
+                -1.5e-14
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:36%3A2%3A1"
             }
@@ -3821,8 +3821,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:35%3A2%3A1"
             }
@@ -3853,8 +3853,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:23%3A3%3A1"
             }
@@ -3869,8 +3869,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                3.0,
-                20.0
+                20.0,
+                3.0
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:16%3A2%3A1"
             }
@@ -3885,8 +3885,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.681537972494625,
-                9.999999999999988
+                9.999999999999988,
+                0.681537972494625
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:24%3A3%3A1"
             }
@@ -3965,8 +3965,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:46%3A2%3A1"
             }
@@ -3997,8 +3997,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                1.570796326794897,
-                3.141592653589793
+                3.141592653589793,
+                1.570796326794897
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:18%3A2%3A1"
             }
@@ -4013,8 +4013,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                28.0
+                28.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:19%3A2%3A1"
             }
@@ -4045,8 +4045,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:41%3A2%3A1"
             }
@@ -4077,8 +4077,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                28.0
+                28.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:49%3A3%3A1"
             }
@@ -4093,8 +4093,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                3.000000000000001,
-                20.0
+                20.0,
+                3.000000000000001
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:40%3A3%3A1"
             }
@@ -4109,8 +4109,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                1.570796326794897,
-                3.141592653589793
+                3.141592653589793,
+                1.570796326794897
               ],
               "pcurve": "fcstd:model:pcurve#Fillet:Shape:Fillet.Shape.brp:45%3A3%3A1"
             }
@@ -4157,8 +4157,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                30.0
+                30.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#FilletBox:Shape:FilletBox.Shape.brp:8%3A2%3A1"
             }
@@ -4173,8 +4173,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#FilletBox:Shape:FilletBox.Shape.brp:7%3A2%3A1"
             }
@@ -4221,8 +4221,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#FilletBox:Shape:FilletBox.Shape.brp:13%3A2%3A1"
             }
@@ -4237,8 +4237,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                30.0
+                30.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#FilletBox:Shape:FilletBox.Shape.brp:15%3A2%3A1"
             }
@@ -4285,8 +4285,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#FilletBox:Shape:FilletBox.Shape.brp:3%3A3%3A1"
             }
@@ -4301,8 +4301,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                20.0
+                20.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#FilletBox:Shape:FilletBox.Shape.brp:22%3A2%3A1"
             }
@@ -4349,8 +4349,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                20.0
+                20.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#FilletBox:Shape:FilletBox.Shape.brp:25%3A2%3A1"
             }
@@ -4365,8 +4365,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                10.0
+                10.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#FilletBox:Shape:FilletBox.Shape.brp:17%3A3%3A1"
             }
@@ -4413,8 +4413,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                20.0
+                20.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#FilletBox:Shape:FilletBox.Shape.brp:21%3A3%3A1"
             }
@@ -4429,8 +4429,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                30.0
+                30.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#FilletBox:Shape:FilletBox.Shape.brp:18%3A3%3A1"
             }
@@ -4477,8 +4477,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                30.0
+                30.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#FilletBox:Shape:FilletBox.Shape.brp:5%3A3%3A1"
             }
@@ -4493,8 +4493,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                20.0
+                20.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#FilletBox:Shape:FilletBox.Shape.brp:26%3A3%3A1"
             }
