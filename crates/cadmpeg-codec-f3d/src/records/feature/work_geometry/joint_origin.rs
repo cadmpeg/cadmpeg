@@ -76,7 +76,10 @@ impl DirectJointOriginCarrier {
     /// `scope` can name.
     pub(crate) fn for_scope(scope: &DesignParameterScope, length: usize) -> Vec<Self> {
         if scope.kind() == DesignFeatureKind::CoordinateSystem {
-            return Self::coordinate_system(scope, length).into_iter().collect();
+            return Self::coordinate_system(scope, length)
+                .into_iter()
+                .chain(Self::coordinate_system_identity(scope, length))
+                .collect();
         }
         Self::forms(scope)
             .map(|forms| {
@@ -223,6 +226,21 @@ impl DirectJointOriginCarrier {
         })
     }
 
+    /// The `CoordinateSystem` carrier of `length` bytes that stores the
+    /// identity marker and no matrix.
+    fn coordinate_system_identity(scope: &DesignParameterScope, length: usize) -> Option<Self> {
+        let omitted = counted::INPUT_COUNT - identity::INPUT_COUNT;
+        let carrier = Self::coordinate_system(scope, length.checked_add(omitted)?)?;
+        Some(Self {
+            length,
+            matrix: identity::IDENTITY_MARKER,
+            scope_backlink: length.checked_sub(INPUT_REFERENCE_LEN)?,
+            is_identity: true,
+            input_count: carrier.input_count - omitted,
+            ..carrier
+        })
+    }
+
     /// The input count of a `CoordinateSystem` carrier with more than two
     /// inputs.
     pub(crate) fn assumed_inputs(&self) -> Option<u32> {
@@ -285,13 +303,19 @@ impl DirectJointOriginCarrier {
     }
 
     /// Whether `suffix`, the bytes between the construction reference and the
-    /// end of the prefix, is the stored suffix, followed by the flip byte and
-    /// the identity marker in a form that stores them.
+    /// end of the prefix, is the stored suffix. In a form that stores the flip
+    /// byte, that byte and the identity marker follow it. In the other forms,
+    /// the identity marker is the last byte of the suffix.
     fn admits_suffix(&self, suffix: &[u8]) -> bool {
         if self.stores_flip {
             matches!(
                 suffix.strip_prefix(self.reference_suffix),
                 Some([0 | 1, marker]) if *marker == u8::from(self.is_identity)
+            )
+        } else if self.is_identity {
+            matches!(
+                (suffix.split_last(), self.reference_suffix.split_last()),
+                (Some((1, stored)), Some((_, expected))) if stored == expected
             )
         } else {
             suffix == self.reference_suffix
