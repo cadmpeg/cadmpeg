@@ -2,7 +2,7 @@
 //! Fillet set lists named by the prefix of a parameter-owned `Fillet` scope.
 
 use super::shared_frames::{
-    distinct_marked_references, marked_record_reference, Members, MARKED_REFERENCE_LEN, PADDING_LEN,
+    distinct_marked_references, marked_record_reference, Members, MARKED_REFERENCE_LEN, UNSET_LEN,
 };
 use crate::bytes::lp_ascii_filtered_view;
 use crate::design::design_feature_family;
@@ -30,8 +30,9 @@ const ENTITY_GUID_CODE_UNITS: u32 = 36;
 /// Offset from the rolling-ball corner byte of the zero byte of the current
 /// flag run. The byte after it is a flag whose meaning is open.
 const CURRENT_FLAG_RUN_ZERO: usize = 1;
-/// Offset from the corner byte of the nine padding bytes of the current run.
-const CURRENT_FLAG_RUN_PADDING: usize = 3;
+/// Offset from the corner byte of the reserved byte of the current run. The
+/// eight bytes after it are unset.
+const CURRENT_FLAG_RUN_RESERVED: usize = 3;
 const CURRENT_FLAG_RUN_LEN: usize = 12;
 const COMPACT_FLAG_RUN_HEAD: [u8; 2] = [1, 1];
 const COMPACT_FLAG_RUN_LEN: usize = 11;
@@ -39,8 +40,7 @@ const COMPACT_FLAG_RUN_LEN: usize = 11;
 /// What a fillet set list holds beside the settings it states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FilletSetNotes {
-    /// The third byte of the compact flag run, or a padding byte of the
-    /// current flag run or of a current set frame, is nonzero.
+    /// The reserved byte of the flag run is nonzero.
     pub(super) padding_assumed: bool,
     /// The flag of the current flag run whose meaning is open is zero.
     pub(super) run_flag_clear: bool,
@@ -80,16 +80,15 @@ pub(super) fn fillet_set_list(
     let rolling_ball = *frame.get(cursor)?;
     let current_run = frame.get(cursor..cursor + CURRENT_FLAG_RUN_LEN)?;
     let mut run_flag_clear = false;
-    let (form, mut padding_assumed) = if matches!(rolling_ball, 0 | 1)
+    let (form, padding_assumed) = if matches!(rolling_ball, 0 | 1)
         && current_run[CURRENT_FLAG_RUN_ZERO] == 0
         && matches!(current_run[CURRENT_FLAG_RUN_ZERO + 1], 0 | 1)
     {
         run_flag_clear = current_run[CURRENT_FLAG_RUN_ZERO + 1] == 0;
-        let padding = &current_run[CURRENT_FLAG_RUN_PADDING..];
         cursor += CURRENT_FLAG_RUN_LEN;
         (
             DesignFilletSetListForm::Current,
-            padding.iter().any(|byte| *byte != 0),
+            current_run[CURRENT_FLAG_RUN_RESERVED] != 0,
         )
     } else if frame
         .get(cursor..cursor + COMPACT_FLAG_RUN_LEN)?
@@ -121,7 +120,7 @@ pub(super) fn fillet_set_list(
         {
             return None;
         }
-        let (set, ordinal, set_padding) = fillet_set(
+        let (set, ordinal) = fillet_set(
             bytes,
             records,
             (set_record_index, count),
@@ -135,7 +134,6 @@ pub(super) fn fillet_set_list(
         {
             return None;
         }
-        padding_assumed |= set_padding;
         sets.push(set);
         ordinals.push(ordinal);
     }
@@ -164,8 +162,6 @@ struct StoredSet {
     tangent_chain: bool,
     curvature_continuity: bool,
     ordinal: u32,
-    /// Whether padding whose meaning is open holds a nonzero byte.
-    padding_holds_bytes: bool,
 }
 
 fn current_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
@@ -197,10 +193,10 @@ fn current_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
     let radii = members.run()?;
     members.zeros(4)?;
     let radius = members.reference()?.record();
-    let mut padding_holds_bytes = members.padding()?;
+    members.unset()?;
     let ordinal = members.0.u32_le()?;
     let tangency_weight_owner_record_index = members.reference()?.record()?;
-    padding_holds_bytes |= members.padding()?;
+    members.unset()?;
     let law = match (
         [two_offsets, chordal, constant],
         chord,
@@ -257,7 +253,6 @@ fn current_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
         tangent_chain,
         curvature_continuity,
         ordinal,
-        padding_holds_bytes,
     })
 }
 
@@ -291,13 +286,13 @@ fn compact_constant_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
         (compact::FLAG, 1),
         (compact::EDGE_GROUP_REFERENCE, MARKED_REFERENCE_LEN),
         (compact::RADIUS_OWNER_REFERENCE, MARKED_REFERENCE_LEN),
-        (compact::RADIUS_OWNER_PADDING, PADDING_LEN),
+        (compact::RADIUS_OWNER_PADDING, UNSET_LEN),
         (compact::SET_ORDINAL, 4),
         (
             compact::TANGENCY_WEIGHT_OWNER_REFERENCE,
             MARKED_REFERENCE_LEN,
         ),
-        (compact::TANGENCY_WEIGHT_OWNER_PADDING, PADDING_LEN),
+        (compact::TANGENCY_WEIGHT_OWNER_PADDING, UNSET_LEN),
     ];
     if frame[compact::FORM_MARKER] != 1
         || frame.iter().enumerate().any(|(at, byte)| {
@@ -330,7 +325,6 @@ fn compact_constant_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
         tangent_chain,
         curvature_continuity: false,
         ordinal: View::u32_le_at(frame, compact::SET_ORDINAL)?,
-        padding_holds_bytes: false,
     })
 }
 
@@ -357,7 +351,7 @@ fn fillet_set(
     scope: &DesignParameterScope,
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],
-) -> Option<(DesignFilletSet, u32, bool)> {
+) -> Option<(DesignFilletSet, u32)> {
     let [start] = records.offsets(record_index) else {
         return None;
     };
@@ -391,7 +385,6 @@ fn fillet_set(
                 curvature_continuity,
             },
             set.ordinal,
-            set.padding_holds_bytes,
         ))
     });
     let unweighted = (count == 1)
@@ -406,7 +399,7 @@ fn fillet_set(
             )
         })
         .flatten()
-        .map(|set| (set, 0, false));
+        .map(|set| (set, 0));
     let short = compact_ordinal.into_iter().filter_map(|ordinal| {
         short_constant_set(
             bytes,
@@ -416,7 +409,7 @@ fn fillet_set(
             parameters,
             parameter_owners,
         )
-        .map(|set| (set, ordinal, false))
+        .map(|set| (set, ordinal))
     });
     let mut matches = stored.chain(unweighted).chain(short);
     let set = matches.next()?;

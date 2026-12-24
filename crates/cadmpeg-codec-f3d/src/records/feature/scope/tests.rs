@@ -831,6 +831,7 @@ fn chamfer_sets_round_trip_and_belong_to_chamfer_scopes() {
     use super::{DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut};
     use crate::records::feature::chamfer_set::{
         DesignChamferCornerType, DesignChamferSet, DesignChamferSetList, DesignChamferSetSpec,
+        DesignChamferSpecification,
     };
     let mut scope = DesignParameterScope::empty("f3d:scope#1", DesignFeatureKind::Chamfer, 1);
     if let DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() {
@@ -855,11 +856,21 @@ fn chamfer_sets_round_trip_and_belong_to_chamfer_scopes() {
                 rolled_back: false,
             }],
         });
+        slot.specification = Some(DesignChamferSpecification {
+            spec: DesignChamferSetSpec::EqualDistance {
+                distance_owner_record_index: 4,
+            },
+            group_record_index: 3,
+        });
     }
     let wire = json::to_value(&scope).unwrap();
     assert_eq!(wire["chamfer_sets"]["sets"][0]["group_record_index"], 3);
     let decoded: DesignParameterScope = json::from_value(wire.clone()).unwrap();
     assert_eq!(decoded.chamfer_sets(), scope.chamfer_sets());
+    assert_eq!(
+        decoded.chamfer_specification(),
+        scope.chamfer_specification()
+    );
     assert!(!decoded.payload().is_uninterpreted());
     let mut invalid = wire.clone();
     invalid["kind"] = cadmpeg_core::json!("Fillet");

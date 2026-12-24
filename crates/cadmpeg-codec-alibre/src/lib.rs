@@ -19,11 +19,14 @@
 mod assembly;
 mod autograph;
 mod configurations;
+mod constraint_check;
 mod container;
 mod coverage;
 mod decode;
 mod design;
 mod dialect;
+mod dimension_check;
+mod equation;
 mod expand;
 mod faces;
 #[doc(hidden)]
@@ -35,12 +38,14 @@ mod merge;
 mod nested;
 mod operands;
 mod parameter_stream;
+mod parameters;
 mod part21;
 mod radius_law;
 mod references;
 mod selections;
 mod stored_body;
 mod sweep_shape;
+mod units;
 
 use cadmpeg_container::compound::CompoundPrefixProbe;
 use cadmpeg_core::decode::{DecodeContext, View};

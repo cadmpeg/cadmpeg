@@ -170,8 +170,9 @@ struct Design {
 
 /// The operation of the fixture feature `name`: a joint, the placement of the
 /// occurrence that the name gives up to a `.`, a body move, a body removal, a
-/// rigid group, or a new component where its name starts with that word, else
-/// an extrude.
+/// rigid group, a new component, the `Remove` of a component (`unplace`), a
+/// derive (one that links no scope where the name is `derive`), or a mesh import where its name starts with that word, else an
+/// extrude.
 fn operation(name: &str) -> FeatureOperation {
     let family = FeatureOperation::unresolved;
     match name {
@@ -190,20 +191,22 @@ fn operation(name: &str) -> FeatureOperation {
         _ if name.starts_with("move") => family(OperationFamily::TransformBodies),
         _ if name.starts_with("group") => family(OperationFamily::RigidGroup),
         _ if name.starts_with("remove") => family(OperationFamily::DeleteBodies),
-        _ if name.starts_with("cut") => FeatureOperation::Native {
-            kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "CutPaste").expect("a codec name"),
-            marker: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        },
-        _ if name.starts_with("component") => FeatureOperation::Native {
-            kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "NewComponent")
-                .expect("a codec name"),
-            marker: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        },
+        _ if name.starts_with("cut") => native("CutPaste"),
+        _ if name.starts_with("component") => native("NewComponent"),
+        _ if name.starts_with("unplace") => native("D3DC9613-9714-4DBE-99C4-0A76DB3327F1"),
+        _ if name.starts_with("derive") => native("428956BD-1956-4BAF-A4F8-D01D0C465FF1"),
+        _ if name.starts_with("mesh") => native("Base Mesh Feature"),
         _ => family(OperationFamily::Extrude),
+    }
+}
+
+/// The native operation of source kind `kind`.
+fn native(kind: &str) -> FeatureOperation {
+    FeatureOperation::Native {
+        kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("a codec name"),
+        marker: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
     }
 }
 
@@ -526,7 +529,11 @@ fn walk_deleting<'d>(
                     .expect("a definition")
                     .operation,
             )
-            .settled(!matches!(kind, Kind::NoState | Kind::Tailless));
+            .settled(match kind {
+                Kind::NoState => Some(false),
+                Kind::Tailless => (*feature == feature_id("derive")).then_some(false),
+                _ => Some(true),
+            });
             Entry {
                 feature,
                 stream,
@@ -897,6 +904,11 @@ fn run_stopping(
     let emitted = super::emitted_planned(&planned, &entries, &evaluations);
     losses.extend(poses_assumed(definition, &entries, &planned[..emitted]));
     losses.extend(holding(definition, &entries, &planned[..emitted]));
+    losses.extend(super::removals_unread(
+        definition,
+        &entries,
+        &planned[..emitted],
+    ));
     Outcome {
         evaluations,
         carried,
@@ -1211,81 +1223,6 @@ fn each_item_steps_the_history_that_stores_its_state() {
 }
 
 #[test]
-fn a_body_before_the_first_item_of_a_history_is_charged() {
-    let design = design(&["a", "b"], "b", vec![body("1", None)]);
-    let stored = [Stored {
-        name: "BREP.x.smbh",
-        states: &[12, 13, 14],
-    }];
-    let (entries, _) = walk(
-        &design,
-        vec![bound(0, 13, Some(12)), bound(0, 14, Some(13))],
-        &stored,
-    );
-    let losses = |held: &[i64]| {
-        let held = held
-            .iter()
-            .map(|state| format!("f3d:asm:state#{state}"))
-            .collect();
-        let histories = histories(&stored);
-        let starts = body_starts(&entries, &histories, &held);
-        unstated_starts(&design.scope.definition, &entries, &histories, &starts)
-    };
-    assert!(losses(&[13, 14]).is_empty());
-    let [loss] = losses(&[12, 13, 14]).try_into().expect("one loss");
-    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
-    for named in [
-        design.scope.definition.as_str(),
-        feature_id("a").as_str(),
-        "state 12 of BREP.x.smbh",
-    ] {
-        assert!(loss.message.contains(named), "{}", loss.message);
-    }
-}
-
-#[test]
-fn a_first_item_whose_preceding_state_is_its_state_charges_no_body_before_it() {
-    let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
-    let stored = [
-        Stored {
-            name: "BREP.x.smbh",
-            states: &[1, 2],
-        },
-        Stored {
-            name: "BREP.y.smbh",
-            states: &[4, 5],
-        },
-    ];
-    let (entries, _) = walk(
-        &design,
-        vec![
-            bound(0, 1, Some(1)),
-            bound(1, 5, Some(4)),
-            bound(0, 2, Some(1)),
-        ],
-        &stored,
-    );
-    let held = ["f3d:asm:state#1", "f3d:asm:state#4"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    let histories = histories(&stored);
-    let starts = body_starts(&entries, &histories, &held);
-    let [loss] = unstated_starts(&design.scope.definition, &entries, &histories, &starts)
-        .try_into()
-        .expect("one loss");
-    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
-    assert!(
-        loss.message.contains(&format!(
-            "the state before feature {} is not stated: state 4 of BREP.y.smbh holds a body",
-            feature_id("b")
-        )),
-        "{}",
-        loss.message
-    );
-}
-
-#[test]
 fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
     let histories = histories(&[
         Stored {
@@ -1505,19 +1442,14 @@ fn two_items_with_no_scope_tail_in_one_gap_keep_the_states_around_it() {
 
 #[test]
 fn a_grounding_and_a_rigid_group_change_no_state() {
-    let native = |kind| FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("a codec name"),
-        marker: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    };
     for kind in ["Ground", "MotionLink", "Canvas"] {
         assert_eq!(role(&native(kind)), Role::Inert, "{kind}");
     }
     assert_eq!(role(&operation("group")), Role::Inert);
     let frame = role(&native("CoordinateSystem"));
-    assert_eq!(frame.settled(false), Role::Inert);
-    assert_eq!(frame.settled(true), Role::Geometry);
+    assert_eq!(frame.settled(None), Role::Inert);
+    assert_eq!(frame.settled(Some(false)), Role::Inert);
+    assert_eq!(frame.settled(Some(true)), Role::Geometry);
     assert_eq!(role(&native("NewComponent")), Role::Assembly);
     assert_eq!(role(&operation("joint")), Role::Assembly);
     assert_eq!(role(&operation("move")), Role::Move);

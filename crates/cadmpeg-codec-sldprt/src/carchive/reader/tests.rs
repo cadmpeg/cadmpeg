@@ -393,3 +393,52 @@ fn lists_keep_a_hop_that_an_entry_refers_back_to_in_its_place() {
     reader.restore(snapshot);
     assert_eq!(reader.lists_from(start), Some(Vec::new()));
 }
+
+/// The bytes of the handle block and the line of a sketch line reference.
+fn held_line(values: [f64; 7]) -> Vec<u8> {
+    let mut bytes = vec![0x11; 6];
+    for _ in 0..3 {
+        bytes.extend_from_slice(&(-12345_i32).to_le_bytes());
+    }
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&17000_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 12]);
+    bytes.extend_from_slice(&[0xff; 4]);
+    bytes.extend_from_slice(&[0; 8]);
+    for value in values {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn a_sketch_line_reference_keeps_the_line_after_its_handle_block() {
+    let read = |bytes: &[u8]| {
+        let ctx = service_decode_context();
+        let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+        reader.open.push(("moCompSketchEntHandle_c".into(), 70));
+        reader.note_sketch_line(8, 2);
+        reader.lines
+    };
+    let held = [0.005, 0.1, 0.2, 0.3, 0.0, 0.6, 0.8];
+    assert_eq!(
+        read(&held_line(held)),
+        [WalkedLine {
+            at: 70,
+            sketch: 8,
+            slot: 2,
+            held,
+        }]
+    );
+    let mut short = held_line(held);
+    short.splice(26 + 12..50, [0; 8]);
+    assert_eq!(read(&short).len(), 1);
+    let mut slanted = held;
+    slanted[5] = 0.7;
+    assert!(read(&held_line(slanted)).is_empty());
+    let mut empty = held;
+    empty[0] = 0.0;
+    assert!(read(&held_line(empty)).is_empty());
+    let bytes = held_line(held);
+    assert!(read(&bytes[..bytes.len() - 1]).is_empty());
+}

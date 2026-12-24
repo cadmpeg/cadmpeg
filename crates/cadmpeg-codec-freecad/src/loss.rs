@@ -107,6 +107,9 @@ pub(crate) enum FreecadLossCode {
     /// A flat pattern of the `SheetMetal` add-on whose shape is absent or does
     /// not follow from its properties, or whose options have no neutral form.
     FeatureSheetMetalFlatPatternNotTransferred,
+    /// A wall of the `SheetMetal` add-on stores its unfolded shape. The unfold
+    /// after it is a step that the file does not store.
+    FeatureSheetMetalUnfoldDerived,
     /// A removal feature starts from an empty body.
     FeatureRemovalWithoutBase,
     /// A primitive has no admitted local-to-model frame.
@@ -155,7 +158,7 @@ pub(crate) enum FreecadLossCode {
     /// An expression references a property that is no parameter; the
     /// reference stays the source's text.
     ParameterDependencyDropped,
-    /// A composite-pattern stage parameter has no design owner.
+    /// No feature lists the composite-pattern stage that holds a parameter.
     ParameterStageNotTransferred,
     /// A bound enumeration configuration table is not stated as configurations.
     ParameterConfigurationTableNotTransferred,
@@ -183,6 +186,15 @@ pub(crate) enum FreecadLossCode {
     /// The appearance or mesh of a shape held outside the current geometry
     /// remains in its GUI record or side entry.
     AppearanceStateNotTransferred,
+    /// A material's image or image path stays in its native property; no neutral
+    /// texture states it.
+    AppearanceMaterialImageNotTransferred,
+    /// A line style other than the default stays in its native property.
+    AppearanceLineStyleNotTransferred,
+    /// A link's own material, or its override of single elements, stays native.
+    AppearanceLinkOverrideNotTransferred,
+    /// The faces of a Body show the face materials of its Tip.
+    AppearanceTipFaceColorsAssumed,
     /// The declared persistence schema names no dialect this codec has a strategy for.
     SourceDialectUnverified,
     /// The GUI document used schema-1 vocabulary under another declaration.
@@ -314,6 +326,7 @@ impl FreecadLossCode {
             Self::FeatureSheetMetalFlatPatternNotTransferred => {
                 "feature.sheet-metal-flat-pattern-not-transferred"
             }
+            Self::FeatureSheetMetalUnfoldDerived => "feature.sheet-metal-unfold-derived",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
             Self::ParameterKindUnread => "parameter.kind-unread",
@@ -340,6 +353,14 @@ impl FreecadLossCode {
             Self::AppearancePrimitiveSizeNotTransferred => {
                 "appearance.primitive-size-not-transferred"
             }
+            Self::AppearanceMaterialImageNotTransferred => {
+                "appearance.material-image-not-transferred"
+            }
+            Self::AppearanceLineStyleNotTransferred => "appearance.line-style-not-transferred",
+            Self::AppearanceLinkOverrideNotTransferred => {
+                "appearance.link-override-not-transferred"
+            }
+            Self::AppearanceTipFaceColorsAssumed => "appearance.tip-face-colors-assumed",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::SourceGuiSchemaUnverified => "source.gui-schema-unverified",
             Self::ElementMapMetadataUnresolved => "element-map.metadata-unresolved",
@@ -437,6 +458,7 @@ impl FreecadLossCode {
             | Self::FeatureArrayLayoutUnstated
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated
+            | Self::FeatureSheetMetalUnfoldDerived
             | Self::AssemblyPlacementAliasNoncanonical
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved
@@ -445,6 +467,10 @@ impl FreecadLossCode {
             | Self::AppearanceTopologyColorCountMismatch
             | Self::AppearancePrimitiveSizeNotTransferred
             | Self::AppearanceStateNotTransferred
+            | Self::AppearanceMaterialImageNotTransferred
+            | Self::AppearanceLineStyleNotTransferred
+            | Self::AppearanceLinkOverrideNotTransferred
+            | Self::AppearanceTipFaceColorsAssumed
             | Self::SourceDialectUnverified
             | Self::SourceGuiSchemaUnverified
             | Self::ElementMapMetadataUnresolved
@@ -498,7 +524,9 @@ impl FreecadLossCode {
             | Self::DrawingDimensionGeometryNotTransferred
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved => LossTaxonomy::RecordNotTyped,
-            Self::DrawingAnnotationPositionFrameAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::DrawingAnnotationPositionFrameAssumed | Self::AppearanceTipFaceColorsAssumed => {
+                LossTaxonomy::DecodeDiagnostic
+            }
             Self::FeatureCyclicHistory
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
@@ -520,6 +548,7 @@ impl FreecadLossCode {
             | Self::FeatureArrayLayoutUnstated
             | Self::FeatureNativeValueOmitted
             | Self::FeatureSheetMetalNotTransferred
+            | Self::FeatureSheetMetalUnfoldDerived
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchConicNormalAssumed
             | Self::SketchExternalCacheUnresolved
@@ -549,7 +578,10 @@ impl FreecadLossCode {
             Self::TopologyZeroAreaSeamFace => LossTaxonomy::DecodeDiagnostic,
             Self::AppearanceTopologyColorCountMismatch
             | Self::AppearancePrimitiveSizeNotTransferred
-            | Self::AppearanceStateNotTransferred => LossTaxonomy::MaterialNotTransferred,
+            | Self::AppearanceStateNotTransferred
+            | Self::AppearanceMaterialImageNotTransferred
+            | Self::AppearanceLineStyleNotTransferred
+            | Self::AppearanceLinkOverrideNotTransferred => LossTaxonomy::MaterialNotTransferred,
             Self::PersistenceCountNoncanonical
             | Self::PersistencePropertyRepeated
             | Self::ProgramVersionNoncanonical
@@ -655,6 +687,7 @@ mod tests {
                 "feature.sheet-metal-wall-not-transferred",
                 "feature.sheet-metal-corner-relief-not-transferred",
                 "feature.sheet-metal-flat-pattern-not-transferred",
+                "feature.sheet-metal-unfold-derived",
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
                 "feature.link-placement-unresolved",
@@ -683,6 +716,10 @@ mod tests {
                 "appearance.topology-color-count-mismatch",
                 "appearance.primitive-size-not-transferred",
                 "appearance.state-not-transferred",
+                "appearance.material-image-not-transferred",
+                "appearance.line-style-not-transferred",
+                "appearance.link-override-not-transferred",
+                "appearance.tip-face-colors-assumed",
                 "source.dialect-unverified",
                 "source.gui-schema-unverified",
                 "element-map.metadata-unresolved",
