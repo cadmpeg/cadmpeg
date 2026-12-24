@@ -5,12 +5,12 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::index_from_u32;
 
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::property_block::PropertyBlock;
 use crate::container::ContainerScan;
 use crate::design::construction_recipe_family_name_len;
 use crate::design::decode::meta::{
     asset_settings_registration, decode_types, stream_types_by_class_tag, AssetSettingsRegistration,
 };
-use crate::design::decode::property_block::PropertyBlock;
 use crate::design::decode::scopes::position::has_no_references;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::text::design_record_id;

@@ -337,20 +337,13 @@ fn project(
             profile: selections::state_profile(Some(profile), sketches)?,
             loops: None,
             axis: Some(swept::axis(*origin, *direction)?),
-            span: Some(if *symmetric {
-                Span::Symmetric {
-                    amount: Some(Dimension::Literal(
-                        Angle::new(angle.get()).ok_or("the angle is invalid")?,
-                    )),
-                    measure: Some(SymmetricMeasure::Total),
-                    limit: None,
-                }
-            } else {
-                Span::Between {
-                    start: Box::new(Limit::AtOrigin),
-                    end: Box::new(Limit::Amount(Dimension::Literal(
-                        Angle::new(angle.get()).ok_or("the angle is invalid")?,
-                    ))),
+            span: Some({
+                let angle = Angle::new(angle.get()).ok_or("the angle is invalid")?;
+                let angle = Dimension::Literal(angle);
+                if *symmetric {
+                    Span::symmetric(angle, SymmetricMeasure::Total)
+                } else {
+                    Span::one_side(Limit::Amount(angle))
                 }
             }),
             fit: None,
@@ -595,24 +588,14 @@ fn drafted(extent: &Extent) -> bool {
 
 fn extrude_span(extent: &Extent) -> Projected<Span<Length>> {
     Ok(match extent {
-        Extent::One(side) => Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(termination(&side.termination)?),
-        },
-        Extent::Two { first, second } => Span::Between {
-            start: Box::new(termination(&second.termination)?),
-            end: Box::new(termination(&first.termination)?),
-        },
+        Extent::One(side) => Span::one_side(termination(&side.termination)?),
+        Extent::Two { first, second } => Span::between(
+            termination(&second.termination)?,
+            termination(&first.termination)?,
+        ),
         Extent::Symmetric(side) => match termination(&side.termination)? {
-            Limit::Amount(amount) => Span::Symmetric {
-                amount: Some(amount),
-                measure: Some(SymmetricMeasure::Total),
-                limit: None,
-            },
-            Limit::ThroughAll => Span::Between {
-                start: Box::new(Limit::ThroughAll),
-                end: Box::new(Limit::ThroughAll),
-            },
+            Limit::Amount(amount) => Span::symmetric(amount, SymmetricMeasure::Total),
+            Limit::ThroughAll => Span::between(Limit::ThroughAll, Limit::ThroughAll),
             _ => return Err("the symmetric termination has no symmetric v11 limit"),
         },
     })

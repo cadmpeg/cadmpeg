@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
 use super::caches::{first_places, parameter_levels, settle, Attempt};
-use super::eval::{cache_value, evaluate_tree, kind_value};
+use super::eval::{cache_value, evaluate, kind_value};
 use super::history::{Context, Currents, Dependents, History};
 use super::resolve::ParameterRecords;
 use super::wire::{record_reads, rewrite, Reads};
@@ -287,7 +287,7 @@ impl CadIr {
                     return Attempt::Done(None);
                 };
                 let mut blocked = None;
-                let result = evaluate_tree(node, &mut |reference: &ParamRef| match reference {
+                let result = evaluate(node, &mut |reference: &ParamRef| match reference {
                     ParamRef::Process(target) if pending.contains(target) => {
                         blocked = Some(target.clone());
                         None

@@ -5,9 +5,9 @@
 //! record after the operand. The nested record of an operand with a separate
 //! status record is `N + 2` instead of `N + 3`.
 
+use crate::bytes::property_block::PropertyBlock;
 use crate::bytes::take_reference;
 use crate::design::decode::dimension_frames::adjacent_recipes;
-use crate::design::decode::property_block::PropertyBlock;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::layout::{
     indexed_design_record_header as indexed_header, operand_status_record_prefix as status_record,

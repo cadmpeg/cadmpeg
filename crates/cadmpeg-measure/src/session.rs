@@ -1938,16 +1938,7 @@ fn try_face_weight(owners: &Owners<'_, '_>, face: &Face) -> Option<u64> {
                         {
                             Some(SurfaceGeometry::Procedural { .. }) => true,
                             Some(SurfaceGeometry::Solved(solved)) => {
-                                let mut s = solved;
-                                let mut depth = 0_usize;
-                                while let SolvedSurfaceGeometry::Transformed(placed) = s {
-                                    depth += 1;
-                                    if depth > 64 {
-                                        break;
-                                    }
-                                    s = placed.basis();
-                                }
-                                matches!(s, SolvedSurfaceGeometry::Nurbs(_))
+                                matches!(solved.unplaced(), SolvedSurfaceGeometry::Nurbs(_))
                             }
                             None => false,
                         };
@@ -1965,34 +1956,23 @@ fn try_face_weight(owners: &Owners<'_, '_>, face: &Face) -> Option<u64> {
             };
             base.checked_add(loop_coedge_count)?.checked_mul(inv_factor)
         }
-        SurfaceGeometry::Solved(solved) => {
-            let mut solved: &SolvedSurfaceGeometry = solved;
-            let mut depth = 0_usize;
-            while let SolvedSurfaceGeometry::Transformed(placed) = solved {
-                depth += 1;
-                if depth > 64 {
-                    return Some(1);
-                }
-                solved = placed.basis();
+        SurfaceGeometry::Solved(solved) => match solved.unplaced() {
+            SolvedSurfaceGeometry::Nurbs(nurbs) => {
+                let poles = u64::try_from(nurbs.u_count())
+                    .ok()?
+                    .checked_mul(u64::try_from(nurbs.v_count()).ok()?)?;
+                let base = 10_000_u64
+                    .checked_add(poles)?
+                    .checked_add(loop_coedge_count)?;
+                let carrier = if matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. }) {
+                    base.checked_mul(8)?
+                } else {
+                    base
+                };
+                carrier.checked_mul(inv_factor)
             }
-            match solved {
-                SolvedSurfaceGeometry::Nurbs(nurbs) => {
-                    let poles = u64::try_from(nurbs.u_count())
-                        .ok()?
-                        .checked_mul(u64::try_from(nurbs.v_count()).ok()?)?;
-                    let base = 10_000_u64
-                        .checked_add(poles)?
-                        .checked_add(loop_coedge_count)?;
-                    let carrier = if matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. }) {
-                        base.checked_mul(8)?
-                    } else {
-                        base
-                    };
-                    carrier.checked_mul(inv_factor)
-                }
-                _ => Some(1),
-            }
-        }
+            _ => Some(1),
+        },
     }
 }
 
