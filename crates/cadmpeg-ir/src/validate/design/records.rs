@@ -5,8 +5,12 @@
 //! reported by the scope-and-linkage rules and does not stop the others.
 
 use crate::ids::{BodyId, ProductDefinitionId};
+use crate::index::FastBuildHasher;
 use crate::validate::by_id;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
+type FastSet<K> = HashSet<K, FastBuildHasher>;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -111,9 +115,9 @@ impl<'a> OfKey<'a> {
 
 #[derive(Default)]
 struct ScopeEvaluations<'a> {
-    start: HashMap<&'a str, Vec<&'a str>>,
-    after_feature: HashMap<&'a str, Vec<&'a str>>,
-    after_container: HashMap<&'a str, Vec<&'a str>>,
+    start: FastMap<&'a str, Vec<&'a str>>,
+    after_feature: FastMap<&'a str, Vec<&'a str>>,
+    after_container: FastMap<&'a str, Vec<&'a str>>,
 }
 
 /// The design records of one document, by identity.
@@ -135,40 +139,40 @@ pub(in crate::validate) struct DesignRecords<'a> {
     pub(in crate::validate) occurrences: BTreeMap<&'a str, &'a Occurrence>,
     /// The container that lists each member.
     pub(in crate::validate) parents: BTreeMap<MemberKey<'a>, &'a str>,
-    feature_parents: HashMap<&'a str, &'a str>,
-    container_parents: HashMap<&'a str, &'a str>,
+    feature_parents: FastMap<&'a str, &'a str>,
+    container_parents: FastMap<&'a str, &'a str>,
     /// The scope whose roots list each root container.
     pub(in crate::validate) roots: BTreeMap<&'a str, &'a str>,
     /// The configurations of each scope.
     pub(in crate::validate) scope_configurations: BTreeMap<&'a str, Vec<&'a DesignConfiguration>>,
     /// The first product definition that lists each occurrence id.
-    occurrence_owners: HashMap<&'a str, &'a str>,
-    state_scopes: OnceLock<HashMap<&'a str, &'a str>>,
+    occurrence_owners: FastMap<&'a str, &'a str>,
+    state_scopes: OnceLock<FastMap<&'a str, &'a str>>,
     /// Memoized `container -> (scope, hops_to_root)`.
-    container_scopes: OnceLock<HashMap<&'a str, (&'a str, usize)>>,
+    container_scopes: OnceLock<FastMap<&'a str, (&'a str, usize)>>,
     /// Memoized scopes holding a feature whose `component != scope`.
-    several_scopes: OnceLock<HashSet<&'a str>>,
+    several_scopes: OnceLock<FastSet<&'a str>>,
     /// Memoized prototypes placed by `self.occurrences`.
     placed: OnceLock<BTreeSet<&'a str>>,
     /// Memoized prototypes placed by any `ir.model.occurrences` entry.
-    all_placed: OnceLock<HashSet<&'a str>>,
+    all_placed: OnceLock<FastSet<&'a str>>,
     /// Memoized `spanned_definitions` per scope.
-    spanned: Mutex<HashMap<&'a str, Arc<BTreeSet<&'a str>>>>,
+    spanned: Mutex<FastMap<&'a str, Arc<BTreeSet<&'a str>>>>,
     empty_spanned: Arc<BTreeSet<&'a str>>,
     /// Memoized `moved_occurrences(ir)`.
     moved: OnceLock<BTreeSet<&'a str>>,
     /// The occurrences whose prototype a configuration replaces.
     replaced: OnceLock<BTreeSet<&'a str>>,
     /// Memoized body ids in `ir.geometry.bodies` with `transform.is_some()`.
-    transformed_bodies: OnceLock<HashSet<&'a str>>,
+    transformed_bodies: OnceLock<FastSet<&'a str>>,
     /// Memoized evaluation ids with content keyed by `scope` then position.
-    evaluations_by_scope_position: OnceLock<HashMap<&'a str, ScopeEvaluations<'a>>>,
+    evaluations_by_scope_position: OnceLock<FastMap<&'a str, ScopeEvaluations<'a>>>,
     /// Memoized planar sketches keyed by `owner`.
-    sketches_by_owner: OnceLock<HashMap<&'a str, Vec<&'a Sketch>>>,
+    sketches_by_owner: OnceLock<FastMap<&'a str, Vec<&'a Sketch>>>,
     /// Memoized planar sketch constraints keyed by `sketch`.
-    constraints_by_sketch: OnceLock<HashMap<&'a str, Vec<&'a SketchConstraint<Planar>>>>,
+    constraints_by_sketch: OnceLock<FastMap<&'a str, Vec<&'a SketchConstraint<Planar>>>>,
     /// Memoized planar sketch entities keyed by `sketch`.
-    entities_by_sketch: OnceLock<HashMap<&'a str, Vec<&'a SketchEntity<Planar>>>>,
+    entities_by_sketch: OnceLock<FastMap<&'a str, Vec<&'a SketchEntity<Planar>>>>,
 }
 
 /// The one spelling of the state entering the member of ordered container
@@ -185,8 +189,8 @@ impl<'a> DesignRecords<'a> {
     pub(in crate::validate) fn new(ir: &'a CadIr) -> Self {
         let design = &ir.design;
         let mut parents = BTreeMap::new();
-        let mut feature_parents = HashMap::new();
-        let mut container_parents = HashMap::new();
+        let mut feature_parents = FastMap::default();
+        let mut container_parents = FastMap::default();
         for container in &design.containers {
             let parent_id = container.id().as_str();
             for member in container.members() {
@@ -217,7 +221,7 @@ impl<'a> DesignRecords<'a> {
                 .or_default()
                 .push(configuration);
         }
-        let mut occurrence_owners: HashMap<&'a str, &'a str> = HashMap::new();
+        let mut occurrence_owners: FastMap<&'a str, &'a str> = FastMap::default();
         for definition in &ir.model.product_definitions {
             let def_id = definition.id.as_str();
             for occurrence in &definition.occurrences {
@@ -258,7 +262,7 @@ impl<'a> DesignRecords<'a> {
             several_scopes: OnceLock::new(),
             placed: OnceLock::new(),
             all_placed: OnceLock::new(),
-            spanned: Mutex::new(HashMap::new()),
+            spanned: Mutex::new(FastMap::default()),
             empty_spanned: Arc::new(BTreeSet::new()),
             moved: OnceLock::new(),
             replaced: OnceLock::new(),
@@ -315,9 +319,9 @@ impl<'a> DesignRecords<'a> {
                 .any(|container| matches!(container, Container::Unstated { .. }))
     }
 
-    fn container_scopes(&self) -> &HashMap<&'a str, (&'a str, usize)> {
+    fn container_scopes(&self) -> &FastMap<&'a str, (&'a str, usize)> {
         self.container_scopes.get_or_init(|| {
-            let mut scopes: HashMap<&'a str, (&'a str, usize)> = HashMap::new();
+            let mut scopes: FastMap<&'a str, (&'a str, usize)> = FastMap::default();
             for (&root, &scope) in &self.roots {
                 scopes.insert(root, (scope, 0));
             }
@@ -508,7 +512,7 @@ impl<'a> DesignRecords<'a> {
     fn holds_several_definitions(&self, scope: &str) -> bool {
         self.several_scopes
             .get_or_init(|| {
-                let mut scopes = HashSet::new();
+                let mut scopes = FastSet::default();
                 for (&id, feature) in &self.features {
                     let Some(component) = feature.component.as_ref() else {
                         continue;
@@ -535,7 +539,7 @@ impl<'a> DesignRecords<'a> {
 
     pub(super) fn state_scope(&self, owner: &str) -> Option<&'a str> {
         let scopes = self.state_scopes.get_or_init(|| {
-            let mut scopes = HashMap::new();
+            let mut scopes = FastMap::default();
             for &scope in self.scopes.keys() {
                 for &definition in self.spanned_definitions(scope).iter() {
                     // Keep the first scope in key order for overlapping spans.
@@ -700,7 +704,7 @@ impl<'a> DesignRecords<'a> {
         let Some(by_pos) = self
             .evaluations_by_scope_position
             .get_or_init(|| {
-                let mut map: HashMap<&'a str, ScopeEvaluations<'a>> = HashMap::new();
+                let mut map: FastMap<&'a str, ScopeEvaluations<'a>> = FastMap::default();
                 for evaluation in &self.ir.design.evaluations {
                     if evaluation.content.is_some() {
                         if let Evaluated::State(of) = &evaluation.of {
@@ -772,13 +776,13 @@ impl<'a> DesignRecords<'a> {
 /// The records of `records` whose `key` is `wanted`, in arena order, from a
 /// grouping of every record that `cell` keeps.
 fn grouped<'c, 'a, T>(
-    cell: &'c OnceLock<HashMap<&'a str, Vec<&'a T>>>,
+    cell: &'c OnceLock<FastMap<&'a str, Vec<&'a T>>>,
     records: &'a [T],
     key: fn(&'a T) -> &'a str,
     wanted: &str,
 ) -> &'c [&'a T] {
     cell.get_or_init(|| {
-        let mut map: HashMap<&'a str, Vec<&'a T>> = HashMap::new();
+        let mut map: FastMap<&'a str, Vec<&'a T>> = FastMap::default();
         for record in records {
             map.entry(key(record)).or_default().push(record);
         }

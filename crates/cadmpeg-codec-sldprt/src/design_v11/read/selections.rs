@@ -323,6 +323,17 @@ impl Read<'_> {
         exact.mesh_source(&lane.id, record.source_value()?)
     }
 
+    /// The sketch lines that the references in the object of `record` name, in
+    /// stream order.
+    pub(in crate::design_v11) fn walked_lines(
+        &self,
+        record: &records::Feature,
+    ) -> &[crate::carchive::reader::WalkedLine] {
+        let exact = self.objects.witnessed.exact_profiles;
+        self.object_span(record)
+            .map_or(&[], |(lane, span)| exact.lines(&lane.id, &span))
+    }
+
     /// The closing word of the object of the combine `record`.
     pub(in crate::design_v11) fn combine_word(&self, record: &records::Feature) -> Option<u32> {
         let (lane, span) = self.object_span(record)?;

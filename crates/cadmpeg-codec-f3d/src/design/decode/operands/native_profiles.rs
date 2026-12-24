@@ -1,21 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The reason of each Extrude profile that stays a native pick and that no
-//! other loss gives.
+//! The reason of each Extrude and Sweep profile that stays a native pick and
+//! that no other loss gives.
 
-use super::sketch_profiles::{composable_sketch_profiles, separate_sketch_profiles};
+use std::collections::HashMap;
+
+use super::face_sources::indexed_operand_headers;
+use super::sketch_profiles::{
+    composable_sketch_profiles, parse_sketch_profile, separate_sketch_profiles,
+};
+use crate::container::ContainerScan;
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::decal::DesignRecordHeader;
+use crate::records::entity_header::DesignEntityHeader;
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload, DesignSweepScope};
 use crate::records::sketch_placement::DesignSketchPlacement;
+use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignProfileCurveSelection,
 };
-use crate::records::topology::extrude_selection::DesignExtrudeOperandRole;
+use crate::records::topology::extrude_selection::{DesignExtrudeOperandRole, DesignOperandRole};
 use crate::records::topology::face::DesignFaceOperand;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
+use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks};
@@ -36,12 +48,14 @@ const REASONS: [F3dLossCode; 7] = [
 pub(crate) struct MemberRecords<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) faces: &'a [DesignFaceOperand],
+    pub(crate) edges: &'a [DesignEdgeOperand],
+    pub(crate) bodies: &'a [DesignBodyRecipeOperand],
     pub(crate) curves: &'a [DesignProfileCurveSelection],
     pub(crate) entities: &'a [DesignEntitySelectionOperand],
     pub(crate) placements: &'a [DesignSketchPlacement],
 }
 
-/// The members of the profile groups of one Extrude, by what they select.
+/// The members of the profile groups of one feature, by what they select.
 #[derive(Debug, Default, PartialEq)]
 struct Members {
     /// Members that select a face.
@@ -54,6 +68,10 @@ struct Members {
     curves: Vec<u32>,
     /// Members that select entities of another kind.
     entities: Vec<u32>,
+    /// Members that select edges by a recipe.
+    edges: Vec<u32>,
+    /// Members that select a whole body.
+    bodies: Vec<u32>,
     /// Members of a record form that no reader takes.
     unread: Vec<u32>,
 }
@@ -142,6 +160,122 @@ pub(crate) fn charge_native_profiles(
         )));
     }
     losses.extend(unstated);
+}
+
+/// The records that tell a Sketch operand from a member of an unread form.
+pub(crate) struct SketchOperands<'a, 's> {
+    pub(crate) scan: &'a ContainerScan<'s>,
+    pub(crate) headers: &'a [DesignRecordHeader],
+    pub(crate) entities: &'a [DesignEntityHeader],
+}
+
+/// One `feature.profile-region-unresolved` note for each Sweep whose section is
+/// a native pick outside a Sketch. A member that selects an entity has no note:
+/// the entity can be the section.
+pub(crate) fn unstated_sweep_profile_losses(
+    scopes: &[DesignParameterScope],
+    records: &MemberRecords<'_>,
+    operands: &SketchOperands<'_, '_>,
+) -> Result<Vec<LossNote>, CodecError> {
+    let headers = indexed_operand_headers(operands.headers);
+    let mut losses = Vec::new();
+    for scope in scopes {
+        let DesignScopePayload::Sweep(Some(DesignSweepScope {
+            construction: Some(_),
+            sweep_profile,
+        })) = scope.payload()
+        else {
+            continue;
+        };
+        let Some(stream) = native_stream(&scope.id) else {
+            continue;
+        };
+        let groups = records.groups_of(scope, stream, |group| {
+            group.role() == DesignOperandRole::PROFILE
+        });
+        let [group] = groups.as_slice() else {
+            continue;
+        };
+        let operand = sweep_profile
+            .as_ref()
+            .or(group.sketch_profile.as_ref())
+            .filter(|operand| group.holds_only(operand.record_index));
+        let reason = if let Some(operand) = operand {
+            records.unplaced_sketch(stream, operand)
+        } else {
+            let mut found = Members {
+                faces: Vec::new(),
+                curves: Vec::new(),
+                entities: Vec::new(),
+                ..members(scope, stream, &groups, records)
+            };
+            let mut causes = operands.take(group, stream, &headers, &mut found.unread)?;
+            if found != Members::default() {
+                causes.push(found.reason());
+            }
+            (!causes.is_empty()).then(|| causes.join(", and "))
+        };
+        if let Some(reason) = reason {
+            losses.push(F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+                "Feature {} keeps its profile as a native pick: {reason}.",
+                crate::record_ids::neutral_feature_id(scope)
+            )));
+        }
+    }
+    Ok(losses)
+}
+
+impl SketchOperands<'_, '_> {
+    /// Takes the Sketch operands of `group` out of its members `unread` and
+    /// gives their causes.
+    fn take(
+        &self,
+        group: &DesignConstructionOperandGroup,
+        stream: &str,
+        headers: &HashMap<(&str, u32), &DesignRecordHeader>,
+        unread: &mut Vec<u32>,
+    ) -> Result<Vec<String>, CodecError> {
+        let mut causes = Vec::new();
+        if unread.is_empty() {
+            return Ok(causes);
+        }
+        let Some(entry) = self
+            .scan
+            .design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
+        else {
+            return Ok(causes);
+        };
+        let bytes = self.scan.entry_bytes(&entry.name)?;
+        let (mut absent, mut registered) = (Vec::new(), Vec::new());
+        unread.retain(|&record| {
+            let operand = headers.get(&(stream, record)).and_then(|header| {
+                parse_sketch_profile(
+                    bytes,
+                    stream,
+                    group.scope_reference_ordinal,
+                    header,
+                    self.entities,
+                )
+            });
+            match operand {
+                Some(operand) if operand.sketch_absent => absent.push(record),
+                Some(_) => registered.push(record),
+                None => return true,
+            }
+            false
+        });
+        if !absent.is_empty() {
+            causes.push(format!(
+                "its members {absent:?} name a Sketch that the Design stream does not register"
+            ));
+        }
+        if !registered.is_empty() {
+            causes.push(format!(
+                "its members {registered:?} are Sketch operands of a feature with several"
+            ));
+        }
+        Ok(causes)
+    }
 }
 
 /// Give each Extrude of `features` with a profile pick that names no entity
@@ -282,6 +416,18 @@ fn members(
                     && of_scope(&operand.id, operand.scope_record_index)
             })
         };
+        let edge = || {
+            records.edges.iter().any(|operand| {
+                operand.record_index() == record
+                    && of_scope(&operand.id, operand.scope_record_index)
+            })
+        };
+        let body = || {
+            records.bodies.iter().find(|operand| {
+                operand.record_index() == record
+                    && of_scope(&operand.id, operand.scope_record_index)
+            })
+        };
         let kind = match face {
             Some(face)
                 if !face.resolved_face_slots.is_empty() || face.resolved_active_face.is_some() =>
@@ -292,7 +438,12 @@ fn members(
             Some(_) => &mut members.absent,
             None if curve() => &mut members.curves,
             None if entity() => &mut members.entities,
-            None => &mut members.unread,
+            None if edge() => &mut members.edges,
+            None => match body() {
+                Some(body) if body.resolved_face_slot.is_some() => &mut members.faces,
+                Some(_) => &mut members.bodies,
+                None => &mut members.unread,
+            },
         };
         kind.push(record);
     }
@@ -319,6 +470,12 @@ impl Members {
                 "its members",
                 " select entities that form no profile",
             ),
+            (
+                &self.edges,
+                "its members",
+                " select edges that form no profile",
+            ),
+            (&self.bodies, "its members", " select whole bodies"),
             (
                 &self.curves,
                 "its members",

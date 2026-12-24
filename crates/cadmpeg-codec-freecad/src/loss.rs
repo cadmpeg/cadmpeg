@@ -158,7 +158,7 @@ pub(crate) enum FreecadLossCode {
     /// An expression references a property that is no parameter; the
     /// reference stays the source's text.
     ParameterDependencyDropped,
-    /// A composite-pattern stage parameter has no design owner.
+    /// No feature lists the composite-pattern stage that holds a parameter.
     ParameterStageNotTransferred,
     /// A bound enumeration configuration table is not stated as configurations.
     ParameterConfigurationTableNotTransferred,

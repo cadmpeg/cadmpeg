@@ -90,6 +90,8 @@ pub(crate) struct Walk {
     pub(crate) threads: Vec<reader::WalkedThread>,
     /// The name of each flat pattern read and the list of its fixed face.
     pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
+    /// The sketch lines that references name and hold.
+    pub(crate) lines: Vec<reader::WalkedLine>,
     /// Where each thin wall spec starts, and its wall type.
     pub(crate) thin_walls: Vec<(usize, u32)>,
     /// The counted lists of references read, in stream order.
@@ -476,6 +478,7 @@ fn read<'b>(
         contexts: r.contexts,
         threads: r.threads,
         flat_faces: r.flat_faces,
+        lines: r.lines,
         reference_lists,
         thin_walls: r.thin_walls,
         chamfers: r.chamfers,
