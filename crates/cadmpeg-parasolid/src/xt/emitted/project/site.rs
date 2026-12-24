@@ -10,7 +10,7 @@ use cadmpeg_core::CodecError;
 
 use super::{EmittedProjectionHost, ProjectedBrep, ProjectedSink};
 use crate::xt::emitted::replay_solves::{
-    CompactInputKey, ReplaySolves, SupportEndpointKey, SurfaceDigestScope,
+    CompactInputKey, KeySink, ReplaySolves, SupportEndpointKey, SurfaceDigestScope,
 };
 use crate::xt::identity::XtScopeRole;
 use cadmpeg_ir::annotations::AnnotationBuilder;
@@ -2014,6 +2014,59 @@ pub enum BlendCacheIssue {
         /// Why no cache is solved.
         why: BlendUnsolved,
     },
+}
+
+impl std::fmt::Display for BlendUnsolved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SupportUnresolved(side) => write!(
+                f,
+                "support {side} is not a solved surface or a linear sweep that a face carries"
+            ),
+            Self::NoSpine => f.write_str("the blend states no spine curve"),
+            Self::NoCache => f.write_str("no section solve converges"),
+            Self::RollingFit { sections, rolling } => {
+                write!(f, "{sections}; rolling-ball fit: {rolling}")
+            }
+            Self::VerticesOffSpine => {
+                f.write_str("the face's vertices do not invert onto the spine")
+            }
+            Self::Missed { miss, allowed } => write!(
+                f,
+                "its cache misses a face vertex by {miss} mm, more than the {allowed} mm a \
+                 quarter of the radius allows"
+            ),
+        }
+    }
+}
+
+impl std::fmt::Display for BlendCacheIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Approximate {
+                face,
+                radius,
+                miss,
+                at_vertex,
+                allowed,
+            } => write!(
+                f,
+                "{face}: the cache of the rolling-ball blend of radius {radius} mm misses {} by \
+                 {miss} mm, more than the {allowed} mm boundary check tolerance; the face keeps \
+                 the cache and its procedural construction.",
+                if *at_vertex {
+                    "a face vertex"
+                } else {
+                    "a point sampled on the face's edges"
+                }
+            ),
+            Self::Unsolved { face, radius, why } => write!(
+                f,
+                "{face}: the rolling-ball blend of radius {radius} mm has no solved cache and \
+                 keeps its construction alone; section solve: {why}"
+            ),
+        }
+    }
 }
 
 /// The caches one completion sets and what it states about the faces.
@@ -5070,6 +5123,24 @@ mod tests {
     use crate::xt::emitted::replay_solves::StateBaseline;
     use cadmpeg_core::decode::{DecodeArena, DecodeDepth, DecodePolicy, ResourceLimits};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn an_unsolved_blend_states_why_neither_solve_gives_a_cache() {
+        let issue = BlendCacheIssue::Unsolved {
+            face: cadmpeg_ir::ids::FaceId::mint("test:model:face#1").unwrap(),
+            radius: 2.0,
+            why: BlendUnsolved::RollingFit {
+                sections: Box::new(BlendUnsolved::NoCache),
+                rolling: "the spine is a point".to_owned(),
+            },
+        };
+        assert_eq!(
+            issue.to_string(),
+            "test:model:face#1: the rolling-ball blend of radius 2 mm has no solved cache and \
+             keeps its construction alone; section solve: no section solve converges; \
+             rolling-ball fit: the spine is a point"
+        );
+    }
 
     #[test]
     fn ordered_fits_at_positive_step_preserves_serial_charge_and_refusal_order_with_interleaved_hits(
