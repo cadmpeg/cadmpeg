@@ -166,6 +166,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `extrude_to_plane_above_reversed.f3d` | Plane at `z = 12`, direction hint `−Z` | None | `z = 0..12 mm` |
 | `extrude_two_targets_swapped.f3d` | Plane at `z = −7` | Plane at `z = 12` | `z = −7..12 mm` |
 
+### Extrude from a construction plane with an offset
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Sketch `S` on the root `XY` plane contains a `10 × 10 mm` square with normal `+Z`. `Ext` extrudes it as a new body from a construction plane at `z = 5`, with start offset `2 mm`.
+
+| File | Normal of the start plane | Extent | Body |
+| --- | --- | --- | --- |
+| `extrude_from_plane_to_plane_below.f3d` | `+Z` | To the plane at `z = −10` | `z = −10..7 mm` |
+| `extrude_from_flipped_plane_reversed.f3d` | `−Z` | Distance `−6 mm` | `z = −3..3 mm` |
+
 ### Extrude of a face where two bodies touch
 
 Built through the Fusion API in Fusion `2706.1.17`. A `20 × 20 × 10 mm` box is split by a plane at `z = 5 mm` into a lower and an upper body of `2000 mm³` each. The face of each body at `z = 5` has the same outline. One New Body Extrude takes one of these faces as its profile, with a one-sided distance of `3 mm` in the negative direction. The API states the body and the outward normal of the profile face just before the Extrude. The new body has `1200 mm³`.

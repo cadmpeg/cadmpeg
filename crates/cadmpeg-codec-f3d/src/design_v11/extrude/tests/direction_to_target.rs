@@ -140,6 +140,57 @@ fn a_selected_start_face_starts_the_travel() {
     }
 }
 
+/// Turn the work plane that [`with_plane`] added about the x axis, so that its
+/// normal is (0, -`sin`, `cos`).
+fn turn_plane(document: &mut Document, z: f64, [sin, cos]: [f64; 2]) {
+    let plane = document.records.design_parameter_scopes.last_mut().unwrap();
+    plane.with_work_plane_transform(
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, cos, -sin, 0.0],
+            [0.0, sin, cos, z / 10.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+        .try_into()
+        .unwrap(),
+    );
+}
+
+/// The offset 2 of a start plane at z 5 runs along the normal of the plane for
+/// both directions of a distance. An offset along an inclined plane is charged.
+#[test]
+fn the_offset_of_a_start_plane_runs_along_its_normal() {
+    const CHARGE: F3dLossCode = F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed;
+    let form = Form {
+        start: DesignExtrudeStart::FromFace,
+        ..DISTANCE
+    };
+    let stated = |normal: [f64; 2], distance: f64| {
+        let start = faces(1, 130, 131, DesignExtrudeFaceRole::Start);
+        let mut document = with_plane(over_face(form, UP, false), 5.0).groups([start]);
+        turn_plane(&mut document, 5.0, normal);
+        let document = length(document, "ProfileOffset", 2.0);
+        length(document, "AlongDistance", distance).stated()
+    };
+    for (cos, distance, back, origin) in [
+        (1.0, 6.0, false, parameter(0)),
+        (1.0, -6.0, true, negated(0)),
+        (-1.0, 6.0, false, negated(0)),
+        (-1.0, -6.0, true, parameter(0)),
+    ] {
+        let stated = stated([0.0, cos], distance);
+        assert_eq!(reversed(&stated), Some(back), "{cos} {distance}");
+        assert_eq!(start_offset(&stated), Some(origin), "{cos} {distance}");
+        assert!(!stated.noted(CHARGE), "{cos} {distance}");
+    }
+    let inclined = stated([0.6, 0.8], 6.0);
+    let Some(Dimension::Literal(offset)) = start_offset(&inclined) else {
+        panic!("expected a literal offset")
+    };
+    assert!((offset.get() - 2.5).abs() < 1e-9);
+    assert!(inclined.noted(CHARGE));
+}
+
 /// A start plane at z 5 with the offset 2 along its normal, which is +Z or, where
 /// it is turned, -Z. The target face at `z` gives the direction, and the neutral
 /// start offset runs along that direction. A plane of another component has no
@@ -163,20 +214,11 @@ fn a_start_plane_keeps_its_offset_when_the_target_turns_the_direction() {
             faces(1, 130, 131, DesignExtrudeFaceRole::Start),
             end(2, 120, 121),
         ]);
-        let plane = document.records.design_parameter_scopes.last_mut().unwrap();
         if turned {
-            plane.with_work_plane_transform(
-                [
-                    [1.0, 0.0, 0.0, 0.0],
-                    [0.0, -1.0, 0.0, 0.0],
-                    [0.0, 0.0, -1.0, 0.5],
-                    [0.0, 0.0, 0.0, 1.0],
-                ]
-                .try_into()
-                .unwrap(),
-            );
+            turn_plane(&mut document, 5.0, [0.0, -1.0]);
         }
         if other {
+            let plane = document.records.design_parameter_scopes.last_mut().unwrap();
             plane.product_owner = Some(DesignScopeOwner::Document);
         }
         let stated = length(document, "ProfileOffset", 2.0).stated();
@@ -184,8 +226,9 @@ fn a_start_plane_keeps_its_offset_when_the_target_turns_the_direction() {
         assert_eq!(reversed(&stated), Some(expected), "{case}");
         assert_eq!(stated.noted(ASSUMED), other, "{case}");
         assert_eq!(start_offset(&stated), Some(origin), "{case}");
-        assert!(
+        assert_eq!(
             stated.noted(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed),
+            other,
             "{case}"
         );
     }

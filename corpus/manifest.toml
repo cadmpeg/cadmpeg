@@ -4294,6 +4294,30 @@ sha256 = "256f7830239dbe807c84c5011697736a39d38370235cb4d288733ffc500f5363"
 notes = "CC0 Fusion API save. Extrude EXT of a circle of radius 4 mm on a Sketch at z 0 with normal +Z, side one to a construction plane at z -7 and side two to a construction plane at z 12. The body covers z -7 to z 12 mm."
 
 [[file]]
+filename = "f3d/extrude_from_plane_to_plane_below.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "c6006e3f95969e059818bc7b51ad2a4a194926e19d14736c402c64cf98b28ee3"
+notes = "CC0 Fusion API save. Extrude Ext of a 10 x 10 mm square on a Sketch at z 0 with normal +Z, from a construction plane at z 5 with normal +Z and the start offset 2 mm to a construction plane at z -10. The body covers z -10 to z 7 mm."
+
+[[file]]
+filename = "f3d/extrude_from_flipped_plane_reversed.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "11fcc670c747095b3d1fe5fd8a07d0fa2983c354784fb957b02e69b7aeed7325"
+notes = "CC0 Fusion API save. Extrude Ext of a 10 x 10 mm square on a Sketch at z 0 with normal +Z, from a construction plane at z 5 with normal -Z and the start offset 2 mm, by the distance -6 mm. The body covers z -3 to z 3 mm."
+
+[[file]]
 filename = "f3d/extrude_cut_taper_one_sided.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

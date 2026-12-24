@@ -1144,13 +1144,9 @@ fn origin(
         [group] => facing(group, source).or_else(|| target_side::facing(group, prologue, source)),
         _ => None,
     };
-    let on_face =
-        matches!(faces.start[..], [group] if source.read.outward(source.scope, group).is_some());
-    if stored.is_some()
-        && (!on_face || cosine.is_none_or(|cosine| 1.0 - cosine.abs() > EPS_PARALLEL))
-    {
+    if stored.is_some() && cosine.is_none_or(|cosine| 1.0 - cosine.abs() > EPS_PARALLEL) {
         losses.push(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed.note(format!(
-            "Extrude {} assumes the direction of its start offset; the specification settles it only for a planar start face whose outward normal the decoder resolves parallel or antiparallel to the travel. An inclined planar face and a construction plane in the frame of the profile read the stored distance along their normal, and any other start keeps the stored distance along the travel (DR-1085).",
+            "Extrude {} assumes the direction of its start offset; the specification settles it only for a start plane or a planar start face whose normal the decoder resolves parallel or antiparallel to the travel. An inclined one reads the stored distance divided by the normal-travel cosine, and any other start keeps the stored distance along the travel (DR-1085).",
             source.feature
         )));
     }
