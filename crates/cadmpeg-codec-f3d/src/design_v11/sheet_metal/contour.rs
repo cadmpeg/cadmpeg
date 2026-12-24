@@ -154,24 +154,25 @@ fn extent(
     })
 }
 
-/// The thickness that `settings` gives by its rule. It governs over the copy
-/// of the scope, and a copy that differs is kept beside it. Without a readable
-/// thickness of the rule the copy is the thickness.
+/// The thickness that `settings` gives by its rule. It governs over `copy`,
+/// the copy of the scope in centimetres, and a copy that differs is kept
+/// beside it. Without a readable thickness of the rule the copy is the
+/// thickness.
 fn thickness_value(
-    copy: PositiveLength,
+    (copy, length): (f64, PositiveLength),
     settings: Option<u32>,
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> Option<Dimension<PositiveLength>> {
     let stored = source.read.settings(source.scope, settings);
     let Some(ruled) = stored.and_then(rule_thickness) else {
-        let copy = (copy.get() / MM_PER_CM, source.scope.record_index);
-        return wall_thickness(settings, Some(copy), source);
+        let copy = Some((copy, source.scope.record_index));
+        return wall_thickness(settings, copy, source);
     };
-    if !is_rule_thickness(copy.get(), settings, source) {
+    if !is_rule_thickness(length.get(), settings, source) {
         native_options.insert(
             cadmpeg_ir::codec_name!("f3d:contour_flange_thickness"),
-            length_option(Dimension::Literal(copy)),
+            length_option(Dimension::Literal(length)),
         );
     }
     Some(Dimension::Literal(ruled))
@@ -187,7 +188,8 @@ fn thickness(
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> Option<Thickness> {
-    let copy = positive(stored.inline_thickness.as_ref()?.value.get())?;
+    let copy = stored.inline_thickness.as_ref()?.value.get();
+    let copy = (copy, positive(copy)?);
     let settings = stored.settings.as_ref().map(|settings| settings.value);
     let value = thickness_value(copy, settings, native_options, source);
     let (name, side) = match side {
