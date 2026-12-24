@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lines and conics that hold the section of two surfaces.
 
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
@@ -13,7 +13,6 @@ use cadmpeg_ir::eval::{
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 
@@ -349,12 +348,14 @@ fn common_axis_circle(solved: &[&SolvedSurfaceGeometry], points: &[Point3]) -> O
     Some((SolvedCurveGeometry::Circle(circle), [0.0, sweep.abs()]))
 }
 
-/// The turn of an angle along `points`, whose steps are below a half turn.
+/// The turn of an angle along `points`, whose steps are at most a half turn. The
+/// points do not say the direction of a step of exactly a half turn. It counts as
+/// positive, so two such steps make a full circle.
 fn sweep(points: &[Point3], angle: impl Fn(Point3) -> f64) -> Option<f64> {
     let mut total = 0.0;
     for pair in points.windows(2) {
-        let from = angle(pair[0]);
-        total += nearest_turn(angle(pair[1]), from, TAU) - from;
+        let step = (angle(pair[1]) - angle(pair[0])).rem_euclid(TAU);
+        total += if step > PI { step - TAU } else { step };
     }
     (total != 0.0 && total.abs() <= TAU + EXACT_MM).then_some(total)
 }
@@ -578,4 +579,28 @@ fn isoline(
         return Ok(Some((SolvedCurveGeometry::Nurbs(curve), range)));
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::TAU;
+
+    use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+    use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    use super::common_axis_circle;
+
+    #[test]
+    fn two_steps_of_a_half_turn_make_a_full_circle() {
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let (x, z) = (Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
+        let cylinder =
+            SolvedSurfaceGeometry::Cylinder(CylinderSurface::try_new(origin, z, x, 2.0).unwrap());
+        let plane = SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(origin, z, x).unwrap());
+        let points = [2.0, -2.0, 2.0].map(|x| Point3::new(x, 0.0, 0.0));
+        let (curve, range) = common_axis_circle(&[&cylinder, &plane], &points).unwrap();
+        assert!(matches!(curve, SolvedCurveGeometry::Circle(_)));
+        assert_eq!(range, [0.0, TAU]);
+    }
 }

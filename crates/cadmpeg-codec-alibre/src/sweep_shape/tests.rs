@@ -2,7 +2,9 @@
 //! Sweeps of a circle or a square on the YZ plane along a path on the XY
 //! plane, with one condition of the comparison changed in each.
 
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface, TorusSurface};
+use cadmpeg_ir::geometry::analytic::{
+    ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
+};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -262,6 +264,40 @@ fn a_straight_path_does_not_show_the_orientation() {
             corners: 0,
         })
     );
+}
+
+/// The profile stands at 30 degrees to the path, so its circle is an ellipse
+/// along the path.
+#[test]
+fn a_circle_at_an_angle_to_the_path_gives_an_elliptic_cylinder() {
+    let (sine, cosine) = 30.0_f64.to_radians().sin_cos();
+    let path = Curve::Line {
+        start: [0.0, 0.0],
+        end: [40.0 * cosine, 40.0 * sine],
+    };
+    let side = |ratio: f64| {
+        let along = Vector3::new(cosine, sine, 0.0);
+        let cone = ConeSurface::try_new(
+            Point3::from([0.0; 3]),
+            along,
+            Vector3::from(Z),
+            RADIUS,
+            ratio,
+            0.0,
+        );
+        Surface::Cone(cone.unwrap())
+    };
+    let caps = [plane([0.0; 3], X), plane([40.0 * cosine, 0.0, 0.0], X)];
+    let faces = |ratio: f64| [vec![side(ratio)], caps.to_vec()].concat();
+    assert_eq!(
+        compare(centred(), vec![path], &faces(cosine)),
+        Ok(SweepShape {
+            turns: false,
+            twist_shows: true,
+            corners: 0,
+        })
+    );
+    assert!(refusal(centred(), vec![path], &faces(1.0)).contains("keeps its size"));
 }
 
 /// The faces of a circle on a path with one sharp corner, whose two pieces
