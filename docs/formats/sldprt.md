@@ -3958,6 +3958,15 @@ another wrapping class, gives no name. The body that a `moMirrorSolid_c` makes
 and the body that it mirrors hold faces whose wrapped lists are equal, so the
 list without the wrapping hop names the face of the other body.
 
+A face of a body that a feature holds from another document (`moMirrorStock_c`,
+`moSavedExtBody_c`, `moStock_c`) has a code-55 list with the producer of that
+feature. The list that it wraps names features of the other document, whose
+numbers can be equal to numbers of this part, so the design joins none of them.
+The face is `Generated` by the feature, with the role `Other` of the code and
+the wrapped list, for example `sldprt:55:83,2886,1778639348,0,4,0,1`. A
+`FACE_ID_2001` list can leave out the word of code 55 that a reference stores
+before the wrapped list.
+
 A code-83 list stores the local identifier and two further integers. Two lists
 can store one local identifier and differ in those integers, for example
 `[83,45,0,0,5,0,1]` and `[83,45,0,0,5,1,1]`. The file does not state which
