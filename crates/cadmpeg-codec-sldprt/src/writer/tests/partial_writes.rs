@@ -6,12 +6,20 @@ use crate::test_support::container::sldprt_with_body;
 use crate::test_support::ir::encode_decode;
 use crate::test_support::parasolid::{owned_triangle, triangle_sheet};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::geometry::analytic::ParabolaCurve;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::ids::{BodyId, CurveId};
+use cadmpeg_ir::geometry::analytic::{ConeSurface, ParabolaCurve};
+use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
+use cadmpeg_ir::geometry::legacy_cache::CacheContract;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
+use cadmpeg_ir::geometry::{
+    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+    SurfaceGeometry,
+};
+use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{Angle, NonNegativeLength, PositiveReal};
 use cadmpeg_ir::tessellation::{ColorAddressing, MeshColors, Tessellation, TessellationMesh};
-use cadmpeg_ir::topology::{BodyKind, CoedgeUseCurve, Color, ParameterInterval};
+use cadmpeg_ir::topology::{radial_rings, BodyKind, CoedgeUseCurve, Color, ParameterInterval};
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::solids::source_less_cube;
 
@@ -47,6 +55,101 @@ fn state_use_curve(ir: &mut CadIr, geometry: Option<CurveGeometry>) -> CurveId {
     let id = curve.id.clone();
     ir.geometry.curves.push(curve);
     id
+}
+
+/// Two sheet bodies of one triangle each, `apart` from each other.
+fn two_sheets(apart: f64) -> CadIr {
+    let source = triangle_sheet(&[owned_triangle(0, 700, 0.0), owned_triangle(200, 701, apart)])
+        .stream_body();
+    let mut ir = crate::SldprtCodec
+        .decode(
+            &mut std::io::Cursor::new(sldprt_with_body(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap()
+        .into_parts()
+        .0;
+    ir.source = None;
+    ir.native = cadmpeg_ir::Native::default();
+    assert_eq!(ir.geometry.bodies.len(), 2);
+    ir
+}
+
+/// A curve that the encoder has no record for.
+fn parabola() -> CurveGeometry {
+    CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
+        ParabolaCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .unwrap(),
+    ))
+}
+
+/// A cone on the frame of the plane `surface`. The encoder has a record for it
+/// only at a `ratio` of one.
+fn cone_on(surface: &SurfaceGeometry, ratio: f64) -> SurfaceGeometry {
+    let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.solved() else {
+        panic!("a plane");
+    };
+    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(ConeSurface::new(
+        plane.origin(),
+        *plane.frame(),
+        NonNegativeLength::new(1.0).unwrap(),
+        PositiveReal::new(ratio).unwrap(),
+        Angle::new(0.3).unwrap(),
+    )))
+}
+
+/// Puts the first face of `ir` on a blend that has a solved surface. The second
+/// support and the spine lie on no face and no edge.
+fn state_blend(ir: &mut CadIr, support: SurfaceGeometry, spine: CurveGeometry) {
+    let [first, second] = [0, 1].map(|face| ir.geometry.faces[face].surface.clone());
+    let support_id = SurfaceId::mint("other:model:surface#support").unwrap();
+    let spine_id = CurveId::mint("other:model:curve#spine").unwrap();
+    let construction = ProceduralSurfaceId::mint("other:model:blend#0").unwrap();
+    let side = |surface: &SurfaceId| {
+        Some(BlendSupport {
+            surface: surface.clone(),
+            reversed: false,
+        })
+    };
+    let blend = BlendSurfacePayload::try_new(
+        [side(&second), side(&support_id)],
+        Some(spine_id.clone()),
+        BlendRadiusLaw::constant(1.0).unwrap(),
+        BlendCrossSection::Circular,
+        CacheContract::from_form(None),
+    )
+    .unwrap();
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        ProceduralSurfaceDefinition::Blend(blend),
+        None,
+    ));
+    let surfaces = &mut ir.geometry.surfaces;
+    let blended = surfaces
+        .iter_mut()
+        .find(|surface| surface.id == first)
+        .unwrap();
+    blended.geometry = SurfaceGeometry::Procedural {
+        construction,
+        cache: blended.geometry.solved().cloned(),
+    };
+    surfaces.push(Surface {
+        id: support_id,
+        geometry: support,
+        source_object: None,
+    });
+    ir.geometry.curves.push(Curve {
+        id: spine_id,
+        parameter_range: None,
+        geometry: spine,
+        source_object: None,
+    });
+    ir.finalize();
 }
 
 fn cube_with_two_meshes() -> CadIr {
@@ -96,32 +199,8 @@ fn a_body_keeps_the_local_curve_of_its_coedge_when_another_body_is_left_out() {
 
 #[test]
 fn a_local_curve_the_encoder_cannot_write_leaves_out_only_its_body() {
-    let source = triangle_sheet(&[owned_triangle(0, 700, 0.0), owned_triangle(200, 701, 10.0)])
-        .stream_body();
-    let mut ir = crate::SldprtCodec
-        .decode(
-            &mut std::io::Cursor::new(sldprt_with_body(&source)),
-            &DecodeOptions::default(),
-        )
-        .unwrap()
-        .into_parts()
-        .0;
-    ir.source = None;
-    ir.native = cadmpeg_ir::Native::default();
-    assert_eq!(ir.geometry.bodies.len(), 2);
-    let parabola = ParabolaCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
-    )
-    .unwrap();
-    let curve = state_use_curve(
-        &mut ir,
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
-            parabola,
-        ))),
-    );
+    let mut ir = two_sheets(10.0);
+    let curve = state_use_curve(&mut ir, Some(parabola()));
     let losses = plan_losses(&ir);
     let bodies = loss(&losses, "writer.bodies-omitted").unwrap();
     assert!(
@@ -129,6 +208,56 @@ fn a_local_curve_the_encoder_cannot_write_leaves_out_only_its_body() {
         "{}",
         bodies.message
     );
+    assert_eq!(encode_decode(&ir).geometry.bodies.len(), 1);
+}
+
+/// The encoder writes a face on a blend from its solved surface, so a support
+/// or a spine that it has no record for costs no body.
+#[test]
+fn a_construction_carrier_the_encoder_cannot_write_leaves_out_no_body() {
+    let cube = source_less_cube();
+    let plane = &cube.geometry.surfaces[0].geometry;
+    let line = &cube.geometry.curves[0].geometry;
+    for (ratio, spine) in [(1.0, line.clone()), (0.5, line.clone()), (1.0, parabola())] {
+        let mut ir = cube.clone();
+        state_blend(&mut ir, cone_on(plane, ratio), spine);
+        assert_eq!(encode_decode(&ir).geometry.faces.len(), 6);
+    }
+}
+
+#[test]
+fn a_body_that_shares_its_edges_with_a_body_that_is_left_out_is_written() {
+    let mut ir = two_sheets(0.0);
+    let geometry = &mut ir.geometry;
+    let [kept, moved] = [0, 1].map(|at| geometry.loops[at].coedges().to_vec());
+    for (kept, moved) in kept.iter().zip(&moved) {
+        let edge_of = |id: &CoedgeId| {
+            let coedge = geometry.coedges.iter().find(|coedge| coedge.id == *id);
+            coedge.unwrap().edge.clone()
+        };
+        let edge = edge_of(kept);
+        let coedge = geometry
+            .coedges
+            .iter_mut()
+            .find(|coedge| coedge.id == *moved);
+        coedge.unwrap().edge = edge;
+    }
+    let used = geometry
+        .coedges
+        .iter()
+        .map(|coedge| coedge.edge.clone())
+        .collect::<Vec<_>>();
+    geometry.edges.retain(|edge| used.contains(&edge.id));
+    radial_rings::link(&mut geometry.coedges);
+    let face = &geometry.loops[0].face;
+    let face = geometry.faces.iter().find(|row| row.id == *face).unwrap();
+    let surface = geometry
+        .surfaces
+        .iter_mut()
+        .find(|surface| surface.id == face.surface)
+        .unwrap();
+    surface.geometry = cone_on(&surface.geometry, 0.5);
+    ir.finalize();
     assert_eq!(encode_decode(&ir).geometry.bodies.len(), 1);
 }
 

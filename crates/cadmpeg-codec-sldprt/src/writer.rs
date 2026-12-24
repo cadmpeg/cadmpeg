@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 
 mod accounting;
 mod body_drop;
+mod body_records;
 mod default_properties;
 mod envelope;
 pub(crate) mod keywords_text;
@@ -37,10 +38,9 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
 use cadmpeg_ir::codec::write::{edit_dropped_note, ArenaDisposition, ArenaDispositions};
-use cadmpeg_ir::design::edit::ExtentIndex;
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -60,6 +60,7 @@ use cadmpeg_parasolid::xt::encode::{
     SchemaDiscriminant,
 };
 
+use self::body_records::BodyRecords;
 use crate::container::MARKER;
 
 /// BODY `resolution_size` the SLDPRT emitter states, in native metres.
@@ -1582,7 +1583,7 @@ pub(crate) fn configuration_partitions(
         .iter()
         .map(|body| &body.id)
         .collect::<HashSet<_>>();
-    let extents = ExtentIndex::new(&ir.geometry).map_err(CodecError::malformed)?;
+    let records = BodyRecords::new(&ir.geometry);
     for configuration in configurations {
         let stored = match configuration.bodies.as_deref() {
             Some(_) => None,
@@ -1611,7 +1612,7 @@ pub(crate) fn configuration_partitions(
             }
             None if !bodies.is_empty() => {
                 let section = partition(
-                    &partition_document(ir, &extents, &bodies)?,
+                    &partition_document(ir, &records, &bodies)?,
                     index,
                     length_scale,
                     linear_resolution,
@@ -1760,8 +1761,7 @@ fn bodiless_partition(
 
 /// `ir` with the geometry of the `selected` bodies only.
 fn body_subset(ir: &CadIr, selected: &[cadmpeg_ir::ids::BodyId]) -> Result<CadIr, CodecError> {
-    let extents = ExtentIndex::new(&ir.geometry).map_err(CodecError::malformed)?;
-    let geometry = geometry_subset(&ir.geometry, &extents, selected)?;
+    let geometry = BodyRecords::new(&ir.geometry).subset(selected)?;
     let selected = selected.iter().collect::<HashSet<_>>();
     let mut subset = ir.clone();
     subset.geometry = geometry;
@@ -1777,12 +1777,12 @@ fn body_subset(ir: &CadIr, selected: &[cadmpeg_ir::ids::BodyId]) -> Result<CadIr
 /// can state.
 fn partition_document(
     ir: &CadIr,
-    extents: &ExtentIndex<'_>,
+    records: &BodyRecords<'_>,
     selected: &[cadmpeg_ir::ids::BodyId],
 ) -> Result<CadIr, CodecError> {
     let mut document = CadIr::empty();
     document.tolerances = ir.tolerances;
-    document.geometry = geometry_subset(&ir.geometry, extents, selected)?;
+    document.geometry = records.subset(selected)?;
     let polygonal = document
         .geometry
         .surfaces
@@ -1816,18 +1816,6 @@ fn partition_document(
     }
     document.finalize();
     Ok(document)
-}
-
-/// The records of `extents` that the `selected` bodies reach, and every
-/// subdivision surface.
-fn geometry_subset(
-    geometry: &Topology,
-    extents: &ExtentIndex<'_>,
-    selected: &[cadmpeg_ir::ids::BodyId],
-) -> Result<Topology, CodecError> {
-    let mut subset = extents.records(selected).map_err(CodecError::malformed)?;
-    subset.subds.clone_from(&geometry.subds);
-    Ok(subset)
 }
 
 /// The bytes of each retained source block of `section`, `None` for a block
