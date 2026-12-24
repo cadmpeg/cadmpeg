@@ -439,6 +439,17 @@ impl Read<'_> {
         exact.edges_in(&lane.id, &span)
     }
 
+    /// The radii that the object of the fillet `record` gives to single edges,
+    /// in stream order.
+    pub(in crate::design_v11) fn edge_radii(
+        &self,
+        record: &records::Feature,
+    ) -> &[crate::carchive::reader::WalkedRadius] {
+        let exact = self.objects.witnessed.exact_profiles;
+        self.object_span(record)
+            .map_or(&[], |(lane, span)| exact.edge_radii(&lane.id, &span))
+    }
+
     /// What the object lists of the fillet `record` name, member by member.
     pub(in crate::design_v11) fn fillet_lists(
         &self,

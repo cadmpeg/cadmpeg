@@ -888,6 +888,17 @@ pub(crate) struct WalkedLine {
     pub(crate) held: [f64; 7],
 }
 
+/// The radius that an `edgeRadiusObject_c` of a fillet gives to one edge.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedRadius {
+    /// The tag position of the object.
+    pub(crate) at: usize,
+    /// The name of its radius dimension.
+    pub(crate) name: String,
+    /// The edge, where its component names one.
+    pub(crate) edge: Option<WalkedEntity>,
+}
+
 /// The classes of a fillet.
 const FILLET_CLASSES: &[&str] = &["Fillet_c", "VarFillet_c"];
 
@@ -1082,6 +1093,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) entity_reads: Vec<(usize, Option<WalkedEntity>)>,
     /// What the components of each object list of a fillet name, by the tag position of the list.
     pub(crate) fillet_lists: Vec<WalkedList>,
+    /// The radii of single edges of fillets, in stream order.
+    pub(crate) edge_radii: Vec<WalkedRadius>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
     pub(crate) starts: Vec<WalkedStart>,
     /// Where the u32 start type of each `moFromEndSpec_c` object read stands, and that type, in
@@ -1305,6 +1318,7 @@ pub(crate) struct Snapshot {
     references: LayeredMap<usize, usize>,
     entity_reads: usize,
     fillet_lists: usize,
+    edge_radii: usize,
     starts: usize,
     plane_face_refs: LayeredMap<usize, Vec<usize>>,
     scoped_face_refs: LayeredMap<usize, Vec<usize>>,
@@ -1398,6 +1412,7 @@ impl<'b> Reader<'b> {
             references: LayeredMap::default(),
             entity_reads: Vec::new(),
             fillet_lists: Vec::new(),
+            edge_radii: Vec::new(),
             starts: Vec::new(),
             plane_face_refs: LayeredMap::default(),
             scoped_face_refs: LayeredMap::default(),
@@ -1539,6 +1554,7 @@ impl<'b> Reader<'b> {
             references: self.references.clone(),
             entity_reads: self.entity_reads.len(),
             fillet_lists: self.fillet_lists.len(),
+            edge_radii: self.edge_radii.len(),
             starts: self.starts.len(),
             start_types: self.start_types.len(),
             plane_face_refs: self.plane_face_refs.clone(),
@@ -1620,6 +1636,7 @@ impl<'b> Reader<'b> {
         self.references = snapshot.references;
         self.entity_reads.truncate(snapshot.entity_reads);
         self.fillet_lists.truncate(snapshot.fillet_lists);
+        self.edge_radii.truncate(snapshot.edge_radii);
         self.starts.truncate(snapshot.starts);
         self.start_types.truncate(snapshot.start_types);
         self.plane_face_refs = snapshot.plane_face_refs;
@@ -2604,6 +2621,28 @@ impl<'b> Reader<'b> {
             });
         }
         fillet
+    }
+
+    /// Keep the edge radius object being read: the name of its length parameter, and what its
+    /// `edge` names, whose pointer stands at `edge_at`.
+    pub(crate) fn note_edge_radius(&mut self, edge_at: usize, edge: &Ptr) {
+        let Some(&(_, at)) = self.open.last() else {
+            return;
+        };
+        let read = self.trace.iter().rev();
+        let inside = read.take_while(|object| object.at > at);
+        let mut lengths = inside.filter(|object| &*object.class == "moLengthParameter_c");
+        let length = lengths.next().filter(|_| lengths.next().is_none());
+        let Some(name) = length
+            .and_then(|object| self.names.get(&object.at))
+            .cloned()
+        else {
+            return;
+        };
+        let edge = self
+            .pointed_at(edge_at, edge)
+            .and_then(|at| self.entities.get(&at).cloned().flatten());
+        self.edge_radii.push(WalkedRadius { at, name, edge });
     }
 
     /// Keep what the `member` of the fillet list begun last names. Its pointer stands at `at`.
