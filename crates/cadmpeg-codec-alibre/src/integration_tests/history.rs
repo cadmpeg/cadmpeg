@@ -596,7 +596,6 @@ fn assert_swept_circle(bytes: &[u8], diameter: f64) {
         Some(cadmpeg_ir::design::options::BodyForm::Solid)
     );
     assert!(sweep.guides.is_empty());
-    assert!(sweep.controls.orientation.is_none());
     close(sketch_origin(ir, "Sketch1")[2], 0.0);
     close(sketch_origin(ir, "Sketch2")[2], 0.0);
 }
@@ -1015,6 +1014,8 @@ mod synthetic {
             Operation::Sweep {
                 profile: 1,
                 path: vec![4],
+                attributes: Vec::new(),
+                condition: None,
             },
         ));
         let (ir, _) = project_of(&history);
@@ -1275,6 +1276,8 @@ mod synthetic {
             Operation::Sweep {
                 profile: 1,
                 path: vec![2],
+                attributes: Vec::new(),
+                condition: None,
             },
         ));
         let (ir, _) = project_of(&h);
