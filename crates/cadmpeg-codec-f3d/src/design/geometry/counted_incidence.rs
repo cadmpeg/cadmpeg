@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Check counted member pieces against the partition of a member ring.
 
+pub(in crate::design) mod named_pieces;
+
 use super::curve_pieces::CurvePieces;
 use super::{
     point_distance, sketch_geometry_point, ArrangementCurveKind, ArrangementRing, CodecError,
@@ -14,6 +16,9 @@ use cadmpeg_ir::math::planar::line_projection_parameter;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
 
 use std::f64::consts::TAU;
+
+/// Members of a ring, each with the piece numbers that it counts.
+type CountedMembers = Vec<(SketchEntityUse, [u32; 2])>;
 
 /// Angular tolerance in radians for treating an arc span as a full circle.
 const FULL_CIRCLE_SPAN_TOLERANCE: f64 = 1.0e-9;
@@ -325,6 +330,31 @@ fn same_curve_param(
     Ok(false)
 }
 
+/// Collect the points where `right` crosses or touches `left`.
+fn collect_crossing_cuts(
+    left: &PlanarSegment,
+    right: &PlanarSegment,
+    tolerance: f64,
+    cuts: &mut Vec<Point2>,
+) {
+    let right = ArrangementCurveKind::Analytic(*right);
+    ArrangementCurveKind::Analytic(*left).meet(&right, tolerance, cuts);
+}
+
+/// The whole line, arc, or circle of `entity`. `None` for any other curve.
+fn full_segment(entity: &SketchEntity) -> Option<PlanarSegment> {
+    if matches!(
+        entity.geometry,
+        SketchGeometry::Curve(PlanarCurve::Nurbs(_))
+    ) {
+        return None;
+    }
+    match ArrangementCurveKind::of(entity)? {
+        ArrangementCurveKind::Analytic(segment) => Some(segment),
+        ArrangementCurveKind::Nurbs { .. } => None,
+    }
+}
+
 fn collect_coincident_cuts(
     left: &PlanarSegment,
     right: &PlanarSegment,
@@ -365,21 +395,12 @@ fn collect_coincident_cuts(
             },
         ) => {
             if point_distance(*c1, *c2) <= tolerance && (r1.get() - r2.get()).abs() <= tolerance {
-                let r = r2.get();
+                let (start, end) = right.ends();
                 if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE {
-                    circle_seams.push(Point2::new(
-                        c2.u + r * start_angle.cos(),
-                        c2.v + r * start_angle.sin(),
-                    ));
+                    circle_seams.push(start);
                 } else {
-                    cuts.push(Point2::new(
-                        c2.u + r * start_angle.cos(),
-                        c2.v + r * start_angle.sin(),
-                    ));
-                    cuts.push(Point2::new(
-                        c2.u + r * end_angle.cos(),
-                        c2.v + r * end_angle.sin(),
-                    ));
+                    cuts.push(start);
+                    cuts.push(end);
                 }
                 return true;
             }

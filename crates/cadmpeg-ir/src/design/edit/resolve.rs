@@ -10,7 +10,8 @@ use serde_json::Value as Json;
 
 use super::EditError;
 use crate::design::configuration::{
-    Arrangement, DesignConfiguration, Overrides, OwnValues, ParameterOverride, Stated,
+    Arrangement, ChainEnd, DesignConfiguration, Overrides, ParameterCaches, ParameterOverride,
+    Stated,
 };
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureDefinition};
@@ -46,24 +47,22 @@ impl Design {
         &self,
         configuration: &ConfigurationId,
     ) -> Result<Vec<&DesignConfiguration>, EditError> {
-        let mut chain: Vec<&DesignConfiguration> = Vec::new();
-        let mut next = Some(configuration);
-        while let Some(id) = next {
-            if chain.iter().any(|seen| &seen.id == id) {
-                return Err(EditError::ConfigurationCycle(id.clone()));
-            }
-            let found = self
-                .configurations
+        let held = |id: &ConfigurationId| {
+            self.configurations
                 .iter()
                 .find(|candidate| &candidate.id == id)
-                .ok_or_else(|| EditError::UnknownConfiguration(id.clone()))?;
-            if found.unstated.is_some() {
-                return Err(EditError::Unstated(id.as_str().to_owned()));
-            }
-            chain.push(found);
-            next = found.parent.as_ref();
+        };
+        let chain = held(configuration)
+            .ok_or_else(|| EditError::UnknownConfiguration(configuration.clone()))?
+            .chain(held);
+        if let Some(marked) = chain.marked() {
+            return Err(EditError::Unstated(marked.id.as_str().to_owned()));
         }
-        Ok(chain)
+        match chain.end {
+            ChainEnd::Base => Ok(chain.levels),
+            ChainEnd::Cycle(id) => Err(EditError::ConfigurationCycle(id.clone())),
+            ChainEnd::Missing(id) => Err(EditError::UnknownConfiguration(id.clone())),
+        }
     }
 
     /// The arrangements in force in a configuration of a scope, at most one
@@ -117,20 +116,6 @@ impl Design {
     }
 }
 
-/// A parameter's cache where `levels` are the parameter overrides that apply,
-/// nearest first: the value of the nearest that states the parameter, else the
-/// parameter's own value where `own_holds`.
-pub(super) fn level_value<'a>(
-    record: &'a DesignParameter,
-    levels: &[&'a ParameterOverrides],
-    own_holds: impl FnOnce() -> bool,
-) -> Option<&'a ParameterValue> {
-    match levels.iter().find_map(|level| level.get(&record.id)) {
-        Some(entry) => entry.value.as_ref(),
-        None => own_holds().then_some(record.value.as_ref()).flatten(),
-    }
-}
-
 /// The first parameter and the first parameter program of each id.
 pub(super) struct ParameterRecords<'a> {
     parameters: HashMap<&'a ParameterId, &'a DesignParameter>,
@@ -168,15 +153,13 @@ impl<'a> ParameterRecords<'a> {
         levels: &[&'a ParameterOverrides],
         stated: Stated,
     ) -> Option<&'a ParameterValue> {
-        level_value(record, levels, || {
-            OwnValues::new(
-                stated,
-                &|target| levels.iter().any(|level| level.contains_key(target)),
-                &|target| self.parameter(target),
-                &|program| self.program(program),
-            )
-            .hold(&record.id)
-        })
+        ParameterCaches::new(
+            stated,
+            &|target| levels.iter().find_map(|level| level.get(target)),
+            &|target| self.parameter(target),
+            &|program| self.program(program),
+        )
+        .of(record)
     }
 }
 
@@ -221,37 +204,22 @@ impl CadIr {
             Some(configuration) => self.design.configuration_chain(configuration)?,
             None => Vec::new(),
         };
-        let levels: Vec<&ParameterOverrides> = chain
-            .iter()
-            .map(|level| &level.overrides.parameters)
-            .collect();
-        Ok(self.cache_over(record, &levels, Stated::of(&chain)))
-    }
-
-    /// A parameter's cache where `levels` are the parameter overrides that
-    /// apply, nearest first, and `stated` what else they state: the value of
-    /// the nearest that states the parameter, else the parameter's own value
-    /// where it holds there ([`OwnValues`]).
-    fn cache_over<'a>(
-        &'a self,
-        record: &'a DesignParameter,
-        levels: &[&'a ParameterOverrides],
-        stated: Stated,
-    ) -> Option<&'a ParameterValue> {
-        level_value(record, levels, || {
-            OwnValues::new(
-                stated,
-                &|target| levels.iter().any(|level| level.contains_key(target)),
-                &|target| self.design_parameter(target).ok(),
-                &|program| {
-                    self.design
-                        .programs
-                        .iter()
-                        .find(|candidate| &candidate.id == program)
-                },
-            )
-            .hold(&record.id)
-        })
+        Ok(ParameterCaches::new(
+            Stated::of(&chain),
+            &|target| {
+                chain
+                    .iter()
+                    .find_map(|level| level.overrides.parameters.get(target))
+            },
+            &|target| self.design_parameter(target).ok(),
+            &|program| {
+                self.design
+                    .programs
+                    .iter()
+                    .find(|candidate| &candidate.id == program)
+            },
+        )
+        .of(record))
     }
 
     /// The configuration that the current geometry holds for a definition's
@@ -552,6 +520,27 @@ impl CadIr {
         }
         let definition = self.feature_definition_in(feature, configuration)?;
         Ok(definition.operation.cannot_change_state())
+    }
+
+    /// The last of `features` that is not stateless in the configuration
+    /// (§5.4), after which the state of all of them is evaluated, or `None`
+    /// where each is stateless.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error as [`Self::is_stateless`] does for a feature it
+    /// reads.
+    pub fn last_state_change<'f>(
+        &self,
+        features: impl DoubleEndedIterator<Item = &'f FeatureId>,
+        configuration: Option<&ConfigurationId>,
+    ) -> Result<Option<&'f FeatureId>, EditError> {
+        for feature in features.rev() {
+            if !self.is_stateless(feature, configuration)? {
+                return Ok(Some(feature));
+            }
+        }
+        Ok(None)
     }
 }
 

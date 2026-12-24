@@ -11,10 +11,10 @@ use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::design::configuration::{Arrangement, DesignConfiguration, FeatureStateOverride};
-use crate::design::container::{Container, Rollback};
+use crate::design::container::Container;
 use crate::design::evaluation::Evaluation;
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use crate::design::ids::{ConfigurationId, FeatureId};
+use crate::design::ids::FeatureId;
 use crate::design::ops::assembly::{named_occurrences, Namer};
 use crate::design::ops::sketch::{
     Planar, Sketch, SketchConstraint, SketchEntity, Spatial, SpatialSketch,
@@ -73,6 +73,12 @@ impl<'a> PositionKey<'a> {
             Position::Start(id) => Self::Start(id.as_str()),
             Position::After(member) => Self::After(MemberKey::of(member)),
         }
+    }
+}
+
+impl<'a> From<&'a Position> for PositionKey<'a> {
+    fn from(position: &'a Position) -> Self {
+        Self::of(position)
     }
 }
 
@@ -170,13 +176,9 @@ pub(in crate::validate) struct DesignRecords<'a> {
 /// `before`, else `Start(container)`. A container member has no result in
 /// its parent.
 pub(super) fn entering_at<'a>(container: &'a str, before: &'a [Member]) -> PositionKey<'a> {
-    before
-        .iter()
-        .rev()
-        .find(|member| matches!(member, Member::Feature(_)))
-        .map_or(PositionKey::Start(container), |member| {
-            PositionKey::After(MemberKey::of(member))
-        })
+    Member::last_feature(before).map_or(PositionKey::Start(container), |member| {
+        PositionKey::After(MemberKey::of(member))
+    })
 }
 
 impl<'a> DesignRecords<'a> {
@@ -412,25 +414,17 @@ impl<'a> DesignRecords<'a> {
     pub(in crate::validate) fn rollback_position(
         container: &'a Container,
     ) -> Option<PositionKey<'a>> {
-        let Container::Ordered {
-            id,
-            members,
-            rollback,
-            ..
-        } = container
-        else {
+        let Container::Ordered { id, rollback, .. } = container else {
             return None;
         };
-        let at = match rollback {
-            None => return Some(PositionKey::After(MemberKey::Container(id.as_str()))),
-            Some(Rollback::End) => members.len(),
-            Some(Rollback::Before(member)) => members.iter().position(|listed| listed == member)?,
-        };
-        Some(entering_at(id.as_str(), &members[..at]))
+        match rollback {
+            None => Some(PositionKey::After(MemberKey::Container(id.as_str()))),
+            Some(_) => Some(entering_at(id.as_str(), container.built()?)),
+        }
     }
 
     /// The configuration and its ancestors through `parent`, nearest first,
-    /// stopping before a configuration already listed; none for the base of
+    /// up to a cycle or a parent the design does not hold; none for the base of
     /// `scope`. `None` where the chain is not known (§5.1, §5.11): one of the
     /// configurations is marked, or the base is read of a marked scope, whose
     /// active configuration may not be stated.
@@ -445,23 +439,11 @@ impl<'a> DesignRecords<'a> {
         if configuration.is_none() && marked {
             return None;
         }
-        let mut chain = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut next = configuration;
-        while let Some(id) = next {
-            let Some(configuration) = self.configurations.get(id).copied() else {
-                break;
-            };
-            if !seen.insert(configuration.id.as_str()) {
-                break;
-            }
-            if configuration.unstated.is_some() {
-                return None;
-            }
-            chain.push(configuration);
-            next = configuration.parent.as_ref().map(ConfigurationId::as_str);
-        }
-        Some(chain)
+        let Some(first) = configuration.and_then(|id| self.configurations.get(id)) else {
+            return Some(Vec::new());
+        };
+        let chain = first.chain(|id| self.configurations.get(id.as_str()).copied());
+        chain.marked().is_none().then_some(chain.levels)
     }
 
     /// The definition an occurrence places.
@@ -521,44 +503,6 @@ impl<'a> DesignRecords<'a> {
                 .find_map(|stated| stated.definition.as_ref())
                 .unwrap_or(&feature.definition),
         )
-    }
-
-    /// Every feature definition the design states, with the record that
-    /// states it and the feature it defines: each feature's own, and each
-    /// definition override of a configuration or an arrangement.
-    pub(in crate::validate) fn feature_definitions(
-        &self,
-    ) -> Vec<(&'a str, &'a str, &'a FeatureDefinition)> {
-        let design = &self.ir.design;
-        let overrides = design
-            .configurations
-            .iter()
-            .map(|configuration| (configuration.id.as_str(), &configuration.overrides))
-            .chain(
-                design
-                    .arrangements
-                    .iter()
-                    .map(|arrangement| (arrangement.id.as_str(), &arrangement.overrides)),
-            );
-        design
-            .features
-            .iter()
-            .map(|feature| {
-                (
-                    feature.id.as_str(),
-                    feature.id.as_str(),
-                    &feature.definition,
-                )
-            })
-            .chain(overrides.flat_map(|(holder, overrides)| {
-                overrides
-                    .features
-                    .iter()
-                    .filter_map(move |(feature, state)| {
-                        Some((holder, feature.as_str(), state.definition.as_ref()?))
-                    })
-            }))
-            .collect()
     }
 
     fn holds_several_definitions(&self, scope: &str) -> bool {
@@ -850,19 +794,16 @@ impl CadIr {
     /// file-stored scope, the unplaced embedded definitions of its file. A
     /// definition with a scope of its own is not spanned.
     #[must_use]
-    pub fn spanned_definitions(&self, scope: &crate::ids::ProductDefinitionId) -> BTreeSet<&str> {
+    pub fn spanned_definitions(&self, scope: &ProductDefinitionId) -> BTreeSet<&str> {
         let spanned = DesignRecords::new(self).spanned_definitions(scope.as_str());
         Arc::try_unwrap(spanned).unwrap_or_else(|arc| (*arc).clone())
     }
 
-    /// The bodies of the definitions that `spans` admits that the model holds
-    /// and no current state of `scope` lists (§5.5).
+    /// The bodies that the model holds of the definitions `scope` spans and
+    /// that no current state of `scope` lists (§5.5).
     #[must_use]
-    pub fn unproduced_bodies(
-        &self,
-        scope: &DesignScope,
-        spans: impl Fn(&ProductDefinitionId) -> bool,
-    ) -> BTreeSet<BodyId> {
+    pub fn unproduced_bodies(&self, scope: &DesignScope) -> BTreeSet<BodyId> {
+        let spanned = self.spanned_definitions(&scope.definition);
         let current = scope
             .current
             .iter()
@@ -877,7 +818,7 @@ impl CadIr {
         self.model
             .product_definitions
             .iter()
-            .filter(|definition| spans(&definition.id))
+            .filter(|definition| spanned.contains(definition.id.as_str()))
             .flat_map(|definition| {
                 definition.bodies.iter().chain(
                     definition

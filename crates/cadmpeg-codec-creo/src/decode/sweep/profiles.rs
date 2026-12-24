@@ -2,15 +2,18 @@
 //! Sketch profile connectivity, intersection, and containment.
 
 use super::super::holes::placement::ExtrusionSpan;
-use super::nurbs::{oriented_sketch_nurbs_curve, sketch_nurbs_curve, sketch_nurbs_pcurve};
+use super::nurbs::{oriented_sketch_nurbs_curve, sketch_nurbs_pcurve};
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
 use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::eval::edge_range::{canonical_periodic_range, forward_arc, seam_allowance};
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::{
     nurbs::NurbsCurve, pcurve::PcurveGeometry, CurveGeometry, SolvedCurveGeometry,
 };
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 macro_rules! require_some {
     ($value:expr) => {
@@ -23,59 +26,33 @@ macro_rules! require_some {
 
 const EPS_ENDPOINT_AGREEMENT: f64 = 1.0e-9;
 const EPS_PARAMETER_SCALE: f64 = 1.0e-12;
-const EPS_FULL_TURN: f64 = 1.0e-12;
 const EPS_AREA: f64 = 1.0e-12;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 
+/// The start and the end of `geometry`, both at the angle zero of a circle.
+/// `None` for a spline with a weight that is not positive.
 fn sketch_geometry_endpoints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &SectionGeometry,
 ) -> Result<Option<[[f64; 2]; 2]>, cadmpeg_core::CodecError> {
-    let endpoints = match geometry {
-        SectionGeometry::Line { start, end } => Some([[start.u, start.v], [end.u, end.v]]),
-        SectionGeometry::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => Some([
-            [
-                center.u + radius.get() * start_angle.get().cos(),
-                center.v + radius.get() * start_angle.get().sin(),
-            ],
-            [
-                center.u + radius.get() * end_angle.get().cos(),
-                center.v + radius.get() * end_angle.get().sin(),
-            ],
-        ]),
-        SectionGeometry::Circle { center, radius } => {
-            let seam = [center.u + radius.get(), center.v];
-            Some([seam, seam])
+    if let SectionGeometry::Circle { center, radius } = geometry {
+        let seam = [center.u + radius.get(), center.v];
+        return Ok(seam[0].is_finite().then_some([seam, seam]));
+    }
+    if let SectionGeometry::Nurbs { curve } = geometry {
+        if curve
+            .weights()
+            .is_some_and(|weights| weights.iter().any(|weight| weight.get() <= 0.0))
+        {
+            return Ok(None);
         }
-        SectionGeometry::Nurbs { .. } => {
-            let Some(nurbs) = sketch_nurbs_curve(geometry) else {
-                return Ok(None);
-            };
-            let Some(range) = nurbs_intrinsic_parameter_range(&nurbs) else {
-                return Ok(None);
-            };
-            let [lower, upper] = cadmpeg_ir::scalar::FiniteReal::raw_array(range);
-            let carrier = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
-            let (Some(first), Some(last)) = (
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point(ctx, &carrier, lower),
-                )?)?,
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point(ctx, &carrier, upper),
-                )?)?,
-            ) else {
-                return Ok(None);
-            };
-            Some([[first.x, first.y], [last.x, last.y]])
-        }
-        _ => None,
+    }
+    let Some(curve) = geometry.planar() else {
+        return Ok(None);
     };
-    Ok(endpoints.filter(|points| points.iter().flatten().all(|value| value.is_finite())))
+    Ok(curve
+        .evaluated_ends(ctx)?
+        .map(|ends| ends.map(|end| [end.u, end.v])))
 }
 
 pub(in super::super) fn connected_sketch_profile_vertices(
@@ -143,26 +120,38 @@ pub(in super::super) fn connected_sketch_profile_vertices(
     Ok(profiles.into_iter())
 }
 
-pub(in super::super) fn oriented_arc_parameterization(
+/// The sign of the axis about which an arc of a section turns toward
+/// increasing angles, once it is `reversed` or not.
+pub(in super::super) const fn arc_axis_sign(reversed: bool) -> f64 {
+    if reversed {
+        -1.0
+    } else {
+        1.0
+    }
+}
+
+/// The range of the arc from the angle `start` to the angle `end` about the
+/// axis with the sign [`arc_axis_sign`].
+pub(in super::super) fn oriented_arc_range(
     reversed: bool,
     start: f64,
     end: f64,
-) -> (f64, [f64; 2]) {
-    let (axis_sign, raw_start, raw_end) = if reversed {
-        (-1.0, -end, -start)
+) -> Option<[f64; 2]> {
+    let [start, end] = if reversed {
+        [-end, -start]
     } else {
-        (1.0, start, end)
+        [start, end]
     };
-    let raw_span = raw_end - raw_start;
-    let full_turn = raw_span.is_finite()
-        && (raw_span.abs() - std::f64::consts::TAU).abs()
-            <= EPS_PARAMETER_SCALE * raw_span.abs().max(std::f64::consts::TAU);
-    let start = raw_start.rem_euclid(std::f64::consts::TAU);
-    let mut end = raw_end.rem_euclid(std::f64::consts::TAU);
-    if end < start || (full_turn && (end - start).abs() <= EPS_FULL_TURN) {
-        end += std::f64::consts::TAU;
+    let span = end - start;
+    if span.is_finite()
+        && (span.abs() - std::f64::consts::TAU).abs()
+            <= EPS_PARAMETER_SCALE * span.abs().max(std::f64::consts::TAU)
+    {
+        return forward_arc([start; 2]);
     }
-    (axis_sign, [start, end])
+    let turn = IncreasingParameterInterval::TURN;
+    let arc = [start, start + forward_arc_sweep(start, end)];
+    canonical_periodic_range(arc, turn, seam_allowance(turn))
 }
 
 fn forward_arc_sweep(start: f64, end: f64) -> f64 {
@@ -197,122 +186,33 @@ pub(in super::super) fn circular_pcurve(
     end_angle: f64,
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
-) -> Result<Option<PcurveGeometry>, cadmpeg_core::CodecError> {
+) -> Option<PcurveGeometry> {
     // resource-cap: MAX_CIRCULAR_PCURVE_SEGMENTS = 2
     const MAX_CIRCULAR_PCURVE_SEGMENTS: u32 = 100_000;
-    let span = end_angle - start_angle;
-    let count = (span.abs() / std::f64::consts::FRAC_PI_2).ceil().max(1.0);
-    if !count.is_finite() || count > f64::from(MAX_CIRCULAR_PCURVE_SEGMENTS) {
+    let Some(arc) = RationalArc::circular([start_angle, end_angle], [0.0, 1.0])
+        .filter(|arc| arc.spans() <= MAX_CIRCULAR_PCURVE_SEGMENTS)
+    else {
         refusal.note(
             format_args!("creo circular pcurve record for {record}"),
             &format_args!(
-                "the arc span needs more than {MAX_CIRCULAR_PCURVE_SEGMENTS} quarter-turn segments"
+                "the arc is empty or needs more than {MAX_CIRCULAR_PCURVE_SEGMENTS} quarter-turn segments"
             ),
         );
-        return Ok(None);
-    }
-    let segment_count = cadmpeg_core::convert::truncate_f64_to_usize(count).ok_or_else(|| {
-        cadmpeg_core::CodecError::malformed("Creo circular pcurve segments overflows")
-    })?;
-    let step = span
-        / cadmpeg_core::convert::f64_from_index(segment_count).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed(
-                "Creo pcurve segment index cannot be represented exactly",
-            )
-        })?;
-    let mut control_points = Vec::new();
-    let mut weights = Vec::new();
-    for segment in 0..segment_count {
-        let first = start_angle
-            + cadmpeg_core::convert::f64_from_index(segment).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed(
-                    "Creo pcurve segment index cannot be represented exactly",
-                )
-            })? * step;
-        let second = first + step;
-        let middle = 0.5 * (first + second);
-        let middle_weight = (0.5 * step).cos();
-        if segment == 0 {
-            control_points.push(Point2::new(
-                center[0] + radius * first.cos(),
-                center[1] + radius * first.sin(),
-            ));
-            weights.push(1.0);
-        }
-        control_points.push(Point2::new(
-            center[0] + radius * middle.cos() / middle_weight,
-            center[1] + radius * middle.sin() / middle_weight,
-        ));
-        weights.push(middle_weight);
-        control_points.push(Point2::new(
-            center[0] + radius * second.cos(),
-            center[1] + radius * second.sin(),
-        ));
-        weights.push(1.0);
-    }
-    let mut knots = Vec::new();
-    knots.extend([0.0; 3]);
-    for boundary in 1..segment_count {
-        knots.extend(
-            [cadmpeg_core::convert::f64_from_index(boundary).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed(
-                    "Creo pcurve segment index cannot be represented exactly",
-                )
-            })? / cadmpeg_core::convert::f64_from_index(segment_count).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed(
-                    "Creo pcurve segment index cannot be represented exactly",
-                )
-            })?; 2],
-        );
-    }
-    knots.extend([1.0; 3]);
-    let mut weighted = Vec::new();
-    let nurbs = (|| -> Result<cadmpeg_ir::geometry::pcurve::PcurveNurbs, cadmpeg_ir::geometry::nurbs::NurbsError> {
-        use cadmpeg_ir::geometry::nurbs::KnotVector;
-        use cadmpeg_ir::geometry::pcurve::{PcurveNurbsPoles, WeightedPole2};
-        use cadmpeg_ir::scalar::NonZeroReal;
-        use cadmpeg_ir::units::FinitePoint2;
-
-        for (index, &weight) in weights.iter().enumerate() {
-            if NonZeroReal::new(weight).is_none() {
-                return Err(cadmpeg_ir::geometry::nurbs::NurbsError::UnusableWeight {
-                    field: "pcurve poles".to_owned(),
-                    index,
-                    weight,
-                });
-            }
-        }
-        for (index, (point, weight)) in control_points.into_iter().zip(weights).enumerate() {
-            let Some(point) = FinitePoint2::new(point) else {
-                return Err(cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                    "control_points contains a non-finite point".to_owned(),
-                ));
-            };
-            let Some(admitted_weight) = NonZeroReal::new(weight) else {
-                return Err(cadmpeg_ir::geometry::nurbs::NurbsError::UnusableWeight {
-                    field: "pcurve poles".to_owned(),
-                    index,
-                    weight,
-                });
-            };
-            weighted.push(WeightedPole2 { point, weight: admitted_weight });
-        }
-        let knots = KnotVector::new(knots)?;
-        cadmpeg_ir::geometry::pcurve::PcurveNurbs::new(
-            2,
-            knots,
-            PcurveNurbsPoles::Rational { points: weighted },
-            false,
-        )
-    })();
+        return None;
+    };
+    let nurbs = arc.pcurve(
+        Point2::new(center[0], center[1]),
+        Point2::new(radius, 0.0),
+        Point2::new(0.0, radius),
+    );
     match nurbs {
-        Ok(nurbs) => Ok(Some(PcurveGeometry::Nurbs { nurbs })),
+        Ok(nurbs) => Some(PcurveGeometry::Nurbs { nurbs }),
         Err(error) => {
             refusal.note(
                 format_args!("creo circular pcurve record for {record}"),
                 &error,
             );
-            Ok(None)
+            None
         }
     }
 }
@@ -324,7 +224,7 @@ pub(in super::super) fn extrusion_cap_pcurve(
     end: [f64; 2],
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
-) -> Result<Option<PcurveGeometry>, cadmpeg_core::CodecError> {
+) -> Option<PcurveGeometry> {
     match geometry {
         SectionGeometry::Arc {
             center,
@@ -363,10 +263,8 @@ pub(in super::super) fn extrusion_cap_pcurve(
                 refusal,
             )
         }
-        SectionGeometry::Nurbs { .. } => {
-            Ok(sketch_nurbs_pcurve(geometry, reversed, record, refusal))
-        }
-        _ => Ok(line_pcurve(start, end)),
+        SectionGeometry::Nurbs { .. } => sketch_nurbs_pcurve(geometry, reversed, record, refusal),
+        _ => line_pcurve(start, end),
     }
 }
 
@@ -1985,9 +1883,10 @@ fn inner_profiles_nest(
 
 /// Order a profile set as one outer profile followed by its holes, when no
 /// two segments meet away from their shared endpoints, exactly one profile
-/// contains the others, and no hole contains another. A stored profile starts
-/// along its first curve, so its winding tells nothing: a hole that winds as
-/// the outer profile does is turned.
+/// contains the others, and no hole contains another. Each profile runs with
+/// the material on its left: the outer one counterclockwise and the holes
+/// clockwise. A stored profile starts along its first curve, so its winding
+/// tells nothing, and one that runs the other way is turned.
 ///
 /// Validation that stops at a local cap returns `None` and records the cap in
 /// `refusal`.
@@ -2113,22 +2012,16 @@ fn order_validated_profiles(
         };
         validated.push(profile);
     }
-    let winds = |profile: &ValidatedProfile| profile.area().is_sign_positive();
     validated.swap(0, outer);
-    let mut validated = validated.into_iter();
-    let Some(outer) = validated.next() else {
-        return Ok(None);
-    };
-    let against = !winds(&outer);
-    let holes = validated.map(|hole| {
-        if winds(&hole) == against {
-            hole
+    let profiles = validated.into_iter().enumerate().map(|(index, profile)| {
+        let counterclockwise = profile.area().is_sign_positive();
+        if counterclockwise == (index == 0) {
+            profile
         } else {
-            hole.turned()
+            profile.turned()
         }
     });
-    let profiles = std::iter::once(outer).chain(holes).collect();
-    Ok(Some(profiles))
+    Ok(Some(profiles.collect()))
 }
 
 #[cfg(test)]

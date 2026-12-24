@@ -91,8 +91,8 @@ fn fixture(
     (bytes, scope)
 }
 
-fn types() -> HashMap<u64, (&'static str, u32)> {
-    HashMap::from([
+fn types() -> crate::design::decode::meta::StreamTypes<'static> {
+    crate::design::decode::meta::StreamTypes::from_iter([
         (u64::from(SCOPE), (TYPE_GUID, 0)),
         (u64::from(CARRIER), (POINT_DIRECTION_TYPE_GUID, 4)),
     ])
@@ -102,7 +102,7 @@ fn read(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Option<DesignSilhouetteSplit> {
     crate::test_support::with_decode_context(|ctx| {
@@ -146,7 +146,14 @@ fn silhouette_split_requires_scope_registration_and_matching_references() {
     let (bytes, scope) = fixture(2, true, GROUP, BODY);
     let records = IndexedRecordOffsets::build(&bytes);
     let mut losses = Vec::new();
-    assert!(read(&bytes, &records, &scope, &HashMap::new(), &mut losses).is_none());
+    assert!(read(
+        &bytes,
+        &records,
+        &scope,
+        &crate::design::decode::meta::StreamTypes::default(),
+        &mut losses
+    )
+    .is_none());
     let operation = read(&bytes, &records, &scope, &types(), &mut losses).unwrap();
     assert_eq!(operation.mode_word, 2);
     assert!(operation.carrier.is_none());

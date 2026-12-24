@@ -245,8 +245,7 @@ fn authored_width(ir: &mut CadIr, rename: bool) -> cadmpeg_ir::design::ids::Para
             ..Default::default()
         },
         &mut Vec::new(),
-    )
-    .unwrap();
+    );
     ir.design.parameters = crate::design_v11::parameters::project(
         &stated,
         &std::collections::HashMap::new(),
@@ -783,7 +782,7 @@ fn patch_keeps_the_production_suppression_of_an_unbound_base_feature() {
     let mut zip = zip::ZipWriter::new_append(Cursor::new(archive)).unwrap();
     zip.start_file(
         ENTRY,
-        crate::zip_write::file_options(zip::CompressionMethod::Stored),
+        cadmpeg_container::member_options(zip::CompressionMethod::Stored),
     )
     .unwrap();
     zip.write_all(&serde_json::to_vec(&payload).unwrap())

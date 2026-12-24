@@ -23,7 +23,6 @@ use crate::records::feature::work_geometry::joint_origin::{
     DesignJointOriginCarrierEvidence, DirectJointOriginCarrier,
 };
 use cadmpeg_core::decode::View;
-use std::collections::HashMap;
 
 #[cfg(test)]
 mod tests;
@@ -260,7 +259,7 @@ pub(super) fn direct_joint_origin_frame(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<(ScopePlacementFrame, DesignJointOriginCarrierEvidence)> {
     use crate::layout::joint_origin_direct_carrier_369 as common;
 

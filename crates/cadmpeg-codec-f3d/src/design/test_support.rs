@@ -176,6 +176,7 @@ pub(crate) fn legacy_symmetric_extrude_scope(
             at(layout::SECOND_SIDE_EXTENT),
         ],
         extent: Some(DesignExtrudeExtent::SymmetricDistance),
+        distance_tail: None,
         direction_face_extend_offsets: [at(prefix::DIRECTION), at(prefix::FACE_EXTEND)],
         direction_reversed: false,
         direction_reversed_offset: at(prefix::DIRECTION_REVERSED),
@@ -256,7 +257,7 @@ pub(super) fn identity_matrix() -> [[f64; 4]; 4] {
     ]
 }
 
-pub(super) fn design_type(
+pub(crate) fn design_type(
     type_guid: &str,
     base_type_guid: Option<&str>,
     version: u32,
@@ -429,6 +430,28 @@ pub(crate) fn placed_sketch(
         native_ref: None,
     };
     (placement, sketch)
+}
+
+/// A timeline that lists the item records `items`.
+pub(crate) fn timeline_of(items: &[u64]) -> crate::records::entity_header::DesignFeatureTimeline {
+    crate::records::entity_header::DesignFeatureTimeline::try_new(
+        crate::ids::native_design_feature_timeline_id_in_stream(
+            "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
+            0,
+        ),
+        crate::records::entity_header::DesignTimelineFrame::test_items(
+            0,
+            items
+                .iter()
+                .map(|&value| crate::records::identity::Located { value, offset: 0 })
+                .collect(),
+        ),
+        crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+        std::num::NonZeroU64::new(1).unwrap(),
+        0,
+        std::num::NonZeroU64::new(1).unwrap(),
+    )
+    .unwrap()
 }
 
 /// Build exact timeline frames for fixture scopes in their supplied order.

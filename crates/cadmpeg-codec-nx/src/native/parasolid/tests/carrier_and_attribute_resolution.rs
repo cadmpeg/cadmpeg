@@ -77,10 +77,16 @@ fn parasolid_attribute_definition_requires_declared_printable_name_and_field_rec
     let truncated = &bytes[..bytes.len() - 1];
     assert!(cadmpeg_parasolid::xt::attribute::attribute_definitions(truncated).is_empty());
 
-    let mut duplicate_identifier = bytes.clone();
-    duplicate_identifier.splice(26..26, bytes[1..26].iter().copied());
+    // Two equal identifiers are copies of one record. Two names for one
+    // identity name no definition.
+    let mut repeated_identifier = bytes.clone();
+    repeated_identifier.splice(26..26, bytes[1..26].iter().copied());
+    let definitions = cadmpeg_parasolid::xt::attribute::attribute_definitions(&repeated_identifier);
+    assert_eq!(definitions.len(), 1);
+    assert_eq!(definitions[0].name.as_str(), "SDL/TYSA_DENSITY");
+    repeated_identifier[50] = b'Z';
     assert!(
-        cadmpeg_parasolid::xt::attribute::attribute_definitions(&duplicate_identifier).is_empty()
+        cadmpeg_parasolid::xt::attribute::attribute_definitions(&repeated_identifier).is_empty()
     );
 
     bytes[42] = 7;

@@ -18,12 +18,13 @@ use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{Annotations, SourceFidelity};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::appearance::Appearances;
 use crate::assemble::{build_container_report, build_metadata_fallback};
@@ -489,30 +490,12 @@ fn nested_spine_conflict(
 
 /// Whether each point is at most `reach` from a row.
 fn points_lie_on_rows(points: impl Iterator<Item = Point3>, rows: &[Point3], reach: f64) -> bool {
-    let cell = |value: f64| (value / reach).floor();
-    // Adding zero gives both signs of zero one key.
-    let key = |cell: [f64; 3]| cell.map(|step| (step + 0.0).to_bits());
-    let mut grid = HashMap::<_, Vec<Point3>>::new();
-    for row in rows {
-        grid.entry(key([row.x, row.y, row.z].map(cell)))
-            .or_default()
-            .push(*row);
-    }
+    let grid = PointGrid::<_, 3>::of(reach, rows.iter().copied());
     let budget = WorkBudget::new(MAX_NESTED_SPINE_ROW_COMPARISONS);
-    let steps = [-1.0, 0.0, 1.0];
     points.into_iter().all(|point| {
-        let [x, y, z] = [point.x, point.y, point.z].map(cell);
-        steps.iter().any(|dx| {
-            steps.iter().any(|dy| {
-                steps.iter().any(|dz| {
-                    grid.get(&key([x + dx, y + dy, z + dz]))
-                        .into_iter()
-                        .flatten()
-                        .take_while(|_| budget.charge())
-                        .any(|row| row.distance(point) <= reach)
-                })
-            })
-        })
+        grid.around(point)
+            .take_while(|_| budget.charge())
+            .any(|row| rows[row].distance(point) <= reach)
     })
 }
 
@@ -613,7 +596,7 @@ fn finish_decode(
         display_stream = None;
     }
     if let Some(stream) = display_stream {
-        if crate::surfacic_mesh::attach(ctx, tables, stream, &mut ir, &mut report)? {
+        if crate::surfacic_mesh::attach(tables, stream, &mut ir, &mut report) {
             tables_unread = false;
         }
     }
@@ -2471,17 +2454,6 @@ fn finish_decode(
                 .with_count(count),
         );
     }
-    if formula_transfer.dropped_reference_count != 0 {
-        report.losses.push(
-            CatiaLossCode::DesignParameterReferenceAsText
-                .note(format!(
-                    "{} resolved parameter reference(s) in source expression text could not be \
-                     placed at their byte offset and were omitted as neutral dependencies.",
-                    formula_transfer.dropped_reference_count
-                ))
-                .with_count(u64_from_index(formula_transfer.dropped_reference_count)),
-        );
-    }
     if unresolved_object_record_count != 0 {
         report.losses.push((CatiaLossCode::HistoryObjectRecordsUnresolved).note(format!(
             "{native_data} {} design object(s), {design_field_count} grouped field(s), {object_record_count} object-graph field record(s), {object_record_reference_count} payload reference(s), comprising {resolved_object_record_reference_count} resolved, {null_object_record_reference_count} null, and {unresolved_object_record_reference_count} unresolved identities, {entity_value_field_count} entity-value field(s), {entity_value_schema_selection_count} entity-value schema selection(s), {numeric_entity_value_pair_count} complete numeric entity-value pair(s), {reference_signature_count} complete reference-signature packet(s) containing {reference_signature_token_count} descriptor token(s), {numeric_entity_value_packet_count} embedded numeric entity-value packet(s), {compact_entity_value_packet_count} compact value packet(s), {layout_entity_value_packet_count} layout-bearing value packet(s), {e9_scalar_entity_value_packet_count} E9 scalar packet(s), {escaped_word_entity_suffix_count} escaped-word entity suffix(es), {token_8149_entity_suffix_count} standalone 8149 suffix token(s), {fixed_fe_f6_entity_suffix_count} fixed FE-F6 suffix frame(s), {paged_atom_state_01_entity_suffix_count} paged-atom state-01 suffix(es), {relation_expression_count} complete relation expression(s), {formula_relation_count} complete formula relation(s), comprising {resolved_formula_output_count} resolved, {null_formula_output_count} null, and {unresolved_formula_output_count} unresolved output identities, {formula_parameter_dependency_count} formula parameter symbol occurrence(s), comprising {resolved_formula_parameter_dependency_count} uniquely resolved and {unresolved_formula_parameter_dependency_count} unresolved, {definition_schema_selection_count} definition-schema selection(s), {design_object_owner_link_count} structural owner link(s), and {design_object_relation_count} exact outbound design-field relation occurrence(s), including {design_same_object_relation_count} within one design object, {design_reflexive_field_relation_count} reflexive field occurrence(s), and {design_unowned_field_relation_count} to fields without owner groups; {classified_design_object_count} design object(s) have class evidence and {unresolved_design_owner_count} owner identity or identities remain unresolved; {} typed parameter(s), {} exact formula, expression, or parameter field record(s), and {} exact principal-plane field record(s) transferred, while {unresolved_object_record_count} modeling-scope field record(s) across {unresolved_design_object_count} design object(s), neutral features with unresolved semantics, other parameters, sketch placement, geometry, profiles, constraints, configurations, and re-derivable history remain unresolved; {} sketch identity record(s) transfer.",
@@ -2551,46 +2523,39 @@ fn finish_decode(
             .map_or_else(std::collections::BTreeMap::new, |(scene, mds)| {
                 scene.symbols(mds)
             });
-        let stated_design = ir.design.clone();
-        let definitions = ir.model.product_definitions.clone();
-        let reported = report.losses.len();
-        match ctx.run_part(|| {
-            crate::design_v11::project(
-                ctx,
-                &mut ir,
-                &native,
-                &modeling_graph_scope,
-                &crate::design_v11::Records {
-                    named: &named,
-                    reports: &reports,
-                    elements: &elements,
-                    symbols: &symbols,
-                    parameters: &formula_transfer.parameters,
-                    programs: &formula_transfer.programs,
-                    table: formula_transfer.table.as_ref(),
-                    constraints: &design_feature_transfer.constraints,
-                    operations: &design_feature_transfer.operations,
-                },
-                &mut report.losses,
-            )
-        })? {
-            Err(error) => {
-                ir.design = stated_design;
-                ir.model.product_definitions = definitions;
-                report.losses.truncate(reported);
-                report.losses.push(
-                    cadmpeg_ir::unknown::part::Cause::Undecoded
-                        .note(format!("catia v11 design layer is not stated: {error}")),
-                );
-            }
-            Ok(faces) => {
-                selected = faces;
-                let mut stated =
-                    cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
-                crate::design_v11::mark_parameter_exactness(&ir, &mut stated)?;
-                crate::design_v11::mark_inferred_booleans(&ir, &mut stated)?;
-                annotations = stated.build();
-            }
+        let projected = cadmpeg_ir::design::projection::project_layer(
+            ctx,
+            &cadmpeg_ir::codec_id!("catia"),
+            &mut ir,
+            &mut report.losses,
+            |ir, losses| {
+                crate::design_v11::project(
+                    ctx,
+                    ir,
+                    &native,
+                    &modeling_graph_scope,
+                    &crate::design_v11::Records {
+                        named: &named,
+                        reports: &reports,
+                        elements: &elements,
+                        symbols: &symbols,
+                        parameters: &formula_transfer.parameters,
+                        programs: &formula_transfer.programs,
+                        table: formula_transfer.table.as_ref(),
+                        constraints: &design_feature_transfer.constraints,
+                        operations: &design_feature_transfer.operations,
+                    },
+                    losses,
+                )
+            },
+        )?;
+        if let Some(faces) = projected {
+            selected = faces;
+            let mut stated =
+                cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
+            crate::design_v11::mark_parameter_exactness(&ir, &mut stated)?;
+            crate::design_v11::mark_inferred_booleans(&ir, &mut stated)?;
+            annotations = stated.build();
         }
     }
     let owners = transfer_presentation(
@@ -2659,7 +2624,7 @@ fn finish_decode(
         native.store_owned(ctx, ir.native.own_mut(token))?;
         None
     } else {
-        let referenced = referenced_native_records(&ir);
+        let referenced = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
         let (stored, held) = native.store_referenced(ctx, ir.native.own_mut(token), &referenced)?;
         Some(format!(
             "a geometry-depth decode stores {stored} of the {held} `native.catia` records it \
@@ -2687,53 +2652,6 @@ fn finish_decode(
     )?;
     decoded.body.notes.extend(omitted);
     Ok(decoded)
-}
-
-/// The native records that a `native_ref` of the model names.
-fn referenced_native_records(ir: &CadIr) -> std::collections::HashSet<String> {
-    let model = &ir.model;
-    model
-        .appearance_bindings
-        .iter()
-        .filter_map(|binding| binding.native_ref.as_ref())
-        .chain(
-            model
-                .pmi
-                .iter()
-                .filter_map(|annotation| annotation.native_ref.as_ref()),
-        )
-        .chain(
-            model
-                .presentation_layers
-                .iter()
-                .filter_map(|layer| layer.native_ref.as_ref()),
-        )
-        .chain(
-            model
-                .product_definitions
-                .iter()
-                .filter_map(|definition| definition.native_ref.as_ref()),
-        )
-        .chain(
-            model
-                .occurrences
-                .iter()
-                .filter_map(|occurrence| occurrence.native_ref.as_ref()),
-        )
-        .chain(
-            model
-                .declared_measures
-                .iter()
-                .filter_map(|measure| measure.native_ref.as_ref()),
-        )
-        .chain(
-            model
-                .assets
-                .iter()
-                .filter_map(|asset| asset.native_ref.as_ref()),
-        )
-        .map(|identity| identity.as_str().to_owned())
-        .collect()
 }
 
 /// The losses of the parameter sets, the design tables, and the relations
@@ -3010,10 +2928,7 @@ fn state_root<'i>(
 ) -> Result<Option<&'i mut cadmpeg_ir::products::ProductDefinition>, CodecError> {
     ir.state_root_definition(
         ctx,
-        cadmpeg_ir::ids::ProductDefinitionId::compose(
-            &cadmpeg_ir::identity_namespace!("catia", "model", "product-definition"),
-            cadmpeg_ir::identity_key!("root"),
-        ),
+        crate::design_v11::root_definition_id(),
         cadmpeg_ir::products::ExternalDocument::default(),
     )
 }

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edges that a `Chamfer` feature bevels, from the planar faces of its transition.
 
-use super::blend_spine::{edge_geometry, edge_points, plane_rows};
+use super::blend_spine::{edge_points, plane_rows, EdgeRows};
 use super::fillet_blends::{
     agrees, edges_by_sole_spec, replaceable, treatment_faces, GroupBinding, TreatmentFaces,
 };
+use super::treatment_candidates::shared_support_edges;
 use crate::design::edge_resolve::group_edges::{GroupEdges, TreatmentSet, TreatmentSize};
 use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -66,7 +67,7 @@ fn transition_bevels(
     } = treatment_faces(transition, input, output)?;
     let output_planes = plane_rows(output);
     let input_planes = plane_rows(input);
-    let edges = edge_geometry(input);
+    let edges = EdgeRows::new(input);
     let points = edge_points(input);
     let deleted = transition
         .topology
@@ -84,20 +85,14 @@ fn transition_bevels(
         let (origin, normal) = output_planes.get(&carrier).copied().flatten()?;
         let normal = normal.unit()?;
         let mut along = Vec::new();
-        for (ordinal, left) in supports.iter().enumerate() {
-            let left_edges = input_boundaries.get(left)?;
-            for right in &supports[ordinal + 1..] {
-                let right_edges = input_boundaries.get(right)?;
-                for edge in left_edges.intersection(right_edges) {
-                    let tangent = edges.get(edge).copied().unwrap_or_default().tangent()?;
-                    let tangent = tangent.unit()?;
-                    if normal.dot(tangent).abs() <= CHAMFER_ALONG_TOLERANCE {
-                        along.push((*edge, *left, *right, tangent));
-                    }
-                }
+        for (sides, edge) in shared_support_edges(&supports, &input_boundaries) {
+            let tangent = edges.geometry(edge).tangent()?;
+            let tangent = tangent.unit()?;
+            if normal.dot(tangent).abs() <= CHAMFER_ALONG_TOLERANCE {
+                along.push((sides, edge, tangent));
             }
         }
-        let [(edge, left, right, tangent)] = along.as_slice() else {
+        let [([left, right], edge, tangent)] = along.as_slice() else {
             return None;
         };
         if !deleted.contains(edge) || !replaced.insert(*edge) {

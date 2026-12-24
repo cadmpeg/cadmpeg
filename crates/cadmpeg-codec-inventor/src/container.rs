@@ -4,8 +4,9 @@
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::ContainerEntry;
 
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{
-    CompoundDeviation, CompoundEntry, CompoundSnapshot, CompoundStreamId,
+    CompoundEntry, CompoundPaths, CompoundSnapshot, CompoundStreamId,
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -21,7 +22,7 @@ use crate::rse::{
 };
 
 pub(crate) mod streams;
-use streams::Streams;
+use streams::stream_part;
 
 /// One parsed Inventor compound container.
 pub(crate) struct InventorContainer<'a> {
@@ -30,7 +31,7 @@ pub(crate) struct InventorContainer<'a> {
     pub(crate) property_sets: Vec<PropertySetDescriptor<'a>>,
     pub(crate) protein: ProteinState<'a>,
     pub(crate) ufrx: UfrxState<'a>,
-    pub(crate) streams: Streams<'a>,
+    pub(crate) streams: StreamLedger<'a>,
 }
 
 impl<'a> InventorContainer<'a> {
@@ -44,18 +45,14 @@ impl<'a> InventorContainer<'a> {
                 "Inventor document has no RSeStorage storage".into(),
             ));
         }
-        let mut streams = Streams::default();
+        let mut streams = StreamLedger::default();
         let rse = RseInventory::build(ctx, &snapshot, &mut streams)?;
         let protein = parse_protein(ctx, &snapshot, &mut streams)?;
         let ufrx = parse_ufrx(ctx, &snapshot, &mut streams, &rse.document_kind())?;
         let property_sets = property_set_inventory(ctx, &snapshot, &mut streams)?;
-        for entry in snapshot.entries() {
-            if let CompoundEntry::Stream(stream) = entry {
-                if !streams.has_outcome(stream.id()) {
-                    streams.inventory(&snapshot, stream, "compound-stream", None)?;
-                }
-            }
-        }
+        streams.inventory_rest(&snapshot, |entry, bytes| {
+            stream_part(entry, "compound-stream")(bytes)
+        })?;
         Ok(Self {
             snapshot,
             rse,
@@ -168,24 +165,15 @@ impl<'a> InventorContainer<'a> {
     }
 }
 
-/// One loss per noncanonical encoding the compound reader admitted. The
-/// give-up of a stream in `given_up` charges its broken chain.
+/// One loss for each deviation of the compound file, except the broken chain of
+/// a stream in `given_up`.
 pub(crate) fn deviation_losses(
     snapshot: &CompoundSnapshot<'_>,
     given_up: &[CompoundStreamId],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     snapshot
-        .deviations()
-        .filter(|deviation| {
-            !matches!(deviation, CompoundDeviation::StreamChainBroken(id) if given_up.contains(id))
-        })
-        .map(|deviation| {
-            let message = match deviation.stream().and_then(|id| snapshot.stream_by_id(id)) {
-                Some(stream) => format!("{}: {}", stream.path(), deviation.description()),
-                None => deviation.description().to_owned(),
-            };
-            crate::loss::InventorLossCode::ContainerNoncanonical.note(message)
-        })
+        .deviation_notes(|id| given_up.contains(&id))
+        .map(|note| crate::loss::InventorLossCode::ContainerNoncanonical.note(note))
         .collect()
 }
 
@@ -205,20 +193,11 @@ fn insert_attribute(entry: &mut ContainerEntry, key: &str, value: impl std::fmt:
     entry.attributes.insert(key.to_owned(), value.to_string());
 }
 
-pub(crate) fn has_inventor_evidence(paths: &[String]) -> bool {
-    let mut has_storage = false;
-    for path in paths {
-        if path.eq_ignore_ascii_case("RSeStorage") {
-            has_storage = true;
-            break;
-        }
-    }
-    for path in paths {
-        if path.eq_ignore_ascii_case("RSeStorage/RSeSegInfo") || database_band(path).is_some() {
-            return has_storage;
-        }
-    }
-    false
+pub(crate) fn has_inventor_evidence(paths: &CompoundPaths) -> bool {
+    paths.has("RSeStorage")
+        && paths.any(|path| {
+            path.eq_ignore_ascii_case("RSeStorage/RSeSegInfo") || database_band(path).is_some()
+        })
 }
 
 /// The role of `entry`. A stream in a band storage takes a segment or

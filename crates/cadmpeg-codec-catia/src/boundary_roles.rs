@@ -4,6 +4,8 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::LoopId;
+use cadmpeg_ir::math::period::{nearest_turn, whole_periods};
+use cadmpeg_ir::math::planar::ray_crosses;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::FaceLoops;
 
@@ -22,30 +24,11 @@ pub(crate) fn strictly_inside_planar_polygon(
     tolerance: f64,
 ) -> bool {
     let mut inside = false;
-    for (left, right) in polygon
-        .iter()
-        .zip(polygon.iter().cycle().skip(1))
-        .take(polygon.len())
-    {
-        let edge_u = right.u - left.u;
-        let edge_v = right.v - left.v;
-        let point_u = point.u - left.u;
-        let point_v = point.v - left.v;
-        let edge_length = edge_u.hypot(edge_v);
-        let cross = edge_u * point_v - edge_v * point_u;
-        let dot = point_u * (point.u - right.u) + point_v * (point.v - right.v);
-        if edge_length > 0.0
-            && cross.abs() <= tolerance * edge_length
-            && dot <= tolerance * tolerance
-        {
+    for (left, right) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
+        if point_on_segment(point, *left, *right, tolerance) {
             return false;
         }
-        if (left.v > point.v) != (right.v > point.v) {
-            let intersection = left.u + (point.v - left.v) * edge_u / (right.v - left.v);
-            if intersection > point.u {
-                inside = !inside;
-            }
-        }
+        inside ^= ray_crosses(point, *left, *right);
     }
     inside
 }
@@ -530,33 +513,19 @@ fn frame_axes(
     )
 }
 
+/// `raw` with each angle on the turn nearest the angle before it, and the
+/// whole turns from the first angle over the others back to it.
 fn unwrap_angles(raw: &[f64]) -> (Vec<f64>, f64) {
-    let Some(first) = raw.first().copied() else {
-        return (Vec::new(), 0.0);
+    let mut unwrapped: Vec<f64> = Vec::with_capacity(raw.len());
+    for angle in raw.iter().copied() {
+        let near = unwrapped.last().copied().unwrap_or(angle);
+        unwrapped.push(nearest_turn(angle, near, std::f64::consts::TAU));
+    }
+    let turn = match (unwrapped.first(), unwrapped.last()) {
+        (Some(first), Some(last)) => whole_periods(last - first, std::f64::consts::TAU),
+        _ => 0.0,
     };
-    let mut unwrapped = Vec::with_capacity(raw.len());
-    let mut previous = first;
-    unwrapped.push(previous);
-    let mut turn = 0.0;
-    for angle in raw.iter().skip(1).copied() {
-        let delta = wrap_pi(angle - previous);
-        turn += delta;
-        previous += delta;
-        unwrapped.push(previous);
-    }
-    turn += wrap_pi(first - previous);
     (unwrapped, turn)
-}
-
-const fn wrap_pi(delta: f64) -> f64 {
-    let tau = std::f64::consts::TAU;
-    let mut wrapped = delta % tau;
-    if wrapped <= -std::f64::consts::PI {
-        wrapped += tau;
-    } else if wrapped > std::f64::consts::PI {
-        wrapped -= tau;
-    }
-    wrapped
 }
 
 #[cfg(test)]

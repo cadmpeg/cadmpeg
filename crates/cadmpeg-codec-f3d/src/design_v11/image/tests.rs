@@ -15,7 +15,8 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\xc8\0\0\0\x64";
 
 /// A JPEG image of 200 by 100 pixels, with an application segment and a table
 /// before its frame header.
-const JPEG: &[u8] = b"\xff\xd8\xff\xe0\0\x04ab\xff\xc4\0\x03c\xff\xc0\0\x08\x08\0\x64\0\xc8";
+const JPEG: &[u8] =
+    b"\xff\xd8\xff\xe0\0\x04ab\xff\xc4\0\x03c\xff\xc0\0\x0b\x08\0\x64\0\xc8\x01\x01\x11\0";
 
 /// `document` with the embedded image `name`, whose bytes are `data`.
 fn with_image(mut document: Document, name: &str, data: &[u8]) -> Document {
@@ -157,10 +158,10 @@ fn decal_image(
         "name_class_tag": "279", "name_record_index": 18, "name_byte_offset": 130,
         "name_frame_length": 41, "asset_name": "mark.png", "asset_name_offset": 155,
         "placement": {
-            "byte_offset": 0, "class_tag": "267", "vertex_count": 3, "ordinal": 1,
+            "byte_offset": 0, "class_tag": "267", "type_version": 7, "vertex_count": 3, "ordinal": 1,
             "u_axis": [2.0, 0.0, 0.0], "v_axis": [0.0, 1.0, 0.0],
             "flag_bytes": cadmpeg_ir::native::bytes::NativeBytes::from(flags),
-            "reference_separator": 1, "normal_gap": gap, "normal": normal,
+            "scalar_separator": 1, "reference_separator": 1, "normal_gap": gap, "normal": normal,
             "origin": [1.0, 2.0, 3.0], "image_name": "mark", "triangle_index_count": 3
         }
     });
@@ -257,6 +258,11 @@ fn a_decal_notes_a_frame_that_its_layout_does_not_settle() {
     ] {
         assert!(!settled.noted(code) && tilted.noted(code));
     }
+    assert!(settled.inexact().is_empty());
+    let [(placement, Exactness::Inferred)] = &tilted.inexact()[..] else {
+        panic!("one inferred field")
+    };
+    assert!(placement["frame"]["resolved"].is_object());
 }
 
 #[test]

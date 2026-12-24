@@ -9,6 +9,7 @@ pub(crate) fn scan_kind(guid: &str) -> Option<crate::records::feature::scope::De
 
 use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::parallelism::Schedule;
 
 use super::assembly_alignment::exact_assembly_alignment_with_types;
 use super::axial_assembly::bind_axial_assembly_operand_targets;
@@ -18,12 +19,12 @@ use super::base_feature::{
     exact_base_feature_construction, timeline_body_owners, timeline_owned_base_feature,
     TimelineBodyOwner,
 };
-use super::chamfer_set::chamfer_set_list;
+use super::chamfer_set::{chamfer_set_list, ChamferVersions};
 use super::coil::bind_coil_extent_from_parameters;
 use super::coil::exact_coil_discriminators;
 use super::coil::exact_coil_placement;
 use super::coil::exact_long_coil_transform;
-use super::combine::{exact_combine_operation, MiddleLists};
+use super::combine::{exact_combine_operation, ListForm};
 use super::component_constructions::bind_component_pattern_occurrences;
 use super::component_constructions::component_insert_construction;
 use super::component_constructions::exact_copy_paste_component_operation;
@@ -81,6 +82,7 @@ use super::work_geometry::{
     ScopePlacementFrame,
 };
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::property_block::PropertyBlock;
 use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
 use crate::design::decode::canvas::typed_canvas_reference;
@@ -100,7 +102,7 @@ use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope_layout::{
     fixed_tail_previous_history_offset, parameter_scope_tail_length_is_valid, sole,
     typed_scope_previous_history_offset, OptionalTailReference, OrdinaryRigidGroupTail,
-    RigidGroupLayout,
+    RigidGroupLayout, TYPED_CLOSING_REFERENCE_EXTRA,
 };
 use crate::records::feature::{assembly, coil, direct_face, scope, scope::DesignParameterScope};
 use cadmpeg_core::container::ContainerRole;
@@ -167,25 +169,12 @@ pub(crate) fn decode_parameter_scopes_with_mode(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
         .collect::<Vec<_>>();
-    let mut done = 0;
-    if entries.len() > 1 {
-        let results = ctx.fork_each(cadmpeg_core::parallelism(), &entries, |ctx, entry| {
-            read_streams(ctx, scan, sources, mode, std::slice::from_ref(entry)).ok()
-        });
-        for result in results {
-            if !ctx.commit_fork(&result) {
-                break;
-            }
-            let part = result.value;
-            given_up.extend(part.given_up);
-            out.extend(part.scopes);
-            losses.extend(part.losses);
-            work_plane_inferred_axes.extend(part.work_plane_inferred_axes);
-            done += 1;
-        }
-    }
-    if done < entries.len() {
-        let part = read_streams(ctx, scan, sources, mode, &entries[done..])?;
+    let parts = ctx.try_map_ordered_with(
+        Schedule::at_once(cadmpeg_core::parallelism()),
+        &entries,
+        |ctx, entry| read_streams(ctx, scan, sources, mode, std::slice::from_ref(entry)),
+    )?;
+    for part in parts {
         given_up.extend(part.given_up);
         out.extend(part.scopes);
         losses.extend(part.losses);
@@ -260,10 +249,11 @@ struct StreamScopeContext<'a> {
     bytes: &'a [u8],
     stream: &'a str,
     records: &'a IndexedRecordOffsets,
-    stream_types: &'a HashMap<u64, (&'a str, u32)>,
+    stream_types: &'a crate::design::decode::meta::StreamTypes<'a>,
     class_types: &'a HashMap<u32, &'a crate::records::entity_header::SegmentType>,
     operation_base: Option<u32>,
     axis_classes: &'a HashMap<u32, (&'a str, u32)>,
+    chamfer_versions: ChamferVersions,
     body_owners: &'a HashMap<u32, Vec<TimelineBodyOwner>>,
     split_face_frames: &'a [crate::design::decode::meta::DesignPrimaryFrame<'a>],
     paste_nodes: &'a super::base_feature::PasteNodes,
@@ -387,6 +377,11 @@ fn read_streams(
                     .ok()
                 })
                 .unwrap_or_default(),
+            groups: paste_metadata
+                .and_then(|metadata| {
+                    super::base_feature::paste_groups::group_sources(stream_view, metadata).ok()
+                })
+                .unwrap_or_default(),
         };
         let mut direct_joint_origin_offsets = HashSet::new();
         let mut identity_joint_origins = HashMap::new();
@@ -430,6 +425,7 @@ fn read_streams(
             class_types: &class_types,
             operation_base: super::position::operation_base_version(&class_types),
             axis_classes: &axis_classes,
+            chamfer_versions: ChamferVersions::from_rows(&class_types),
             body_owners: &body_owners,
             split_face_frames: &split_face_frames,
             paste_nodes: &paste_nodes,
@@ -441,35 +437,19 @@ fn read_streams(
             owner_targets: &owner_targets,
         };
         let headers = parameter_scope_candidate_headers(bytes, &records)?;
-        let mut done_chunks = 0usize;
-        let workers = cadmpeg_core::parallelism();
-        if workers > 1 && headers.len() >= 32 {
-            let chunks = headers.chunks(32).collect::<Vec<_>>();
-            let forks = ctx.fork_each(workers, &chunks, |local_ctx, chunk| {
-                decode_header_chunk(local_ctx, &stream_ctx, chunk).ok()
-            });
-            for fork in forks {
-                if !ctx.commit_fork(&fork) {
-                    break;
-                }
-                let mut chunk_out = fork.value;
-                given_up.append(&mut chunk_out.given_up);
-                out.append(&mut chunk_out.scopes);
-                losses.append(&mut chunk_out.losses);
-                work_plane_inferred_axes.extend(chunk_out.work_plane_inferred_axes);
-                direct_joint_origin_offsets.extend(chunk_out.direct_joint_origin_offsets);
-                identity_joint_origins.extend(chunk_out.identity_joint_origins);
-                done_chunks += 1;
-            }
-        }
-        for chunk in headers.chunks(32).skip(done_chunks) {
-            let mut chunk_out = decode_header_chunk(ctx, &stream_ctx, chunk)?;
-            given_up.append(&mut chunk_out.given_up);
-            out.append(&mut chunk_out.scopes);
-            losses.append(&mut chunk_out.losses);
-            work_plane_inferred_axes.extend(chunk_out.work_plane_inferred_axes);
-            direct_joint_origin_offsets.extend(chunk_out.direct_joint_origin_offsets);
-            identity_joint_origins.extend(chunk_out.identity_joint_origins);
+        let chunks = headers.chunks(32).collect::<Vec<_>>();
+        let parts = ctx.try_map_ordered_with(
+            Schedule::at_once(cadmpeg_core::parallelism()),
+            &chunks,
+            |ctx, chunk| decode_header_chunk(ctx, &stream_ctx, chunk),
+        )?;
+        for part in parts {
+            given_up.extend(part.given_up);
+            out.extend(part.scopes);
+            losses.extend(part.losses);
+            work_plane_inferred_axes.extend(part.work_plane_inferred_axes);
+            direct_joint_origin_offsets.extend(part.direct_joint_origin_offsets);
+            identity_joint_origins.extend(part.identity_joint_origins);
         }
         super::edge_flange::bind(
             ctx,
@@ -873,7 +853,10 @@ fn decode_header_chunk(
                     }),
                 };
             let framed = match direct_joint_origin_frame(bytes, records, &scope, stream_types) {
-                Some((frame, carrier)) if carrier.stores_identity_marker() => {
+                Some((frame, carrier))
+                    if scope.kind() == scope::DesignFeatureKind::JointOrigin
+                        && carrier.stores_identity_marker() =>
+                {
                     out.identity_joint_origins
                         .insert(scope.byte_offset(), transform(frame, Some(carrier)));
                     exact_joint_origin_frame(bytes, records, &scope).map(|frame| (frame, None))
@@ -965,7 +948,7 @@ fn decode_header_chunk(
             }
         }
         {
-            let construction = exact_direct_face_operation(bytes, records, &scope, losses);
+            let construction = exact_direct_face_operation(bytes, records, &scope);
             let scope_offset = scope.byte_offset();
             match (scope.payload_mut(), construction) {
                 (
@@ -1141,7 +1124,8 @@ fn decode_header_chunk(
         {
             let construction =
                 exact_fixed_chamfer_parameters(bytes, records, &scope, parameter_owners);
-            let sets = chamfer_set_list(bytes, records, &scope);
+            let versions = stream_ctx.chamfer_versions.of_scope(&scope, class_types);
+            let sets = chamfer_set_list(bytes, records, &scope, versions, losses);
             if let scope::DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() {
                 *slot = crate::records::feature::chamfer_set::DesignChamferScope {
                     fixed: construction,
@@ -1218,12 +1202,11 @@ fn decode_header_chunk(
                 )));
         }
         {
-            let middle_lists = MiddleLists::of(&scope, class_types);
             let construction = exact_combine_operation(
                 bytes,
                 records,
                 &scope,
-                (stream_types, middle_lists),
+                (stream_types, ListForm::of(&scope, class_types)),
                 losses,
             )?;
             if let scope::DesignScopePayloadMut::Combine(slot) = scope.payload_mut() {
@@ -1327,6 +1310,13 @@ fn decode_header_chunk(
                     &scope.id,
                     construction.directions(),
                 ));
+                losses.extend(super::pattern::lone_direction_two_record_loss(
+                    bytes,
+                    records,
+                    &scope,
+                    construction,
+                    stream_types,
+                ));
             }
             if let scope::DesignScopePayloadMut::RPattern(slot)
             | scope::DesignScopePayloadMut::RectangularPattern(slot) = scope.payload_mut()
@@ -1364,6 +1354,12 @@ fn decode_header_chunk(
                         })
                     },
                 )?;
+                losses.extend(super::assembly_v3::fixed_layout_losses(
+                    bytes,
+                    &scope,
+                    alignment,
+                    stream_types,
+                ));
             }
             if let Some(alignment) = construction
                 .as_mut()
@@ -1488,7 +1484,15 @@ fn decode_header_chunk(
         );
         bind_component_pattern_occurrences(&mut scope, component_occurrences)?;
         {
-            let construction = exact_copy_paste_bodies_operation(bytes, records, &scope);
+            let stated_by_owned_scope = body_owners
+                .values()
+                .flatten()
+                .any(|owner| owner.is_copy_paste(scope.record_index));
+            let construction = if stated_by_owned_scope {
+                None
+            } else {
+                exact_copy_paste_bodies_operation(bytes, records, &scope)
+            };
             if let scope::DesignScopePayloadMut::CopyPasteBodies(slot) = scope.payload_mut() {
                 *slot = construction;
             }
@@ -2025,10 +2029,10 @@ fn compare_scope_variant_payloads(
     left: &DesignParameterScope,
     right: &DesignParameterScope,
 ) -> Result<EnvelopeComparison, CodecError> {
-    let Some(mut left) = scope_variant_json(ctx, left)? else {
-        return Ok(EnvelopeComparison::Different);
-    };
-    let Some(mut right) = scope_variant_json(ctx, right)? else {
+    let (Ok(mut left), Ok(mut right)) = (
+        cadmpeg_core::serde_erase::to_json_value(left),
+        cadmpeg_core::serde_erase::to_json_value(right),
+    ) else {
         return Ok(EnvelopeComparison::Different);
     };
     strip_scope_variant_provenance(ctx, &mut left, true)?;
@@ -2059,35 +2063,6 @@ fn compare_scope_variant_payloads(
     } else {
         EnvelopeComparison::Different
     })
-}
-
-fn scope_variant_json(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scope: &DesignParameterScope,
-) -> Result<Option<serde_json::Value>, CodecError> {
-    use serde::de::DeserializeSeed;
-
-    let Ok(text) = cadmpeg_core::serde_erase::to_json_string(scope) else {
-        return Ok(None);
-    };
-    let mut refusal = None;
-    let mut deserializer = serde_json::Deserializer::from_str(&text);
-    let parsed = crate::design::json_value::ValueSeed {
-        ctx,
-        refusal: &mut refusal,
-    }
-    .deserialize(&mut deserializer)
-    .and_then(|value| {
-        deserializer.end()?;
-        Ok(value)
-    });
-    match parsed {
-        Ok(value) => Ok(Some(value)),
-        Err(_) => match refusal {
-            Some(error) => Err(error),
-            None => Ok(None),
-        },
-    }
 }
 
 fn strip_scope_variant_provenance(
@@ -2143,86 +2118,15 @@ fn strip_scope_variant_provenance(
     Ok(())
 }
 
-/// Skip the payload prologue at `at`: a leading-block presence byte, a property
-/// presence byte, and the property block that byte gates. The leading-block
-/// byte belongs to classes that write one, so this reader only steps over it.
+/// Skip the payload prologue at `at`: a leading-block presence byte and the
+/// property block. The leading-block byte belongs to classes that write one,
+/// so this reader only steps over it.
 pub(in crate::design::decode) fn payload_prologue(
     bytes: &[u8],
     at: usize,
     end: usize,
 ) -> Option<usize> {
-    read_payload_prologue(bytes, at, end).map(|prologue| prologue.end)
-}
-
-pub(super) struct PayloadPrologue {
-    pub(super) end: usize,
-    pub(super) property_count: u32,
-    pub(super) saved_hole_depth:
-        Option<crate::records::identity::Located<cadmpeg_ir::scalar::FiniteReal>>,
-}
-
-pub(super) fn read_payload_prologue(
-    bytes: &[u8],
-    at: usize,
-    end: usize,
-) -> Option<PayloadPrologue> {
-    fn graphic_ascii_at(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
-        let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-        if !(1..=64).contains(&length) {
-            return None;
-        }
-        let start = at.checked_add(4)?;
-        let end = start.checked_add(length)?;
-        let raw = bytes.get(start..end)?;
-        raw.iter().all(u8::is_ascii_graphic).then_some((raw, end))
-    }
-    let bytes = bytes.get(..end)?;
-    let mut cursor = at.checked_add(1)?;
-    let present = *bytes.get(cursor)?;
-    cursor = cursor.checked_add(1)?;
-    let count = match present {
-        0 => 0,
-        1 => {
-            let count = View::u32_le_at(bytes, cursor)?;
-            cursor = cursor.checked_add(4)?;
-            count
-        }
-        _ => return None,
-    };
-    if count > 16 {
-        return None;
-    }
-    let mut saved_hole_depth = None;
-    for _ in 0..count {
-        let (key, after_key) = graphic_ascii_at(bytes, cursor)?;
-        let (type_name, after_type) = graphic_ascii_at(bytes, after_key)?;
-        match type_name {
-            b"IntrinsicMetaTypeuint64" => {
-                View::u64_le_at(bytes, after_type)?;
-            }
-            b"IntrinsicMetaTypedouble" if key == b"SavedHoleDepthInNonDistanceExtentsCase" => {
-                let value =
-                    cadmpeg_ir::scalar::FiniteReal::try_from(View::f64_le_at(bytes, after_type)?)
-                        .ok()?;
-                if saved_hole_depth
-                    .replace(crate::records::identity::Located {
-                        value,
-                        offset: u64::try_from(after_type).ok()?,
-                    })
-                    .is_some()
-                {
-                    return None;
-                }
-            }
-            _ => return None,
-        }
-        cursor = after_type.checked_add(8)?;
-    }
-    (cursor <= end).then_some(PayloadPrologue {
-        end: cursor,
-        property_count: count,
-        saved_hole_depth,
-    })
+    Some(PropertyBlock::read(bytes.get(..end)?, at.checked_add(1)?)?.end())
 }
 
 /// Every indexed-record header that can open a parameter scope: a scope is
@@ -2445,7 +2349,8 @@ pub(super) struct TailStateAt {
 }
 
 /// The timeline state offsets of a typed-reference tail in the 196-byte form,
-/// or the Assemble form with one more typed reference.
+/// or the Assemble form with one more typed reference. A typed reference can
+/// stand in the null reference slot that ends either form.
 fn typed_scope_tail(
     bytes: &[u8],
     kind_end: usize,
@@ -2467,7 +2372,15 @@ fn typed_scope_tail(
     let state = tail.get(typed_tail::STATE_BYTES + label..first)?;
     let no_result = *tail.get(typed_tail::NO_RESULT_FLAG + shift)?;
     let rolled_back = *tail.get(typed_tail::ROLLED_BACK_FLAG + shift)?;
-    (tail.len() == typed_tail::LEN + shift
+    let closing = typed_tail::THIRD_ZERO_RUN_2 + shift;
+    let closed = if tail.len() == typed_tail::LEN + shift {
+        tail.get(closing..)? == [0; 2]
+    } else {
+        tail.len() == typed_tail::LEN + shift + TYPED_CLOSING_REFERENCE_EXTRA
+            && target(tail, closing).is_some()
+            && tail.last() == Some(&0)
+    };
+    (closed
         && counts
         && no_result <= 1
         && rolled_back <= 1
@@ -2475,12 +2388,11 @@ fn typed_scope_tail(
         && target(tail, first).is_some()
         && (!extended || target(tail, typed_tail::PREVIOUS_HISTORY_STATE_ID + label).is_some())
         && target(tail, typed_tail::SECOND_REFERENCE + shift).is_some()
-        && target(tail, typed_tail::THIRD_REFERENCE + shift).is_some()
-        && tail.get(typed_tail::THIRD_ZERO_RUN_2 + shift..typed_tail::LEN + shift)? == [0; 2])
-        .then_some(TailStateAt {
-            state: typed_tail::STATE_BYTES + label,
-            flags: typed_tail::NO_RESULT_FLAG + shift,
-        })
+        && target(tail, typed_tail::THIRD_REFERENCE + shift).is_some())
+    .then_some(TailStateAt {
+        state: typed_tail::STATE_BYTES + label,
+        flags: typed_tail::NO_RESULT_FLAG + shift,
+    })
 }
 
 /// The bytes before the paired header in which the feature-family name of a
@@ -2636,7 +2548,8 @@ pub(super) fn parse_registered_parameter_scope(
             if kind != "Canvas"
                 && typed_scope_previous_history_offset(kind, unlabeled_length).is_some()
             {
-                let extended = unlabeled_length != typed_tail::LEN;
+                let extended =
+                    unlabeled_length == typed_tail::LEN + crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
                 let form = if extended {
                     ScopeTailForm::TypedExtended
                 } else {
@@ -2980,17 +2893,14 @@ pub(super) fn parse_registered_parameter_scope(
             None
         };
         let edge_flange_operation = if kind == scope::DesignFeatureKind::EdgeFlange {
-            match exact_edge_flange_operation(
+            exact_edge_flange_operation(
                 bytes,
                 start,
                 paired_at,
                 class_tag.as_str(),
                 paired_class_tag,
                 reference_members,
-            ) {
-                Ok(operation) => operation,
-                Err(error) => return Some(Err(error)),
-            }
+            )
         } else {
             None
         };
@@ -3589,7 +3499,10 @@ fn named_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<NamedScopeR
 /// The custom label of a scope tail: after a nonzero ordinal and a zero
 /// word, an LP-UTF16 string of 1 to 256 code units without control
 /// characters. Returns the label and the tail-relative end of its text.
-pub(super) fn tail_label(bytes: &[u8], kind_end: usize) -> Option<(String, usize)> {
+pub(in crate::design::decode) fn tail_label(
+    bytes: &[u8],
+    kind_end: usize,
+) -> Option<(String, usize)> {
     if View::u32_le_at(bytes, kind_end)? == 0
         || bytes.get(
             kind_end.checked_add(named_tail::ZERO_WORD)?

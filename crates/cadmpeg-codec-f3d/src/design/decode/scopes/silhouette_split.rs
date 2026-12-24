@@ -15,7 +15,6 @@ use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::HashMap;
 
 pub(super) const TYPE_GUID: &str = "D1C361B7-FA73-4D59-9406-066780667135";
 
@@ -26,7 +25,7 @@ pub(super) fn decode(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<DesignSilhouetteSplit>, CodecError> {
     if !types
@@ -46,6 +45,7 @@ pub(super) fn decode(
     };
     Ok(Some(DesignSilhouetteSplit {
         mode_word,
+        planar_cut: false,
         carrier: direction_carrier(ctx, bytes, records, types, carrier, selector)?,
     }))
 }
@@ -114,7 +114,7 @@ fn direction_carrier(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     carrier: u32,
     selector: u32,
 ) -> Result<Option<DesignSilhouetteDirection>, CodecError> {

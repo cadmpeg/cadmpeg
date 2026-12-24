@@ -824,6 +824,7 @@ fn bend() -> BendSpec {
 fn sheet(kind: SheetMetalKind) -> FeatureOperation {
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }))
@@ -883,6 +884,7 @@ fn a_flange_states_one_width_per_edge() {
         rule: None,
         height_datum: None,
         position: None,
+        corner: None,
         outline: None,
     };
     assert_finding(
@@ -1302,7 +1304,7 @@ fn a_bound_sketch_dimension_is_named_by_its_parameter_of_the_owner_scope() {
     distance.name = Some("width".to_owned());
     ir.design.sketch_constraints.push(distance);
     assert_finding(&ir, "binds a parameter states a name");
-    assert_finding(&ir, "a parameter of another scope than the sketch owner's");
+    assert_finding(&ir, "not of its owner's scope");
 }
 
 #[test]
@@ -1589,8 +1591,10 @@ fn an_index_has_the_followed_and_composite_coordinates() {
 mod assembly_rules;
 mod bounds;
 mod chain_links;
+mod corner_relief;
 mod corner_seam;
 mod drivers;
+mod feature_allowance;
 mod forms;
 mod generators;
 mod hem_span_hole;

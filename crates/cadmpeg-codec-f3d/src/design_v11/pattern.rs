@@ -220,15 +220,6 @@ pub(super) fn rectangular(
                 direction
             }
         });
-        if let (false, Some(record)) = (active[axis], record) {
-            source.assume(
-                F3dLossCode::FeatureRectangularPatternDirectionOneRecordAssumed,
-                format_args!(
-                    "direction record {} is read as the record of inactive direction one, because the payload names a record for it",
-                    record.record_index
-                ),
-            );
-        }
         let generated = generated.filter(|_| active[axis]);
         if let (Some(generated), Some(record)) = (generated, direction) {
             if 1.0 - Vector3::from(generated).dot(Vector3::from(record))
@@ -507,8 +498,8 @@ fn run(
         .collect();
     Some(LinearRun {
         direction: Construction::new(inputs, direction),
-        run: PatternRun {
-            spacing: if adjacent {
+        run: PatternRun::new(
+            if adjacent {
                 Spacing::Pitch {
                     count: Some(count),
                     pitch: Some(distance),
@@ -519,7 +510,7 @@ fn run(
                     span: Some(distance),
                 }
             },
-            sides: symmetric(stored, axis).map(|symmetric| {
+            symmetric(stored, axis).map(|symmetric| {
                 if symmetric {
                     RunSides::Symmetric {
                         count: Some(SymmetricMeasure::Total),
@@ -529,9 +520,7 @@ fn run(
                     RunSides::One
                 }
             }),
-            seed: None,
-            increments: Vec::new(),
-        },
+        ),
     })
 }
 

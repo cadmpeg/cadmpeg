@@ -2,7 +2,7 @@
 
 use super::marker;
 use crate::design_read::parameters::{Parameter, ParameterValue};
-use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::SketchGeometryDefinition;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::FeatureSource;
@@ -12,9 +12,6 @@ use crate::records::{
     FeatureInputName, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
     FeatureInputRelationInstance,
 };
-use crate::resolved_features::axes::compact_line_reference_directions as typed_compact_line_reference_directions;
-use crate::resolved_features::axes::declared_line_reference_directions as typed_declared_line_reference_directions;
-use crate::resolved_features::axes::line_reference_direction as typed_line_reference_direction;
 use crate::resolved_features::axes::linear_pattern_display_directions as typed_linear_pattern_display_directions;
 use crate::resolved_features::relation_geometry::project_relation_bindings;
 use crate::resolved_features::relation_geometry::project_relation_point_geometry;
@@ -27,43 +24,10 @@ use crate::test_support::design::line_entity;
 use crate::test_support::design::point_entity;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::Length;
 use std::collections::{BTreeMap, HashMap, HashSet};
-
-fn line_reference_direction(payload: &[u8], class_offset: u64) -> Option<Vector3> {
-    typed_line_reference_direction(payload, class_offset).map(|direction| *direction.as_raw())
-}
-
-fn declared_line_reference_directions(
-    payload: &[u8],
-    class_offset: u64,
-    object_end: usize,
-) -> Vec<Vector3> {
-    typed_declared_line_reference_directions(payload, class_offset, object_end)
-        .into_iter()
-        .map(|direction| *direction.as_raw())
-        .collect()
-}
-
-fn compact_line_reference_direction(
-    payload: &[u8],
-    object_start: usize,
-    object_end: usize,
-    excluded_handles: &[usize],
-) -> Option<Vector3> {
-    match typed_compact_line_reference_directions(
-        payload,
-        object_start,
-        object_end,
-        excluded_handles,
-    )
-    .as_slice()
-    {
-        [direction] => Some(*direction.as_raw()),
-        _ => None,
-    }
-}
 
 fn linear_pattern_display_directions(
     payload: &[u8],
@@ -135,60 +99,14 @@ fn pattern_inputs_keep_curve_bindings_and_directions_without_guessed_seeds() {
         .copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
     native_payload[line_ref_offset + 148..line_ref_offset + 152]
         .copy_from_slice(&[0xf8, 0x2a, 0, 0]);
+    // The line block at `+136`: the length of a segment, its start and the
+    // unit direction, after 16 zero bytes.
+    native_payload[line_ref_offset + 168..line_ref_offset + 176]
+        .copy_from_slice(&0.02_f64.to_le_bytes());
     for (index, value) in [-1.0f64, 0.0, 0.0].into_iter().enumerate() {
         let offset = line_ref_offset + 200 + index * 8;
         native_payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
-    assert_eq!(
-        line_reference_direction(
-            &native_payload,
-            cadmpeg_core::decode::u64_from_index(line_ref_offset)
-        ),
-        Some(Vector3::new(-1.0, 0.0, 0.0))
-    );
-    assert_eq!(
-        compact_line_reference_direction(
-            &native_payload,
-            0,
-            native_payload.len(),
-            &[line_ref_offset + 136],
-        ),
-        None
-    );
-    let mut three_word_payload = vec![0; 400];
-    three_word_payload[line_ref_offset + 144..line_ref_offset + 156].copy_from_slice(&[
-        0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
-    ]);
-    three_word_payload[line_ref_offset + 160..line_ref_offset + 164]
-        .copy_from_slice(&[0xf8, 0x2a, 0, 0]);
-    for (index, value) in [0.0f64, 0.6, 0.8].into_iter().enumerate() {
-        let offset = line_ref_offset + 220 + index * 8;
-        three_word_payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    assert_eq!(
-        line_reference_direction(
-            &three_word_payload,
-            cadmpeg_core::decode::u64_from_index(line_ref_offset)
-        ),
-        Some(Vector3::new(0.0, 0.6, 0.8))
-    );
-    let mut declared_variants = vec![0; 280];
-    let addressed_handles = 32;
-    declared_variants[addressed_handles..addressed_handles + 8]
-        .copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-    declared_variants[addressed_handles + 12..addressed_handles + 16]
-        .copy_from_slice(&9000u32.to_le_bytes());
-    for (index, value) in [0.1f64, 0.2, 0.3, 0.4, 0.0, 0.0, -1.0]
-        .into_iter()
-        .enumerate()
-    {
-        let offset = addressed_handles + 32 + index * 8;
-        declared_variants[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    assert_eq!(
-        declared_line_reference_directions(&declared_variants, 0, declared_variants.len()),
-        vec![Vector3::new(0.0, 0.0, -1.0)]
-    );
     let mut display_payload = vec![0; 512];
     let display_names = [
         FeatureInputName {
@@ -247,196 +165,6 @@ fn pattern_inputs_keep_curve_bindings_and_directions_without_guessed_seeds() {
             [Some(0.027), Some(0.039)],
         ),
         vec![Vector3::new(0.6, 0.8, 0.0)]
-    );
-    let mut compact_longer_form = vec![0; 126];
-    compact_longer_form[..8].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-    compact_longer_form[12..16].copy_from_slice(&9000u32.to_le_bytes());
-    for (index, value) in [0.1f64, 0.2, 0.3, 0.4, 0.0, 0.0, 1.0, 0.0, 0.0]
-        .into_iter()
-        .enumerate()
-    {
-        let offset = 32 + index * 8;
-        compact_longer_form[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    compact_longer_form[104..112].copy_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
-    compact_longer_form[124..126].copy_from_slice(&0x8001u16.to_le_bytes());
-    assert!(
-        declared_line_reference_directions(&compact_longer_form, 0, compact_longer_form.len())
-            .is_empty()
-    );
-    assert_eq!(
-        compact_line_reference_direction(&compact_longer_form, 0, compact_longer_form.len(), &[]),
-        Some(Vector3::new(1.0, 0.0, 0.0))
-    );
-    let mut compact_payload = vec![0; 400];
-    let handles = 64;
-    compact_payload[handles..handles + 8]
-        .copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-    compact_payload[handles + 12..handles + 16].copy_from_slice(&5000u32.to_le_bytes());
-    for (index, value) in [0.58, -0.0125, 0.023, -0.29, 0.0, 0.0, 0.0, -1.0, 0.0]
-        .into_iter()
-        .enumerate()
-    {
-        let offset = handles + 32 + index * 8;
-        compact_payload[offset..offset + 8].copy_from_slice(&f64::to_le_bytes(value));
-    }
-    compact_payload[handles + 104..handles + 112].copy_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
-    assert_eq!(
-        compact_line_reference_direction(&compact_payload, 0, compact_payload.len(), &[]),
-        Some(Vector3::new(0.0, -1.0, 0.0))
-    );
-    let mut six_scalar_payload = vec![0; 160];
-    six_scalar_payload[..8].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-    six_scalar_payload[12..16].copy_from_slice(&8000u32.to_le_bytes());
-    for (index, value) in [0.2, 0.27, -0.1, 0.0, 1.0, 0.0].into_iter().enumerate() {
-        let offset = 40 + index * 8;
-        six_scalar_payload[offset..offset + 8].copy_from_slice(&f64::to_le_bytes(value));
-    }
-    six_scalar_payload[104..112].copy_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
-    assert_eq!(
-        compact_line_reference_direction(&six_scalar_payload, 0, six_scalar_payload.len(), &[],),
-        Some(Vector3::new(0.0, 1.0, 0.0))
-    );
-    let mut token_terminated_payload = vec![0; 130];
-    token_terminated_payload[..8]
-        .copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-    token_terminated_payload[12..16].copy_from_slice(&9000u32.to_le_bytes());
-    for (index, value) in [1.0_f64, 0.0, 0.25, 0.855, 0.0, 0.0, 1.0, 0.0, 0.0]
-        .into_iter()
-        .enumerate()
-    {
-        let offset = 32 + index * 8;
-        token_terminated_payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    token_terminated_payload[104..112].copy_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
-    token_terminated_payload[124..126].copy_from_slice(&0x82c0u16.to_le_bytes());
-    assert_eq!(
-        compact_line_reference_direction(
-            &token_terminated_payload,
-            0,
-            token_terminated_payload.len(),
-            &[],
-        ),
-        Some(Vector3::new(1.0, 0.0, 0.0))
-    );
-    token_terminated_payload[124..126].copy_from_slice(&0x02c0u16.to_le_bytes());
-    assert_eq!(
-        compact_line_reference_direction(
-            &token_terminated_payload,
-            0,
-            token_terminated_payload.len(),
-            &[],
-        ),
-        None
-    );
-    let mut tagged_trailer_payload = vec![0; 144];
-    tagged_trailer_payload[..8].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-    tagged_trailer_payload[12..16].copy_from_slice(&9100u32.to_le_bytes());
-    for (index, value) in [0.07_f64, -0.046, 0.018, 0.012, 0.0, 0.0, 1.0]
-        .into_iter()
-        .enumerate()
-    {
-        let offset = 32 + index * 8;
-        tagged_trailer_payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    tagged_trailer_payload[124..126].copy_from_slice(&0x8933u16.to_le_bytes());
-    tagged_trailer_payload[142..144].copy_from_slice(&[0xff; 2]);
-    assert_eq!(
-        compact_line_reference_direction(
-            &tagged_trailer_payload,
-            0,
-            tagged_trailer_payload.len(),
-            &[],
-        ),
-        Some(Vector3::new(0.0, 0.0, 1.0))
-    );
-    tagged_trailer_payload[124..144].fill(0);
-    tagged_trailer_payload[104..112].copy_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
-    tagged_trailer_payload[122..124].copy_from_slice(&0x81b3u16.to_le_bytes());
-    tagged_trailer_payload[140..142].copy_from_slice(&[0xff; 2]);
-    assert_eq!(
-        compact_line_reference_direction(
-            &tagged_trailer_payload,
-            0,
-            tagged_trailer_payload.len(),
-            &[],
-        ),
-        Some(Vector3::new(0.0, 0.0, 1.0))
-    );
-    tagged_trailer_payload[122..124].copy_from_slice(&0x01b3u16.to_le_bytes());
-    assert_eq!(
-        compact_line_reference_direction(
-            &tagged_trailer_payload,
-            0,
-            tagged_trailer_payload.len(),
-            &[],
-        ),
-        None
-    );
-    tagged_trailer_payload[122..144].fill(0);
-    tagged_trailer_payload[124..126].copy_from_slice(&0x8204u16.to_le_bytes());
-    tagged_trailer_payload[142..144].copy_from_slice(&[0xff; 2]);
-    assert_eq!(
-        compact_line_reference_direction(
-            &tagged_trailer_payload,
-            0,
-            tagged_trailer_payload.len(),
-            &[],
-        ),
-        Some(Vector3::new(0.0, 0.0, 1.0))
-    );
-    let short_handles = 200;
-    compact_payload[short_handles..short_handles + 8]
-        .copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-    compact_payload[short_handles + 12..short_handles + 16].copy_from_slice(&6000u32.to_le_bytes());
-    for (index, value) in [0.056, -0.0415, 0.027, 0.018, 0.0, -1.0, 0.0]
-        .into_iter()
-        .enumerate()
-    {
-        let offset = short_handles + 24 + index * 8;
-        compact_payload[offset..offset + 8].copy_from_slice(&f64::to_le_bytes(value));
-    }
-    compact_payload[short_handles + 80..short_handles + 88]
-        .copy_from_slice(&[0xb8, 0x85, 0xad, 0x80, 0xff, 0xfe, 0xff, 0x07]);
-    let eight_scalar_handles = 300;
-    compact_payload[eight_scalar_handles..eight_scalar_handles + 8]
-        .copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-    compact_payload[eight_scalar_handles + 12..eight_scalar_handles + 16]
-        .copy_from_slice(&7000u32.to_le_bytes());
-    for (index, value) in [0.0, 0.988, 0.005, 0.494, 0.2215, 0.0, -1.0, 0.0]
-        .into_iter()
-        .enumerate()
-    {
-        let offset = eight_scalar_handles + 24 + index * 8;
-        compact_payload[offset..offset + 8].copy_from_slice(&f64::to_le_bytes(value));
-    }
-    compact_payload[eight_scalar_handles + 88..eight_scalar_handles + 96]
-        .copy_from_slice(&f64::NAN.to_le_bytes());
-    assert_eq!(
-        compact_line_reference_direction(&compact_payload, 200, 288, &[]),
-        Some(Vector3::new(0.0, -1.0, 0.0))
-    );
-    assert_eq!(
-        compact_line_reference_direction(&compact_payload, 300, 400, &[]),
-        Some(Vector3::new(0.0, -1.0, 0.0))
-    );
-    assert_eq!(
-        compact_line_reference_direction(&compact_payload, 0, compact_payload.len(), &[]),
-        Some(Vector3::new(0.0, -1.0, 0.0))
-    );
-    compact_payload[short_handles + 56..short_handles + 80].copy_from_slice(&[
-        0, 0, 0, 0, 0, 0, 0xf0, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    ]);
-    assert_eq!(
-        compact_line_reference_direction(&compact_payload, 0, compact_payload.len(), &[]),
-        None
-    );
-    compact_payload[short_handles + 12..short_handles + 16].fill(0);
-    compact_payload[eight_scalar_handles + 12..eight_scalar_handles + 16].fill(0);
-    compact_payload[handles + 12..handles + 16].fill(0);
-    assert_eq!(
-        compact_line_reference_direction(&compact_payload, 0, compact_payload.len(), &[]),
-        None
     );
     let lane = FeatureInputLane {
         id: "lane".into(),
@@ -533,107 +261,15 @@ fn pattern_inputs_keep_curve_bindings_and_directions_without_guessed_seeds() {
     .unwrap();
     let linear = &operands["pattern-native"];
     assert!(linear.seeds.is_empty());
-    assert!(linear.directions.iter().any(|direction| {
-        *direction.line.as_raw() == Vector3::new(-1.0, 0.0, 0.0) && direction.reversed.is_none()
-    }));
-}
-
-#[test]
-fn compact_line_reference_scalar_counts_follow_their_trailers() {
-    const HANDLES: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
-    let write_scalars = |payload: &mut [u8], start: usize, values: &[f64]| {
-        for (index, value) in values.iter().enumerate() {
-            let offset = start + index * 8;
-            payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-        }
+    // The four zero bytes before the declaration are a flag word of flag `0`.
+    let [direction] = linear.directions.as_slice() else {
+        panic!(
+            "one line block gives one direction: {:?}",
+            linear.directions
+        );
     };
-
-    let mut shifted_nine = vec![0; 136];
-    shifted_nine[..8].copy_from_slice(&HANDLES);
-    shifted_nine[12..16].copy_from_slice(&8000u32.to_le_bytes());
-    write_scalars(
-        &mut shifted_nine,
-        24,
-        &[0.13, 0.01, -0.02, 0.05, 0.0, 0.0, -1.0, 0.0, 0.0],
-    );
-    shifted_nine[96..104].copy_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
-    shifted_nine[116..118].copy_from_slice(&0x81a5u16.to_le_bytes());
-    shifted_nine[134..136].fill(0xff);
-    assert_eq!(
-        compact_line_reference_direction(&shifted_nine, 0, shifted_nine.len(), &[]),
-        Some(Vector3::new(-1.0, 0.0, 0.0))
-    );
-
-    let mut shifted_seven = vec![0; 136];
-    shifted_seven[..8].copy_from_slice(&HANDLES);
-    shifted_seven[12..16].copy_from_slice(&8000u32.to_le_bytes());
-    write_scalars(
-        &mut shifted_seven,
-        24,
-        &[0.01, 0.005, 0.022, 0.031, 1.0, 0.0, 0.0],
-    );
-    shifted_seven[116..118].copy_from_slice(&0x85deu16.to_le_bytes());
-    shifted_seven[134..136].fill(0xff);
-    assert_eq!(
-        compact_line_reference_direction(&shifted_seven, 0, shifted_seven.len(), &[]),
-        Some(Vector3::new(1.0, 0.0, 0.0))
-    );
-    shifted_seven[80..136].fill(0);
-    shifted_seven[80..88].copy_from_slice(&[120, 0, 0, 0, 10, 0, 0, 0]);
-    assert_eq!(
-        compact_line_reference_direction(&shifted_seven, 0, shifted_seven.len(), &[]),
-        Some(Vector3::new(1.0, 0.0, 0.0))
-    );
-
-    let mut unshifted_seven = vec![0; 96];
-    unshifted_seven[..8].copy_from_slice(&HANDLES);
-    unshifted_seven[12..16].copy_from_slice(&9000u32.to_le_bytes());
-    write_scalars(
-        &mut unshifted_seven,
-        32,
-        &[0.06, 0.03, 0.076, -0.03, 0.0, 0.0, 1.0],
-    );
-    unshifted_seven[88..96].fill(1);
-    assert_eq!(
-        compact_line_reference_direction(&unshifted_seven, 0, unshifted_seven.len(), &[]),
-        Some(Vector3::new(0.0, 0.0, 1.0))
-    );
-
-    let mut addressless = vec![0; 84];
-    addressless[..8].copy_from_slice(&HANDLES);
-    write_scalars(
-        &mut addressless,
-        24,
-        &[0.04, 0.01, 0.0, 0.0, 0.0, 0.0, -1.0],
-    );
-    assert_eq!(
-        compact_line_reference_direction(&addressless, 0, addressless.len(), &[]),
-        Some(Vector3::new(0.0, 0.0, -1.0))
-    );
-    addressless.truncate(80);
-    addressless.extend([0, 0, 0, 0, 0xd8, 0x81]);
-    assert_eq!(
-        compact_line_reference_direction(&addressless, 0, addressless.len(), &[]),
-        Some(Vector3::new(0.0, 0.0, -1.0))
-    );
-
-    let mut addressless_unshifted = vec![0; 136];
-    addressless_unshifted[..8].copy_from_slice(&HANDLES);
-    write_scalars(
-        &mut addressless_unshifted,
-        32,
-        &[0.065, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-    );
-    addressless_unshifted[104..112].copy_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
-    assert_eq!(
-        compact_line_reference_direction(
-            &addressless_unshifted,
-            0,
-            addressless_unshifted.len(),
-            &[],
-        ),
-        Some(Vector3::new(1.0, 0.0, 0.0))
-    );
+    assert_eq!(*direction.line.as_raw(), Vector3::new(-1.0, 0.0, 0.0));
+    assert_eq!(direction.reversed, Some(false));
 }
 
 #[test]

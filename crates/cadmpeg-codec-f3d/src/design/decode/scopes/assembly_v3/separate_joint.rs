@@ -11,9 +11,8 @@ use super::{parse, valid_alignment, version, TYPE_GUID};
 use crate::bytes::{take_reference, typed_local_reference_target};
 use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
-use crate::design::decode::scopes::assembly_operand_paths::{
-    exact_assembly_operand_paths, StreamTypes,
-};
+use crate::design::decode::meta::StreamTypes;
+use crate::design::decode::scopes::assembly_operand_paths::exact_assembly_operand_paths;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;
@@ -119,11 +118,12 @@ pub(in crate::design::decode::scopes) fn bind<'c>(
         owners,
         occurrences,
     } = *sources;
-    if !matches!(
-        alignment.form,
-        Some(DesignAssemblyAlignmentForm::Frames { .. })
-    ) || version(scope, types) != Some(3)
-    {
+    let unbound = alignment.paths_place_occurrences
+        || matches!(
+            alignment.form,
+            Some(DesignAssemblyAlignmentForm::Frames { .. })
+        );
+    if !unbound || version(scope, types) != Some(3) {
         return Ok(());
     }
     let Some(grammar) = parse(bytes, scope, types) else {

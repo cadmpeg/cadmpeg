@@ -110,6 +110,23 @@ pub struct Feature {
     pub native_ref: Option<Identity>,
 }
 
+impl Feature {
+    /// Whether the feature states that it is suppressed, as a literal.
+    #[must_use]
+    pub const fn is_suppressed(&self) -> bool {
+        matches!(self.suppressed, Some(Dimension::Literal(true)))
+    }
+
+    /// Whether the feature is stateless (§5.4) by its own statement: it is
+    /// suppressed, or its operation cannot change a state.
+    /// [`CadIr::is_stateless`](crate::CadIr::is_stateless) also reads the
+    /// configurations and the parameters.
+    #[must_use]
+    pub fn is_stateless(&self) -> bool {
+        self.is_suppressed() || self.definition.operation.cannot_change_state()
+    }
+}
+
 /// The feature that defines a feature generated in another scope.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -895,5 +912,38 @@ pub fn builds_tool_body(operation: &FeatureOperation) -> Option<bool> {
             BooleanField::Unstated => None,
             BooleanField::Stated(boolean) => Some(matches!(boolean, Boolean::Apply { .. })),
         },
+    }
+}
+
+impl crate::document::Design {
+    /// Every feature definition the design states, with the record that
+    /// states it and the feature it defines: each feature's own, and each
+    /// definition override of a configuration or an arrangement.
+    pub(crate) fn feature_definitions(
+        &self,
+    ) -> impl Iterator<Item = (&str, &str, &FeatureDefinition)> {
+        let overrides = self
+            .configurations
+            .iter()
+            .map(|configuration| (configuration.id.as_str(), &configuration.overrides))
+            .chain(
+                self.arrangements
+                    .iter()
+                    .map(|arrangement| (arrangement.id.as_str(), &arrangement.overrides)),
+            );
+        self.features
+            .iter()
+            .map(|feature| {
+                let id = feature.id.as_str();
+                (id, id, &feature.definition)
+            })
+            .chain(overrides.flat_map(|(holder, overrides)| {
+                overrides
+                    .features
+                    .iter()
+                    .filter_map(move |(feature, state)| {
+                        Some((holder, feature.as_str(), state.definition.as_ref()?))
+                    })
+            }))
     }
 }

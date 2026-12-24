@@ -200,7 +200,10 @@ A `revolve` turns the profiles of its `sketch` about its `axis` (a
 a construction axis) by `angle`, with `angle2` on the other side or split
 evenly when `symmetric`. The sweep leaves the profile toward the sketch
 normal: the rotation axis is the axis or its reverse, whichever turns the
-profile's centre toward the normal.
+profile's centre toward the normal. Only the curves that bound the chosen
+profiles count for this centre. The decoder keeps the axis where the centre
+lies on it. A negative `angle` without `angle2` turns the profile against the
+normal.
 
 A `box` has a `corner`, a `length`, a `width`, and a `height` along x, y,
 and z, centred on the corner when `centred`. A `cylinder` and a `cone`
@@ -258,9 +261,13 @@ and a `parent`, and is authored in its own frame. A feature, a sketch, and a
 model body belong to the component named by their `component` (0 when it is
 absent). An `occurrence` places a component inside the component its
 `parent` names: its `transform` is a column-major 4×4 matrix `m[column][row]`
-with the translation in `m[3]`, and its geometry stays in the component's
-frame, so two occurrences of one component share its bodies. A `grounded`
-occurrence does not move. The `assembly` section holds the `joints`, the
+with the translation in `m[3]`. The last entry of each column is 0, 0, 0,
+and 1. An occurrence whose `transform` is absent or has another form states
+no placement. An occurrence whose `component` or `parent` the document does
+not hold, or whose component would contain itself, is not placed
+(`solidcraft/assembly.occurrence-unplaced`). The geometry of an occurrence
+stays in the component's frame, so two occurrences of one component share its
+bodies. A `grounded` occurrence does not move. The `assembly` section holds the `joints`, the
 `links` between them, and the motion `studies`.
 
 A joint mates the frame `a` of one occurrence to the frame `b` of another. A
@@ -268,11 +275,35 @@ snap names a frame: `frame` (an `origin`, a `z` axis, and an `x` axis), or
 `point` (a point with an optional `z`, default +Z, and `x`). Frames of the
 other snaps (`face_center`, `circle_center`, `edge`, and the plane snaps)
 come from the model. By default the two z axes oppose, as two faces meet;
-`flip` makes them agree. `offset_xy` moves the frame of `a` along its x and
-y, `offset` moves the frame of `b` along its z, and `angle` turns it about
-z. `values` hold the current degrees of freedom (an angle for `revolute`, a
-distance for `slider`, an angle and a distance for `cylindrical`) and
-`limits` hold one range, or `null`, for each.
+`flip` makes them agree. `offset_xy`, `offset` and `angle` place the frame of
+`b` in the frame of `a`. With `A` and `B` the two frames,
+`B = A * T(x, y, offset) * Rz(angle) * F`, where `F` is the half turn about x,
+or no turn with `flip`. Where both snaps name a datum plane or axis, `F` is no
+turn, or the half turn with `flip`. `values` hold the current degrees of
+freedom (an angle for `revolute`, a distance for `slider`, an angle and a
+distance for `cylindrical`). They move `b` about and along the z axis of `a`,
+start from `offset` and `angle`, and do not include them. `limits` hold one
+range of two ends, or `null`, for each value. The ends bound the value, so they
+too start from `offset` and `angle`, and they can stand in either order.
+
+CADIR decision: the offset of a joint is `offset_xy`, `offset` and `angle` as
+stored, with or without `flip`. A CADIR limit is measured from where the two
+frames meet, so it is the stored range plus `offset` for a distance and plus
+`angle` for an angle. The values are the native options `angle` and `distance`,
+as stored. A limit with one side has no record, so a joint with one is not
+written. A joint that states no sense is written in the sense in which the
+placed frames lie.
+
+CADIR decision: a joint names an occurrence and not its copy, so a joint on an
+occurrence inside a component that is placed several times is stated on the
+first placement of that component, and
+`solidcraft/assembly.joint-copy-assumed` counts it. A limit that is not two
+numbers does not transfer, and `solidcraft/assembly.joint-limits-unread` counts
+its joint.
+
+CADIR decision: `identification_color_index` of a component selects the
+colour that tells the component from the others. It is an attribute of the
+product definition and no property of its bill of materials.
 
 The cache names every face of a model body in `names[k].faces`, in face
 order; the model body's `names` is the index `k`.
@@ -284,6 +315,10 @@ eight-bit RGB, `opacity`, and optional physically based parameters.
 `appearances.faces` lists face looks: the `body`, a `point` on the face, the
 face's persistent `name`, and the `look`. The model cache's `names` records
 list each body's face names in face order.
+
+`opacity` is in `[0, 1]`. CADIR decision: a look whose `opacity` is outside
+that interval keeps its colour and is read as opaque, and
+`solidcraft/appearance.opacity-unread` names it.
 
 ### 3.9 Presentation and application data
 
@@ -354,6 +389,9 @@ are tracked in [`solidcraft-open-items.md`](solidcraft-open-items.md) (SC-08).
 format. Each decodes as a native operation of its kind, with its scalar
 fields (`position`, `direction`, `height`, `width`, `thickness`, and so on)
 and its parameter names. Each is charged `solidcraft/history.features-undecoded`.
+A field of any native operation that has no native option form, such as a list
+longer than an option holds, stays in the retained document, and one
+`solidcraft/history.native-value-omitted` loss of the feature names it.
 Their geometry is in the model cache, so the body they make decodes; only the
 operation is native. A neutral form needs an operation in the IR, which is a
 change to the shared feature schema and is not made by this codec.
@@ -379,4 +417,6 @@ change is one of the eleven it knows by name:
 
 A listed change the decoder reads is applied: `joint-lateral-offsets` gives
 the joints their `offset_xy`. A change it does not read is named by a loss.
-A design listing any other change stays on the residual path.
+A design listing any other change, or a format past 87, is
+`solidcraft:unknown`: the decoder reads it with the grammar of its format, or
+of format 87, and charges `solidcraft/source.dialect-unverified`.

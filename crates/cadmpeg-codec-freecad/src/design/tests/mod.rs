@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design-history unit tests over synthesized `FCStd` archives.
 
+mod axis_lines;
 pub(crate) mod booleans_patterns;
 pub(crate) mod conic_angles;
 pub(crate) mod construction;
@@ -17,6 +18,7 @@ mod profile_operands;
 mod property_bags;
 mod resource_admission;
 mod revolution;
+mod sketch_helpers;
 pub(crate) mod sketches;
 mod taper;
 

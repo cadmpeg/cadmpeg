@@ -388,7 +388,19 @@ fn standalone_mesh_round_trips_across_archive_versions() {
                 vec![0],
             ),
         ])
-        .expect("valid triangle group partition");
+        .expect("valid triangle group partition")
+        .with_texture_coordinates(vec![cadmpeg_ir::tessellation::TextureCoordinates {
+            name: cadmpeg_core::text::NonBlankString::new("st").expect("a name"),
+            addressing: cadmpeg_ir::tessellation::TextureCoordinateAddressing::Vertex,
+            values: vec![
+                cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                    0.0, 0.5
+                ))
+                .expect("finite coordinates");
+                3
+            ],
+        }])
+        .expect("one coordinate pair per vertex");
     let (decoded, losses) = super::written(&ir);
     assert_eq!(decoded.model.tessellations.len(), 1);
     assert_eq!(
@@ -400,7 +412,7 @@ fn standalone_mesh_round_trips_across_archive_versions() {
             &crate::loss::RhinoLossCode::WriterMeshDataOmitted
                 .kind()
                 .to_string()
-        ) && loss.contains("triangle groups")),
+        ) && loss.contains("its triangle groups, texture coordinates,")),
         "{losses:?}"
     );
 }
@@ -696,6 +708,28 @@ fn a_body_of_points_is_written_as_one_point_cloud() {
     }
 }
 
+/// The writer writes no layer, so the flag of the object states what a hidden
+/// layer hides.
+#[test]
+fn the_object_of_a_body_on_a_hidden_layer_is_written_hidden() {
+    let mut ir = point_cloud_body(cadmpeg_ir::topology::BodyKind::Wire);
+    ir.geometry.bodies[0].visible = Some(true);
+    let body = ir.geometry.bodies[0].id.clone();
+    ir.model
+        .presentation_layers
+        .push(cadmpeg_ir::presentation::PresentationLayer {
+            id: cadmpeg_ir::ids::LayerId::mint("cadir:model:layer#off").expect("identity grammar"),
+            name: "off".to_owned(),
+            parent: None,
+            description: None,
+            visible: Some(false),
+            items: [cadmpeg_ir::presentation::PresentationItem::Body { body }.into()].into(),
+            native_ref: None,
+        });
+    let (decoded, _) = super::written(&ir);
+    assert_eq!(decoded.geometry.bodies[0].visible, Some(false));
+}
+
 #[test]
 fn a_point_with_an_appearance_of_its_own_is_written_as_its_own_object() {
     let mut ir = point_cloud_body(cadmpeg_ir::topology::BodyKind::Wire);
@@ -908,7 +942,7 @@ fn standalone_support_points_and_curves_are_withheld_with_counted_export_loss() 
         .expect("synthetic support fixture is admitted");
     assert!(loss
         .message
-        .starts_with("1 support point record(s) and 1 support curve record(s)"));
+        .starts_with("1 support point record(s), 1 support curve record(s) and 0 support surface"));
     let mut output = Vec::new();
     plan.write_to(&mut output)
         .expect("synthetic support fixture is admitted");
@@ -1245,7 +1279,7 @@ fn composite_breaks_off_by_rounding_take_the_stored_parameters() {
 
 #[test]
 fn composite_whose_pieces_do_not_join_is_written_as_its_pieces() {
-    let ir = free_composite_of_lines(
+    let mut ir = free_composite_of_lines(
         &[
             (
                 "first",
@@ -1262,6 +1296,13 @@ fn composite_whose_pieces_do_not_join_is_written_as_its_pieces() {
         ],
         [0.0, 2.0],
     );
+    // The source can state a piece as a support of the whole curve.
+    ir.geometry.curves[1].source_object = Some(cadmpeg_ir::SourceObjectAssociation {
+        format: cadmpeg_ir::codec_id!("iges"),
+        object_id: cadmpeg_core::nonblank_literal!("D1"),
+        geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Support),
+        instance_path: Vec::new(),
+    });
     let (decoded, losses) = super::written(&ir);
     assert_eq!(decoded.geometry.curves.len(), 2, "{losses:?}");
     let split = crate::loss::RhinoLossCode::WriterCurveSplit
@@ -1277,6 +1318,30 @@ fn composite_whose_pieces_do_not_join_is_written_as_its_pieces() {
         losses
             .iter()
             .all(|loss| !loss.contains("writer.record-omitted")),
+        "{losses:?}"
+    );
+}
+
+#[test]
+fn the_curve_of_a_coedge_is_named_and_is_no_curve_object() {
+    let cube = cadmpeg_ir::examples::unit_cube().expect("the example builds");
+    let mut ir = cube.clone();
+    let mut beside = ir.geometry.curves[0].clone();
+    beside.id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#beside").expect("an identity");
+    ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
+        curve: beside.id.clone(),
+        parameter_range: cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0])
+            .expect("an interval"),
+    });
+    let coedge = ir.geometry.coedges[0].id.to_string();
+    ir.geometry.curves.push(beside);
+    let (decoded, losses) = super::written(&ir);
+    let (plain, _) = super::written(&cube);
+    assert_eq!(decoded.geometry.curves, plain.geometry.curves);
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.starts_with("rhino/writer.value-omitted") && loss.contains(&coedge)),
         "{losses:?}"
     );
 }

@@ -31,6 +31,7 @@ use crate::design::refs::{EntityRef, Member, RecordRef};
 use crate::document::{ArenaHome, ArenaName, CadIr, Topology};
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::index::identities::FastBuildHasher;
+use crate::native_refs;
 use crate::products::RepresentationContent;
 use crate::report::loss::LossNote;
 use crate::schema::{ArenaRecord, EntitySchema};
@@ -38,7 +39,6 @@ use crate::source_fidelity::SourceFidelity;
 use crate::topology::Coedge;
 use crate::unknown::part::GivenUpPart;
 
-mod native_refs;
 mod restate;
 pub(crate) mod stand_in;
 
@@ -677,7 +677,7 @@ fn typed_targets<T: EntitySchema>(
             Ok(())
         })
         .ok()?;
-    native_refs::visit(entity, &mut |target: &str| {
+    native_refs::of_record(entity, &mut |target: &str| {
         if target != entity.identity() {
             name(target);
         }
@@ -1098,6 +1098,7 @@ fn unstate(
 /// different ones.
 fn state_stand_in(ir: &mut CadIr, seed: &Seed) -> Option<(usize, BTreeSet<String>)> {
     let arena = seed.arena.to_string();
+    let fitted = construction_states_a_fit(ir, seed);
     let mut stated = None;
     let mut copies: usize = 0;
     let (mut before, mut after) = (BTreeSet::new(), BTreeSet::new());
@@ -1113,9 +1114,11 @@ fn state_stand_in(ir: &mut CadIr, seed: &Seed) -> Option<(usize, BTreeSet<String
         };
         if record.pointer("/geometry/kind") == Some(&"procedural".into()) {
             form["geometry"] = cadmpeg_core::json!({"kind": "procedural", "value": {
-                "construction": record.pointer("/geometry/value/construction"),
-                "cache": {"kind": "unknown"}
+                "construction": record.pointer("/geometry/value/construction")
             }});
+            if fitted {
+                form["geometry"]["value"]["cache"] = cadmpeg_core::json!({"kind": "unknown"});
+            }
         }
         if *record == form {
             return false;
@@ -1130,6 +1133,31 @@ fn state_stand_in(ir: &mut CadIr, seed: &Seed) -> Option<(usize, BTreeSet<String
         ir.repeated_ids(crate::document::DifferingCopies::Keep);
     }
     Some((left_out, before.difference(&after).cloned().collect()))
+}
+
+/// Whether the construction that the carrier `seed` names states the fit of a
+/// solved cache.
+fn construction_states_a_fit(ir: &CadIr, seed: &Seed) -> bool {
+    let geometry = &ir.geometry;
+    match seed.arena {
+        Arena::Home {
+            home: "geometry",
+            field: "surfaces",
+        } => records(&geometry.surfaces, &seed.id)
+            .iter()
+            .filter_map(|surface| surface.geometry.procedural_construction())
+            .flat_map(|id| records(&geometry.procedural_surfaces, id.as_str()))
+            .any(|construction| construction.cache_fit_tolerance().is_some()),
+        Arena::Home {
+            home: "geometry",
+            field: "curves",
+        } => records(&geometry.curves, &seed.id)
+            .iter()
+            .filter_map(|curve| curve.geometry.procedural_construction())
+            .flat_map(|id| records(&geometry.procedural_curves, id.as_str()))
+            .any(|construction| construction.cache_fit_tolerance().is_some()),
+        _ => false,
+    }
 }
 
 /// Removes every copy of `seed` and releases it, then drops each carrier

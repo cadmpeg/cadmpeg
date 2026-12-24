@@ -7,7 +7,7 @@
 //! the user activates independently of a configuration. A publication is a
 //! named entry point into a scope.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 #[cfg(feature = "schema")]
@@ -103,6 +103,64 @@ impl DesignConfiguration {
             && self.active_arrangements.is_empty()
             && self.materials.is_empty()
     }
+
+    /// The configuration and those it inherits from through `parent`. `held`
+    /// gives the configuration of an id.
+    pub fn chain<'a>(
+        &'a self,
+        held: impl Fn(&ConfigurationId) -> Option<&'a Self>,
+    ) -> ConfigurationChain<'a> {
+        let mut levels = vec![self];
+        let mut seen = HashSet::new();
+        let mut last = self;
+        let end = loop {
+            let Some(parent) = &last.parent else {
+                break ChainEnd::Base;
+            };
+            seen.insert(&last.id);
+            if seen.contains(parent) {
+                break ChainEnd::Cycle(parent);
+            }
+            let Some(next) = held(parent) else {
+                break ChainEnd::Missing(parent);
+            };
+            levels.push(next);
+            last = next;
+        };
+        ConfigurationChain { levels, end }
+    }
+}
+
+/// A configuration and those it inherits from (§5.11, Resolution).
+#[derive(Debug, Clone)]
+pub struct ConfigurationChain<'a> {
+    /// The configuration, then its parent, and so on.
+    pub levels: Vec<&'a DesignConfiguration>,
+    /// Why the chain has no further level.
+    pub end: ChainEnd<'a>,
+}
+
+/// The end of a [`ConfigurationChain`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainEnd<'a> {
+    /// The last level names no parent.
+    Base,
+    /// The last level names a level of the chain.
+    Cycle(&'a ConfigurationId),
+    /// The last level names a configuration that is not held.
+    Missing(&'a ConfigurationId),
+}
+
+impl<'a> ConfigurationChain<'a> {
+    /// The nearest level that is marked: what resolves through it is not
+    /// known.
+    #[must_use]
+    pub fn marked(&self) -> Option<&'a DesignConfiguration> {
+        self.levels
+            .iter()
+            .copied()
+            .find(|level| level.unstated.is_some())
+    }
 }
 
 /// What the overrides that apply where a parameter is read state, beyond the
@@ -129,11 +187,11 @@ impl Stated {
 
 /// The parameters that the definition of `record` reads itself, or `None`
 /// where the definition alone keeps the record's own value from holding, as
-/// [`OwnValues`] states.
+/// [`ParameterCaches`] states.
 fn own_reads<'a>(
     record: &'a DesignParameter,
     stated: Stated,
-    overridden: &dyn Fn(&ParameterId) -> bool,
+    stating: &dyn Fn(&ParameterId) -> Option<&'a ParameterOverride>,
     program: &dyn Fn(&ParameterProgramId) -> Option<&'a ParameterProgram>,
 ) -> Option<Vec<ParameterId>> {
     let mut nodes = Vec::new();
@@ -181,7 +239,7 @@ fn own_reads<'a>(
             match reference.target {
                 RefTarget::External { .. } if stated.occurrences => return None,
                 RefTarget::External { .. } => {}
-                RefTarget::Parameter(target) if overridden(&target) => return None,
+                RefTarget::Parameter(target) if stating(&target).is_some() => return None,
                 RefTarget::Parameter(target) => targets.push(target),
             }
         }
@@ -189,10 +247,12 @@ fn own_reads<'a>(
     Some(targets)
 }
 
-/// Whether the own `value` of a parameter holds where one set of overrides
-/// applies (§5.13): nothing it rests on can differ there from the base.
+/// The caches of parameters where one set of overrides applies (§5.13): the
+/// `value` of the nearest override that states the parameter, else the
+/// parameter's own `value` where it holds, which is where nothing it rests on
+/// can differ from the base.
 ///
-/// It does not hold where the parameter's definition reads, directly or
+/// An own value does not hold where the parameter's definition reads, directly or
 /// through other parameters, an overridden parameter. Where the overrides
 /// state anything it also does not hold where the parameter or one it reads
 /// is `Driven`, is assigned by a `Source` program, or has a `Source`
@@ -203,35 +263,43 @@ fn own_reads<'a>(
 /// does not resolve or print does not let the value hold.
 ///
 /// The definition of each parameter is read once.
-pub(crate) struct OwnValues<'a, 'f> {
+pub(crate) struct ParameterCaches<'a, 'f> {
     stated: Stated,
-    overridden: &'f dyn Fn(&ParameterId) -> bool,
+    stating: &'f dyn Fn(&ParameterId) -> Option<&'a ParameterOverride>,
     parameter: &'f dyn Fn(&ParameterId) -> Option<&'a DesignParameter>,
     program: &'f dyn Fn(&ParameterProgramId) -> Option<&'a ParameterProgram>,
     found: HashMap<&'a ParameterId, bool>,
 }
 
-impl<'a, 'f> OwnValues<'a, 'f> {
-    /// The own values where the overrides that apply state `stated`.
-    /// `overridden` tells whether one of them states a parameter; `parameter`
-    /// and `program` look up records of the design.
+impl<'a, 'f> ParameterCaches<'a, 'f> {
+    /// The caches where the overrides that apply state `stated`. `stating`
+    /// gives the nearest of them that states a parameter; `parameter` and
+    /// `program` look up records of the design.
     pub(crate) fn new(
         stated: Stated,
-        overridden: &'f dyn Fn(&ParameterId) -> bool,
+        stating: &'f dyn Fn(&ParameterId) -> Option<&'a ParameterOverride>,
         parameter: &'f dyn Fn(&ParameterId) -> Option<&'a DesignParameter>,
         program: &'f dyn Fn(&ParameterProgramId) -> Option<&'a ParameterProgram>,
     ) -> Self {
         Self {
             stated,
-            overridden,
+            stating,
             parameter,
             program,
             found: HashMap::new(),
         }
     }
 
+    /// The cache of the parameter `record`.
+    pub(crate) fn of(&mut self, record: &'a DesignParameter) -> Option<&'a ParameterValue> {
+        match (self.stating)(&record.id) {
+            Some(entry) => entry.value.as_ref(),
+            None => record.value.as_ref().filter(|_| self.hold(&record.id)),
+        }
+    }
+
     /// Whether the own value of the parameter `id` holds.
-    pub(crate) fn hold(&mut self, id: &ParameterId) -> bool {
+    fn hold(&mut self, id: &ParameterId) -> bool {
         let Some(record) = (self.parameter)(id) else {
             return false;
         };
@@ -247,7 +315,7 @@ impl<'a, 'f> OwnValues<'a, 'f> {
         let mut failed = Vec::new();
         let mut next = 0;
         while let Some(record) = records.get(next).copied() {
-            let targets = own_reads(record, self.stated, self.overridden, self.program);
+            let targets = own_reads(record, self.stated, self.stating, self.program);
             let holds = targets.is_some_and(|targets| {
                 targets.iter().all(|target| {
                     let Some(read) = (self.parameter)(target) else {

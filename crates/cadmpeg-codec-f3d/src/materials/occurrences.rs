@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{AppearanceBinding, AppearancePrecedence, AppearanceTarget};
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::ids::{AppearanceId, BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::references::InstanceTarget;
@@ -727,7 +727,7 @@ pub(crate) fn bind(
         .iter()
         .map(|appearance| (appearance.id.clone(), appearance.base_color))
         .collect::<HashMap<_, _>>();
-    let mut whole_bodies = BTreeMap::new();
+    let mut whole_bodies = HashSet::new();
     let mut bindings = Vec::new();
     for (body, shown) in by_body {
         let [(_, _, first), rest @ ..] = shown.as_slice() else {
@@ -736,7 +736,7 @@ pub(crate) fn bind(
         let uniform = instances.get(body) == Some(&shown.len())
             && rest.iter().all(|(_, _, appearance)| appearance == first);
         if uniform {
-            whole_bodies.insert(body.clone(), first.clone());
+            whole_bodies.insert(body.clone());
         }
         let stated = if uniform { 1 } else { shown.len() };
         for (path, record, appearance) in shown.into_iter().take(stated) {
@@ -768,7 +768,7 @@ pub(crate) fn bind(
         let AppearanceTarget::Body(body) = &binding.target.entity else {
             return true;
         };
-        if binding.target.path.is_some() || !whole_bodies.contains_key(body) {
+        if binding.target.path.is_some() || !whole_bodies.contains(body) {
             return true;
         }
         replaced
@@ -787,15 +787,13 @@ pub(crate) fn bind(
             binding.channels.clone_from(&material.channels);
         }
     }
+    // A display colour that repeats that of the material leaves with it.
     for body in &mut ir.geometry.bodies {
-        let Some(appearance) = whole_bodies.get(&body.id) else {
-            continue;
-        };
         let material = replaced
             .get(&body.id)
             .and_then(|binding| base_colors.get(&binding.appearance).copied().flatten());
-        if body.color == material {
-            body.color = base_colors.get(appearance).copied().flatten();
+        if material.is_some() && body.color == material {
+            body.color = None;
         }
     }
     ir.model.appearance_bindings.extend(bindings);
@@ -814,14 +812,9 @@ pub(crate) fn bind(
 }
 
 fn occurrence_path(path: &[&OccurrenceId]) -> OccurrencePath {
-    OccurrencePath(
-        path.iter()
-            .map(|occurrence| PathStep {
-                occurrence: StepRef::Occurrence((*occurrence).clone()),
-                configuration: None,
-            })
-            .collect(),
-    )
+    path.iter()
+        .map(|occurrence| (*occurrence).clone())
+        .collect()
 }
 
 #[cfg(test)]

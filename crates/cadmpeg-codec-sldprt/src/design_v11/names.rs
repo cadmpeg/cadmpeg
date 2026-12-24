@@ -33,6 +33,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{
@@ -56,12 +57,12 @@ pub(in crate::design_v11) mod class {
     /// `moFromSktEnt3IntSurfIdRep_c`: the same, with two fields more.
     pub(in crate::design_v11) const FROM_SKETCH_ENTITY_3INT: u32 = 83;
     /// `moEndFaceSurfIdRep_c`: a cap, by its end (0 start, 1 end) and region.
-    pub(super) const END_FACE: u32 = 40;
+    pub(in crate::design_v11) const END_FACE: u32 = 40;
     /// `moEndFace3IntSurfIdRep_c`: the same, with a zero field after them;
     /// what a nonzero third field states is not established.
-    pub(super) const END_FACE_3INT: u32 = 81;
+    pub(in crate::design_v11) const END_FACE_3INT: u32 = 81;
     /// `moFilletSurfIdRep_c`: a fillet or chamfer face, by its ordinal.
-    pub(super) const FILLET: u32 = 72;
+    pub(in crate::design_v11) const FILLET: u32 = 72;
     /// `moSurfaceIdRep_c`: the four-word set of a feature's faces.
     pub(super) const SURFACE: u32 = 36;
     /// `moWzdHoleSurfIdRep_c`: a face that a Hole Wizard operation makes.
@@ -138,6 +139,8 @@ enum Copies {
     Steps,
     /// The offset faces of a shell.
     Offsets,
+    /// The faces of the bodies that a split parts from the body it divides.
+    Pieces,
 }
 
 impl Copies {
@@ -153,6 +156,7 @@ impl Copies {
             "moCirPattern_c" => Self::Circular,
             "moMoveCopyBody_c" if body_copies(record).is_some_and(|count| count > 0) => Self::Steps,
             "moShell_c" => Self::Offsets,
+            "moSplit_c" => Self::Pieces,
             _ => return None,
         })
     }
@@ -219,9 +223,12 @@ impl<'a> Names<'a> {
                 .or_insert(producer);
         }
         let records = histories.iter().flat_map(|history| &history.features);
-        let copies = records
-            .filter_map(|record| Some((record.source_value()?, Copies::of(record)?)))
-            .collect();
+        let copies = unique_index(
+            records.filter_map(|record| Some((record.source_value()?, Copies::of(record)))),
+        )
+        .into_iter()
+        .filter_map(|(source, copies)| Some((source, copies??)))
+        .collect();
         let linked = histories.iter().flat_map(|history| &history.features);
         let linked = linked
             .filter(|record| {
@@ -481,6 +488,17 @@ impl<'a> Names<'a> {
                     index: None,
                 });
             }
+            if copies == Copies::Pieces {
+                let (code::COPY, &[piece]) = (code, words) else {
+                    return None;
+                };
+                return Some(TopoName::Split {
+                    feature: Some(feature.clone()),
+                    from: of,
+                    piece: Some(piece),
+                    side: None,
+                });
+            }
             return Some(TopoName::Instance {
                 feature: feature.clone(),
                 instance: copies.instance(code, words)?,
@@ -678,6 +696,7 @@ mod tests {
             (Copies::Circular, 124, &[1, 2], None),
             (Copies::Steps, 53, &[1], Some(vec![1])),
             (Copies::Steps, 56, &[], None),
+            (Copies::Pieces, 59, &[], None),
         ] {
             let mut names = names(&feature, Vec::new());
             let producer = Producer::Feature(copier.clone());
@@ -702,6 +721,12 @@ mod tests {
         assert!(matches!(
             names.face(&wrapped(65, &[]), |_| true),
             Some(TopoName::Generated { role: None, index: None, generator: Some(Generator::Entity(from)), .. })
+                if Some(&*from) == names.face(&of, |_| true).as_ref()
+        ));
+        names.copies.insert(46, Copies::Pieces);
+        assert!(matches!(
+            names.face(&wrapped(53, &[2]), |_| true),
+            Some(TopoName::Split { feature: Some(_), piece: Some(2), side: None, from })
                 if Some(&*from) == names.face(&of, |_| true).as_ref()
         ));
     }

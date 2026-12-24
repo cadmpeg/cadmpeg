@@ -2,6 +2,7 @@
 #![deny(clippy::disallowed_methods)]
 //! Fusion ASM construction-history record shapes.
 
+use cadmpeg_asm::history::StateLinks;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use serde::{Deserialize, Serialize};
@@ -273,6 +274,17 @@ pub(crate) struct AsmDeltaState {
     pub(crate) transition: Option<AsmHistoricalTransition>,
 }
 
+impl AsmDeltaState {
+    /// The node links of the state.
+    pub(crate) fn links(&self) -> StateLinks {
+        StateLinks {
+            node_index: self.node_index,
+            previous_ref: self.previous_ref,
+            next_ref: self.next_ref,
+        }
+    }
+}
+
 /// Whether a serialized field still holds its default.
 pub(crate) fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
@@ -465,80 +477,6 @@ const SORTED_UNKNOWN: u8 = 0;
 const SORTED_NO: u8 = 1;
 const SORTED_YES: u8 = 2;
 
-pub(crate) trait PrimaryKey {
-    fn primary_key(&self) -> i64;
-}
-
-impl PrimaryKey for AsmHistoricalCurveAxis {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.curve
-    }
-}
-
-impl PrimaryKey for AsmHistoricalCylinder {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.surface
-    }
-}
-
-impl PrimaryKey for AsmHistoricalPlane {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.surface
-    }
-}
-
-impl PrimaryKey for AsmHistoricalPoint {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.point
-    }
-}
-
-impl PrimaryKey for AsmHistoricalEdgeSample {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.edge
-    }
-}
-
-impl PrimaryKey for AsmHistoricalRelation {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.owner_ref
-    }
-}
-
-impl PrimaryKey for AsmHistoricalCoedge {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.coedge
-    }
-}
-
-impl PrimaryKey for AsmHistoricalEdge {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.edge
-    }
-}
-
-impl PrimaryKey for AsmHistoricalCarrierBinding {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.entity
-    }
-}
-
-impl PrimaryKey for AsmHistoricalOptionalCarrierBinding {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.entity
-    }
-}
-
 struct SharedVecInner<T> {
     data: Vec<T>,
     sorted: std::sync::atomic::AtomicU8,
@@ -618,6 +556,39 @@ impl<T> SharedVec<T> {
     pub(crate) fn is_empty(&self) -> bool {
         self.0.data.is_empty()
     }
+
+    #[inline]
+    pub(crate) fn is_unique(&self) -> bool {
+        std::sync::Arc::strong_count(&self.0) == 1
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn arc_ptr_eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    #[inline]
+    pub(crate) fn as_slice(&self) -> &[T] {
+        self.0.data.as_slice()
+    }
+
+    #[inline]
+    pub(crate) fn get_mut_unique(&mut self) -> Option<&mut Vec<T>> {
+        let inner = std::sync::Arc::get_mut(&mut self.0)?;
+        inner
+            .sorted
+            .store(SORTED_UNKNOWN, std::sync::atomic::Ordering::Relaxed);
+        Some(&mut inner.data)
+    }
+
+    #[inline]
+    pub(crate) fn replace_vec(&mut self, data: Vec<T>) {
+        self.0 = std::sync::Arc::new(SharedVecInner {
+            data,
+            sorted: std::sync::atomic::AtomicU8::new(SORTED_UNKNOWN),
+        });
+    }
 }
 
 impl<T: Clone> SharedVec<T> {
@@ -642,14 +613,16 @@ impl<T: Clone> SharedVec<T> {
     }
 }
 
-impl<T: PrimaryKey> SharedVec<T> {
+impl<T: AsmHistoricalRow> SharedVec<T> {
+    /// Whether the rows are in key order. The rows remember the answer until
+    /// they change.
     #[inline]
-    pub(crate) fn is_sorted_by_primary_key(&self) -> bool {
+    pub(crate) fn in_key_order(&self) -> bool {
         match self.0.sorted.load(std::sync::atomic::Ordering::Relaxed) {
             SORTED_YES => true,
             SORTED_NO => false,
             _ => {
-                let sorted = self.0.data.is_sorted_by_key(PrimaryKey::primary_key);
+                let sorted = self.0.data.is_sorted_by_key(T::key);
                 self.0.sorted.store(
                     if sorted { SORTED_YES } else { SORTED_NO },
                     std::sync::atomic::Ordering::Relaxed,
@@ -798,20 +771,144 @@ impl AsmHistoricalRow for AsmHistoricalEnvelope {
     }
 }
 
+/// Shared immutable text payload backed by `Arc<str>`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct SharedStr(Arc<str>);
+
+impl SharedStr {
+    #[inline]
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Default for SharedStr {
+    fn default() -> Self {
+        Self(Arc::from(""))
+    }
+}
+
+impl std::ops::Deref for SharedStr {
+    type Target = str;
+
+    #[inline]
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for SharedStr {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for SharedStr {
+    #[inline]
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for SharedStr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<&str> for SharedStr {
+    #[inline]
+    fn from(value: &str) -> Self {
+        Self(Arc::from(value))
+    }
+}
+
+impl From<String> for SharedStr {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(Arc::from(value))
+    }
+}
+
+impl From<Arc<str>> for SharedStr {
+    #[inline]
+    fn from(value: Arc<str>) -> Self {
+        Self(value)
+    }
+}
+
+impl PartialEq<str> for SharedStr {
+    #[inline]
+    fn eq(&self, other: &str) -> bool {
+        &*self.0 == other
+    }
+}
+
+impl PartialEq<&str> for SharedStr {
+    #[inline]
+    fn eq(&self, other: &&str) -> bool {
+        &*self.0 == *other
+    }
+}
+
+impl PartialEq<String> for SharedStr {
+    #[inline]
+    fn eq(&self, other: &String) -> bool {
+        &*self.0 == other.as_str()
+    }
+}
+
+impl Serialize for SharedStr {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for SharedStr {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self::from)
+    }
+}
+
+mod arc_i64_slice_serde {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::sync::Arc;
+
+    pub(super) fn serialize<S: Serializer>(
+        value: &Arc<[i64]>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value.as_ref().serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Arc<[i64]>, D::Error> {
+        Vec::<i64>::deserialize(deserializer).map(Arc::from)
+    }
+}
+
 /// One persistent tag group attached to a historical face or edge revision.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct AsmHistoricalPersistentSubentityTag {
     pub(crate) entity_kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind,
     pub(crate) entity_ref: i64,
     pub(crate) selector: i64,
-    pub(crate) token: String,
+    pub(crate) token: SharedStr,
     #[serde(default, skip_serializing_if = "is_default")]
     pub(crate) token_integer: u32,
     /// The word after the Design references, which separates groups with one
     /// token and the same references. Envelope version 2 stores none.
     #[serde(default, skip_serializing_if = "is_default")]
     pub(crate) discriminator: u32,
-    pub(crate) design_references: Vec<i64>,
+    #[serde(with = "arc_i64_slice_serde")]
+    pub(crate) design_references: Arc<[i64]>,
     pub(crate) ordinal: u32,
 }
 
@@ -899,30 +996,118 @@ pub(crate) struct AsmHistoricalPoint {
     pub(crate) position: Point3,
 }
 
+/// Out-of-line interval box and carrier curve for a historical edge sample.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct AsmHistoricalEdgeSampleExtra {
+    pub(crate) bounds: Option<[Point3; 2]>,
+    pub(crate) carrier: Option<HistoricalEdgeCarrier>,
+}
+
 /// Carrier midpoint, unit tangent, box of evaluated interval samples, and the
 /// carrier curve with the edge's interval on it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AsmHistoricalEdgeSample {
     pub(crate) edge: i64,
     pub(crate) interior: Point3,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_edge_sample_tangent"
-    )]
     pub(crate) tangent: Option<Vector3>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_edge_sample_bounds"
-    )]
-    pub(crate) bounds: Option<[Point3; 2]>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_edge_sample_carrier"
-    )]
-    pub(crate) carrier: Option<HistoricalEdgeCarrier>,
+    extra: Option<Box<AsmHistoricalEdgeSampleExtra>>,
+}
+
+impl AsmHistoricalEdgeSample {
+    /// Builds a historical edge sample, storing optional bounds and carrier out of line.
+    pub(crate) fn new(
+        edge: i64,
+        interior: Point3,
+        tangent: Option<Vector3>,
+        bounds: Option<[Point3; 2]>,
+        carrier: Option<HistoricalEdgeCarrier>,
+    ) -> Self {
+        let extra = if bounds.is_some() || carrier.is_some() {
+            Some(Box::new(AsmHistoricalEdgeSampleExtra { bounds, carrier }))
+        } else {
+            None
+        };
+        Self {
+            edge,
+            interior,
+            tangent,
+            extra,
+        }
+    }
+
+    /// Builds a compact historical edge sample without bounds or carrier.
+    pub(crate) fn compact(edge: i64, interior: Point3, tangent: Option<Vector3>) -> Self {
+        Self {
+            edge,
+            interior,
+            tangent,
+            extra: None,
+        }
+    }
+
+    /// Optional interval sample box.
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn bounds(&self) -> Option<&[Point3; 2]> {
+        self.extra.as_ref().and_then(|extra| extra.bounds.as_ref())
+    }
+
+    /// Optional carrier curve and parameter interval.
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn carrier(&self) -> Option<&HistoricalEdgeCarrier> {
+        self.extra.as_ref().and_then(|extra| extra.carrier.as_ref())
+    }
+}
+
+impl Serialize for AsmHistoricalEdgeSample {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let bounds = self.extra.as_ref().and_then(|extra| extra.bounds.as_ref());
+        let carrier = self.extra.as_ref().and_then(|extra| extra.carrier.as_ref());
+        let count = 2
+            + usize::from(self.tangent.is_some())
+            + usize::from(bounds.is_some())
+            + usize::from(carrier.is_some());
+        let mut state = serializer.serialize_struct("AsmHistoricalEdgeSample", count)?;
+        state.serialize_field("edge", &self.edge)?;
+        state.serialize_field("interior", &self.interior)?;
+        if let Some(tangent) = &self.tangent {
+            state.serialize_field("tangent", tangent)?;
+        }
+        if let Some(bounds) = bounds {
+            state.serialize_field("bounds", bounds)?;
+        }
+        if let Some(carrier) = carrier {
+            state.serialize_field("carrier", carrier)?;
+        }
+        state.end()
+    }
+}
+
+#[derive(Deserialize)]
+struct AsmHistoricalEdgeSampleWire {
+    edge: i64,
+    interior: Point3,
+    #[serde(default, deserialize_with = "deserialize_edge_sample_tangent")]
+    tangent: Option<Vector3>,
+    #[serde(default, deserialize_with = "deserialize_edge_sample_bounds")]
+    bounds: Option<[Point3; 2]>,
+    #[serde(default, deserialize_with = "deserialize_edge_sample_carrier")]
+    carrier: Option<HistoricalEdgeCarrier>,
+}
+
+impl<'de> Deserialize<'de> for AsmHistoricalEdgeSample {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = AsmHistoricalEdgeSampleWire::deserialize(deserializer)?;
+        Ok(Self::new(
+            wire.edge,
+            wire.interior,
+            wire.tangent,
+            wire.bounds,
+            wire.carrier,
+        ))
+    }
 }
 
 /// Carrier of one historical edge: a curve that holds no arena references,
@@ -2181,6 +2366,9 @@ pub(crate) use chain::AsmStateSnapshot;
 pub(crate) use chain::{CachedRecordArchive, FamilySlots, HeldTopologies, MaterializedTopologies};
 pub(crate) mod archive;
 pub(crate) mod chain;
+pub(crate) mod face_points;
 pub(crate) mod fast_map;
+pub(crate) mod framing;
+pub(crate) mod keyed_rows;
 pub(crate) mod states;
 pub(crate) mod tail;

@@ -202,6 +202,27 @@ fn decode_two_curves_in_version(
     )
 }
 
+#[test]
+fn a_curve_reads_its_identities_beside_another_property() {
+    let plain = curve_record(7);
+    let extended = crate::test_support::with_another_property(&plain, 21);
+    let read = |record: &[u8]| {
+        let mut bytes = record.to_vec();
+        bytes.extend(curve_record(8));
+        let (curves, _, given_up) = decode_two_curves(&bytes, record.len(), [7, 8]);
+        assert_eq!(given_up.len(), 0);
+        curves.into_iter().next().unwrap()
+    };
+    let expected = read(&plain);
+    let curve = read(&extended);
+    assert_eq!(
+        (curve.primary_id, curve.secondary_id),
+        (expected.primary_id, 0)
+    );
+    assert!(expected.geometry.is_some());
+    assert_eq!(curve.geometry, expected.geometry);
+}
+
 fn marked_slot(record_index: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     crate::test_support::push_marked_reference(&mut bytes, record_index);
@@ -218,7 +239,8 @@ fn inline_typed_slot(record_index: u32, guid: &str) -> Vec<u8> {
 }
 
 /// Encodes point-reference slots, the versioned base-member head, a counted
-/// reference list, and the 22-byte display tail.
+/// reference list, and the 22-byte display tail. A fixed curve has the display
+/// colour of the fixed state.
 fn curve_members_bytes(
     version: u32,
     slots: &[u32],
@@ -282,7 +304,10 @@ fn curve_members_after_slots(
         out.extend_from_slice(reference);
     }
     out.push(projected);
-    out.extend_from_slice(&[0; 12]);
+    let green = if fixed == 1 { 0.4f32 } else { 0.0 };
+    for channel in [0.0, green, 0.0] {
+        out.extend_from_slice(&channel.to_le_bytes());
+    }
     out.extend_from_slice(&1.0f32.to_le_bytes());
     out.extend_from_slice(&1.0f32.to_le_bytes());
     out.push(0);
@@ -376,6 +401,44 @@ fn a_circular_curve_reads_its_fixed_byte_in_each_version() {
                 assert_eq!(curve.fixed, Some(fixed == 1), "{case}");
                 assert!(losses.is_empty(), "{case}: {losses:?}");
             }
+        }
+    }
+}
+
+#[test]
+fn a_fixed_byte_with_another_display_colour_keeps_its_assumed_loss() {
+    use crate::loss::F3dLossCode;
+    let line = curve_record(41);
+    let mut arc = curve_record_head("256", 41, 41);
+    for value in ARC_VALUES {
+        arc.extend_from_slice(&value.to_le_bytes());
+    }
+    let types = [
+        (
+            line,
+            super::super::CURRENT_SKETCH_LINE_TYPE,
+            &[10, 11][..],
+            F3dLossCode::SketchFixedLineAssumed,
+        ),
+        (
+            arc,
+            super::super::CURRENT_SKETCH_CIRCULAR_TYPE,
+            &[10, 11, 12],
+            F3dLossCode::SketchFixedArcAssumed,
+        ),
+    ];
+    for (head, class, slots, code) in types {
+        for (fixed, green, charged) in [(1, 0.4f32, false), (1, 0.5, true), (0, 0.5, false)] {
+            let mut tail = curve_members_bytes(9, slots, &[], 0, fixed, 1);
+            let channel = tail.len() - 22 + 5;
+            tail[channel..channel + 4].copy_from_slice(&green.to_le_bytes());
+            let mut bytes = head.clone();
+            bytes.extend_from_slice(&tail);
+            let (curves, losses, _) = decode_curve_records(&bytes, class, Some(9), &[(41, 0)]);
+            assert_eq!(curves[0].fixed, Some(fixed == 1));
+            let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
+            let expected = code.kind();
+            assert_eq!(codes, if charged { vec![&expected] } else { vec![] });
         }
     }
 }

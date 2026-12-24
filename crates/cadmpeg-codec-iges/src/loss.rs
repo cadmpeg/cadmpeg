@@ -201,6 +201,9 @@ cadmpeg_ir::loss_codes! {
     /// The faces of a sheet shell that no shared edge or vertex joins were
     /// written as one shell for each joined group.
     WriterShellSplit => "writer.shell-split",
+    /// A loop was written with coedges that do not meet end to end, in the
+    /// order the document lists them.
+    WriterFaceLoopsUnchained => "writer.face-loops-unchained",
     /// An open edge with no stated range was written over one of several
     /// ranges its vertices bound, or between its vertices' feet on its curve.
     WriterEdgeRangeAssumed => "writer.edge-range-assumed",
@@ -229,6 +232,8 @@ cadmpeg_ir::loss_codes! {
     /// A face name is not written: its Type 143 or 144 states the sheet body
     /// name, or a Type 406 Form 15 cannot encode it.
     WriterFaceNameNotRepresented => "writer.face-name-not-represented",
+    /// A primitive, swept or Boolean solid stays a native record with no body.
+    CsgSolidUnsynthesized => "csg.solid-unsynthesized",
     }
 }
 
@@ -250,6 +255,7 @@ impl IgesLossCode {
             | Self::EntityOutsideEnvelope
             | Self::EntityNotProjected
             | Self::GeometryNotProjected
+            | Self::CsgSolidUnsynthesized
             | Self::ParameterLiteralUnusable
             | Self::SplineClaimRecovered
             | Self::BoundaryPcurveOutsideSupportDomain
@@ -323,6 +329,7 @@ impl IgesLossCode {
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
+            | Self::WriterFaceLoopsUnchained
             | Self::ProjectionInvalid
             | Self::FaceNameAmbiguous
             | Self::WriterFaceNameNotRepresented => Severity::Warning,
@@ -339,6 +346,7 @@ impl IgesLossCode {
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
+            | Self::WriterFaceLoopsUnchained
             | Self::WriterLoopClassificationOmitted
             | Self::WriterUnownedTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
             Self::WriterEdgeRangeAssumed | Self::WriterSplineClaimAssumed => {
@@ -396,6 +404,7 @@ impl IgesLossCode {
             Self::CompositeCarrierDegraded
             | Self::GlobalLengthUnitUnresolved
             | Self::GeometryNotProjected
+            | Self::CsgSolidUnsynthesized
             | Self::WriterSupportGeometryNotRepresented
             | Self::WriterFreeGeometryOmitted
             | Self::WriterDuplicateCarrierOmitted
@@ -563,6 +572,7 @@ mod tests {
                 "writer.open-shell-unjoined",
                 "writer.solid-unjoined",
                 "writer.shell-split",
+                "writer.face-loops-unchained",
                 "writer.edge-range-assumed",
                 "writer.pcurve-omitted",
                 "writer.unowned-topology-omitted",
@@ -574,6 +584,7 @@ mod tests {
                 "projection.invalid",
                 "presentation.face-name-ambiguous",
                 "writer.face-name-not-represented",
+                "csg.solid-unsynthesized",
             ]
         );
     }

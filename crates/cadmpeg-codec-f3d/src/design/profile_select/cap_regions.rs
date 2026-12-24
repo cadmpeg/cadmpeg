@@ -30,26 +30,30 @@ pub(super) mod joined;
 pub(super) mod overlap;
 pub(super) mod spatial;
 
-use crate::history_records::sole_relation_members;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::planar::segment::point_chord_distance;
+use cadmpeg_ir::math::planar::{encloses, ray_crosses};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::ResolvedProfileSelection;
 use crate::design::geometry::{
     atomic_sketch_regions, atomic_sketch_regions_cached, boundary_use_carrier,
     boundary_use_carrier_indexed, boundary_use_samples, boundary_use_samples_indexed,
-    point_in_polygon, profile_loop_contains_points, AtomicSketchRegion, BoundaryCarrier,
-    ProfileGeometryWork,
+    profile_loop_contains_points, AtomicSketchRegion, BoundaryCarrier, ProfileGeometryWork,
 };
+use crate::history_records::fast_map::FastMap;
+use crate::history_records::keyed_rows::{KeyedRows, Several};
 use crate::history_records::{
-    AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPlane,
-    AsmHistoricalTopology, AsmHistory,
+    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
+    AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalEdgeSample,
+    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
+    AsmHistoricalRelation, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
 };
 
 /// Line segments one full circle or arc of a cap boundary is drawn with.
@@ -503,7 +507,7 @@ impl<'a> ScanRing<'a> {
     fn contains(&self, point: Point2) -> bool {
         let mut inside = false;
         self.visit_row(point.v, |start, end| {
-            inside ^= crate::design::geometry::ray_crosses(point, start, end);
+            inside ^= ray_crosses(point, start, end);
         });
         inside
     }
@@ -561,7 +565,9 @@ impl Cap {
         self.loops
             .iter()
             .zip(&self.loop_bounds)
-            .filter(|(ring, ring_box)| ring_box.contains(point) && point_in_polygon(point, ring))
+            .filter(|(ring, ring_box)| {
+                ring_box.contains(point) && encloses(ring.iter().copied(), point)
+            })
             .count()
             % 2
             == 1
@@ -736,40 +742,26 @@ struct Sampled<'a> {
     nested: Vec<usize>,
 }
 
-/// The regions the cap of the transition from `previous_state_id` to
-/// `state_id` proves, when `current` covers other regions or is unknown.
+/// The regions the cap of the step to the first of `state_ids` from the second
+/// proves, when `current` covers other regions or is unknown.
 /// `None` when the cap proves nothing, or proves `current`.
 pub(super) fn cap_profile_selection(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
-    state_id: i64,
-    previous_state_id: i64,
+    state_ids: (i64, i64),
     current: Option<&ResolvedProfileSelection>,
     end: Option<f64>,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
     let entities = resolution.entities;
-    let histories = resolution.histories;
     let tolerance = resolution.linear_tolerance;
     let work = resolution.profile_work;
     let ctx = resolution.ctx;
-    let Some((topology, state)) = unique_state(histories, state_id) else {
+    let Some(step) = Step::of(resolution.histories, state_ids) else {
         return Ok(None);
     };
-    let topology = &*topology;
-    let Some(transition) = state.transition.as_ref() else {
-        return Ok(None);
-    };
-    if transition.previous_state_id != Some(previous_state_id) {
-        return Ok(None);
-    }
     let frame = PlaneFrame::of_sketch(sketch);
-    let Some((far, caps)) = far_caps(
-        &frame,
-        topology,
-        &transition.topology.faces.inserted,
-        end,
-        tolerance,
-    ) else {
+    let inserted = &step.transition.topology.faces.inserted;
+    let Some((far, caps)) = far_caps(&frame, &step.after, inserted, end, tolerance) else {
         return Ok(None);
     };
     let Some(regions) = atomic_sketch_regions(sketch, entities, tolerance, work, ctx)? else {
@@ -802,16 +794,10 @@ pub(super) fn cap_profile_selection(
     selected.sort_unstable();
     // A far face over material the plane already held is what a cut left, not
     // what the transition selected.
-    let Some((before, _)) = unique_state(histories, previous_state_id) else {
+    let Some(before) = step.before() else {
         return Ok(None);
     };
-    let before = &*before;
-    let Some(planes) = changed_planes(
-        sketch,
-        (before, topology),
-        &transition.topology.faces,
-        tolerance,
-    ) else {
+    let Some(planes) = step.changed_planes(&before, sketch, tolerance) else {
         return Ok(None);
     };
     if planes
@@ -853,36 +839,14 @@ pub(super) fn after_state_cap_offsets(
     travel: &crate::design::extrude_travel::ExtrudeTravel,
 ) -> Option<Vec<f64>> {
     use crate::design::extrude_travel::{TravelSides, TravelStart};
-    let start = match travel.start {
-        TravelStart::ProfilePlane => 0.0,
-        TravelStart::Offset(offset) => offset,
-        TravelStart::Faces { .. } => return Some(Vec::new()),
-        TravelStart::Unread => return None,
-    };
-    match &travel.sides {
-        TravelSides::Symmetric(end) => {
-            let half = end.blind()? / 2.0;
-            Some(vec![-half, half])
-        }
-        TravelSides::One(end) => {
-            let mut offsets = vec![start];
-            if let Some(distance) = end
-                .blind()
-                .zip(travel.sign())
-                .map(|(distance, sign)| distance * sign)
-            {
-                offsets.push(start + distance);
-            }
-            Some(offsets)
-        }
-        TravelSides::Two(first, second) => {
-            let sign = travel.sign()?;
-            Some(vec![
-                start + sign * first.blind()?,
-                start - sign * second.blind()?,
-            ])
-        }
-        TravelSides::Unread => None,
+    if matches!(travel.start, TravelStart::Faces { .. }) {
+        return Some(Vec::new());
+    }
+    let start = travel.start_height()?;
+    match (travel.heights(), &travel.sides) {
+        (Some(heights), _) => Some(heights.to_vec()),
+        (None, TravelSides::One(_)) => Some(vec![start]),
+        (None, _) => None,
     }
 }
 
@@ -1042,12 +1006,11 @@ pub(super) fn after_state_selection_with_fallback(
     };
     let frame = PlaneFrame::of_sketch(sketch);
     let tolerance = resolution.linear_tolerance;
-    let index = HistoricalTopologyIndex::planes_only(&topology);
+    let index = HistoricalTopologyIndex::new(&topology);
     let mut at_offsets = Vec::new();
     let mut other_parallel = Vec::new();
     for face in &topology.face_surfaces {
-        let ParallelPlane::At(origin) = parallel_plane_indexed(&index, face.entity, frame.normal)
-        else {
+        let ParallelPlane::At(origin) = parallel_plane(&index, face.entity, frame.normal) else {
             continue;
         };
         if offsets.is_empty()
@@ -1127,14 +1090,13 @@ pub(super) fn after_state_selection_with_fallback(
     }
     let sketch_bounds =
         (bounds_valid && sketch_bounds.is_finite()).then(|| sketch_bounds.expanded(tolerance));
-    let index = HistoricalTopologyIndex::with_planes(&topology, index);
 
     let evaluate_faces = |faces: &[i64]| -> Result<CapEval, CodecError> {
         let mut chosen = None;
         let mut carrier_assumed = false;
         let mut outline_assumed = false;
         for &face_entity in faces {
-            let Some(cap) = face_cap_reading_indexed(&frame, &index, face_entity, tolerance) else {
+            let Some(cap) = face_cap_reading(&frame, &index, face_entity, tolerance) else {
                 continue;
             };
             if let Some(bounds) = sketch_bounds {
@@ -1214,15 +1176,8 @@ pub(super) fn after_state_selection_with_fallback(
         outline_assumed,
         ..
     } = eval;
-    let island_absence_assumed = chosen.as_ref().is_some_and(|selected| {
-        selected
-            .iter()
-            .any(|index| sampled[*index].region.island_absence_assumed)
-    });
-    let result = chosen.and_then(|selected| trimmed_selection(&sampled, &selected, tolerance));
-    if result.is_some() && island_absence_assumed {
-        resolution.profile_work.note_island_absence_assumed();
-    }
+    let work = resolution.profile_work;
+    let result = chosen.and_then(|selected| chosen_regions(&sampled, &selected, tolerance, work));
     if result.is_some() && carrier_assumed {
         resolution.profile_work.note_cap_carrier_assumed();
     }
@@ -1239,6 +1194,32 @@ struct PlaneSides {
     offset: f64,
     before: Vec<Cap>,
     after: Vec<Cap>,
+}
+
+impl PlaneSides {
+    /// Whether the plane held material over `point` before the transition.
+    fn held(&self, point: Point2) -> bool {
+        self.before.iter().any(|cap| cap.contains(point))
+    }
+
+    /// Whether the plane holds material over `point` after the transition.
+    fn holds(&self, point: Point2) -> bool {
+        self.after.iter().any(|cap| cap.contains(point))
+    }
+
+    fn changed(&self, point: Point2) -> bool {
+        self.held(point) != self.holds(point)
+    }
+
+    /// The regions over which the transition changed the material.
+    fn changed_regions(&self, sampled: &[Sampled<'_>]) -> Vec<usize> {
+        sampled
+            .iter()
+            .enumerate()
+            .filter(|(_, region)| self.changed(region.point))
+            .map(|(index, _)| index)
+            .collect()
+    }
 }
 
 /// The planes parallel to the sketch that the transition from `before` to
@@ -1272,13 +1253,13 @@ fn changed_planes_with_gaps(
     for (topology, changed, is_before) in sides {
         let index = HistoricalTopologyIndex::new(topology);
         for face in changed {
-            let point = match parallel_plane_indexed(&index, *face, frame.normal) {
+            let point = match parallel_plane(&index, *face, frame.normal) {
                 ParallelPlane::At(point) => point,
                 ParallelPlane::Elsewhere => continue,
                 ParallelPlane::Unreadable => return None,
             };
             let offset = frame.height(point);
-            let Some(cap) = face_cap_indexed(&frame, &index, *face, tolerance) else {
+            let Some(cap) = face_cap(&frame, &index, *face, tolerance) else {
                 incomplete.push(offset);
                 continue;
             };
@@ -1323,18 +1304,10 @@ fn changed_planes_with_gaps(
 pub(super) fn removed_profile_selection(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
-    state_id: i64,
-    previous_state_id: i64,
+    state_ids: (i64, i64),
     current: Option<&ResolvedProfileSelection>,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
-    removed_regions(
-        sketch,
-        resolution,
-        state_id,
-        previous_state_id,
-        current,
-        false,
-    )
+    removed_regions(sketch, resolution, state_ids, current, false)
 }
 
 /// The regions a Cut removed from the changed planes, whatever curves bound
@@ -1348,18 +1321,10 @@ pub(super) fn removed_profile_selection(
 pub(super) fn removed_regions_beyond_profile(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
-    state_id: i64,
-    previous_state_id: i64,
+    state_ids: (i64, i64),
     current: Option<&ResolvedProfileSelection>,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
-    removed_regions(
-        sketch,
-        resolution,
-        state_id,
-        previous_state_id,
-        current,
-        true,
-    )
+    removed_regions(sketch, resolution, state_ids, current, true)
 }
 
 /// The profile loops a stored profile reading names: its loops, or the outer
@@ -1385,8 +1350,7 @@ fn stored_profile_loops(current: &ResolvedProfileSelection) -> Option<Vec<u32>> 
 fn removed_regions(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
-    state_id: i64,
-    previous_state_id: i64,
+    state_ids: (i64, i64),
     current: Option<&ResolvedProfileSelection>,
     beyond_profile: bool,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
@@ -1410,26 +1374,13 @@ fn removed_regions(
     let tolerance = resolution.linear_tolerance;
     let work = resolution.profile_work;
     let ctx = resolution.ctx;
-    let Some((after, state)) = unique_state(resolution.histories, state_id) else {
+    let Some(step) = Step::of(resolution.histories, state_ids) else {
         return Ok(None);
     };
-    let after = &*after;
-    let Some(transition) = state.transition.as_ref() else {
+    let Some(before) = step.before() else {
         return Ok(None);
     };
-    if transition.previous_state_id != Some(previous_state_id) {
-        return Ok(None);
-    }
-    let Some((before, _)) = unique_state(resolution.histories, previous_state_id) else {
-        return Ok(None);
-    };
-    let before = &*before;
-    let Some(planes) = changed_planes(
-        sketch,
-        (before, after),
-        &transition.topology.faces,
-        tolerance,
-    ) else {
+    let Some(planes) = step.changed_planes(&before, sketch, tolerance) else {
         return Ok(None);
     };
     if planes.is_empty() {
@@ -1456,9 +1407,7 @@ fn removed_regions(
         let mut removed = false;
         let mut kept = false;
         for plane in &planes {
-            let held = plane.before.iter().any(|cap| cap.contains(region.point));
-            let holds = plane.after.iter().any(|cap| cap.contains(region.point));
-            match (held, holds) {
+            match (plane.held(region.point), plane.holds(region.point)) {
                 (true, true) => kept = true,
                 (true, false) => removed = true,
                 (false, true) => return Ok(None),
@@ -1493,7 +1442,7 @@ fn removed_regions(
     {
         return Ok(None);
     }
-    let selection = trimmed_selection(&sampled, &selected, tolerance);
+    let selection = chosen_regions(&sampled, &selected, tolerance, work);
     if selection.is_some() {
         if beyond_profile {
             work.note_cut_regions_beyond_profile();
@@ -1502,6 +1451,24 @@ fn removed_regions(
         }
     }
     Ok(selection)
+}
+
+/// The `selected` regions as `trimmed_selection` states them, with a note for
+/// `work` where a curve outside the arrangement can make an island in one.
+fn chosen_regions(
+    sampled: &[Sampled<'_>],
+    selected: &[usize],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<ResolvedProfileSelection> {
+    let regions = trimmed_selection(sampled, selected, tolerance)?;
+    if selected
+        .iter()
+        .any(|index| sampled[*index].region.island_absence_assumed)
+    {
+        work.note_island_absence_assumed();
+    }
+    Some(regions)
 }
 
 /// The `selected` regions as trimmed regions, each with every region nested
@@ -1782,6 +1749,43 @@ fn unique_state(
     Some((history.topology(state)?, state))
 }
 
+/// One transition between two states, and the topology after it.
+struct Step<'a> {
+    histories: &'a [AsmHistory],
+    after: std::sync::Arc<AsmHistoricalTopology>,
+    transition: &'a AsmHistoricalTransition,
+}
+
+impl<'a> Step<'a> {
+    /// The step to the first state from the second. `None` when several states
+    /// have the first id, or when its transition starts at another state.
+    fn of(histories: &'a [AsmHistory], (state_id, previous): (i64, i64)) -> Option<Self> {
+        let (after, state) = unique_state(histories, state_id)?;
+        let transition = state.transition.as_ref()?;
+        (transition.previous_state_id == Some(previous)).then_some(Self {
+            histories,
+            after,
+            transition,
+        })
+    }
+
+    /// The topology before the step.
+    fn before(&self) -> Option<std::sync::Arc<AsmHistoricalTopology>> {
+        let (before, _) = unique_state(self.histories, self.transition.previous_state_id?)?;
+        Some(before)
+    }
+
+    fn changed_planes(
+        &self,
+        before: &AsmHistoricalTopology,
+        sketch: &crate::design::sketches::Sketch,
+        tolerance: f64,
+    ) -> Option<Vec<PlaneSides>> {
+        let faces = &self.transition.topology.faces;
+        changed_planes(sketch, (before, &self.after), faces, tolerance)
+    }
+}
+
 fn unique_state_pair_with_envelopes(
     histories: &[AsmHistory],
     before_state_id: i64,
@@ -1809,303 +1813,155 @@ fn unique_state_pair_with_envelopes(
     after_history.topology_pair_with_envelopes(before_state, after_state)
 }
 
-#[derive(Clone, Copy)]
-enum OneOrMany<T> {
-    One(T),
-    Many,
+struct CoedgesByEdge<'a> {
+    coedges: Vec<&'a AsmHistoricalCoedge>,
+    ranges: FastMap<i64, std::ops::Range<usize>>,
 }
 
-fn insert_one_or_many<T>(map: &mut FastSlotMap<i64, OneOrMany<T>>, key: i64, value: T) {
-    map.entry(key)
-        .and_modify(|slot| *slot = OneOrMany::Many)
-        .or_insert(OneOrMany::One(value));
-}
-
-fn sole_indexed<T: Copy>(
-    map: &FastSlotMap<i64, OneOrMany<T>>,
-    key: i64,
-) -> Result<Option<T>, Several> {
-    match map.get(&key) {
-        None => Ok(None),
-        Some(OneOrMany::One(value)) => Ok(Some(*value)),
-        Some(OneOrMany::Many) => Err(Several),
+impl<'a> CoedgesByEdge<'a> {
+    fn get(&self, edge: i64) -> Option<&[&'a AsmHistoricalCoedge]> {
+        let range = self.ranges.get(&edge)?;
+        self.coedges.get(range.clone())
     }
 }
 
-#[inline]
-fn sole_by_key<T>(
-    slice: &[T],
-    sorted: bool,
-    key: i64,
-    key_of: impl Fn(&T) -> i64,
-) -> Result<Option<&T>, Several> {
-    if sorted {
-        let i = slice.partition_point(|row| key_of(row) < key);
-        if i >= slice.len() || key_of(&slice[i]) != key {
-            return Ok(None);
-        }
-        if i + 1 < slice.len() && key_of(&slice[i + 1]) == key {
-            return Err(Several);
-        }
-        return Ok(Some(&slice[i]));
-    }
-    sole(slice.iter().filter(|row| key_of(row) == key))
-}
-
-#[inline]
-fn rows_by_key<T>(slice: &[T], sorted: bool, key: i64, key_of: impl Fn(&T) -> i64) -> Vec<&T> {
-    if sorted {
-        let start = slice.partition_point(|row| key_of(row) < key);
-        let mut end = start;
-        while end < slice.len() && key_of(&slice[end]) == key {
-            end += 1;
-        }
-        return slice[start..end].iter().collect();
-    }
-    slice.iter().filter(|row| key_of(row) == key).collect()
-}
-
-/// Fast non-cryptographic hasher for internal bounded slot-index tables.
-#[derive(Default)]
-struct CapSlotHasher(u64);
-
-impl std::hash::Hasher for CapSlotHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            let mixed = self.0.rotate_left(5) ^ u64::from(byte);
-            // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
-            self.0 = mixed.wrapping_mul(0x517c_c1b7_2722_0a95);
-        }
-    }
-
-    #[inline]
-    fn write_i64(&mut self, value: i64) {
-        let mixed = self.0.rotate_left(5) ^ u64::from_ne_bytes(value.to_ne_bytes());
-        // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
-        self.0 = mixed.wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-}
-
-type FastSlotMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<CapSlotHasher>>;
-
-const SORTED_FACE_SURFACES: u16 = 1 << 0;
-const SORTED_SURFACE_PLANES: u16 = 1 << 1;
-const SORTED_VERTEX_POINTS: u16 = 1 << 2;
-const SORTED_POINT_POSITIONS: u16 = 1 << 3;
-const SORTED_FACE_LOOPS: u16 = 1 << 4;
-const SORTED_LOOP_COEDGES: u16 = 1 << 5;
-const SORTED_COEDGE_BY_ID: u16 = 1 << 6;
-const SORTED_EDGE_VERTICES: u16 = 1 << 7;
-const SORTED_EDGE_SAMPLES: u16 = 1 << 8;
-const SORTED_EDGE_CURVES: u16 = 1 << 9;
-const SORTED_CURVE_AXES: u16 = 1 << 10;
-const SORTED_SURFACE_CYLINDERS: u16 = 1 << 11;
-
-/// Zero-allocation sorted-slice view over one [`AsmHistoricalTopology`],
-/// building reverse indexes only lazily when a non-straight edge queries
-/// adjacent cylindrical faces.
+/// The rows of one [`AsmHistoricalTopology`] by key, and the reverse indexes
+/// for the faces at a curved edge, which are built on the first query.
 pub(super) struct HistoricalTopologyIndex<'a> {
     topology: &'a AsmHistoricalTopology,
-    sorted_mask: u16,
-    loop_owner_face: std::cell::OnceCell<FastSlotMap<i64, OneOrMany<i64>>>,
-    coedges_by_edge: std::cell::OnceCell<FastSlotMap<i64, Vec<&'a AsmHistoricalCoedge>>>,
+    face_surfaces: KeyedRows<'a, AsmHistoricalCarrierBinding>,
+    surface_planes: KeyedRows<'a, AsmHistoricalPlane>,
+    surface_cylinders: KeyedRows<'a, AsmHistoricalCylinder>,
+    face_loops: KeyedRows<'a, AsmHistoricalRelation>,
+    loop_coedges: KeyedRows<'a, AsmHistoricalRelation>,
+    coedges: KeyedRows<'a, AsmHistoricalCoedge>,
+    edge_vertices: KeyedRows<'a, AsmHistoricalEdge>,
+    edge_curves: KeyedRows<'a, AsmHistoricalOptionalCarrierBinding>,
+    edge_samples: KeyedRows<'a, AsmHistoricalEdgeSample>,
+    curve_axes: KeyedRows<'a, AsmHistoricalCurveAxis>,
+    vertex_points: KeyedRows<'a, AsmHistoricalCarrierBinding>,
+    point_positions: KeyedRows<'a, AsmHistoricalPoint>,
+    loop_owner_face: std::cell::OnceCell<FastMap<i64, Option<i64>>>,
+    coedges_by_edge: std::cell::OnceCell<CoedgesByEdge<'a>>,
 }
 
 impl<'a> HistoricalTopologyIndex<'a> {
     pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        let mut sorted_mask = 0_u16;
-        if topology.face_surfaces.is_sorted_by_primary_key() {
-            sorted_mask |= SORTED_FACE_SURFACES;
-        }
-        if topology.surface_planes.is_sorted_by_primary_key() {
-            sorted_mask |= SORTED_SURFACE_PLANES;
-        }
-        if topology.vertex_points.is_sorted_by_primary_key() {
-            sorted_mask |= SORTED_VERTEX_POINTS;
-        }
-        if topology.point_positions.is_sorted_by_primary_key() {
-            sorted_mask |= SORTED_POINT_POSITIONS;
-        }
-        if topology.face_loops.is_sorted_by_primary_key() {
-            sorted_mask |= SORTED_FACE_LOOPS;
-        }
-        if topology.loop_coedges.is_sorted_by_primary_key() {
-            sorted_mask |= SORTED_LOOP_COEDGES;
-        }
-        if topology.coedge_topology.is_sorted_by_primary_key() {
-            sorted_mask |= SORTED_COEDGE_BY_ID;
-        }
-        if topology.edge_vertices.is_sorted_by_primary_key() {
-            sorted_mask |= SORTED_EDGE_VERTICES;
-        }
-        if topology.edge_samples.is_sorted_by_primary_key() {
-            sorted_mask |= SORTED_EDGE_SAMPLES;
-        }
-        if topology.edge_curves.is_sorted_by_primary_key() {
-            sorted_mask |= SORTED_EDGE_CURVES;
-        }
-        if topology.curve_axes.is_sorted_by_primary_key() {
-            sorted_mask |= SORTED_CURVE_AXES;
-        }
-        if topology.surface_cylinders.is_sorted_by_primary_key() {
-            sorted_mask |= SORTED_SURFACE_CYLINDERS;
-        }
         Self {
             topology,
-            sorted_mask,
+            face_surfaces: KeyedRows::new(&topology.face_surfaces),
+            surface_planes: KeyedRows::new(&topology.surface_planes),
+            surface_cylinders: KeyedRows::new(&topology.surface_cylinders),
+            face_loops: KeyedRows::new(&topology.face_loops),
+            loop_coedges: KeyedRows::new(&topology.loop_coedges),
+            coedges: KeyedRows::new(&topology.coedge_topology),
+            edge_vertices: KeyedRows::new(&topology.edge_vertices),
+            edge_curves: KeyedRows::new(&topology.edge_curves),
+            edge_samples: KeyedRows::new(&topology.edge_samples),
+            curve_axes: KeyedRows::new(&topology.curve_axes),
+            vertex_points: KeyedRows::new(&topology.vertex_points),
+            point_positions: KeyedRows::new(&topology.point_positions),
             loop_owner_face: std::cell::OnceCell::new(),
             coedges_by_edge: std::cell::OnceCell::new(),
         }
     }
 
-    #[inline]
-    fn is_sorted(&self, flag: u16) -> bool {
-        self.sorted_mask & flag != 0
+    pub(super) fn face_surface(&self, face: i64) -> Result<Option<i64>, Several> {
+        let binding = self.face_surfaces.at_most_one(face)?;
+        Ok(binding.map(|binding| binding.carrier))
     }
 
-    fn face_surface(&self, face: i64) -> Result<Option<i64>, Several> {
-        sole_by_key(
-            &self.topology.face_surfaces,
-            self.is_sorted(SORTED_FACE_SURFACES),
-            face,
-            |row| row.entity,
-        )
-        .map(|row| row.map(|binding| binding.carrier))
-    }
-
-    fn surface_plane(
+    pub(super) fn surface_plane(
         &self,
         surface: i64,
-    ) -> Result<Option<&'a crate::history_records::AsmHistoricalPlane>, Several> {
-        sole_by_key(
-            &self.topology.surface_planes,
-            self.is_sorted(SORTED_SURFACE_PLANES),
-            surface,
-            |row| row.surface,
-        )
+    ) -> Result<Option<&'a AsmHistoricalPlane>, Several> {
+        self.surface_planes.at_most_one(surface)
     }
 
-    fn surface_cylinders(
-        &self,
-        surface: i64,
-    ) -> Option<Vec<&'a crate::history_records::AsmHistoricalCylinder>> {
-        let rows = rows_by_key(
-            &self.topology.surface_cylinders,
-            self.is_sorted(SORTED_SURFACE_CYLINDERS),
-            surface,
-            |row| row.surface,
-        );
+    fn surface_cylinders(&self, surface: i64) -> Option<Vec<&'a AsmHistoricalCylinder>> {
+        let rows = self.surface_cylinders.each(surface).collect::<Vec<_>>();
         (!rows.is_empty()).then_some(rows)
     }
 
-    fn face_loops(&self, face: i64) -> Result<Option<&'a [i64]>, Several> {
-        sole_by_key(
-            &self.topology.face_loops,
-            self.is_sorted(SORTED_FACE_LOOPS),
-            face,
-            |row| row.owner_ref,
-        )
-        .map(|row| row.map(|rel| rel.member_refs.as_slice()))
+    pub(super) fn face_loops(&self, face: i64) -> Result<Option<&'a [i64]>, Several> {
+        let relation = self.face_loops.at_most_one(face)?;
+        Ok(relation.map(|relation| relation.member_refs.as_slice()))
     }
 
-    fn loop_coedges(&self, loop_id: i64) -> Result<Option<&'a [i64]>, Several> {
-        sole_by_key(
-            &self.topology.loop_coedges,
-            self.is_sorted(SORTED_LOOP_COEDGES),
-            loop_id,
-            |row| row.owner_ref,
-        )
-        .map(|row| row.map(|rel| rel.member_refs.as_slice()))
+    pub(super) fn loop_coedges(&self, loop_id: i64) -> Result<Option<&'a [i64]>, Several> {
+        let relation = self.loop_coedges.at_most_one(loop_id)?;
+        Ok(relation.map(|relation| relation.member_refs.as_slice()))
     }
 
     fn coedge_by_id(&self, coedge: i64) -> Result<Option<&'a AsmHistoricalCoedge>, Several> {
-        sole_by_key(
-            &self.topology.coedge_topology,
-            self.is_sorted(SORTED_COEDGE_BY_ID),
-            coedge,
-            |row| row.coedge,
-        )
+        self.coedges.at_most_one(coedge)
     }
 
     fn edge_curve(
         &self,
         edge: i64,
-    ) -> Result<Option<&'a crate::history_records::AsmHistoricalOptionalCarrierBinding>, Several>
-    {
-        sole_by_key(
-            &self.topology.edge_curves,
-            self.is_sorted(SORTED_EDGE_CURVES),
-            edge,
-            |row| row.entity,
-        )
+    ) -> Result<Option<&'a AsmHistoricalOptionalCarrierBinding>, Several> {
+        self.edge_curves.at_most_one(edge)
     }
 
-    fn edge_vertices(
-        &self,
-        edge: i64,
-    ) -> Result<Option<&'a crate::history_records::AsmHistoricalEdge>, Several> {
-        sole_by_key(
-            &self.topology.edge_vertices,
-            self.is_sorted(SORTED_EDGE_VERTICES),
-            edge,
-            |row| row.edge,
-        )
+    fn edge_vertices(&self, edge: i64) -> Result<Option<&'a AsmHistoricalEdge>, Several> {
+        self.edge_vertices.at_most_one(edge)
     }
 
-    fn curve_axis(
-        &self,
-        curve: i64,
-    ) -> Result<Option<&'a crate::history_records::AsmHistoricalCurveAxis>, Several> {
-        sole_by_key(
-            &self.topology.curve_axes,
-            self.is_sorted(SORTED_CURVE_AXES),
-            curve,
-            |row| row.curve,
-        )
+    fn curve_axis(&self, curve: i64) -> Result<Option<&'a AsmHistoricalCurveAxis>, Several> {
+        self.curve_axes.at_most_one(curve)
     }
 
-    fn planes_only(topology: &'a AsmHistoricalTopology) -> Self {
-        Self::new(topology)
-    }
-
-    fn with_planes(_topology: &'a AsmHistoricalTopology, planes: Self) -> Self {
-        planes
-    }
-
-    fn loop_owner_face(&self) -> &FastSlotMap<i64, OneOrMany<i64>> {
+    /// The face of each loop, `None` for a loop that several rows name.
+    fn loop_owner_face(&self) -> &FastMap<i64, Option<i64>> {
         self.loop_owner_face.get_or_init(|| {
             use std::hash::BuildHasherDefault;
-            let mut map = FastSlotMap::with_capacity_and_hasher(
+            let mut map = FastMap::with_capacity_and_hasher(
                 self.topology.face_loops.len(),
                 BuildHasherDefault::default(),
             );
-            for rel in &self.topology.face_loops {
-                for &loop_id in &rel.member_refs {
-                    insert_one_or_many(&mut map, loop_id, rel.owner_ref);
-                }
-            }
+            let owners = self.topology.face_loops.iter().flat_map(|relation| {
+                relation
+                    .member_refs
+                    .iter()
+                    .map(|&loop_id| (loop_id, relation.owner_ref))
+            });
+            cadmpeg_core::decode::extend_unique(&mut map, owners);
             map
         })
     }
 
-    fn coedges_by_edge(&self) -> &FastSlotMap<i64, Vec<&'a AsmHistoricalCoedge>> {
+    fn coedges_by_edge(&self) -> &CoedgesByEdge<'a> {
         self.coedges_by_edge.get_or_init(|| {
             use std::hash::BuildHasherDefault;
-            let mut map: FastSlotMap<i64, Vec<&'a AsmHistoricalCoedge>> =
-                FastSlotMap::with_capacity_and_hasher(
-                    self.topology.edge_vertices.len(),
-                    BuildHasherDefault::default(),
-                );
+            let mut counts: FastMap<i64, usize> = FastMap::with_capacity_and_hasher(
+                self.topology.edge_vertices.len(),
+                BuildHasherDefault::default(),
+            );
             for row in &self.topology.coedge_topology {
-                map.entry(row.edge).or_default().push(row);
+                *counts.entry(row.edge).or_insert(0) += 1;
             }
-            map
+            let mut ranges: FastMap<i64, std::ops::Range<usize>> =
+                FastMap::with_capacity_and_hasher(counts.len(), BuildHasherDefault::default());
+            let mut cursors: FastMap<i64, usize> =
+                FastMap::with_capacity_and_hasher(counts.len(), BuildHasherDefault::default());
+            let mut offset = 0_usize;
+            for (edge, count) in counts {
+                ranges.insert(edge, offset..offset + count);
+                cursors.insert(edge, offset);
+                offset += count;
+            }
+            let mut coedges = Vec::with_capacity(offset);
+            if let Some(first) = self.topology.coedge_topology.first() {
+                coedges.resize(offset, first);
+                for row in &self.topology.coedge_topology {
+                    if let Some(slot) = cursors.get_mut(&row.edge) {
+                        coedges[*slot] = row;
+                        *slot += 1;
+                    }
+                }
+            }
+            CoedgesByEdge { coedges, ranges }
         })
     }
 }
@@ -2124,13 +1980,13 @@ fn far_caps(
     let index = HistoricalTopologyIndex::new(topology);
     let mut caps: Vec<(f64, Cap)> = Vec::new();
     for face in inserted {
-        let origin = match parallel_plane_indexed(&index, *face, frame.normal) {
+        let origin = match parallel_plane(&index, *face, frame.normal) {
             ParallelPlane::At(origin) => origin,
             ParallelPlane::Elsewhere => continue,
             ParallelPlane::Unreadable => return None,
         };
         let height = frame.height(origin);
-        let cap = face_cap_reading_indexed(frame, &index, *face, tolerance)?;
+        let cap = face_cap_reading(frame, &index, *face, tolerance)?;
         caps.push((height, cap));
     }
     let far = match end {
@@ -2160,60 +2016,15 @@ enum ParallelPlane {
     Unreadable,
 }
 
-fn parallel_plane_indexed(
+fn parallel_plane(
     index: &HistoricalTopologyIndex<'_>,
     face: i64,
     normal: cadmpeg_ir::math::Vector3,
 ) -> ParallelPlane {
-    let Ok(Some(binding)) = sole_by_key(
-        &index.topology.face_surfaces,
-        index.is_sorted(SORTED_FACE_SURFACES),
-        face,
-        |row| row.entity,
-    ) else {
+    let Ok(Some(surface)) = index.face_surface(face) else {
         return ParallelPlane::Unreadable;
     };
-    parallel_plane_of(
-        sole_by_key(
-            &index.topology.surface_planes,
-            index.is_sorted(SORTED_SURFACE_PLANES),
-            binding.carrier,
-            |row| row.surface,
-        ),
-        normal,
-    )
-}
-
-fn parallel_plane(
-    topology: &AsmHistoricalTopology,
-    face: i64,
-    normal: cadmpeg_ir::math::Vector3,
-) -> ParallelPlane {
-    let Ok(Some(binding)) = sole(
-        topology
-            .face_surfaces
-            .iter()
-            .filter(|binding| binding.entity == face),
-    ) else {
-        return ParallelPlane::Unreadable;
-    };
-    parallel_plane_of(
-        sole(
-            topology
-                .surface_planes
-                .iter()
-                .filter(|plane| plane.surface == binding.carrier),
-        ),
-        normal,
-    )
-}
-
-/// How the plane rows of a face's surface lie against `normal`.
-fn parallel_plane_of(
-    plane: Result<Option<&AsmHistoricalPlane>, Several>,
-    normal: cadmpeg_ir::math::Vector3,
-) -> ParallelPlane {
-    match plane {
+    match index.surface_plane(surface) {
         Err(Several) => ParallelPlane::Unreadable,
         Ok(Some(plane)) if (plane.normal.dot(normal).abs() - 1.0).abs() <= PARALLEL_CAP => {
             ParallelPlane::At(plane.origin)
@@ -2256,16 +2067,21 @@ pub(super) fn face_outlines_cover_caps(caps: &[Cap], faces: &[Cap], tolerance: f
             .all(|piece| piece.covered_by(&outline, tolerance))
 }
 
-pub(super) fn face_cap_indexed(
+/// Every loop of `face` as a frame polyline drawn from its proven pieces.
+/// `None` when a loop does not close or an edge has no proven carrier.
+pub(super) fn face_cap(
     frame: &PlaneFrame,
     index: &HistoricalTopologyIndex<'_>,
     face: i64,
     tolerance: f64,
 ) -> Option<Cap> {
-    face_cap_reading_indexed(frame, index, face, tolerance).filter(|cap| !cap.assumed())
+    face_cap_reading(frame, index, face, tolerance).filter(|cap| !cap.assumed())
 }
 
-fn face_cap_reading_indexed(
+/// Every loop of `face` as a frame polyline drawn from its pieces, an edge
+/// without a proven carrier read from its ends and interior sample.
+/// `None` when a loop does not close or an edge has no readable carrier.
+fn face_cap_reading(
     frame: &PlaneFrame,
     index: &HistoricalTopologyIndex<'_>,
     face: i64,
@@ -2275,11 +2091,10 @@ fn face_cap_reading_indexed(
     let mut pieces = Vec::new();
     let mut corners = Vec::new();
     let mut measured = Vec::new();
-    for steps in oriented_loops_indexed(index, face)? {
+    for steps in oriented_loops(index, face)? {
         let mut ring: Vec<Point2> = Vec::new();
         for (edge, from, to) in steps {
-            let (piece, points) =
-                edge_piece_indexed(frame, index, face, edge, (from, to), tolerance)?;
+            let (piece, points) = edge_piece(frame, index, face, edge, (from, to), tolerance)?;
             measured.push(points);
             corners.push(frame.project(from));
             piece.push(&mut ring);
@@ -2301,69 +2116,31 @@ fn face_cap_reading_indexed(
     (area > tolerance * tolerance).then(|| Cap::new(loops, pieces, corners, area, measured))
 }
 
-pub(super) fn oriented_loops_indexed(
+/// Each loop of `face` as its edges in loop order, each with the positions
+/// it runs from and to. `None` when a loop does not close or a row is
+/// missing.
+pub(super) fn oriented_loops(
     index: &HistoricalTopologyIndex<'_>,
     face: i64,
 ) -> Option<Vec<Vec<(i64, Point3, Point3)>>> {
     let position = |vertex: i64| -> Option<Point3> {
-        let point = sole_by_key(
-            &index.topology.vertex_points,
-            index.is_sorted(SORTED_VERTEX_POINTS),
-            vertex,
-            |row| row.entity,
-        )
-        .ok()??
-        .carrier;
-        sole_by_key(
-            &index.topology.point_positions,
-            index.is_sorted(SORTED_POINT_POSITIONS),
-            point,
-            |row| row.point,
-        )
-        .ok()?
-        .map(|row| row.position)
+        let point = index.vertex_points.sole(vertex)?.carrier;
+        Some(index.point_positions.sole(point)?.position)
     };
     let mut loops = Vec::new();
     let mut edges_seen = 0usize;
-    for loop_ in &sole_by_key(
-        &index.topology.face_loops,
-        index.is_sorted(SORTED_FACE_LOOPS),
-        face,
-        |row| row.owner_ref,
-    )
-    .ok()??
-    .member_refs
-    {
-        let coedges = &sole_by_key(
-            &index.topology.loop_coedges,
-            index.is_sorted(SORTED_LOOP_COEDGES),
-            *loop_,
-            |row| row.owner_ref,
-        )
-        .ok()??
-        .member_refs;
+    for loop_ in index.face_loops(face).ok()?? {
+        let coedges = index.loop_coedges(*loop_).ok()??;
         edges_seen = edges_seen.checked_add(coedges.len())?;
         if coedges.is_empty() || edges_seen > CAP_EDGES {
             return None;
         }
         let mut ends = Vec::with_capacity(coedges.len());
         for coedge in coedges {
-            let edge = sole_by_key(
-                &index.topology.coedge_topology,
-                index.is_sorted(SORTED_COEDGE_BY_ID),
-                *coedge,
-                |row| row.coedge,
-            )
-            .ok()??
-            .edge;
             ends.push(
-                sole_by_key(
-                    &index.topology.edge_vertices,
-                    index.is_sorted(SORTED_EDGE_VERTICES),
-                    edge,
-                    |row| row.edge,
-                )
-                .ok()??,
+                index
+                    .edge_vertices
+                    .sole(index.coedges.sole(*coedge)?.edge)?,
             );
         }
         loops.push(oriented_steps(&ends, position)?);
@@ -2410,7 +2187,16 @@ fn oriented_steps(
         .collect()
 }
 
-fn edge_piece_indexed(
+/// The piece of the cap `face`'s `edge` between its two ends, with the
+/// measured points it was read from when no carrier proves it.
+///
+/// A proven piece is a line when the edge's curve axis runs along its chord
+/// through both ends, or a circle where the cap meets a cylinder about an
+/// axis parallel to the cap normal. Without either proof, the edge is read
+/// from its ends and interior sample: the chord when the sample lies on it,
+/// otherwise the arc through the ends and the sample. `None` when the rows
+/// contradict the reading, or a closed edge has no cylinder.
+fn edge_piece(
     frame: &PlaneFrame,
     index: &HistoricalTopologyIndex<'_>,
     face: i64,
@@ -2421,31 +2207,15 @@ fn edge_piece_indexed(
     let normal = frame.normal;
     let start = frame.project(from);
     let end = frame.project(to);
-    let interior = sole_by_key(
-        &index.topology.edge_samples,
-        index.is_sorted(SORTED_EDGE_SAMPLES),
-        edge,
-        |row| row.edge,
-    )
-    .ok()?
-    .map(|row| frame.project(row.interior));
+    let interior = index
+        .edge_samples
+        .at_most_one(edge)
+        .ok()?
+        .map(|row| frame.project(row.interior));
     let closed = distance(start, end) <= tolerance;
-    let curve = sole_by_key(
-        &index.topology.edge_curves,
-        index.is_sorted(SORTED_EDGE_CURVES),
-        edge,
-        |row| row.entity,
-    )
-    .ok()?
-    .and_then(|row| row.carrier);
+    let curve = index.edge_curve(edge).ok()?.and_then(|row| row.carrier);
     let axis = match curve {
-        Some(curve) => sole_by_key(
-            &index.topology.curve_axes,
-            index.is_sorted(SORTED_CURVE_AXES),
-            curve,
-            |row| row.curve,
-        )
-        .ok()?,
+        Some(curve) => index.curve_axis(curve).ok()?,
         None => None,
     };
     if !closed {
@@ -2467,21 +2237,14 @@ fn edge_piece_indexed(
         }
     }
     let mut surfaces = Vec::new();
-    if let Some(coedges) = index.coedges_by_edge().get(&edge) {
+    if let Some(coedges) = index.coedges_by_edge().get(edge) {
         let loop_owners = index.loop_owner_face();
         for row in coedges {
-            let owner = sole_indexed(loop_owners, row.owner_loop).ok()??;
+            let owner = loop_owners.get(&row.owner_loop).copied().flatten()?;
             if owner == face {
                 continue;
             }
-            let surface = sole_by_key(
-                &index.topology.face_surfaces,
-                index.is_sorted(SORTED_FACE_SURFACES),
-                owner,
-                |r| r.entity,
-            )
-            .ok()??
-            .carrier;
+            let surface = index.face_surface(owner).ok()??;
             if !surfaces.contains(&surface) {
                 surfaces.push(surface);
             }
@@ -2489,235 +2252,10 @@ fn edge_piece_indexed(
     }
     let mut cylinders = surfaces
         .iter()
-        .flat_map(|surface| {
-            rows_by_key(
-                &index.topology.surface_cylinders,
-                index.is_sorted(SORTED_SURFACE_CYLINDERS),
-                *surface,
-                |row| row.surface,
-            )
-        })
+        .flat_map(|surface| index.surface_cylinders.each(*surface))
         .filter(|cylinder| {
             (cylinder.axis.dot(normal).abs() / cylinder.axis.norm() - 1.0).abs() <= PARALLEL_CAP
         });
-    let Some(cylinder) = cylinders.next() else {
-        let piece = sampled_piece(start, end, interior, closed, axis, normal, tolerance)?;
-        let points = std::iter::once(start)
-            .chain(interior)
-            .chain([end])
-            .collect();
-        return Some((piece, Some(points)));
-    };
-    let center = frame.project(cylinder.origin);
-    let radius = cylinder.radius;
-    if cylinders.any(|other| {
-        distance(frame.project(other.origin), center) > tolerance
-            || (other.radius - radius).abs() > tolerance
-    }) {
-        return None;
-    }
-    let on_circle = |point: Point2| (distance(point, center) - radius).abs() <= tolerance;
-    if radius <= tolerance || !on_circle(start) || !on_circle(end) {
-        return None;
-    }
-    if closed {
-        return Some((full_circle(center, radius, start), None));
-    }
-    let middle = interior?;
-    if !on_circle(middle) {
-        return None;
-    }
-    Some((arc_through(center, radius, start, middle, end), None))
-}
-
-/// Every loop of `face` as a frame polyline drawn from its proven pieces.
-/// `None` when a loop does not close or an edge has no proven carrier.
-#[cfg(test)]
-pub(super) fn face_cap(
-    frame: &PlaneFrame,
-    topology: &AsmHistoricalTopology,
-    face: i64,
-    tolerance: f64,
-) -> Option<Cap> {
-    face_cap_reading(frame, topology, face, tolerance).filter(|cap| !cap.assumed())
-}
-
-/// Every loop of `face` as a frame polyline drawn from its pieces, an edge
-/// without a proven carrier read from its ends and interior sample.
-/// `None` when a loop does not close or an edge has no readable carrier.
-#[cfg(test)]
-pub(super) fn face_cap_reading(
-    frame: &PlaneFrame,
-    topology: &AsmHistoricalTopology,
-    face: i64,
-    tolerance: f64,
-) -> Option<Cap> {
-    let mut loops = Vec::new();
-    let mut pieces = Vec::new();
-    let mut corners = Vec::new();
-    let mut measured = Vec::new();
-    for steps in oriented_loops(topology, face)? {
-        let mut ring: Vec<Point2> = Vec::new();
-        for (edge, from, to) in steps {
-            let (piece, points) = edge_piece(frame, topology, face, edge, (from, to), tolerance)?;
-            measured.push(points);
-            corners.push(frame.project(from));
-            piece.push(&mut ring);
-            pieces.push(piece);
-        }
-        if ring.len() < 3 {
-            return None;
-        }
-        loops.push(ring);
-    }
-    let mut areas: Vec<f64> = loops.iter().map(|ring| polygon_area(ring).abs()).collect();
-    let outer = areas
-        .iter()
-        .enumerate()
-        .max_by(|a, b| a.1.total_cmp(b.1))
-        .map(|(index, _)| index)?;
-    let outer_area = areas.swap_remove(outer);
-    let area = outer_area - areas.iter().sum::<f64>();
-    (area > tolerance * tolerance).then(|| Cap::new(loops, pieces, corners, area, measured))
-}
-
-/// Each loop of `face` as its edges in loop order, each with the positions
-/// it runs from and to. `None` when a loop does not close or a row is
-/// missing.
-pub(super) fn oriented_loops(
-    topology: &AsmHistoricalTopology,
-    face: i64,
-) -> Option<Vec<Vec<(i64, Point3, Point3)>>> {
-    let position = |vertex: i64| -> Option<Point3> {
-        let point = sole(
-            topology
-                .vertex_points
-                .iter()
-                .filter(|binding| binding.entity == vertex),
-        )
-        .ok()??
-        .carrier;
-        Some(
-            sole(
-                topology
-                    .point_positions
-                    .iter()
-                    .filter(|row| row.point == point),
-            )
-            .ok()??
-            .position,
-        )
-    };
-    let mut loops = Vec::new();
-    let mut edges_seen = 0usize;
-    for loop_ in sole_relation_members(&topology.face_loops, face)? {
-        let coedges = sole_relation_members(&topology.loop_coedges, *loop_)?;
-        edges_seen = edges_seen.checked_add(coedges.len())?;
-        if coedges.is_empty() || edges_seen > CAP_EDGES {
-            return None;
-        }
-        let mut ends = Vec::new();
-        for coedge in coedges {
-            let edge = sole(
-                topology
-                    .coedge_topology
-                    .iter()
-                    .filter(|row| row.coedge == *coedge),
-            )
-            .ok()??
-            .edge;
-            ends.push(sole(topology.edge_vertices.iter().filter(|row| row.edge == edge)).ok()??);
-        }
-        loops.push(oriented_steps(&ends, position)?);
-    }
-    Some(loops)
-}
-
-/// The piece of the cap `face`'s `edge` between its two ends, with the
-/// measured points it was read from when no carrier proves it.
-///
-/// A proven piece is a line when the edge's curve axis runs along its chord
-/// through both ends, or a circle where the cap meets a cylinder about an
-/// axis parallel to the cap normal. Without either proof, the edge is read
-/// from its ends and interior sample: the chord when the sample lies on it,
-/// otherwise the arc through the ends and the sample. `None` when the rows
-/// contradict the reading, or a closed edge has no cylinder.
-#[cfg(test)]
-fn edge_piece(
-    frame: &PlaneFrame,
-    topology: &AsmHistoricalTopology,
-    face: i64,
-    edge: i64,
-    (from, to): (Point3, Point3),
-    tolerance: f64,
-) -> Option<(Piece, Option<Vec<Point2>>)> {
-    let normal = frame.normal;
-    let start = frame.project(from);
-    let end = frame.project(to);
-    let interior = sole(topology.edge_samples.iter().filter(|row| row.edge == edge))
-        .ok()?
-        .map(|row| frame.project(row.interior));
-    let closed = distance(start, end) <= tolerance;
-    let curve = sole(
-        topology
-            .edge_curves
-            .iter()
-            .filter(|binding| binding.entity == edge),
-    )
-    .ok()?
-    .and_then(|binding| binding.carrier);
-    let axis = match curve {
-        Some(curve) => sole(topology.curve_axes.iter().filter(|row| row.curve == curve)).ok()?,
-        None => None,
-    };
-    if !closed {
-        if let Some(axis) = axis {
-            let chord = to.vector_from(from);
-            let direction = axis.direction;
-            let off_line = |point: Point3| {
-                point.vector_from(axis.origin).cross(direction).norm() / direction.norm()
-            };
-            if direction.cross(chord).norm() <= STRAIGHT_CARRIER * direction.norm() * chord.norm()
-                && off_line(from) <= tolerance
-                && off_line(to) <= tolerance
-            {
-                return match interior {
-                    Some(point) if point_chord_distance(point, (start, end)) > tolerance => None,
-                    _ => Some((Piece::Line(start, end), None)),
-                };
-            }
-        }
-    }
-    let mut surfaces = Vec::new();
-    for row in topology
-        .coedge_topology
-        .iter()
-        .filter(|row| row.edge == edge)
-    {
-        let owner = sole(
-            topology
-                .face_loops
-                .iter()
-                .filter(|relation| relation.member_refs.contains(&row.owner_loop)),
-        )
-        .ok()??
-        .owner_ref;
-        if owner == face {
-            continue;
-        }
-        let binding = sole(
-            topology
-                .face_surfaces
-                .iter()
-                .filter(|binding| binding.entity == owner),
-        )
-        .ok()??;
-        surfaces.push(binding.carrier);
-    }
-    let mut cylinders = topology.surface_cylinders.iter().filter(|cylinder| {
-        surfaces.contains(&cylinder.surface)
-            && (cylinder.axis.dot(normal).abs() / cylinder.axis.norm() - 1.0).abs() <= PARALLEL_CAP
-    });
     let Some(cylinder) = cylinders.next() else {
         let piece = sampled_piece(start, end, interior, closed, axis, normal, tolerance)?;
         let points = std::iter::once(start)
@@ -2776,22 +2314,8 @@ fn sampled_piece(
     }) {
         return None;
     }
-    let center = circumcenter(start, middle, end)?;
-    let radius = distance(center, start);
-    (radius > tolerance).then(|| arc_through(center, radius, start, middle, end))
-}
-
-/// The center of the circle through three points; `None` when they are
-/// collinear.
-fn circumcenter(a: Point2, b: Point2, c: Point2) -> Option<Point2> {
-    let (bu, bv, cu, cv) = (b.u - a.u, b.v - a.v, c.u - a.u, c.v - a.v);
-    let d = 2.0 * (bu * cv - bv * cu);
-    if d.abs() <= f64::EPSILON * (bu.hypot(bv) * cu.hypot(cv)).max(f64::MIN_POSITIVE) {
-        return None;
-    }
-    let (b2, c2) = (bu * bu + bv * bv, cu * cu + cv * cv);
-    let center = Point2::new(a.u + (cv * b2 - bv * c2) / d, a.v + (bu * c2 - cu * b2) / d);
-    (center.u.is_finite() && center.v.is_finite()).then_some(center)
+    let (center, radius) = circle::through(start, middle, end)?;
+    (radius > tolerance).then(|| arc_through(center.get(), radius, start, middle, end))
 }
 
 /// The whole circle about `center` from the angle of `start`.
@@ -2819,20 +2343,6 @@ fn arc_through(center: Point2, radius: f64, start: Point2, middle: Point2, end: 
         radius,
         start: first,
         sweep,
-    }
-}
-
-/// Several rows where at most one may occur.
-#[derive(Clone, Copy)]
-struct Several;
-
-/// The item of `items` when it holds at most one.
-fn sole<T>(mut items: impl Iterator<Item = T>) -> Result<Option<T>, Several> {
-    let first = items.next();
-    if first.is_some() && items.next().is_some() {
-        Err(Several)
-    } else {
-        Ok(first)
     }
 }
 
@@ -3159,7 +2669,7 @@ fn sample_points(
                     .iter()
                     .zip(&ring_boxes[1..])
                     .any(|(ring, hole_box)| {
-                        hole_box.contains(point) && point_in_polygon(point, ring)
+                        hole_box.contains(point) && encloses(ring.iter().copied(), point)
                     })
                 {
                     continue;
@@ -3170,12 +2680,12 @@ fn sample_points(
         if best.is_none_or(|(_, room)| room <= SAMPLE_SEARCH_CLEARANCE_FACTOR * tolerance) {
             for point in scanline_midpoints(&rings) {
                 if !outer_box.contains(point)
-                    || !point_in_polygon(point, rings[0])
+                    || !encloses(rings[0].iter().copied(), point)
                     || rings[1..]
                         .iter()
                         .zip(&ring_boxes[1..])
                         .any(|(ring, hole_box)| {
-                            hole_box.contains(point) && point_in_polygon(point, ring)
+                            hole_box.contains(point) && encloses(ring.iter().copied(), point)
                         })
                 {
                     continue;

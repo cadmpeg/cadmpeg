@@ -24,7 +24,7 @@ fn a_payload_suffix_reads_its_suppressed_instance_keys() {
             &scope,
             &construction,
             &[direction],
-            &std::collections::HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
         )
     };
     let none = parse(&suppressed_payload(&[])).expect("no suppressed instance");

@@ -187,16 +187,6 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
         }
     }
 
-    /// Remove the last matching slot, removing the identity when no slots remain.
-    pub(crate) fn remove(&mut self, id: &str) -> Option<T> {
-        let slots = self.slots.get_mut(id)?;
-        self.len -= 1;
-        match slots.later.pop() {
-            Some(value) => Some(value),
-            None => self.slots.remove(id).map(|slots| slots.first),
-        }
-    }
-
     pub(crate) fn get_mut(&mut self, id: &str) -> Option<&mut T> {
         self.slots.get_mut(id).map(Slots::last_mut)
     }
@@ -207,21 +197,6 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
 
     pub(crate) fn len(&self) -> usize {
         self.len
-    }
-
-    /// Yield one identity per slot, including duplicates, in unspecified iteration order.
-    pub(crate) fn identities(&self) -> impl Iterator<Item = &'ir str> + '_ {
-        self.slots
-            .iter()
-            .flat_map(|(id, slots)| std::iter::repeat_n(*id, slots.count()))
-    }
-}
-
-impl<'ir> BorrowedIdentities<'ir> {
-    pub(crate) fn extend_unique(&mut self, identities: impl IntoIterator<Item = &'ir str>) {
-        for identity in identities {
-            self.insert_unique(identity, ());
-        }
     }
 }
 
@@ -285,27 +260,15 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_identity_remove_keeps_last_duplicate_and_absence_semantics() {
-        let id = "test:model:point#same";
-        let mut index = super::BorrowedIdentities::build(|add| {
-            add(id, 1);
-            add(id, 2);
-        });
-        assert_eq!(index.remove(id), Some(2));
-        assert_eq!(index.get(id), Some(&1));
-        assert_eq!(index.remove(id), Some(1));
-        assert_eq!(index.remove(id), None);
-        assert_eq!(index.len(), 0);
-    }
-
-    #[test]
     fn borrowed_identity_set_keeps_one_slot_per_identity() {
         let mut index = super::BorrowedIdentities::new();
-        index.extend_unique([
+        for identity in [
             "test:model:point#first",
             "test:model:point#second",
             "test:model:point#first",
-        ]);
+        ] {
+            index.insert_unique(identity, ());
+        }
         assert_eq!(index.len(), 2);
         assert!(!index.insert_unique("test:model:point#second", ()));
         assert!(index.contains("test:model:point#first"));
@@ -331,9 +294,6 @@ mod tests {
         }
         assert!(!index.insert_unique(&ids[42], COUNT));
         assert_eq!(index.len(), COUNT);
-        assert_eq!(index.remove(&ids[42]), Some(42));
-        assert_eq!(index.match_count(&ids[42]), 0);
-        assert_eq!(index.len(), COUNT - 1);
 
         let duplicates = [0, 42, COUNT - 1];
         let mut index = super::BorrowedIdentities::build(|add| {
@@ -346,7 +306,6 @@ mod tests {
             }
         });
         assert_eq!(index.len(), COUNT + 6);
-        assert_eq!(index.identities().count(), COUNT + 6);
         assert_eq!(index.get_unique(&ids[1]), Some(&1));
         for value in duplicates {
             let id = ids[value].as_str();
@@ -355,18 +314,9 @@ mod tests {
             assert_eq!(index.get_unique(id), None);
             assert!(!index.insert_unique(id, COUNT));
             assert_eq!(index.insert(id, 3 * COUNT + value), Some(2 * COUNT + value));
-            assert_eq!(index.remove(id), Some(3 * COUNT + value));
-            assert_eq!(index.match_count(id), 2);
-            assert_eq!(index.get(id), Some(&(COUNT + value)));
-            assert_eq!(index.remove(id), Some(COUNT + value));
-            assert_eq!(index.match_count(id), 1);
-            assert_eq!(index.get_unique(id), Some(&value));
-            assert_eq!(index.remove(id), Some(value));
-            assert_eq!(index.remove(id), None);
-            assert_eq!(index.match_count(id), 0);
-            assert_eq!(index.get(id), None);
-            assert_eq!(index.get_unique(id), None);
+            assert_eq!(index.match_count(id), 3);
+            assert_eq!(index.get(id), Some(&(3 * COUNT + value)));
         }
-        assert_eq!(index.len(), COUNT - 3);
+        assert_eq!(index.len(), COUNT + 6);
     }
 }

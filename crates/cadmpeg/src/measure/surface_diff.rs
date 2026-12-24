@@ -51,8 +51,8 @@ pub(super) struct SurfaceDiagnostic {
 pub(super) fn exhaustion_reason(mesh: &FaceMesh, options: &Options) -> String {
     let limits = format!(
         "the chord {} and angle {} rad limits",
-        super::render::number(options.chord),
-        super::render::number(options.angle)
+        crate::digits::number(options.chord),
+        crate::digits::number(options.angle)
     );
     if mesh.positions.len() >= options.max_vertices {
         format!(

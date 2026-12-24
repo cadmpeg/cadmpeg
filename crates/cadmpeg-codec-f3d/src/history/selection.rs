@@ -12,7 +12,8 @@ use crate::history_records::{
     fast_map::{FastMap, FastSet},
     same_axis_line,
     states::{
-        effective_scope_previous_history_state_id, history_state_reaches, unique_history_state_pair,
+        effective_scope_previous_history_state_id, histories_of_scope, history_state_reaches,
+        scope_state_pair,
     },
     AsmHistoricalCoedge, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, AsmTopologyScope,
     FamilySlots,
@@ -25,6 +26,7 @@ use crate::records::{
         extrude_selection::DesignExtrudeSelectionMember, extrude_selection::DesignOperandRole,
     },
 };
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -605,7 +607,7 @@ impl HistoricalIdentityIndex {
                     .filter_map(|(old, entity)| record_refs.contains(&old).then_some(entity)),
             );
         }
-        crate::scoped::ordered(histories.len(), |i| {
+        Schedule::at_once(cadmpeg_core::parallelism()).map(histories.len(), |i| {
             histories[i].identity_memberships(record_refs, &queried_entities)
         })
     }
@@ -901,7 +903,7 @@ pub(crate) fn extrude_selection_identity_kinds(
     let workers = cadmpeg_core::parallelism();
     let groups: Vec<_> = grouped_members.into_iter().collect();
     if workers > 1 && groups.len() > 1 {
-        let batches = crate::scoped::ordered(groups.len(), |i| {
+        let batches = Schedule::at_once(workers).map(groups.len(), |i| {
             let (history_indices, member_ordinals) = &groups[i];
             let index = HistoricalIdentityIndex::build(
                 history_indices.iter().map(|&idx| &histories[idx]),
@@ -998,7 +1000,7 @@ pub(crate) fn bind_selection_history(
     let queries = HistoricalIdentityIndex::query(&histories_ref, &refs);
     let identities = HistoricalIdentityIndex::from_queries(&histories_ref, &refs, &queries);
     let local = if histories.len() > 1 {
-        crate::scoped::ordered(histories.len(), |i| {
+        Schedule::at_once(cadmpeg_core::parallelism()).map(histories.len(), |i| {
             HistoricalIdentityIndex::from_queries(&histories_ref[i..=i], &refs, &queries[i..=i])
         })
     } else {
@@ -1056,21 +1058,10 @@ pub(crate) fn bind_selection_history(
             |ordinal, _, index, identity| faces.face(ordinal, index, identity),
         )
     };
-    let face_results = if operands.len() >= 16 && workers > 1 {
-        let chunk_size = (operands.len() / workers).clamp(4, 32);
-        let chunks = operand_targets.chunks(chunk_size).collect::<Vec<_>>();
-        crate::scoped::ordered(chunks.len(), |ci| {
-            chunks[ci].iter().map(resolve_faces).collect::<Vec<_>>()
-        })
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-    } else {
-        operand_targets
-            .iter()
-            .map(resolve_faces)
-            .collect::<Vec<_>>()
-    };
+    let chunk = (operands.len() / workers).clamp(4, 32);
+    let face_results = Schedule::at_once(workers)
+        .when(operands.len() >= 16)
+        .map_chunks(&operand_targets, chunk, resolve_faces);
     let mut edge_jobs = Vec::new();
     for (position, (operand, (target, face_candidates))) in operands
         .iter_mut()
@@ -1141,26 +1132,14 @@ pub(crate) fn bind_selection_history(
                 .map(|selection| (idx, selection.primary_identity))
         })
         .collect::<Vec<_>>();
-    let hole_results = if hole_targets.len() >= 8 && workers > 1 {
-        crate::scoped::ordered(hole_targets.len(), |i| {
-            entity_selection_face_candidates_from_refs(
-                hole_targets[i].1,
-                &identities_by_history,
-                |ordinal, _, index, identity| faces.face(ordinal, index, identity),
-            )
-        })
-    } else {
-        hole_targets
-            .iter()
-            .map(|(_, primary)| {
-                entity_selection_face_candidates_from_refs(
-                    *primary,
-                    &identities_by_history,
-                    |ordinal, _, index, identity| faces.face(ordinal, index, identity),
-                )
-            })
-            .collect::<Vec<_>>()
-    };
+    let schedule = Schedule::at_once(workers).when(hole_targets.len() >= 8);
+    let hole_results = schedule.map(hole_targets.len(), |i| {
+        entity_selection_face_candidates_from_refs(
+            hole_targets[i].1,
+            &identities_by_history,
+            |ordinal, _, index, identity| faces.face(ordinal, index, identity),
+        )
+    });
     for ((idx, _), candidates) in hole_targets.into_iter().zip(hole_results) {
         if let Some(selection) = scopes[idx]
             .hole_construction_mut()
@@ -1383,19 +1362,17 @@ pub(crate) fn bind_mirror_selection_planes(
     operands: &[crate::records::topology::entity_selection::DesignEntitySelectionOperand],
     face_operands: &[crate::records::topology::face::DesignFaceOperand],
     identities: &[crate::records::topology::construction::DesignConstructionOperandIdentity],
-    histories: &[AsmHistory],
+    (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
     design_types: &[crate::records::entity_header::SegmentType],
 ) {
     for scope in scopes {
         let stream = crate::ids::native_stream(&scope.id).map(str::to_owned);
         let record_index = scope.record_index;
-        let history_state_id = scope.history_state_id();
-        // A scope that stores no preceding state takes it from its history
-        // state.
-        let previous_history_state_id =
-            crate::history_records::states::effective_scope_previous_history_state_id(
-                scope, histories,
-            );
+        let histories = histories_of_scope(&scope.id, scope_histories, histories);
+        let history_context = scope
+            .mirror_construction()
+            .and_then(|_| scope_state_pair(scope, histories))
+            .map(|(history, _, previous)| (history, previous.state_id));
         let Some(construction) = scope.mirror_construction_mut() else {
             continue;
         };
@@ -1405,12 +1382,6 @@ pub(crate) fn bind_mirror_selection_planes(
         let Some(selection_record_index) = construction.plane_selection_record_index else {
             continue;
         };
-        let history_context = history_state_id.zip(previous_history_state_id).and_then(
-            |(state_id, previous_state_id)| {
-                unique_history_state_pair(histories, state_id, previous_state_id)
-                    .map(|(history, _, _)| (history, previous_state_id))
-            },
-        );
         let mut matching_groups = groups.iter().filter(|group| {
             crate::ids::native_stream(&group.id) == stream.as_deref()
                 && group.scope_record_index == record_index
@@ -2104,7 +2075,7 @@ pub(super) fn per_history_identities<'a>(
     histories: &'a [AsmHistory],
     local_ids: &[u64],
 ) -> Vec<(&'a AsmHistory, HistoricalIdentityIndex)> {
-    crate::scoped::ordered(histories.len(), |i| {
+    Schedule::at_once(cadmpeg_core::parallelism()).map(histories.len(), |i| {
         let history = &histories[i];
         (
             history,
@@ -2243,7 +2214,8 @@ impl StateFaces {
         local_ids: impl IntoIterator<Item = u64>,
     ) -> Self {
         let local_ids = local_ids.into_iter().collect::<BTreeSet<_>>();
-        Self(crate::scoped::ordered(histories.len(), |ordinal| {
+        let schedule = Schedule::at_once(cadmpeg_core::parallelism());
+        Self(schedule.map(histories.len(), |ordinal| {
             let (history, identities) = histories[ordinal];
             let mut queries = FastMap::<usize, FastSet<(AsmHistoricalEntityKind, i64)>>::default();
             for &local_id in &local_ids {
@@ -2509,8 +2481,8 @@ pub(super) fn prepare_edge_identity_history<'a>(
         if multi_history && !distinct_histories.is_empty() {
             let mut indices: Vec<usize> = distinct_histories.into_iter().collect();
             indices.sort_unstable();
-            if cadmpeg_core::parallelism() > 1 && indices.len() > 1 {
-                crate::scoped::ordered(indices.len(), |i| {
+            Schedule::at_once(cadmpeg_core::parallelism())
+                .map(indices.len(), |i| {
                     let history_index = indices[i];
                     (
                         history_index,
@@ -2522,20 +2494,6 @@ pub(super) fn prepare_edge_identity_history<'a>(
                 })
                 .into_iter()
                 .collect()
-            } else {
-                indices
-                    .into_iter()
-                    .map(|history_index| {
-                        (
-                            history_index,
-                            HistoricalIdentityIndex::build(
-                                std::slice::from_ref(&histories[history_index]),
-                                local_ids.iter().copied(),
-                            ),
-                        )
-                    })
-                    .collect()
-            }
         } else {
             FastMap::default()
         };

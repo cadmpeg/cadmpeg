@@ -24,7 +24,7 @@ fn history_of(name: &str, states: &[&[i64]]) -> AsmHistory {
                     token: "tag".into(),
                     token_integer: 0,
                     discriminator: 0,
-                    design_references: identities.to_vec(),
+                    design_references: identities.to_vec().into(),
                     ordinal: 0,
                 }]
                 .into(),

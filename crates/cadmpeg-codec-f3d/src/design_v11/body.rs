@@ -59,6 +59,17 @@ pub(super) mod tests;
 
 pub(super) const MM_PER_CM: f64 = 10.0;
 
+/// The operand of the bodies that an operation acts on.
+pub(super) const TARGET_BODIES: &str = "the target bodies";
+
+/// Whether the groups of `role` hold bodies.
+pub(super) fn names_bodies(role: DesignOperandRole) -> bool {
+    matches!(
+        role,
+        DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
+    )
+}
+
 /// What the operation of one feature is read from, and what of it the
 /// operation does not state.
 pub(super) struct Source<'a> {
@@ -306,19 +317,38 @@ impl<'a> Source<'a> {
         Some(form)
     }
 
-    /// The bodies that the operation acts on, where no reader selects them.
-    pub(super) fn unread_targets(&mut self, operation: DesignExtrudeOperation) -> Targets {
-        let held = self.read.groups(self.scope).iter().any(|group| {
-            matches!(
-                group.role(),
-                DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
-            )
-        });
-        let empty = self.scope.input_states.iter().any(|state| state.empty);
-        if held || (operation != DesignExtrudeOperation::NewBody && !empty) {
-            self.unread.push("the target bodies");
+    /// The bodies that `operation` acts on: the selection that `select` reads
+    /// where a group holds them. A new body acts on none, and an empty state
+    /// has none.
+    pub(super) fn targets(
+        &mut self,
+        operation: DesignExtrudeOperation,
+        held: bool,
+        select: impl FnOnce(&mut Self) -> SetSelection,
+    ) -> Targets {
+        if operation == DesignExtrudeOperation::NewBody {
+            if held {
+                self.unstated("the bodies of a new body");
+            }
+        } else if held {
+            return Targets::Selected(select(self));
+        } else if !self.scope.enters_empty_state() {
+            self.unread.push(TARGET_BODIES);
         }
         Targets::unread(Anchor::Input)
+    }
+
+    /// Whether a group of the scope has a role that names bodies.
+    pub(super) fn holds_bodies(&self) -> bool {
+        let mut groups = self.read.groups(self.scope).iter();
+        groups.any(|group| names_bodies(group.role()))
+    }
+
+    /// The bodies that the operation acts on, where no reader selects them.
+    pub(super) fn unread_targets(&mut self, operation: DesignExtrudeOperation) -> Targets {
+        self.targets(operation, self.holds_bodies(), |source| {
+            source.unread(TARGET_BODIES)
+        })
     }
 
     /// The one group of the scope that has members and `role`.
@@ -479,6 +509,12 @@ impl<'a> Source<'a> {
         found
     }
 
+    /// The record index of the owner record of `parameter`.
+    pub(super) fn owner_record(&self, parameter: &DesignParameter) -> Option<u32> {
+        let native = parameter.native_ref.as_ref()?;
+        Some(self.places.get(native.as_str())?.owner_index)
+    }
+
     /// The parameters of `kind` with the stored role `role`.
     pub(super) fn roles(&self, role: &str, kind: &ValueKind) -> Vec<&'a DesignParameter> {
         self.owned_parameters(kind)
@@ -620,6 +656,17 @@ pub(super) fn project(
         };
         let charged = losses.len();
         let operation = operation(ctx, &mut source, losses)?;
+        let silent =
+            losses.len() == charged && source.unread.is_empty() && source.unstated.is_empty();
+        if !scope.unclosed_construction_operand_groups.is_empty() {
+            let records = scope
+                .unclosed_construction_operand_groups
+                .iter()
+                .collect::<BTreeSet<_>>();
+            source.unstated(format!(
+                "the operands of each construction group that does not close, at the records {records:?}"
+            ));
+        }
         if let Some(operation) = &operation {
             let mut selected = exactness::selected(operation, read.groups(scope))?;
             if let FeatureOperation::Extrude(extrude) = operation {
@@ -705,7 +752,7 @@ pub(super) fn project(
                         native_options.entry(key).or_insert(option);
                     }
                 }
-                if losses.len() == charged {
+                if silent {
                     losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
                         "feature {}: the design operation states the bodies that it tessellates and the mesh bodies that it produces only as record numbers of its {} operands.",
                         feature.id,
@@ -714,7 +761,7 @@ pub(super) fn project(
                 }
             } else if let Some(positions) = &scope.captured_positions {
                 let stated = super::captured_positions::state(ctx, scope, positions);
-                if stated.options.is_none() || losses.len() == charged {
+                if stated.options.is_none() || silent {
                     losses.push(
                         F3dLossCode::FeatureNativeValueOmitted
                             .note(format!("feature {}: {}.", feature.id, stated.omitted)),
@@ -728,7 +775,7 @@ pub(super) fn project(
                         native_options.entry(key).or_insert(option);
                     }
                 }
-            } else if losses.len() == charged && !joint {
+            } else if silent && !joint {
                 losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
                     "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
                     feature.id,
@@ -737,8 +784,8 @@ pub(super) fn project(
             }
             continue;
         };
-        if scope.input_states.iter().any(|state| state.empty) {
-            first_solid(&mut operation);
+        if scope.enters_empty_state() {
+            first_body(&mut operation);
         }
         if marked {
             feature.unstated = Some(Unstated::Members);
@@ -753,25 +800,25 @@ pub(super) fn project(
     })
 }
 
-/// A join of a solid with the empty state makes a new body.
-fn first_solid(operation: &mut FeatureOperation) {
-    let Some(SolidOutput {
-        body: Some(BodyForm::Solid),
-        boolean: Some(boolean),
-    }) = operation.solid_output_mut()
-    else {
-        return;
+/// A join with the empty state makes a new body.
+fn first_body(operation: &mut FeatureOperation) {
+    let boolean = match operation {
+        FeatureOperation::BoundaryFill(fill) => &mut fill.boolean,
+        _ => match operation.solid_output_mut() {
+            Some(output) => &mut output.boolean,
+            None => return,
+        },
     };
     if !matches!(
         boolean,
-        Boolean::Apply {
+        Some(Boolean::Apply {
             op: BooleanOp::Join,
             ..
-        }
+        })
     ) {
         return;
     }
-    *boolean = Boolean::NewBody;
+    *boolean = Some(Boolean::NewBody);
     if let Some(settings) = operation.source_settings_mut() {
         settings.insert(
             cadmpeg_ir::codec_name!("f3d:operation"),
@@ -798,6 +845,9 @@ fn operation(
             .as_ref()
             .and_then(|stored| super::mesh::mesh(stored, source)),
         DesignScopePayload::Native(_) if scope.stores_inline_mesh() => stored::inline_mesh(source),
+        DesignScopePayload::GenerateFaceGroups(Some(stored)) => {
+            super::mesh::face_groups(stored, source)
+        }
         DesignScopePayload::BaseFeature(stored) => stored::base(stored.as_ref(), source),
         DesignScopePayload::BaseMeshFeature => stored::meshes(source),
         DesignScopePayload::Form => stored::form(source),
@@ -1325,9 +1375,7 @@ fn sketch_split_method(picks: &[Picked]) -> Option<SplitMethod> {
 /// of the stored planes of these Sketches. A split of faces is assumed to cut
 /// with this sweep (DR-4065G).
 fn spatial_split_method(picks: &[Picked], read: &Read<'_>) -> Option<SplitMethod> {
-    let mut normals = picks.iter().map(|pick| read.spatial_curve_normal(pick));
-    let normal = normals.next()??;
-    normals.all(|other| other == Some(normal)).then(|| {
+    read.spatial_curves_normal(picks).map(|normal| {
         SplitMethod::Project(Box::new(ProjectionDirection::Along(Construction::<
             kinds::Direction,
         >::new(
@@ -1342,7 +1390,11 @@ fn split_body(extend: Option<bool>, source: &mut Source<'_>) -> Option<FeatureOp
     let [tool, targets] = source.read.groups(source.scope) else {
         return None;
     };
-    if targets.role() != DesignOperandRole::BODIES_A {
+    if targets.role() != DesignOperandRole::BODIES_A
+        || source
+            .scope
+            .unclosed_group_precedes(tool.scope_reference_ordinal)
+    {
         return None;
     }
     let (tool, targets) = (*tool, *targets);
@@ -1619,14 +1671,14 @@ fn delete_faces(heal: Heal, source: &mut Source<'_>) -> FeatureOperation {
     }))
 }
 
-/// The cornered form lists its body and removed-face groups, their members and
-/// its walls. The shell is read from them although the reference table names other records.
-fn assume_cornered_table(
+/// The reference table of a shell lists its body and removed-face groups, their
+/// members and its walls. The shell is read from them although the table
+/// differs.
+fn assume_table(
     stored: &crate::records::feature::direct_face::DesignShellOperation,
-    slots: &crate::records::feature::direct_face::DesignShellWallSlots,
     source: &mut Source<'_>,
 ) {
-    let outside = slots
+    let outside = stored
         .outside
         .as_ref()
         .map(|wall| wall.thickness_record_index);
@@ -1644,45 +1696,15 @@ fn assume_cornered_table(
         .chain([stored.thickness_record_index])
         .chain(outside)
         .collect::<BTreeSet<_>>();
-    let others = source
-        .scope
-        .reference_members()
-        .values()
-        .copied()
-        .filter(|record| !listed.contains(record))
-        .collect::<BTreeSet<_>>();
-    if !others.is_empty() {
+    let table = source.scope.reference_members().values();
+    let table = table.copied().collect::<BTreeSet<_>>();
+    if table != listed {
+        let others = table.difference(&listed).collect::<BTreeSet<_>>();
+        let missing = listed.difference(&table).collect::<BTreeSet<_>>();
         source.assume(
             F3dLossCode::FeatureShellTableMembersAssumed,
             format_args!(
-                "the shell is read from its body and removed-face groups and its walls although the reference table also names the records {others:?} (DR-330)"
-            ),
-        );
-    }
-}
-
-/// A shell reads one group although the reference table of its scope differs
-/// from the members of that group.
-fn assume_table(
-    stored: &crate::records::feature::direct_face::DesignShellOperation,
-    group: Option<&DesignConstructionOperandGroup>,
-    source: &mut Source<'_>,
-) {
-    let Some(group) = group else {
-        return;
-    };
-    let table = source
-        .scope
-        .reference_members()
-        .values()
-        .copied()
-        .filter(|record| ![group.record_index, stored.thickness_record_index].contains(record));
-    if !table.eq(group.members().iter().map(|member| member.value)) {
-        source.assume(
-            F3dLossCode::FeatureShellTableMembersAssumed,
-            format_args!(
-                "the shell is read from group {} although the reference table differs from its members",
-                group.record_index
+                "the shell is read from its body and removed-face groups and its walls although the reference table also names the records {others:?} and leaves out {missing:?} (DR-330)"
             ),
         );
     }
@@ -1693,8 +1715,7 @@ fn shell(
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
     let mm = stored.thickness.get() * MM_PER_CM;
-    let slots = stored.wall_slots.as_ref();
-    let thickness = match slots.and_then(|slots| slots.outside.as_ref()) {
+    let thickness = match stored.outside.as_ref() {
         None => Thickness::OneSide {
             value: Some(source.owned(
                 PositiveLength::new(mm)?,
@@ -1730,10 +1751,7 @@ fn shell(
     let removed = source.group(DesignOperandRole::ROLE_0X10);
     let mut native_options = NativeOptions::new();
     let bodies = body_group.map(|group| source.members(Some(group), "the shelled bodies"));
-    match slots {
-        Some(slots) => assume_cornered_table(stored, slots, source),
-        None => assume_table(stored, removed.or(body_group), source),
-    }
+    assume_table(stored, source);
     if body_group.is_some() && removed.is_some() {
         source.assume(
             F3dLossCode::FeatureShellGroupRolesAssumed,
@@ -1764,10 +1782,7 @@ fn shell(
                 "the removed faces"
             };
             let removed = source.members(removed, operand);
-            match slots {
-                Some(slots) => expanded(removed, slots.tangent_chain, &mut native_options),
-                None => removed,
-            }
+            expanded(removed, stored.tangent_chain, &mut native_options)
         }
     };
     Some(FeatureOperation::Shell(Box::new(ShellFeature {
@@ -1775,7 +1790,7 @@ fn shell(
         removed,
         thickness: Some(thickness),
         faces: Vec::new(),
-        join: slots.map(|slots| offset_join(slots.rounded_corners)),
+        join: stored.rounded_corners.map(offset_join),
         face_meeting: None,
         native_options,
         source_settings: NativeOptions::new(),

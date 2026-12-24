@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Mirror record readers and the placement rule of a mirror copy.
 
-use cadmpeg_ir::design::ops::assembly::MirrorReversal;
+use cadmpeg_ir::design::ops::assembly::{MirrorOrientation, MirrorReversal};
 use cadmpeg_ir::transform::Transform;
 
 use super::{is_mirror_copy, only_plane, pattern_component, plane_at, record};
 use crate::test_support::mirror::{
     configuration, plane_bytes, resolved_features, x_plane, StoredPlane,
 };
+
+/// The copy of a seed reversed along `reversed` through an unstated point.
+fn copied(reversed: MirrorReversal) -> MirrorOrientation {
+    MirrorOrientation::SeedAxes {
+        reversed,
+        about: None,
+    }
+}
 
 fn affine(rows: [[f64; 4]; 3]) -> Transform {
     Transform::affine(rows).expect("an affine transform")
@@ -130,7 +138,7 @@ fn each_orientation_places_a_copy_and_no_other_one() {
     for (reversed, result) in copies() {
         for (other, _) in copies() {
             assert_eq!(
-                is_mirror_copy(&plane, other, seed(), result),
+                is_mirror_copy(&plane, &copied(other), seed(), result),
                 other == reversed,
                 "{reversed:?} read as {other:?}"
             );
@@ -153,8 +161,18 @@ fn the_reversed_axis_belongs_to_the_seed_frame() {
         [0.0, 0.0, 1.0, 15.0],
     ]);
     let plane = plane_at(&plane_bytes(x_plane(0.0)), 0).expect("a plane");
-    assert!(is_mirror_copy(&plane, MirrorReversal::X, seed, result));
-    assert!(!is_mirror_copy(&plane, MirrorReversal::Y, seed, result));
+    assert!(is_mirror_copy(
+        &plane,
+        &copied(MirrorReversal::X),
+        seed,
+        result
+    ));
+    assert!(!is_mirror_copy(
+        &plane,
+        &copied(MirrorReversal::Y),
+        seed,
+        result
+    ));
 }
 
 #[test]
@@ -166,10 +184,20 @@ fn a_translation_across_the_reversed_axis_is_not_a_copy() {
         [0.0, 1.0, 0.0, 31.0],
         [0.0, 0.0, -1.0, 40.0],
     ]);
-    assert!(!is_mirror_copy(&plane, MirrorReversal::Z, seed(), moved));
+    assert!(!is_mirror_copy(
+        &plane,
+        &copied(MirrorReversal::Z),
+        seed(),
+        moved
+    ));
     // The same copy read against a plane 2 mm away, whose normal is not the
     // reversed axis.
     let shifted = plane_at(&plane_bytes(x_plane(0.002)), 0).expect("a plane");
     let (_, copy) = copies()[0];
-    assert!(!is_mirror_copy(&shifted, MirrorReversal::Z, seed(), copy));
+    assert!(!is_mirror_copy(
+        &shifted,
+        &copied(MirrorReversal::Z),
+        seed(),
+        copy
+    ));
 }

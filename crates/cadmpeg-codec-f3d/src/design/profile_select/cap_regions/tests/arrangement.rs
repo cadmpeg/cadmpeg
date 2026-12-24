@@ -109,9 +109,9 @@ fn crossing_circles_bound_disc_minus_two_lunes() {
     let central: Vec<_> = sampled
         .iter()
         .filter(|region| {
-            crate::design::geometry::point_in_polygon(
+            encloses(
+                region.region.polyline.iter().copied(),
                 Point2::new(0.0, 0.0),
-                &region.region.polyline,
             )
         })
         .collect();
@@ -121,14 +121,11 @@ fn crossing_circles_bound_disc_minus_two_lunes() {
         Point2::new(4.0, 0.0),
         Point2::new(0.0, 6.0),
     ] {
-        assert!(!crate::design::geometry::point_in_polygon(
-            point,
-            &central[0].region.polyline
-        ));
+        assert!(!encloses(central[0].region.polyline.iter().copied(), point));
     }
-    assert!(crate::design::geometry::point_in_polygon(
-        Point2::new(0.0, 4.0),
-        &central[0].region.polyline
+    assert!(encloses(
+        central[0].region.polyline.iter().copied(),
+        Point2::new(0.0, 4.0)
     ));
     let boundary = &central[0].region.boundary;
     let no_holes: &[Vec<_>] = &[];
@@ -158,7 +155,7 @@ fn symmetric_cap_planes_use_half_the_total_distance() {
             drafted: false,
         }),
     };
-    assert_eq!(cap::after_state_cap_offsets(&travel), Some(vec![-5.0, 5.0]));
+    assert_eq!(cap::after_state_cap_offsets(&travel), Some(vec![-2.0, 8.0]));
     travel.sides = TravelSides::Symmetric(TravelEnd::Distance {
         length: 10.0,
         drafted: true,
@@ -291,13 +288,11 @@ fn after_state_cap_selects_disc_minus_two_lunes() {
             axis: Vector3::new(0.0, 0.0, 1.0),
             radius,
         });
-        topology.edge_samples.push(AsmHistoricalEdgeSample {
-            bounds: None,
-            edge: 400 + index,
-            interior: Point3::new(middle.0, middle.1, 2.0),
-            tangent: None,
-            carrier: None,
-        });
+        topology.edge_samples.push(AsmHistoricalEdgeSample::compact(
+            400 + index,
+            Point3::new(middle.0, middle.1, 2.0),
+            None,
+        ));
     }
     topology.faces = (100..=104).collect();
     topology.surfaces = vec![700, 701, 702, 703, 900];

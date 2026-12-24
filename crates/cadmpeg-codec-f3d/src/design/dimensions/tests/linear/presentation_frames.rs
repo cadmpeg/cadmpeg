@@ -69,8 +69,8 @@ fn owner_with_several_frames_takes_the_one_that_measures_its_parameter() {
         assert!(matches!(
             resolve(&frames),
             Some(SketchConstraintDefinition::VerticalDistance { first, second, .. })
-                if first == crate::design::sketches::SketchLocus::Entity(entities[0].id().clone())
-                    && second == crate::design::sketches::SketchLocus::Entity(entities[1].id().clone())
+                if first == cadmpeg_ir::design::stated_relation::SketchLocus::Entity(entities[0].id().clone())
+                    && second == cadmpeg_ir::design::stated_relation::SketchLocus::Entity(entities[1].id().clone())
         ));
     }
     assert!(resolve(&[&stale]).is_none());
@@ -108,8 +108,8 @@ fn presentation_frame_with_the_driven_text_style_states_its_parameter_driven() {
             .is_some_and(|reading| reading.driven)
     };
     let index = parameter.record_index;
-    let mut genesis = vec![1, 1, 0, 0, 0];
-    genesis.resize(57, 0);
+    let mut genesis = Vec::new();
+    crate::design::test_support::push_genesis_block(&mut genesis, 2);
     for properties in [&[0][..], &[1, 0, 0, 0, 0][..], &genesis[..]] {
         assert!(driven(properties, 1, 1, index), "{properties:?}");
         assert!(!driven(properties, 0, 1, index), "{properties:?}");
