@@ -7,17 +7,18 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::surface_point;
 use cadmpeg_ir::geometry::analytic::LineCurve;
+use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, LoopBoundary, LoopRing, Sense,
 };
 
 use super::{
-    chained, coedge_trace, evaluated, is_bare_ring, joint_tolerance, position, Line, Revolved,
-    Trace, SAMPLES,
+    chained, coedge_trace, evaluated, is_bare_ring, joint_tolerance, parameter_line, position,
+    Line, Trace, SAMPLES,
 };
 
 /// A seam edge that the writer adds to a band face: the face, the edge, and
@@ -101,7 +102,7 @@ pub(super) fn seam(
     index: &ModelIndex<'_>,
     face: &Face,
     surface: &SurfaceGeometry,
-    form: &Revolved,
+    form: &RevolvedForm,
     face_loops: &[Vec<&Coedge>],
 ) -> Result<Option<(Vec<Trace>, Band)>, ResourceLimit> {
     let [first, second] = face_loops else {
@@ -126,9 +127,6 @@ pub(super) fn seam(
         return Ok(None);
     };
     let (Some(from), Some(to)) = (position(index, &vertex_a), position(index, &vertex_b)) else {
-        return Ok(None);
-    };
-    let Some(at_a) = form.parameters(from) else {
         return Ok(None);
     };
     let tolerance = joint_tolerance(index.ir());
@@ -165,13 +163,17 @@ pub(super) fn seam(
     ) else {
         return Ok(None);
     };
+    let carried = SolvedCurveGeometry::Line(line);
+    let Some((start, rate)) = parameter_line(form, &carried, [0.0, length]) else {
+        return Ok(None);
+    };
     let seam_trace = |coedge: &CoedgeId, sense: Sense| Line {
         coedge: coedge.clone(),
         sense,
         from: 0.0,
         to: length,
-        start: at_a,
-        rate: Point2::new(0.0, direction.dot(form.z)),
+        start,
+        rate,
     };
     let outward = seam_trace(&forward, Sense::Forward);
     for fraction in SAMPLES {
@@ -243,7 +245,7 @@ pub(super) fn seam(
             ring,
             curve: Curve {
                 id: curve_id,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+                geometry: CurveGeometry::Solved(carried),
                 parameter_range: None,
                 source_object: None,
             },

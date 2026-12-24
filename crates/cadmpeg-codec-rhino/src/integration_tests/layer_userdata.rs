@@ -520,7 +520,7 @@ fn complete_decode_retains_negative_obsolete_mapping_minor() {
             && loss.message.contains("rendering")
             && loss
                 .message
-                .contains("unsupported obsolete rendering mapping version")
+                .contains("unsupported rendering mapping channel version")
     }),);
     assert!(result
         .source_fidelity()
