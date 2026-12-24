@@ -9,11 +9,14 @@ use cadmpeg_ir::ids::BodyId;
 
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::history::face_resolution::historical_brep_source;
-use crate::ids::native_stream;
+use crate::ids::{document_prefix, native_stream};
+use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
+use crate::records::feature::body_ops::DesignCopyPasteBodiesOperation;
+use crate::records::feature::scope::DesignParameterScope;
 use crate::records::sketch_links::current_persistent_design_links;
 
 use super::super::records::{BodySlotIndex, Records};
-use super::{EntityPool, LiveState};
+use super::{entity_matches_slot, EntityPool, LiveState};
 
 pub(super) type Bodies = BTreeMap<(String, u32), Option<StoredBody>>;
 
@@ -119,7 +122,16 @@ pub(super) fn collect(
     bodies
 }
 
-pub(super) type Creators = BTreeMap<(String, u32), FeatureId>;
+pub(super) type Creators = BTreeMap<(String, u32), Creator>;
+
+/// The feature that makes the body of a body operand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Creator {
+    pub(super) feature: FeatureId,
+    /// Whether the one body that the feature inserts is the body of the
+    /// body-map pair, and not only a body of the same history.
+    pub(super) confirmed: bool,
+}
 
 pub(super) fn creators(
     records: &Records,
@@ -182,17 +194,15 @@ pub(super) fn creators(
                 .iter()
                 .filter(|history| &history.id == bound);
             match (histories.next(), histories.next()) {
-                (Some(history), None) => history.unique_state(state).map(|index| (history, index)),
+                (Some(history), None) => history.links.state(state).map(|index| (history, index)),
                 _ => None,
             }
         } else {
-            slots
-                .effective_scope_previous_history_state_id(creator)
-                .and_then(|previous| {
-                    slots
-                        .unique_history_state_pair(state, previous)
-                        .map(|(history, index, _)| (history, index))
-                })
+            slots.previous_state(creator, None).and_then(|previous| {
+                slots
+                    .unique_history_state_pair(state, previous)
+                    .map(|(history, index, _)| (&slots.histories[history], index))
+            })
         };
         let Some((history, index)) = held else {
             continue;
@@ -207,11 +217,119 @@ pub(super) fn creators(
         {
             continue;
         }
-        if history.states[index].inserted.len() == 1 {
-            result.insert(key, crate::record_ids::neutral_feature_id(creator));
-        }
+        let [inserted] = history.states[index].inserted.as_slice() else {
+            continue;
+        };
+        let source = historical_brep_source(&history.id);
+        let confirmed = matches!(body, StoredBody::Held(body)
+        if entity_matches_slot(
+            body.as_str(),
+            crate::ids::document_prefix(&history.id),
+            source,
+            *inserted,
+        )) && records.design_body_bindings.iter().any(|pair| {
+            pair.entity_suffix == u64::from(node.body_entity_suffix)
+                && native_stream(pair.id()) == Some(stream)
+                && pair.blob_name().strip_prefix("BREP.") == source
+        });
+        result.insert(
+            key,
+            Creator {
+                feature: crate::record_ids::neutral_feature_id(creator),
+                confirmed,
+            },
+        );
     }
     result
+}
+
+/// The bodies that the source suffixes of each body paste name, by scope id.
+pub(super) type CopySources<'a> = BTreeMap<&'a str, BTreeMap<u64, BodyId>>;
+
+/// A suffix names the one body that every body-map pair of the suffix in the
+/// Design stream of the paste names. A body that another suffix of the stream
+/// also names is no source.
+pub(super) fn copy_sources<'a>(
+    records: &'a Records,
+    head_consumed: &HeadConsumed,
+) -> CopySources<'a> {
+    let mut pastes = Vec::new();
+    for scope in &records.design_parameter_scopes {
+        let suffixes = source_suffixes(scope);
+        if let (false, Some(stream)) = (suffixes.is_empty(), native_stream(&scope.id)) {
+            pastes.push((scope.id.as_str(), stream, suffixes));
+        }
+    }
+    if pastes.is_empty() {
+        return CopySources::new();
+    }
+    let held = StoredBodies::new(records, head_consumed);
+    let mut open = BTreeSet::new();
+    let mut claims = BTreeMap::<_, BTreeSet<_>>::new();
+    for pair in &records.design_body_bindings {
+        let Some(stream) = native_stream(pair.id()) else {
+            continue;
+        };
+        if pair.body.is_none() && !pair.history_only {
+            open.insert((stream, pair.entity_suffix));
+        }
+        claims
+            .entry((stream, pair.blob_name(), pair.asm_body_key))
+            .or_default()
+            .insert(pair.entity_suffix);
+    }
+    let mut named = BTreeMap::<_, BTreeSet<_>>::new();
+    for ((stream, suffix), bodies) in &held.by_entity {
+        for body in bodies {
+            named.entry((*stream, body)).or_default().insert(*suffix);
+        }
+    }
+    let claims = claims
+        .iter()
+        .map(|((stream, ..), suffixes)| (*stream, suffixes));
+    let named = named
+        .iter()
+        .map(|((stream, _), suffixes)| (*stream, suffixes));
+    for (stream, suffixes) in claims.chain(named).filter(|(_, held)| held.len() > 1) {
+        open.extend(suffixes.iter().map(|suffix| (stream, *suffix)));
+    }
+    let mut sources = CopySources::new();
+    for (scope, stream, suffixes) in pastes {
+        let named = suffixes
+            .into_iter()
+            .filter(|suffix| !open.contains(&(stream, *suffix)))
+            .filter_map(|suffix| {
+                let StoredBody::Held(body) =
+                    held.by_entity.get(&(stream, suffix)).and_then(sole)?
+                else {
+                    return None;
+                };
+                (document_prefix(body.as_str()) == document_prefix(stream))
+                    .then(|| (suffix, body.clone()))
+            })
+            .collect();
+        sources.insert(scope, named);
+    }
+    sources
+}
+
+/// The source body suffixes that a body paste stores.
+fn source_suffixes(scope: &DesignParameterScope) -> BTreeSet<u64> {
+    let relation = scope
+        .copy_paste_bodies_operation()
+        .into_iter()
+        .flat_map(DesignCopyPasteBodiesOperation::bodies)
+        .map(|body| u64::from(body.source.value));
+    let owned = scope
+        .base_feature_construction()
+        .into_iter()
+        .flat_map(DesignBaseFeatureConstruction::copy_source_suffixes);
+    let moved = scope
+        .base_feature_construction()
+        .into_iter()
+        .flat_map(DesignBaseFeatureConstruction::moved_bodies)
+        .map(|body| body.source.value);
+    relation.chain(owned).chain(moved).collect()
 }
 
 /// The current model bodies, and the bodies that a later item consumes, by the

@@ -2,13 +2,14 @@
 //! E5 storage-variant record decoders.
 //!
 //! Decodes E5 `05 08 01` vertex rosters, inline `0xc9` circle carriers,
-//! class-`0xc8` planes, `0xff` edge-use records, and cylinder/cone/torus
-//! analytic surface carriers.
+//! class-`0xc8` planes, `0xff` edge-use records, and the direct surface
+//! carriers. [`super::sweeps`] reads the swept carriers.
+
+use std::collections::HashMap;
 
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::families::a5a8::records::rolling_ball_jet_derivative;
-use crate::families::e5::expand_knots;
 use crate::layout::e5_rolling_ball_tail as d8_tail;
 use crate::math::distance;
 use cadmpeg_core::decode::View;
@@ -19,8 +20,9 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle, PositiveLength};
+use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
@@ -37,7 +39,7 @@ pub(in crate::families::e5) struct E5Circle {
     pub(super) geometry: CurveGeometry,
 }
 
-/// Partial class-`0xc8` plane carrier containing the fields stored directly.
+/// A class-`0xc8` plane carrier.
 #[derive(Debug, Clone)]
 pub(in crate::families::e5) struct E5Plane {
     /// Offset of the framed record.
@@ -46,6 +48,8 @@ pub(in crate::families::e5) struct E5Plane {
     pub(super) record_id: u32,
     /// Stored plane origin.
     pub(super) origin: FinitePoint3,
+    /// Stored in-plane axes.
+    pub(super) axes: (UnitVector3, UnitVector3),
     /// Natural U-coordinate bounds.
     #[cfg(test)]
     pub(super) u_range: [f64; 2],
@@ -54,7 +58,92 @@ pub(in crate::families::e5) struct E5Plane {
     pub(super) v_range: [f64; 2],
 }
 
-/// A directly decoded E5 analytic surface carrier.
+/// Payload byte `0` of a class-`0xc8` plane.
+const E5_PLANE_PREFIX: u8 = 0x80;
+/// Payload offset of the axis zero-mask.
+const E5_PLANE_MASK: usize = 25;
+/// Dot-product tolerance for a stored unit axis pair.
+const E5_PLANE_AXIS_TOLERANCE: f64 = 1.0e-9;
+
+/// Read `ux,uy,uz,vx,vy,vz` from a class-`0xc8` payload.
+///
+/// A set mask bit elides a zero component. The 121-byte payload has no mask
+/// and stores every component. The two markers after the axes are exactly `1.0`.
+pub(in crate::families) fn stored_plane_axes(payload: &[u8]) -> Option<(UnitVector3, UnitVector3)> {
+    if payload.first() != Some(&E5_PLANE_PREFIX) || payload.len() < 48 {
+        return None;
+    }
+    let mut axes = [0.0; 6];
+    if payload.len() == 121 {
+        for (index, slot) in axes.iter_mut().enumerate() {
+            *slot = f64_le(payload, E5_PLANE_MASK + 8 * index)?.get();
+        }
+    } else {
+        let mask = *payload.get(E5_PLANE_MASK)?;
+        if mask & 0xc0 != 0 {
+            return None;
+        }
+        let stored = 6usize.checked_sub(usize::try_from(mask.count_ones()).ok()?)?;
+        if payload.len() != 74 + 8 * stored {
+            return None;
+        }
+        let mut offset = E5_PLANE_MASK + 1;
+        for (bit, component) in axes.iter_mut().enumerate() {
+            if mask & (1u8 << bit) == 0 {
+                *component = f64_le(payload, offset)?.get();
+                offset += 8;
+            }
+        }
+        if offset != payload.len() - 48 {
+            return None;
+        }
+    }
+    let marker_at = payload.len() - 48;
+    let markers = [
+        f64_le(payload, marker_at)?.get(),
+        f64_le(payload, marker_at + 8)?.get(),
+    ];
+    if markers != [1.0, 1.0] {
+        return None;
+    }
+    let u_axis = UnitVector3::new(Vector3::new(axes[0], axes[1], axes[2]))?;
+    let v_axis = UnitVector3::new(Vector3::new(axes[3], axes[4], axes[5]))?;
+    (u_axis.as_raw().dot(*v_axis.as_raw()).abs() <= E5_PLANE_AXIS_TOLERANCE)
+        .then_some((u_axis, v_axis))
+}
+
+impl E5Plane {
+    /// The face carrier, whose chart is the stored frame.
+    pub(super) fn surface(&self) -> Option<E5Surface> {
+        let (u_axis, v_axis) = self.axes;
+        let normal = UnitVector3::normalized(u_axis.as_raw().cross(*v_axis.as_raw()))?;
+        let frame = OrthonormalFrame3::from_units(normal, u_axis)?;
+        Some(E5Surface {
+            pos: self.pos,
+            record_id: self.record_id,
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::new(self.origin, frame),
+            )),
+            uv_scale: [FiniteReal::ONE; 2],
+            procedure: None,
+            assumed_form: false,
+        })
+    }
+}
+
+/// The construction of a procedural carrier.
+#[derive(Debug, Clone)]
+pub(in crate::families) struct E5Procedure {
+    /// The neutral construction.
+    pub(super) definition: ProceduralSurfaceDefinition,
+    /// The model-space curve that a swept construction names.
+    pub(super) directrix: Option<(CurveId, CurveGeometry)>,
+    /// The base surface of an `Offset` definition, with its identity when the
+    /// stream does not emit it as its own surface record.
+    pub(super) offset_base: Option<(Option<cadmpeg_ir::ids::SurfaceId>, Box<E5Surface>)>,
+}
+
+/// A decoded E5 surface carrier.
 #[derive(Debug, Clone)]
 pub(in crate::families) struct E5Surface {
     /// Offset of the `e5 0d 03` record in the source buffer.
@@ -65,6 +154,66 @@ pub(in crate::families) struct E5Surface {
     pub(in crate::families) geometry: SurfaceGeometry,
     /// Component-wise scale from native E5 UV coordinates to neutral UV.
     pub(super) uv_scale: [FiniteReal; 2],
+    /// The construction of a rolling-ball, extrusion, or revolution carrier.
+    pub(super) procedure: Option<E5Procedure>,
+    /// A class-`0xe7` record in a stored form with an unsettled reading. The
+    /// settled form has zero axis words, the identity parameterization, and
+    /// two zero extrapolation descriptors.
+    pub(in crate::families) assumed_form: bool,
+}
+
+impl E5Surface {
+    /// Neutral coordinates of a point or a vector of the native chart. The
+    /// native chart of a revolution states the profile parameter first, and
+    /// the neutral one states the angle first.
+    pub(super) fn neutral_uv(&self, [u, v]: [f64; 2]) -> Point2 {
+        let u = u * self.uv_scale[0].get();
+        let v = v * self.uv_scale[1].get();
+        if self.procedure.as_ref().is_some_and(|procedure| {
+            matches!(
+                procedure.definition,
+                ProceduralSurfaceDefinition::AxisRevolution(_)
+            )
+        }) {
+            Point2::new(v, u)
+        } else {
+            Point2::new(u, v)
+        }
+    }
+
+    /// Whether [`Self::neutral_uv`] reverses the orientation of the chart.
+    pub(super) fn reverses_native_chart(&self) -> bool {
+        let exchanged = self.procedure.as_ref().is_some_and(|procedure| {
+            matches!(
+                procedure.definition,
+                ProceduralSurfaceDefinition::AxisRevolution(_)
+            )
+        });
+        exchanged
+            ^ self
+                .uv_scale
+                .iter()
+                .fold(false, |odd, scale| odd ^ (scale.get() < 0.0))
+    }
+
+    /// The surface of a face whose carrier has no reading.
+    pub(super) fn unread(record_id: u32) -> Self {
+        Self {
+            pos: 0,
+            record_id,
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            uv_scale: [FiniteReal::ONE; 2],
+            procedure: None,
+            assumed_form: false,
+        }
+    }
+
+    pub(super) fn is_unread(&self) -> bool {
+        matches!(
+            self.geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+        )
+    }
 }
 
 /// A class-`0xd8` E5 rolling-ball surface carrier.
@@ -84,6 +233,11 @@ pub(in crate::families) struct E5RollingBallJet {
     >,
     /// Native surface-sense flag retained without reinterpretation.
     pub(in crate::families) sense: Sign,
+    /// Section parameter at the second limiting point.
+    radius: PositiveReal,
+    /// Whether the maximal section limits are wider than the current ones, or
+    /// the knots are wider than the current spine range.
+    pub(in crate::families) assumed_limits: bool,
 }
 
 impl E5RollingBallJet {
@@ -97,14 +251,33 @@ impl E5RollingBallJet {
             .ok()
             .map(ProceduralSurfaceDefinition::RollingBallJet)
     }
+
+    /// The face carrier with the construction identity `construction`. The
+    /// native section parameter runs from zero to the radius.
+    pub(super) fn surface(&self, construction: ProceduralSurfaceId) -> Option<E5Surface> {
+        Some(E5Surface {
+            pos: self.pos,
+            record_id: self.record_id,
+            geometry: SurfaceGeometry::Procedural {
+                construction,
+                cache: None,
+            },
+            uv_scale: [FiniteReal::ONE, FiniteReal::new(1.0 / self.radius.get())?],
+            procedure: Some(E5Procedure {
+                definition: self.definition()?,
+                directrix: None,
+                offset_base: None,
+            }),
+            assumed_form: false,
+        })
+    }
 }
 
 /// A class-`0xf1` surface wrapper.
 ///
-/// The wrapper keeps the five serialized references. Its first reference is
-/// the underlying surface carrier when the wrapper is used by an E5 face;
-/// the remaining references and tail are retained structurally by the frame
-/// but are not assigned a separate meaning here.
+/// The first reference names the underlying carrier when the tail kind
+/// selects that carrier's class. The other four references are the bounding
+/// surfaces and the pcurves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::families) struct E5SurfaceWrapper {
     /// Offset of the framed record.
@@ -113,6 +286,8 @@ pub(in crate::families) struct E5SurfaceWrapper {
     pub(in crate::families) record_id: u32,
     /// Five references in serialized order.
     references: [u32; 5],
+    /// Tail kind word.
+    kind: u16,
 }
 
 impl E5SurfaceWrapper {
@@ -124,13 +299,21 @@ impl E5SurfaceWrapper {
 }
 
 #[derive(Clone, Copy)]
-struct E5Record {
-    pos: usize,
-    class: u8,
+pub(in crate::families) struct E5Record {
+    pub(super) pos: usize,
+    pub(in crate::families) class: u8,
     size: usize,
 }
 
 impl E5Record {
+    /// The record id and the payload.
+    pub(in crate::families) fn read<'a>(&self, data: &'a [u8]) -> Option<(u32, &'a [u8])> {
+        Some((
+            View::u32_le_at(data, self.pos + 9)?,
+            data.get(self.pos + 13..self.end())?,
+        ))
+    }
+
     fn end(&self) -> usize {
         self.pos + self.size + 13
     }
@@ -150,19 +333,24 @@ const _: () = assert!(
     "the E5 layout token and the container E5 marker must state the same bytes"
 );
 
-const EPS_CURRENT_LIMIT_DOMAIN: f64 = 1.0e-9;
 const E5_D8_ARC_TOLERANCE: f64 = 1e-8;
 const E5_D8_RADIUS_TOLERANCE: f64 = 1e-8;
+const SPHERE_CHART_RELATIVE: f64 = 1e-8;
 
-fn e5_records(data: &[u8]) -> impl Iterator<Item = E5Record> + '_ {
-    crate::container::all_e5_record_spans(data).filter_map(|range| {
-        let pos = range.start;
-        let size = View::u16_le_at(data, pos + 5).map(usize::from)?;
-        Some(E5Record {
-            pos,
-            class: data[pos + 3],
-            size,
-        })
+pub(super) fn e5_records(data: &[u8]) -> impl Iterator<Item = E5Record> + '_ {
+    crate::container::all_e5_record_spans(data).filter_map(|range| e5_record(data, range.start))
+}
+
+/// The records of the model and the template records of `data`.
+pub(in crate::families) fn e5_frames(data: &[u8]) -> impl Iterator<Item = E5Record> + '_ {
+    crate::container::all_e5_frame_spans(data).filter_map(|range| e5_record(data, range.start))
+}
+
+fn e5_record(data: &[u8], pos: usize) -> Option<E5Record> {
+    Some(E5Record {
+        pos,
+        class: *data.get(pos + 3)?,
+        size: View::u16_le_at(data, pos + 5).map(usize::from)?,
     })
 }
 
@@ -231,37 +419,44 @@ pub(super) fn e5_circles(data: &[u8]) -> Vec<E5Circle> {
     out
 }
 
-/// Decode the byte-explicit origin and natural bounds of E5 class-`0xc8` planes.
-///
-/// The record does not store a complete in-plane frame, so this function does not
-/// synthesize plane axes or a [`SurfaceGeometry`].
+/// Decode the origin, natural bounds, and stored axes of E5 class-`0xc8`
+/// planes. A record without a stored unit orthogonal frame is not a plane.
 pub(super) fn e5_planes(data: &[u8]) -> Vec<E5Plane> {
     let mut out = Vec::new();
     for record in e5_records(data) {
         let pos = record.pos;
-        if record.class != 0xc8 || record.size < 90 || (record.size - 90) % 8 != 0 {
+        let unmasked = record.size == 121;
+        let masked_span = (74..=122).contains(&record.size) && (record.size - 74) % 8 == 0;
+        if record.class != 0xc8 || (!unmasked && !masked_span) {
             continue;
         }
         let Some(origin) = f64_point(data, pos + 14) else {
             continue;
         };
-        let scalar_count = (record.size - 58) / 8;
-        let scalars_finite =
-            (0..scalar_count).all(|index| f64_le(data, pos + 39 + 8 * index).is_some());
-        if read_f64_array::<4>(data, record.end() - 32).is_none() {
+        let Some(payload) = data.get(pos + 13..record.end()) else {
+            continue;
+        };
+        let lane_finite = if unmasked {
+            (0..15).all(|index| f64_le(payload, 1 + 8 * index).is_some())
+        } else {
+            let scalar_count = (record.size - 58) / 8;
+            (0..scalar_count).all(|index| f64_le(data, pos + 39 + 8 * index).is_some())
+        };
+        if read_f64_array::<4>(data, record.end() - 32).is_none() || !lane_finite {
             continue;
         }
+        let Some(axes) = stored_plane_axes(payload) else {
+            continue;
+        };
         #[cfg(test)]
         let Some(bounds) = read_f64_array::<4>(data, record.end() - 32) else {
             continue;
         };
-        if !scalars_finite {
-            continue;
-        }
         out.push(E5Plane {
             pos,
             record_id: View::u32_le_at(data, pos + 9).unwrap_or(0),
             origin,
+            axes,
             #[cfg(test)]
             u_range: [bounds[0].get(), bounds[1].get()],
             #[cfg(test)]
@@ -271,7 +466,7 @@ pub(super) fn e5_planes(data: &[u8]) -> Vec<E5Plane> {
     out
 }
 
-/// Decode complete E5 `0xff` edges, including their allocation terminal.
+/// Decode complete E5 `0xff` edges.
 pub(super) fn e5_edges(data: &[u8]) -> Vec<E5Edge> {
     let mut out = Vec::new();
     for record in e5_records(data).filter(|record| record.class == 0xff) {
@@ -282,48 +477,71 @@ pub(super) fn e5_edges(data: &[u8]) -> Vec<E5Edge> {
     out
 }
 
-/// Decode E5 cylinder (`0xc9`), cone (`0xca`), and torus (`0xcc`) surface
-/// records. The E5 plane class does not serialize a standalone normal.
+/// Decode E5 cylinder (`0xc9`), cone (`0xca`), sphere (`0xcb`), torus
+/// (`0xcc`), and NURBS (`0xe7`) surface records. `file_offset` maps a position
+/// of `data` to the source file.
 pub(in crate::families) fn e5_surfaces(
     data: &[u8],
-    origin: usize,
+    file_offset: &dyn Fn(usize) -> usize,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<E5Surface>, CodecError> {
     let mut out = Vec::new();
     for record in e5_records(data) {
         let pos = record.pos;
+        let mut assumed_form = false;
         let decoded = match record.class {
             0xc9 => e5_cylinder(data, pos).and_then(|(geometry, radius)| {
+                let mark = e5_cylinder_angle_mark(data, record)?;
                 Some((
                     geometry,
-                    [FiniteReal::new(1.0 / radius.get())?, FiniteReal::ONE],
+                    [FiniteReal::new(mark.get() / radius.get())?, FiniteReal::ONE],
                 ))
             }),
             0xca => e5_cone(data, pos).and_then(|(geometry, half_angle)| {
-                let u_scale = f64_le(data, pos + 158)?.get();
-                let v_scale = f64_le(data, pos + 166)?.get();
+                let left_handed = e5_cone_chart_left_handed(data, pos)?;
+                let chart = crate::layout::e5_cone_payload::U_SCALE;
+                let u_scale = f64_le(data, pos + 13 + chart)?.get();
+                let v_scale =
+                    f64_le(data, pos + 13 + crate::layout::e5_cone_payload::V_SCALE)?.get();
                 if u_scale == 0.0 || v_scale == 0.0 {
                     return None;
                 }
+                let u_neutral = if left_handed {
+                    -1.0 / u_scale
+                } else {
+                    1.0 / u_scale
+                };
                 Some((
                     geometry,
                     [
-                        FiniteReal::new(1.0 / u_scale)?,
+                        FiniteReal::new(u_neutral)?,
                         FiniteReal::new(half_angle.get().cos() / v_scale)?,
                     ],
                 ))
             }),
+            0xcb => e5_sphere(data, record),
             0xcc => e5_torus(data, pos).and_then(|(geometry, major_radius, minor_radius)| {
+                let [major, minor] = e5_torus_chart_radii(data, record)
+                    .unwrap_or([major_radius, minor_radius].map(PositiveLength::get));
+                let turn = if e5_torus_chart_left_handed(data, record) == Some(true) {
+                    -1.0
+                } else {
+                    1.0
+                };
                 Some((
                     geometry,
                     [
-                        FiniteReal::new(1.0 / major_radius.get())?,
-                        FiniteReal::new(1.0 / minor_radius.get())?,
+                        FiniteReal::new(turn / major)?,
+                        FiniteReal::new(1.0 / minor)?,
                     ],
                 ))
             }),
-            0xe7 => e5_nurbs_surface(data, record, origin, refusal)?
-                .map(|geometry| (geometry, [FiniteReal::ONE, FiniteReal::ONE])),
+            0xe7 => {
+                e5_nurbs_surface(data, record, file_offset, refusal)?.map(|(geometry, assumed)| {
+                    assumed_form = assumed;
+                    (geometry, [FiniteReal::ONE, FiniteReal::ONE])
+                })
+            }
             _ => None,
         };
         if let Some((geometry, uv_scale)) = decoded {
@@ -332,6 +550,8 @@ pub(in crate::families) fn e5_surfaces(
                 record_id: View::u32_le_at(data, pos + 9).unwrap_or(0),
                 geometry,
                 uv_scale,
+                procedure: None,
+                assumed_form,
             });
         }
     }
@@ -347,16 +567,38 @@ pub(in crate::families) fn e5_surfaces(
 /// the native record; the neutral definition contains the complete value and
 /// derivative jets.
 pub(in crate::families) fn e5_rolling_ball_jets(data: &[u8]) -> Vec<E5RollingBallJet> {
+    let distances = e5_offset_distances(data);
     let mut jets = Vec::new();
     for record in e5_records(data).filter(|record| record.class == 0xd8) {
-        if let Some(jet) = parse_e5_rolling_ball_jet(data, record) {
+        let distance = record
+            .read(data)
+            .and_then(|(id, _)| distances.get(&id).copied())
+            .unwrap_or(0.0);
+        if let Some(jet) = parse_e5_rolling_ball_jet(data, record, distance) {
             jets.push(jet);
         }
     }
     jets
 }
 
-fn parse_e5_rolling_ball_jet(data: &[u8], record: E5Record) -> Option<E5RollingBallJet> {
+/// Offset distance of each class-`0xd6` result, keyed by its result carrier.
+fn e5_offset_distances(data: &[u8]) -> HashMap<u32, f64> {
+    e5_records(data)
+        .filter(|record| record.class == 0xd6)
+        .filter_map(|record| {
+            let offset = super::graph::parse_offset_result(record.read(data)?.1)?;
+            Some((offset.references[0], offset.distance.get()))
+        })
+        .collect()
+}
+
+/// `offset` is the distance from the section that the tail radius measures to
+/// the stored limiting points.
+fn parse_e5_rolling_ball_jet(
+    data: &[u8],
+    record: E5Record,
+    offset: f64,
+) -> Option<E5RollingBallJet> {
     let (mut view, station_count) = (|| {
         let mut view =
             View::over_retained(data).child(record.pos.checked_add(13)?, record.end())?;
@@ -427,28 +669,35 @@ fn parse_e5_rolling_ball_jet(data: &[u8], record: E5Record) -> Option<E5RollingB
         }
         let parameter_min = view.f64_le()?;
         let parameter_max = view.f64_le()?;
-        let tail_zero0 = view.f64_le()?;
-        let tail_radius0 = view.f64_le()?;
-        let tail_radius1 = view.f64_le()?;
+        let section = [view.f64_le()?, view.f64_le()?];
+        let radius = view.f64_le()?;
         let sense = match view.i32_le()? {
             -1 => Sign::Negative,
             1 => Sign::Positive,
             _ => return None,
         };
-        let tail_zero1 = view.f64_le()?;
-        let tail_radius2 = view.f64_le()?;
-        if parameter_min.to_bits() != knots.first()?.get().to_bits()
-            || parameter_max.to_bits() != knots.last()?.get().to_bits()
-            || tail_zero0.to_bits() != 0
-            || tail_zero1.to_bits() != 0
-            || !tail_radius0.is_finite()
-            || tail_radius0 <= 0.0
-            || !relative_close(tail_radius0, tail_radius1, E5_D8_RADIUS_TOLERANCE)
-            || !relative_close(tail_radius0, tail_radius2, E5_D8_RADIUS_TOLERANCE)
+        let widest = [view.f64_le()?, view.f64_le()?];
+        let slack = E5_D8_RADIUS_TOLERANCE * (1.0 + radius.abs());
+        let spine = [knots.first()?.get(), knots.last()?.get()];
+        let on_spine = spine[0]..=spine[1];
+        if !on_spine.contains(&parameter_min)
+            || !on_spine.contains(&parameter_max)
+            || parameter_min >= parameter_max
+            || !radius.is_finite()
+            || radius <= 0.0
+            || section[0].abs() > slack
+            || !relative_close(section[1], radius, E5_D8_RADIUS_TOLERANCE)
+            || !widest.into_iter().all(f64::is_finite)
+            || widest[0] > slack
+            || widest[1] < radius - slack
             || view.array::<3>()? != d8_tail::TERMINAL_VALUE
         {
             return None;
         }
+        let section_radius = match sense {
+            Sign::Negative => radius + offset,
+            Sign::Positive => radius - offset,
+        };
         for ((position, first), second) in positions
             .into_iter()
             .zip(first_derivatives)
@@ -506,7 +755,7 @@ fn parse_e5_rolling_ball_jet(data: &[u8], record: E5Record) -> Option<E5RollingB
                     || !relative_close(*radius, *second_radius, E5_D8_RADIUS_TOLERANCE)
                     || !expected_angle.is_finite()
                     || (stored_angle.get() - expected_angle).abs() > E5_D8_ARC_TOLERANCE
-                    || !relative_close(*radius, tail_radius0, E5_D8_RADIUS_TOLERANCE)
+                    || !relative_close(*radius, section_radius, E5_D8_RADIUS_TOLERANCE)
             },
         ) {
             return None;
@@ -543,6 +792,10 @@ fn parse_e5_rolling_ball_jet(data: &[u8], record: E5Record) -> Option<E5RollingB
             record_id: View::u32_le_at(data, record.pos + 9)?,
             stations,
             sense,
+            radius: PositiveReal::new(radius)?,
+            assumed_limits: widest[0] < -slack
+                || widest[1] > radius + slack
+                || [parameter_min, parameter_max] != spine,
         })
     })()
 }
@@ -583,43 +836,25 @@ fn relative_close(left: f64, right: f64, tolerance: f64) -> bool {
     (left - right).abs() <= tolerance * left.abs().max(right.abs()).max(1.0)
 }
 
-/// Decode fixed-size class-`0xf1` surface wrappers.
+/// Decode class-`0xf1` surface wrappers.
 ///
-/// The admitted grammar is a five-reference lane (`85` plus five restricted
-/// reference tokens) followed by the wrapper tail, with the complete payload
-/// fixed at 44 bytes. Reference tokens retain their encoded widths; the tail
-/// remains opaque. Only the exact frame and reference lane are needed to join
-/// a face wrapper to a directly decoded geometric carrier.
+/// The payload is five references and a 28-byte tail. Reference
+/// token width sets the payload length.
 pub(in crate::families) fn e5_surface_wrappers(data: &[u8]) -> Vec<E5SurfaceWrapper> {
     let mut out = Vec::new();
     for record in e5_records(data) {
-        if record.class != 0xf1 || record.size != 44 {
+        if record.class != 0xf1 {
             continue;
         }
         let payload = &data[record.pos + 13..record.end()];
-        if payload.first() != Some(&0x85) {
+        let Some(parsed) = super::graph::parse_e5_fillet_wrapper(payload) else {
             continue;
-        }
-        let mut references = [0u32; 5];
-        let mut next = 1;
-        let mut complete = true;
-        for reference in &mut references {
-            let Some(value) = crate::wire::tokens::object_ref(payload, &mut next, false) else {
-                complete = false;
-                break;
-            };
-            *reference = value;
-        }
-        if !complete {
-            continue;
-        }
-        if next >= 44 {
-            continue;
-        }
+        };
         out.push(E5SurfaceWrapper {
             pos: record.pos,
             record_id: View::u32_le_at(data, record.pos + 9).unwrap_or(0),
-            references,
+            references: parsed.references,
+            kind: parsed.kind,
         });
     }
     out
@@ -629,31 +864,29 @@ pub(in crate::families) fn e5_surface_wrappers(data: &[u8]) -> Vec<E5SurfaceWrap
 /// Partial decode).
 const E5_NURBS_SURFACE_PART: &str = "e5-nurbs-surface";
 
+/// The surface of a class-`0xe7` record and whether its form is assumed.
 fn e5_nurbs_surface(
     data: &[u8],
     record: E5Record,
-    origin: usize,
+    file_offset: &dyn Fn(usize) -> usize,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Option<SurfaceGeometry>, CodecError> {
+) -> Result<Option<(SurfaceGeometry, bool)>, CodecError> {
     let Some(mut view) = View::over_retained(data).child(record.pos + 13, record.end()) else {
         return Ok(None);
     };
     if view.u8() != Some(0x80) {
         return Ok(None);
     }
-    let Some((u_degree, u_knots, u_multiplicities)) = read_nurbs_axis(&mut view) else {
-        return Ok(None);
-    };
-    let Some((v_degree, v_knots, v_multiplicities)) = read_nurbs_axis(&mut view) else {
+    let (Some(u), Some(v)) = (read_nurbs_axis(&mut view), read_nurbs_axis(&mut view)) else {
         return Ok(None);
     };
     let Some((u_expanded_knots, u_count)) =
-        expand_nurbs_axis(u_degree, &u_knots, &u_multiplicities, record.size)
+        expand_nurbs_axis(u.degree, &u.knots, &u.multiplicities, record.size)
     else {
         return Ok(None);
     };
     let Some((v_expanded_knots, v_count)) =
-        expand_nurbs_axis(v_degree, &v_knots, &v_multiplicities, record.size)
+        expand_nurbs_axis(v.degree, &v.knots, &v.multiplicities, record.size)
     else {
         return Ok(None);
     };
@@ -697,35 +930,30 @@ fn e5_nurbs_surface(
     let Some(program) = super::limit_program::SurfaceLimits::read(&mut view) else {
         return Ok(None);
     };
-    if !program.is_disabled_identity() {
-        return Ok(None);
-    }
+    let settled = u.word == 0
+        && v.word == 0
+        && program.is_disabled_identity()
+        && !program.suffix_controls.is_empty();
     let arcs = program.patches;
     let locals = program.locals();
-    let Some((u_limits, v_limits)) = (|| {
-        Some((
-            super::parameters::current_limits([arcs[0], arcs[1]], [locals[0], locals[1]], |arc| {
-                Some([*u_knots.get(arc)?, *u_knots.get(arc.checked_add(1)?)?])
-            })?,
-            super::parameters::current_limits([arcs[2], arcs[3]], [locals[2], locals[3]], |arc| {
-                Some([*v_knots.get(arc)?, *v_knots.get(arc.checked_add(1)?)?])
-            })?,
-        ))
-    })() else {
-        return Ok(None);
-    };
-    for (limits, knots, degree, count) in [
-        (u_limits, &u_expanded_knots, u_degree, u_count),
-        (v_limits, &v_expanded_knots, v_degree, v_count),
+    for (arcs, first_arc, locals, knots) in [
+        (
+            [arcs[0], arcs[1]],
+            u.first_arc,
+            [locals[0], locals[1]],
+            &u.knots,
+        ),
+        (
+            [arcs[2], arcs[3]],
+            v.first_arc,
+            [locals[2], locals[3]],
+            &v.knots,
+        ),
     ] {
-        let Some(degree) = usize::try_from(degree).ok() else {
-            return Ok(None);
-        };
-        let low_error = limits[0].get() - knots[degree];
-        let high_error = limits[1].get() - knots[count];
-        let domain_span = knots[count] - knots[degree];
-        let tolerance = EPS_CURRENT_LIMIT_DOMAIN * (1.0 + domain_span.abs());
-        if !tolerance.is_finite() || low_error.abs() > tolerance || high_error.abs() > tolerance {
+        let limits = super::parameters::current_limits(arcs, first_arc, locals, |span| {
+            Some([*knots.get(span)?, *knots.get(span.checked_add(1)?)?])
+        });
+        if limits.is_none() {
             return Ok(None);
         }
     }
@@ -737,7 +965,7 @@ fn e5_nurbs_surface(
     };
     let frame = crate::nurbs::SourceFrame {
         kind: E5_NURBS_SURFACE_PART,
-        offset: origin + record.pos,
+        offset: file_offset(record.pos),
         bytes,
     };
     let lanes = crate::nurbs::finite_poles("e5 surface poles", control_points).and_then(|poles| {
@@ -749,7 +977,7 @@ fn e5_nurbs_surface(
     let (control_points, weights) = match lanes {
         Ok(lanes) => lanes,
         Err(error) => {
-            return Ok(crate::nurbs::give_up_refused::<SurfaceGeometry>(
+            return Ok(crate::nurbs::give_up_refused::<(SurfaceGeometry, bool)>(
                 Err(error),
                 refusal,
                 format_args!("e5 NURBS surface record at byte {}", record.pos),
@@ -791,13 +1019,13 @@ fn e5_nurbs_surface(
     Ok(crate::nurbs::give_up_refused(
         NurbsSurface::new(
             cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                u_degree,
+                u.degree,
                 cadmpeg_ir::geometry::nurbs::KnotVector::new(u_knots)
                     .map_err(cadmpeg_core::CodecError::malformed)?,
                 false,
             ),
             cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                v_degree,
+                v.degree,
                 cadmpeg_ir::geometry::nurbs::KnotVector::new(v_knots)
                     .map_err(cadmpeg_core::CodecError::malformed)?,
                 false,
@@ -809,21 +1037,48 @@ fn e5_nurbs_surface(
         format_args!("e5 NURBS surface record at byte {}", record.pos),
         frame,
     )
-    .map(SolvedSurfaceGeometry::Nurbs)
-    .map(SurfaceGeometry::Solved))
+    .map(|surface| {
+        let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface));
+        (geometry, !settled)
+    }))
 }
 
-fn read_nurbs_axis(view: &mut View<'_>) -> Option<(u32, Vec<f64>, Vec<u32>)> {
-    let (degree, zero0, zero1, knot_count, zero2) = (|| {
+/// The knots where the one-based arcs `arcs` of a class-`0xe7` payload start,
+/// one per chart axis.
+pub(super) fn nurbs_surface_arc_starts(payload: &[u8], arcs: [u32; 2]) -> Option<[f64; 2]> {
+    let mut view = View::over_retained(payload);
+    view.u8()?;
+    let mut starts = [0.0; 2];
+    for (start, arc) in starts.iter_mut().zip(arcs) {
+        let axis = read_nurbs_axis(&mut view)?;
+        let span = super::parameters::arc_span(axis.first_arc, arc)?;
+        axis.knots.get(span.checked_add(1)?)?;
+        *start = *axis.knots.get(span)?;
+    }
+    Some(starts)
+}
+
+/// One stored axis of a NURBS surface or of a curve in model space.
+pub(super) struct NurbsAxis {
+    pub(super) degree: u32,
+    /// The third word, `0` or `1`.
+    pub(super) word: u32,
+    first_arc: i32,
+    pub(super) knots: Vec<f64>,
+    pub(super) multiplicities: Vec<u32>,
+}
+
+pub(super) fn read_nurbs_axis(view: &mut View<'_>) -> Option<NurbsAxis> {
+    let (degree, zero, word, knot_count, first_arc) = (|| {
         Some((
             view.u32_le()?,
             view.u32_le()?,
             view.u32_le()?,
             usize::try_from(view.u32_le()?).ok()?,
-            view.u32_le()?,
+            view.i32_le()?,
         ))
     })()?;
-    if degree == 0 || [zero0, zero1, zero2] != [0; 3] || knot_count == 0 {
+    if degree == 0 || zero != 0 || word > 1 || knot_count == 0 {
         return None;
     }
     let knot_count_u64 = u64_from_index(knot_count);
@@ -842,34 +1097,334 @@ fn read_nurbs_axis(view: &mut View<'_>) -> Option<(u32, Vec<f64>, Vec<u32>)> {
         let multiplicity = view.u32_le()?;
         multiplicities.push(multiplicity);
     }
-    Some((degree, knots, multiplicities))
+    Some(NurbsAxis {
+        degree,
+        word,
+        first_arc,
+        knots,
+        multiplicities,
+    })
 }
 
-fn expand_nurbs_axis(
+pub(super) fn expand_nurbs_axis(
     degree: u32,
     knots: &[f64],
     multiplicities: &[u32],
     payload_size: usize,
 ) -> Option<(Vec<f64>, usize)> {
-    if knots.iter().any(|knot| !knot.is_finite()) || knots.first() >= knots.last() {
+    if knots.len() != multiplicities.len()
+        || knots.iter().any(|knot| !knot.is_finite())
+        || knots.windows(2).any(|pair| pair[0] >= pair[1])
+        || multiplicities.contains(&0)
+    {
         return None;
     }
-    expand_knots(degree, knots, multiplicities, |total, _| {
-        total <= payload_size
-    })
+    let total = multiplicities
+        .iter()
+        .try_fold(0usize, |total, multiplicity| {
+            total.checked_add(usize::try_from(*multiplicity).ok()?)
+        })?;
+    if total > payload_size {
+        return None;
+    }
+    let (degree, control_count) = usize::try_from(degree)
+        .ok()
+        .and_then(|degree| Some((degree, total.checked_sub(degree.checked_add(1)?)?)))?;
+    if control_count <= degree || knots.first() >= knots.last() {
+        return None;
+    }
+
+    let mut expanded = Vec::new();
+
+    for (knot, multiplicity) in knots.iter().zip(multiplicities) {
+        let Ok(count) = usize::try_from(*multiplicity) else {
+            return None;
+        };
+        expanded.extend(std::iter::repeat_with(|| *knot).take(count));
+    }
+    (expanded.len() == total).then_some((expanded, control_count))
+}
+
+fn radius_scaled_right_handed(
+    axis_u: [f64; 3],
+    axis_v: [f64; 3],
+    axis_w: [f64; 3],
+    radius: f64,
+) -> bool {
+    let length = |row: [f64; 3]| (row[0] * row[0] + row[1] * row[1] + row[2] * row[2]).sqrt();
+    if !relative_close(length(axis_u), radius, SPHERE_CHART_RELATIVE)
+        || !relative_close(length(axis_v), radius, SPHERE_CHART_RELATIVE)
+        || !relative_close(length(axis_w), radius, SPHERE_CHART_RELATIVE)
+    {
+        return false;
+    }
+    let dot = |left: [f64; 3], right: [f64; 3]| {
+        left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
+    };
+    let squared = radius * radius;
+    if dot(axis_u, axis_v).abs() > SPHERE_CHART_RELATIVE * squared
+        || dot(axis_v, axis_w).abs() > SPHERE_CHART_RELATIVE * squared
+        || dot(axis_w, axis_u).abs() > SPHERE_CHART_RELATIVE * squared
+    {
+        return false;
+    }
+    let cross = [
+        axis_u[1] * axis_v[2] - axis_u[2] * axis_v[1],
+        axis_u[2] * axis_v[0] - axis_u[0] * axis_v[2],
+        axis_u[0] * axis_v[1] - axis_u[1] * axis_v[0],
+    ];
+    let expected = [axis_w[0] * radius, axis_w[1] * radius, axis_w[2] * radius];
+    relative_close(cross[0], expected[0], SPHERE_CHART_RELATIVE)
+        && relative_close(cross[1], expected[1], SPHERE_CHART_RELATIVE)
+        && relative_close(cross[2], expected[2], SPHERE_CHART_RELATIVE)
+}
+
+fn e5_sphere(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteReal; 2])> {
+    use crate::layout::e5_sphere as sphere;
+    // The shorter record ends before the chart origin.
+    if record.size != sphere::LEN && record.size != sphere::CHART_ORIGIN {
+        return None;
+    }
+    let payload = data.get(record.pos + 13..record.end())?;
+    if payload.get(sphere::LEAD) != Some(&sphere::LEAD_VALUE) {
+        return None;
+    }
+    let center = read_f64_array::<3>(payload, sphere::CENTER)?;
+    let axis_u = read_f64_array::<3>(payload, sphere::AXIS_U)?;
+    let axis_v = read_f64_array::<3>(payload, sphere::AXIS_V)?;
+    let axis_w = read_f64_array::<3>(payload, sphere::AXIS_W)?;
+    let radius = read_f64_array::<1>(payload, sphere::RADIUS)?[0].get();
+    let azimuth = read_f64_array::<2>(payload, sphere::AZIMUTH)?;
+    let latitude = read_f64_array::<2>(payload, sphere::LATITUDE)?;
+    let construction = read_f64_array::<1>(payload, sphere::CONSTRUCTION_RADIUS)?[0].get();
+    let radius_len = PositiveLength::new(radius)?;
+    let axis = |row: [FiniteReal; 3]| [row[0].get(), row[1].get(), row[2].get()];
+    let axis_u = axis(axis_u);
+    let axis_v = axis(axis_v);
+    let axis_w = axis(axis_w);
+    if !radius_scaled_right_handed(axis_u, axis_v, axis_w, radius) {
+        return None;
+    }
+    let azimuth = [azimuth[0].get(), azimuth[1].get()];
+    let latitude = [latitude[0].get(), latitude[1].get()];
+    if !(azimuth[0] < azimuth[1] && latitude[0] < latitude[1]) {
+        return None;
+    }
+    if !relative_close(construction, radius, SPHERE_CHART_RELATIVE) {
+        return None;
+    }
+    if record.size == sphere::LEN {
+        let chart_origin = f64_le(payload, sphere::CHART_ORIGIN)?.get();
+        let chart = radius * ((azimuth[0] + azimuth[1]) * 0.5 - std::f64::consts::PI);
+        if !relative_close(chart_origin, chart, SPHERE_CHART_RELATIVE) {
+            return None;
+        }
+    }
+    let pole = UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(
+        axis_w[0], axis_w[1], axis_w[2],
+    ))?;
+    let reference = UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(
+        axis_u[0], axis_u[1], axis_u[2],
+    ))?;
+    let frame = OrthonormalFrame3::from_units(pole, reference)?;
+    let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+        cadmpeg_ir::geometry::analytic::SphereSurface::new(
+            FinitePoint3::from_coordinates(center[0], center[1], center[2]),
+            frame,
+            cadmpeg_ir::scalar::NonZeroLength::from(radius_len),
+        ),
+    ));
+    let scale = FiniteReal::new(1.0 / radius)?;
+    Some((geometry, [scale, scale]))
+}
+
+/// The axis about which `frame_u` turns toward `frame_v`, when the three
+/// stored rows are unit and orthogonal.
+pub(super) fn turn_axis(frame_u: Vector3, frame_v: Vector3, axis: Vector3) -> Option<UnitVector3> {
+    let turn = UnitVector3::new(frame_u.cross(frame_v))?;
+    let admitted = UnitVector3::new(frame_u).is_some()
+        && UnitVector3::new(frame_v).is_some()
+        && frame_u.dot(frame_v).abs() <= E5_PLANE_AXIS_TOLERANCE
+        && turn.as_raw().dot(axis).abs() >= 1.0 - E5_PLANE_AXIS_TOLERANCE;
+    admitted.then_some(turn)
+}
+
+fn orthogonal_unit_rows(frame_u: [FiniteReal; 3], frame_v: [FiniteReal; 3]) -> bool {
+    let row = |values: [FiniteReal; 3]| [values[0].get(), values[1].get(), values[2].get()];
+    let frame_u = row(frame_u);
+    let frame_v = row(frame_v);
+    let length = |row: [f64; 3]| (row[0] * row[0] + row[1] * row[1] + row[2] * row[2]).sqrt();
+    let dot = frame_u[0] * frame_v[0] + frame_u[1] * frame_v[1] + frame_u[2] * frame_v[2];
+    (length(frame_u) - 1.0).abs() <= E5_PLANE_AXIS_TOLERANCE
+        && (length(frame_v) - 1.0).abs() <= E5_PLANE_AXIS_TOLERANCE
+        && dot.abs() <= E5_PLANE_AXIS_TOLERANCE
+}
+
+/// A 129-byte chart, or the same chart followed by one scalar that is not
+/// part of the cylinder (137 bytes). Another length has no chart, and the
+/// prefix read still applies.
+fn e5_cylinder_chart_admits(data: &[u8], pos: usize) -> bool {
+    use crate::layout::e5_cylinder_payload as chart;
+    let Some(size) = View::u16_le_at(data, pos + 5).map(usize::from) else {
+        return true;
+    };
+    if size != chart::LEN && size != chart::LEN + 8 {
+        return true;
+    }
+    let Some(payload) = data.get(pos + 13..pos + 13 + size) else {
+        return false;
+    };
+    e5_cylinder_payload_admits(payload)
+}
+
+/// A 129-byte or 137-byte cylinder payload with orthogonal unit frames and
+/// strictly increasing UV ranges.
+pub(super) fn e5_cylinder_payload_admits(payload: &[u8]) -> bool {
+    use crate::layout::e5_cylinder_payload as chart;
+    if payload.len() != chart::LEN && payload.len() != chart::LEN + 8 {
+        return false;
+    }
+    if payload.get(chart::LEAD) != Some(&chart::LEAD_VALUE) {
+        return false;
+    }
+    let (Some(frame_u), Some(frame_v)) = (
+        read_f64_array::<3>(payload, chart::FRAME_U),
+        read_f64_array::<3>(payload, chart::FRAME_V),
+    ) else {
+        return false;
+    };
+    let (Some(u_range), Some(v_range), Some(radius)) = (
+        read_f64_array::<2>(payload, chart::U_RANGE),
+        read_f64_array::<2>(payload, chart::V_RANGE),
+        read_f64_array::<1>(payload, chart::RADIUS),
+    ) else {
+        return false;
+    };
+    read_f64_array::<3>(payload, chart::ORIGIN).is_some()
+        && read_f64_array::<1>(payload, chart::MARK_U).is_some()
+        && read_f64_array::<1>(payload, chart::MARK_V).is_some()
+        && orthogonal_unit_rows(frame_u, frame_v)
+        && radius[0].get().is_finite()
+        && radius[0].get() > 0.0
+        && u_range[0].get() < u_range[1].get()
+        && v_range[0].get() < v_range[1].get()
 }
 
 fn e5_cylinder(data: &[u8], pos: usize) -> Option<(SurfaceGeometry, PositiveLength)> {
-    let mut c = crate::wire::cursor::Cursor::new_at(data, pos + 14)?;
+    use crate::layout::e5_cylinder_payload as chart;
+    if !e5_cylinder_chart_admits(data, pos) {
+        return None;
+    }
+    let mut c = crate::wire::cursor::Cursor::new_at(data, pos + 13 + chart::ORIGIN)?;
     let origin = c.point3()?;
     let (geometry, radius) = crate::analytic::cylinder_uvr(&mut c, origin)?;
     Some((geometry, radius))
+}
+
+/// Radians of the azimuth for one radius of native U. A payload of another
+/// length stores no chart, and its U is the arc length.
+fn e5_cylinder_angle_mark(data: &[u8], record: E5Record) -> Option<PositiveReal> {
+    use crate::layout::e5_cylinder_payload as chart;
+    if record.size != chart::LEN && record.size != chart::LEN + 8 {
+        return Some(PositiveReal::ONE);
+    }
+    PositiveReal::new(f64_le(record.read(data)?.1, chart::MARK_U)?.get())
+}
+
+/// The major and the minor radius that scale the native chart of a torus.
+fn e5_torus_chart_radii(data: &[u8], record: E5Record) -> Option<[f64; 2]> {
+    use crate::layout::e5_torus_payload as chart;
+    let (_, payload) = record.read(data)?;
+    if payload.len() != chart::LEN {
+        return None;
+    }
+    let [major, minor] = read_f64_array::<2>(payload, chart::CHART_MAJOR_RADIUS)?;
+    Some([
+        PositiveReal::new(major.get())?.get(),
+        PositiveReal::new(minor.get())?.get(),
+    ])
+}
+
+/// Whether the frame of a 201-byte torus chart is left-handed.
+fn e5_torus_chart_left_handed(data: &[u8], record: E5Record) -> Option<bool> {
+    use crate::layout::e5_torus_payload as chart;
+    let (_, payload) = record.read(data)?;
+    if payload.len() != chart::LEN {
+        return None;
+    }
+    left_handed_frame(
+        read_f64_array::<3>(payload, chart::FRAME_U)?,
+        read_f64_array::<3>(payload, chart::FRAME_V)?,
+        read_f64_array::<3>(payload, chart::AXIS)?,
+    )
 }
 
 fn e5_cone(data: &[u8], pos: usize) -> Option<(SurfaceGeometry, PositiveAngle)> {
     let mut c = crate::wire::cursor::Cursor::new_at(data, pos + 14)?;
     let (geometry, _, half_angle) = crate::analytic::cone_ozra(&mut c)?;
     Some((geometry, half_angle))
+}
+
+/// Whether `axis · (frame_u × frame_v)` is negative, for orthogonal unit rows.
+fn left_handed_frame(
+    frame_u: [FiniteReal; 3],
+    frame_v: [FiniteReal; 3],
+    axis: [FiniteReal; 3],
+) -> Option<bool> {
+    if !orthogonal_unit_rows(frame_u, frame_v) {
+        return None;
+    }
+    let row = |values: [FiniteReal; 3]| [values[0].get(), values[1].get(), values[2].get()];
+    let frame_u = row(frame_u);
+    let frame_v = row(frame_v);
+    let axis = row(axis);
+    let length = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+    let dot = |left: [f64; 3], right: [f64; 3]| {
+        left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
+    };
+    if (length - 1.0).abs() > E5_PLANE_AXIS_TOLERANCE
+        || dot(axis, frame_u).abs() > E5_PLANE_AXIS_TOLERANCE
+        || dot(axis, frame_v).abs() > E5_PLANE_AXIS_TOLERANCE
+    {
+        return None;
+    }
+    let cross = [
+        frame_u[1] * frame_v[2] - frame_u[2] * frame_v[1],
+        frame_u[2] * frame_v[0] - frame_u[0] * frame_v[2],
+        frame_u[0] * frame_v[1] - frame_u[1] * frame_v[0],
+    ];
+    Some(dot(axis, cross) < 0.0)
+}
+
+/// A 185-byte cone chart. `frame_u`, `frame_v`, and `axis` are orthogonal unit
+/// rows. The stored frame is left-handed when `axis · (frame_u × frame_v)` is
+/// negative.
+fn e5_cone_chart_left_handed(data: &[u8], pos: usize) -> Option<bool> {
+    use crate::layout::e5_cone_payload as chart;
+    let size = View::u16_le_at(data, pos + 5).map(usize::from)?;
+    if size != chart::LEN {
+        return None;
+    }
+    let payload = data.get(pos + 13..pos + 13 + size)?;
+    if payload.get(chart::LEAD) != Some(&chart::LEAD_VALUE) {
+        return None;
+    }
+    if f64_le(payload, chart::ZERO)?.get() != 0.0 {
+        return None;
+    }
+    let frame_u = read_f64_array::<3>(payload, chart::FRAME_U)?;
+    let frame_v = read_f64_array::<3>(payload, chart::FRAME_V)?;
+    let axis = read_f64_array::<3>(payload, chart::AXIS)?;
+    let (Some(u_range), Some(v_range)) = (
+        read_f64_array::<2>(payload, chart::U_RANGE),
+        read_f64_array::<2>(payload, chart::V_RANGE),
+    ) else {
+        return None;
+    };
+    if !(u_range[0].get() < u_range[1].get() && v_range[0].get() < v_range[1].get()) {
+        return None;
+    }
+    left_handed_frame(frame_u, frame_v, axis)
 }
 
 fn e5_torus(data: &[u8], pos: usize) -> Option<(SurfaceGeometry, PositiveLength, PositiveLength)> {
@@ -882,11 +1437,12 @@ use super::graph::E5Edge;
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::test_e5::append_nurbs_axis;
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    use super::{e5_cone, e5_rolling_ball_jets, e5_surface_wrappers, e5_surfaces, e5_torus};
+    use super::{
+        e5_cone, e5_cylinder, e5_rolling_ball_jets, e5_surface_wrappers, e5_surfaces, e5_torus,
+    };
     use crate::test_support::test_e5::append_e5_record;
 
     const TEST_F64_TOLERANCE: f64 = 1e-12;
@@ -899,6 +1455,102 @@ mod tests {
         bytes
     }
 
+    fn cone_payload(frame_v: [f64; 3], axis: [f64; 3], radius: f64) -> Vec<u8> {
+        use crate::layout::e5_cone_payload as chart;
+        let mut payload = vec![0u8; chart::LEN];
+        payload[chart::LEAD] = chart::LEAD_VALUE;
+        write_row(&mut payload, chart::ORIGIN, [1.0, 2.0, 3.0]);
+        write_row(&mut payload, chart::FRAME_U, [1.0, 0.0, 0.0]);
+        write_row(&mut payload, chart::FRAME_V, frame_v);
+        write_row(&mut payload, chart::AXIS, axis);
+        write_f64(&mut payload, chart::ANGLE, std::f64::consts::FRAC_PI_4);
+        write_f64(&mut payload, chart::REFERENCE_RADIUS, radius);
+        write_f64(&mut payload, chart::U_RANGE, 0.0);
+        write_f64(&mut payload, chart::U_RANGE + 8, 1.0);
+        write_f64(&mut payload, chart::V_RANGE, 0.0);
+        write_f64(&mut payload, chart::V_RANGE + 8, 4.0);
+        write_f64(&mut payload, chart::U_SCALE, 2.0);
+        write_f64(&mut payload, chart::V_SCALE, 4.0);
+        payload
+    }
+
+    fn write_f64(payload: &mut [u8], at: usize, value: f64) {
+        payload[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn write_row(payload: &mut [u8], at: usize, row: [f64; 3]) {
+        for (index, value) in row.into_iter().enumerate() {
+            write_f64(payload, at + 8 * index, value);
+        }
+    }
+
+    fn cylinder_record(long: bool, u_range: [f64; 2], frame_u: [f64; 3]) -> Vec<u8> {
+        use crate::layout::e5_cylinder_payload as chart;
+        let size = if long { chart::LEN + 8 } else { chart::LEN };
+        let mut payload = vec![0u8; size];
+        payload[chart::LEAD] = chart::LEAD_VALUE;
+        write_row(&mut payload, chart::ORIGIN, [1.0, 2.0, 3.0]);
+        write_row(&mut payload, chart::FRAME_U, frame_u);
+        write_row(&mut payload, chart::FRAME_V, [0.0, 1.0, 0.0]);
+        write_f64(&mut payload, chart::RADIUS, 2.5);
+        write_f64(&mut payload, chart::U_RANGE, u_range[0]);
+        write_f64(&mut payload, chart::U_RANGE + 8, u_range[1]);
+        write_f64(&mut payload, chart::V_RANGE, -1.0);
+        write_f64(&mut payload, chart::V_RANGE + 8, 4.0);
+        write_f64(&mut payload, chart::MARK_U, 1.0);
+        write_f64(&mut payload, chart::MARK_V, 1.0);
+        if long {
+            write_f64(&mut payload, chart::LEN, 9.0);
+        }
+        let mut bytes = Vec::new();
+        append_e5_record(&mut bytes, 0xc9, 7, &payload);
+        bytes
+    }
+
+    #[test]
+    fn e5_cylinder_admits_both_payload_lengths() {
+        let u_range = [0.0, 1.0];
+        let frame_u = [1.0, 0.0, 0.0];
+        for long in [false, true] {
+            let bytes = cylinder_record(long, u_range, frame_u);
+            let (geometry, radius) = e5_cylinder(&bytes, 0).expect("cylinder chart");
+            assert_eq!(radius.get(), 2.5);
+            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) = geometry
+            else {
+                panic!("expected a cylinder");
+            };
+            assert_eq!(cylinder.origin().get().x, 1.0);
+            assert_eq!(cylinder.origin().get().y, 2.0);
+            assert_eq!(cylinder.origin().get().z, 3.0);
+            assert_eq!(cylinder.frame().axis().as_raw().x, 0.0);
+            assert_eq!(cylinder.frame().axis().as_raw().y, 0.0);
+            assert_eq!(cylinder.frame().axis().as_raw().z, 1.0);
+        }
+    }
+
+    #[test]
+    fn e5_cylinder_admits_a_non_finite_trailing_scalar() {
+        use crate::layout::e5_cylinder_payload as chart;
+        let mut bytes = cylinder_record(true, [0.0, 1.0], [1.0, 0.0, 0.0]);
+        let at = 13 + chart::LEN;
+        bytes[at..at + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+        let (_geometry, radius) =
+            e5_cylinder(&bytes, 0).expect("trailing scalar is not the cylinder");
+        assert_eq!(radius.get(), 2.5);
+    }
+
+    #[test]
+    fn e5_cylinder_refuses_a_reversed_u_range() {
+        let bytes = cylinder_record(false, [2.0, 1.0], [1.0, 0.0, 0.0]);
+        assert!(e5_cylinder(&bytes, 0).is_none());
+    }
+
+    #[test]
+    fn e5_cylinder_refuses_a_non_unit_frame_row() {
+        let bytes = cylinder_record(false, [0.0, 1.0], [2.0, 0.0, 0.0]);
+        assert!(e5_cylinder(&bytes, 0).is_none());
+    }
+
     #[test]
     fn e5_cone_admits_positive_radius_and_acute_half_angle() {
         let bytes = cone_record();
@@ -908,9 +1560,21 @@ mod tests {
     }
 
     #[test]
-    fn e5_cone_refuses_zero_radius() {
+    fn e5_cone_admits_zero_radius() {
         let mut bytes = cone_record();
         bytes[118..126].copy_from_slice(&0.0_f64.to_le_bytes());
+        let (geometry, angle) = e5_cone(&bytes, 0).expect("apex cone");
+        assert_eq!(angle.get(), std::f64::consts::FRAC_PI_4);
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) = geometry else {
+            panic!("expected a cone");
+        };
+        assert_eq!(cone.radius().get(), 0.0);
+    }
+
+    #[test]
+    fn e5_cone_refuses_negative_radius() {
+        let mut bytes = cone_record();
+        bytes[118..126].copy_from_slice(&(-1.0_f64).to_le_bytes());
         assert!(e5_cone(&bytes, 0).is_none());
     }
 
@@ -926,6 +1590,109 @@ mod tests {
         let mut bytes = cone_record();
         bytes[110..118].copy_from_slice(&0.0_f64.to_le_bytes());
         assert!(e5_cone(&bytes, 0).is_none());
+    }
+
+    #[test]
+    fn e5_cone_right_handed_frame_keeps_positive_u_scale() {
+        let payload = cone_payload([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 2.0);
+        let mut bytes = Vec::new();
+        append_e5_record(&mut bytes, 0xca, 7, &payload);
+        let surfaces = crate::test_support::with_service_context(|_ctx| {
+            e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+        })
+        .expect("service resource budget");
+        assert_eq!(surfaces.len(), 1);
+        assert_eq!(surfaces[0].uv_scale[0].get(), 0.5);
+        assert_eq!(
+            surfaces[0].uv_scale[1].get(),
+            std::f64::consts::FRAC_PI_4.cos() / 4.0
+        );
+    }
+
+    #[test]
+    fn e5_cone_left_handed_frame_reverses_u_scale() {
+        let payload = cone_payload([0.0, -1.0, 0.0], [0.0, 0.0, 1.0], 0.0);
+        let mut bytes = Vec::new();
+        append_e5_record(&mut bytes, 0xca, 7, &payload);
+        let surfaces = crate::test_support::with_service_context(|_ctx| {
+            e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+        })
+        .expect("service resource budget");
+        assert_eq!(surfaces.len(), 1);
+        assert_eq!(surfaces[0].uv_scale[0].get(), -0.5);
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) = &surfaces[0].geometry
+        else {
+            panic!("expected a cone");
+        };
+        assert_eq!(cone.radius().get(), 0.0);
+    }
+
+    #[test]
+    fn e5_torus_left_handed_frame_reverses_u_scale() {
+        use crate::layout::e5_torus_payload as chart;
+        for (side, u_scale) in [(1.0, 0.25), (-1.0, -0.25)] {
+            let mut payload = vec![0u8; chart::LEN];
+            payload[chart::LEAD] = chart::LEAD_VALUE;
+            write_row(&mut payload, chart::FRAME_U, [1.0, 0.0, 0.0]);
+            write_row(&mut payload, chart::FRAME_V, [0.0, side, 0.0]);
+            write_row(&mut payload, chart::AXIS, [0.0, 0.0, 1.0]);
+            write_f64(&mut payload, chart::MAJOR_RADIUS, 4.0);
+            write_f64(&mut payload, chart::MINOR_RADIUS, 2.0);
+            write_f64(&mut payload, chart::CHART_MAJOR_RADIUS, 4.0);
+            write_f64(&mut payload, chart::CHART_MAJOR_RADIUS + 8, 2.0);
+            let mut bytes = Vec::new();
+            append_e5_record(&mut bytes, 0xcc, 7, &payload);
+            let surfaces = crate::test_support::with_service_context(|_ctx| {
+                e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+            })
+            .expect("service resource budget");
+            assert_eq!(surfaces.len(), 1);
+            assert_eq!(surfaces[0].uv_scale[0].get(), u_scale);
+            assert_eq!(surfaces[0].uv_scale[1].get(), 0.5);
+            assert_eq!(surfaces[0].reverses_native_chart(), side < 0.0);
+        }
+    }
+
+    #[test]
+    fn e5_cone_refuses_a_non_unit_frame_v() {
+        let payload = cone_payload([0.0, 2.0, 0.0], [0.0, 0.0, 1.0], 2.0);
+        let mut bytes = Vec::new();
+        append_e5_record(&mut bytes, 0xca, 7, &payload);
+        assert!(crate::test_support::with_service_context(|_ctx| {
+            e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+        })
+        .expect("service resource budget")
+        .is_empty());
+    }
+
+    #[test]
+    fn e5_cone_refuses_a_reversed_u_range() {
+        use crate::layout::e5_cone_payload as chart;
+        let mut payload = cone_payload([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 2.0);
+        payload[chart::U_RANGE..chart::U_RANGE + 8].copy_from_slice(&2.0_f64.to_le_bytes());
+        payload[chart::U_RANGE + 8..chart::U_RANGE + 16].copy_from_slice(&1.0_f64.to_le_bytes());
+        let mut bytes = Vec::new();
+        append_e5_record(&mut bytes, 0xca, 7, &payload);
+        assert!(crate::test_support::with_service_context(|_ctx| {
+            e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+        })
+        .expect("service resource budget")
+        .is_empty());
+    }
+
+    #[test]
+    fn e5_cone_refuses_a_reversed_v_range() {
+        use crate::layout::e5_cone_payload as chart;
+        let mut payload = cone_payload([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 2.0);
+        payload[chart::V_RANGE..chart::V_RANGE + 8].copy_from_slice(&4.0_f64.to_le_bytes());
+        payload[chart::V_RANGE + 8..chart::V_RANGE + 16].copy_from_slice(&0.0_f64.to_le_bytes());
+        let mut bytes = Vec::new();
+        append_e5_record(&mut bytes, 0xca, 7, &payload);
+        assert!(crate::test_support::with_service_context(|_ctx| {
+            e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+        })
+        .expect("service resource budget")
+        .is_empty());
     }
 
     #[test]
@@ -956,6 +1723,16 @@ mod tests {
         assert_close(actual.x, expected.x);
         assert_close(actual.y, expected.y);
         assert_close(actual.z, expected.z);
+    }
+
+    fn append_nurbs_axis(payload: &mut Vec<u8>, degree: u32) {
+        payload.extend_from_slice(&degree.to_le_bytes());
+        payload.extend_from_slice(&[0; 8]);
+        payload.extend_from_slice(&2_u32.to_le_bytes());
+        payload.extend_from_slice(&[0; 4]);
+        payload.extend_from_slice(&[0.0_f64.to_le_bytes(), 1.0_f64.to_le_bytes()].concat());
+        payload.extend_from_slice(&2_u32.to_le_bytes());
+        payload.extend_from_slice(&2_u32.to_le_bytes());
     }
 
     #[test]
@@ -1051,7 +1828,7 @@ mod tests {
     fn e5_width_coded_reference_widens_before_shifting() {
         let mut at = 0;
         assert_eq!(
-            crate::wire::tokens::object_ref(&[0x10, 0xff], &mut at, false),
+            crate::wire::tokens::object_ref(&[0x10, 0xff], &mut at),
             Some(0xff00)
         );
         assert_eq!(at, 2);
@@ -1062,7 +1839,7 @@ mod tests {
         for mode in [0, 1] {
             let mut bytes = Vec::new();
             append_e5_record(&mut bytes, 0xe7, 116, &nurbs_surface_payload(mode));
-            let surfaces = e5_surfaces(&bytes, 0, &mut crate::nurbs::LaneRefusals::new())
+            let surfaces = e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
                 .expect("decode the E5 surfaces");
             let [surface] = surfaces.as_slice() else {
                 panic!("E7 surface did not decode");
@@ -1082,13 +1859,61 @@ mod tests {
     }
 
     #[test]
+    fn e7_nurbs_surface_counts_arcs_from_the_stored_knot_index() {
+        let payload = |first_arc: i32| {
+            let mut payload = vec![0x80];
+            for word in [1, 0, 0, 4, first_arc] {
+                payload.extend_from_slice(&word.to_le_bytes());
+            }
+            for knot in [-1.0_f64, 0.0, 2.0, 3.0] {
+                payload.extend_from_slice(&knot.to_le_bytes());
+            }
+            for multiplicity in [2_u32, 1, 1, 2] {
+                payload.extend_from_slice(&multiplicity.to_le_bytes());
+            }
+            append_nurbs_axis(&mut payload, 1);
+            payload.extend_from_slice(&0_u16.to_le_bytes());
+            for (u, v) in [-1.0_f64, 0.0, 2.0, 3.0]
+                .into_iter()
+                .flat_map(|u| [(u, 0.0_f64), (u, 1.0)])
+            {
+                for value in [u, v, 0.0] {
+                    payload.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+            for arc in [1_u16; 4] {
+                payload.extend_from_slice(&arc.to_le_bytes());
+            }
+            for value in [0.0_f64, 2.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0] {
+                payload.extend_from_slice(&value.to_le_bytes());
+            }
+            payload.extend_from_slice(&[0; 76]);
+            payload
+        };
+        // Only the span from 0 to 2 holds the local limit 2.
+        for (first_arc, admitted) in [(1, true), (0, false), (2, false), (3, false), (-1, false)] {
+            let mut bytes = Vec::new();
+            append_e5_record(&mut bytes, 0xe7, 116, &payload(first_arc));
+            let surfaces = e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+                .expect("decode the E5 surfaces");
+            assert_eq!(surfaces.len(), usize::from(admitted), "{first_arc}");
+            if let Some(surface) = surfaces.first() {
+                let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface.geometry.solved() else {
+                    panic!("E7 surface was not NURBS");
+                };
+                assert_eq!(nurbs.u_knots().as_slice(), [-1.0, -1.0, 0.0, 2.0, 3.0, 3.0]);
+            }
+        }
+    }
+
+    #[test]
     fn e7_nurbs_surface_requires_its_fixed_trailing_lane() {
         let mut payload = nurbs_surface_payload(0);
         payload.pop();
         let mut bytes = Vec::new();
         append_e5_record(&mut bytes, 0xe7, 116, &payload);
         assert!(
-            e5_surfaces(&bytes, 0, &mut crate::nurbs::LaneRefusals::new())
+            e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
                 .expect("decode the E5 surfaces")
                 .is_empty()
         );
@@ -1101,16 +1926,7 @@ mod tests {
         for (offset, bytes) in [
             (0, vec![0, 0]),
             (6, vec![2, 0]),
-            (8, 0.25_f64.to_le_bytes().to_vec()),
             (16, f64::NAN.to_le_bytes().to_vec()),
-            (40, 2.0_f64.to_le_bytes().to_vec()),
-            (48, 0.5_f64.to_le_bytes().to_vec()),
-            (72, vec![1]),
-            (74, vec![1]),
-            (76, vec![1]),
-            (78, 0.5_f64.to_le_bytes().to_vec()),
-            (142, vec![1]),
-            (147, vec![1]),
         ] {
             let mut invalid = payload.clone();
             invalid[tail + offset..tail + offset + bytes.len()].copy_from_slice(&bytes);
@@ -1119,12 +1935,50 @@ mod tests {
             assert!(
                 crate::test_support::with_service_context(|_ctx| e5_surfaces(
                     &bytes,
-                    0,
+                    &|at| at,
                     &mut crate::nurbs::LaneRefusals::new()
                 ))
                 .expect("service resource budget")
                 .is_empty()
             );
+        }
+    }
+
+    #[test]
+    fn e7_nurbs_surface_keeps_its_stored_poles_in_every_form() {
+        let settled = nurbs_surface_payload(0);
+        let read = |payload: &[u8]| {
+            let mut bytes = Vec::new();
+            append_e5_record(&mut bytes, 0xe7, 116, payload);
+            let surfaces = e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+                .expect("decode the E5 surfaces");
+            <[_; 1]>::try_from(surfaces).expect("one E7 surface")
+        };
+        assert!(!read(&settled)[0].assumed_form);
+        let tail = settled.len() - super::super::limit_program::SurfaceLimits::LEN;
+        let with = |offset: usize, bytes: &[u8]| {
+            let mut payload = settled.clone();
+            payload[offset..offset + bytes.len()].copy_from_slice(bytes);
+            payload
+        };
+        let mut counted = settled[..settled.len() - 6].to_vec();
+        counted.extend_from_slice(&[1, 0, 0, 3, 0, 1, 1, 0]);
+        for payload in [
+            with(tail + 40, &2.0_f64.to_le_bytes()),
+            with(tail + 72, &[1]),
+            with(tail + 78, &0.5_f64.to_le_bytes()),
+            with(tail + 142, &[2]),
+            with(9, &[1]),
+            settled[..settled.len() - 6].to_vec(),
+            counted,
+        ] {
+            let [surface] = read(&payload);
+            assert!(surface.assumed_form);
+            let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface.geometry.solved() else {
+                panic!("E7 surface was not NURBS");
+            };
+            assert_eq!(nurbs.u_knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
+            assert_eq!(nurbs.poles().len(), 4);
         }
     }
 
@@ -1155,6 +2009,26 @@ mod tests {
             [0x0304, 0x0506, 0x0708, 0x090a, 0x0b0c]
         );
         assert_eq!(wrappers[0].underlying_surface(), 0x0304);
+        assert_eq!(wrappers[0].kind, 0);
+    }
+
+    #[test]
+    fn f1_surface_wrapper_reads_a_wider_reference_lane() {
+        let mut payload = vec![0x85];
+        for reference in [0x11u32, 0x22, 0x33, 0x44, 0x55] {
+            payload.push(0x38);
+            payload.extend_from_slice(&reference.to_le_bytes()[..3]);
+        }
+        let mut tail = vec![0u8; 28];
+        tail[..2].copy_from_slice(&2u16.to_le_bytes());
+        payload.extend_from_slice(&tail);
+        assert_ne!(payload.len(), 44);
+        let mut bytes = Vec::new();
+        append_e5_record(&mut bytes, 0xf1, 9, &payload);
+        let wrappers = e5_surface_wrappers(&bytes);
+        assert_eq!(wrappers.len(), 1);
+        assert_eq!(wrappers[0].references, [0x11, 0x22, 0x33, 0x44, 0x55]);
+        assert_eq!(wrappers[0].kind, 2);
     }
 
     #[test]
@@ -1166,6 +2040,73 @@ mod tests {
         let mut wrong_tail = vec![0x85, 0x81, 0x82, 0x83, 0x84, 0x85];
         wrong_tail.extend_from_slice(&[0; 27]);
         append_e5_record(&mut bytes, 0xf1, 2, &wrong_tail);
+        let mut long_tail = vec![0x85, 0x81, 0x82, 0x83, 0x84, 0x85];
+        long_tail.extend_from_slice(&[0; 38]);
+        append_e5_record(&mut bytes, 0xf1, 3, &long_tail);
         assert!(e5_surface_wrappers(&bytes).is_empty());
+    }
+
+    fn sphere_payload(radius: f64, flip_v: bool) -> Vec<u8> {
+        let mut payload = vec![0x80];
+        let mut push = |value: f64| payload.extend_from_slice(&value.to_le_bytes());
+        for value in [1.0, 2.0, 3.0] {
+            push(value);
+        }
+        let y = if flip_v { -radius } else { radius };
+        for value in [radius, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, radius] {
+            push(value);
+        }
+        push(radius);
+        let azimuth = [0.0, std::f64::consts::PI];
+        let latitude = [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2];
+        for value in azimuth {
+            push(value);
+        }
+        for value in latitude {
+            push(value);
+        }
+        push(radius);
+        push(radius * ((azimuth[0] + azimuth[1]) * 0.5 - std::f64::consts::PI));
+        payload
+    }
+
+    #[test]
+    fn e5_sphere_reads_a_right_handed_radius_scaled_chart() {
+        let payload = sphere_payload(2.0, false);
+        assert_eq!(payload.len(), 153);
+        let mut bytes = Vec::new();
+        append_e5_record(&mut bytes, 0xcb, 7, &payload);
+        let surfaces = crate::test_support::with_service_context(|_ctx| {
+            e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+        })
+        .expect("service resource budget");
+        assert_eq!(surfaces.len(), 1);
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)) = &surfaces[0].geometry
+        else {
+            panic!("sphere carrier");
+        };
+        assert_eq!(sphere.center().z, 3.0);
+        assert_eq!(sphere.radius().get(), 2.0);
+        assert_eq!(surfaces[0].uv_scale[0].get(), 0.5);
+        assert_eq!(surfaces[0].uv_scale[1].get(), 0.5);
+        for (length, admitted) in [(145, true), (144, false), (152, false)] {
+            let mut bytes = Vec::new();
+            append_e5_record(&mut bytes, 0xcb, 7, &payload[..length]);
+            let short = crate::test_support::with_service_context(|_ctx| {
+                e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+            })
+            .expect("service resource budget");
+            assert_eq!(short.len(), usize::from(admitted));
+            if let Some(short) = short.first() {
+                assert_eq!(short.geometry, surfaces[0].geometry);
+            }
+        }
+        let mut bytes = Vec::new();
+        append_e5_record(&mut bytes, 0xcb, 7, &sphere_payload(2.0, true));
+        assert!(crate::test_support::with_service_context(|_ctx| {
+            e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+        })
+        .expect("service resource budget")
+        .is_empty());
     }
 }

@@ -202,6 +202,7 @@ fn topology(keys: &[i64], changed: bool) -> AsmHistoricalTopology {
                     selector: attribute,
                     token: if changed { "changed" } else { "tag" }.into(),
                     token_integer: 0,
+                    discriminator: 0,
                     design_references: vec![30],
                     ordinal,
                 });
@@ -1097,7 +1098,7 @@ fn carrier_groups_preserve_membership_multiplicity_changes() {
         .collect();
     let mut materialized = AsmHistoricalTopology::default();
     let mut retained = AsmHistoricalTopology::default();
-    let mut materialized_versions = HashMap::new();
+    let mut materialized_versions = FastMap::default();
     for index in 0usize..topologies.len() {
         let snapshot = |index: usize| AsmStateSnapshot {
             state_id: i64::try_from(index).unwrap(),
@@ -1845,7 +1846,7 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
             snapshot_edges: Vec::new(),
         };
         let wanted: BTreeSet<usize> = (0..topologies.len()).collect();
-        let mut expected = HashMap::new();
+        let mut expected = FastMap::default();
         history.visit_topologies(&wanted, |idx, topo| {
             if let Some(topo) = topo {
                 for &(kind, key) in &queries {
@@ -1857,7 +1858,7 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
                 expected.insert((idx, AsmHistoricalEntityKind::Face, -1), -1);
             }
         });
-        let mut actual = HashMap::new();
+        let mut actual = FastMap::default();
         history.visit_face_carriers(&wanted, |idx, carriers| {
             if let Some(carriers) = carriers {
                 for &(kind, key) in &queries {

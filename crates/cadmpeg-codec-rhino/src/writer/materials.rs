@@ -226,6 +226,12 @@ impl<'a> MaterialPlan<'a> {
         })
     }
 
+    /// Whether `point` has an appearance of its own.
+    pub(super) fn binds_point(&self, point: &cadmpeg_ir::ids::PointId) -> bool {
+        self.direct_bindings
+            .contains_key(&TargetKey::Point(point.as_str().to_owned()))
+    }
+
     fn resolve_for_object(
         &mut self,
         key: &TargetKey,

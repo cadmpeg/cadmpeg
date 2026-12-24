@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read bounded versioned placement members before their base level.
 
-use crate::bytes::take_reference;
+use crate::bytes::{take_matrix_rows, take_reference};
 use crate::records::identity::Located;
 use crate::records::placement_construction::{
     PlacementFields, PlacementReference, PlacementReferenceList,
@@ -74,13 +74,9 @@ fn references<'a>(view: &mut View<'a>) -> Option<ReferenceListSpan<'a>> {
 }
 fn matrix(view: &mut View<'_>) -> Option<Located<SketchPlacementMatrix>> {
     let offset = u64_from_index(view.position());
-    let mut rows = [[0.0; 4]; 4];
-    for value in rows.iter_mut().flatten() {
-        *value = view.f64_le()?;
-    }
     Some(Located {
         offset,
-        value: SketchPlacementMatrix::try_from(rows).ok()?,
+        value: take_matrix_rows(view)?.try_into().ok()?,
     })
 }
 

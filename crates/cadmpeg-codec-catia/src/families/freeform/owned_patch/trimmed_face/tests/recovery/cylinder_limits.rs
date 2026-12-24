@@ -87,6 +87,7 @@ fn decode_strip_with_notes(
         records: &records,
         tensors: &BTreeMap::new(),
         physical: Some,
+        rolling: RollingSupports::default(),
         resolve: |index: usize, reference: AllocationReference| {
             let value = usize::try_from(reference.value).ok()?;
             match reference.encoding {
@@ -164,7 +165,7 @@ fn omitted_cylinder_coordinates_preserve_a_contradictory_upper_trim() {
         let before = endpoints(&face.outer.trims);
         let mut candidate = face.outer.trims.clone();
         assert!(
-            restore_cylinder_lower_trim(&mut candidate, [2.0, 5.0], |trim| compact_line_control(
+            restore_cylinder_lower_trim(&mut candidate, [2.0, 5.0], |trim| line_record(
                 &bytes,
                 &records[trim.source]
             ))
@@ -283,6 +284,7 @@ fn scalar_plane_and_cylinder_trims_report_only_inferred_intervals() {
                 records: &records,
                 tensors: &BTreeMap::new(),
                 physical: Some,
+                rolling: RollingSupports::default(),
                 resolve: |index: usize, reference: AllocationReference| {
                     let value = usize::try_from(reference.value).ok()?;
                     match reference.encoding {
@@ -336,6 +338,7 @@ fn with_side_trim(bytes: &[u8], run: impl FnOnce(Trim)) {
         records: &records,
         tensors: &BTreeMap::new(),
         physical: Some,
+        rolling: RollingSupports::default(),
         resolve: |index: usize, reference: AllocationReference| {
             let value = usize::try_from(reference.value).ok()?;
             match reference.encoding {

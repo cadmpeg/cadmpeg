@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::families::b2::records::{b2_counted_owners_from_records, B2CountedOwner};
-use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
+use crate::wire::bytes::{allocation_reference, AllocationReference};
 use crate::wire::compact_unsigned::CompactUnsigned;
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
 
@@ -25,9 +25,10 @@ pub(crate) struct OwnerClosureIndex {
     by_edge: HashMap<usize, Vec<OwnerOccurrence>>,
 }
 
-struct CountedFaceReferences {
-    carrier: AllocationReference,
-    owner_lane: Range<usize>,
+/// Reference roles of a class-`5f` face node: one surface and its loops.
+pub(crate) struct CountedFaceReferences {
+    pub(crate) carrier: AllocationReference,
+    pub(crate) owner_lane: Range<usize>,
     owner_count: u8,
 }
 
@@ -56,12 +57,7 @@ impl OwnerClosureIndex {
             let Some(face_tag) = journal.absolute_address(face_index) else {
                 continue;
             };
-            let Some(carrier) = owner_reference(
-                journal,
-                face_index,
-                references.carrier.value,
-                references.carrier.encoding,
-            ) else {
+            let Some(carrier) = journal.resolve_reference(face_index, references.carrier) else {
                 continue;
             };
             if !surface_carrier(carrier) {
@@ -81,9 +77,7 @@ impl OwnerClosureIndex {
                     complete = false;
                     break;
                 };
-                let Some(owner_record) =
-                    owner_reference(journal, face_index, reference.value, reference.encoding)
-                else {
+                let Some(owner_record) = journal.resolve_reference(face_index, reference) else {
                     complete = false;
                     break;
                 };
@@ -114,11 +108,12 @@ impl OwnerClosureIndex {
                     break;
                 }
                 let support_slot = owner.references.len() - 1;
-                if owner_reference(
-                    journal,
+                if journal.resolve_reference(
                     owner_index,
-                    owner.references[support_slot],
-                    owner.reference_encodings[support_slot],
+                    AllocationReference {
+                        value: owner.references[support_slot],
+                        encoding: owner.reference_encodings[support_slot],
+                    },
                 ) != Some(carrier)
                 {
                     complete = false;
@@ -135,9 +130,13 @@ impl OwnerClosureIndex {
                     .chunks_exact(2)
                     .zip(owner.reference_encodings[..support_slot].chunks_exact(2))
                 {
-                    let Some(representation) =
-                        owner_reference(journal, owner_index, references[0], encodings[0])
-                    else {
+                    let Some(representation) = journal.resolve_reference(
+                        owner_index,
+                        AllocationReference {
+                            value: references[0],
+                            encoding: encodings[0],
+                        },
+                    ) else {
                         continue;
                     };
                     if !matches!(
@@ -147,9 +146,13 @@ impl OwnerClosureIndex {
                     ) {
                         continue;
                     }
-                    let Some(edge) =
-                        owner_reference(journal, owner_index, references[1], encodings[1])
-                    else {
+                    let Some(edge) = journal.resolve_reference(
+                        owner_index,
+                        AllocationReference {
+                            value: references[1],
+                            encoding: encodings[1],
+                        },
+                    ) else {
                         continue;
                     };
                     if edge.family() != ConsolidatedFamily::B || edge.class() != 0x5e {
@@ -178,12 +181,8 @@ impl OwnerClosureIndex {
                         } else {
                             let mut ref_at = 0;
                             allocation_reference(payload, &mut ref_at).is_some_and(|reference| {
-                                owner_reference(
-                                    journal,
-                                    representation_index,
-                                    reference.value,
-                                    reference.encoding,
-                                ) == Some(carrier)
+                                journal.resolve_reference(representation_index, reference)
+                                    == Some(carrier)
                             })
                         };
                     if !support_match {
@@ -262,7 +261,7 @@ impl OwnerClosureIndex {
     }
 }
 
-fn counted_face_references(payload: &[u8]) -> Option<CountedFaceReferences> {
+pub(crate) fn counted_face_references(payload: &[u8]) -> Option<CountedFaceReferences> {
     let count = payload.first()?.checked_sub(0x80)?;
     if count < 2 {
         return None;
@@ -284,22 +283,27 @@ fn counted_face_references(payload: &[u8]) -> Option<CountedFaceReferences> {
     })
 }
 
-fn owner_reference<'a>(
-    journal: &AllocationJournal<'a>,
-    origin: usize,
-    value: u32,
-    encoding: AllocationReferenceEncoding,
-) -> Option<&'a ConsolidatedRecord> {
-    journal.resolve_reference_with_tagged_child(origin, AllocationReference { value, encoding })
-}
-
-pub(in crate::families) fn surface_carrier(record: &ConsolidatedRecord) -> bool {
+/// Whether a record is of a class that a face node names as its surface.
+pub(crate) fn surface_carrier(record: &ConsolidatedRecord) -> bool {
     matches!(
         (record.family(), record.class()),
         (ConsolidatedFamily::A, 0x32 | 0x34)
             | (
                 ConsolidatedFamily::B,
-                0x27 | 0x28 | 0x29 | 0x2a | 0x2b | 0x2c | 0x2d | 0x2e | 0x30 | 0x31 | 0x37
+                0x27 | 0x28
+                    | 0x29
+                    | 0x2a
+                    | 0x2b
+                    | 0x2c
+                    | 0x2d
+                    | 0x2e
+                    | 0x30
+                    | 0x31
+                    | 0x37
+                    | 0x38
+                    | 0x39
+                    | 0x3b
+                    | 0x40
             )
     )
 }

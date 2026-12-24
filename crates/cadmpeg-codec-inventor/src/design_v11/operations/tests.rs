@@ -1656,6 +1656,7 @@ fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read
         thickness: positive(2.0),
         inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.5).expect("radius"),
         neutral: None,
+        side: crate::feature::operation::operands::PlateSide::Forward,
         attachment: None,
     };
     (recorded, source)
