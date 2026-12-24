@@ -1358,7 +1358,7 @@ fn a_layer_index_does_not_hide_the_profile_that_an_extrude_names() {
             &datums,
             Hops::default(),
             objects(&native.feature_histories, &native.feature_input_lanes),
-            ir.tolerances.angular.get(),
+            ir.tolerances,
         );
         let named = |name| read.record_of_name(name).unwrap();
         read.profile(named("Boss"))
