@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
@@ -13,8 +13,8 @@ use cadmpeg_ir::scalar::Length;
 
 use super::super::current_members::curve_ends;
 use super::{
-    aligned_to_x, constraint_id, constraint_id_indexed, make_constraint, Keypoints, PointKind,
-    ProjectedRelations, SketchContext,
+    aligned_to_x, constraint_id, constraint_id_indexed, make_constraint, MemberOutcome, PointKind,
+    RelationCtx,
 };
 use crate::layout::{fillet_cns_2d, fix_2d, offset_cns_2d, orientation_2d, pair_relation_2d};
 use crate::psm::Object;
@@ -26,11 +26,12 @@ const TANGENT_CLASS: &str = "CLSID_JTangent2d";
 const EQUAL_CLASS: &str = "CLSID_JEqual2d";
 const CONCENTRIC_CLASS: &str = "CLSID_JConcentric2d";
 const PARALLEL_CLASS: &str = "CLSID_JParallel2d";
+const COLINEAR_CLASS: &str = "CLSID_JColinear2d";
 const FIX_CLASS: &str = "CLSID_JFix2d";
 const FILLET_CLASS: &str = "CLSID_JFilletCns2d";
 const OFFSET_CLASS: &str = "CLSID_JOffsetCns2d";
 
-/// Whole-entity selector tail stored at bytes 12..30 of `CLSID_JFix2d`.
+/// Whole-entity selector tail stored at `fix_2d::TAIL` of `CLSID_JFix2d`.
 const FIX_WHOLE_ENTITY: [u8; 18] = [
     0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x40,
     0x00, 0x00,
@@ -41,30 +42,29 @@ const OFFSET_FIRST_ENTRY: usize = 40;
 const OFFSET_ENTRY_LEN: usize = 12;
 const OFFSET_MIN_LEN: usize = 42;
 
-/// Distance tolerance in millimetres for fillet endpoint contact and uniform offset.
+/// Distance tolerance in millimetres for fillet endpoint contact, tangency, and uniform offset.
 const EPS_DIST_MM: f64 = 1e-4;
+const EPS_TAN_MM: f64 = 1e-2;
 const EPS_OFFSET_MM: f64 = 1e-3;
 const EPS_PARALLEL: f64 = 1e-5;
 
 pub(super) fn project_member(
-    ctx: &DecodeContext<'_>,
-    sketch: &SketchContext,
-    keypoints: &mut Keypoints,
+    rctx: &mut RelationCtx<'_, '_>,
     class: &str,
     object: &Object<'_>,
-    out: &mut ProjectedRelations,
-) -> Result<Option<bool>, CodecError> {
+) -> Result<Option<MemberOutcome>, CodecError> {
     let result = match class {
-        HORIZ_CLASS => project_orientation(ctx, sketch, object, false, out)?,
-        VERT_CLASS => project_orientation(ctx, sketch, object, true, out)?,
-        PERPENDICULAR_CLASS => project_pair(ctx, sketch, object, PairKind::Perpendicular, out)?,
-        TANGENT_CLASS => project_pair(ctx, sketch, object, PairKind::Tangent, out)?,
-        EQUAL_CLASS => project_pair(ctx, sketch, object, PairKind::Equal, out)?,
-        CONCENTRIC_CLASS => project_pair(ctx, sketch, object, PairKind::Concentric, out)?,
-        PARALLEL_CLASS => project_pair(ctx, sketch, object, PairKind::Parallel, out)?,
-        FIX_CLASS => project_fix(ctx, sketch, object, out)?,
-        FILLET_CLASS => project_fillet(ctx, sketch, keypoints, object, out)?,
-        OFFSET_CLASS => project_offset(ctx, sketch, object, out)?,
+        HORIZ_CLASS => project_orientation(rctx, object, false)?,
+        VERT_CLASS => project_orientation(rctx, object, true)?,
+        PERPENDICULAR_CLASS => project_pair(rctx, object, PairKind::Perpendicular)?,
+        TANGENT_CLASS => project_pair(rctx, object, PairKind::Tangent)?,
+        EQUAL_CLASS => project_pair(rctx, object, PairKind::Equal)?,
+        CONCENTRIC_CLASS => project_pair(rctx, object, PairKind::Concentric)?,
+        PARALLEL_CLASS => project_pair(rctx, object, PairKind::Parallel)?,
+        COLINEAR_CLASS => project_pair(rctx, object, PairKind::Collinear)?,
+        FIX_CLASS => project_fix(rctx, object)?,
+        FILLET_CLASS => project_fillet(rctx, object)?,
+        OFFSET_CLASS => project_offset(rctx, object)?,
         _ => return Ok(None),
     };
     Ok(Some(result))
@@ -77,6 +77,7 @@ enum PairKind {
     Equal,
     Concentric,
     Parallel,
+    Collinear,
 }
 
 fn is_line(curve: &PlanarCurve) -> bool {
@@ -96,15 +97,13 @@ fn is_curve(curve: &PlanarCurve) -> bool {
 }
 
 fn project_orientation(
-    ctx: &DecodeContext<'_>,
-    sketch: &SketchContext,
+    rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
     vertical: bool,
-    out: &mut ProjectedRelations,
-) -> Result<bool, CodecError> {
+) -> Result<MemberOutcome, CodecError> {
     let b = object.bytes;
     if b.len() != orientation_2d::LEN {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     }
     let (Some(entity), Some(ref_entity), Some(dx), Some(dy)) = (
         View::u32_le_at(b, orientation_2d::ENTITY),
@@ -112,16 +111,21 @@ fn project_orientation(
         View::f64_le_at(b, orientation_2d::DIR_X),
         View::f64_le_at(b, orientation_2d::DIR_Y),
     ) else {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    if ref_entity != 0 || !aligned_to_x(dx, dy) {
-        return Ok(false);
+    if ref_entity != 0 {
+        return Ok(MemberOutcome::Unread("non-zero reference entity"));
     }
-    let Some((id, curve)) = sketch.curves.get(&entity) else {
-        return Ok(false);
+    if !aligned_to_x(dx, dy) {
+        return Ok(MemberOutcome::Unread("rotated reference direction"));
+    }
+    let Some((id, curve)) = rctx.sketch.curves.get(&entity) else {
+        return Ok(MemberOutcome::Unread(
+            rctx.missing_operand_reason(&[entity]),
+        ));
     };
     if !is_line(curve) {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unsupported operand type"));
     }
     let relation = if vertical {
         SketchRelation::Vertical {
@@ -134,44 +138,52 @@ fn project_orientation(
             b: None,
         }
     };
-    ctx.charge_entities(1, "project Solid Edge sketch orientation constraint")?;
-    out.constraints.push(make_constraint(
-        constraint_id(sketch.profile, object.id),
-        sketch.sketch.clone(),
+    rctx.ctx
+        .charge_entities(1, "project Solid Edge sketch orientation constraint")?;
+    rctx.out.constraints.push(make_constraint(
+        constraint_id(rctx.sketch.profile, object.id),
+        rctx.sketch.sketch.clone(),
         relation,
     ));
-    Ok(true)
+    Ok(MemberOutcome::Emitted)
 }
 
 fn project_pair(
-    ctx: &DecodeContext<'_>,
-    sketch: &SketchContext,
+    rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
     kind: PairKind,
-    out: &mut ProjectedRelations,
-) -> Result<bool, CodecError> {
+) -> Result<MemberOutcome, CodecError> {
     let b = object.bytes;
     if b.len() != pair_relation_2d::LEN {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     }
     let (Some(first), Some(second)) = (
         View::u32_le_at(b, pair_relation_2d::FIRST),
         View::u32_le_at(b, pair_relation_2d::SECOND),
     ) else {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     };
     if first == second {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("self-referencing pair"));
     }
-    let (Some((id_a, ca)), Some((id_b, cb))) =
-        (sketch.curves.get(&first), sketch.curves.get(&second))
-    else {
-        return Ok(false);
+    let (Some((id_a, ca)), Some((id_b, cb))) = (
+        rctx.sketch.curves.get(&first),
+        rctx.sketch.curves.get(&second),
+    ) else {
+        return Ok(MemberOutcome::Unread(
+            rctx.missing_operand_reason(&[first, second]),
+        ));
     };
     let a = Operand::Entity(id_a.clone());
     let b = Operand::Entity(id_b.clone());
     let relation = match kind {
-        PairKind::Perpendicular => SketchRelation::Perpendicular { a, b },
+        PairKind::Perpendicular
+            if (is_line(ca) && is_line(cb))
+                || (is_line(ca) && is_circular(cb))
+                || (is_circular(ca) && is_line(cb)) =>
+        {
+            SketchRelation::Perpendicular { a, b }
+        }
         PairKind::Tangent if is_curve(ca) && is_curve(cb) => SketchRelation::Tangent {
             a,
             b,
@@ -186,45 +198,85 @@ fn project_pair(
             SketchRelation::Concentric { a, b }
         }
         PairKind::Parallel if is_line(ca) && is_line(cb) => SketchRelation::Parallel { a, b },
-        _ => return Ok(false),
+        PairKind::Collinear if is_line(ca) && is_line(cb) => SketchRelation::Collinear { a, b },
+        _ => return Ok(MemberOutcome::Unread("unsupported operand type")),
     };
-    ctx.charge_entities(1, "project Solid Edge sketch pair constraint")?;
-    out.constraints.push(make_constraint(
-        constraint_id(sketch.profile, object.id),
-        sketch.sketch.clone(),
+    rctx.ctx
+        .charge_entities(1, "project Solid Edge sketch pair constraint")?;
+    rctx.out.constraints.push(make_constraint(
+        constraint_id(rctx.sketch.profile, object.id),
+        rctx.sketch.sketch.clone(),
         relation,
     ));
-    Ok(true)
+    Ok(MemberOutcome::Emitted)
 }
 
 fn project_fix(
-    ctx: &DecodeContext<'_>,
-    sketch: &SketchContext,
+    rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
-    out: &mut ProjectedRelations,
-) -> Result<bool, CodecError> {
+) -> Result<MemberOutcome, CodecError> {
     let b = object.bytes;
     if b.len() != fix_2d::LEN {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     }
     let Some(entity) = View::u32_le_at(b, fix_2d::ENTITY) else {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    if b.get(12..30) != Some(&FIX_WHOLE_ENTITY[..]) {
-        return Ok(false);
+    if b.get(fix_2d::TAIL..fix_2d::LEN) != Some(&FIX_WHOLE_ENTITY[..]) {
+        return Ok(MemberOutcome::Unread("unsupported fix selector"));
     }
-    let Some((id, _)) = sketch.curves.get(&entity) else {
-        return Ok(false);
+    let Some((id, _)) = rctx.sketch.curves.get(&entity) else {
+        return Ok(MemberOutcome::Unread(
+            rctx.missing_operand_reason(&[entity]),
+        ));
     };
-    ctx.charge_entities(1, "project Solid Edge sketch fix constraint")?;
-    out.constraints.push(make_constraint(
-        constraint_id(sketch.profile, object.id),
-        sketch.sketch.clone(),
+    rctx.ctx
+        .charge_entities(1, "project Solid Edge sketch fix constraint")?;
+    rctx.out.constraints.push(make_constraint(
+        constraint_id(rctx.sketch.profile, object.id),
+        rctx.sketch.sketch.clone(),
         SketchRelation::Fixed {
             of: Operand::Entity(id.clone()),
         },
     ));
-    Ok(true)
+    Ok(MemberOutcome::Emitted)
+}
+
+fn tangent_error(curve: &PlanarCurve, arc: &PlanarCurve) -> Option<f64> {
+    let PlanarCurve::Arc { center, radius, .. } = arc else {
+        return None;
+    };
+    let (ac, ar) = (center.get(), radius.get());
+    match curve {
+        PlanarCurve::Line { start, end } => {
+            let (a, b) = (start.get(), end.get());
+            let (dx, dy) = (b.u - a.u, b.v - a.v);
+            let len = dx.hypot(dy);
+            if len <= EPS_DIST_MM {
+                return None;
+            }
+            let dist = ((ac.u - a.u) * -dy + (ac.v - a.v) * dx).abs() / len;
+            Some((dist - ar).abs())
+        }
+        PlanarCurve::Circle {
+            center: cc,
+            radius: cr,
+        }
+        | PlanarCurve::Arc {
+            center: cc,
+            radius: cr,
+            ..
+        } => {
+            let cc = cc.get();
+            let cd = (cc.u - ac.u).hypot(cc.v - ac.v);
+            Some(
+                (cd - (cr.get() + ar))
+                    .abs()
+                    .min((cd - (cr.get() - ar).abs()).abs()),
+            )
+        }
+        _ => None,
+    }
 }
 
 fn shared_end_pair(ca: &PlanarCurve, cb: &PlanarCurve) -> Option<(PointKind, PointKind)> {
@@ -245,66 +297,92 @@ fn shared_end_pair(ca: &PlanarCurve, cb: &PlanarCurve) -> Option<(PointKind, Poi
 }
 
 fn project_fillet(
-    ctx: &DecodeContext<'_>,
-    sketch: &SketchContext,
-    keypoints: &mut Keypoints,
+    rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
-    out: &mut ProjectedRelations,
-) -> Result<bool, CodecError> {
+) -> Result<MemberOutcome, CodecError> {
     let b = object.bytes;
     if b.len() != fillet_cns_2d::LEN {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     }
     let (Some(first), Some(arc), Some(second)) = (
         View::u32_le_at(b, fillet_cns_2d::FIRST),
         View::u32_le_at(b, fillet_cns_2d::ARC),
         View::u32_le_at(b, fillet_cns_2d::SECOND),
     ) else {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     };
+    if first == arc || second == arc || first == second {
+        return Ok(MemberOutcome::Unread("repeated fillet operand"));
+    }
     let (Some((id_a, ca)), Some((id_arc, carc)), Some((id_b, cb))) = (
-        sketch.curves.get(&first),
-        sketch.curves.get(&arc),
-        sketch.curves.get(&second),
+        rctx.sketch.curves.get(&first),
+        rctx.sketch.curves.get(&arc),
+        rctx.sketch.curves.get(&second),
     ) else {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread(
+            rctx.missing_operand_reason(&[first, arc, second]),
+        ));
     };
     if !matches!(carc, PlanarCurve::Arc { .. }) || !is_curve(ca) || !is_curve(cb) {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unsupported operand type"));
     }
-    let pairs = [
-        (first, id_a, ca, arc, id_arc, carc, 0_u32),
-        (arc, id_arc, carc, second, id_b, cb, 1_u32),
-    ];
-    for (m1, id1, c1, m2, id2, c2, idx) in pairs {
-        let contact = match shared_end_pair(c1, c2) {
-            Some((k1, k2)) => {
-                match (
-                    keypoints.plan_canonical(sketch, m1, k1),
-                    keypoints.plan_canonical(sketch, m2, k2),
-                ) {
-                    (Some(p1), Some(p2)) => {
-                        let e1 = keypoints.realize(ctx, p1, out)?;
-                        let e2 = keypoints.realize(ctx, p2, out)?;
-                        Some(Contact::Ends([e1, e2]))
-                    }
-                    _ => None,
+    if tangent_error(ca, carc).is_some_and(|err| err > EPS_TAN_MM)
+        || tangent_error(cb, carc).is_some_and(|err| err > EPS_TAN_MM)
+    {
+        return Ok(MemberOutcome::Disagrees(
+            "fillet arc is not tangent to neighbor",
+        ));
+    }
+    let (id_a, id_arc, id_b) = (id_a.clone(), id_arc.clone(), id_b.clone());
+    let contact_a = match shared_end_pair(ca, carc) {
+        Some((k1, k2)) => {
+            match (
+                rctx.keypoints.plan_canonical(rctx.sketch, first, k1),
+                rctx.keypoints.plan_canonical(rctx.sketch, arc, k2),
+            ) {
+                (Some(p1), Some(p2)) => {
+                    let e1 = rctx.keypoints.realize(rctx.ctx, p1, rctx.out)?;
+                    let e2 = rctx.keypoints.realize(rctx.ctx, p2, rctx.out)?;
+                    Some(Contact::Ends([e1, e2]))
                 }
+                _ => None,
             }
-            None => None,
-        };
-        ctx.charge_entities(1, "project Solid Edge sketch fillet tangent constraint")?;
-        out.constraints.push(make_constraint(
-            constraint_id_indexed(sketch.profile, object.id, idx),
-            sketch.sketch.clone(),
+        }
+        None => None,
+    };
+    let contact_b = match shared_end_pair(carc, cb) {
+        Some((k1, k2)) => {
+            match (
+                rctx.keypoints.plan_canonical(rctx.sketch, arc, k1),
+                rctx.keypoints.plan_canonical(rctx.sketch, second, k2),
+            ) {
+                (Some(p1), Some(p2)) => {
+                    let e1 = rctx.keypoints.realize(rctx.ctx, p1, rctx.out)?;
+                    let e2 = rctx.keypoints.realize(rctx.ctx, p2, rctx.out)?;
+                    Some(Contact::Ends([e1, e2]))
+                }
+                _ => None,
+            }
+        }
+        None => None,
+    };
+    for (id1, id2, contact, idx) in [
+        (id_a, id_arc.clone(), contact_a, 0_u32),
+        (id_arc, id_b, contact_b, 1_u32),
+    ] {
+        rctx.ctx
+            .charge_entities(1, "project Solid Edge sketch fillet tangent constraint")?;
+        rctx.out.constraints.push(make_constraint(
+            constraint_id_indexed(rctx.sketch.profile, object.id, idx),
+            rctx.sketch.sketch.clone(),
             SketchRelation::Tangent {
-                a: Operand::Entity(id1.clone()),
-                b: Operand::Entity(id2.clone()),
+                a: Operand::Entity(id1),
+                b: Operand::Entity(id2),
                 contact,
             },
         ));
     }
-    Ok(true)
+    Ok(MemberOutcome::Emitted)
 }
 
 /// Signed distance from `src` to `dst` along `src`'s left normal in millimetres.
@@ -357,26 +435,21 @@ fn signed_offset(src: &PlanarCurve, dst: &PlanarCurve) -> Option<f64> {
 }
 
 fn project_offset(
-    ctx: &DecodeContext<'_>,
-    sketch: &SketchContext,
+    rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
-    out: &mut ProjectedRelations,
-) -> Result<bool, CodecError> {
+) -> Result<MemberOutcome, CodecError> {
     let b = object.bytes;
-    if b.len() < OFFSET_MIN_LEN {
-        return Ok(false);
-    }
-    let Some(count) = View::u32_le_at(b, offset_cns_2d::COUNT) else {
-        return Ok(false);
+    let Some(remaining) = b.len().checked_sub(OFFSET_MIN_LEN) else {
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    let Ok(count) = usize::try_from(count) else {
-        return Ok(false);
+    let Some(raw_count) = View::u32_le_at(b, offset_cns_2d::COUNT) else {
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    let expected = count
-        .checked_mul(OFFSET_ENTRY_LEN)
-        .and_then(|n| n.checked_add(OFFSET_MIN_LEN));
-    if count == 0 || expected != Some(b.len()) {
-        return Ok(false);
+    let Some(count) = bounded_len(u64::from(raw_count), OFFSET_ENTRY_LEN, remaining) else {
+        return Ok(MemberOutcome::Unread("unexpected record length"));
+    };
+    if count == 0 || count * OFFSET_ENTRY_LEN != remaining {
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     }
     let mut pairs = Vec::with_capacity(count);
     let mut sources = BTreeSet::new();
@@ -389,49 +462,64 @@ fn project_offset(
             View::u32_le_at(b, base + 4),
             View::u32_le_at(b, base + 8),
         ) else {
-            return Ok(false);
+            return Ok(MemberOutcome::Unread("unexpected record length"));
         };
         if zero != 0 || src == dst || !results.insert(dst) {
-            return Ok(false);
+            return Ok(MemberOutcome::Unread("unsupported offset pair layout"));
         }
         sources.insert(src);
         let (Some((id_s, cs)), Some((id_d, cd))) =
-            (sketch.curves.get(&src), sketch.curves.get(&dst))
+            (rctx.sketch.curves.get(&src), rctx.sketch.curves.get(&dst))
         else {
-            return Ok(false);
+            return Ok(MemberOutcome::Unread(
+                rctx.missing_operand_reason(&[src, dst]),
+            ));
         };
         if !is_curve(cs) || !is_curve(cd) {
-            return Ok(false);
+            return Ok(MemberOutcome::Unread("unsupported operand type"));
         }
         let Some(dist) = signed_offset(cs, cd) else {
-            return Ok(false);
+            return Ok(MemberOutcome::Disagrees(
+                "offset pair is not parallel or concentric",
+            ));
         };
         distances.push(dist);
         pairs.push([id_s.clone(), id_d.clone()]);
     }
     if sources.iter().any(|src| results.contains(src)) {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("chained offset pairs"));
     }
     let Some(&first) = distances.first() else {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     };
     if distances
         .iter()
         .any(|&d| !d.is_finite() || (d - first).abs() > EPS_OFFSET_MM)
     {
-        return Ok(false);
+        if distances
+            .iter()
+            .all(|&d| d.is_finite() && (d.abs() - first.abs()).abs() <= EPS_OFFSET_MM)
+        {
+            return Ok(MemberOutcome::Unread(
+                "offset pairs have conflicting signed directions",
+            ));
+        }
+        return Ok(MemberOutcome::Disagrees(
+            "offset pairs have unequal distances",
+        ));
     }
     let Some(length) = Length::new(first) else {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("invalid offset distance"));
     };
-    ctx.charge_entities(1, "project Solid Edge sketch offset constraint")?;
-    out.constraints.push(make_constraint(
-        constraint_id(sketch.profile, object.id),
-        sketch.sketch.clone(),
+    rctx.ctx
+        .charge_entities(1, "project Solid Edge sketch offset constraint")?;
+    rctx.out.constraints.push(make_constraint(
+        constraint_id(rctx.sketch.profile, object.id),
+        rctx.sketch.sketch.clone(),
         SketchRelation::Offset(SketchOffset {
             pairs,
             distance: Dimension::Literal(length),
         }),
     ));
-    Ok(true)
+    Ok(MemberOutcome::Emitted)
 }

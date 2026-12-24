@@ -1191,10 +1191,12 @@ type = "u32"
 source = "spec"
 anchor = "| 8 | `u32` identifier of the fixed curve |"
 
-[[record.gap]]
+[[record.field]]
+name = "tail"
 offset = 12
-size = 18
-note = "Whole-entity selector matched directly by the parser."
+type = "bytes[18]"
+source = "spec"
+anchor = "| 12 | 18-byte whole-entity selector |"
 
 [[record]]
 name = "fillet_cns_2d"
@@ -1260,8 +1262,8 @@ name = "sketch_dim_header"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs"
 section = "5.5"
-anchor = "A `CLSID_JDim` profile member stores its dimension kind byte at offset 8:"
-size = 9
+anchor = "A `CLSID_JDim` profile member stores its dimension kind byte at offset 8"
+size = 13
 
 [[record.gap]]
 offset = 0
@@ -1273,7 +1275,26 @@ name = "kind"
 offset = 8
 type = "u8"
 source = "spec"
-anchor = "stores its dimension kind byte at offset 8:"
+anchor = "| 8 | `u8` dimension kind |"
+
+[[record.gap]]
+offset = 9
+size = 2
+note = "Header bytes between the kind byte and the linear orientation flags."
+
+[[record.field]]
+name = "orientation"
+offset = 11
+type = "u8"
+source = "spec"
+anchor = "| 11 | `u8` linear orientation flags"
+
+[[record.field]]
+name = "radial_flag"
+offset = 12
+type = "u8"
+source = "spec"
+anchor = "| 12 | `u8` radial-difference flag"
 
 [[record]]
 name = "sketch_dim_operand"
@@ -1300,7 +1321,7 @@ name = "selector"
 offset = 26
 type = "u32"
 source = "spec"
-anchor = "| 26 | `u32` keypoint selector on the curve |"
+anchor = "| 26 | `u32` keypoint selector on the curve"
 
 [[record.gap]]
 offset = 30

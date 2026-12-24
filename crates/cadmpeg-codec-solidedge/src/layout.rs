@@ -403,6 +403,8 @@ pub(crate) mod fix_2d {
     pub(crate) const LEN: usize = 30;
     /// Offset of `entity` (`u32`, little-endian). Spec §5.5.
     pub(crate) const ENTITY: usize = 8;
+    /// Offset of `tail` (`bytes[18]`). Spec §5.5.
+    pub(crate) const TAIL: usize = 12;
 }
 
 /// Byte offsets for the `fillet_cns_2d` record.
@@ -429,10 +431,14 @@ pub(crate) mod offset_cns_2d {
 
 /// Byte offsets for the `sketch_dim_header` record.
 ///
-/// Spec §5.5. Record length 9 B.
+/// Spec §5.5. Record length 13 B.
 pub(crate) mod sketch_dim_header {
     /// Offset of `kind` (`u8`). Spec §5.5.
     pub(crate) const KIND: usize = 8;
+    /// Offset of `orientation` (`u8`). Spec §5.5.
+    pub(crate) const ORIENTATION: usize = 11;
+    /// Offset of `radial_flag` (`u8`). Spec §5.5.
+    pub(crate) const RADIAL_FLAG: usize = 12;
 }
 
 /// Byte offsets for the `sketch_dim_operand` record.

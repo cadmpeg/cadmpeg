@@ -23,6 +23,7 @@ use cadmpeg_ir::units::FinitePoint2;
 use super::current_members::curve_ends;
 use super::KEYPOINT_CLASS;
 use crate::layout::{align_2d, intersect_2d, keypoint_2d, point_on_2d};
+use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
 
 mod dimensions;
@@ -41,6 +42,38 @@ pub(super) const SEL_MIDPOINT: u32 = 0x20;
 
 /// Tolerance for unit direction vectors and axis alignment.
 const EPS_DIR: f64 = 1e-6;
+
+/// Outcome of projecting one profile relation member.
+pub(super) enum MemberOutcome {
+    Emitted,
+    Unread(&'static str),
+    Disagrees(&'static str),
+}
+
+/// Shared state passed to relation projectors for one sketch.
+pub(super) struct RelationCtx<'a, 'c> {
+    pub(super) ctx: &'a DecodeContext<'c>,
+    pub(super) cluster: &'a Cluster<'c>,
+    pub(super) types: &'a TypeTable,
+    pub(super) sketch: &'a SketchContext,
+    pub(super) keypoints: &'a mut Keypoints,
+    pub(super) out: &'a mut ProjectedRelations,
+}
+
+impl RelationCtx<'_, '_> {
+    pub(super) fn missing_operand_reason(&self, ids: &[u32]) -> &'static str {
+        if ids.iter().any(|&id| {
+            self.cluster
+                .object(id)
+                .and_then(|object| self.types.class_name(object.form, object.flags))
+                == Some(PROXY_CLASS)
+        }) {
+            "proxy operand"
+        } else {
+            "operand not in sketch"
+        }
+    }
+}
 
 /// One stated sketch's curves and unread relation members.
 pub(super) struct SketchContext {
@@ -143,8 +176,7 @@ impl Keypoints {
     fn plan(&self, sketch: &SketchContext, member: u32, selector: u32) -> Option<PointPlan> {
         let (curve_id, curve) = sketch.curves.get(&member)?;
         if let PlanarCurve::Point(_) = curve {
-            return matches!(selector, SEL_START | SEL_CENTER)
-                .then(|| PointPlan::Existing(curve_id.clone()));
+            return (selector == SEL_CENTER).then(|| PointPlan::Existing(curve_id.clone()));
         }
         let cw = sketch.cw_arcs.contains(&member);
         let kind = match selector {
@@ -230,10 +262,13 @@ impl Keypoints {
                     native_ref: None,
                 });
                 if kind == PointKind::Midpoint {
-                    let constraint_id = constraint_id_tagged(
-                        self.profile,
-                        member,
-                        cadmpeg_ir::identity_key!("midpoint"),
+                    let ns =
+                        cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_constraint");
+                    let constraint_id = SketchConstraintId::compose(
+                        &ns,
+                        IdentityKey::from(self.profile)
+                            .dash(member)
+                            .dash(cadmpeg_ir::identity_key!("midpoint")),
                     );
                     ctx.charge_entities(1, "project Solid Edge sketch midpoint constraint")?;
                     out.constraints.push(make_constraint(
@@ -314,11 +349,6 @@ pub(super) fn constraint_id_indexed(profile: u32, member: u32, index: u32) -> Sk
     SketchConstraintId::compose(&ns, IdentityKey::from(profile).dash(member).dash(index))
 }
 
-fn constraint_id_tagged(profile: u32, member: u32, tag: IdentityKey) -> SketchConstraintId {
-    let ns = cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_constraint");
-    SketchConstraintId::compose(&ns, IdentityKey::from(profile).dash(member).dash(tag))
-}
-
 pub(super) fn make_constraint(
     id: SketchConstraintId,
     sketch: SketchId,
@@ -353,6 +383,7 @@ pub(super) fn project(
         entities: Vec::new(),
         constraints: Vec::new(),
         unread: BTreeMap::new(),
+        disagrees: BTreeMap::new(),
     };
     for sketch in sketches {
         for &member_id in &sketch.extra_unread {
@@ -360,21 +391,30 @@ pub(super) fn project(
                 .object(member_id)
                 .and_then(|object| types.class_name(object.form, object.flags))
                 .unwrap_or("unknown");
-            add_unread(&mut out.unread, class)?;
+            add_count(&mut out.unread, class, "unmatched second-table entry")?;
         }
         let mut keypoints = Keypoints::new(sketch.profile, sketch.sketch.clone());
         for &member_id in &sketch.members {
             let Some(object) = cluster.object(member_id) else {
-                add_unread(&mut out.unread, "unknown")?;
+                add_count(&mut out.unread, "unknown", "member object absent")?;
                 continue;
             };
             let Some(class) = types.class_name(object.form, object.flags) else {
-                add_unread(&mut out.unread, "unknown")?;
+                add_count(&mut out.unread, "unknown", "member has no class")?;
                 continue;
             };
-            let handled = project_member(ctx, sketch, &mut keypoints, class, &object, &mut out)?;
-            if !handled {
-                add_unread(&mut out.unread, class)?;
+            let mut rctx = RelationCtx {
+                ctx,
+                cluster,
+                types,
+                sketch,
+                keypoints: &mut keypoints,
+                out: &mut out,
+            };
+            match project_member(&mut rctx, class, &object)? {
+                MemberOutcome::Emitted => {}
+                MemberOutcome::Unread(reason) => add_count(&mut out.unread, class, reason)?,
+                MemberOutcome::Disagrees(reason) => add_count(&mut out.disagrees, class, reason)?,
             }
         }
     }
@@ -386,11 +426,16 @@ pub(super) fn project(
 pub(super) struct ProjectedRelations {
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
-    pub(super) unread: BTreeMap<String, usize>,
+    pub(super) unread: BTreeMap<(String, &'static str), usize>,
+    pub(super) disagrees: BTreeMap<(String, &'static str), usize>,
 }
 
-fn add_unread(unread: &mut BTreeMap<String, usize>, class: &str) -> Result<(), CodecError> {
-    let slot = unread.entry(class.to_owned()).or_insert(0);
+fn add_count(
+    counts: &mut BTreeMap<(String, &'static str), usize>,
+    class: &str,
+    reason: &'static str,
+) -> Result<(), CodecError> {
+    let slot = counts.entry((class.to_owned(), reason)).or_insert(0);
     *slot = slot
         .checked_add(1)
         .ok_or_else(|| CodecError::malformed("sketch member count overflows"))?;
@@ -398,43 +443,33 @@ fn add_unread(unread: &mut BTreeMap<String, usize>, class: &str) -> Result<(), C
 }
 
 fn project_member(
-    ctx: &DecodeContext<'_>,
-    sketch: &SketchContext,
-    keypoints: &mut Keypoints,
+    rctx: &mut RelationCtx<'_, '_>,
     class: &str,
     object: &Object<'_>,
-    out: &mut ProjectedRelations,
-) -> Result<bool, CodecError> {
+) -> Result<MemberOutcome, CodecError> {
     match class {
-        KEYPOINT_CLASS => project_keypoint(ctx, sketch, keypoints, object, out),
-        POINT_ON_CLASS => project_point_on(ctx, sketch, keypoints, object, out),
-        ALIGN_HZ_CLASS => project_align(ctx, sketch, keypoints, object, false, out),
-        ALIGN_VT_CLASS => project_align(ctx, sketch, keypoints, object, true, out),
-        INTERSECT_CLASS => project_intersect(ctx, sketch, keypoints, object, out),
+        KEYPOINT_CLASS => project_keypoint(rctx, object),
+        POINT_ON_CLASS => project_point_on(rctx, object),
+        ALIGN_HZ_CLASS => project_align(rctx, object, false),
+        ALIGN_VT_CLASS => project_align(rctx, object, true),
+        INTERSECT_CLASS => project_intersect(rctx, object),
         _ => {
-            if let Some(done) =
-                geometric::project_member(ctx, sketch, keypoints, class, object, out)?
-            {
-                return Ok(done);
+            if let Some(outcome) = geometric::project_member(rctx, class, object)? {
+                return Ok(outcome);
             }
-            Ok(
-                dimensions::project_member(ctx, sketch, keypoints, class, object, out)?
-                    .unwrap_or(false),
-            )
+            Ok(dimensions::project_member(rctx, class, object)?
+                .unwrap_or(MemberOutcome::Unread("unsupported relation class")))
         }
     }
 }
 
 fn project_keypoint(
-    ctx: &DecodeContext<'_>,
-    sketch: &SketchContext,
-    keypoints: &mut Keypoints,
+    rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
-    out: &mut ProjectedRelations,
-) -> Result<bool, CodecError> {
+) -> Result<MemberOutcome, CodecError> {
     let b = object.bytes;
     if b.len() != keypoint_2d::LEN {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     }
     let (Some(first), Some(second), Some(sel_a), Some(sel_b)) = (
         View::u32_le_at(b, keypoint_2d::FIRST),
@@ -442,79 +477,86 @@ fn project_keypoint(
         View::u32_le_at(b, keypoint_2d::FIRST_SELECTOR),
         View::u32_le_at(b, keypoint_2d::SECOND_SELECTOR),
     ) else {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     };
     if first == second {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("self-referencing keypoint"));
+    }
+    if !rctx.sketch.curves.contains_key(&first) || !rctx.sketch.curves.contains_key(&second) {
+        return Ok(MemberOutcome::Unread(
+            rctx.missing_operand_reason(&[first, second]),
+        ));
     }
     let (Some(plan_a), Some(plan_b)) = (
-        keypoints.plan(sketch, first, sel_a),
-        keypoints.plan(sketch, second, sel_b),
+        rctx.keypoints.plan(rctx.sketch, first, sel_a),
+        rctx.keypoints.plan(rctx.sketch, second, sel_b),
     ) else {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
     };
-    let a = keypoints.realize(ctx, plan_a, out)?;
-    let b = keypoints.realize(ctx, plan_b, out)?;
-    ctx.charge_entities(1, "project Solid Edge sketch keypoint constraint")?;
-    out.constraints.push(make_constraint(
-        constraint_id(sketch.profile, object.id),
-        sketch.sketch.clone(),
+    let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
+    let b = rctx.keypoints.realize(rctx.ctx, plan_b, rctx.out)?;
+    rctx.ctx
+        .charge_entities(1, "project Solid Edge sketch keypoint constraint")?;
+    rctx.out.constraints.push(make_constraint(
+        constraint_id(rctx.sketch.profile, object.id),
+        rctx.sketch.sketch.clone(),
         SketchRelation::Coincident {
             a: Operand::Entity(a),
             b: Operand::Entity(b),
         },
     ));
-    Ok(true)
+    Ok(MemberOutcome::Emitted)
 }
 
 fn project_point_on(
-    ctx: &DecodeContext<'_>,
-    sketch: &SketchContext,
-    keypoints: &mut Keypoints,
+    rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
-    out: &mut ProjectedRelations,
-) -> Result<bool, CodecError> {
+) -> Result<MemberOutcome, CodecError> {
     let b = object.bytes;
     if b.len() != point_on_2d::LEN {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     }
     let (Some(owner), Some(curve), Some(sel)) = (
         View::u32_le_at(b, point_on_2d::POINT_OWNER),
         View::u32_le_at(b, point_on_2d::CURVE),
         View::u32_le_at(b, point_on_2d::POINT_SELECTOR),
     ) else {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    let Some(plan_a) = keypoints.plan(sketch, owner, sel) else {
-        return Ok(false);
+    let (true, Some((curve_id, _))) = (
+        rctx.sketch.curves.contains_key(&owner),
+        rctx.sketch.curves.get(&curve),
+    ) else {
+        return Ok(MemberOutcome::Unread(
+            rctx.missing_operand_reason(&[owner, curve]),
+        ));
     };
-    let Some((curve_id, _)) = sketch.curves.get(&curve) else {
-        return Ok(false);
+    let curve_id = curve_id.clone();
+    let Some(plan_a) = rctx.keypoints.plan(rctx.sketch, owner, sel) else {
+        return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
     };
-    let a = keypoints.realize(ctx, plan_a, out)?;
-    ctx.charge_entities(1, "project Solid Edge sketch point-on constraint")?;
-    out.constraints.push(make_constraint(
-        constraint_id(sketch.profile, object.id),
-        sketch.sketch.clone(),
+    let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
+    rctx.ctx
+        .charge_entities(1, "project Solid Edge sketch point-on constraint")?;
+    rctx.out.constraints.push(make_constraint(
+        constraint_id(rctx.sketch.profile, object.id),
+        rctx.sketch.sketch.clone(),
         SketchRelation::Coincident {
             a: Operand::Entity(a),
-            b: Operand::Entity(curve_id.clone()),
+            b: Operand::Entity(curve_id),
         },
     ));
-    Ok(true)
+    Ok(MemberOutcome::Emitted)
 }
 
 fn project_align(
-    ctx: &DecodeContext<'_>,
-    sketch: &SketchContext,
-    keypoints: &mut Keypoints,
+    rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
     vertical: bool,
-    out: &mut ProjectedRelations,
-) -> Result<bool, CodecError> {
+) -> Result<MemberOutcome, CodecError> {
     let b = object.bytes;
     if b.len() != align_2d::LEN {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     }
     let (Some(ref_word), Some(first), Some(second), Some(sel_a), Some(sel_b), Some(dx), Some(dy)) = (
         View::u32_le_at(b, align_2d::REF_WORD),
@@ -525,19 +567,27 @@ fn project_align(
         View::f64_le_at(b, align_2d::DIR_X),
         View::f64_le_at(b, align_2d::DIR_Y),
     ) else {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    if ref_word != 0 || !aligned_to_x(dx, dy) {
-        return Ok(false);
+    if ref_word != 0 {
+        return Ok(MemberOutcome::Unread("non-zero reference word"));
+    }
+    if !aligned_to_x(dx, dy) {
+        return Ok(MemberOutcome::Unread("rotated reference direction"));
+    }
+    if !rctx.sketch.curves.contains_key(&first) || !rctx.sketch.curves.contains_key(&second) {
+        return Ok(MemberOutcome::Unread(
+            rctx.missing_operand_reason(&[first, second]),
+        ));
     }
     let (Some(plan_a), Some(plan_b)) = (
-        keypoints.plan(sketch, first, sel_a),
-        keypoints.plan(sketch, second, sel_b),
+        rctx.keypoints.plan(rctx.sketch, first, sel_a),
+        rctx.keypoints.plan(rctx.sketch, second, sel_b),
     ) else {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
     };
-    let a = keypoints.realize(ctx, plan_a, out)?;
-    let b = keypoints.realize(ctx, plan_b, out)?;
+    let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
+    let b = rctx.keypoints.realize(rctx.ctx, plan_b, rctx.out)?;
     let relation = if vertical {
         SketchRelation::Vertical {
             a: Operand::Entity(a),
@@ -549,25 +599,23 @@ fn project_align(
             b: Some(Operand::Entity(b)),
         }
     };
-    ctx.charge_entities(1, "project Solid Edge sketch alignment constraint")?;
-    out.constraints.push(make_constraint(
-        constraint_id(sketch.profile, object.id),
-        sketch.sketch.clone(),
+    rctx.ctx
+        .charge_entities(1, "project Solid Edge sketch alignment constraint")?;
+    rctx.out.constraints.push(make_constraint(
+        constraint_id(rctx.sketch.profile, object.id),
+        rctx.sketch.sketch.clone(),
         relation,
     ));
-    Ok(true)
+    Ok(MemberOutcome::Emitted)
 }
 
 fn project_intersect(
-    ctx: &DecodeContext<'_>,
-    sketch: &SketchContext,
-    keypoints: &mut Keypoints,
+    rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
-    out: &mut ProjectedRelations,
-) -> Result<bool, CodecError> {
+) -> Result<MemberOutcome, CodecError> {
     let b = object.bytes;
     if b.len() != intersect_2d::LEN {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     }
     let (Some(target), Some(first), Some(second), Some(sel)) = (
         View::u32_le_at(b, intersect_2d::TARGET),
@@ -575,28 +623,35 @@ fn project_intersect(
         View::u32_le_at(b, intersect_2d::SECOND_CURVE),
         View::u32_le_at(b, intersect_2d::TARGET_SELECTOR),
     ) else {
-        return Ok(false);
+        return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    let Some(plan_pt) = keypoints.plan(sketch, target, sel) else {
-        return Ok(false);
+    let (true, Some((c1, _)), Some((c2, _))) = (
+        rctx.sketch.curves.contains_key(&target),
+        rctx.sketch.curves.get(&first),
+        rctx.sketch.curves.get(&second),
+    ) else {
+        return Ok(MemberOutcome::Unread(
+            rctx.missing_operand_reason(&[target, first, second]),
+        ));
     };
-    let (Some((c1, _)), Some((c2, _))) = (sketch.curves.get(&first), sketch.curves.get(&second))
-    else {
-        return Ok(false);
+    let (c1, c2) = (c1.clone(), c2.clone());
+    let Some(plan_pt) = rctx.keypoints.plan(rctx.sketch, target, sel) else {
+        return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
     };
-    let point = keypoints.realize(ctx, plan_pt, out)?;
-    for (index, curve) in [c1, c2].into_iter().enumerate() {
-        ctx.charge_entities(1, "project Solid Edge sketch intersection constraint")?;
-        out.constraints.push(make_constraint(
-            constraint_id_indexed(sketch.profile, object.id, u32::try_from(index).unwrap_or(0)),
-            sketch.sketch.clone(),
+    let point = rctx.keypoints.realize(rctx.ctx, plan_pt, rctx.out)?;
+    for (curve, index) in [(c1, 0_u32), (c2, 1_u32)] {
+        rctx.ctx
+            .charge_entities(1, "project Solid Edge sketch intersection constraint")?;
+        rctx.out.constraints.push(make_constraint(
+            constraint_id_indexed(rctx.sketch.profile, object.id, index),
+            rctx.sketch.sketch.clone(),
             SketchRelation::Coincident {
                 a: Operand::Entity(point.clone()),
-                b: Operand::Entity(curve.clone()),
+                b: Operand::Entity(curve),
             },
         ));
     }
-    Ok(true)
+    Ok(MemberOutcome::Emitted)
 }
 
 #[cfg(test)]

@@ -36,10 +36,12 @@ const CLASSES: &[&str] = &[
     "CLSID_JEqual2d",
     "CLSID_JConcentric2d",
     "CLSID_JParallel2d",
+    "CLSID_JColinear2d",
     "CLSID_JFix2d",
     "CLSID_JFilletCns2d",
     "CLSID_JOffsetCns2d",
     "CLSID_JDim",
+    "CLSID_JHole2d",
 ];
 
 fn form(name: &str) -> u16 {
@@ -336,7 +338,11 @@ fn proxy_and_unknown_selector_stay_unread_by_class_without_orphan_points() {
     let unread = messages(&result, "sketch.relations-unread");
     assert_eq!(
         unread,
-        vec!["2 profile member(s) of class CLSID_JKeyPoint2d are not read"]
+        vec![
+            "1 profile member(s) of class CLSID_JKeyPoint2d are not read: proxy operand",
+            "1 profile member(s) of class CLSID_JKeyPoint2d are not read: unsupported keypoint \
+             selector",
+        ]
     );
 }
 
@@ -392,7 +398,9 @@ fn orientation_and_pair_constraints_emit_expected_relations() {
     assert_eq!(result.ir().design.sketch_constraints.len(), 8);
     assert_eq!(
         messages(&result, "sketch.relations-unread"),
-        vec!["1 profile member(s) of class CLSID_JHoriz2d are not read"]
+        vec![
+            "1 profile member(s) of class CLSID_JHoriz2d are not read: rotated reference direction"
+        ]
     );
 }
 
@@ -438,7 +446,10 @@ fn fillet_and_offset_constraints_emit_tangent_and_signed_offset() {
     assert_checks(&result);
     assert_eq!(
         messages(&result, "sketch.relations-unread"),
-        vec!["1 profile member(s) of class CLSID_JOffsetCns2d are not read"]
+        vec![
+            "1 profile member(s) of class CLSID_JOffsetCns2d are not read: offset pairs have \
+             conflicting signed directions"
+        ]
     );
     let rels = &result.ir().design.sketch_constraints;
     let tangents: Vec<_> = rels
@@ -525,9 +536,13 @@ fn dimension_constraints_emit_linear_radial_diameter_and_angle() {
     );
     let result = decode(doc);
     assert_checks(&result);
+    assert!(messages(&result, "sketch.relations-unread").is_empty());
     assert_eq!(
-        messages(&result, "sketch.relations-unread"),
-        vec!["1 profile member(s) of class CLSID_JDim are not read"]
+        messages(&result, "sketch.relation-disagrees"),
+        vec![
+            "1 profile member(s) of class CLSID_JDim disagree with the saved sketch geometry: \
+             stored radius disagrees with circle radius"
+        ]
     );
     let rels = &result.ir().design.sketch_constraints;
     assert_eq!(rels.len(), 7);
@@ -599,4 +614,213 @@ fn dimension_constraints_emit_linear_radial_diameter_and_angle() {
             ..
         } if (a.get() - FRAC_PI_2).abs() < 1e-6
     )));
+}
+
+#[test]
+fn colinear_constraint_emits_collinear_for_lines_only() {
+    let pair = |a: u32, c: u32| {
+        let mut b = vec![0_u8; 22 - 8];
+        put_u32(&mut b, 8, a);
+        put_u32(&mut b, 12, c);
+        b
+    };
+    let doc = build_doc(
+        &[200, 201, 202, 300, 301],
+        vec![
+            (200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.01, 0.0)),
+            (201, "CLSID_JLine2d", line_body(0.02, 0.0, 0.03, 0.0)),
+            (202, "CLSID_JCircle2d", circle_body(0.0, 0.0, 0.005)),
+            (300, "CLSID_JColinear2d", pair(200, 201)),
+            (301, "CLSID_JColinear2d", pair(200, 202)),
+        ],
+    );
+    let result = decode(doc);
+    assert_checks(&result);
+    assert_eq!(
+        result
+            .ir()
+            .design
+            .sketch_constraints
+            .iter()
+            .filter(|c| matches!(c.relation, SketchRelation::Collinear { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(
+        messages(&result, "sketch.relations-unread"),
+        vec![
+            "1 profile member(s) of class CLSID_JColinear2d are not read: unsupported operand type"
+        ]
+    );
+}
+
+#[test]
+fn linear_dimension_uses_header_axis_bits_and_rejects_radial_difference() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::sketch::DistanceAxis;
+
+    // Keypoints (0,0) and (10,10) mm have dx=10, dy=10, dist=14.1421 mm.
+    let mut horiz = dim_body(1, 144, &[(200, 1), (201, 2)], 0.01, 466);
+    horiz[11 - 8] = 0x00;
+    let mut vert = dim_body(1, 144, &[(200, 1), (201, 2)], 0.01, 466);
+    vert[11 - 8] = 0x04;
+    // Keypoints (0,0) and (10,0) mm have dist==|dx|==10 mm; byte 11 == 0x00 selects Horizontal.
+    let mut pure_h = dim_body(1, 144, &[(200, 1), (202, 2)], 0.01, 466);
+    pure_h[11 - 8] = 0x08;
+    // Keypoints (0,0) and (10,0) mm with radial-difference flag set stay unread.
+    let mut rad_diff = dim_body(1, 144, &[(200, 1), (202, 2)], 0.01, 466);
+    rad_diff[11 - 8] = 0x88;
+    rad_diff[12 - 8] = 0x01;
+
+    let doc = build_doc(
+        &[200, 201, 202, 300, 301, 302, 303],
+        vec![
+            (200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.005, 0.0)),
+            (201, "CLSID_JLine2d", line_body(0.01, 0.0, 0.01, 0.01)),
+            (202, "CLSID_JLine2d", line_body(0.005, 0.0, 0.01, 0.0)),
+            (300, "CLSID_JDim", horiz),
+            (301, "CLSID_JDim", vert),
+            (302, "CLSID_JDim", pure_h),
+            (303, "CLSID_JDim", rad_diff),
+        ],
+    );
+    let result = decode(doc);
+    assert_checks(&result);
+    let rels = &result.ir().design.sketch_constraints;
+    assert_eq!(
+        rels.iter()
+            .filter(|c| matches!(
+                c.relation,
+                SketchRelation::Distance {
+                    along: Some(DistanceAxis::Horizontal),
+                    value: Dimension::Literal(_),
+                    ..
+                }
+            ))
+            .count(),
+        2
+    );
+    assert_eq!(
+        rels.iter()
+            .filter(|c| matches!(
+                c.relation,
+                SketchRelation::Distance {
+                    along: Some(DistanceAxis::Vertical),
+                    value: Dimension::Literal(_),
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+    assert_eq!(
+        messages(&result, "sketch.relations-unread"),
+        vec![
+            "1 profile member(s) of class CLSID_JDim are not read: radial difference between curves"
+        ]
+    );
+}
+
+#[test]
+fn diameter_dimension_reads_trailing_value_when_primary_is_doubled() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::sketch::RadialMeasure;
+
+    let with_tail = |kind: u8, base: usize, primary: f64, trailing: f64| {
+        let mut b = dim_body(kind, base, &[(200, 0)], primary, 455);
+        let mpos = b.len() - 4;
+        b[mpos - 8..mpos].copy_from_slice(&trailing.to_le_bytes());
+        b[mpos..mpos + 4].copy_from_slice(&[0x01, 0x00, 0x01, 0x00]);
+        b
+    };
+    let doc = build_doc(
+        &[200, 300, 301],
+        vec![
+            (200, "CLSID_JCircle2d", circle_body(0.0, 0.0, 0.0055)),
+            (300, "CLSID_JDim", with_tail(4, 140, 0.011, 0.011)),
+            (301, "CLSID_JDim", with_tail(5, 144, 0.011, 0.011)),
+        ],
+    );
+    let result = decode(doc);
+    assert_checks(&result);
+    assert!(messages(&result, "sketch.relations-unread").is_empty());
+    assert!(messages(&result, "sketch.relation-disagrees").is_empty());
+    let diams: Vec<_> = result
+        .ir()
+        .design
+        .sketch_constraints
+        .iter()
+        .filter_map(|c| match &c.relation {
+            SketchRelation::Radial {
+                measure: RadialMeasure::Diameter,
+                value: Dimension::Literal(v),
+                ..
+            } => Some(v.get()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(diams.len(), 2);
+    for d in diams {
+        assert!((d - 11.0).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn fillet_and_offset_disagreements_and_hole_start_selector_are_classified() {
+    let mut fillet = vec![0_u8; 62 - 8];
+    put_u32(&mut fillet, 8, 200);
+    put_u32(&mut fillet, 12, 201);
+    put_u32(&mut fillet, 16, 202);
+    let mut offset = vec![0_u8; 42 + 12 * 2 - 8];
+    put_u32(&mut offset, 8, 2);
+    put_u32(&mut offset, 40, 200);
+    put_u32(&mut offset, 44, 202);
+    put_u32(&mut offset, 52, 203);
+    put_u32(&mut offset, 56, 204);
+    let mut hole_body = vec![0_u8; 26 - 8];
+    put_f64(&mut hole_body, 10, 0.0);
+    put_f64(&mut hole_body, 18, 0.0);
+    let mut kp_hole = vec![0_u8; 46 - 8];
+    put_u32(&mut kp_hole, 8, 205);
+    put_u32(&mut kp_hole, 12, 200);
+    put_u32(&mut kp_hole, 34, 0x1);
+    put_u32(&mut kp_hole, 42, 0x1);
+
+    let doc = build_doc(
+        &[200, 201, 202, 203, 204, 205, 300, 301, 302],
+        vec![
+            (200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.01, 0.0)),
+            // Arc center at (0.01, 0.02) with radius 0.005 is not tangent to y = 0.
+            (
+                201,
+                "CLSID_JArc2d",
+                arc_body(0.01, 0.02, 0.005, 1, 0.0, FRAC_PI_2),
+            ),
+            (202, "CLSID_JLine2d", line_body(0.0, 0.005, 0.01, 0.005)),
+            (203, "CLSID_JLine2d", line_body(0.0, 0.01, 0.01, 0.01)),
+            (204, "CLSID_JLine2d", line_body(0.0, 0.022, 0.01, 0.022)),
+            (205, "CLSID_JHole2d", hole_body),
+            (300, "CLSID_JFilletCns2d", fillet),
+            (301, "CLSID_JOffsetCns2d", offset),
+            (302, "CLSID_JKeyPoint2d", kp_hole),
+        ],
+    );
+    let result = decode(doc);
+    assert_checks(&result);
+    assert_eq!(
+        messages(&result, "sketch.relation-disagrees"),
+        vec![
+            "1 profile member(s) of class CLSID_JFilletCns2d disagree with the saved sketch \
+             geometry: fillet arc is not tangent to neighbor",
+            "1 profile member(s) of class CLSID_JOffsetCns2d disagree with the saved sketch \
+             geometry: offset pairs have unequal distances",
+        ]
+    );
+    assert_eq!(
+        messages(&result, "sketch.relations-unread"),
+        vec![
+            "1 profile member(s) of class CLSID_JKeyPoint2d are not read: unsupported keypoint \
+             selector"
+        ]
+    );
 }

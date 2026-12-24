@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketches (`docs/formats/solidedge.md` §5): the profile a feature consumes,
 //! stated as one planar design sketch on the stored frame with its lines,
-//! circles, arcs, elliptical arcs and hole positions. Constraints and
-//! dimensions are not read.
+//! circles, arcs, elliptical arcs and hole positions, plus keypoints,
+//! geometric constraints and dimensions (§5.5).
 //!
 //! A profile that does not read is a loss and the rest of the document still
 //! projects. Stored lengths are metres; the design states millimetres.
@@ -264,9 +264,9 @@ fn entity_id(profile: u32, member: u32, per_profile: bool) -> SketchEntityId {
     }
 }
 
-/// The entities of `curves`, and the number of curve objects that several
+/// The entities of `curves`, and the curve object identifiers that several
 /// sketches list, pattern profiles aside.
-fn sketch_entities(curves: Vec<ListedCurve>) -> (Vec<SketchEntity<Planar>>, usize) {
+fn sketch_entities(curves: Vec<ListedCurve>) -> (Vec<SketchEntity<Planar>>, BTreeSet<u32>) {
     let mut seen = BTreeSet::new();
     let shared: BTreeSet<u32> = curves
         .iter()
@@ -292,7 +292,7 @@ fn sketch_entities(curves: Vec<ListedCurve>) -> (Vec<SketchEntity<Planar>>, usiz
             native_ref: None,
         })
         .collect();
-    (entities, shared.len())
+    (entities, shared)
 }
 
 /// The curves of `members` that the sketch of `profile` states, in the order
@@ -1143,12 +1143,13 @@ pub(crate) fn project(
         }
     }
     sketches.sort_by(|a, b| a.id.cmp(&b.id));
-    let (mut entities, shared) = sketch_entities(curves);
-    if shared > 0 {
+    let (mut entities, shared_members) = sketch_entities(curves);
+    if !shared_members.is_empty() {
         losses.push(
             SolidEdgeLossCode::SketchSharedCurveLinkNotTransferred.note(format!(
-                "{shared} curve object(s) are members of several stated sketches; each sketch \
-                 states a copy, and an edit of one sketch does not change the others"
+                "{} curve object(s) are members of several stated sketches; each sketch \
+                 states a copy, and an edit of one sketch does not change the others",
+                shared_members.len()
             )),
         );
     }
@@ -1156,18 +1157,6 @@ pub(crate) fn project(
         .iter()
         .filter_map(|entity| Some((entity.id.clone(), entity.definition.solved_curve()?.clone())))
         .collect();
-    let mut shared_members = BTreeSet::new();
-    let mut seen_members = BTreeSet::new();
-    for pending in &contexts {
-        if pending.pattern {
-            continue;
-        }
-        for &member_id in &pending.curve_members {
-            if !seen_members.insert(member_id) {
-                shared_members.insert(member_id);
-            }
-        }
-    }
     let relation_contexts: Vec<relations::SketchContext> = contexts
         .into_iter()
         .map(|pending| {
@@ -1195,9 +1184,15 @@ pub(crate) fn project(
         })
         .collect();
     let projected = relations::project(ctx, cluster, types, &relation_contexts)?;
-    for (class, count) in projected.unread {
+    for ((class, reason), count) in projected.unread {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
-            "{count} profile member(s) of class {class} are not read"
+            "{count} profile member(s) of class {class} are not read: {reason}"
+        )));
+    }
+    for ((class, reason), count) in projected.disagrees {
+        losses.push(SolidEdgeLossCode::SketchRelationDisagrees.note(format!(
+            "{count} profile member(s) of class {class} disagree with the saved sketch geometry: \
+             {reason}"
         )));
     }
     entities.extend(projected.entities);

@@ -942,12 +942,16 @@ parallel to the sketch x axis, `CLSID_JHoriz2d` states a horizontal line and
 `CLSID_JVert2d` states a vertical line.
 
 `CLSID_JPerpendicular2d`, `CLSID_JTangent2d`, `CLSID_JEqual2d`,
-`CLSID_JConcentric2d` and `CLSID_JParallel2d` share a 22-byte layout:
+`CLSID_JConcentric2d`, `CLSID_JParallel2d` and `CLSID_JColinear2d` share a
+22-byte layout:
 
 | Offset | Field |
 | ---: | --- |
 | 8 | `u32` identifier of the first curve |
 | 12 | `u32` identifier of the second curve |
+
+`CLSID_JPerpendicular2d` relates two lines or a line radial to a circular arc
+or circle. `CLSID_JColinear2d` relates two lines.
 
 A `CLSID_JFix2d` object has 30 bytes:
 
@@ -972,15 +976,23 @@ For parallel lines, the signed offset is measured along the source line's left
 normal. For concentric circles or arcs, the signed offset is the source radius
 minus the result radius.
 
-A `CLSID_JDim` profile member stores its dimension kind byte at offset 8:
+A `CLSID_JDim` profile member stores its dimension kind byte at offset 8, its
+linear orientation flags at offset 11, and its radial-difference flag at offset
+12:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u8` dimension kind |
+| 11 | `u8` linear orientation flags (bits `0x05`: `0x00` horizontal, `0x04` vertical, `0x01` aligned; bit `0x80`: radial difference) |
+| 12 | `u8` radial-difference flag (`1` for concentric radial difference) |
 
 | Value | Dimension kind |
 | ---: | --- |
 | 1 | linear distance |
 | 2 | radius |
 | 3 | angle between two lines |
-| 4 | diameter (stores the radius value) |
-| 5 | diameter, single-operand extended form (stores the radius value) |
+| 4 | diameter |
+| 5 | diameter, single-operand extended form |
 
 Its operand count `n` is a `u32` at header offset `b` (`144`, `140`, `136`,
 `124`, `120` or `104`). `n` operand entries of 38 bytes follow at `b + 4`:
@@ -988,16 +1000,25 @@ Its operand count `n` is a `u32` at header offset `b` (`144`, `140`, `136`,
 | Entry offset | Field |
 | ---: | --- |
 | 0 | `u32` identifier of the referenced curve |
-| 26 | `u32` keypoint selector on the curve |
+| 26 | `u32` keypoint selector on the curve (`0` for a whole curve) |
 
-The stored `f64` value follows at `b + 20 + 38 * n`, in metres for linear,
-radius and diameter dimensions, and in radians for angular dimensions. Kinds
-`4` and `5` store the radius value at that offset, so the diameter is twice
-the stored value. Driving and driven status remain open (DR-1099).
+Sixteen bytes separate the last operand entry from the stored `f64` value at
+`b + 20 + 38 * n`, in metres for linear, radius and diameter dimensions, and in
+radians for angular dimensions. For diameter kinds `4` and `5`, that field can
+hold either the radius or the diameter; the trailing `f64` immediately before
+the `0x01 0x00 <kind> <flags>` marker holds the diameter in metres when
+present. Driving and driven status remain open (DR-1099).
 
-Each unread profile member is counted by class in `sketch.relations-unread`.
-A member whose operand is not a stated curve of the same sketch, or whose
-selector or reference direction is outside the settled values, stays unread.
+For linear dimensions of kind `1` between two keypoints, when byte 12 is `0`
+and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal
+(`0x00`), vertical (`0x04`) or aligned (`0x01`) distance.
+
+Each unread profile member is counted by class and reason in
+`sketch.relations-unread`. A member whose operand is not a stated curve of the
+same sketch, or whose selector, axis mode or reference direction is outside the
+settled values, stays unread. A member whose layout and operands parse but
+whose stored value or geometry disagrees with the saved sketch state is
+reported by class and reason in `sketch.relation-disagrees`.
 
 ## 6. Feature extents
 

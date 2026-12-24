@@ -498,11 +498,11 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 8 | 4 | `entity` | `u32` | little | spec | \| 8 \| `u32` identifier of the fixed curve \| |
+| 12 | 18 | `tail` | `bytes[18]` | little | spec | \| 12 \| 18-byte whole-entity selector \| |
 
 Unstated regions:
 
 - `0..8` (8 B): The object frame (§3.1).
-- `12..30` (18 B): Whole-entity selector matched directly by the parser.
 
 ## `fillet_cns_2d`
 
@@ -539,18 +539,21 @@ Unstated regions:
 
 ## `sketch_dim_header`
 
-Spec §5.5 · layout: byte offsets · size: 9 B
+Spec §5.5 · layout: byte offsets · size: 13 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 8 | 1 | `kind` | `u8` | little | spec | stores its dimension kind byte at offset 8: |
+| 8 | 1 | `kind` | `u8` | little | spec | \| 8 \| `u8` dimension kind \| |
+| 11 | 1 | `orientation` | `u8` | little | spec | \| 11 \| `u8` linear orientation flags |
+| 12 | 1 | `radial_flag` | `u8` | little | spec | \| 12 \| `u8` radial-difference flag |
 
 Unstated regions:
 
 - `0..8` (8 B): The object frame (§3.1).
+- `9..11` (2 B): Header bytes between the kind byte and the linear orientation flags.
 
 ## `sketch_dim_operand`
 
@@ -562,7 +565,7 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `entity` | `u32` | little | spec | \| 0 \| `u32` identifier of the referenced curve \| |
-| 26 | 4 | `selector` | `u32` | little | spec | \| 26 \| `u32` keypoint selector on the curve \| |
+| 26 | 4 | `selector` | `u32` | little | spec | \| 26 \| `u32` keypoint selector on the curve |
 
 Unstated regions:
 
