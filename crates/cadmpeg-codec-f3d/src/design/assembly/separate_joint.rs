@@ -4,10 +4,12 @@
 
 use crate::design::components::paths::LocalOccurrencePaths;
 use crate::ids::native_stream;
+use crate::loss::F3dLossCode;
 use crate::records::feature::assembly::{DesignAssemblyAlignmentForm, DesignAssemblyOperandPath};
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::OperandContainer;
 use crate::records::identity::Located;
+use cadmpeg_ir::report::loss::LossNote;
 
 /// The joint record that a scope states at another index than the one before
 /// it.
@@ -25,24 +27,38 @@ pub(crate) fn joint_record(scope: &DesignParameterScope) -> Option<u32> {
 
 /// Withdraw the operand paths and the joint record of each scope that states
 /// its joint record at another index, unless every key of both paths leads to
-/// a projected occurrence. The scope keeps its connector frames.
+/// a projected occurrence. The scope keeps its connector frames. A scope whose
+/// paths a fixed layout also reads keeps the paths too, and the returned
+/// losses name its motion binding.
 pub(crate) fn withhold_unprojected(
     scopes: &mut [DesignParameterScope],
     paths: &LocalOccurrencePaths,
-) {
+) -> Vec<LossNote> {
+    let mut losses = Vec::new();
     for scope in scopes {
         if reference(scope).is_none() || operands_project(scope, paths) {
             continue;
         }
+        let record_index = scope.record_index;
         let Some(alignment) = scope.assembly_alignment_mut() else {
             continue;
         };
+        if alignment.paths_place_occurrences {
+            if let Some(joint) = alignment.joint_reference.take() {
+                losses.push(F3dLossCode::AssemblyMotionBindingAssumed.note(format!(
+                    "Design Assemble scope {record_index} names joint record {}, and a key of its operand paths leads to no projected occurrence; its joint uses adjacent decoded motion when available and otherwise a fixed relation; the scope-to-motion binding is assumed.",
+                    joint.value
+                )));
+            }
+            continue;
+        }
         if let Some(DesignAssemblyAlignmentForm::Qualified(operands)) = &alignment.form {
             let frames = operands.each_ref().map(|operand| operand.frame.clone());
             alignment.form = Some(DesignAssemblyAlignmentForm::Frames { frames });
             alignment.joint_reference = None;
         }
     }
+    losses
 }
 
 fn operands_project(scope: &DesignParameterScope, paths: &LocalOccurrencePaths) -> bool {
