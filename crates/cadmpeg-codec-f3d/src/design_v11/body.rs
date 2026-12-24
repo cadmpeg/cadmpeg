@@ -1297,9 +1297,7 @@ fn sketch_split_method(picks: &[Picked]) -> Option<SplitMethod> {
 /// of the stored planes of these Sketches. A split of faces is assumed to cut
 /// with this sweep (DR-4065G).
 fn spatial_split_method(picks: &[Picked], read: &Read<'_>) -> Option<SplitMethod> {
-    let mut normals = picks.iter().map(|pick| read.spatial_curve_normal(pick));
-    let normal = normals.next()??;
-    normals.all(|other| other == Some(normal)).then(|| {
+    read.spatial_curves_normal(picks).map(|normal| {
         SplitMethod::Project(Box::new(ProjectionDirection::Along(Construction::<
             kinds::Direction,
         >::new(

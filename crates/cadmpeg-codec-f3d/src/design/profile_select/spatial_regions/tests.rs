@@ -379,3 +379,133 @@ fn only_one_distinct_profile_leaves_a_single_candidate() {
     let circles = frame(&operand, &sketch, &entities, &identities);
     assert_eq!(distinct_profiles(&circles, &[0, 1]), Some(vec![0]));
 }
+
+/// The profile that an Extrude with the region selection `regions` binds in
+/// the fixture sketch, whose profiles have the normal `normal`, and the
+/// messages of its unresolved-region losses.
+fn bound(
+    regions: &[Vec<Vec<(u32, u32)>>],
+    normal: Vector3,
+) -> (crate::design::profiles::ProfileRef, bool, Vec<String>) {
+    use crate::design::profile_select::{
+        bind_extrude_profile_selections, ExtrudeBindInputs, ExtrudeProfileResolution,
+        ProfileGeometryWork, SketchCurveSelectionResolution,
+    };
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+    use crate::records::feature::scope::{
+        DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
+    };
+
+    let (mut sketch, entities, identities) = fixture();
+    for profile in &mut sketch.profiles {
+        profile.normal = cadmpeg_ir::units::UnitVector3::normalized(normal).unwrap();
+    }
+    let operand = operand(regions);
+    let mut placement = crate::test_support::region_selection::sketch_placement();
+    placement.entity_id = operand.entity_id.clone();
+    let placements = [placement];
+    let scope = DesignParameterScope::empty(
+        &format!("{STREAM}:scope#7"),
+        DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+            extrude_profile: Some(operand),
+            ..DesignExtrudeScope::default()
+        })),
+        7,
+    );
+    let planar = cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#fixture").unwrap();
+    let mut extrusion = crate::test_support::extrusion::new_body(
+        &scope,
+        ProfileRef::Planar(PlanarProfileRef::Sketch(planar)),
+    );
+    let spatial_sketches = [sketch];
+    let work = ProfileGeometryWork::new();
+    let losses = crate::test_support::with_decode_context(|ctx| {
+        bind_extrude_profile_selections(
+            std::slice::from_mut(&mut extrusion),
+            &ExtrudeBindInputs {
+                groups: &[],
+                members: &[],
+                sketches: &[],
+                curve_resolution: &SketchCurveSelectionResolution {
+                    groups: &[],
+                    operands: &[],
+                    profile_curves: &[],
+                    placements: &placements,
+                    curve_identities: &identities,
+                    sketches: &[],
+                    sketch_entities: &[],
+                    spatial_sketches: &spatial_sketches,
+                    spatial_sketch_entities: &entities,
+                },
+                resolution: ExtrudeProfileResolution {
+                    entities: &[],
+                    spatial_sketches: &spatial_sketches,
+                    spatial_entities: &entities,
+                    histories: &[],
+                    scope_histories: &std::collections::HashMap::new(),
+                    linear_tolerance: TOLERANCE,
+                    angular_tolerance: 1.0e-9,
+                    profile_work: &work,
+                    ctx,
+                },
+            },
+        )
+        .unwrap()
+    });
+    let code = crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.kind();
+    let reasons = losses
+        .into_iter()
+        .filter(|loss| loss.code == code)
+        .map(|loss| loss.message)
+        .collect();
+    (extrusion.profile, extrusion.inferred, reasons)
+}
+
+const UP: Vector3 = Vector3 {
+    x: 0.0,
+    y: 0.0,
+    z: 1.0,
+};
+
+#[test]
+fn an_extrude_binds_the_profile_of_the_spatial_sketch_that_its_operand_names() {
+    use crate::design::profiles::ProfileRef;
+    let square = || vec![vec![(1, 0), (2, 0), (3, 0), (4, 0)]];
+    let sketch = fixture().0.id;
+    let profiles = |indices| ProfileRef::spatial_sketch_profiles(sketch.clone(), indices).unwrap();
+
+    let (profile, inferred, reasons) = bound(&[square()], UP);
+    assert_eq!(profile, profiles(vec![0]));
+    assert!(inferred, "no transition certifies the profile");
+    assert_eq!(reasons, Vec::<String>::new());
+
+    let (profile, _, reasons) = bound(&[square(), vec![vec![(5, 0)]]], UP);
+    assert_eq!(profile, profiles(vec![0, 1]));
+    let [reason] = reasons.as_slice() else {
+        panic!("one reason: {reasons:?}")
+    };
+    assert!(reason.contains("selects the profiles [0, 1]"));
+}
+
+#[test]
+fn an_extrude_of_a_spatial_sketch_that_stays_native_names_its_reason() {
+    use crate::design::profiles::ProfileRef;
+    let square = || vec![vec![(1, 0), (2, 0), (3, 0), (4, 0)]];
+    let across = Vector3::new(1.0, 0.0, 0.0);
+    for (regions, normal, text) in [
+        (
+            vec![vec![vec![(7, 70), (8, 80), (9, 90), (10, 100)]]],
+            UP,
+            "names no profile",
+        ),
+        (vec![square()], across, "is not parallel to the plane"),
+    ] {
+        let (profile, inferred, reasons) = bound(&regions, normal);
+        assert!(matches!(profile, ProfileRef::SpatialSketchSelection { .. }));
+        assert!(!inferred);
+        let [reason] = reasons.as_slice() else {
+            panic!("one reason: {reasons:?}")
+        };
+        assert!(reason.contains(text), "{reason}");
+    }
+}

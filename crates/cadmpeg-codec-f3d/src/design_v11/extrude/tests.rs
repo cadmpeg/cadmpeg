@@ -1806,5 +1806,6 @@ mod direction_to_target;
 mod opaque_walls;
 mod plane_targets;
 mod side_controls;
+mod spatial_profile;
 mod symmetric_measure;
 mod target_words;

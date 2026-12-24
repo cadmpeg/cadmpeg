@@ -344,12 +344,11 @@ pub(super) fn extrude(
         )));
     }
     let targets = targets(prologue.operation(), source);
+    let direction = reversed.map(|reversed| travel(&profile, reversed, source.read));
     Some(FeatureOperation::Extrude(Box::new(Extrude {
         profile,
         loops: None,
-        direction: reversed.map(|reversed| ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(reversed)),
-        }),
+        direction,
         origin,
         span,
         draft,
@@ -360,6 +359,29 @@ pub(super) fn extrude(
         native_options,
         source_settings: NativeOptions::new(),
     })))
+}
+
+/// The direction of an extrusion of `profile`, against the normal of the
+/// profile sketch where `reversed`. The curves of a spatial sketch have no
+/// profile normal of their own, so the vector along the normal of the stored
+/// sketch plane states the travel.
+fn travel(profile: &OrderedSelection, reversed: bool, read: &Read<'_>) -> ExtrudeDirection {
+    let normal = match &profile.picks {
+        Picks::Named(picks) => read.spatial_curves_normal(picks.as_slice()),
+        _ => None,
+    };
+    match normal {
+        Some(normal) => ExtrudeDirection::Along {
+            direction: Construction::<kinds::Direction>::new(
+                Vec::new(),
+                Some(if reversed { normal.negated() } else { normal }),
+            ),
+            lengths_along_normal: None,
+        },
+        None => ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(reversed)),
+        },
+    }
 }
 
 /// Whether the result is a thin wall: the extrusion owns a wall-thickness
