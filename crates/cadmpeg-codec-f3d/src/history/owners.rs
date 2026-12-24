@@ -196,6 +196,7 @@ pub(crate) fn attach(
     let AttachInputs {
         sketches,
         parameters,
+        scope_histories,
         ..
     } = *inputs;
     let components = decode_local_components(scan, &native.design_component_naming_spaces)?;
@@ -236,7 +237,7 @@ pub(crate) fn attach(
         implicit_roots: &implicit_roots,
         changed: &changed,
     };
-    let owned = read(native, &sources, parameters, losses)?;
+    let owned = read(native, &sources, parameters, scope_histories, losses)?;
     state(&owned, &mut native.design_parameter_scopes);
     let owned_ids = owned
         .iter()
@@ -394,6 +395,7 @@ fn read(
     native: &F3dNative,
     sources: &Sources<'_>,
     parameters: &[Parameter],
+    scope_histories: &HashMap<String, String>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Owned>, CodecError> {
     let mut features = features(native, sources.sketches);
@@ -409,6 +411,7 @@ fn read(
             (position, owner)
         })
         .collect::<HashMap<_, _>>();
+    let history_moved = follow_body_histories(native, scope_histories, &mut owners);
     let member_root = crate::ids::archive_product_definition_id();
     let held = sources
         .definitions
@@ -557,6 +560,13 @@ fn read(
                 feature.partial = true;
             }
         }
+        // A feature its body history moved is moved like one its outputs
+        // moved: the inputs it alone consumes follow it.
+        if history_moved.contains(&feature.scope) && !moved.iter().any(|(at, _)| *at == index) {
+            if let Some(owner) = feature.owner.clone() {
+                moved.push((index, owner));
+            }
+        }
         let Some((sketch, cluster)) = feature.sketch.clone().zip(feature.owner.clone()) else {
             continue;
         };
@@ -632,6 +642,62 @@ fn follow_consumed_inputs(
             }
         }
     }
+}
+
+/// A body's ASM history belongs to one component: the scope that creates the
+/// body (the earliest history state of that history among the feature
+/// scopes) names it, and every later scope that edits the body sits in that
+/// component's timeline. The naming-space position of a scope is only a
+/// record-order bound, and a component edited again after a later component
+/// was created leaves its scopes past that component's naming space. Each
+/// feature scope bound to a history therefore takes the owner of the
+/// history's creating scope when that owner is resolved. Returns the
+/// positions of the scopes it moved.
+fn follow_body_histories(
+    native: &F3dNative,
+    bound: &HashMap<String, String>,
+    owners: &mut HashMap<usize, Option<ProductDefinitionId>>,
+) -> BTreeSet<usize> {
+    let mut moved = BTreeSet::new();
+    if bound.is_empty() {
+        return moved;
+    }
+    let mut by_history = BTreeMap::<(&str, &str), Vec<(i64, usize)>>::new();
+    for (position, scope) in native.design_parameter_scopes.iter().enumerate() {
+        let (Some(history), Some(state), Some(stream)) = (
+            bound.get(&scope.id),
+            scope.history_state_id(),
+            native_stream(&scope.id),
+        ) else {
+            continue;
+        };
+        if owners.contains_key(&position) {
+            by_history
+                .entry((stream, history.as_str()))
+                .or_default()
+                .push((state, position));
+        }
+    }
+    for scopes in by_history.values_mut() {
+        scopes.sort_unstable();
+        let Some(Some(creator)) = scopes
+            .first()
+            .and_then(|(_, position)| owners.get(position))
+            .cloned()
+        else {
+            continue;
+        };
+        for (_, position) in scopes.iter().skip(1) {
+            let Some(owner) = owners.get_mut(position) else {
+                continue;
+            };
+            if owner.as_ref().is_some_and(|owner| owner != &creator) {
+                *owner = Some(creator.clone());
+                moved.insert(*position);
+            }
+        }
+    }
+    moved
 }
 
 fn resolve(
