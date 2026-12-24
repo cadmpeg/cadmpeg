@@ -223,14 +223,14 @@ fn try_replayed_on(
 ) -> Result<(Between, Vec<u32>, Vec<cadmpeg_ir::report::loss::LossNote>), CodecError> {
     let mut policy = DecodePolicy::service();
     policy.limits.max_state_chain_depth = limit;
-    try_replayed_under(policy, 0, stream, features, wanted, workers)
+    try_replayed_under(policy, &|_| [0, 0], stream, features, wanted, workers)
 }
 
-/// The replay of `stream` under `policy`, where the read of each state charges `cost` entities and,
-/// for a cost, gives a state of one point.
+/// The replay of `stream` under `policy`, where the read of the state at a mark makes the two
+/// charges of entities that `cost` gives for it and, for a cost, gives a state of one point.
 fn try_replayed_under(
     policy: DecodePolicy,
-    cost: u64,
+    cost: &(dyn Fn(u32) -> [u64; 2] + Sync),
     stream: &[u8],
     features: &[Feature],
     wanted: &mut Joined,
@@ -282,10 +282,12 @@ fn try_replayed_under(
                     _: &super::Prefix|
          -> Result<Result<Read, String>, CodecError> {
             assert!(transmit.is_terminated());
-            task.charge_entities(cost, "test state records")?;
+            let [first, second] = cost(mark);
+            task.charge_entities(first, "test state records")?;
+            task.charge_entities(second, "test state names")?;
             read_marks.lock().unwrap().push(mark);
             let mut records = Topology::default();
-            if cost > 0 {
+            if first + second > 0 {
                 records.points.push(cadmpeg_ir::topology::Point::new(
                     cadmpeg_ir::ids::PointId::mint(format!("sldprt:brep:point#{mark}")).unwrap(),
                     cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
@@ -1325,12 +1327,19 @@ fn many_states_fit_a_limit_that_holds_one_state_and_the_kept_records() {
         let mut policy = DecodePolicy::service();
         policy.limits.max_entities = max_entities;
         let mut wanted = wanted.clone();
-        try_replayed_under(policy, COST, &stream, &features, &mut wanted, workers)
-            .map(|(between, _, losses)| (between.evaluations, losses))
-            .map_err(|error| match error {
-                CodecError::ResourceLimit(limit) => limit,
-                error => panic!("{error}"),
-            })
+        try_replayed_under(
+            policy,
+            &|_| [COST, 0],
+            &stream,
+            &features,
+            &mut wanted,
+            workers,
+        )
+        .map(|(between, _, losses)| (between.evaluations, losses))
+        .map_err(|error| match error {
+            CodecError::ResourceLimit(limit) => limit,
+            error => panic!("{error}"),
+        })
     };
     let (full, losses) = replay(u64::MAX, 1).unwrap();
     let kept = full
@@ -1353,5 +1362,41 @@ fn many_states_fit_a_limit_that_holds_one_state_and_the_kept_records() {
             assert_eq!(refusal, replay(short, 1).unwrap_err());
             assert_eq!((refusal.limit, refusal.additional), (short, COST));
         }
+    }
+}
+
+/// A worker reads a state ahead of the records that an earlier state keeps. The refusal of a
+/// parallel replay is still that of the serial one: the charge that the kept records leave no room
+/// for.
+#[test]
+fn a_refusal_ahead_of_the_kept_records_is_the_refusal_of_the_serial_replay() {
+    const LIMIT: u64 = 50;
+    let (stream, features, wanted) = long_line();
+    let replay = |policy: DecodePolicy, cost: &(dyn Fn(u32) -> [u64; 2] + Sync), workers| {
+        let mut wanted = wanted.clone();
+        try_replayed_under(policy, cost, &stream, &features, &mut wanted, workers)
+    };
+    let (_, marks, _) = replay(DecodePolicy::service(), &|_| [1, 0], 1).unwrap();
+    // The first state fits. Alone, a later one is refused at its second charge.
+    let cost = |mark: u32| {
+        if mark == marks[0] {
+            [1, 0]
+        } else {
+            [LIMIT, LIMIT]
+        }
+    };
+    let refusal = |workers| {
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = LIMIT;
+        match replay(policy, &cost, workers) {
+            Err(CodecError::ResourceLimit(limit)) => limit,
+            other => panic!("a refusal, not {:?}", other.err()),
+        }
+    };
+    let serial = refusal(1);
+    assert!(serial.used > 0);
+    assert_eq!(serial.operation, "test state records");
+    for workers in [2, 4, 8] {
+        assert_eq!(refusal(workers), serial);
     }
 }

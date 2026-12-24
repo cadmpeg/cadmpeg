@@ -1665,7 +1665,9 @@ impl Ahead<'_, '_, '_> {
         };
         self.issue(ctx);
         let (result, trace) = outcome?;
-        ctx.accept_trace(&trace).then_some(result)
+        // The budget at which the worker was refused can be older than that of `ctx`.
+        let refused = matches!(result, Err(CodecError::ResourceLimit(_)));
+        (!refused && ctx.accept_trace(&trace)).then_some(result)
     }
 
     /// Write the states the loop is predicted to read while active/queued decodes stay below
