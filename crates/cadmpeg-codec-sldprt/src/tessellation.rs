@@ -7,6 +7,7 @@ use cadmpeg_parasolid::xt::emitted::evaluate;
 
 use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
+use crate::carchive::declaration::schema_one_declarations;
 use crate::container::{ContainerScan, Section};
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_ir::geometry::{
@@ -29,7 +30,6 @@ use crate::layout::display_lists_extended_face_header as extended_face;
 use crate::layout::display_lists_extended_metadata as extended_meta;
 use crate::layout::display_lists_scene_source_binding as scene_src;
 
-const CLASS_MARKER: &[u8] = &[0xff, 0xff, 0x01, 0x00];
 const SCENE_SOURCE_MARKER: &[u8] = &scene_src::MARKER_VALUE;
 const EPS_DISPLAY_QUANTIZATION: f64 = 1.0e-9;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
@@ -560,35 +560,14 @@ pub(crate) struct ClassInterval {
 }
 
 pub(crate) fn class_intervals(payload: &[u8]) -> Vec<ClassInterval> {
-    let mut declarations = Vec::new();
-    for offset in memchr::memmem::find_iter(payload, CLASS_MARKER) {
-        let Some(length) = View::u16_le_at(payload, offset + 4).map(usize::from) else {
-            continue;
-        };
-        if !(1..=128).contains(&length) {
-            continue;
-        }
-        let Some(name_bytes) = payload.get(offset + 6..offset + 6 + length) else {
-            continue;
-        };
-        if !name_bytes
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-        {
-            continue;
-        }
-        let Ok(name_text) = std::str::from_utf8(name_bytes) else {
-            continue;
-        };
-        let name = name_text.to_owned();
-        declarations.push((offset, name));
-    }
     let scene_finder = memchr::memmem::Finder::new(SCENE_SOURCE_MARKER);
-    let mut declarations = declarations.into_iter().peekable();
+    let mut declarations = schema_one_declarations(payload).peekable();
     let mut intervals = Vec::new();
-    while let Some((offset, name)) = declarations.next() {
-        let start = offset + 6 + name.len();
-        let end = declarations.peek().map_or(payload.len(), |(next, _)| *next);
+    while let Some(declaration) = declarations.next() {
+        let start = declaration.body();
+        let end = declarations
+            .peek()
+            .map_or(payload.len(), |next| next.offset);
         let Some(content) = ByteRange::new(start, end) else {
             continue;
         };
@@ -611,8 +590,8 @@ pub(crate) fn class_intervals(payload: &[u8]) -> Vec<ClassInterval> {
             source_ids.push(source);
         }
         intervals.push(ClassInterval {
-            name,
-            class_offset: offset,
+            name: declaration.name.to_owned(),
+            class_offset: declaration.offset,
             content,
             source_ids,
         });

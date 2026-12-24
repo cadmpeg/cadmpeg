@@ -33,10 +33,10 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::IdentityNamespace;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
 use super::names::Names;
 use super::options;
@@ -339,15 +339,7 @@ fn project_sketch(
     native_options: NativeOptions,
 ) -> Sketch {
     let resolved = section.frame.as_ref().and_then(|frame| {
-        let z_axis = UnitVector3::normalized(frame.normal.get())?;
-        let x_axis = UnitVector3::normalized(frame.u_axis.get())?;
-        let y_axis = UnitVector3::normalized(Vector3::from(z_axis).cross(Vector3::from(x_axis)))?;
-        Some(FrameValue {
-            origin: frame.origin,
-            x_axis,
-            y_axis,
-            z_axis,
-        })
+        FrameValue::from_normal_and_u_axis(frame.origin, frame.normal, frame.u_axis)
     });
     let inputs = if resolved.is_some() {
         Vec::new()

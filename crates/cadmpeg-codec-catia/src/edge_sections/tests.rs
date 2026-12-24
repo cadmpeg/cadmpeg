@@ -516,6 +516,13 @@ fn unequal_cylinders_state_the_measured_distance_of_a_fit() {
     assert_eq!(curve_points[0], samples[0]);
     assert_eq!(curve_points[41], samples[4]);
     assert_eq!(ir.geometry.pcurves.len(), 2);
+    assert_eq!(
+        crate::test_support::test_geometry::assert_pcurve_uses_follow_their_coedges(
+            &ir.geometry,
+            1.0e-6
+        ),
+        2
+    );
     let (_, [low, high]) = curve(&ir);
     for (side, pcurve) in ir.geometry.pcurves.iter().enumerate() {
         assert_eq!(pcurve.parameter_range().expect("range").get(), [low, high]);
