@@ -1369,9 +1369,9 @@ The version-5 `Assemble` tail stores a reference or a null slot after its first 
 
 ### DR-1163. `AssetSettings` slot separator
 
-**Question.** What does the byte between the named-view slot and the lighting slot of the `AssetSettings` record state, which fields form the six-byte run that the 494-byte form stores there, and what do the two records that the long run references encode?
+**Question.** What does the flag byte between the named-view slot and the lighting slot of the `AssetSettings` record state, which fields form the five zero bytes after it in the 494-byte form, and what do the two records that the long run references encode?
 
-**Known.** `f3d.md` §3.1 "**`AssetSettings` forms.**" gives the reference, slot, and separator forms. The separator byte is `0` or `1`. The decoder selects the forms by closure: one choice of unit-system reference, slot, and separator forms puts the three values `1.8` at the scene scale. Where that choice gives no two agreeing pairs of a stored form, it reads the offsets of the 494-byte form and keeps two agreeing pairs of a stored form. The long run closes in the same way.
+**Known.** `f3d.md` §3.1 "**`AssetSettings` forms.**" gives the list, reference, slot, and separator forms. The flag byte is `0` or `1`. The decoder selects the forms by closure: one choice of unit-system reference, slot, and separator forms puts the three values `1.8` at the scene scale. Where that choice gives no two agreeing pairs of a stored form, it reads the offsets of the 494-byte form and keeps two agreeing pairs of a stored form. The long run closes in the same way.
 
 **Need.** Saves that differ in one view or display setting, compared at the separator and at the two records that the long run references.
 
