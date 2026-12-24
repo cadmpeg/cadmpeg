@@ -193,9 +193,10 @@ fn a_joint_origin_parameter_belongs_to_its_joint_with_an_assumed_owner() {
     const JOINT: &str = "f3d:model:feature#joint:10";
     const ORIGIN: &str = "f3d:model:feature#origin:20";
     let hosted = |key: &str| Parameter {
-        host: Some(crate::design::parameters::Host::Joint(
-            FeatureId::mint(JOINT).unwrap(),
-        )),
+        host: Some(crate::design::parameters::Host::Joint {
+            feature: FeatureId::mint(JOINT).unwrap(),
+            created_together: false,
+        }),
         ..parameter(key, Some(ORIGIN), "0.00 mm", "mm", 0.0)
     };
     let mut blank = hosted("d9");
@@ -219,10 +220,10 @@ fn a_joint_origin_parameter_belongs_to_its_joint_with_an_assumed_owner() {
     };
     let places = HashMap::from([place("d3", 10, 0), place("d4", 20, 0), place("d5", 20, 1)]);
     let scopes = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
-    let project = |features: &[&str]| {
+    let project = |stated: &[Parameter], features: &[&str]| {
         let mut losses = Vec::new();
         let positions = super::project(
-            &stated,
+            stated,
             &places,
             &scopes,
             &BTreeSet::new(),
@@ -241,7 +242,7 @@ fn a_joint_origin_parameter_belongs_to_its_joint_with_an_assumed_owner() {
         .collect::<Vec<_>>();
         (positions, losses)
     };
-    let (positions, losses) = project(&[JOINT]);
+    let (positions, losses) = project(&stated, &[JOINT]);
     assert_eq!(
         positions,
         [
@@ -263,7 +264,21 @@ fn a_joint_origin_parameter_belongs_to_its_joint_with_an_assumed_owner() {
         words[words.len() - 2..],
         [stated[1].id.as_str(), stated[2].id.as_str()]
     );
-    let (positions, losses) = project(&[JOINT, ORIGIN]);
+    let mut together = stated.clone();
+    for parameter in &mut together {
+        if let Some(crate::design::parameters::Host::Joint {
+            created_together, ..
+        }) = &mut parameter.host
+        {
+            *created_together = true;
+        }
+    }
+    let (positions, losses) = project(&together, &[JOINT]);
+    assert_eq!(positions[1], (JOINT.to_owned(), None));
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != F3dLossCode::ParameterJointOriginOwnerAssumed.kind()));
+    let (positions, losses) = project(&stated, &[JOINT, ORIGIN]);
     assert_eq!(positions[1], (ORIGIN.to_owned(), Some(0)));
     assert!(losses
         .iter()
@@ -313,7 +328,11 @@ fn an_expression_refers_to_no_parameter_that_the_design_omits() {
             .unwrap();
         (stated, referring.definition)
     };
-    for host in [Host::Joint(host()), Host::Hole(host())] {
+    let joint = Host::Joint {
+        feature: host(),
+        created_together: true,
+    };
+    for host in [joint, Host::Hole(host())] {
         let named = Parameter {
             host: Some(host),
             ..parameter("d4", Some(OWNER), "0.00 mm", "mm", 0.0)
@@ -555,4 +574,82 @@ fn a_parameter_owner_that_an_unscoped_item_names_belongs_to_the_feature_of_the_i
         crate::loss::F3dLossCode::ParameterOwnerUnresolvedOmitted.kind()
     );
     assert!(loss.message.ends_with(owned[1].id.as_str()));
+}
+
+/// The feature that holds a sketch owns the parameter of a dimension whose
+/// owner record has no scope and whose frame names the sketch.
+#[test]
+fn a_dimension_owner_without_a_scope_belongs_to_the_feature_of_its_sketch() {
+    use super::OwnerPlace;
+    use crate::design::parameters::Owner;
+    const SKETCH: &str = "f3d:design:sketch-owner#5:225";
+    const SUFFIX: u32 = 225;
+    let unresolved = |key: &str, owner| Parameter {
+        owner: Owner::Unresolved(owner),
+        ..parameter(key, None, "4 mm", "mm", 0.4)
+    };
+    let stated = [
+        Parameter {
+            owner: Owner::Document,
+            ..unresolved("d1", 238)
+        },
+        unresolved("d2", 248),
+        parameter("d3", Some(SKETCH), "4 mm", "mm", 0.4),
+    ];
+    let place = |key: &str, scope, ordinal, owner_index| {
+        (
+            format!("{STREAM}:design-parameter#{key}"),
+            OwnerPlace {
+                list: (STREAM.to_owned(), scope),
+                ordinal,
+                owner_index,
+                evaluated: cadmpeg_ir::scalar::FiniteReal::new(0.4).unwrap(),
+            },
+        )
+    };
+    let places = HashMap::from([
+        place("d1", 0, 0, 238),
+        place("d2", 0, 0, 248),
+        place("d3", 230, 0, 258),
+    ]);
+    let feature = FeatureId::mint(SKETCH).unwrap();
+    let owned = super::with_sketch_owners(
+        std::borrow::Cow::Borrowed(&stated[..]),
+        &places,
+        &HashMap::from([((STREAM, 238), SUFFIX)]),
+        &HashMap::from([((STREAM, u64::from(SUFFIX)), &feature)]),
+    );
+    assert_eq!(owned[0].owner, Owner::Feature(feature.clone()));
+    assert_eq!(owned[1].owner, Owner::Unresolved(248));
+    let mut losses = Vec::new();
+    let projected = super::project(
+        &owned,
+        &places,
+        &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+        &BTreeSet::new(),
+        &BTreeSet::from([SKETCH]),
+        &mut losses,
+    );
+    let of_sketch = Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+        feature,
+    ));
+    // The owner without a scope stores no local ordinal.
+    assert_eq!(
+        projected
+            .iter()
+            .map(|parameter| (parameter.id.as_str(), &parameter.owner, parameter.position))
+            .collect::<Vec<_>>(),
+        [
+            (stated[0].id.as_str(), &of_sketch, None),
+            (stated[2].id.as_str(), &of_sketch, Some(0)),
+        ]
+    );
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::ParameterOwnerUnresolvedOmitted.kind()
+    );
+    assert!(loss.message.ends_with(stated[1].id.as_str()));
 }

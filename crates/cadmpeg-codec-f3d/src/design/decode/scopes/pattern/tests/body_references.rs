@@ -33,7 +33,7 @@ fn every_body_count_and_compute_option_reads_the_distance_type() {
             &scope,
             &construction,
             &[direction],
-            &std::collections::HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
         )
     };
     for (v_direction, head) in [(None, 134), (Some(24), 144)] {
@@ -73,7 +73,7 @@ fn a_distribution_block_with_a_misplaced_field_stays_unread() {
             &scope,
             &construction,
             &[direction],
-            &std::collections::HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
         )
     };
     let bytes = body_payload(None, &[30, 31], 1, 0);
@@ -101,7 +101,7 @@ fn one_body_reference_after_a_zero_byte_can_store_four_zero_bytes() {
             &scope,
             &construction,
             &[direction],
-            &std::collections::HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
         )
     };
     let four_zero = |v_direction: Option<u32>| {
@@ -126,7 +126,7 @@ fn one_body_reference_after_a_zero_byte_can_store_four_zero_bytes() {
 fn a_distribution_block_records_its_seed_kind_and_unregistered_body_references() {
     let (scope, construction, direction) = super::distribution_inputs();
     let browser_node = crate::records::presentation::BROWSER_NODE_TYPE_GUID;
-    let types = std::collections::HashMap::from([
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
         (30, (browser_node, 1)),
         (31, ("19031004-3AB6-4D13-ABBF-C51EE214688D", 1)),
     ]);

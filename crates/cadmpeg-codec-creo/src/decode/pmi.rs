@@ -23,6 +23,7 @@ use cadmpeg_ir::pmi::{
     PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
@@ -541,6 +542,10 @@ fn datum_field(name: &[u8]) -> Option<(usize, usize)> {
     }
 }
 
+/// The datum system of one tolerance segment, or that its tolerance names a
+/// datum that is not read.
+type SegmentDatums = (Option<PmiId>, Option<Unstated>);
+
 fn datum_system(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -548,26 +553,23 @@ fn datum_system(
     state: &mut DatumState,
     labels: &[Option<DatumLabel<'_>>; 3],
     key: &str,
-) -> Result<Option<PmiId>, CodecError> {
+) -> Result<SegmentDatums, CodecError> {
     let mut references = Vec::new();
     let mut offset = None;
+    let mut unstated = None;
     for (index, field) in labels.iter().enumerate() {
         let Some(field) = field else { continue };
         if field.text.is_empty() {
             continue;
         }
-        let Some(text) = std::str::from_utf8(field.text).ok() else {
+        let parts = std::str::from_utf8(field.text)
+            .ok()
+            .map(|text| text.split('-'))
+            .filter(|parts| parts.clone().all(|part| datum_part(part).is_some()));
+        let precedence = u32::try_from(index + 1).ok().and_then(NonZeroU32::new);
+        let (Some(parts), Some(precedence)) = (parts, precedence) else {
             state.unresolved += 1;
-            continue;
-        };
-        let parts = text.split('-');
-        let count = parts.clone().count();
-        if count == 0 || !parts.clone().all(|part| datum_part(part).is_some()) {
-            state.unresolved += 1;
-            continue;
-        }
-        let Some(precedence) = u32::try_from(index + 1).ok().and_then(NonZeroU32::new) else {
-            state.unresolved += 1;
+            unstated = Some(Unstated::Members);
             continue;
         };
         offset.get_or_insert(field.offset);
@@ -612,8 +614,8 @@ fn datum_system(
             });
         }
     }
-    let Some(offset) = offset else {
-        return Ok(None);
+    let (Some(offset), None) = (offset, unstated) else {
+        return Ok((None, unstated));
     };
     let id = PmiId::try_from(format!("creo:annotation:pmi#system:{key}"))
         .map_err(|_| CodecError::malformed("invalid Creo datum-system identity"))?;
@@ -637,7 +639,7 @@ fn datum_system(
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     });
-    Ok(Some(id))
+    Ok((Some(id), None))
 }
 
 fn datum_part(text: &str) -> Option<(&str, Option<DatumModifier>)> {
@@ -679,7 +681,7 @@ fn push_tolerance(
     annotations: &mut AnnotationBuilder,
     source: (&str, usize),
     definition: (GeometricToleranceKind, PmiMagnitude, bool),
-    datum_system: Option<PmiId>,
+    (datum_system, unstated): SegmentDatums,
     targets: Vec<PmiTarget>,
 ) -> Result<PmiId, CodecError> {
     let (key, offset) = source;
@@ -695,7 +697,7 @@ fn push_tolerance(
         Exactness::Derived,
     )?;
     ir.model.pmi.push(PmiAnnotation {
-        unstated: None,
+        unstated,
         id: id.clone(),
         name: None,
         visible: None,

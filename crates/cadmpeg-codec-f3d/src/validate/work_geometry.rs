@@ -207,7 +207,8 @@ fn valid_input_selections(
                             .is_none_or(|nested| nested.byte_offset < offset)
                 }
                 (
-                    LINE_ANGLE_REF_TYPE
+                    ANGLE_REF_TYPE
+                    | LINE_ANGLE_REF_TYPE
                     | crate::design::decode::placement_construction::work_planes::PATH_REF_TYPE,
                     DesignWorkPlaneInput::SketchCurve(curve),
                 ) => {

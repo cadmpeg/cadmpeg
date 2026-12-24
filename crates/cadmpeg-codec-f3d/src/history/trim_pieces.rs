@@ -54,7 +54,7 @@ pub(crate) fn bind(
 /// pieces. A negative Design reference marks a face that the feature changed
 /// and names none.
 fn names_piece(piece: &DesignSurfaceTrimPiece, name: &AsmHistoricalPersistentSubentityTag) -> bool {
-    name.token == piece.token
+    name.token.as_ref() == piece.token
         && name
             .design_references
             .iter()

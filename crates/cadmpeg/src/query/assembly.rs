@@ -123,6 +123,7 @@ fn render(ir: &CadIr, args: &AssemblyArgs) -> Result<()> {
             .collect(),
         ir,
         requested: requested.map(|record| &record.id),
+        rolled_back: ir.rolled_back_occurrences(),
         rows: Vec::new(),
     };
     for root in &roots {
@@ -155,6 +156,7 @@ struct Walk<'a> {
     owners: BTreeMap<&'a OccurrenceId, &'a ProductDefinitionId>,
     names: BTreeMap<&'a OccurrenceId, Option<&'a str>>,
     requested: Option<&'a ConfigurationId>,
+    rolled_back: BTreeSet<&'a OccurrenceId>,
     rows: Vec<Instance>,
 }
 
@@ -271,7 +273,11 @@ impl Walk<'_> {
                 .filter(|name| !name.trim().is_empty())
                 .cloned(),
             external_doc: definition.and_then(|definition| external_doc(&definition.storage)),
-            suppressed: suppressed(&self.definitions, owner, &levels),
+            suppressed: if path.iter().any(|id| self.rolled_back.contains(id)) {
+                Some(true)
+            } else {
+                suppressed(&self.definitions, owner, &levels)
+            },
             visible: visible(&levels),
             transform_kind: composed(&levels).map(transform_kind),
         });

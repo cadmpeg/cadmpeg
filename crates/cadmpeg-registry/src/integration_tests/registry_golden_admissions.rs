@@ -499,13 +499,12 @@ fn classify_parasolid_layer(
             ),
         )
     })?;
-    let classified = cadmpeg_parasolid::classify_layer(
+    Ok(cadmpeg_parasolid::classify_layer(
         schema,
-        Carrier::new(carrier.clone()),
+        &Carrier::new(carrier.clone()),
         LayerInstance::Sole,
         verified,
-    );
-    Ok(classified.into_matched())
+    ))
 }
 
 fn native_admission_compatible(read: ReadDisposition, admission: &Admission) -> bool {

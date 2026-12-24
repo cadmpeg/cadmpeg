@@ -11,10 +11,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{
-    Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
-};
-use std::thread::ThreadId;
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace, ResourceLimit};
 use cadmpeg_core::CodecError;
@@ -44,6 +41,7 @@ use crate::xt::emitted::project::nurbs::inverse::{
 };
 use crate::xt::emitted::project::{nurbs_parameter_at_point, InverseResolution};
 use crate::xt::emitted::{fit, support};
+use crate::xt::flight::{lock, Claim, Flights, Landing};
 
 /// The range of an edge on a chart, whether it reverses, and its larger
 /// vertex distance from the chart.
@@ -454,50 +452,6 @@ impl CompactInputKey {
         write_blend_inputs(&mut key, inputs)?;
         Some(key)
     }
-
-    pub(crate) fn clear(&mut self) {
-        KeySink::clear(self);
-    }
-
-    pub(crate) fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()> {
-        KeySink::add(self, words)
-    }
-
-    pub(crate) fn numbers(&mut self, values: &[f64]) -> Option<()> {
-        KeySink::numbers(self, values)
-    }
-
-    pub(crate) fn points(&mut self, points: &[Point3]) -> Option<()> {
-        KeySink::points(self, points)
-    }
-
-    pub(crate) fn pcurve(&mut self, pcurve: &PcurveGeometry) -> Option<()> {
-        KeySink::pcurve(self, pcurve)
-    }
-
-    pub(crate) fn curve(&mut self, curve: &CurveGeometry) -> Option<()> {
-        KeySink::curve(self, curve)
-    }
-
-    pub(crate) fn solved_curve(&mut self, curve: &SolvedCurveGeometry) -> Option<()> {
-        KeySink::solved_curve(self, curve)
-    }
-
-    pub(crate) fn nurbs_curve(&mut self, curve: &NurbsCurve) -> Option<()> {
-        KeySink::nurbs_curve(self, curve)
-    }
-
-    pub(crate) fn nurbs_surface(&mut self, surface: &NurbsSurface) -> Option<()> {
-        KeySink::nurbs_surface(self, surface)
-    }
-
-    pub(crate) fn surface_geometry(&mut self, surface: &SurfaceGeometry) -> Option<()> {
-        KeySink::surface_geometry(self, surface)
-    }
-
-    pub(crate) fn surface(&mut self, surface: &SolvedSurfaceGeometry) -> Option<()> {
-        KeySink::surface(self, surface)
-    }
 }
 
 impl MemoKey for CompactInputKey {
@@ -508,84 +462,20 @@ impl MemoKey for CompactInputKey {
 
 struct Memo<T, K = CompactInputKey> {
     entries: HashMap<K, Entry<T>, FastBuildHasher>,
-    /// The solves a thread runs now. Another thread that needs one of them
-    /// waits for its result instead of running it again.
-    running: HashMap<K, Arc<Flight<T>>, FastBuildHasher>,
+    running: Flights<K, Shared<T>>,
 }
 
 impl<T, K> Default for Memo<T, K> {
     fn default() -> Self {
         Self {
             entries: HashMap::default(),
-            running: HashMap::default(),
+            running: Flights::default(),
         }
     }
 }
 
 /// A solve's result and the decode operations it recorded.
 type Shared<T> = (T, Arc<DecodeTrace>);
-
-/// Where a running solve is.
-enum Outcome<T> {
-    Running,
-    Solved(Shared<T>),
-    /// The solve ended with no result to share: a refusal, or a panic.
-    Unshared,
-}
-
-/// A solve one thread runs and others wait for.
-struct Flight<T> {
-    outcome: Mutex<Outcome<T>>,
-    done: Condvar,
-    /// The thread that runs the solve. A solve that needs its own key runs
-    /// it again instead of waiting for itself.
-    runner: ThreadId,
-}
-
-impl<T: Clone> Flight<T> {
-    fn new() -> Self {
-        Self {
-            outcome: Mutex::new(Outcome::Running),
-            done: Condvar::new(),
-            runner: std::thread::current().id(),
-        }
-    }
-
-    fn wait(&self) -> Option<Shared<T>> {
-        let mut outcome = lock(&self.outcome);
-        loop {
-            match &*outcome {
-                Outcome::Running => {}
-                Outcome::Solved(shared) => return Some(shared.clone()),
-                Outcome::Unshared => return None,
-            }
-            outcome = self
-                .done
-                .wait(outcome)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-}
-
-/// Ends a running solve, on every return and unwind of the thread that runs
-/// it.
-struct Landing<'m, T, K: MemoKey = CompactInputKey> {
-    memo: &'m RwLock<Memo<T, K>>,
-    key: K,
-    flight: Arc<Flight<T>>,
-    outcome: Option<Shared<T>>,
-}
-
-impl<T, K: MemoKey> Drop for Landing<'_, T, K> {
-    fn drop(&mut self) {
-        write_lock(self.memo).running.remove(&self.key);
-        *lock(&self.flight.outcome) = self
-            .outcome
-            .take()
-            .map_or(Outcome::Unshared, Outcome::Solved);
-        self.flight.done.notify_all();
-    }
-}
 
 struct Entry<T> {
     result: T,
@@ -594,11 +484,6 @@ struct Entry<T> {
     bytes: u64,
     /// The last state that used the entry.
     used: AtomicU64,
-}
-
-/// The value behind `mutex`, also after a thread panicked while it held it.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The shared value behind `rw`, also after a thread panicked while it held it.
@@ -910,15 +795,17 @@ impl ReplaySolves {
     /// Stamp solved curve geometry for compact cross-state memos.
     #[must_use]
     pub fn support_curve_stamp(&self, curve: &CurveGeometry) -> Option<SupportStamp> {
-        let hash = hash_curve_geometry(curve)?;
-        Some(SupportStamp { hash })
+        let mut mix = HashMix::new();
+        mix.solved_curve(curve.solved()?)?;
+        Some(mix.stamp())
     }
 
     /// Stamp solved surface geometry for compact cross-state memos.
     #[must_use]
     pub fn support_surface_stamp(&self, surface: &SurfaceGeometry) -> Option<SupportStamp> {
-        let hash = hash_surface_geometry(surface)?;
-        Some(SupportStamp { hash })
+        let mut mix = HashMix::new();
+        mix.surface(surface.solved()?)?;
+        Some(mix.stamp())
     }
 
     /// Memoize a pure `support_deviation` check across unchanged states; refusals are never cached.
@@ -949,20 +836,16 @@ impl ReplaySolves {
         pcurve_range: Option<[f64; 2]>,
     ) -> Option<SupportStamp> {
         let mut mix = HashMix::new();
-        mix_pcurve(&mut mix, pcurve)?;
-        mix.write_f64(solved[0]);
-        mix.write_f64(solved[1]);
+        mix.pcurve(pcurve)?;
+        mix.numbers(&solved)?;
         match pcurve_range {
-            Some([low, high]) => {
-                mix.write_u64(1);
-                mix.write_f64(low);
-                mix.write_f64(high);
+            Some(range) => {
+                mix.add([1].into_iter())?;
+                mix.numbers(&range)?;
             }
-            None => mix.write_u64(0),
+            None => mix.add([0].into_iter())?,
         }
-        Some(SupportStamp {
-            hash: mix.finish_u64_pair(),
-        })
+        Some(mix.stamp())
     }
 
     /// Memoize a pure side-pcurve departure measurement across unchanged
@@ -1028,8 +911,7 @@ impl ReplaySolves {
     pub(crate) fn is_fin_endpoint_running(&self, key: &CompactInputKey) -> bool {
         read_lock(&self.shared.fin_endpoints)
             .running
-            .get(key)
-            .is_some_and(|flight| flight.runner != std::thread::current().id())
+            .runs_elsewhere(key)
     }
 
     pub(crate) fn fin_endpoint(
@@ -1857,13 +1739,6 @@ impl ReplaySolves {
     }
 }
 
-/// What a memo holds for a key when a solve looks it up.
-enum Found<T> {
-    Stored(T, Arc<DecodeTrace>),
-    Running(Arc<Flight<T>>),
-    Missing(Arc<Flight<T>>),
-}
-
 impl Budget {
     fn lookup<T: Clone, K: MemoKey>(
         &self,
@@ -1913,31 +1788,20 @@ impl Budget {
             }
             return run();
         }
-        let found = {
+        let claim = {
             let mut memo = write_lock(memo);
             if let Some(entry) = memo.entries.get(&key) {
                 entry.used.store(state, Ordering::Relaxed);
-                Found::Stored(entry.result.clone(), Arc::clone(&entry.trace))
-            } else if let Some(flight) = memo
-                .running
-                .get(&key)
-                .filter(|flight| flight.runner != std::thread::current().id())
-            {
-                Found::Running(Arc::clone(flight))
+                Err((entry.result.clone(), Arc::clone(&entry.trace)))
             } else {
-                let flight = Arc::new(Flight::new());
-                memo.running.insert(key.clone(), Arc::clone(&flight));
-                Found::Missing(flight)
+                Ok(memo.running.claim(key.clone()))
             }
         };
-        let flight = match found {
-            Found::Stored(result, trace) => {
-                if ctx.accept_trace(&trace) {
-                    return Ok(result);
-                }
-                return run();
-            }
-            Found::Running(flight) => {
+        let accept = |(result, trace): Shared<T>| ctx.accept_trace(&trace).then_some(result);
+        let flight = match claim {
+            Err(stored) => return accept(stored).map_or_else(run, Ok),
+            Ok(Claim::Direct) => return run(),
+            Ok(Claim::Wait(flight)) => {
                 struct WaitGuard<'a>(&'a AtomicUsize);
                 impl Drop for WaitGuard<'_> {
                     fn drop(&mut self) {
@@ -1948,26 +1812,19 @@ impl Budget {
                     w.fetch_add(1, Ordering::Relaxed);
                     WaitGuard(w)
                 });
-                let res = flight.wait();
+                let shared = flight.wait();
                 drop(wait_guard);
-                return match res {
-                    Some((result, trace)) if ctx.accept_trace(&trace) => Ok(result),
-                    _ => run(),
-                };
+                return shared.and_then(accept).map_or_else(run, Ok);
             }
-            Found::Missing(flight) => flight,
+            Ok(Claim::Run(flight)) => flight,
         };
-        let mut landing = Landing {
-            memo,
-            key: key.clone(),
-            flight,
-            outcome: None,
-        };
+        let release = key.clone();
+        let mut landing = Landing::new(flight, || write_lock(memo).running.release(&release));
         let (result, trace) = ctx.record_trace(run);
         let result = result?;
         if ctx.resource_refusal().is_none() {
             let trace = Arc::new(trace);
-            landing.outcome = Some((result.clone(), Arc::clone(&trace)));
+            landing.share((result.clone(), Arc::clone(&trace)));
             key.shrink_storage();
             let bytes = (|| {
                 key.key_bytes()
@@ -2094,6 +1951,56 @@ pub(crate) trait KeySink {
     fn clear(&mut self);
     fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()>;
     fn nurbs_surface(&mut self, surface: &NurbsSurface) -> Option<()>;
+
+    /// Every field of `surface`, for a sink that holds or mixes each word.
+    fn nurbs_surface_words(&mut self, surface: &NurbsSurface) -> Option<()> {
+        self.add(
+            [
+                u64::from(surface.u_degree()),
+                u64::from(surface.v_degree()),
+                u64::from(surface.u_periodic()),
+                u64::from(surface.v_periodic()),
+                u64::from(surface.normal_reversed()),
+            ]
+            .into_iter(),
+        )?;
+        self.optional(
+            surface
+                .cache_fit_tolerance()
+                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+        )?;
+        self.list(surface.u_knots().as_slice())?;
+        self.list(surface.v_knots().as_slice())?;
+        match surface.pole_grid() {
+            NurbsPoleGrid::Polynomial { rows } => {
+                self.add([0, u64_from_index(rows.len())].into_iter())?;
+                for row in rows {
+                    self.add([u64_from_index(row.len())].into_iter())?;
+                    for pole in row {
+                        self.numbers(&<[f64; 3]>::from(pole.get()))?;
+                    }
+                }
+            }
+            NurbsPoleGrid::Rational { rows } => {
+                self.add([1, u64_from_index(rows.len())].into_iter())?;
+                for row in rows {
+                    self.add([u64_from_index(row.len())].into_iter())?;
+                    for pole in row {
+                        self.numbers(&<[f64; 3]>::from(pole.point.get()))?;
+                        self.numbers(&[pole.weight.get()])?;
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn optional(&mut self, value: Option<f64>) -> Option<()> {
+        match value {
+            Some(value) => self.add([1, value.to_bits()].into_iter()),
+            None => self.add([0].into_iter()),
+        }
+    }
 
     fn text(&mut self, value: &str) -> Option<()> {
         let bytes = value.as_bytes();
@@ -2326,49 +2233,6 @@ impl Drop for SurfaceDigestScope {
     }
 }
 
-impl CompactInputKey {
-    fn nurbs_surface_raw(&mut self, surface: &NurbsSurface) -> Option<()> {
-        self.add(
-            [
-                u64::from(surface.u_degree()),
-                u64::from(surface.v_degree()),
-                u64::from(surface.u_periodic()),
-                u64::from(surface.v_periodic()),
-                u64::from(surface.normal_reversed()),
-            ]
-            .into_iter(),
-        )?;
-        match surface.cache_fit_tolerance() {
-            Some(tol) => self.add([1, tol.get().to_bits()].into_iter())?,
-            None => self.add([0].into_iter())?,
-        }
-        self.list(surface.u_knots().as_slice())?;
-        self.list(surface.v_knots().as_slice())?;
-        match surface.pole_grid() {
-            NurbsPoleGrid::Polynomial { rows } => {
-                self.add([0, u64_from_index(rows.len())].into_iter())?;
-                for row in rows {
-                    self.add([u64_from_index(row.len())].into_iter())?;
-                    for pole in row {
-                        self.numbers(&<[f64; 3]>::from(pole.get()))?;
-                    }
-                }
-            }
-            NurbsPoleGrid::Rational { rows } => {
-                self.add([1, u64_from_index(rows.len())].into_iter())?;
-                for row in rows {
-                    self.add([u64_from_index(row.len())].into_iter())?;
-                    for pole in row {
-                        self.numbers(&<[f64; 3]>::from(pole.point.get()))?;
-                        self.numbers(&[pole.weight.get()])?;
-                    }
-                }
-            }
-        }
-        Some(())
-    }
-}
-
 impl KeySink for CompactInputKey {
     fn clear(&mut self) {
         *self = Self::default();
@@ -2396,7 +2260,7 @@ impl KeySink for CompactInputKey {
             hit
         } else {
             let mut sub = CompactInputKey::default();
-            sub.nurbs_surface_raw(surface)?;
+            sub.nurbs_surface_words(surface)?;
             let pair = (sub.words, sub.digest);
             SURFACE_DIGEST_CACHE.with(|cell| {
                 let mut borrow = cell.borrow_mut();
@@ -2447,18 +2311,6 @@ impl InputKey {
     pub(crate) fn bytes(&self) -> u64 {
         u64_from_index(self.0.capacity()) * u64_from_index(std::mem::size_of::<u64>())
     }
-
-    pub(crate) fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()> {
-        KeySink::add(self, words)
-    }
-
-    pub(crate) fn curve(&mut self, curve: &CurveGeometry) -> Option<()> {
-        KeySink::curve(self, curve)
-    }
-
-    pub(crate) fn surface_geometry(&mut self, surface: &SurfaceGeometry) -> Option<()> {
-        KeySink::surface_geometry(self, surface)
-    }
 }
 
 struct HashMix {
@@ -2485,41 +2337,10 @@ impl HashMix {
         self.alt = mixed.wrapping_mul(Self::ALT_MULT);
     }
 
-    #[inline]
-    fn write_f64(&mut self, value: f64) {
-        self.write_u64(value.to_bits());
-    }
-
-    #[inline]
-    fn write_opt_f64(&mut self, value: Option<f64>) {
-        match value {
-            Some(v) => {
-                self.write_u64(1);
-                self.write_f64(v);
-            }
-            None => self.write_u64(0),
+    fn stamp(self) -> SupportStamp {
+        SupportStamp {
+            hash: self.finish_u64_pair(),
         }
-    }
-
-    #[inline]
-    fn write_xyz(&mut self, xyz: [f64; 3]) {
-        self.write_f64(xyz[0]);
-        self.write_f64(xyz[1]);
-        self.write_f64(xyz[2]);
-    }
-
-    #[inline]
-    fn write_point3(&mut self, point: Point3) {
-        self.write_f64(point.x);
-        self.write_f64(point.y);
-        self.write_f64(point.z);
-    }
-
-    #[inline]
-    fn write_frame(&mut self, origin: Point3, frame: &OrthonormalFrame3) {
-        self.write_point3(origin);
-        self.write_xyz(<[f64; 3]>::from(*frame.axis().as_raw()));
-        self.write_xyz(<[f64; 3]>::from(*frame.reference().as_raw()));
     }
 
     fn finish_u64_pair(self) -> [u64; 2] {
@@ -2533,192 +2354,22 @@ impl HashMix {
     }
 }
 
-fn mix_nurbs_curve(mix: &mut HashMix, curve: &NurbsCurve) {
-    mix.write_u64(u64::from(curve.degree()));
-    mix.write_u64(u64::from(curve.periodic()));
-    let knots = curve.knots().as_slice();
-    mix.write_u64(u64_from_index(knots.len()));
-    for &k in knots {
-        mix.write_f64(k);
+impl KeySink for HashMix {
+    fn clear(&mut self) {
+        *self = Self::new();
     }
-    match curve.pole_rows() {
-        NurbsPoles3::Polynomial { points } => {
-            mix.write_u64(0);
-            mix.write_u64(u64_from_index(points.len()));
-            for point in points {
-                mix.write_point3(point.get());
-            }
-        }
-        NurbsPoles3::Rational { points } => {
-            mix.write_u64(1);
-            mix.write_u64(u64_from_index(points.len()));
-            for pole in points {
-                mix.write_point3(pole.point.get());
-                mix.write_f64(pole.weight.get());
-            }
-        }
-    }
-}
 
-fn mix_solved_curve(mix: &mut HashMix, curve: &SolvedCurveGeometry) -> Option<()> {
-    match curve {
-        SolvedCurveGeometry::Nurbs(curve) => {
-            mix.write_u64(0);
-            mix_nurbs_curve(mix, curve);
+    #[inline]
+    fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()> {
+        for word in words {
+            self.write_u64(word);
         }
-        SolvedCurveGeometry::Line(line) => {
-            mix.write_u64(1);
-            mix.write_point3(line.origin().get());
-            mix.write_xyz(<[f64; 3]>::from(*line.direction().as_raw()));
-        }
-        SolvedCurveGeometry::Circle(circle) => {
-            mix.write_u64(2);
-            mix.write_frame(circle.center().get(), circle.frame());
-            mix.write_f64(circle.radius().get());
-        }
-        SolvedCurveGeometry::Ellipse(ellipse) => {
-            mix.write_u64(3);
-            mix.write_frame(ellipse.center().get(), ellipse.frame());
-            mix.write_f64(ellipse.major_radius().get());
-            mix.write_f64(ellipse.minor_radius().get());
-        }
-        _ => return None,
+        Some(())
     }
-    Some(())
-}
 
-fn hash_curve_geometry(curve: &CurveGeometry) -> Option<[u64; 2]> {
-    let solved = curve.solved()?;
-    let mut mix = HashMix::new();
-    mix_solved_curve(&mut mix, solved)?;
-    Some(mix.finish_u64_pair())
-}
-
-fn mix_nurbs_surface(mix: &mut HashMix, surface: &NurbsSurface) {
-    mix.write_u64(u64::from(surface.u_degree()));
-    mix.write_u64(u64::from(surface.v_degree()));
-    mix.write_u64(u64::from(surface.u_periodic()));
-    mix.write_u64(u64::from(surface.v_periodic()));
-    mix.write_u64(u64::from(surface.normal_reversed()));
-    mix.write_opt_f64(
-        surface
-            .cache_fit_tolerance()
-            .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-    );
-    for knots in [surface.u_knots(), surface.v_knots()] {
-        mix.write_u64(u64_from_index(knots.len()));
-        for &k in knots.as_slice() {
-            mix.write_f64(k);
-        }
+    fn nurbs_surface(&mut self, surface: &NurbsSurface) -> Option<()> {
+        self.nurbs_surface_words(surface)
     }
-    match surface.pole_grid() {
-        NurbsPoleGrid::Polynomial { rows } => {
-            mix.write_u64(0);
-            mix.write_u64(u64_from_index(rows.len()));
-            for row in rows {
-                mix.write_u64(u64_from_index(row.len()));
-                for pole in row {
-                    mix.write_point3(pole.get());
-                }
-            }
-        }
-        NurbsPoleGrid::Rational { rows } => {
-            mix.write_u64(1);
-            mix.write_u64(u64_from_index(rows.len()));
-            for row in rows {
-                mix.write_u64(u64_from_index(row.len()));
-                for pole in row {
-                    mix.write_point3(pole.point.get());
-                    mix.write_f64(pole.weight.get());
-                }
-            }
-        }
-    }
-}
-
-fn mix_solved_surface(mix: &mut HashMix, surface: &SolvedSurfaceGeometry) -> Option<()> {
-    match surface {
-        SolvedSurfaceGeometry::Nurbs(surface) => {
-            mix.write_u64(0);
-            mix_nurbs_surface(mix, surface);
-        }
-        SolvedSurfaceGeometry::Plane(plane) => {
-            mix.write_u64(1);
-            mix.write_frame(plane.origin().get(), plane.frame());
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            mix.write_u64(2);
-            mix.write_frame(cylinder.origin().get(), cylinder.frame());
-            mix.write_f64(cylinder.radius().get());
-        }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            mix.write_u64(3);
-            mix.write_frame(cone.origin().get(), cone.frame());
-            mix.write_f64(cone.radius().get());
-            mix.write_f64(cone.ratio().get());
-            mix.write_f64(cone.half_angle().get());
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => {
-            mix.write_u64(4);
-            mix.write_frame(sphere.center().get(), sphere.frame());
-            mix.write_f64(sphere.radius().get());
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            mix.write_u64(5);
-            mix.write_frame(torus.center().get(), torus.frame());
-            mix.write_f64(torus.major_radius().get());
-            mix.write_f64(torus.minor_radius().get());
-        }
-        _ => return None,
-    }
-    Some(())
-}
-
-fn hash_surface_geometry(surface: &SurfaceGeometry) -> Option<[u64; 2]> {
-    let solved = surface.solved()?;
-    let mut mix = HashMix::new();
-    mix_solved_surface(&mut mix, solved)?;
-    Some(mix.finish_u64_pair())
-}
-
-fn mix_pcurve(mix: &mut HashMix, pcurve: &PcurveGeometry) -> Option<()> {
-    match pcurve {
-        PcurveGeometry::Line(line) => {
-            mix.write_u64(0);
-            mix.write_f64(line.origin().get().u);
-            mix.write_f64(line.origin().get().v);
-            mix.write_f64(line.direction().as_raw().u);
-            mix.write_f64(line.direction().as_raw().v);
-        }
-        PcurveGeometry::Nurbs { nurbs } => {
-            mix.write_u64(1);
-            mix.write_u64(u64::from(nurbs.degree()));
-            mix.write_u64(u64::from(nurbs.periodic()));
-            let knots = nurbs.knots().as_slice();
-            mix.write_u64(u64_from_index(knots.len()));
-            for &k in knots {
-                mix.write_f64(k);
-            }
-            let points = nurbs.control_points();
-            mix.write_u64(u64_from_index(points.len()));
-            for p in points {
-                mix.write_f64(p.get().u);
-                mix.write_f64(p.get().v);
-            }
-            match nurbs.weights() {
-                Some(weights) => {
-                    mix.write_u64(1);
-                    mix.write_u64(u64_from_index(weights.len()));
-                    for w in weights {
-                        mix.write_f64(w.get());
-                    }
-                }
-                None => mix.write_u64(0),
-            }
-        }
-        _ => return None,
-    }
-    Some(())
 }
 
 impl SupportEndpointKey {
@@ -2731,34 +2382,31 @@ impl SupportEndpointKey {
     ) -> Option<Self> {
         let curve = solves.support_curve_stamp(&owner.geometry)?;
         let mut mix = HashMix::new();
-        mix.write_f64(index.ir().tolerances.linear.get());
-        mix.write_opt_f64(cache_fit_tolerance);
-        let construction = context.parameter_range().endpoints();
-        mix.write_f64(construction[0]);
-        mix.write_f64(construction[1]);
+        mix.numbers(&[index.ir().tolerances.linear.get()])?;
+        mix.optional(cache_fit_tolerance)?;
+        mix.numbers(&context.parameter_range().endpoints())?;
         match index.curve_use_hull(owner.id.as_str()) {
-            Some([low, high]) => {
-                mix.write_u64(1);
-                mix.write_f64(low);
-                mix.write_f64(high);
+            Some(hull) => {
+                mix.add([1].into_iter())?;
+                mix.numbers(&hull)?;
             }
-            None => mix.write_u64(0),
+            None => mix.add([0].into_iter())?,
         }
         let mut surfaces = [None, None];
         for (slot, side) in context.sides().iter().enumerate() {
             let (Some(surface_id), Some(pcurve)) = (&side.surface, &side.pcurve) else {
-                mix.write_u64(0);
+                mix.add([0].into_iter())?;
                 continue;
             };
             let Some(surface) =
                 index.surfaces(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
             else {
-                mix.write_u64(1);
+                mix.add([1].into_iter())?;
                 continue;
             };
             let surface_stamp = solves.support_surface_stamp(&surface.geometry)?;
             surfaces[slot] = Some(surface_stamp);
-            mix.write_u64(2);
+            mix.add([2].into_iter())?;
             let surface_fit = index
                 .procedural_surface_for_surface(
                     surface_id.as_str(),
@@ -2772,17 +2420,15 @@ impl SupportEndpointKey {
                     })
                 })
                 .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
-            mix.write_opt_f64(surface_fit);
+            mix.optional(surface_fit)?;
             match side.pcurve_parameter_range() {
                 Some(range) => {
-                    let [a, b] = range.endpoints();
-                    mix.write_u64(1);
-                    mix.write_f64(a);
-                    mix.write_f64(b);
+                    mix.add([1].into_iter())?;
+                    mix.numbers(&range.endpoints())?;
                 }
-                None => mix.write_u64(0),
+                None => mix.add([0].into_iter())?,
             }
-            mix_pcurve(&mut mix, &pcurve.geometry)?;
+            mix.pcurve(&pcurve.geometry)?;
         }
         Some(Self {
             curve,
