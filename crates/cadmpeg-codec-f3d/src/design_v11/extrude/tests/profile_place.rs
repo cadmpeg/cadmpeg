@@ -108,25 +108,16 @@ fn reaches_root(stated: &Stated, own: &[&str]) -> bool {
     assembly.definition == crate::tree::file_root_id() && *held == path(own)
 }
 
-#[test]
-fn a_profile_in_the_root_component_states_the_place_of_the_extrude() {
-    let stated = of_root_sketch(10.0).stated();
-    assert!(reaches_root(&stated, &["1"]), "{:?}", context(&stated));
-    assert_eq!(height(&stated), None);
-    assert!(!stated.lost(HOLDER) && !stated.lost(STORED));
+/// Whether `stated` states and charges nothing of another component.
+fn silent(stated: &Stated) -> bool {
+    context(stated).is_none()
+        && height(stated).is_none()
+        && !stated.lost(HOLDER)
+        && !stated.lost(STORED)
 }
 
-#[test]
-fn a_component_that_moved_since_the_pick_keeps_the_placement_at_the_pick() {
-    let stated = of_root_sketch(30.0).stated();
-    assert!(reaches_root(&stated, &["1"]), "{:?}", context(&stated));
-    assert_eq!(height(&stated), Some(-10.0));
-    assert!(stated.lost(STORED));
-}
-
-#[test]
-fn a_component_that_another_component_holds_since_the_pick_is_named_where_it_is() {
-    let mut document = of_root_sketch(10.0);
+/// Put occurrence 1 below occurrence 2 of another component of the root.
+fn paste(document: &mut Document) {
     let mut holder = ProductDefinition::new(component("holder"), Storage::Embedded);
     holder.occurrences = std::mem::replace(
         &mut document.definitions[0].occurrences,
@@ -136,58 +127,88 @@ fn a_component_that_another_component_holds_since_the_pick_is_named_where_it_is(
         .occurrences
         .push(Occurrence::new(occurrence("2"), holder.id.clone(), None));
     document.definitions.push(holder);
-    let stated = document.stated();
-    assert!(reaches_root(&stated, &["2", "1"]), "{:?}", context(&stated));
-    assert_eq!(height(&stated), None);
-
-    document.occurrences[1].transform = raised(5.0);
-    let stated = document.stated();
-    assert!(reaches_root(&stated, &["2", "1"]), "{:?}", context(&stated));
-    assert_eq!(height(&stated), Some(-10.0));
 }
 
 #[test]
-fn a_profile_in_a_child_component_states_the_occurrence() {
+fn a_profile_whose_component_stands_as_at_the_pick_states_nothing() {
+    let mut document = of_root_sketch(10.0);
+    assert!(silent(&document.stated()));
+    paste(&mut document);
+    assert!(silent(&document.stated()));
+}
+
+#[test]
+fn a_component_that_moved_since_the_pick_states_the_placement_at_the_pick() {
+    let stated = of_root_sketch(30.0).stated();
+    assert!(reaches_root(&stated, &["1"]), "{:?}", context(&stated));
+    assert_eq!(height(&stated), Some(-10.0));
+    assert!(stated.lost(STORED));
+}
+
+#[test]
+fn a_component_pasted_into_another_one_since_the_pick_is_named_where_it_is() {
+    let mut document = of_root_sketch(30.0);
+    places(&mut document, place(&["1"], 0.0), place(&[], 0.0));
+    paste(&mut document);
+    let stated = document.stated();
+    assert!(reaches_root(&stated, &["2", "1"]), "{:?}", context(&stated));
+    assert_eq!(height(&stated), Some(0.0));
+    assert!(stated.lost(STORED));
+}
+
+#[test]
+fn a_profile_in_a_child_component_that_moved_states_the_occurrence() {
     let mut document = of_root_sketch(10.0);
     document.component = None;
     document.sketch_components.clear();
     places(&mut document, place(&[], 0.0), place(&["1"], 1.0));
+    assert!(silent(&document.stated()));
+
+    document.occurrences[0].transform = raised(30.0);
     let stated = document.stated();
     let Some(PickContext::Occurrence(held)) = context(&stated) else {
         panic!("an occurrence: {:?}", context(&stated))
     };
     assert_eq!(*held, path(&["1"]));
-    assert_eq!(height(&stated), None);
-
-    document.occurrences[0].transform = raised(30.0);
-    assert_eq!(height(&document.stated()), Some(10.0));
+    assert_eq!(height(&stated), Some(10.0));
 }
 
 #[test]
-fn a_profile_in_the_component_of_the_feature_has_no_context() {
+fn a_profile_in_the_component_of_the_feature_states_nothing() {
     let mut document = of_root_sketch(30.0);
     document.component = None;
-    let stated = document.stated();
-    assert_eq!((context(&stated), height(&stated)), (None, None));
-    assert!(!stated.lost(HOLDER) && !stated.lost(STORED));
+    assert!(silent(&document.stated()));
 }
 
 #[test]
-fn a_component_that_the_design_does_not_confirm_is_charged() {
+fn a_component_that_the_design_does_not_confirm_is_charged_where_one_moved() {
     let unknown = |document: &mut Document| {
         places(document, place(&["3"], 1.0), place(&[], 0.0));
     };
     let elsewhere = |document: &mut Document| {
         for held in document.sketch_components.values_mut() {
-            *held = component("other");
+            *held = component("n");
         }
     };
-    let feature = |document: &mut Document| document.component = Some(component("other"));
-    for change in [unknown, elsewhere, feature] {
-        let mut document = of_root_sketch(10.0);
+    let feature = |document: &mut Document| {
+        document.component = Some(component("other"));
+        let mut other = Occurrence::new(occurrence("4"), component("other"), None);
+        other.transform = raised(10.0);
+        document.definitions[0].occurrences.push(other.id.clone());
+        document.occurrences.push(other);
+    };
+    let cases: [(fn(&mut Document), f64, bool); 5] = [
+        (unknown, 10.0, false),
+        (unknown, 30.0, true),
+        (elsewhere, 10.0, true),
+        (feature, 10.0, false),
+        (feature, 30.0, true),
+    ];
+    for (change, z, charged) in cases {
+        let mut document = of_root_sketch(z);
         change(&mut document);
         let stated = document.stated();
         assert_eq!((context(&stated), height(&stated)), (None, None));
-        assert!(stated.lost(HOLDER), "{:?}", stated.losses);
+        assert_eq!(stated.lost(HOLDER), charged, "{:?}", stated.losses);
     }
 }

@@ -230,14 +230,57 @@ impl<'a> Places<'a> {
         let (Some(last), None) = (held.next(), held.next()) else {
             return None;
         };
+        self.reached(&last.id, owner)
+    }
+
+    /// The place of `occurrence` below `owner`.
+    fn reached(
+        &self,
+        occurrence: &OccurrenceId,
+        owner: &'a ProductDefinitionId,
+    ) -> Option<NamedPlace<'a>> {
         let mut named = NamedPlace::at(owner);
-        for step in self.path(&last.id, owner)?.0 {
+        for step in self.path(occurrence, owner)?.0 {
             let StepRef::Occurrence(id) = &step.occurrence else {
                 return None;
             };
             named.enter(self.occurrences.iter().find(|held| held.id == *id)?);
         }
         Some(named)
+    }
+
+    /// The present placements in `owner` of the component that `keys` name and of
+    /// `stated`, where that is another one. `None` where neither has one, or one
+    /// of them is not known.
+    pub(super) fn present_placements(
+        &self,
+        keys: &[DesignOccurrenceKey],
+        stated: Option<&ProductDefinitionId>,
+        owner: &'a ProductDefinitionId,
+    ) -> Option<Vec<Transform>> {
+        let named = self.named_since(keys, owner);
+        let stated = stated.filter(|stated| {
+            named
+                .as_ref()
+                .is_none_or(|named| named.definition != *stated)
+        });
+        let mut placements = Vec::new();
+        if let Some(named) = &named {
+            placements.push(named.placement?);
+        }
+        if let Some(stated) = stated {
+            if stated == owner {
+                placements.push(Transform::identity());
+            }
+            for occurrence in self
+                .occurrences
+                .iter()
+                .filter(|occurrence| &occurrence.prototype == stated)
+            {
+                placements.push(self.reached(&occurrence.id, owner)?.placement?);
+            }
+        }
+        (!placements.is_empty()).then_some(placements)
     }
 
     /// The path from `owner` to the one occurrence of `home`; `None` where

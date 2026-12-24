@@ -1714,6 +1714,51 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// Whether each component that the Extrude of `component` and the sketches of
+    /// `picks` can lie in stands as `places` stores it, by `agree`.
+    pub(super) fn profile_stands(
+        &self,
+        places: &DesignProfilePlaces,
+        component: Option<&ProductDefinitionId>,
+        picks: &[Picked],
+        agree: impl Fn(Transform, Transform) -> bool,
+    ) -> bool {
+        let Scope {
+            definition,
+            places: held,
+            ..
+        } = self.scope;
+        let home = component.unwrap_or(definition);
+        let root = DesignOccurrencePlace::ROOT;
+        let frame = if home == definition {
+            &root
+        } else {
+            &places.own
+        };
+        let (Some(picked), Some(own)) = (
+            places.source.placement_in(frame),
+            held.present_placements(&frame.keys, Some(home), definition),
+        ) else {
+            return false;
+        };
+        let stands = |own: &Transform, source: &Transform| {
+            own.try_inverse_affine()
+                .and_then(|inverse| inverse.compose(*source))
+                .is_ok_and(|present| agree(present, picked))
+        };
+        picks.iter().all(|pick| {
+            let sketch = self
+                .picked_sketch(pick)
+                .and_then(|sketch| self.sketch_components.get(sketch));
+            held.present_placements(&places.source.keys, sketch, definition)
+                .is_some_and(|sources| {
+                    sources
+                        .iter()
+                        .all(|source| own.iter().all(|own| stands(own, source)))
+                })
+        })
+    }
+
     /// How an Extrude of `component`, or of the definition of the scope,
     /// reaches the component of `places` that holds the sketches of `picks`.
     /// `None` where that component is its own. `Err` where the components of

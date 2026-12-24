@@ -3,16 +3,17 @@
 
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picked, Picks};
+use cadmpeg_ir::transform::Transform;
 
 use super::super::body::Source;
 use super::other_component::{frame, POSE_ROTATION, POSE_TRANSLATION_MM};
 use crate::design::decode::operands::limit_places::selects_profile;
 use crate::ids::document_prefix;
 
-/// State in each pick of `profile` the component that holds its sketch. Where
-/// the present placement of that component is not the stored one, the stored
-/// one is a native option, and without that option the picks state no
-/// component.
+/// Where the component that holds the sketch of `profile` does not stand as it
+/// stood at the pick, state that component in each pick and the stored placement
+/// as a native option. The option replaces the present placement, so the picks
+/// state no component without it.
 pub(super) fn state(
     profile: &mut OrderedSelection,
     native_options: &mut NativeOptions,
@@ -42,28 +43,36 @@ pub(super) fn state(
         Ok(None) => return,
         Ok(Some(reach)) => reach,
         Err(()) => {
-            source
-                .unread
-                .push("the component that holds the profile selection");
+            let stands = stored.iter().all(|places| {
+                source
+                    .read
+                    .profile_stands(places, source.component, picks, agree)
+            });
+            if !stands {
+                source
+                    .unread
+                    .push("the component that holds the profile selection");
+            }
             return;
         }
     };
-    let stands = reach.present.is_some_and(|present| {
-        present.agrees_with(reach.picked, POSE_TRANSLATION_MM, POSE_ROTATION)
-    });
-    if !stands {
-        source
-            .unread
-            .push("the stored placement of the component of the profile");
-        let rigid = reach.picked.is_proper_rigid();
-        let Some(placement) = rigid.then(|| frame(reach.picked)).flatten() else {
-            return;
-        };
-        native_options.insert(
-            cadmpeg_ir::codec_name!("f3d:ProfilePlacement"),
-            NativeOption::Frame(placement),
-        );
+    if reach
+        .present
+        .is_some_and(|present| agree(present, reach.picked))
+    {
+        return;
     }
+    source
+        .unread
+        .push("the stored placement of the component of the profile");
+    let rigid = reach.picked.is_proper_rigid();
+    let Some(placement) = rigid.then(|| frame(reach.picked)).flatten() else {
+        return;
+    };
+    native_options.insert(
+        cadmpeg_ir::codec_name!("f3d:ProfilePlacement"),
+        NativeOption::Frame(placement),
+    );
     let picks = picks.iter().map(|pick| Picked {
         context: Some(reach.context.clone()),
         ..pick.clone()
@@ -71,4 +80,8 @@ pub(super) fn state(
     if let Ok(members) = Members::new(picks.collect()) {
         profile.picks = Picks::Named(members);
     }
+}
+
+fn agree(present: Transform, picked: Transform) -> bool {
+    present.agrees_with(picked, POSE_TRANSLATION_MM, POSE_ROTATION)
 }
