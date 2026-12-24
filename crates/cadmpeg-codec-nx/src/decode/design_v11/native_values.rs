@@ -69,12 +69,15 @@ pub(super) fn bind(
         let option = crate::native::expression_parameter_id(&parameter_use.expression)
             .and_then(|id| parameters.iter().find(|parameter| parameter.id == id))
             .and_then(NativeOption::of_parameter);
-        match (key(&parameter_use.id), option, options.as_deref_mut()) {
-            (Some(key), Some(option), Some(options)) if state_option(options, key, option) => {}
-            _ => losses.push(NxLossCode::FeatureNativeValueOmitted.note(format!(
+        let is_stated = key(&parameter_use.id)
+            .zip(option)
+            .zip(options.as_deref_mut())
+            .is_some_and(|((key, option), options)| state_option(options, key, option));
+        if !is_stated {
+            losses.push(NxLossCode::FeatureNativeValueOmitted.note(format!(
                 "feature {}: parameter use {} of expression {} is not stated in the design operation.",
                 operation.id, parameter_use.id, parameter_use.expression
-            ))),
+            )));
         }
     }
 }

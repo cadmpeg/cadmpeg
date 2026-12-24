@@ -242,11 +242,11 @@ impl Schedule {
     /// The results of `run` for each of `items`, in item order, for many short
     /// items: a worker claims `chunk` items at a time, and the serial span is
     /// read once for each chunk.
-    pub fn map_chunks<I: Sync, R: Send>(
+    pub fn map_chunks<'i, I: Sync, R: Send>(
         self,
-        items: &[I],
+        items: &'i [I],
         chunk: usize,
-        run: impl Fn(&I) -> R + Sync,
+        run: impl Fn(&'i I) -> R + Sync,
     ) -> std::iter::Flatten<std::vec::IntoIter<Vec<R>>> {
         let chunks = items.chunks(chunk).collect::<Vec<_>>();
         self.map(chunks.len(), |at| chunks[at].iter().map(&run).collect())

@@ -84,7 +84,7 @@ pub(crate) fn decode(
         brep_diagnostics,
         transferred_geometry,
         transfer_losses,
-        given_up,
+        mut given_up,
     } = if ctx.container_only() {
         build_container_ir(ctx, token, &scan, &classification)?
     } else {

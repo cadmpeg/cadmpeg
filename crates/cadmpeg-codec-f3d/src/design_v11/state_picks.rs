@@ -296,7 +296,7 @@ pub(crate) fn walk_batch_with_base(
         .collect();
     let walked = Schedule::at_once(helpers + 1).map_owned(tasks, |(request, meta, owned)| {
         let Some(meta) = meta else {
-            return Ok(None);
+            return Ok::<_, CodecError>(None);
         };
         let Some(states) = ScopeStates::build(
             geometry,
@@ -388,7 +388,7 @@ pub(crate) fn walk_batch_with_base(
     walked
         .into_iter()
         .map(|data| Ok(ScopePickOutcome { data: data? }))
-        .collect::<Result<Vec<_>, CodecError>>()
+        .collect::<Result<Vec<_>, _>>()
         .map(Some)
 }
 
