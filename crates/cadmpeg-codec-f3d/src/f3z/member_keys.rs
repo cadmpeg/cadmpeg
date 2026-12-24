@@ -11,15 +11,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::document::{EntityRewrite, Model};
-use cadmpeg_ir::ids::{IdentityKey, ProductDefinitionId, UnknownId};
+use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, TextReplacements};
-use cadmpeg_ir::{SourceFidelity, StreamName};
+use cadmpeg_ir::SourceFidelity;
 
 use super::merge::InstanceScopes;
 use crate::ids::{
@@ -419,141 +418,10 @@ impl MemberKeys {
             })
             .map(|definition| definition.id.clone())
             .collect::<HashSet<_>>();
-        self.apply_fidelity(fidelity, &map, &files)
-    }
-
-    fn apply_fidelity(
-        &self,
-        fidelity: &mut SourceFidelity,
-        map: &(dyn Fn(&str) -> Option<String> + Sync),
-        files: &HashSet<ProductDefinitionId>,
-    ) -> Result<(), CodecError> {
-        let mut annotations = std::mem::take(&mut fidelity.annotations);
-        annotations
-            .map_ids(|id| Ok(map(id).unwrap_or_else(|| id.to_owned())))?
-            .map_err(CodecError::from)?;
-        let provenance = std::mem::take(&mut annotations.provenance);
-        let mut builder = AnnotationBuilder::resume(annotations);
-        let workers = cadmpeg_core::parallelism();
-        if workers > 1 && provenance.len() >= 128 {
-            let entries: Vec<_> = provenance.into_iter().collect();
-            let chunk_size = (entries.len() / workers).clamp(32, 256);
-            let chunks: Vec<_> = entries.chunks(chunk_size).collect();
-            let batches = crate::scoped::ordered(chunks.len(), |ci| {
-                let mut cache: HashMap<&str, Result<StreamHandle, String>> = HashMap::new();
-                let mut out = Vec::with_capacity(chunks[ci].len());
-                for (id, prov) in chunks[ci] {
-                    let handle = cache
-                        .entry(prov.stream())
-                        .or_insert_with(|| {
-                            let stream = self
-                                .map(prov.stream())
-                                .unwrap_or_else(|| prov.stream().to_owned());
-                            StreamName::try_from(stream)
-                                .map(StreamHandle::new)
-                                .map_err(|err| err.to_string())
-                        })
-                        .clone()?;
-                    out.push((id, handle, prov.offset, prov.tag.as_deref()));
-                }
-                Ok::<_, String>(out)
-            });
-            for batch in batches {
-                for (id, stream, offset, tag) in batch.map_err(CodecError::malformed)? {
-                    builder.note(id.clone(), &stream, offset, tag);
-                }
-            }
-        } else {
-            let mut cache: HashMap<String, StreamHandle> = HashMap::new();
-            for (id, provenance) in provenance {
-                let handle = if let Some(cached) = cache.get(provenance.stream()) {
-                    cached.clone()
-                } else {
-                    let stream = self
-                        .map(provenance.stream())
-                        .unwrap_or_else(|| provenance.stream().to_owned());
-                    let handle = StreamHandle::new(
-                        StreamName::try_from(stream).map_err(CodecError::malformed)?,
-                    );
-                    cache.insert(provenance.stream().to_owned(), handle.clone());
-                    handle
-                };
-                builder.note(&id, &handle, provenance.offset, provenance.tag.as_deref());
-            }
-        }
-        fidelity.annotations = builder.build();
-
-        let moved = fidelity
-            .retained_records()
-            .iter()
-            .filter_map(|(id, record)| {
-                let target = map(id.as_str());
-                let stream = self.map(record.stream());
-                (target.is_some() || stream.is_some()).then(|| (id.clone(), target, stream))
-            })
-            .collect::<Vec<_>>();
-        let mut removed_records = Vec::with_capacity(moved.len());
-        for (id, target, stream) in moved {
-            if let Some(record) = fidelity.remove_retained_record(id.as_str()) {
-                removed_records.push((id, target, stream, record));
-            }
-        }
-        let records = if workers > 1 && removed_records.len() >= 128 {
-            let chunk_size = (removed_records.len() / workers).clamp(32, 256);
-            let chunks: Vec<_> = removed_records.chunks(chunk_size).collect();
-            let batches = crate::scoped::ordered(chunks.len(), |ci| {
-                let mut out = Vec::with_capacity(chunks[ci].len());
-                for (id, target, stream, record) in chunks[ci] {
-                    let mut record = record.clone();
-                    if let Some(stream) = stream {
-                        record = record.with_owner(
-                            StreamName::try_from(stream.clone()).map_err(|err| err.to_string())?,
-                        );
-                    }
-                    let id = match target {
-                        Some(target) => UnknownId::mint(target.clone())
-                            .map_err(|error| format!("F3Z retained record {id}: {error}"))?,
-                        None => id.clone(),
-                    };
-                    out.push((id, record));
-                }
-                Ok::<_, String>(out)
-            });
-            let mut records = Vec::with_capacity(removed_records.len());
-            for batch in batches {
-                records.extend(batch.map_err(CodecError::malformed)?);
-            }
-            records
-        } else {
-            let mut records = Vec::with_capacity(removed_records.len());
-            for (id, target, stream, mut record) in removed_records {
-                if let Some(stream) = stream {
-                    record = record
-                        .with_owner(StreamName::try_from(stream).map_err(CodecError::malformed)?);
-                }
-                let id = match target {
-                    Some(target) => UnknownId::mint(target).map_err(|error| {
-                        CodecError::malformed(format_args!("F3Z retained record {id}: {error}"))
-                    })?,
-                    None => id,
-                };
-                records.push((id, record));
-            }
-            records
-        };
-        for (id, record) in records {
-            fidelity.insert_retained_record(id, record)?;
-        }
-
-        for (definition, digest) in std::mem::take(&mut fidelity.file_digests) {
-            let definition = match map(definition.as_str()) {
-                Some(target) => ProductDefinitionId::mint(target).map_err(CodecError::malformed)?,
-                None => definition,
-            };
-            if files.contains(&definition) {
-                fidelity.file_digests.insert(definition, digest);
-            }
-        }
+        fidelity.rescope(&map, &|stream| self.map(stream))?;
+        fidelity
+            .file_digests
+            .retain(|definition, _| files.contains(definition));
         Ok(())
     }
 }

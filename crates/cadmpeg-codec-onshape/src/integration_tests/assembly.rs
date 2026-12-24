@@ -594,6 +594,35 @@ fn external_bundle(entry: &serde_json::Value, rows: impl Fn(&mut serde_json::Val
 }
 
 #[test]
+fn instances_of_two_versions_of_a_part_place_two_definitions() {
+    let entry = json!({"documentId":"remote","elementId":"studio","versionId":"v0","microversionId":"m","fetched":"external/0"});
+    let versions = |row: &mut serde_json::Value| {
+        let version = if row["name"] == json!("second") {
+            "v2"
+        } else {
+            "v1"
+        };
+        row["documentVersion"] = json!(version);
+    };
+    let mut report = Report::default();
+    let bytes = external_bundle(&entry, versions);
+    let model = read_bytes(Path::new("synthetic.onshape-bundle"), &bytes, &mut report).unwrap();
+    let version = |name: &str| {
+        let model = &model.ir.model;
+        let placed = |o: &&cadmpeg_ir::products::Occurrence| o.name.as_deref() == Some(name);
+        let prototype = &model.occurrences.iter().find(placed).unwrap().prototype;
+        let mut definitions = model.product_definitions.iter();
+        let definition = definitions.find(|part| part.id == *prototype).unwrap();
+        let cadmpeg_ir::products::Storage::External(document) = &definition.storage else {
+            panic!("a part of another document")
+        };
+        document.version.as_ref().unwrap().as_str().to_owned()
+    };
+    assert_eq!(version("first"), "v1");
+    assert_eq!(version("second"), "v2");
+}
+
+#[test]
 fn omitted_or_empty_instance_microversion_binds_the_entrys() {
     let entry = json!({"documentId":"remote","elementId":"studio","microversionId":"m","configuration":"YT0xO2I9Mg==","fetched":"external/0"});
     for stated in [None, Some("")] {

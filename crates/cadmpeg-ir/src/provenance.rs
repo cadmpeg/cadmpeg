@@ -276,6 +276,11 @@ impl Provenance<AnnotationLocation, Option<u64>> {
     pub fn stream(&self) -> &str {
         self.location.stream.as_str()
     }
+
+    /// The shared source stream name, for a change of the name.
+    pub(crate) fn stream_mut(&mut self) -> &mut Arc<StreamName> {
+        &mut self.location.stream
+    }
 }
 
 impl Provenance<SourceLocation> {

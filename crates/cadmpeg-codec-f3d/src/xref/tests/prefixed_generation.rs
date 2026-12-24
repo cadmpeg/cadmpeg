@@ -867,6 +867,39 @@ fn a_derive_source_is_charged_by_the_poses_of_its_own_instances() {
     }
 }
 
+/// The unreadable scalar of a work axis is a part that the scope of the axis
+/// contains, not the document.
+#[test]
+fn a_derive_source_with_a_given_up_part_of_a_scope_is_merged_with_its_losses() {
+    let source =
+        crate::test_support::zip_fixture::f3d_with_work_axis(&[], "source", true, &[], false);
+    let decoded = decode(crate::test_support::assembly_fixture::f3z_archive(
+        "top.f3d",
+        &[("top.f3d", &deriving_document()), ("root.f3d", &source)],
+    ));
+    let unreadable = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.to_string() == "decode/record.unreadable")
+        .collect::<Vec<_>>();
+    assert_eq!(unreadable.len(), 1, "{unreadable:?}");
+    assert!(
+        unreadable[0].message.starts_with("xref root.f3d: "),
+        "{unreadable:?}"
+    );
+    // The derive names the merged document, not an external one beside it.
+    assert!(decoded
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .all(|definition| !matches!(
+            definition.storage,
+            cadmpeg_ir::products::Storage::External(_)
+        )));
+}
+
 #[test]
 fn a_placement_that_no_reference_takes_is_charged_without_a_table_that_names_it() {
     let (frame, _) = prefixed(false, None, 0, Some(MATRIX));
