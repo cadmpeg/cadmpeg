@@ -1019,6 +1019,9 @@ pub(crate) struct PatternSeedList {
     pub(crate) axis_reference: Option<usize>,
     /// What the axis reference names.
     pub(crate) axis_entity: Option<WalkedEntity>,
+    /// What the direction references of a linear pattern name, first and second
+    /// direction.
+    pub(crate) directions: [Option<WalkedEntity>; 2],
     /// The native values of a body pattern.
     pub(crate) body_carrier: Option<PatternBodyCarrier>,
     /// A linear pattern's reverse flags, first and second direction.
@@ -1547,6 +1550,7 @@ impl<'b> Reader<'b> {
             axis_line: false,
             axis_reference: None,
             axis_entity: None,
+            directions: [None, None],
             body_carrier: None,
             other_sources: false,
             mirror_plane: None,
@@ -1594,6 +1598,17 @@ impl<'b> Reader<'b> {
                 list.axis_reference = Some(at);
                 list.axis_entity = entity;
             }
+        }
+    }
+
+    /// Give the seed list of the linear pattern being read what the reference of its direction
+    /// `index` names.
+    pub(crate) fn note_pattern_direction(&mut self, index: usize, entity: Option<WalkedEntity>) {
+        let Some(list) = self.open_pattern_list() else {
+            return;
+        };
+        if let Some(direction) = list.directions.get_mut(index) {
+            *direction = entity;
         }
     }
 

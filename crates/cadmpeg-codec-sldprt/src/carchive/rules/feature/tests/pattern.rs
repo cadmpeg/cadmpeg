@@ -198,6 +198,7 @@ fn stopped_circular_patterns_remove_only_their_seed_list() {
                     axis_line: false,
                     axis_reference: None,
                     axis_entity: None,
+                    directions: [None, None],
                     body_carrier: None,
                     mirror_plane: None,
                     reverse: None,
