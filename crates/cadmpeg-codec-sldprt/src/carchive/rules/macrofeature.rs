@@ -1,7 +1,7 @@
 //! The macro feature rule: a feature whose parts hold identity hops, strings, a frame and a
 //! component or a mesh.
 
-use super::super::reader::{bad, Reader, Res, V};
+use super::super::reader::{bad, MeshSource, Reader, Res, V};
 use super::feature::{
     block, body_selector, f64s, feature, isclass, objat, FFFEFF, M12345, PLANE_SELECTOR_TAIL, PMARK,
 };
@@ -115,7 +115,49 @@ pub(crate) fn macrofeature(r: &mut Reader<'_>) -> Res<V> {
         }
         parts.push(macro_part(r)?);
     }
+    note_mesh_sources(r, &head, &parts);
     Ok(V::map([("head", head), ("parts", V::List(parts))]))
+}
+
+/// Keep the feature whose mesh the macro feature with the head `head` takes, and the one that holds
+/// a mesh. The first part of the feature names the feature that it takes a mesh from. That
+/// feature holds the ones that take its mesh in its object, so its own part, with the mesh,
+/// follows the parts of the last of them.
+fn note_mesh_sources(r: &mut Reader<'_>, head: &V, parts: &[V]) {
+    let number = head.get("oid").as_int();
+    let Some(number) = number.and_then(|number| u32::try_from(number).ok()) else {
+        return;
+    };
+    let Some((first, later)) = parts.split_first() else {
+        return;
+    };
+    let holds = |part: &V| part.get("component").get("mesh").as_list().is_some();
+    let mut sources = Vec::new();
+    feature_numbers(first.get("component"), &mut sources);
+    match sources[..] {
+        [source] => {
+            r.mesh_sources.push((number, MeshSource::Feature(source)));
+            if matches!(later, [part] if holds(part)) {
+                r.mesh_sources.push((source, MeshSource::Held));
+            }
+        }
+        [] if later.is_empty() && holds(first) => r.mesh_sources.push((number, MeshSource::Held)),
+        _ => {}
+    }
+}
+
+/// The numbers of the features that the `moCompFeature_c` components in `value` name.
+fn feature_numbers(value: &V, numbers: &mut Vec<u32>) {
+    match value {
+        V::List(values) => values
+            .iter()
+            .for_each(|value| feature_numbers(value, numbers)),
+        V::Ptr(pointer) if pointer.obj_class() == Some("moCompFeature_c") => {
+            let number = pointer.value().and_then(|value| value.get("fid").as_int());
+            numbers.extend(number.and_then(|number| u32::try_from(number).ok()));
+        }
+        _ => {}
+    }
 }
 
 /// A macro-feature part's mesh: the vertex count twice, the vertices (u32
@@ -362,7 +404,11 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::{curve_tail_at, face_box_end, macro_mesh, macro_references_end, Reader, M12345};
+    use super::super::super::reader::Ptr;
+    use super::{
+        curve_tail_at, face_box_end, macro_mesh, macro_references_end, note_mesh_sources,
+        MeshSource, Reader, M12345, V,
+    };
     use crate::test_support::carchive::reader_over;
 
     #[test]
@@ -437,5 +483,41 @@ mod tests {
         with_bytes(&bytes, |r| assert!(curve_tail_at(r)));
         bytes[0] = 2;
         with_bytes(&bytes, |r| assert!(!curve_tail_at(r)));
+    }
+    #[test]
+    fn a_mesh_follows_the_last_feature_that_takes_it() {
+        let head = V::map([("oid", V::from(30_u32))]);
+        let part = |component| V::map([("component", component)]);
+        let named = |numbers: &[u32]| {
+            let named = numbers.iter().map(|number| {
+                V::from(Ptr::Obj {
+                    class: "moCompFeature_c".into(),
+                    value: V::map([("fid", V::from(*number)), ("ts", V::from(7_u32))]),
+                })
+            });
+            part(V::List(named.collect()))
+        };
+        let mesh = || {
+            part(V::map([(
+                "mesh",
+                V::List(vec![V::from(3_u32), V::from(1_u32)]),
+            )]))
+        };
+        for (parts, sources) in [
+            (vec![named(&[25])], vec![(30, MeshSource::Feature(25))]),
+            (
+                vec![named(&[25]), mesh()],
+                vec![(30, MeshSource::Feature(25)), (25, MeshSource::Held)],
+            ),
+            (vec![mesh()], vec![(30, MeshSource::Held)]),
+            (vec![named(&[25, 26])], vec![]),
+            (vec![named(&[])], vec![]),
+            (vec![], vec![]),
+        ] {
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            let mut r = reader_over(&ctx, &[]);
+            note_mesh_sources(&mut r, &head, &parts);
+            assert_eq!(r.mesh_sources, sources);
+        }
     }
 }

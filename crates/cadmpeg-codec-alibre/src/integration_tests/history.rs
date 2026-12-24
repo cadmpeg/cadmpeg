@@ -1251,6 +1251,43 @@ mod synthetic {
     }
 
     #[test]
+    fn a_sweep_after_only_sketches_creates_a_new_body() {
+        let mut h = history();
+        h.features.truncate(2);
+        h.features.push(feature(
+            30,
+            "path",
+            Operation::SpatialSketch(Box::new(crate::history::SpatialSketch {
+                record: 31,
+                name: "path".to_owned(),
+                entities: vec![(
+                    32,
+                    crate::history::SpatialCurve::Line {
+                        start: [0.0, 0.0, 0.0],
+                        end: [0.0, 0.0, 10.0],
+                    },
+                )],
+            })),
+        ));
+        h.features.push(feature(
+            40,
+            "S",
+            Operation::Sweep {
+                profile: 1,
+                path: vec![2],
+            },
+        ));
+        let (ir, _) = project_of(&h);
+        let FeatureOperation::Sweep(sweep) = operation(&ir, "S") else {
+            panic!("sweep");
+        };
+        assert_eq!(
+            sweep.output.boolean,
+            Some(cadmpeg_ir::design::options::Boolean::NewBody)
+        );
+    }
+
+    #[test]
     fn chamfer_distance_forms_keep_parameters_and_native_controls() {
         use cadmpeg_ir::design::ops::dressup::ChamferSize;
         for (second, angle, form) in [("$", "$", 0), ("#11", "$", 1), ("$", "#12", 2)] {
