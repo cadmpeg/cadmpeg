@@ -26,10 +26,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use crate::compact_matrix::CompactMatrix;
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::records::RseRecordTable;
-use crate::rse::{
-    DatabaseState, RecordFrameState, RecordReferenceTargets, RseInventory, SegmentBulkState,
-    SegmentKind,
-};
+use crate::rse::{DatabaseState, RecordReferenceTargets, RseInventory, SegmentKind};
 
 /// The constraint node that any kind uses.
 pub(crate) const CONSTRAINT_NODE_TYPE: [u8; 16] = [
@@ -380,17 +377,14 @@ pub(crate) fn inventory<'a>(
         if segment.kind != SegmentKind::AmDc {
             continue;
         }
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         read_segment(
             ctx,
             segment.pair.token.as_str(),
             segment.pair.token.key(),
-            segment.registry.map(|join| join.version_major),
+            segment.version_major(),
             table,
             epoch,
             &mut inventory,
@@ -511,7 +505,15 @@ fn read_segment<'a>(
         match parse_node_header(&segment, frame, epoch) {
             Ok(partial) => partials.push(partial),
             Err(error) => {
-                charge_issue(ctx, token_key.clone(), frame.ordinal, error, inventory)?;
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Assembly,
+                    token_key,
+                    frame.ordinal,
+                    "admit Inventor assembly constraint issue",
+                    error,
+                )?;
             }
         }
     }
@@ -528,7 +530,15 @@ fn read_segment<'a>(
                 return Err(error);
             }
             Err(JoinError::Record(ordinal, error)) => {
-                charge_issue(ctx, token_key.clone(), ordinal, error, inventory)?;
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Assembly,
+                    token_key,
+                    ordinal,
+                    "admit Inventor assembly constraint issue",
+                    error,
+                )?;
             }
         }
     }
@@ -550,26 +560,6 @@ fn join_error(ordinal: u32, error: CodecError) -> JoinError {
     } else {
         JoinError::Record(ordinal, error)
     }
-}
-
-fn charge_issue(
-    ctx: &DecodeContext<'_>,
-    token_key: cadmpeg_ir::ids::IdentityKey,
-    ordinal: u32,
-    error: CodecError,
-    inventory: &mut ConstraintInventory<'_>,
-) -> Result<(), CodecError> {
-    if matches!(error, CodecError::ResourceLimit(_) | CodecError::Io(_)) {
-        return Err(error);
-    }
-    ctx.charge_entities(1, "admit Inventor assembly constraint issue")?;
-    inventory.issues.push(RecordIssue {
-        family: RecordIssueFamily::Assembly,
-        segment_token: token_key,
-        record_ordinal: ordinal,
-        detail: crate::issue_detail(error)?,
-    });
-    Ok(())
 }
 
 /// Whether a type identifier is a constraint node type.

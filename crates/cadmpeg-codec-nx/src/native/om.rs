@@ -10,8 +10,10 @@ use sha2::{Digest, Sha256};
 
 use crate::container::Container;
 use crate::loss::NxLossCode;
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::graph::dependency_order;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::expr::Node;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::om::control_leading_value::ControlLeadingValue;
@@ -542,7 +544,7 @@ pub(super) fn operation_state_status_rows(
 }
 
 /// Unit declared by an NX numeric expression.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum ExpressionUnit {
     /// Model length in millimeters as stored by NX.
@@ -974,49 +976,6 @@ impl TryFrom<ExpressionWire> for ParameterFormula {
             source_offset: wire.source_offset,
         })
     }
-}
-
-pub(crate) fn evaluate_parameterized_expression(
-    expression: &str,
-    mut parameter_value: impl FnMut(&str) -> Option<f64>,
-) -> Option<FiniteReal> {
-    let bytes = expression.as_bytes();
-
-    let mut substituted = String::new();
-    let mut at = 0usize;
-    while at < bytes.len() {
-        if let Some(end) = expression_parameter_reference_end(bytes, at) {
-            let value = parameter_value(&expression[at..end])?;
-            substituted.push('(');
-            substituted.push_str(&value.to_string());
-            substituted.push(')');
-            at = end;
-        } else {
-            substituted.push(char::from(bytes[at]));
-            at += 1;
-        }
-    }
-    crate::om::evaluate_constant_expression(&substituted)
-}
-
-fn expression_parameter_reference_end(bytes: &[u8], at: usize) -> Option<usize> {
-    if bytes.get(at) != Some(&b'p')
-        || at
-            .checked_sub(1)
-            .and_then(|before| bytes.get(before))
-            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-    {
-        return None;
-    }
-    let mut end = at + 1;
-    while bytes
-        .get(end)
-        .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-    {
-        end += 1;
-    }
-    let name = std::str::from_utf8(bytes.get(at..end)?).ok()?;
-    ParameterName::<_, u32>::parse(name).map(|_| end)
 }
 
 /// Length-framed class definition from an NX OM type registry.
@@ -5034,86 +4993,50 @@ pub(super) fn expressions(
     Ok(expressions)
 }
 
+/// States for each expression the value of its formula in its declared unit.
+/// A name in a formula is the one expression that has the name in the table
+/// and the unit of the formula. An expression whose name is repeated there
+/// has no value.
 fn evaluate_expression_graphs(expressions: &mut [ParameterFormula]) {
-    struct Group {
-        count: usize,
-        value: Option<FiniteReal>,
-    }
-
-    let mut groups = BTreeMap::<(&str, &str, &ExpressionUnit), Group>::new();
-    for expression in expressions.iter() {
-        let key = (
-            expression.source_table.as_str(),
-            expression.name.as_str(),
-            &expression.unit,
-        );
-        match groups.entry(key) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Group {
-                    count: 1,
-                    value: expression.value,
-                });
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                let group = entry.get_mut();
-                group.count += 1;
-                group.value = None;
-            }
-        }
-    }
-    loop {
-        let mut changed = false;
-
-        for expression in expressions
-            .iter()
-            .filter(|expression| expression.value.is_none())
-        {
-            let key = (
-                expression.source_table.as_str(),
-                expression.name.as_str(),
-                &expression.unit,
-            );
-            if !groups
-                .get(&key)
-                .is_some_and(|group| group.count == 1 && group.value.is_none())
-            {
-                continue;
-            }
-            let evaluated = evaluate_parameterized_expression(&expression.expression, |name| {
-                let dependency = (expression.source_table.as_str(), name, &expression.unit);
-                groups
-                    .get(&dependency)
-                    .filter(|group| group.count == 1)
-                    .and_then(|group| group.value)
-                    .map(FiniteReal::get)
+    let bound = unique_index(expressions.iter().enumerate().map(|(index, expression)| {
+        let scope = (expression.source_table.as_str(), &expression.unit);
+        ((scope, expression.name.as_str()), index)
+    }));
+    let bind = |scope: usize, name: &str| {
+        let scope = &expressions[scope];
+        *bound.get(&((scope.source_table.as_str(), &scope.unit), name))?
+    };
+    let own = |index: usize| bind(index, expressions[index].name.as_str()) == Some(index);
+    let mut values = Vec::with_capacity(expressions.len());
+    let mut formulas = Vec::with_capacity(expressions.len());
+    for (index, expression) in expressions.iter().enumerate() {
+        let value = expression.value.filter(|_| own(index));
+        let formula = (value.is_none() && own(index))
+            .then(|| crate::formula::arithmetic(&expression.expression))
+            .flatten()
+            .filter(|formula| {
+                let names = formula.references();
+                names
+                    .iter()
+                    .all(|name| ParameterName::<_, u32>::parse(**name).is_some())
             });
-            if let Some(value) = evaluated {
-                if let Some(group) = groups.get_mut(&key) {
-                    group.value = Some(value);
-                }
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
+        values.push(value);
+        formulas.push(formula);
+    }
+    let needs = |index: usize| {
+        let names = formulas[index].iter().flat_map(Node::references);
+        names
+            .filter_map(|name| bind(index, name))
+            .collect::<Vec<_>>()
+    };
+    for index in dependency_order(expressions.len(), needs, |index| index) {
+        if let Some(formula) = &formulas[index] {
+            let value = crate::formula::evaluate(formula, |name| values[bind(index, name)?]);
+            values[index] = value;
         }
     }
-    let results = expressions
-        .iter()
-        .map(|expression| {
-            let key = (
-                expression.source_table.as_str(),
-                expression.name.as_str(),
-                &expression.unit,
-            );
-            groups
-                .get(&key)
-                .filter(|group| group.count == 1)
-                .and_then(|group| group.value)
-        })
-        .collect::<Vec<_>>();
-    drop(groups);
-    for (expression, value) in expressions.iter_mut().zip(results) {
+    drop(formulas);
+    for (expression, value) in expressions.iter_mut().zip(values) {
         expression.value = value;
     }
 }

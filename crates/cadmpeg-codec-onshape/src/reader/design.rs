@@ -264,34 +264,7 @@ impl<'a> Source<'a> {
     }
 
     fn hole_key(&self, key: &'static str) -> &'static str {
-        if self.kind() != Some("hole")
-            || !(features::enabled(self.record, "isV2") == Ok(true)
-                || features::value(self.record, "holeVersion") == Some("V3"))
-        {
-            return key;
-        }
-        let versioned = match key {
-            "style" => "styleV2",
-            "endStyle" => "endStyleV2",
-            "holeDiameter" => "holeDiameterV2",
-            "tapDrillDiameter" => "tapDrillDiameterV2",
-            "majorDiameter" => "majorDiameterV2",
-            "cBoreDiameter" => "cBoreDiameterV2",
-            "cBoreDepth" => "cBoreDepthV2",
-            "cSinkDiameter" => "cSinkDiameterV2",
-            "cSinkAngle" => "cSinkAngleV2",
-            "holeDepth" => "holeDepthV2",
-            "tipAngle" => "tipAngleV2",
-            "depthToTip" => "depthToTipV2",
-            "tappedDepth" => "tappedDepthV2",
-            "isTappedThrough" => "isTappedThroughV2",
-            _ => return key,
-        };
-        if features::parameter(self.record, versioned).is_ok() {
-            versioned
-        } else {
-            key
-        }
+        features::hole_key(self.record, key)
     }
 
     fn peek_tag(&self, key: &'static str) -> Option<&str> {
@@ -553,10 +526,11 @@ impl Source<'_> {
         let native = super::text(self.record, "featureId")?;
         parameter::owner(native)?;
         for &(key, role, dimension) in quantity_roles(self.record) {
-            if features::parameter(self.record, key).is_err() || !self.quantity_active(key) {
+            let row = self.hole_key(key);
+            if features::parameter(self.record, row).is_err() || !self.quantity_active(key) {
                 continue;
             }
-            let id = parameter::mint(&format!("{native}/{key}"))?;
+            let id = parameter::mint(&format!("{native}/{row}"))?;
             if history.parameters.iter().any(|known| known.id == id) {
                 continue;
             }
@@ -567,7 +541,7 @@ impl Source<'_> {
                     role
                 };
             if let Some(parameter) =
-                features::formula(self.record, self.ordinal, key, role, dimension, history)?
+                features::formula(self.record, self.ordinal, row, role, dimension, history)?
             {
                 self.parameters.push(parameter);
             }

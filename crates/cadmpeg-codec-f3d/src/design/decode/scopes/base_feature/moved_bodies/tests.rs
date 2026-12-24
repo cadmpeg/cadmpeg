@@ -11,6 +11,7 @@ fn owner(body_count: usize) -> TimelineBodyOwner {
     TimelineBodyOwner {
         record: 50,
         body_count,
+        groups_at: 0,
         reference_offset: 30,
         paired: true,
         pastes: true,

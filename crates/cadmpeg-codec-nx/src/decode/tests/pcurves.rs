@@ -214,17 +214,13 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
         ]);
 
         let range = [0.0, std::f64::consts::TAU];
-        let cone_pcurve =
-            exact_analytic_isocurve_pcurve(ctx, &ir, &cone_ellipse, &cone, range, 1.0e-12)
-                .expect("evaluation stays within session limits")
-                .expect("cone ellipse");
+        let cone_pcurve = exact_analytic_isocurve_pcurve(&ir, &cone_ellipse, &cone, range, 1.0e-12)
+            .expect("cone ellipse");
         let sphere_pcurve =
-            exact_analytic_isocurve_pcurve(ctx, &ir, &sphere_circle, &sphere, range, 1.0e-12)
-                .expect("evaluation stays within session limits")
+            exact_analytic_isocurve_pcurve(&ir, &sphere_circle, &sphere, range, 1.0e-12)
                 .expect("sphere parallel");
         let torus_pcurve =
-            exact_analytic_isocurve_pcurve(ctx, &ir, &torus_circle, &torus, range, 1.0e-12)
-                .expect("evaluation stays within session limits")
+            exact_analytic_isocurve_pcurve(&ir, &torus_circle, &torus, range, 1.0e-12)
                 .expect("torus meridian");
         assert!(matches!(sphere_pcurve, PcurveGeometry::Line(line_pcurve)
             if {

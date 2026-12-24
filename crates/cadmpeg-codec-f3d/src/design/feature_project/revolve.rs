@@ -3,6 +3,7 @@
 
 use crate::design::decode::operands::entity_selections::entity_selection_matches_curve;
 use crate::design::feature_project::unique_feature_match;
+use crate::design::geometry::sketch_geometry_parameter_range;
 use crate::design::sketches::SketchGeometry;
 use crate::ids;
 use crate::ids::native_stream;
@@ -101,20 +102,33 @@ pub(super) fn revolve_face_axis_operand<'a>(
     .then_some(operand)
 }
 
-pub(super) fn selected_revolve_profile_entities<'a>(
+/// A curve that bounds a profile, and the parameters of the part of it that
+/// does so. `None` states the whole curve.
+type ProfilePart<'a> = (
+    &'a cadmpeg_ir::design::ids::SketchEntityId,
+    Option<[f64; 2]>,
+);
+
+fn selected_revolve_profile_parts<'a>(
     profile: &'a crate::design::profiles::PlanarProfileRef,
     sketch: &'a crate::design::sketches::Sketch,
-) -> Option<Vec<&'a cadmpeg_ir::design::ids::SketchEntityId>> {
+) -> Option<Vec<ProfilePart<'a>>> {
     use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
     let mut entities = Vec::new();
     let mut add_loop = |index: u32| {
         let loop_ = sketch.profiles.get(usize::try_from(index).ok()?)?;
-        entities.extend(loop_.iter().map(|use_| &use_.entity));
+        entities.extend(loop_.iter().map(|use_| (&use_.entity, None)));
         Some(())
     };
     match profile {
         PlanarProfileRef::Sketch(_) => {
-            entities.extend(sketch.profiles.iter().flatten().map(|use_| &use_.entity));
+            entities.extend(
+                sketch
+                    .profiles
+                    .iter()
+                    .flatten()
+                    .map(|use_| (&use_.entity, None)),
+            );
         }
         PlanarProfileRef::SketchProfiles { profiles, .. } => {
             for index in profiles {
@@ -124,31 +138,23 @@ pub(super) fn selected_revolve_profile_entities<'a>(
         PlanarProfileRef::SketchRegions { regions, .. } => {
             for region in regions {
                 if let SketchProfileRegion::Loops { loops } = region {
-                    add_loop(loops.outer())?;
-                    for index in loops.holes() {
-                        add_loop(*index)?;
+                    for index in loops.indices() {
+                        add_loop(index)?;
                     }
                 }
             }
             for region in regions {
-                if let SketchProfileRegion::Trimmed {
-                    outer_boundary,
-                    hole_boundaries,
-                } = region
-                {
-                    entities.extend(
-                        outer_boundary
-                            .iter()
-                            .chain(hole_boundaries.iter().flatten())
-                            .map(|use_| &use_.entity),
-                    );
-                }
+                entities.extend(
+                    region
+                        .trimmed_uses()
+                        .map(|use_| (&use_.entity, Some(use_.parameter_range.endpoints()))),
+                );
             }
         }
         PlanarProfileRef::SketchEntities {
             entities: selected, ..
         } => {
-            entities.extend(selected.iter());
+            entities.extend(selected.iter().map(|entity| (entity, None)));
         }
         _ => return None,
     }
@@ -169,11 +175,11 @@ pub(crate) fn runs_against(
     (linear_tolerance, angular_tolerance): (f64, f64),
 ) -> Option<bool> {
     let mut points = Vec::new();
-    for entity_id in selected_revolve_profile_entities(profile, sketch)? {
+    for (entity_id, piece) in selected_revolve_profile_parts(profile, sketch)? {
         let entity = sketch_entities
             .iter()
             .find(|entity| entity.id() == entity_id)?;
-        points.extend(placed_sample_points(sketch, entity)?);
+        points.extend(placed_sample_points(sketch, entity, piece)?);
     }
     runs_against_plane(
         (axis_origin, direction),
@@ -184,10 +190,12 @@ pub(crate) fn runs_against(
     )
 }
 
-/// The sample points of a curve of `sketch`, in model space.
+/// The sample points of the part `piece` of a curve of `sketch`, or of the
+/// whole curve, in model space.
 fn placed_sample_points(
     sketch: &crate::design::sketches::Sketch,
     entity: &crate::design::sketches::SketchEntity,
+    piece: Option<[f64; 2]>,
 ) -> Option<Vec<Point3>> {
     let crate::design::sketches::SketchFrame {
         origin,
@@ -202,7 +210,7 @@ fn placed_sample_points(
             .translated(u_axis, point.u)
             .translated(v_axis, point.v)
     };
-    let points = revolve_profile_sample_points(&entity.geometry);
+    let points = revolve_profile_sample_points(&entity.geometry, piece);
     Some(points.into_iter().map(placed).collect())
 }
 
@@ -219,7 +227,7 @@ pub(crate) fn leans_against<'a>(
     let normal = sketch.frame.normal.get();
     let (mut against, mut along) = (0_usize, 0_usize);
     for curve in curves {
-        let points = placed_sample_points(sketch, curve)?;
+        let points = placed_sample_points(sketch, curve, None)?;
         match runs_against_plane(axis, normal, points, reversed, tolerances) {
             Some(true) => against += 1,
             Some(false) => along += 1,
@@ -262,33 +270,42 @@ pub(crate) fn runs_against_plane(
     Some(positive_side? == reversed)
 }
 
-/// Sketch points that lie on a profile curve or, for a closed conic, inside
-/// it. A revolve profile does not cross its axis, so each of them names the
-/// profile side. Other curve kinds contribute no point.
-pub(super) fn revolve_profile_sample_points(
-    geometry: &crate::design::sketches::SketchGeometry,
+/// Sketch points that show on which side of an axis the part `piece` of a
+/// profile curve lies, or the whole curve: the ends and the middle of the
+/// part, which can end on the axis, and the center of a whole circle. Curves
+/// other than lines, arcs and circles contribute no point.
+fn revolve_profile_sample_points(
+    geometry: &SketchGeometry,
+    piece: Option<[f64; 2]>,
 ) -> Vec<cadmpeg_ir::math::Point2> {
     use cadmpeg_ir::math::Point2;
 
-    match geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => vec![start.get(), end.get()],
-        SketchGeometry::Curve(PlanarCurve::Arc {
-            center,
-            radius,
-            start: start_angle,
-            end: end_angle,
-        }) => [start_angle, end_angle]
-            .into_iter()
-            .map(|angle| {
-                Point2::new(
-                    center.u + radius.get() * angle.get().cos(),
-                    center.v + radius.get() * angle.get().sin(),
-                )
-            })
-            .collect(),
-        SketchGeometry::Curve(PlanarCurve::Circle { center, .. }) => vec![center.get()],
-        _ => Vec::new(),
+    let SketchGeometry::Curve(curve) = geometry else {
+        return Vec::new();
+    };
+    if let (PlanarCurve::Circle { center, .. }, None) = (curve, piece) {
+        return vec![center.get()];
     }
+    let Some([start, end]) = piece.or_else(|| sketch_geometry_parameter_range(geometry)) else {
+        return Vec::new();
+    };
+    let point = |at: f64| match curve {
+        PlanarCurve::Line { start, end } => Some(Point2::new(
+            start.u + at * (end.u - start.u),
+            start.v + at * (end.v - start.v),
+        )),
+        PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. } => {
+            Some(Point2::new(
+                center.u + radius.get() * at.cos(),
+                center.v + radius.get() * at.sin(),
+            ))
+        }
+        _ => None,
+    };
+    [start, (start + end) * 0.5, end]
+        .into_iter()
+        .filter_map(point)
+        .collect()
 }
 
 /// The axis of the analytic face that an axis operand selects in the history.

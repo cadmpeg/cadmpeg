@@ -10,11 +10,11 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions, Decoded};
 use crate::container::InventorContainer;
 use crate::decode::rse_native_projection;
 use crate::decode::{
-    admit_assembly_placement, admit_kernel_annotation, decode_container, project_preview_asset,
-    project_property_set_issue, project_protein_records, project_protein_state,
-    project_root_product, project_ufrx_embedded_reference, project_ufrx_external_reference,
-    project_ufrx_model_state, project_ufrx_occurrence, project_ufrx_representation,
-    project_ufrx_state, property_set_name, structural_issue, AnnotationStreams, Rejections,
+    admit_assembly_placement, decode_container, project_preview_asset, project_property_set_issue,
+    project_protein_records, project_protein_state, project_root_product,
+    project_ufrx_embedded_reference, project_ufrx_external_reference, project_ufrx_model_state,
+    project_ufrx_occurrence, project_ufrx_representation, project_ufrx_state, property_set_name,
+    structural_issue, Rejections,
 };
 
 use crate::assembly::{AssemblyInventory, AssemblyOccurrence, AssemblyPlacement};
@@ -234,40 +234,6 @@ fn root_product_has_the_root_identity() {
     )
     .expect("admitted root product");
     assert_eq!(product.id.as_str(), "inventor:document:product#root");
-}
-
-#[test]
-fn kernel_annotation_is_admitted() {
-    let record = cadmpeg_asm::brep::annotations::AnnotationRecord {
-        id: cadmpeg_ir::ids::Identity::new("inventor:asm:body#one").expect("identity grammar"),
-        stream: "carrier".into(),
-        offset: 7,
-        tag: cadmpeg_asm::brep::annotations::AnnotationTag::ProceduralSurface,
-        derived_fields: vec!["definition.surface"],
-    };
-    admit_kernel_annotation(
-        &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
-        &mut AnnotationStreams::default(),
-        &record,
-    )
-    .expect("admitted annotation");
-}
-
-#[test]
-fn annotations_of_one_kernel_stream_share_its_stream_name() {
-    let mut streams = AnnotationStreams::default();
-    let names = ["a", "a", "b", "a"].map(|stream| {
-        streams
-            .handle(stream)
-            .expect("stream name")
-            .name()
-            .as_str()
-            .to_owned()
-    });
-    assert_eq!(
-        names,
-        ["inventor:a", "inventor:a", "inventor:b", "inventor:a"]
-    );
 }
 
 #[test]

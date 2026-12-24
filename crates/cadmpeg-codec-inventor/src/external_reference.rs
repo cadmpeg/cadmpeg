@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded `UFRxDoc` document and external-reference inventory.
 
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{CompoundSnapshot, CompoundStreamId};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
+use crate::container::streams::stream_part;
 use crate::rse::DocumentKind;
 
 #[derive(Debug)]
@@ -224,21 +226,27 @@ pub(crate) struct InventorEmbeddedReference<'a> {
 pub(crate) fn parse<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &CompoundSnapshot<'a>,
-    streams: &mut crate::container::streams::Streams<'a>,
+    streams: &mut StreamLedger<'a>,
     document_kind: &DocumentKind,
 ) -> Result<UfrxState<'a>, CodecError> {
     let Some(stream) = snapshot.stream("UFRxDoc") else {
         return Ok(UfrxState::Absent);
     };
     let mut unsupported = None;
-    let read = streams.read(ctx, snapshot, stream, "ufrx-stream", |source| {
-        let document = parse_stream(ctx, source, stream.id(), document_kind);
-        if matches!(&document, Err(CodecError::NotImplemented(_))) {
-            let (schema, section_versions) = parse_schema_table(source)?;
-            unsupported = Some((source, schema, section_versions));
-        }
-        document
-    });
+    let read = streams.read(
+        ctx,
+        snapshot,
+        stream,
+        stream_part(stream, "ufrx-stream"),
+        |source| {
+            let document = parse_stream(ctx, source, stream.id(), document_kind);
+            if matches!(&document, Err(CodecError::NotImplemented(_))) {
+                let (schema, section_versions) = parse_schema_table(source)?;
+                unsupported = Some((source, schema, section_versions));
+            }
+            document
+        },
+    )?;
     Ok(match (read, unsupported) {
         (Ok(document), _) => UfrxState::Parsed(Box::new(document)),
         (Err(CodecError::NotImplemented(detail)), Some((source, schema, section_versions))) => {
@@ -1478,6 +1486,7 @@ mod tests {
     };
     use crate::rse::DocumentKind;
     use crate::test_support::truncation::{displayed_truncation, located_truncation};
+    use cadmpeg_container::compound::ledger::StreamLedger;
     use cadmpeg_container::compound::CompoundSnapshot;
     use cadmpeg_core::decode::{DecodeContext, View};
     use cadmpeg_core::CodecError;
@@ -1508,7 +1517,7 @@ mod tests {
             super::parse(
                 &setup,
                 &snapshot,
-                &mut crate::container::streams::Streams::default(),
+                &mut StreamLedger::default(),
                 &DocumentKind::Part
             )
             .expect("malformed UFRx remains an inventory state"),

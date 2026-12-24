@@ -255,6 +255,33 @@ fn numerical_seventh_short_witnessed_arc_retains_its_sweep() {
 }
 
 #[test]
+fn a_closed_ellipse_edge_spans_one_turn_from_its_vertex() {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+
+    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
+        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            1.0,
+        )
+        .expect("valid test ellipse"),
+    ));
+    let vertex = Point3::new(0.0, 1.0, 0.0);
+    let witness = Point3::new(0.0, -1.0, 0.0);
+    assert_eq!(
+        crate::families::standard::decode::edge_geometry::standard_analytic_curve_parameter_range(
+            &geometry,
+            vertex,
+            vertex,
+            Some(witness)
+        ),
+        Some([FRAC_PI_2, FRAC_PI_2 + TAU])
+    );
+}
+
+#[test]
 fn sphere_section_circle_attaches_one_curve() {
     let mut ir = CadIr::empty();
     let surface_id = SurfaceId::mint("catia:test:surface#sphere-0").expect("identity grammar");

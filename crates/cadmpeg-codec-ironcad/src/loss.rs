@@ -18,12 +18,17 @@ pub(crate) enum IronCadLossCode {
     KernelDialectUnverified,
     DialectLayerCollision,
     ParasolidBodyPartial,
+    ParasolidAttributeUnresolved,
     BodyRecordsRetained,
     BodyExtensionsRetained,
     BodyPartitionUnread,
     FeatureShapeRetained,
     FaceBoundaryUnstated,
     SurfaceUntyped,
+    CurveUndecoded,
+    CurveApproximated,
+    PcurveUndecoded,
+    UseCurveIntervalInvalid,
     HelixAxisAssumed,
     PlacementBoundByOrder,
     PlacementBoundByIdentity,
@@ -72,6 +77,10 @@ impl IronCadLossCode {
                 "body.parasolid-partial",
                 LossTaxonomy::GeometryNotTransferred,
             ),
+            Self::ParasolidAttributeUnresolved => (
+                "metadata.attribute-unresolved",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::BodyRecordsRetained => ("body.records-retained", LossTaxonomy::RecordNotTyped),
             Self::BodyExtensionsRetained => (
                 "body.extensions-retained",
@@ -90,6 +99,22 @@ impl IronCadLossCode {
                 LossTaxonomy::TopologyNotTransferred,
             ),
             Self::SurfaceUntyped => ("surface.untyped", LossTaxonomy::GeometryNotTransferred),
+            Self::CurveUndecoded => (
+                "geometry.procedural-curve-undecoded",
+                LossTaxonomy::ProceduralReduced,
+            ),
+            Self::CurveApproximated => (
+                "geometry.procedural-curve-approximated",
+                LossTaxonomy::ProceduralReduced,
+            ),
+            Self::PcurveUndecoded => (
+                "geometry.pcurve-undecoded",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::UseCurveIntervalInvalid => (
+                "geometry.use-curve-interval-invalid",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::HelixAxisAssumed => (
                 "geometry.helix-axis-assumed",
                 LossTaxonomy::DecodeDiagnostic,

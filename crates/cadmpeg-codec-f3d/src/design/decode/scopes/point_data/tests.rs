@@ -10,7 +10,6 @@ use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_geometry::DesignWorkPointRule;
 use crate::test_support::lp_utf16;
-use std::collections::HashMap;
 
 /// The `WorkPoint` construction of `scope` when the segment names no types.
 fn untyped_work_point(
@@ -21,7 +20,7 @@ fn untyped_work_point(
         bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(bytes),
         scope,
-        &HashMap::new(),
+        &crate::design::decode::meta::StreamTypes::default(),
     )
 }
 
@@ -163,7 +162,7 @@ fn work_point_reads_the_class_version_its_type_table_stores() {
         &bytes,
         &records,
         &scope,
-        &HashMap::from([(55, (POINT_DATA_TYPE_GUID, 2))]),
+        &crate::design::decode::meta::StreamTypes::from_iter([(55, (POINT_DATA_TYPE_GUID, 2))]),
     )
     .expect("work point frame");
     assert_eq!(
@@ -178,7 +177,7 @@ fn work_point_reads_the_class_version_its_type_table_stores() {
             &bytes,
             &records,
             &scope,
-            &HashMap::from([(55, (POINT_DATA_TYPE_GUID, 0))])
+            &crate::design::decode::meta::StreamTypes::from_iter([(55, (POINT_DATA_TYPE_GUID, 0))])
         )
         .map(|frame| frame.position_offset),
         Some(u64_from_index(position_at))
@@ -189,7 +188,7 @@ fn work_point_reads_the_class_version_its_type_table_stores() {
             &bytes,
             &records,
             &scope,
-            &HashMap::from([(9, (POINT_DATA_TYPE_GUID, 0))])
+            &crate::design::decode::meta::StreamTypes::from_iter([(9, (POINT_DATA_TYPE_GUID, 0))])
         ),
         untyped_work_point(&bytes, &scope)
     );
@@ -209,7 +208,7 @@ fn work_point_position_does_not_depend_on_the_segment_local_class_tag() {
             &bytes,
             &records,
             &scope,
-            &HashMap::from([(55, (POINT_DATA_TYPE_GUID, 2))]),
+            &crate::design::decode::meta::StreamTypes::from_iter([(55, (POINT_DATA_TYPE_GUID, 2))]),
         )
         .unwrap_or_else(|| panic!("class tag {class_tag}"));
         assert_eq!(
@@ -272,7 +271,10 @@ fn work_point_rejects_a_registered_entity_of_another_type() {
             &bytes,
             &records,
             &scope,
-            &HashMap::from([(55, ("A0A15D26-1F3B-4120-A3F1-9CDDA189AB74", 2))])
+            &crate::design::decode::meta::StreamTypes::from_iter([(
+                55,
+                ("A0A15D26-1F3B-4120-A3F1-9CDDA189AB74", 2)
+            )])
         ),
         None
     );
@@ -289,7 +291,10 @@ fn work_point_rejects_a_registered_version_whose_members_are_not_known() {
                 &bytes,
                 &records,
                 &scope,
-                &HashMap::from([(55, (POINT_DATA_TYPE_GUID, version))]),
+                &crate::design::decode::meta::StreamTypes::from_iter([(
+                    55,
+                    (POINT_DATA_TYPE_GUID, version),
+                )]),
             )
             .map(|frame| frame.position_offset),
             position_offset
