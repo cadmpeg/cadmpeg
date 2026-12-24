@@ -506,8 +506,9 @@ fn a_partial_shell_recipe_does_not_claim_a_wall_dispute() {
         thickness_offset: 0,
         outward: false,
         outward_offset: 0,
-        wall_slots: None,
-        prefix_flag: None,
+        tangent_chain: false,
+        rounded_corners: None,
+        outside: None,
         group_record_index: None,
         auxiliary_references: Vec::new(),
     });
@@ -568,8 +569,9 @@ fn shell_wall_selection_binds_only_unresolved_groups() {
         thickness_offset: 0,
         outward: false,
         outward_offset: 0,
-        wall_slots: None,
-        prefix_flag: None,
+        tangent_chain: false,
+        rounded_corners: None,
+        outside: None,
         group_record_index: None,
         auxiliary_references: Vec::new(),
     });

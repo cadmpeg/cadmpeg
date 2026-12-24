@@ -820,7 +820,7 @@ fn push_occurrence(
         .push(occurrence.id.clone());
     ir.model.occurrences.push(occurrence);
     ctx.admit_entities(
-        u64_from_index(ir.model.entity_count()),
+        u64_from_index(ir.entity_count()),
         admitted,
         "admit XT assembly occurrences",
     )

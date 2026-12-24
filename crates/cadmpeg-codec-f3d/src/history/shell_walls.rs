@@ -115,11 +115,11 @@ fn find_shell_wall_selection(
         return None;
     };
     let inside = stored.thickness.get();
-    let outside = stored
-        .wall_slots
+    if stored
+        .outside
         .as_ref()
-        .and_then(|slots| slots.outside.as_ref());
-    if outside.is_some_and(|outside| outside.thickness.get().to_bits() != inside.to_bits()) {
+        .is_some_and(|outside| outside.thickness.get().to_bits() != inside.to_bits())
+    {
         return None;
     }
     let stream = native_stream(&scope.id)?;

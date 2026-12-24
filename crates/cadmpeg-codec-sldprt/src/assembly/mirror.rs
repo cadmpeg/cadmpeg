@@ -9,8 +9,6 @@
 //! result does not join is a native operation. A joined mirror whose plane,
 //! orientation code, or placements do not read is unresolved.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{Construction, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -18,7 +16,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, 
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::assembly::{
-    MirrorComponents, MirrorOrientation, MirrorResult, MirrorReversal,
+    mirrored_placement, MirrorComponents, MirrorOrientation, MirrorResult, MirrorReversal,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{
@@ -53,10 +51,11 @@ const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 const EPS_PLANE_FRAME: f64 = 1e-9;
 /// Largest admitted distance in metres of the frame origin from the plane.
 const EPS_PLANE_OFFSET_METRES: f64 = 1e-9;
-/// Largest admitted error of a rotation entry of a derived result placement.
+/// Largest admitted distance between a stored axis of a result placement and
+/// the derived one, as a fraction of its length.
 const EPS_RESULT_ROTATION: f64 = 1e-9;
-/// Largest admitted part in millimetres of a result translation that the
-/// plane and orientation cannot produce.
+/// Largest admitted distance in millimetres of a stored result translation
+/// from the derived one.
 const EPS_RESULT_TRANSLATION: f64 = 1e-6;
 
 /// A component instance that the root model places.
@@ -293,55 +292,17 @@ fn reversal_of(code: u16) -> Option<MirrorReversal> {
     }
 }
 
-/// Whether `result` is `seed` reflected in `plane` and then reversed along
-/// `reversed`, an axis of the seed's own frame, through a point the placements
-/// do not state. For one reversed axis, that point moves the result only
-/// along that axis; for all three, it can move the result in any direction.
+/// Whether `result` is the copy of `seed` that `orientation` states across
+/// `plane`.
 fn is_mirror_copy(
     plane: &PlaneValue,
-    reversed: MirrorReversal,
+    orientation: &MirrorOrientation,
     seed: Transform,
     result: Transform,
 ) -> bool {
-    let normal = Vector3::from(plane.normal);
-    let n = [normal.x, normal.y, normal.z];
-    let origin = plane.origin.get();
-    let origin = [origin.x, origin.y, origin.z];
-    let seed = seed.affine_rows();
-    let result = result.affine_rows();
-    let column =
-        |rows: &[[f64; 4]; 3], index: usize| [rows[0][index], rows[1][index], rows[2][index]];
-    let reflect = |v: [f64; 3]| {
-        let along = 2.0 * dot(n, v);
-        [0, 1, 2].map(|i| v[i] - along * n[i])
-    };
-    let signs = match reversed {
-        MirrorReversal::X => [-1.0, 1.0, 1.0],
-        MirrorReversal::Y => [1.0, -1.0, 1.0],
-        MirrorReversal::Z => [1.0, 1.0, -1.0],
-        MirrorReversal::All => [-1.0, -1.0, -1.0],
-    };
-    let rotation = (0..3).all(|axis| {
-        let expected = reflect(column(&seed, axis)).map(|value| value * signs[axis]);
-        let stored = column(&result, axis);
-        (0..3).all(|i| near(stored[i], expected[i], EPS_RESULT_ROTATION))
-    });
-    if !rotation {
-        return false;
-    }
-    let from_plane = [0, 1, 2].map(|i| column(&seed, 3)[i] - origin[i]);
-    let reflected = reflect(from_plane);
-    let delta = [0, 1, 2].map(|i| column(&result, 3)[i] - origin[i] - reflected[i]);
-    let axis = match reversed {
-        MirrorReversal::X => 0,
-        MirrorReversal::Y => 1,
-        MirrorReversal::Z => 2,
-        MirrorReversal::All => return true,
-    };
-    let axis = column(&result, axis);
-    let along = dot(delta, axis);
-    let across = [0, 1, 2].map(|i| delta[i] - along * axis[i]);
-    dot(across, across).sqrt() <= EPS_RESULT_TRANSLATION
+    mirrored_placement(plane, Some(orientation), seed, result).is_some_and(|placement| {
+        result.agrees_with(placement, EPS_RESULT_TRANSLATION, EPS_RESULT_ROTATION)
+    })
 }
 
 /// The operands of the mirror `listed`, or why they are not stated. A result
@@ -382,15 +343,16 @@ fn operands(
     let orientation = if result.model == seed.model {
         let reversed =
             reversal_of(record.code).ok_or(Untyped::Unread("its orientation code is not known"))?;
-        if !is_mirror_copy(&plane, reversed, seed.transform, result.transform) {
+        let orientation = MirrorOrientation::SeedAxes {
+            reversed,
+            about: None,
+        };
+        if !is_mirror_copy(&plane, &orientation, seed.transform, result.transform) {
             return Err(Untyped::Unread(
                 "the stored placements do not agree with its plane and orientation",
             ));
         }
-        Some(MirrorOrientation::SeedAxes {
-            reversed,
-            about: None,
-        })
+        Some(orientation)
     } else {
         None
     };
@@ -412,14 +374,7 @@ fn operands(
             picks: Picks::Named(Members::new(vec![pick]).map_err(Untyped::Unread)?),
             native: None,
         },
-        plane: Construction {
-            inputs: Vec::new(),
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved: Some(plane),
-            resolved_in: BTreeMap::new(),
-        },
+        plane: Construction::new(Vec::new(), Some(plane)),
         results: vec![MirrorResult {
             occurrence: result.occurrence.clone(),
             orientation,
