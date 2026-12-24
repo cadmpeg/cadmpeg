@@ -16,8 +16,8 @@ use cadmpeg_ir::design::selection::OrderedSelection;
 
 use crate::design::operand::ReadSelection;
 use crate::design::pattern::{
-    ReadLayout, ReadLinear, ReadPattern, ReadPolar, ReadReference, ReadSeeds, ReadSpacing,
-    ReadStage,
+    ReadLayout, ReadLinear, ReadMember, ReadPattern, ReadPolar, ReadReference, ReadSeeds,
+    ReadSpacing, ReadStage,
 };
 
 use super::{
@@ -67,21 +67,19 @@ pub(super) fn state(
     };
     let mut layout = Layout {
         stating,
-        bind: !matches!(read.layout, ReadLayout::Stages(_)),
+        member: None,
         center,
         dropped: &mut dropped,
         unstated: !read.mode_is_read,
     };
     let stated = match &read.layout {
         ReadLayout::Single(stage) => widened(layout.stage(stage)?),
-        ReadLayout::Stages(stages) => {
-            layout
-                .dropped
-                .push("composite stage parameter relationships");
-            let mut stages = stages
-                .iter()
-                .map(|stage| layout.stage(stage))
-                .collect::<Option<Vec<_>>>()?;
+        ReadLayout::Stages(members) => {
+            let mut stages = Vec::new();
+            for member in members {
+                layout.member = Some(member);
+                stages.push(layout.stage(&member.stage)?);
+            }
             match stages.len() {
                 1 => widened(stages.remove(0)),
                 _ => PatternLayout::Composite(stages),
@@ -159,9 +157,9 @@ enum Center {
 /// A layout, and what its statement drops.
 struct Layout<'a> {
     stating: &'a Stating<'a>,
-    /// Its values are properties of the pattern. Those of a multi-transform
-    /// are properties of its stages, which are no features.
-    bind: bool,
+    /// The transformation of a multi-transform whose properties hold the
+    /// values. `None` where they are properties of the pattern.
+    member: Option<&'a ReadMember>,
     center: Center,
     dropped: &'a mut Vec<&'static str>,
     /// An operand that the pattern needs is stated nowhere.
@@ -352,37 +350,42 @@ impl Layout<'_> {
         })
     }
 
-    /// The parameter `name` of the pattern, where it holds a number.
+    /// The object whose properties hold the values, as its parameters are
+    /// indexed.
+    fn holder(&self) -> &FeatureId {
+        self.member
+            .map_or(self.stating.feature, |member| &member.feature)
+    }
+
+    /// The parameter `name` of the object, where it holds a number.
     fn parameter(&self, name: &str) -> Option<&DesignParameter> {
         self.stating
-            .parameter(name)
+            .context
+            .parameters
+            .get(&(self.holder(), name))?
+            .first()
+            .copied()
             .filter(|parameter| matches!(parameter.value, Some(ParameterValue::Number(_))))
     }
 
     /// The value the parameter `name` holds, and `value` where there is none.
     fn held<Q>(&self, name: &str, value: Q) -> Dimension<Q> {
         self.parameter(name)
-            .filter(|_| self.bind)
             .map_or(Dimension::Literal(value), |parameter| {
                 Dimension::Parameter(parameter.id.clone())
             })
     }
 
     fn dimension<Q>(&self, name: &str, value: Q, number: f64) -> Dimension<Q> {
-        if self.bind {
-            self.stating.dimension(name, value, number)
-        } else {
-            Dimension::Literal(value)
-        }
+        let parameters = self.stating.context.parameters;
+        super::dimension(self.holder(), parameters, name, value, number)
     }
 
     /// The true flag that reverses the run whose properties end with `suffix`.
     fn reversal(&self, suffix: &str) -> Dimension<bool> {
-        if self.bind {
-            self.stating.flag(&format!("Reversed{suffix}"), true)
-        } else {
-            Dimension::Literal(true)
-        }
+        let name = format!("Reversed{suffix}");
+        let parameters = self.stating.context.parameters;
+        super::flag(self.holder(), parameters, &name, true)
     }
 
     /// The reference of a run, with `relation` to the line it selects.
@@ -404,7 +407,7 @@ impl Layout<'_> {
             Some(read) => self.stating.ordered_selection(read),
             None => unread(None, &self.stating.anchor),
         };
-        if !self.bind {
+        if self.member.is_some() {
             selection.native = None;
         }
         selection

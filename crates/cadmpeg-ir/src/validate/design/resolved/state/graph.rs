@@ -16,7 +16,7 @@ use cadmpeg_core::CodecError;
 
 use super::super::{records, Located};
 use crate::document::Topology;
-use crate::index::identities::IdentitySet;
+use crate::index::identities::{FlatStrMap, IdentitySet};
 use crate::index::{FastBuildHasher, ModelIndex};
 
 /// The records whose references one fork reads.
@@ -27,7 +27,7 @@ pub(in crate::validate::design::resolved) struct RefGraph<'a> {
     records: Vec<&'a str>,
     /// The ids that records reference and no record holds.
     others: Vec<Box<str>>,
-    index: HashMap<&'a str, u32, FastBuildHasher>,
+    index: FlatStrMap<'a, u32>,
     /// The first slot of each `Topology`, by its address.
     starts: HashMap<usize, u32, FastBuildHasher>,
     /// The record of each slot, and the index of its id.
@@ -96,20 +96,9 @@ impl<'a> RefGraph<'a> {
             CodecError::malformed("resolved states hold too many records to index")
         })?;
         let workers = cadmpeg_core::parallelism();
-        let mut seen: std::collections::HashSet<&'a str, FastBuildHasher> =
-            std::collections::HashSet::with_capacity_and_hasher(
-                names.len(),
-                FastBuildHasher::default(),
-            );
-        let mut records: Vec<&'a str> = names
-            .iter()
-            .copied()
-            .filter(|&id| seen.insert(id))
-            .collect();
-        drop(seen);
+        let mut records = names.clone();
         parallel_sort_dedup_strs(&mut records, workers);
-        let mut index =
-            HashMap::with_capacity_and_hasher(records.len(), FastBuildHasher::default());
+        let mut index = FlatStrMap::with_capacity(records.len());
         for (at, &id) in (0_u32..).zip(&records) {
             index.insert(id, at);
         }
@@ -294,10 +283,18 @@ pub(in crate::validate::design::resolved) fn test_parallel_sort_dedup_strs(
 #[cfg(test)]
 pub(in crate::validate::design::resolved) fn test_parallel_map_own(
     names: &[&str],
-    index: &HashMap<&str, u32, FastBuildHasher>,
+    index: &FlatStrMap<'_, u32>,
     workers: usize,
 ) -> Vec<u32> {
     parallel_map_own(names, index, workers)
+}
+
+#[cfg(test)]
+pub(in crate::validate::design::resolved) fn test_merge_dedup_strs<'a>(
+    left: &[&'a str],
+    right: &[&'a str],
+) -> Vec<&'a str> {
+    merge_dedup_strs(left, right)
 }
 
 #[cfg(test)]
@@ -344,11 +341,24 @@ fn parallel_sort_dedup_strs<'a>(records: &mut Vec<&'a str>, workers: usize) {
     *records = runs.pop().unwrap_or_default();
 }
 
+fn common_prefix_len(a: &[u8], b: &[u8]) -> usize {
+    a.iter().zip(b).take_while(|(x, y)| x == y).count()
+}
+
 fn merge_dedup_strs<'a>(left: &[&'a str], right: &[&'a str]) -> Vec<&'a str> {
+    let (Some(&l_first), Some(&l_last)) = (left.first(), left.last()) else {
+        return right.to_vec();
+    };
+    let (Some(&r_first), Some(&r_last)) = (right.first(), right.last()) else {
+        return left.to_vec();
+    };
+    let lcp = common_prefix_len(l_first.as_bytes(), l_last.as_bytes());
+    let lcp = common_prefix_len(&l_first.as_bytes()[..lcp], r_first.as_bytes());
+    let lcp = common_prefix_len(&l_first.as_bytes()[..lcp], r_last.as_bytes());
     let mut out = Vec::with_capacity(left.len() + right.len());
     let (mut li, mut ri) = (0_usize, 0_usize);
     while li < left.len() && ri < right.len() {
-        let next = match left[li].cmp(right[ri]) {
+        let next = match left[li].as_bytes()[lcp..].cmp(&right[ri].as_bytes()[lcp..]) {
             std::cmp::Ordering::Less => {
                 let val = left[li];
                 li += 1;
@@ -374,16 +384,12 @@ fn merge_dedup_strs<'a>(left: &[&'a str], right: &[&'a str]) -> Vec<&'a str> {
     out
 }
 
-fn parallel_map_own(
-    names: &[&str],
-    index: &HashMap<&str, u32, FastBuildHasher>,
-    workers: usize,
-) -> Vec<u32> {
+fn parallel_map_own(names: &[&str], index: &FlatStrMap<'_, u32>, workers: usize) -> Vec<u32> {
     let mut own = Vec::with_capacity(names.len());
     own.extend(
         Schedule::at_once(workers)
             .when(names.len() >= 8192)
-            .map_chunks(names, 4096, |id| index[id]),
+            .map_chunks(names, 4096, |id| index.get(id).copied().unwrap_or(0)),
     );
     own
 }

@@ -657,6 +657,19 @@ fn prototype_close_gap_keeps_a_positional_row_before_the_next_named_header() {
 }
 
 #[test]
+fn prototype_scalar_body_of_unknown_length_ends_at_its_compound_close() {
+    // `local_sys` declares twelve slots and stores fewer that decode, so its
+    // slots do not state where it ends. The rows after its close are the
+    // frame's, up to the next named field.
+    let payload = b"srf_array\0\xf8\x02srf_prim_ptr(plane)\0\xe3\
+        \xe0\x02local_sys\0\xf9\x04\x03\x18\xe4\xf1\xf7\x0f\xe3\
+        \x07\x22\x04\x01\x00\x09\xe3\x09\x22\x04\x01\x00\x00\
+        \xe0\x01topol_ref_data\0\x00";
+    let ids: Vec<u32> = rows(payload).iter().map(|row| row.id).collect();
+    assert_eq!(ids, [7, 9]);
+}
+
+#[test]
 fn lone_control_byte_feat_id_outside_a_prototype_still_decodes_a_row() {
     let payload = b"srf_array\0\xf8\x01\x07\x22\xe1\x01\x06\x00";
     let decoded = rows(payload);

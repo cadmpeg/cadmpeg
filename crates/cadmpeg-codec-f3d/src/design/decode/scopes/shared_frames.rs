@@ -188,7 +188,8 @@ pub(in crate::design::decode) fn marked_record_reference(bytes: &[u8], at: usize
     View::u32_le_at(bytes, at + 1)
 }
 
-pub(super) const PADDING_LEN: usize = 4;
+/// Width of a field that the writer of a set leaves unset.
+pub(super) const UNSET_LEN: usize = 4;
 
 /// A nullable reference of a treatment set frame.
 #[derive(Clone, Copy)]
@@ -244,9 +245,9 @@ impl Members<'_> {
         (0..count).map(|_| self.reference()?.record()).collect()
     }
 
-    /// Whether four padding bytes hold a value.
-    pub(super) fn padding(&mut self) -> Option<bool> {
-        Some(self.0.take(PADDING_LEN)?.iter().any(|byte| *byte != 0))
+    /// Passes a field that the writer leaves unset.
+    pub(super) fn unset(&mut self) -> Option<()> {
+        self.0.take(UNSET_LEN).map(|_| ())
     }
 }
 

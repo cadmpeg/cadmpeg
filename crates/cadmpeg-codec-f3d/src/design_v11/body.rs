@@ -261,14 +261,16 @@ impl<'a> Source<'a> {
         self.inferred_form(operation, Some(disagreement))
     }
 
-    /// The form that the bodies the feature makes, or else its result
-    /// operation, imply, charged as an inference with `disagreement` named.
+    /// The form of the bodies that the feature makes, or else the one that its
+    /// result operation implies. The bodies state the form. A form against a
+    /// `disagreement`, or from the operation, is charged as an inference.
     fn inferred_form(
         &mut self,
         operation: DesignExtrudeOperation,
         disagreement: Option<String>,
     ) -> Option<BodyForm> {
         let (form, source) = match self.read.form(self.scope) {
+            Some(form) if disagreement.is_none() => return Some(form),
             Some(form) => (form, "the bodies that the feature makes"),
             None if operation != DesignExtrudeOperation::NewBody => {
                 (BodyForm::Solid, "the result operation")
@@ -682,6 +684,7 @@ pub(super) fn project(
                     format!("the one number of the selection at record {record} names a design object and an edge or a face of the state before the feature; it is read as the design object (DR-4274)"),
                 );
             }
+            super::profile_operands::charge(&mut source);
             losses.append(&mut source.assumed);
             if !selected.native.is_empty() {
                 native.insert(feature.id.clone());

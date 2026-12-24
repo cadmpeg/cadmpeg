@@ -143,7 +143,7 @@ impl Bijection {
 pub struct IdentityMap<'ctx> {
     map: Box<MapFn<'ctx>>,
     bijective: Option<Bijection>,
-    bijective_cache: HashMap<crate::ids::Identity, crate::ids::Identity, FastBuildHasher>,
+    bijective_cache: HashMap<usize, (crate::ids::Identity, crate::ids::Identity), FastBuildHasher>,
     text_index: Option<&'ctx TextReplacements<'ctx>>,
     targets: HashMap<String, crate::ids::Identity, FastBuildHasher>,
     occupied: HashSet<crate::ids::Identity, FastBuildHasher>,
@@ -325,11 +325,13 @@ impl<'ctx> IdentityMap<'ctx> {
             return Err(CodecError::ResourceLimit(limit));
         }
         if let Some(bijective) = &self.bijective {
-            if let Some(target) = self.bijective_cache.get(source) {
-                return Ok(target.clone());
+            let key = std::ptr::from_ref(source.as_str()).addr();
+            if let Some(entry) = self.bijective_cache.get(&key) {
+                return Ok(entry.1.clone());
             }
             if let Some(target) = bijective.apply_identity(source) {
-                self.bijective_cache.insert(source.clone(), target.clone());
+                self.bijective_cache
+                    .insert(key, (source.clone(), target.clone()));
                 return Ok(target);
             }
         }
