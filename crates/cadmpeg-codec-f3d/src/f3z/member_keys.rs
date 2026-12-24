@@ -277,6 +277,7 @@ impl MemberKeys {
             &mut ir.geometry,
             geometry,
             &native_text,
+            None,
             &map,
         )?;
         let mut model = std::mem::take(&mut ir.model);

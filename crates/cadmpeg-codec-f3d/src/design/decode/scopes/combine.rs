@@ -107,7 +107,7 @@ pub(super) fn exact_combine_operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    (stream_types, middle_lists): (&HashMap<u64, (&str, u32)>, MiddleLists),
+    (stream_types, middle_lists): (&crate::design::decode::meta::StreamTypes<'_>, MiddleLists),
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<DesignCombineOperation>, CodecError> {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Combine)
@@ -396,7 +396,7 @@ fn combine_operation_with(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    (stream_types, middle_lists): (&HashMap<u64, (&str, u32)>, MiddleLists),
+    (stream_types, middle_lists): (&crate::design::decode::meta::StreamTypes<'_>, MiddleLists),
     prologue: CombinePrologue,
 ) -> Result<PrologueReading, CodecError> {
     let CombinePrologue {
@@ -625,7 +625,11 @@ fn stored_operand_lists<'a>(
 /// scope that stores the counted GUID of the `Combine` scope and three zero
 /// bytes before its reference table.
 fn operand_list_fields_hold(
-    (bytes, records, stream_types): (&[u8], &IndexedRecordOffsets, &HashMap<u64, (&str, u32)>),
+    (bytes, records, stream_types): (
+        &[u8],
+        &IndexedRecordOffsets,
+        &crate::design::decode::meta::StreamTypes<'_>,
+    ),
     lists: &OperandLists,
     stored: &StoredOperandLists<'_>,
     keep_tools: bool,

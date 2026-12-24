@@ -153,7 +153,7 @@ fn assert_compact_placement(
         })
         .collect();
     let locator_type = "2E3AC990-483D-4A55-8662-C064B976A957";
-    let mut types = std::collections::HashMap::from([
+    let mut types = crate::design::decode::meta::StreamTypes::from_iter([
         (9, (JOINT_TYPE_GUID, joint_version)),
         (10, (AS_BUILT_SCOPE_TYPE_GUID, 1)),
         (64, (locator_type, 3)),
@@ -161,7 +161,7 @@ fn assert_compact_placement(
         (67, (locator_type, 3)),
         (68, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
     ]);
-    let read = |bytes: &[u8], types: &std::collections::HashMap<u64, (&str, u32)>| {
+    let read = |bytes: &[u8], types: &crate::design::decode::meta::StreamTypes<'_>| {
         crate::test_support::with_decode_context(|ctx| {
             exact_assembly_alignment_with_types(ctx, bytes, &records, &scope, &owners, types)
                 .unwrap()
@@ -509,7 +509,7 @@ fn rigid_as_built_scope_reads_its_two_wide_operand_paths_without_owners() {
     scope.id = "f3d:Design/BulkStream.dat:design-parameter-scope#0".into();
 
     let locator = "2E3AC990-483D-4A55-8662-C064B976A957";
-    let types = std::collections::HashMap::from([
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
         (64, (locator, 5)),
         (65, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
         (67, (locator, 5)),
@@ -564,7 +564,7 @@ fn rigid_group_operand_in_the_root_component_takes_its_current_pose() {
     .unwrap();
     scope.id = "f3d:Design/BulkStream.dat:design-parameter-scope#0".into();
     let locator = "2E3AC990-483D-4A55-8662-C064B976A957";
-    let types = std::collections::HashMap::from([
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
         (64, (locator, 5)),
         (65, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
         (67, (locator, 5)),
@@ -749,7 +749,7 @@ fn rigid_group_reads_every_member_after_its_first_two() {
                 (index + 1, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
             ]
         })
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<crate::design::decode::meta::StreamTypes<'_>>();
     let alignment = crate::test_support::with_decode_context(|ctx| {
         exact_assembly_alignment_with_types(ctx, &bytes, &records, &scope, &[], &types)
     })
@@ -1681,7 +1681,7 @@ fn assert_ownerless_connectors(
     .unwrap()
     .unwrap();
     scope.id = "f3d:Design/BulkStream.dat:design-parameter-scope#0".into();
-    let types = std::collections::HashMap::from([
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
         (10, (AS_BUILT_SCOPE_TYPE_GUID, 1)),
         (
             64,
@@ -1719,7 +1719,7 @@ fn assert_ownerless_connectors(
             .unwrap()
         })
         .collect();
-    let read = |bytes: &[u8], types: &std::collections::HashMap<u64, (&str, u32)>| {
+    let read = |bytes: &[u8], types: &crate::design::decode::meta::StreamTypes<'_>| {
         crate::test_support::with_decode_context(|ctx| {
             exact_assembly_alignment_with_types(ctx, bytes, &records, &scope, &owners, types)
                 .unwrap()
@@ -1892,7 +1892,7 @@ fn expanded_rigid_groups_read_null_construction_member_frames() {
         );
         push_header(&mut bytes, b"262", 10);
         bytes.extend([0; 19]);
-        let mut types = std::collections::HashMap::new();
+        let mut types = crate::design::decode::meta::StreamTypes::default();
         for ordinal in 0..member_count {
             let index = 64 + 3 * ordinal;
             let start = bytes.len();

@@ -10,7 +10,6 @@ use crate::test_support::indexed_header;
 use crate::test_support::lp_utf16;
 use crate::test_support::push_reference_u64;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::HashMap;
 
 /// What a fixture's companion record stores after the Combine's GUID.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -368,12 +367,17 @@ impl OperandListFixture {
 }
 
 fn decode_combine_frame(bytes: &[u8]) -> Option<DesignCombineOperation> {
-    decode_combine_frame_with(bytes, &HashMap::new(), MiddleLists::Unstated).0
+    decode_combine_frame_with(
+        bytes,
+        &crate::design::decode::meta::StreamTypes::default(),
+        MiddleLists::Unstated,
+    )
+    .0
 }
 
 fn decode_combine_frame_with(
     bytes: &[u8],
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     middle_lists: MiddleLists,
 ) -> (Option<DesignCombineOperation>, Vec<LossNote>) {
     let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
@@ -510,8 +514,11 @@ fn operand_list_prologue_admits_any_operation_identity_value() {
 /// Decode an operand-list frame and return the loss codes, after checking
 /// that its tool list is read after the last operation entry.
 fn operation_entry_codes(bytes: &[u8]) -> Vec<cadmpeg_ir::report::loss::LossKind> {
-    let (operation, losses) =
-        decode_combine_frame_with(bytes, &HashMap::new(), MiddleLists::Unstated);
+    let (operation, losses) = decode_combine_frame_with(
+        bytes,
+        &crate::design::decode::meta::StreamTypes::default(),
+        MiddleLists::Unstated,
+    );
     let operation = operation.expect("operand-list Combine");
     assert_eq!(operation.form, DesignCombineForm::OperandLists);
     assert_eq!(
@@ -1269,7 +1276,10 @@ fn named_combine_tail_keeps_component_reference_separate_from_destination_node()
         &bytes,
         &records,
         &scope,
-        (&HashMap::new(), MiddleLists::Unstated),
+        (
+            &crate::design::decode::meta::StreamTypes::default(),
+            MiddleLists::Unstated,
+        ),
         &mut losses,
     )
     .unwrap()

@@ -197,3 +197,66 @@ fn historical_face_points_admit_a_boundary_of_closed_edges() {
     topology.edge_vertices[0].end_vertex = 31;
     assert_eq!(FacePoints::new(&topology).complete(10), None);
 }
+
+#[test]
+fn the_points_of_a_face_do_not_depend_on_the_order_of_the_tables() {
+    use crate::history_records::{
+        AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPoint,
+        AsmHistoricalRelation,
+    };
+
+    let coedge = |coedge, other, edge| AsmHistoricalCoedge {
+        coedge,
+        owner_loop: 20,
+        edge,
+        next: other,
+        previous: other,
+        radial_next: coedge,
+    };
+    let closed_edge = |edge, vertex| AsmHistoricalEdge {
+        edge,
+        start_vertex: vertex,
+        end_vertex: vertex,
+    };
+    let vertex_point = |entity, carrier| AsmHistoricalCarrierBinding { entity, carrier };
+    let expected = [Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)];
+    let mut topology = crate::history_records::AsmHistoricalTopology {
+        faces: vec![10],
+        face_loops: vec![AsmHistoricalRelation {
+            owner_ref: 10,
+            member_refs: vec![20],
+        }]
+        .into(),
+        loop_coedges: vec![AsmHistoricalRelation {
+            owner_ref: 20,
+            member_refs: vec![30, 31],
+        }]
+        .into(),
+        coedge_topology: vec![coedge(30, 31, 40), coedge(31, 30, 41)].into(),
+        edge_vertices: vec![closed_edge(40, 50), closed_edge(41, 51)].into(),
+        vertex_points: vec![vertex_point(50, 60), vertex_point(51, 61)].into(),
+        point_positions: vec![
+            AsmHistoricalPoint {
+                point: 60,
+                position: expected[0],
+            },
+            AsmHistoricalPoint {
+                point: 61,
+                position: expected[1],
+            },
+        ]
+        .into(),
+        ..crate::history_records::AsmHistoricalTopology::default()
+    };
+    for _ in 0..2 {
+        let points = FacePoints::new(&topology);
+        assert_eq!(points.stated(10), expected);
+        assert_eq!(points.complete(10).as_deref(), Some(expected.as_slice()));
+        assert!(points.stated(99).is_empty());
+        assert_eq!(points.complete(99), None);
+        topology.coedge_topology.reverse();
+        topology.edge_vertices.reverse();
+        topology.vertex_points.reverse();
+        topology.point_positions.reverse();
+    }
+}

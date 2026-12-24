@@ -25,11 +25,7 @@
 //! Resolved members keep their faces at their member positions. The other
 //! faces fill the remaining positions in face-slot order.
 
-use crate::history_records::sole_relation_members;
 use std::collections::{HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
@@ -39,8 +35,8 @@ use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::cap_regions::{
-    face_cap_indexed, face_outlines_cover_caps, oriented_loops, oriented_loops_indexed, Cap,
-    HistoricalTopologyIndex, PlaneFrame, AREA_AGREEMENT, CAP_EDGES, PARALLEL_CAP,
+    face_cap, face_outlines_cover_caps, oriented_loops, Cap, HistoricalTopologyIndex, PlaneFrame,
+    AREA_AGREEMENT, CAP_EDGES, PARALLEL_CAP,
 };
 use crate::design::extrude_travel::{TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
@@ -48,6 +44,8 @@ use crate::design::face_resolve::{
     extrude_profile_group_operand_indices, extrude_profile_group_roots,
 };
 use crate::design::geometry::point_in_polygon;
+use crate::history_records::fast_map::FastSet;
+use crate::history_records::keyed_rows::Several;
 use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory};
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
@@ -493,55 +491,34 @@ enum Carrier<'a> {
 
 /// The surface carrier of each face of one topology.
 pub(super) struct FacePlanes<'a> {
-    topology: &'a AsmHistoricalTopology,
-    surfaces: FastMap<i64, Option<i64>>,
-    planes: FastMap<i64, Option<&'a AsmHistoricalPlane>>,
+    index: HistoricalTopologyIndex<'a>,
+    /// The surfaces with a cylinder, axis or radius row.
     curved: FastSet<i64>,
-    /// The index of `topology`, once the loops of a face are read.
-    index: std::cell::OnceCell<HistoricalTopologyIndex<'a>>,
 }
 
 impl<'a> FacePlanes<'a> {
     pub(super) fn of(topology: &'a AsmHistoricalTopology) -> Self {
-        let mut planes: FastMap<i64, Option<&AsmHistoricalPlane>> = FastMap::default();
-        for plane in &topology.surface_planes {
-            planes
-                .entry(plane.surface)
-                .and_modify(|unique| *unique = None)
-                .or_insert(Some(plane));
-        }
-        let mut surfaces: FastMap<i64, Option<i64>> = FastMap::default();
-        for binding in &topology.face_surfaces {
-            surfaces
-                .entry(binding.entity)
-                .and_modify(|surface| *surface = None)
-                .or_insert(Some(binding.carrier));
-        }
-        let curved = topology
-            .surface_cylinders
-            .iter()
-            .map(|row| row.surface)
-            .chain(topology.surface_axes.iter().map(|row| row.surface))
-            .chain(topology.surface_radii.iter().map(|row| row.surface))
-            .collect();
         Self {
-            topology,
-            surfaces,
-            planes,
-            curved,
-            index: std::cell::OnceCell::new(),
+            index: HistoricalTopologyIndex::new(topology),
+            curved: topology
+                .surface_cylinders
+                .iter()
+                .map(|row| row.surface)
+                .chain(topology.surface_axes.iter().map(|row| row.surface))
+                .chain(topology.surface_radii.iter().map(|row| row.surface))
+                .collect(),
         }
     }
 
     fn carrier(&self, face: i64) -> Carrier<'a> {
-        let Some(Some(surface)) = self.surfaces.get(&face) else {
+        let Ok(Some(surface)) = self.index.face_surface(face) else {
             return Carrier::Unreadable;
         };
-        match self.planes.get(surface) {
-            Some(Some(plane)) => Carrier::Plane(plane),
-            Some(None) => Carrier::Unreadable,
-            None if self.curved.contains(surface) => Carrier::Curved,
-            None => Carrier::Unknown,
+        match self.index.surface_plane(surface) {
+            Ok(Some(plane)) => Carrier::Plane(plane),
+            Err(Several) => Carrier::Unreadable,
+            Ok(None) if self.curved.contains(&surface) => Carrier::Curved,
+            Ok(None) => Carrier::Unknown,
         }
     }
 
@@ -566,12 +543,7 @@ impl<'a> FacePlanes<'a> {
                 parallel(plane.normal, frame)
                     && (frame.height(plane.origin) - height).abs() <= tolerance
             }
-            Carrier::Unknown => oriented_loops_indexed(
-                self.index
-                    .get_or_init(|| HistoricalTopologyIndex::new(self.topology)),
-                face,
-            )
-            .is_none_or(|loops| {
+            Carrier::Unknown => oriented_loops(&self.index, face).is_none_or(|loops| {
                 loops
                     .iter()
                     .flatten()
@@ -610,8 +582,8 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
                 .iter()
                 .any(|face| resolved.contains(face) || changed.contains(face))
     };
-    let oversized = |topology: &AsmHistoricalTopology, face: i64| {
-        edge_count(topology, face).is_some_and(|edges| edges > limits.face_edges)
+    let oversized = |planes: &FacePlanes<'_>, face: i64| {
+        edge_count(&planes.index, face).is_some_and(|edges| edges > limits.face_edges)
     };
     let preceding_planes = FacePlanes::of(preceding);
     let current_planes = FacePlanes::of(topology);
@@ -670,22 +642,15 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
             }
             if pool.len() > limits.pool_faces
                 || cap_faces.len() > limits.cap_faces
-                || cap_faces.iter().any(|face| oversized(topology, *face))
+                || cap_faces
+                    .iter()
+                    .any(|face| oversized(&current_planes, *face))
             {
                 return CapReading::Capped;
             }
             let Some(caps) = cap_faces
                 .iter()
-                .map(|face| {
-                    face_cap_indexed(
-                        &frame,
-                        current_planes
-                            .index
-                            .get_or_init(|| HistoricalTopologyIndex::new(topology)),
-                        *face,
-                        tolerance,
-                    )
-                })
+                .map(|face| face_cap(&frame, &current_planes.index, *face, tolerance))
                 .collect::<Option<Vec<Cap>>>()
             else {
                 return CapReading::Disputed(
@@ -697,23 +662,16 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
             let mut unread_in_cap = false;
             let mut unread_oversized = false;
             for face in pool {
-                if oversized(preceding, face) {
+                if oversized(&preceding_planes, face) {
                     if could_be_profile(&[face]) {
                         return CapReading::Capped;
                     }
                     unread_oversized = true;
                     continue;
                 }
-                let outline = preceding_planes.get(face).and_then(|_| {
-                    face_cap_indexed(
-                        &frame,
-                        preceding_planes
-                            .index
-                            .get_or_init(|| HistoricalTopologyIndex::new(preceding)),
-                        face,
-                        tolerance,
-                    )
-                });
+                let outline = preceding_planes
+                    .get(face)
+                    .and_then(|_| face_cap(&frame, &preceding_planes.index, face, tolerance));
                 match outline
                     .as_ref()
                     .and_then(|outline| interior_point(outline, tolerance))
@@ -729,7 +687,7 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
                     None => {
                         let rings = match outline {
                             Some(outline) => Some(outline.loops),
-                            None => face_vertex_rings(&frame, preceding, face),
+                            None => face_vertex_rings(&frame, &preceding_planes.index, face),
                         };
                         if rings.is_none_or(|rings| reaches_a_cap(&rings, &caps, tolerance)) {
                             if could_be_profile(&[face]) {
@@ -873,11 +831,11 @@ fn deleted_profile_faces(
 /// The vertex positions of each loop of `face` in `frame`, in loop order.
 fn face_vertex_rings(
     frame: &PlaneFrame,
-    topology: &AsmHistoricalTopology,
+    index: &HistoricalTopologyIndex<'_>,
     face: i64,
 ) -> Option<Vec<Vec<Point2>>> {
     Some(
-        oriented_loops(topology, face)?
+        oriented_loops(index, face)?
             .into_iter()
             .map(|steps| {
                 steps
@@ -890,11 +848,13 @@ fn face_vertex_rings(
 }
 
 /// The loop edges of `face`, when its loops are readable.
-fn edge_count(topology: &AsmHistoricalTopology, face: i64) -> Option<usize> {
-    sole_relation_members(&topology.face_loops, face)?
+fn edge_count(index: &HistoricalTopologyIndex<'_>, face: i64) -> Option<usize> {
+    index
+        .face_loops(face)
+        .ok()??
         .iter()
         .try_fold(0usize, |edges, loop_| {
-            edges.checked_add(sole_relation_members(&topology.loop_coedges, *loop_)?.len())
+            edges.checked_add(index.loop_coedges(*loop_).ok()??.len())
         })
 }
 

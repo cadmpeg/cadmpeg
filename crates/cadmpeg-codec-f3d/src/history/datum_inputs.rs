@@ -6,9 +6,7 @@ use super::body_closures::stable_ref;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
 use super::face_resolution::historical_brep_source;
 use super::recipe_index::RecipeTopologyCache;
-use super::topology_cache::{
-    complete_face_boundaries, endpoint_index, BoundaryEdges, EdgeEndpoints,
-};
+use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints};
 use super::vertex_recipes::unique_historical_vertex_position;
 use crate::design::decode::operands::datum_inputs::{
     DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
@@ -207,11 +205,11 @@ struct Surroundings<'a> {
 
 impl<'a> Surroundings<'a> {
     fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        let boundaries = complete_face_boundaries(topology);
+        let boundaries = BoundaryEdges::new(topology);
         let ends = endpoint_index(topology);
         let mut edge_faces = HashMap::<i64, BTreeSet<i64>>::new();
         let mut vertex_faces = HashMap::<i64, BTreeSet<i64>>::new();
-        for (&face, edges) in &boundaries {
+        for (face, edges) in boundaries.iter() {
             for edge in edges {
                 edge_faces.entry(*edge).or_default().insert(face);
                 for vertex in ends.get(edge).copied().flatten().into_iter().flatten() {
@@ -256,7 +254,7 @@ impl<'a> Surroundings<'a> {
                     .filter(|reference| reference.design_reference >= 0)
                     .flat_map(|reference| &reference.candidate_faces)
                     .filter_map(|face| stable_ref(face.as_str()))
-                    .filter(|face| self.boundaries.contains_key(face))
+                    .filter(|face| self.boundaries.contains(*face))
                     .collect::<BTreeSet<_>>()
             })
             .collect::<Vec<_>>();
@@ -318,7 +316,7 @@ impl<'a> Surroundings<'a> {
         let named = lanes.iter().flatten().copied().collect::<BTreeSet<_>>();
         named
             .iter()
-            .filter_map(|face| self.boundaries.get(face))
+            .filter_map(|face| self.boundaries.get(*face))
             .flatten()
             .copied()
             .filter(|edge| {
@@ -359,7 +357,7 @@ impl<'a> Surroundings<'a> {
         match kind {
             DesignDatumEntityKind::Face => self
                 .boundaries
-                .get(&slot)
+                .get(slot)
                 .into_iter()
                 .flatten()
                 .flat_map(at_edge)

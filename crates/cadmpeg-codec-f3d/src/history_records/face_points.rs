@@ -7,9 +7,7 @@ use super::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPoint,
     AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::Point3;
-use std::collections::HashSet;
 
 /// The rows of one state that lead from a face over its loops and coedges to
 /// its boundary edges.
@@ -40,16 +38,16 @@ impl<'a> FaceBoundaries<'a> {
             .map(|coedge| coedge.edge)
     }
 
-    /// The boundary edges of `face`, or `None` where the state lacks or
-    /// repeats a row that leads to one of them.
-    pub(crate) fn complete_edges(&self, face: i64) -> Option<HashSet<i64, FastBuildHasher>> {
-        let mut edges = HashSet::default();
+    /// Give `visit` the edge of each coedge in the loops of `face`. The walk
+    /// stops with `None` where the state lacks or repeats a row that leads to
+    /// one of them.
+    pub(crate) fn visit_complete_edges(&self, face: i64, mut visit: impl FnMut(i64)) -> Option<()> {
         for &loop_ in &self.face_loops.sole(face)?.member_refs {
             for &coedge in &self.loop_coedges.sole(loop_)?.member_refs {
-                edges.insert(self.coedges.sole(coedge)?.edge);
+                visit(self.coedges.sole(coedge)?.edge);
             }
         }
-        Some(edges)
+        Some(())
     }
 }
 
