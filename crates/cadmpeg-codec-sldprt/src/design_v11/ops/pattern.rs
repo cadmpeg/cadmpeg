@@ -531,10 +531,10 @@ impl Reader<'_> {
             count: self.count(number),
             pitch: self.named_size(step, &ANGLE, Angle::new),
         });
-        Some(PatternRun {
-            sides: Some(RunSides::Reverse(Box::new(second))),
-            ..run(first)
-        })
+        Some(PatternRun::new(
+            first,
+            Some(RunSides::Reverse(Box::new(second))),
+        ))
     }
 
     /// Whether the stored copies of the pattern contradict `axis`
