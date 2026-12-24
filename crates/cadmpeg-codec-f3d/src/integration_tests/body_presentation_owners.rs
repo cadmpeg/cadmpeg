@@ -13,6 +13,7 @@ use crate::test_support::rgba_owner_fixture::{
 };
 
 fn assert_two_rgba_owners_bind(maps: &RgbaBodyMaps<'_>) {
+    let snapshot = maps.snapshot.is_some();
     let vis1 = "11111111-2222-3333-4444-555555555501";
     let vis2 = "11111111-2222-3333-4444-555555555502";
     let phys1 = "22222222-2222-3333-4444-555555555501";
@@ -66,6 +67,13 @@ fn assert_two_rgba_owners_bind(maps: &RgbaBodyMaps<'_>) {
         "{native:#?}"
     );
     assert_eq!(owner_losses(&result), 0);
+    let losses = result.report().losses.iter();
+    let assumed = losses
+        .filter(|loss| loss.code == F3dLossCode::SnapshotBodyMapOwnerAssumed.kind())
+        .map(|loss| loss.message.split(' ').next())
+        .collect::<Vec<_>>();
+    let expected = if snapshot { &[Some("2")][..] } else { &[] };
+    assert_eq!(assumed, expected);
     let model = &result.ir().model;
     assert_eq!(result.ir().geometry.bodies.len(), 2);
     assert_eq!(model.appearance_bindings.len(), 2);
@@ -284,7 +292,7 @@ fn an_owner_of_a_snapshot_pair_without_its_assets_charges_a_loss_for_each() {
 }
 
 #[test]
-fn an_owner_of_a_history_only_pair_binds_nothing_and_is_not_unresolved() {
+fn an_owner_of_a_history_only_pair_charges_the_omitted_body_at_each_depth() {
     use cadmpeg_core::decode::DecodeDepth;
 
     // One pair of two, and the only pair.
@@ -316,7 +324,7 @@ fn an_owner_of_a_history_only_pair_binds_nothing_and_is_not_unresolved() {
                 .iter()
                 .filter(|loss| loss.code == F3dLossCode::HistoryOnlyBodyOmitted.kind())
                 .count();
-            assert_eq!(omitted, usize::from(depth == DecodeDepth::Design));
+            assert_eq!(omitted, 1, "{depth:?}");
         }
     }
 }

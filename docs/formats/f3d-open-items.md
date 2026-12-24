@@ -3007,7 +3007,17 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** The decoder reports this selection with `design.flagged-base-feature-body-selected`. The body-presentation owners of such a stream join through the pairs of the same snapshot maps. The `Base Feature` of such a design has no history partition, so its output state chain stays unbound and the decoder reports `feature.output-state-chain-unbound`.
 
-### DR-4351. Modern body-map selectors of other BREP blobs in a body-key edit
+### DR-4351. Body-presentation owners of a snapshot body map
+
+**Question.** Does a pair of a snapshot body map that selects a model body name the body-presentation owner of that body, as the pair of a modern body map does?
+
+**Known.** `f3d.md` §3.1 "A paired-library envelope is face-scoped" gives the joins through the pair with the entity suffix of the owner. A snapshot map stores pairs of the same two members (`f3d.md` §2), and selects the model bodies when the stream has no modern map record and in the form of DR-1018. The decoder reads the appearance, the physical material, the face entries, and the display name of an owner through such a pair, and charges `material.snapshot-body-map-owner-assumed`. The snapshot maps of the committed files store no pair.
+
+**Need.** A design without a modern body map, with two bodies of different appearance, physical material, and name, and the values that Fusion shows for each body.
+
+**Conflict.** None.
+
+### DR-4351A. Modern body-map selectors of other BREP blobs in a body-key edit
 
 **Question.** Which selectors of the modern body maps of a Design stream change with the ASM body key of one body, when bodies in several BREP blobs have that key?
 
@@ -3015,7 +3025,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Need.** A design with two bodies that have the same ASM body key in two `.smbh` blobs, saved before and after an edit that changes the key of one of them, with the pairs of both body maps.
 
-**Conflict.** Equal selectors in different BREP basenames do not alias, so the pair of the other blob names another body and keeps its key. The writer changes each modern selector that equals the old key and that a material assignment joins, in every blob. The other body then has no equal key in its blob.
+**Conflict.** The joins of `f3d.md` §3.1 read the pair of the other blob as another body, which would keep its key. No saved edit shows it. The writer changes each modern selector that equals the old key and that a material assignment joins, in every blob. The other body then has no equal key in its blob.
 
 ### DR-1080. Two-sided distance Extrude with distances of opposite sign, with a draft or a wall thickness
 

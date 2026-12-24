@@ -766,6 +766,8 @@ pub(crate) enum F3dLossCode {
     BodyAppearanceUnread,
     /// No single decoded material is the physical material of a body that a snapshot body map joins.
     BodyPhysicalMaterialUnresolved,
+    /// Bodies take their presentation through the pairs of a snapshot body map.
+    SnapshotBodyMapOwnerAssumed,
     /// Body-presentation records of a type version without a settled meaning are read as the others.
     BodyPresentationVersionAssumed,
     /// Bodies take their appearance from the record of another body that names them.
@@ -2167,6 +2169,7 @@ impl F3dLossCode {
             Self::FaceAppearanceUnread => "material.face-appearance-unread",
             Self::BodyAppearanceUnread => "material.body-appearance-unread",
             Self::BodyPhysicalMaterialUnresolved => "material.body-physical-material-unresolved",
+            Self::SnapshotBodyMapOwnerAssumed => "material.snapshot-body-map-owner-assumed",
             Self::BodyPresentationVersionAssumed => "material.body-presentation-version-assumed",
             Self::BodyAppearanceOwnerAssumed => "material.body-appearance-owner-assumed",
             Self::ParameterExpressionUnbound => "parameter.expression-unbound",
@@ -3188,6 +3191,7 @@ impl F3dLossCode {
             | Self::FaceAppearanceUnread
             | Self::BodyAppearanceUnread
             | Self::BodyPhysicalMaterialUnresolved
+            | Self::SnapshotBodyMapOwnerAssumed
             | Self::BodyPresentationVersionAssumed
             | Self::BodyAppearanceOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
@@ -4224,6 +4228,7 @@ impl F3dLossCode {
             | Self::FaceAppearanceUnread
             | Self::BodyAppearanceUnread
             | Self::BodyPhysicalMaterialUnresolved
+            | Self::SnapshotBodyMapOwnerAssumed
             | Self::BodyPresentationVersionAssumed
             | Self::BodyAppearanceOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
@@ -4794,6 +4799,7 @@ mod tests {
                 "material.face-appearance-unread",
                 "material.body-appearance-unread",
                 "material.body-physical-material-unresolved",
+                "material.snapshot-body-map-owner-assumed",
                 "material.body-presentation-version-assumed",
                 "material.body-appearance-owner-assumed",
                 "parameter.expression-unbound",

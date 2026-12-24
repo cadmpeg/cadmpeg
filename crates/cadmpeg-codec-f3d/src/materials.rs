@@ -1180,6 +1180,24 @@ pub(crate) fn bind_with_body_bindings<'a>(
     let body_overrides =
         decode_body_appearance_overrides(ctx, &bulkstreams, &body_maps, &body_index)?;
     let mut losses = Vec::new();
+    let snapshot_bodies = body_bindings
+        .iter()
+        .filter(|binding| binding.of_snapshot_map())
+        .filter_map(|binding| binding.body.as_ref())
+        .collect::<BTreeSet<_>>();
+    let mut snapshot_owners = 0_usize;
+    for (stream, body_map) in bulkstreams.iter().zip(&body_maps) {
+        for entity in &stream.body_appearances.records {
+            let body = appearance_body(stream, body_map, &body_index, *entity)?;
+            snapshot_owners +=
+                usize::from(body.is_some_and(|body| snapshot_bodies.contains(&body)));
+        }
+    }
+    if snapshot_owners != 0 {
+        losses.push(F3dLossCode::SnapshotBodyMapOwnerAssumed.note(format!(
+            "{snapshot_owners} body-presentation record(s) give the appearance, physical material, face appearances, and display name that they state to the body of a snapshot body-map pair with their entity suffix; that the pair names their body is assumed (DR-4351)."
+        )));
+    }
     if shared_presets != 0 {
         losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
             "{shared_presets} visual token(s) of material assignments name no decoded appearance, and several appearances that differ have the preset stored with them; the bodies state the name of the preset alone (DR-4246A)."
@@ -1324,11 +1342,6 @@ pub(crate) fn bind_with_body_bindings<'a>(
     let mut owners = 0_usize;
     let mut assumed_tokens = 0_usize;
     let mut unread_assignments = 0_usize;
-    let snapshot_bodies = body_bindings
-        .iter()
-        .filter(|binding| binding.of_snapshot_map())
-        .filter_map(|binding| binding.body.as_ref())
-        .collect::<BTreeSet<_>>();
     stored_appearances.retain(|body| !selections.several.contains(body));
     for binding in &bindings {
         if let AppearanceTarget::Body(body) = &binding.target.entity {
@@ -2096,6 +2109,8 @@ fn is_lowercase_guid(value: &str) -> bool {
 /// entity suffix.
 #[derive(Default)]
 struct BodyAppearances {
+    /// The entity suffix of each body-presentation record.
+    records: Vec<u64>,
     /// The appearances set on a body.
     set: Vec<(u64, DesignVisualToken)>,
     /// The appearances of the materials of the bodies.
@@ -2139,7 +2154,10 @@ fn collect_body_appearances(
     metadata: &crate::metastream::MetaStream,
 ) -> Result<BodyAppearances, CodecError> {
     let bodies = body_presentation_versions(metadata);
-    let mut out = BodyAppearances::default();
+    let mut out = BodyAppearances {
+        records: bodies.keys().copied().collect(),
+        ..BodyAppearances::default()
+    };
     if bodies.is_empty() {
         return Ok(out);
     }

@@ -7,8 +7,11 @@ use super::streams_fixture::{
     design_metastream_with_records, generated_design_bulkstream, generated_design_types,
     GeneratedDesignMetastreamVariant,
 };
-use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
-use super::{lp_ascii, lp_utf16};
+use super::zip_fixture::{
+    f3d_with_smbh_and_instance_properties_and_design_with_metastream,
+    f3d_with_smbh_and_instance_properties_and_design_with_metastream_and_entries,
+};
+use super::{lp_ascii, lp_utf16, push_reference_u64};
 use crate::records::presentation::{
     APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
     BODY_PRESENTATION_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
@@ -23,6 +26,11 @@ pub(crate) const FACE_GUID: &str = "9a771b97-502c-4105-8693-54105a75c1dc";
 
 const APPEARANCE_RECORD: u64 = 1985;
 const MATERIAL_RECORD: u64 = 1986;
+const LIST_RECORD: u64 = 1987;
+/// The generated Body container.
+const CONTAINER: u64 = 7;
+/// The BREP blob that a snapshot body map names.
+const SNAPSHOT_BLOB: &str = "BREP.synthetic.smb";
 
 /// The visual token and the colour of an appearance of an archive.
 pub(crate) type Asset<'a> = (&'a str, [f64; 4]);
@@ -127,6 +135,51 @@ impl Design {
         }
     }
 
+    /// Replace the modern body map by a snapshot map with the same pair, which
+    /// names [`SNAPSHOT_BLOB`].
+    fn store_snapshot_map(&mut self) {
+        use crate::design::body::{
+            BODY_MAP_CARRIER_TYPE_GUID, SNAPSHOT_BODY_LIST_TYPE_GUID,
+            SNAPSHOT_BODY_MAP_CARRIER_TYPE_GUID,
+        };
+        let row = self
+            .types
+            .iter_mut()
+            .find(|row| row.0 == BODY_MAP_CARRIER_TYPE_GUID)
+            .expect("the generated body map");
+        (row.0, row.2) = (SNAPSHOT_BODY_MAP_CARRIER_TYPE_GUID, 1);
+        let [carrier] = *row.4 else {
+            panic!("one generated body map")
+        };
+        let list = (
+            SNAPSHOT_BODY_LIST_TYPE_GUID,
+            "",
+            0,
+            "Body",
+            &[LIST_RECORD][..],
+        );
+        self.types.push(list);
+        assert_eq!(self.records[0], (carrier, 0));
+        let end = usize::try_from(self.records[1].1).expect("record offset");
+        // The class tag and the entity.
+        let mut map = self.bulk[..7].to_vec();
+        map.extend_from_slice(&carrier.to_le_bytes());
+        map.extend_from_slice(&[0; 6]);
+        push_reference_u64(&mut map, LIST_RECORD);
+        map.extend_from_slice(&1_u32.to_le_bytes());
+        map.extend_from_slice(&42_u64.to_le_bytes());
+        map.extend_from_slice(&BODY.to_le_bytes());
+        push_reference_u64(&mut map, CONTAINER);
+        map.push(0);
+        lp_utf16(&mut map, SNAPSHOT_BLOB);
+        let length = map.len();
+        self.bulk.splice(..end, map);
+        for (_, offset) in &mut self.records[1..] {
+            let moved = usize::try_from(*offset).expect("record offset") - end + length;
+            *offset = u64::try_from(moved).expect("record offset");
+        }
+    }
+
     fn body_record(&self) -> (usize, usize) {
         let ordinal = self
             .records
@@ -142,18 +195,36 @@ impl Design {
         self.archive_with_assets(smbh, &assets.collect::<Vec<_>>())
     }
 
+    /// As [`Design::archive`], with the BREP blob that a snapshot map names.
+    fn snapshot_archive(&self, smb: &[u8], visuals: &[&str]) -> Vec<u8> {
+        let assets = visuals.iter().map(|visual| (*visual, GENERATED_COLOR));
+        f3d_with_smbh_and_instance_properties_and_design_with_metastream_and_entries(
+            &[],
+            &asset_properties(&assets.collect::<Vec<_>>()),
+            &self.bulk,
+            &design_metastream_with_records(&self.types, &self.records),
+            &[(
+                &format!("FusionAssetName[Active]/Breps.BlobParts/{SNAPSHOT_BLOB}"),
+                smb,
+            )],
+        )
+    }
+
     fn archive_with_assets(&self, smbh: &[u8], assets: &[Asset<'_>]) -> Vec<u8> {
-        let properties = assets
-            .iter()
-            .map(|(visual, color)| generated_colored_instance_properties(visual, *color))
-            .collect::<Vec<_>>();
         f3d_with_smbh_and_instance_properties_and_design_with_metastream(
             smbh,
-            &properties,
+            &asset_properties(assets),
             &self.bulk,
             &design_metastream_with_records(&self.types, &self.records),
         )
     }
+}
+
+fn asset_properties(assets: &[Asset<'_>]) -> Vec<Vec<u8>> {
+    assets
+        .iter()
+        .map(|(visual, color)| generated_colored_instance_properties(visual, *color))
+        .collect()
 }
 
 /// One face entry of a body-presentation record.
@@ -232,6 +303,28 @@ pub(crate) fn f3d_with_face_entries_of_two_bodies(
     others: &[FaceEntry],
     version: u32,
 ) -> Vec<u8> {
+    let (design, visuals) = design_with_face_entries_of_two_bodies(faces, others, version);
+    design.archive(smbh, &visuals)
+}
+
+/// As [`f3d_with_face_entries_of_two_bodies`], with a snapshot body map in
+/// place of the modern one.
+pub(crate) fn f3d_with_face_entries_and_a_snapshot_map(
+    smb: &[u8],
+    faces: &[FaceEntry],
+    others: &[FaceEntry],
+    version: u32,
+) -> Vec<u8> {
+    let (mut design, visuals) = design_with_face_entries_of_two_bodies(faces, others, version);
+    design.store_snapshot_map();
+    design.snapshot_archive(smb, &visuals)
+}
+
+fn design_with_face_entries_of_two_bodies(
+    faces: &[FaceEntry],
+    others: &[FaceEntry],
+    version: u32,
+) -> (Design, Vec<&'static str>) {
     let mut design = Design::generated();
     design.set_body_version(version);
     let (_, start) = design.body_record();
@@ -293,7 +386,7 @@ pub(crate) fn f3d_with_face_entries_of_two_bodies(
             visuals.push(face.visual);
         }
     }
-    design.archive(smbh, &visuals)
+    (design, visuals)
 }
 
 /// How the body-presentation record of an earlier type version states the
