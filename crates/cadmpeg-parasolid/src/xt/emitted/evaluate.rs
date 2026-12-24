@@ -1288,6 +1288,7 @@ impl HoistedFoot {
                 axis,
                 reference,
                 transverse,
+                radius,
                 ..
             } => {
                 if let (Some(x), Some(y), Some(z)) = (
@@ -1295,9 +1296,10 @@ impl HoistedFoot {
                     plain_dot6(base, transverse, point),
                     plain_dot6(base, axis, point),
                 ) {
+                    let side = 1.0_f64.copysign(radius);
                     let r_xy = x.portable_hypot(y);
-                    let u = y.portable_atan2(x);
-                    let v = z.portable_atan2(r_xy);
+                    let u = (side * y).portable_atan2(side * x);
+                    let v = (side * z).portable_atan2(r_xy);
                     if u.is_finite() && v.is_finite() && r_xy.is_finite() {
                         (u, v)
                     } else {

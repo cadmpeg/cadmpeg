@@ -26,6 +26,7 @@ use crate::curve::TwoChartPcurveSamples;
 use crate::decode::analytic::pcurves::{
     linear_pcurve_carrier, unresolved_plane_chart_ids, ModelSurfaceIndex,
 };
+use crate::decode::analytic::stored_samples::{self, EPS_STORED_SAMPLE};
 use crate::decode::operation::RevolutionAxis;
 use crate::decode::sketch_transfer::identity::semantic_saved_section_entities;
 use crate::decode::source_carriers::SourceUnitCarriers;
@@ -1175,12 +1176,9 @@ const EPS_SAMPLE_POINT: f64 = 1.0e-9;
 const EPS_SAMPLE_PARAMETER: f64 = 1.0e-9;
 const EPS_SAMPLE_ANGLE: f64 = 1.0e-9;
 
-fn finite_points_agree(left: [f64; 3], right: [f64; 3], tolerance: f64) -> bool {
-    left.into_iter().chain(right).all(f64::is_finite) && points_agree_within(left, right, tolerance)
-}
-
 fn points_agree(left: [f64; 3], right: [f64; 3]) -> bool {
-    finite_points_agree(left, right, EPS_SAMPLE_POINT)
+    left.into_iter().chain(right).all(f64::is_finite)
+        && points_agree_within(left, right, EPS_SAMPLE_POINT)
 }
 
 fn circle_agrees(left: &CurveGeometry, right: &CurveGeometry) -> bool {
@@ -1225,35 +1223,23 @@ fn paired_points(
     let [Some(first), Some(second)] = record.faces.map(|face| index.unique(face)) else {
         return Ok(None);
     };
+    let charts = [first, second].map(|surface| source_carriers.surface_geometry(surface));
     let mut points = ctx.alloc_filled(
         record.samples.len(),
         [0.; 3],
         "map Creo sweep chart samples",
     )?;
     for (sample, point) in record.samples.iter().zip(&mut points) {
-        let mut pair = [[0.; 3]; 2];
-        for ((surface, uv), output) in [first, second].into_iter().zip(sample).zip(&mut pair) {
-            let Some(mapped) =
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::surface_point(
-                    ctx,
-                    source_carriers.surface_geometry(surface),
-                    uv[0],
-                    uv[1],
-                ))?
-            else {
-                return Ok(None);
-            };
-            *output = [mapped.get().x, mapped.get().y, mapped.get().z];
-        }
-        if !finite_points_agree(pair[0], pair[1], EPS_ANGULAR_SAMPLE_POINT) {
+        let Some([first, second]) = stored_samples::paired_points(ctx, charts, *sample)? else {
+            return Ok(None);
+        };
+        if !points_agree_within(first, second, EPS_STORED_SAMPLE) {
             return Ok(None);
         }
-        *point = pair[0];
+        *point = first;
     }
     Ok(Some(points))
 }
-
-const EPS_ANGULAR_SAMPLE_POINT: f64 = 1.0e-5;
 
 fn admit_angular_chart_pair(
     ctx: &DecodeContext<'_>,
@@ -1285,7 +1271,7 @@ fn angular_point_on_carrier(
     carrier: crate::decode::analytic::equations::CarrierEquation,
 ) -> bool {
     use crate::decode::analytic::equations::CarrierEquation;
-    let tolerance = EPS_ANGULAR_SAMPLE_POINT;
+    let tolerance = EPS_STORED_SAMPLE;
     let dot = |left: [f64; 3], right: [f64; 3]| {
         left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
     };

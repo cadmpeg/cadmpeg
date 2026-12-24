@@ -3879,49 +3879,8 @@ pub(super) fn e5_lift_plane_nurbs(
     surface_record_id: u32,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<NurbsCurve> {
-    use cadmpeg_ir::geometry::nurbs::{NurbsPoles3, WeightedPole3};
-    use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
-
-    let origin = plane.origin().get();
-    let normal = plane.frame().axis().as_raw();
-    let u_axis = plane.frame().reference().as_raw();
-    let v_axis = (*normal).cross(*u_axis);
-    if !v_axis.is_finite() {
-        return None;
-    }
-    let lift = |point: FinitePoint2| {
-        let point = point.get();
-        FinitePoint3::new(
-            origin
-                .translated(*u_axis, point.u)
-                .translated(v_axis, point.v),
-        )
-    };
-    let poles = match nurbs.pole_rows() {
-        PcurveNurbsPoles::Polynomial { points } => {
-            let points = points
-                .iter()
-                .copied()
-                .map(lift)
-                .collect::<Option<Vec<_>>>()?;
-            NurbsPoles3::Polynomial { points }
-        }
-        PcurveNurbsPoles::Rational { points } => {
-            let points = points
-                .iter()
-                .map(|pole| {
-                    Some(WeightedPole3 {
-                        point: lift(pole.point)?,
-                        weight: pole.weight,
-                    })
-                })
-                .collect::<Option<Vec<_>>>()?;
-            NurbsPoles3::Rational { points }
-        }
-    };
-    let knots = nurbs.knots().clone();
     crate::nurbs::note_refusal(
-        NurbsCurve::new(nurbs.degree(), knots, poles, nurbs.periodic()),
+        nurbs.lift(|uv| plane.point(uv)),
         refusal,
         format_args!(
             "e5 boundary curve lifted from the pcurve on surface record {surface_record_id}"

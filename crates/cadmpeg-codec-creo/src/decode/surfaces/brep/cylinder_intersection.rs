@@ -7,12 +7,14 @@ use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::geometry::{
     analytic::CylinderSurface,
     nurbs::NurbsCurve,
-    pcurve::{PcurveGeometry, PolarNurbsPole, PolarPcurveNurbs},
+    pcurve::PcurveGeometry,
+    revolved::{RevolvedForm, RevolvedProfile},
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::math::Point3;
 
 use crate::curve::TwoChartPcurveSamples;
+use crate::decode::analytic::stored_samples::{paired_points, EPS_STORED_SAMPLE};
 use crate::decode::analytic::vertices::{finite_model_point, model_points_agree};
 use crate::vecmath::{add, cross, dot, normalize, points_agree_within, scale};
 
@@ -20,7 +22,6 @@ const EPS_AXIS: f64 = 1.0e-9;
 const EPS_POSITION: f64 = 1.0e-9;
 const EPS_PARAMETER: f64 = 1.0e-10;
 const EPS_CYLINDER_AXIS_PARALLEL_SQUARED: f64 = 1.0e-12;
-const EPS_STORED_SAMPLE: f64 = 1.0e-5;
 
 type Homogeneous = [f64; 4];
 
@@ -328,115 +329,32 @@ fn equal_cylinder_curve(
     .ok()
 }
 
+/// The image of a spline on a circular cylinder or cone, where the control
+/// polygon proves that the angle is continuous.
 pub(super) fn projected_pcurve(
     surface: &SurfaceGeometry,
     geometry: &CurveGeometry,
 ) -> Option<PcurveGeometry> {
-    let (origin, axis, reference): ([f64; 3], [f64; 3], [f64; 3]) = match surface {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => (
-            cylinder.origin().get().into(),
-            (*cylinder.frame().axis().as_raw()).into(),
-            (*cylinder.frame().reference().as_raw()).into(),
-        ),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone))
-            if (cone.ratio().get() - 1.0).abs() <= EPS_POSITION =>
-        {
-            (
-                cone.origin().get().into(),
-                (*cone.frame().axis().as_raw()).into(),
-                (*cone.frame().reference().as_raw()).into(),
-            )
-        }
-        _ => return None,
-    };
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) = geometry else {
+    let (
+        SurfaceGeometry::Solved(surface),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+    ) = (surface, geometry)
+    else {
         return None;
     };
-    let transverse = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(reference)),
+    let form = RevolvedForm::of(surface)?;
+    let circular = matches!(
+        form.profile,
+        RevolvedProfile::Ruled { ratio, .. } if (ratio - 1.0).abs() <= EPS_POSITION
     );
-    let poles: Vec<_> = curve
-        .control_points()
-        .into_iter()
-        .map(|point| {
-            let relative = subtract(point.get().into(), origin);
-            PolarNurbsPole {
-                radial: Point2::new(dot(relative, reference), dot(relative, transverse)),
-                axial: dot(relative, axis),
-            }
-        })
-        .collect();
-    let weights: Vec<_> = match curve.weights() {
-        Some(weights) => weights
-            .into_iter()
-            .map(cadmpeg_ir::scalar::NonZeroReal::get)
-            .collect(),
-        None => vec![1.0; poles.len()],
-    };
-    weights.iter().all(|weight| *weight > 0.0).then_some(())?;
-    let has_negative_radial = poles.iter().any(|pole| pole.radial.v < 0.0);
-    let has_positive_radial = poles.iter().any(|pole| pole.radial.v > 0.0);
-    for pole in &poles {
-        if pole.radial.v == 0.0
-            && pole.radial.u <= 0.0
-            && has_negative_radial
-            && has_positive_radial
-        {
-            return None;
-        }
-    }
-    let crosses_negative_radial_axis =
-        |first: &PolarNurbsPole<Point2, f64>, second: &PolarNurbsPole<Point2, f64>| {
-            let (lower, upper) = if first.radial.v < 0.0 && second.radial.v > 0.0 {
-                (first, second)
-            } else if second.radial.v < 0.0 && first.radial.v > 0.0 {
-                (second, first)
-            } else {
-                return false;
-            };
-            let denominator = upper.radial.v - lower.radial.v;
-            let fraction = -lower.radial.v / denominator;
-            let crossing = (upper.radial.u - lower.radial.u).mul_add(fraction, lower.radial.u);
-            !denominator.is_finite() || !crossing.is_finite() || crossing <= 0.0
-        };
-    let mut adjacent = poles.windows(2).peekable();
-    if adjacent.any(|pair| crosses_negative_radial_axis(&pair[0], &pair[1])) {
+    let convex = curve
+        .weights()
+        .is_none_or(|weights| weights.into_iter().all(|weight| weight.get() > 0.0));
+    if !(circular && convex) {
         return None;
     }
-    if curve.periodic() && poles.len() > 1 {
-        let first = &poles[0];
-        let last = &poles[poles.len() - 1];
-        if crosses_negative_radial_axis(last, first) {
-            return None;
-        }
-    }
-    // A pole on the negative radial axis keeps the angle branch of the
-    // non-zero poles so atan2 stays continuous up to +pi or down to -pi.
-    let zero_radial_sign = if has_negative_radial && !has_positive_radial {
-        -0.0
-    } else {
-        0.0
-    };
-    let poles: Vec<_> = poles
-        .into_iter()
-        .map(|pole| PolarNurbsPole {
-            radial: if pole.radial.v == 0.0 && pole.radial.u <= 0.0 {
-                Point2::new(pole.radial.u, zero_radial_sign)
-            } else {
-                pole.radial
-            },
-            axial: pole.axial,
-        })
-        .collect();
-    let nurbs = PolarPcurveNurbs::from_lanes(
-        curve.degree(),
-        curve.knots().as_slice().to_vec(),
-        poles,
-        Some(weights),
-        curve.periodic(),
-    )
-    .ok()?;
-    Some(PcurveGeometry::PolarNurbs { nurbs })
+    let nurbs = form.spline_image(curve).ok()??;
+    (!nurbs.meets_half_turn()).then_some(PcurveGeometry::PolarNurbs { nurbs })
 }
 
 #[derive(Clone, Copy)]
@@ -825,21 +743,9 @@ fn parallel_axis_cone_carrier(
         "Creo paired cylinder-cone samples",
     )?;
     for (sample, point) in record.samples.iter().zip(&mut mapped) {
-        let mut values = [[0.0; 3]; 2];
-        for index in 0..2 {
-            let Some(value) = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
-                    ctx,
-                    surfaces[index],
-                    sample[index][0],
-                    sample[index][1],
-                ))?,
-            )?
-            else {
-                return Ok(None);
-            };
-            values[index] = value.get().into();
-        }
+        let Some(values) = paired_points(ctx, surfaces, *sample)? else {
+            return Ok(None);
+        };
         if !points_agree_within(
             values[cylinder_index],
             values[1 - cylinder_index],
@@ -1131,21 +1037,9 @@ pub(super) fn carrier(
         "Creo paired cylinder samples",
     )?;
     for (sample_index, (sample, point)) in record.samples.iter().zip(&mut mapped).enumerate() {
-        let mut values = [[0.0; 3]; 2];
-        for index in 0..2 {
-            let Some(value) = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
-                    ctx,
-                    surfaces[index],
-                    sample[index][0],
-                    sample[index][1],
-                ))?,
-            )?
-            else {
-                return Ok(None);
-            };
-            values[index] = value.get().into();
-        }
+        let Some(values) = paired_points(ctx, surfaces, *sample)? else {
+            return Ok(None);
+        };
         if !agrees(values[0], values[1]) {
             let at_endpoint = sample_index == 0 || sample_index + 1 == record.samples.len();
             let endpoint = at_endpoint.then(|| {
