@@ -455,6 +455,26 @@ fn a_repeated_feature_name_is_made_unique_and_named() {
 }
 
 #[test]
+fn a_made_feature_name_steps_over_a_name_the_tree_holds() {
+    let mut ir = cube_with_sketches(10.0, 10.0);
+    design::push_sketch(
+        &mut ir,
+        "Third",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]),
+    );
+    let third = super::super::ids::FIRST_USER + 2;
+    let taken = format!("Boss{third}");
+    for (key, name) in [("Rectangle", &*taken), ("Arcs", "Boss"), ("Third", "Boss")] {
+        design::feature(&mut ir, key).name = Some(name.into());
+    }
+    assert_eq!(
+        names(&Plan::of(&ir)),
+        [taken, "Boss".to_owned(), format!("Boss{}", third + 1)]
+    );
+}
+
+#[test]
 fn the_depth_parameter_takes_the_dimension_name() {
     let mut ir = design::cube();
     design::push_sketch(

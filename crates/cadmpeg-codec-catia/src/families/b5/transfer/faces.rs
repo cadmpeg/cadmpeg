@@ -11,7 +11,7 @@ use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellI
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{
-    radial_rings, Body, BodyKind, Coedge, Face, FaceLoops, Loop, PcurveUse, Region, Sense, Shell,
+    radial_rings, Body, Coedge, Face, FaceLoops, Loop, PcurveUse, Region, Sense, Shell,
 };
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -20,7 +20,7 @@ use super::super::graph::{controls::B5FramingControl, B5Face, B5Graph, B5Surface
 use super::super::vecmath::components;
 use super::pcurves::PcurveUses;
 use super::{dot, BodyPlan, OrientedLoop, OrientedLoopMember, OwnershipPlan, TransferPlan};
-use crate::solve::union_find::UnionFind;
+use crate::face_groups::face_groups;
 
 /// Return whether the neutral normal of the carrier of `face` opposes the
 /// normal `∂P/∂U × ∂P/∂V` of its native chart. `None` means that the parity of
@@ -114,68 +114,25 @@ pub(super) fn ownership_plan(
         return Ok(None);
     }
 
-    let mut parents = UnionFind::new(graph.faces.len());
-    let mut first_face_by_edge = HashMap::<u32, usize>::new();
-    let mut edge_uses = HashMap::<u32, usize>::new();
+    let mut edge_uses = Vec::new();
     for (loop_id, loop_) in &graph.loops {
         let face = loop_owners[loop_id];
         for member in &loop_.members {
-            let edge = member.edge;
-            if !graph.vertices.edges().contains_key(&edge) {
+            if !graph.vertices.edges().contains_key(&member.edge) {
                 return Ok(None);
             }
-            if let Some(count) = edge_uses.get_mut(&edge) {
-                *count += 1;
-            } else {
-                edge_uses.insert(edge, 1);
-            }
-            if let Some(other_face) = first_face_by_edge.insert(edge, face) {
-                parents.union(face, other_face)?;
-            }
+            edge_uses.push((face, member.edge));
         }
     }
-
-    let mut labels = HashMap::<usize, usize>::new();
-
-    let mut face_components = Vec::new();
-
-    for face in 0..graph.faces.len() {
-        let root = parents.find(face)?;
-        let next = labels.len();
-        face_components.push(*labels.entry(root).or_insert(next));
-    }
-    let component_count = labels.len();
-    let mut closed_components =
-        ctx.alloc_filled(component_count, true, "catia b5 closed components")?;
-    let mut component_has_edges =
-        ctx.alloc_filled(component_count, false, "catia b5 component edge marks")?;
-    for (&edge, &uses) in &edge_uses {
-        let component = face_components[first_face_by_edge[&edge]];
-        component_has_edges[component] = true;
-        closed_components[component] &= uses == 2;
-    }
-    let closed_component_count = closed_components
-        .iter()
-        .zip(component_has_edges)
-        .filter(|(closed, has_edges)| **closed && *has_edges)
-        .count();
-    let body_kind = if edge_uses.values().any(|uses| *uses > 2)
-        || (closed_component_count != 0 && closed_component_count != component_count)
-    {
-        BodyKind::General
-    } else if closed_component_count == component_count && component_count != 0 {
-        BodyKind::Solid
-    } else {
-        BodyKind::Sheet
-    };
+    let groups = face_groups(ctx, graph.faces.len(), &edge_uses)?;
     Ok(Some(OwnershipPlan {
         bodies: vec![BodyPlan {
             group: None,
-            kind: body_kind,
+            kind: groups.kind,
             hidden: false,
-            components: 0..component_count,
+            components: 0..groups.count,
         }],
-        face_components,
+        face_components: groups.labels,
         loop_owners,
     }))
 }

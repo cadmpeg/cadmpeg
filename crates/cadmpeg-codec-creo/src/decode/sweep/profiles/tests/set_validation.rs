@@ -83,10 +83,9 @@ fn all_pairs_ordered(ctx: &DecodeContext<'_>, profiles: Vec<ExtrusionProfile>) -
         );
     }
     validated.swap(0, *outer);
-    let outer_area = validated[0].area();
-    for hole in &mut validated[1..] {
-        if hole.area().is_sign_positive() == outer_area.is_sign_positive() {
-            *hole = hole.clone().turned();
+    for (index, profile) in validated.iter_mut().enumerate() {
+        if (index == 0) != (profile.area() > 0.0) {
+            *profile = profile.clone().turned();
         }
     }
     Some(
