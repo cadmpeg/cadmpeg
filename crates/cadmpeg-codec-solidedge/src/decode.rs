@@ -137,7 +137,12 @@ pub(crate) fn decode(
             }
         }
         other_partitions.extend(duplicate_streams);
-        for (ordinal, entry, stream) in selected_streams {
+        for selected in selected_streams {
+            let SelectedStream {
+                ordinal,
+                entry,
+                stream,
+            } = selected;
             let primary = stream.content == partition::Content::Primary;
             let has_delta = stream.kind == partition::Kind::Partition
                 || member
@@ -186,7 +191,12 @@ pub(crate) fn decode(
                         embedded_dups.join(", ")
                     )));
             }
-            for (ordinal, entry, stream) in embedded_streams {
+            for selected in embedded_streams {
+                let SelectedStream {
+                    ordinal,
+                    entry,
+                    stream,
+                } = selected;
                 if stream.content != partition::Content::Primary {
                     continue;
                 }
@@ -329,25 +339,22 @@ fn bodies_absent(
     )
 }
 
+struct SelectedStream<'s> {
+    ordinal: usize,
+    entry: &'s CompoundStreamEntry,
+    stream: partition::Stream<'s>,
+}
+
 /// Select one body stream per `(content, index)` under `member`, preferring
 /// `.P_B` over `.X_B` when both exist. Unselected duplicates return as
 /// document-relative paths so the caller reports them as unread.
-#[allow(clippy::type_complexity)]
 fn select_body_streams<'s, 'a>(
     snapshot: &'s CompoundSnapshot<'a>,
     member: &container::DocStreams<'s, 'a>,
-) -> (
-    Vec<(usize, &'s CompoundStreamEntry, partition::Stream<'s>)>,
-    Vec<&'s str>,
-) {
+) -> (Vec<SelectedStream<'s>>, Vec<&'s str>) {
     let mut chosen: std::collections::BTreeMap<
         (partition::Content, &'s str),
-        (
-            usize,
-            &'s CompoundStreamEntry,
-            partition::Stream<'s>,
-            &'s str,
-        ),
+        (SelectedStream<'s>, &'s str),
     > = std::collections::BTreeMap::new();
     let mut skipped = Vec::new();
     for (ordinal, entry) in snapshot.entries().iter().enumerate() {
@@ -361,27 +368,29 @@ fn select_body_streams<'s, 'a>(
             continue;
         };
         let key = (stream.content, stream.index);
+        let candidate = SelectedStream {
+            ordinal,
+            entry,
+            stream,
+        };
         match chosen.get(&key) {
             None => {
-                chosen.insert(key, (ordinal, entry, stream, path));
+                chosen.insert(key, (candidate, path));
             }
-            Some(existing)
-                if existing.2.kind == partition::Kind::Transmit
-                    && stream.kind == partition::Kind::Partition =>
+            Some((existing, existing_path))
+                if existing.stream.kind == partition::Kind::Transmit
+                    && candidate.stream.kind == partition::Kind::Partition =>
             {
-                skipped.push(existing.3);
-                chosen.insert(key, (ordinal, entry, stream, path));
+                skipped.push(*existing_path);
+                chosen.insert(key, (candidate, path));
             }
             Some(_) => {
                 skipped.push(path);
             }
         }
     }
-    let mut selected: Vec<_> = chosen
-        .into_values()
-        .map(|(ordinal, entry, stream, _)| (ordinal, entry, stream))
-        .collect();
-    selected.sort_by_key(|(ordinal, _, _)| *ordinal);
+    let mut selected: Vec<_> = chosen.into_values().map(|(selected, _)| selected).collect();
+    selected.sort_by_key(|selected| selected.ordinal);
     (selected, skipped)
 }
 
