@@ -5321,6 +5321,20 @@ pub(crate) mod sketch_extrude_boolean_scope_frame {
     pub(crate) const OPERATION_FIELDS: usize = 28;
 }
 
+/// Byte offsets for the `body_recipe_single_entry` record.
+///
+/// Spec §Records of a design with several sketch-driven Extrudes. Record length 88 B.
+///
+/// ```text
+/// Offsets are relative to the recipe's indexed header. The record has no paired header; the next indexed header starts at offset 88.
+/// ```
+pub(crate) mod body_recipe_single_entry {
+    /// Offset of `entry_count` (`u32`, little-endian). Spec §Records of a design with several sketch-driven Extrudes.
+    pub(crate) const ENTRY_COUNT: usize = 33;
+    /// Offset of `identity_text_length` (`u32`, little-endian). Spec §Records of a design with several sketch-driven Extrudes.
+    pub(crate) const IDENTITY_TEXT_LENGTH: usize = 37;
+}
+
 /// Byte offsets for the `early_distance_extrude_absent_prefix` record.
 ///
 /// Spec §3.1. Record length 34 B.
