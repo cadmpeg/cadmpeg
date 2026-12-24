@@ -130,57 +130,25 @@ pub(crate) struct Profile {
 }
 
 impl Profile {
-    /// Sample points of the profile curves: the line ends, the arc ends and
-    /// the four quadrant points of each circle and ellipse.
+    /// Sample points of the profile curves: the ends of each open curve and the
+    /// four quadrant points of each circle and ellipse.
     pub(crate) fn samples(&self) -> Vec<Vector3> {
-        let (x, y) = (
-            Vector3::from(self.frame.x_axis),
-            Vector3::from(self.frame.y_axis),
-        );
-        let place = |point: FinitePoint2| model_point(&self.frame, point.get().u, point.get().v);
         let mut samples = Vec::new();
-        let mut on_arcs = Vec::new();
         for curve in &self.curves {
-            let (centre, [du, dv], [first, second], range) = match curve {
-                PlanarCurve::Line { start, end } => {
-                    samples.extend([place(*start), place(*end)]);
-                    continue;
-                }
-                PlanarCurve::Circle { center, radius } => (center, [1.0, 0.0], [*radius; 2], None),
-                PlanarCurve::Arc {
-                    center,
-                    radius,
-                    start,
-                    end,
-                } => (center, [1.0, 0.0], [*radius; 2], Some([*start, *end])),
-                PlanarCurve::Ellipse {
-                    center,
-                    major,
-                    radii,
-                    range,
-                } => (center, major.get(), *radii, *range),
-                _ => continue,
-            };
-            let centre = place(*centre);
-            let (first, second) = (first.get(), second.get());
-            let across = x.scale(first * du) + y.scale(first * dv);
-            let up = x.scale(-second * dv) + y.scale(second * du);
-            let mut at = |t: f64| on_arcs.push(centre + across.scale(t.cos()) + up.scale(t.sin()));
-            match range {
-                Some([start, end]) => {
-                    let sweep = (end.get() - start.get()).rem_euclid(std::f64::consts::TAU);
-                    at(start.get());
-                    at(start.get() + sweep);
-                }
-                None => {
-                    for quarter in 0..4 {
-                        at(f64::from(quarter) * std::f64::consts::FRAC_PI_2);
-                    }
-                }
+            match curve.ends() {
+                Some(ends) => samples.extend(ends.map(|end| self.place(end))),
+                None => samples.extend((0..4).filter_map(|quarter| {
+                    curve
+                        .conic_point(f64::from(quarter) * std::f64::consts::FRAC_PI_2)
+                        .map(|point| self.place(point))
+                })),
             }
         }
-        samples.append(&mut on_arcs);
         samples
+    }
+
+    fn place(&self, point: FinitePoint2) -> Vector3 {
+        model_point(&self.frame, point.u, point.v)
     }
 }
 
