@@ -420,6 +420,8 @@ impl<'ir> Stage<'_, 'ir> {
         self.edges(measured, edges, Work::Orientation)?;
         measured.closed = self.closed(&measured.edges, |_| true);
         let closed = measured.closed.clone();
+        // No finding reads a flux of an open body.
+        measured.origins.retain(|body, _| closed.contains(body));
         self.origins(measured, &closed);
         let results = self.faces(measured, &faces, Work::Orientation)?;
         self.keep_faces(measured, &faces, results);
@@ -810,14 +812,24 @@ mod tests {
     /// The findings of the defective cube where `declared` bodies have a row
     /// under an allowance of `rows`.
     fn declared_findings_under(allowance: usize, rows: usize, declared: &[&str]) -> Vec<Finding> {
-        let cube = defective_cube();
+        findings_of(&defective_cube(), allowance, rows, declared)
+    }
+
+    /// The findings of `ir` where `declared` bodies have a row under an
+    /// allowance of `rows`.
+    fn findings_of(
+        ir: &cadmpeg_ir::CadIr,
+        allowance: usize,
+        rows: usize,
+        declared: &[&str],
+    ) -> Vec<Finding> {
         let ctx = service_context();
         let input = MeasureInput {
-            ir: &cube,
+            ir,
             fidelity: None,
             geometry_transferred: true,
         };
-        let scope: BTreeSet<&str> = cube
+        let scope: BTreeSet<&str> = ir
             .geometry
             .bodies
             .iter()
@@ -1089,6 +1101,63 @@ mod tests {
             assert_eq!(found, expected, "row allowance {rows}");
         }
         assert_eq!(declared_findings_under(0, 0, &[body]), findings_under(0));
+    }
+
+    /// One face on a curved patch with straight sides over the unit square,
+    /// with the sense against its ring.
+    fn reversed_patch() -> cadmpeg_ir::CadIr {
+        use cadmpeg_ir::topology::BodyKind;
+
+        let mut builder = crate::test_support::builders::Builder::new();
+        let rows: Vec<Vec<([f64; 3], f64)>> = (0_u8..3)
+            .map(|i| {
+                (0_u8..3)
+                    .map(|j| {
+                        let height = if (i, j) == (1, 1) { 1.0 } else { 0.0 };
+                        (
+                            [f64::from(i) / 2.0, f64::from(j) / 2.0, height],
+                            1.0 + f64::from(i % 2) * f64::from(j % 2),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        let knots = || (2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+        let patch = builder.nurbs(knots(), knots(), &rows);
+        let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let vertices = corners.map(|[x, y]| builder.vertex([x, y, 0.0]));
+        let ring = (0..4)
+            .map(|at| {
+                let edge = builder.line(&vertices[at], &vertices[(at + 1) % 4]);
+                (edge, Sense::Forward)
+            })
+            .collect();
+        let face = builder.face(&patch, Sense::Reversed, &[ring], true);
+        for (at, start) in corners.into_iter().enumerate() {
+            let end = corners[(at + 1) % 4];
+            let direction = [end[0] - start[0], end[1] - start[1]];
+            builder.line_pcurve(&face, [0, at], start, direction, [0.0, 1.0]);
+        }
+        builder.finish(BodyKind::Sheet)
+    }
+
+    /// No finding reads a flux of an open body, so a declared measure of one
+    /// spends nothing on it.
+    #[test]
+    fn a_declared_measure_of_an_open_body_takes_no_work_from_its_checks() {
+        let patch = reversed_patch();
+        let body = patch.geometry.bodies[0].id.as_str();
+        let found = findings_of(&patch, 1 << 26, 0, &[]);
+        assert_eq!(checks(&found), [Check::Orientation]);
+        let mut allowance = 0;
+        while allowance < 1 << 20 {
+            assert_eq!(
+                findings_of(&patch, allowance, 0, &[body]),
+                findings_of(&patch, allowance, 0, &[]),
+                "allowance {allowance}"
+            );
+            allowance += allowance / 8 + 1;
+        }
     }
 
     #[test]
