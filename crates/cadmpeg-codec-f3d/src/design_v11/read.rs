@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::construction::PlaneValue;
-use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
@@ -188,13 +188,11 @@ impl FeatureOrder {
                 Container::Ordered {
                     members, rollback, ..
                 } => {
-                    let before_rollback = match rollback {
-                        None | Some(Rollback::End) => members.len(),
-                        Some(Rollback::Before(at)) => members
-                            .iter()
-                            .position(|member| member == at)
-                            .unwrap_or(members.len()),
-                    };
+                    let before_rollback = rollback
+                        .as_ref()
+                        .and_then(|rollback| rollback.built(members))
+                        .unwrap_or(members)
+                        .len();
                     for (member_index, member) in members.iter().enumerate() {
                         register(member_index, member);
                     }
@@ -334,7 +332,7 @@ impl<'a> Index<'a> {
                     let state_id = scope.history_state_id()?;
                     let previous = records
                         .body_slots
-                        .effective_scope_previous_history_state_id(scope)?;
+                        .previous_state(scope, scope_histories.get(&scope.id))?;
                     if !scope_histories.contains_key(&scope.id) {
                         records
                             .body_slots
@@ -1361,43 +1359,22 @@ impl<'a> Read<'a> {
 
     fn source_move_faces(&self, scope: &'a DesignParameterScope) -> Option<Vec<Picked>> {
         use crate::history::face_motion::FaceMotion;
+        use crate::history_records::states::{histories_of_scope, unique_history_state_pair};
         use crate::records::feature::scope::DesignScopePayload;
         let records = self.index.records;
         let current = scope.history_state_id()?;
-        let previous = records.effective_scope_previous_history_state_id(scope)?;
-        let bound = self.index.scope_histories.get(&scope.id);
-        if bound.is_none() && records.body_slots.is_populated() {
+        let scope_histories = &self.index.scope_histories;
+        let previous = records.previous_state(scope, scope_histories)?;
+        if !scope_histories.contains_key(&scope.id) && records.body_slots.is_populated() {
             records
                 .body_slots
-                .unique_history_with_states(current, previous)?;
+                .unique_history_state_pair(current, previous)?;
         }
-        let mut histories = records.histories.iter().filter(|history| {
-            bound.is_none_or(|id| *id == history.id)
-                && history
-                    .states()
-                    .iter()
-                    .filter(|row| row.state_id == current)
-                    .count()
-                    == 1
-                && history
-                    .states()
-                    .iter()
-                    .filter(|row| row.state_id == previous)
-                    .count()
-                    == 1
-        });
-        let history = histories.next()?;
-        if histories.next().is_some() {
-            return None;
-        }
-        let state = history
-            .states()
-            .iter()
-            .find(|row| row.state_id == current)?;
-        let before = history
-            .states()
-            .iter()
-            .find(|row| row.state_id == previous)?;
+        let (history, state, before) = unique_history_state_pair(
+            histories_of_scope(&scope.id, scope_histories, &records.histories),
+            current,
+            previous,
+        )?;
         let motion = match scope.payload() {
             DesignScopePayload::MoveFace(Some(stored)) if stored.preserves_orientation() => {
                 super::move_faces::move_face_motion(stored.transform.as_ref())?
@@ -2603,6 +2580,7 @@ mod tests {
     use crate::records::topology::extrude_selection::{
         DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
     };
+    use cadmpeg_ir::design::container::Rollback;
     use cadmpeg_ir::design::selection::Picks;
 
     /// An Extrude whose preceding history state holds the face in slot 7.

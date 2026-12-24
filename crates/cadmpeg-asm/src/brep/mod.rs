@@ -1206,7 +1206,7 @@ fn inherited_attribute_target<S: std::hash::BuildHasher>(
         }
         by_index
             .get(&index)
-            .filter(|record| record.name.ends_with("-attrib"))
+            .filter(|record| record.is_attribute())
             .and_then(|attribute| attribute_owner(attribute))
             .map_or(ControlFlow::Break(None), ControlFlow::Continue)
     })

@@ -11,7 +11,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::design::configuration::{Arrangement, DesignConfiguration, FeatureStateOverride};
-use crate::design::container::{Container, Rollback};
+use crate::design::container::Container;
 use crate::design::evaluation::Evaluation;
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use crate::design::ids::{ConfigurationId, FeatureId};
@@ -73,6 +73,12 @@ impl<'a> PositionKey<'a> {
             Position::Start(id) => Self::Start(id.as_str()),
             Position::After(member) => Self::After(MemberKey::of(member)),
         }
+    }
+}
+
+impl<'a> From<&'a Position> for PositionKey<'a> {
+    fn from(position: &'a Position) -> Self {
+        Self::of(position)
     }
 }
 
@@ -170,13 +176,9 @@ pub(in crate::validate) struct DesignRecords<'a> {
 /// `before`, else `Start(container)`. A container member has no result in
 /// its parent.
 pub(super) fn entering_at<'a>(container: &'a str, before: &'a [Member]) -> PositionKey<'a> {
-    before
-        .iter()
-        .rev()
-        .find(|member| matches!(member, Member::Feature(_)))
-        .map_or(PositionKey::Start(container), |member| {
-            PositionKey::After(MemberKey::of(member))
-        })
+    Member::last_feature(before).map_or(PositionKey::Start(container), |member| {
+        PositionKey::After(MemberKey::of(member))
+    })
 }
 
 impl<'a> DesignRecords<'a> {
@@ -421,12 +423,10 @@ impl<'a> DesignRecords<'a> {
         else {
             return None;
         };
-        let at = match rollback {
-            None => return Some(PositionKey::After(MemberKey::Container(id.as_str()))),
-            Some(Rollback::End) => members.len(),
-            Some(Rollback::Before(member)) => members.iter().position(|listed| listed == member)?,
-        };
-        Some(entering_at(id.as_str(), &members[..at]))
+        match rollback {
+            None => Some(PositionKey::After(MemberKey::Container(id.as_str()))),
+            Some(rollback) => Some(entering_at(id.as_str(), rollback.built(members)?)),
+        }
     }
 
     /// The configuration and its ancestors through `parent`, nearest first,
