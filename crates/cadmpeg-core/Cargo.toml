@@ -38,6 +38,7 @@ thiserror.workspace = true
 rayon-core.workspace = true
 
 [dev-dependencies]
+cadmpeg-test-features.workspace = true
 allocation-counter.workspace = true
 toml.workspace = true
 

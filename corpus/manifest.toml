@@ -1142,6 +1142,18 @@ sha256 = "e97574d078fbeecb737438b1ad77761e9d818fef05f4b6d803e93e0b5fa53f8f"
 notes = "CC0 Fusion API save. Rectangular pattern, Compute Adjust, of one cut through two plate bodies; quantity 3 at 10 mm along Y; the distribution block names both bodies."
 
 [[file]]
+filename = "f3d/web_two_chains.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "ae461766e52977ef7ae5b97acb986ac66dddce1a55cf34dc9652a058dc5fd491"
+notes = "CC0 Fusion API save. A Web in an open 40 x 30 x 20 mm box from two separate chains of two connected lines on an offset plane, 2 mm thick, symmetric, to next, extended; 1 body, 11040 mm3, 23 faces."
+
+[[file]]
 filename = "f3d/combine_tools_n1.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -1296,6 +1308,18 @@ acquisition_date = "2026-11-18"
 license = "CC0-1.0"
 sha256 = "61b22119f3300e109490ae250214dc04aaaa0973ef37671e49f7ea4e0ba8b64f"
 notes = "CC0 Fusion API save. Two Symmetric 90 deg surface Revolves of closed rectangles about the Z origin axis, then one Reverse Normal of both bodies."
+
+[[file]]
+filename = "f3d/rib_two_lines.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "6ab527e904821b0579e1ad7ae1d5bd626af92778c1a375988befac9d55ee2338"
+notes = "CC0 Fusion API save. A Rib on an L bracket (body of 40 x 30 mm footprint, 30 mm high) from two connected lines on an offset plane, 4 mm thick, symmetric, to next, flipped; 1 body, 11250 mm3, 12 faces."
 
 [[file]]
 filename = "f3d/reverse_normal_two_bodies.f3d"
@@ -4664,3 +4688,15 @@ acquisition_date = "2026-12-18"
 license = "CC0-1.0"
 sha256 = "c93f661f5c170d57155c0c1fafd0d7cc9348e2f1f2b5b56b067938e9875e7b68"
 notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box at (20, 10, 0) and a cylinder; sketches S1 to S5 on offset, offset-from-face, angle, midplane and tangent construction planes, S6 on the box top face, and S2b on the face-offset plane after its offset changed from 5 to 8 mm. Each sketch origin is the foot of the perpendicular from the design origin to its plane."
+
+[[file]]
+filename = "f3d/component_reedit_after_later_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "tommrazek"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "unknown"
+acquisition_date = "2026-11-30"
+license = "CC0-1.0"
+sha256 = "d31eb23a465b303dd4f8529f491fce428b4f818e62c6ccffa63af996f104c61d"
+notes = "CC0 Hybrid Design, created by me with AI assistance. Component1 is a 40 mm Box primitive, Component2 a 20 mm by 40 mm Cylinder primitive beside it. Component1 is then activated again and gets Hole1 (20 mm drilled, 20 mm deep, at the top-face centre) and Fillet1 (5 mm on a vertical edge); Component2 then gets Chamfer1 (2 mm on the cylinder's top edge); last, with Component2 active, Component1's body is copied and pasted into Component2 and moved 60 mm along y. Hole1 and Chamfer1 store the same state pair in the two bodies' ASM histories."

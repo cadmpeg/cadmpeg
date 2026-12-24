@@ -20,6 +20,7 @@ flate2.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+cadmpeg-test-features.workspace = true
 cadmpeg-codec-step.workspace = true
 cadmpeg-test-support.workspace = true
 zip.workspace = true
