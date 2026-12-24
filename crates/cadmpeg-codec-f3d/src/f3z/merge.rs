@@ -14,6 +14,7 @@ use cadmpeg_ir::{Native, NativeRecord};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+pub(crate) mod derive_source;
 mod hidden;
 pub(crate) mod pose_passes;
 
@@ -59,7 +60,7 @@ pub(super) fn merge_archive(
     session: &F3zSession<'_>,
     decoded: &mut std::collections::BTreeMap<String, F3zDecodedMember>,
     placement: (
-        super::session::OccurrencePoses,
+        super::session::MemberPoses,
         &mut crate::scene::Sources,
         Vec<ScopeJoint>,
         &mut super::derives::Followed,
@@ -68,7 +69,7 @@ pub(super) fn merge_archive(
     report: &mut cadmpeg_ir::codec::DecodeBody,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
 ) -> Result<(usize, Stated), CodecError> {
-    let (occurrence_poses, scene_sources, joints, followed) = placement;
+    let (poses, scene_sources, joints, followed) = placement;
     let scan = &session.scan;
     let table = xref_table_from_ir(ctx, session.token, ir)?;
 
@@ -84,7 +85,7 @@ pub(super) fn merge_archive(
         stack,
         members: std::collections::BTreeMap::new(),
         failed: std::collections::BTreeSet::new(),
-        occurrence_poses,
+        poses,
         scene_sources,
         operation_protected: std::collections::BTreeSet::new(),
         component_path_tables: Vec::new(),
@@ -229,7 +230,8 @@ struct MergeSession<'r, 'a> {
     /// Members given up, by path. A member is given up once, and its one
     /// give-up states the failure for every reference to it.
     failed: std::collections::BTreeSet<String>,
-    occurrence_poses: super::session::OccurrencePoses,
+    /// What the pose passes read from the merged documents.
+    poses: super::session::MemberPoses,
     scene_sources: &'r mut crate::scene::Sources,
     operation_protected: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
     component_path_tables: Vec<(cadmpeg_ir::ids::OccurrenceId, XrefTable)>,
@@ -282,12 +284,13 @@ impl MergeSession<'_, '_> {
             &unplaced_members,
             &mut parent_report.losses,
         );
-        pose_passes::PosePasses {
+        let frame_transforms = self.poses.insertion_frames.transforms(&parent_ir.model);
+        let posed = pose_passes::PosePasses {
             token: self.session.token,
             table,
             member_tables: &self.component_path_tables,
-            operation_poses: &self.occurrence_poses.operation,
-            superseded: &self.occurrence_poses.superseded,
+            operation_poses: &self.poses.operations,
+            superseded: &self.poses.superseded,
             instance_scopes: self.instance_scopes,
             joints: &mut self.joints,
         }
@@ -297,6 +300,12 @@ impl MergeSession<'_, '_> {
             &mut self.operation_protected,
             &mut parent_report.losses,
         )?;
+        self.poses.insertion_frames.charge(
+            &parent_ir.model,
+            &frame_transforms,
+            &posed,
+            &mut parent_report.losses,
+        );
         // A document that a member definition now stands for at every
         // placement was read.
         let placed = self::placed_documents(&parent_ir.model);
@@ -412,7 +421,8 @@ impl MergeSession<'_, '_> {
                             })?;
                             self.scene_sources.insert(key, pair);
                         }
-                        self.occurrence_poses.merge(component_poses, &occurrence)?;
+                        self.poses
+                            .merge(component_poses, message_label, &occurrence)?;
                         (component, component_joints)
                     }
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -722,14 +732,30 @@ impl MergeSession<'_, '_> {
                 .session
                 .take_member(self.ctx, path, self.decoded, self.design)
             {
-                Ok((component, component_poses, component_sources, component_joints, _)) => {
+                Ok((
+                    mut component,
+                    mut component_poses,
+                    component_sources,
+                    component_joints,
+                    _,
+                )) => {
                     for (key, pair) in component_sources {
                         let key = rescope(&key, &occurrence).ok_or_else(|| {
                             CodecError::malformed("invalid F3Z scene source identity")
                         })?;
                         self.scene_sources.insert(key, pair);
                     }
-                    self.occurrence_poses.merge(component_poses, &occurrence)?;
+                    derive_source::charge_insertion_frames(
+                        self.ctx,
+                        self.session.token,
+                        &std::mem::take(&mut component_poses.insertion_frames)
+                            .in_member(&name, |id| Some(id.to_owned()))?,
+                        &mut component.ir,
+                        &component_joints,
+                        (&component_poses.operations, &component_poses.superseded),
+                        &mut parent_report.losses,
+                    )?;
+                    self.poses.merge(component_poses, &name, &occurrence)?;
                     (component, component_joints)
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -879,8 +905,8 @@ impl MergeSession<'_, '_> {
 /// boundary and contained parents. The occurrences that either projection
 /// places join `protected` only after the second projection, so that the
 /// second projection places them under their parents' final poses. Returns the
-/// result of `place_parents` and the occurrences with superseded own component
-/// paths that the tables place.
+/// result of `place_parents` and the second projection, with the occurrences
+/// that either projection places.
 fn project_operation_poses_around(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -896,7 +922,7 @@ fn project_operation_poses_around(
         &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
         &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     ) -> Result<usize, CodecError>,
-) -> Result<(usize, Vec<OwnPlaced>), CodecError> {
+) -> Result<(usize, crate::xref_compose::operation_pose::Projection), CodecError> {
     let first = crate::xref_compose::operation_pose::project_in_members_protected(
         ctx,
         token,
@@ -914,7 +940,7 @@ fn project_operation_poses_around(
         .filter_map(|occurrence| Some((occurrence.id.clone(), occurrence.transform?)))
         .collect();
     let placed = place_parents(ir, protected, losses)?;
-    let second = crate::xref_compose::operation_pose::project_in_members_protected(
+    let mut second = crate::xref_compose::operation_pose::project_in_members_protected(
         ctx,
         token,
         ir,
@@ -923,7 +949,7 @@ fn project_operation_poses_around(
         losses,
         &earlier,
     )?;
-    let mut assumed_frames = second.assumed_frames;
+    let mut assumed_frames = std::mem::take(&mut second.assumed_frames);
     assumed_frames.extend(
         first
             .assumed_frames
@@ -931,9 +957,9 @@ fn project_operation_poses_around(
             .filter(|(definition, _)| second.kept.contains(definition)),
     );
     crate::xref_compose::operation_pose::charge_assumed_frames(&assumed_frames, losses);
-    protected.extend(first.occurrences);
-    protected.extend(second.occurrences);
-    Ok((placed, second.own_placed))
+    second.occurrences.extend(first.occurrences);
+    protected.extend(second.occurrences.iter().cloned());
+    Ok((placed, second))
 }
 
 /// The external document definitions that an occurrence of `model` places.
@@ -1325,6 +1351,8 @@ struct MemberPoseIndex {
     /// The occurrences that their own component paths place with a list of
     /// every owner.
     own_placed: Vec<OwnPlaced>,
+    /// The occurrences that a component path places.
+    posed: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
 }
 
 impl MemberPoseIndex {
@@ -1394,6 +1422,7 @@ impl MemberPoseIndex {
             children,
             by_native_ref,
             own_placed: Vec::new(),
+            posed: std::collections::BTreeSet::new(),
         })
     }
 }
@@ -1978,6 +2007,7 @@ fn place_contained_poses_in_members_cached(
         };
     let count = placed.len() - owned_placed;
     let mut left_identity = 0usize;
+    let mut posed = Vec::with_capacity(placed.len());
     placed.sort_by_key(|(position, _)| {
         let mut depth = 0;
         let mut at = parent_of(*position);
@@ -2018,9 +2048,11 @@ fn place_contained_poses_in_members_cached(
                 left_identity += 1;
             }
             occurrence.transform = Some(local);
+            posed.push(occurrence.id.clone());
         }
     }
     pose_index.own_placed.extend(own_placed);
+    pose_index.posed.extend(posed);
     if count != 0 {
         let message = if qualified_constraints {
             format!(

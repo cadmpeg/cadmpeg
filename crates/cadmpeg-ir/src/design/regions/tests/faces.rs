@@ -6,6 +6,7 @@ use cadmpeg_core::nonblank_literal;
 
 use super::{
     arc, arrange, circle, construction, entity, entity_id, line, point, sketch, square_and_cut,
+    unread_segment,
 };
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::ids::{FeatureId, SketchId};
@@ -489,6 +490,73 @@ fn squares_that_touch_at_a_corner_are_not_pinched() {
     assert!(faces.iter().all(|face| !face.pinched));
 }
 
+/// The whole loops of `arrangement`: the curves of each, and the loop around
+/// it by its first curve.
+fn whole_loops(arrangement: &Arrangement) -> Option<Vec<(Vec<String>, Option<String>)>> {
+    let loops = arrangement.whole_loops()?;
+    let mut found = loops
+        .iter()
+        .map(|held| {
+            let around = held.parent.map(|parent| ring(loops[parent].uses).remove(0));
+            (ring(held.uses), around)
+        })
+        .collect::<Vec<_>>();
+    found.sort();
+    Some(found)
+}
+
+#[test]
+fn whole_loops_hold_each_curve_once_and_name_the_loop_around_them() {
+    let mut drawn = rectangle("a", (0.0, 0.0), (20.0, 20.0));
+    drawn.push(circle("in", (10.0, 10.0), 5.0));
+    drawn.push(circle("inner", (10.0, 10.0), 2.0));
+    drawn.push(circle("apart", (40.0, 10.0), 2.0));
+    let arrangement = arrange(&drawn);
+    let side = ring(
+        arrangement.faces().expect("faces").faces()[0]
+            .outer
+            .as_slice(),
+    );
+    assert_eq!(side.len(), 4);
+    assert_eq!(
+        whole_loops(&arrangement),
+        Some(vec![
+            (side.clone(), None),
+            (vec!["apart".to_owned()], None),
+            (vec!["in".to_owned()], Some(side[0].clone())),
+            (vec!["inner".to_owned()], Some("in".to_owned())),
+        ])
+    );
+}
+
+#[test]
+fn curves_that_are_open_or_cut_or_repeated_or_touch_inside_make_no_whole_loops() {
+    let square = || rectangle("a", (0.0, 0.0), (20.0, 20.0));
+    let with = |more: SketchEntity<Planar>| {
+        let mut drawn = square();
+        drawn.push(more);
+        whole_loops(&arrange(&drawn))
+    };
+    assert!(whole_loops(&arrange(&square())).is_some());
+    assert_eq!(whole_loops(&arrange(&square()[..3])), None, "open");
+    let inside = line("x", (5.0, 5.0), (6.0, 6.0));
+    assert_eq!(with(inside), None, "a loose line in a loop");
+    let outside = line("x", (30.0, 5.0), (31.0, 6.0));
+    assert_eq!(with(outside), None, "a loose line outside all loops");
+    assert_eq!(with(line("x", (-1.0, 5.0), (21.0, 5.0))), None, "cut");
+    assert_eq!(with(line("x", (0.0, 0.0), (20.0, 0.0))), None, "repeated");
+    assert_eq!(with(circle("x", (10.0, 5.0), 5.0)), None, "touch inside");
+}
+
+#[test]
+fn loops_side_by_side_that_touch_pinch_the_outside() {
+    let touching = arrange(&[circle("a", (0.0, 0.0), 3.0), circle("b", (5.0, 0.0), 2.0)]);
+    assert!(touching.faces().expect("faces").pinched_outside());
+    assert_eq!(whole_loops(&touching).expect("whole loops").len(), 2);
+    let apart = arrange(&[circle("a", (0.0, 0.0), 3.0), circle("b", (6.0, 0.0), 2.0)]);
+    assert!(!apart.faces().expect("faces").pinched_outside());
+}
+
 #[test]
 fn a_piece_drawn_twice_is_one_doubled_piece() {
     // Two rectangles drawn whole on both sides of one line.
@@ -542,22 +610,20 @@ fn only_an_open_curve_apart_may_be_unread() {
         drawn.extend(extra);
         taken(&arrange(&drawn), &whole()).map(|regions| regions.len())
     };
-    let open = |key: &str| polyline(key, &[(20.0, 0.0), (25.0, 5.0)]);
-    assert_eq!(with(vec![open("apart")]), Ok(2));
+    // A line shorter than the tolerance is not read.
+    let dot = |key: &str, at: (f64, f64)| line(key, at, (at.0 + 5.0e-6, at.1));
+    assert_eq!(with(vec![dot("apart", (20.0, 0.0))]), Ok(2));
     // Two unread curves may bound a face together.
-    assert_eq!(with(vec![open("one"), open("two")]), Err(UNREAD_CURVE));
+    assert_eq!(
+        with(vec![dot("one", (20.0, 0.0)), dot("two", (20.0, 0.0))]),
+        Err(UNREAD_CURVE)
+    );
     // A closed one bounds a face, and one over a read curve may.
     assert_eq!(
-        with(vec![polyline(
-            "closed",
-            &[(20.0, 0.0), (25.0, 5.0), (20.0, 5.0), (20.0, 0.0)]
-        )]),
+        with(vec![unread_segment("closed", (20.0, 0.0), (25.0, 5.0))]),
         Err(UNREAD_CURVE)
     );
-    assert_eq!(
-        with(vec![polyline("over", &[(1.0, 1.0), (20.0, 5.0)])]),
-        Err(UNREAD_CURVE)
-    );
+    assert_eq!(with(vec![dot("over", (5.0, 2.0))]), Err(UNREAD_CURVE));
     assert_eq!(
         with(vec![entity(
             "endless",
@@ -567,6 +633,64 @@ fn only_an_open_curve_apart_may_be_unread() {
             },
         )]),
         Err(UNREAD_CURVE)
+    );
+}
+
+#[test]
+fn splines_bound_faces_as_lines_do() {
+    let with = |extra: Vec<SketchEntity<Planar>>| {
+        let mut drawn = square_and_cut();
+        drawn.extend(extra);
+        taken(&arrange(&drawn), &whole()).map(|regions| regions.len())
+    };
+    let open = |key: &str| polyline(key, &[(20.0, 0.0), (25.0, 5.0)]);
+    assert_eq!(with(vec![open("apart")]), Ok(2));
+    // Two along each other are one edge.
+    assert_eq!(with(vec![open("one"), open("two")]), Ok(2));
+    assert_eq!(
+        with(vec![polyline(
+            "closed",
+            &[(20.0, 0.0), (25.0, 5.0), (20.0, 5.0), (20.0, 0.0)]
+        )]),
+        Ok(3)
+    );
+    // From inside the left half it leaves through the right side.
+    assert_eq!(
+        with(vec![polyline("over", &[(1.0, 1.0), (20.0, 5.0)])]),
+        Ok(3)
+    );
+}
+
+#[test]
+fn a_bent_spline_divides_a_square_into_its_two_faces() {
+    // From side to side of the square, lowest at (5, 2.5).
+    let bend = entity(
+        "bend",
+        PlanarCurve::Nurbs(
+            PcurveNurbs::from_lanes(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                [(0.0, 5.0), (5.0, 0.0), (10.0, 5.0)]
+                    .map(|at| point(at).get())
+                    .to_vec(),
+                None,
+                false,
+            )
+            .expect("curve"),
+        ),
+    );
+    let mut drawn = rectangle("", (0.0, 0.0), (10.0, 10.0));
+    drawn.push(bend);
+    // Above the curve and below the line v = 5.
+    drawn.push(circle("hole", (5.0, 4.0), 0.5));
+    let arrangement = arrange(&drawn);
+    assert_eq!(
+        shapes(&arrangement),
+        vec![
+            row(&["-bend", "w 1/2", "s", "e 0/2"], &[]),
+            row(&["bend", "e 1/2", "n", "w 0/2"], &[&["-hole"]]),
+            row(&["hole"], &[]),
+        ]
     );
 }
 
@@ -670,18 +794,6 @@ fn a_circle_cut_once_stays_whole() {
     );
 }
 
-fn closed_triangle(key: &str, origin: (f64, f64)) -> SketchEntity<Planar> {
-    polyline(
-        key,
-        &[
-            origin,
-            (origin.0 + 3.0, origin.1),
-            (origin.0, origin.1 + 2.0),
-            origin,
-        ],
-    )
-}
-
 #[test]
 fn an_unread_curve_leaves_the_picked_regions_of_whole_curves() {
     let square = ["s", "e", "n", "w"];
@@ -692,9 +804,9 @@ fn an_unread_curve_leaves_the_picked_regions_of_whole_curves() {
     ];
     // Beside the square, inside it, across its side, and at no known place.
     for unread in [
-        closed_triangle("unread", (50.0, 5.0)),
-        closed_triangle("unread", (5.0, 5.0)),
-        closed_triangle("unread", (10.0, 5.0)),
+        unread_segment("unread", (50.0, 5.0), (53.0, 7.0)),
+        unread_segment("unread", (5.0, 5.0), (8.0, 7.0)),
+        unread_segment("unread", (10.0, 5.0), (13.0, 7.0)),
         entity(
             "unread",
             PlanarCurve::InfiniteLine {
@@ -717,6 +829,63 @@ fn an_unread_curve_leaves_the_picked_regions_of_whole_curves() {
     }
 }
 
+/// The curve v = u * u / 10 from u = -50 to u = 50, `apart` too low at its
+/// start and too high at its end, and by u * u * u between them.
+fn bend(key: &str, apart: f64) -> SketchEntity<Planar> {
+    let poles = [
+        (-50.0, 250.0 - apart),
+        (-50.0 / 3.0, -250.0 / 3.0 + apart),
+        (50.0 / 3.0, -250.0 / 3.0 - apart),
+        (50.0, 250.0 + apart),
+    ];
+    entity(
+        key,
+        PlanarCurve::Nurbs(
+            PcurveNurbs::from_lanes(
+                3,
+                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                poles.map(|at| point(at).get()).to_vec(),
+                None,
+                false,
+            )
+            .expect("curve"),
+        ),
+    )
+}
+
+#[test]
+fn a_curve_with_a_crossing_that_is_not_found_is_picked_in_no_way() {
+    let square = ["s", "e", "n", "w"];
+    let mut drawn = rectangle("", (100.0, 0.0), (110.0, 10.0));
+    drawn.extend([
+        bend("bend", 0.0),
+        line("lid", (50.0, 250.0), (-50.0, 250.0)),
+    ]);
+    let cap = [("bend", None), ("lid", None)];
+    let picks = [
+        entities(&["bend", "lid"]),
+        profile(vec![region(&cap, &[])]),
+        whole(),
+    ];
+    let found = arrange(&drawn);
+    for pick in &picks {
+        assert!(taken(&found, pick).is_ok_and(|regions| !regions.is_empty()));
+    }
+    assert!(found.whole_loops().is_some());
+    // The other curve runs within the tolerance for the 20 mm about u = 0.
+    drawn.push(bend("beside", 1.0e-3));
+    let lost = arrange(&drawn);
+    for pick in &picks {
+        assert_eq!(taken(&lost, pick), Err(UNREAD_CURVE));
+    }
+    assert_eq!(lost.borders(&entity_id("bend")), Err(UNREAD_CURVE));
+    assert_eq!(lost.whole_loops(), None);
+    assert_eq!(
+        taken(&lost, &entities(&square)),
+        Ok(vec![vec![row(&["e", "n", "w", "s"], &[])]])
+    );
+}
+
 #[test]
 fn an_unread_curve_refuses_the_pieces_it_may_cut() {
     let left = [
@@ -727,9 +896,10 @@ fn an_unread_curve_refuses_the_pieces_it_may_cut() {
     ];
     let with = |origin: (f64, f64)| {
         let mut drawn = square_and_cut();
-        drawn.push(polyline(
+        drawn.push(unread_segment(
             "unread",
-            &[origin, (origin.0 + 0.5, origin.1 + 0.25)],
+            origin,
+            (origin.0 + 0.5, origin.1 + 0.25),
         ));
         taken(&arrange(&drawn), &profile(vec![region(&left, &[])])).map(|regions| regions.len())
     };
@@ -1021,13 +1191,17 @@ fn an_ellipse_cut_by_two_chords_builds_three_faces_across_its_seam() {
 }
 
 #[test]
-fn intersecting_ellipses_refuse_faces() {
-    let drawn = [
+fn intersecting_ellipses_bound_three_faces() {
+    let arrangement = arrange(&[
         super::ellipse("e1", (-2.0, 0.0), (6.0, 4.0), 0.0),
         super::ellipse("e2", (2.0, 0.0), (6.0, 4.0), 0.0),
-    ];
+    ]);
     assert_eq!(
-        arrange(&drawn).faces().unwrap_err(),
-        crate::design::regions::UNSUPPORTED_CURVE_PAIR
+        shapes(&arrangement),
+        vec![
+            row(&["-e1 1/2", "e2 1/2"], &[]),
+            row(&["-e2 0/2", "e1 0/2"], &[]),
+            row(&["e1 1/2", "e2 0/2"], &[]),
+        ]
     );
 }

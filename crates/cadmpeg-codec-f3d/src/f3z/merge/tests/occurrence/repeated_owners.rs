@@ -137,7 +137,7 @@ fn check_repeated_owners(placements: usize) {
         members: std::collections::BTreeMap::new(),
         failed: std::collections::BTreeSet::new(),
         scene_sources: &mut crate::scene::Sources::new(),
-        occurrence_poses: crate::f3z::session::OccurrencePoses::default(),
+        poses: crate::f3z::session::MemberPoses::default(),
         operation_protected: std::collections::BTreeSet::new(),
         component_path_tables: Vec::new(),
         linked_assets: std::collections::BTreeMap::new(),

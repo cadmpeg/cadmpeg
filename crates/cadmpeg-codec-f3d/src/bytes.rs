@@ -51,9 +51,16 @@ pub(crate) fn f64s_at<const N: usize>(bytes: &[u8], offset: usize) -> Option<[f6
 
 /// Read sixteen little-endian `f64` values at `offset` as a row-major matrix.
 pub(crate) fn matrix_rows_at(bytes: &[u8], offset: usize) -> Option<[[f64; 4]; 4]> {
+    let mut view = View::over_retained(bytes);
+    view.seek(offset)?;
+    take_matrix_rows(&mut view)
+}
+
+/// Take sixteen little-endian `f64` values as a row-major matrix.
+pub(crate) fn take_matrix_rows(view: &mut View<'_>) -> Option<[[f64; 4]; 4]> {
     let mut rows = [[0.0; 4]; 4];
-    for (cell, value) in rows.iter_mut().flatten().zip(f64s_at::<16>(bytes, offset)?) {
-        *cell = value;
+    for cell in rows.iter_mut().flatten() {
+        *cell = view.f64_le()?;
     }
     Some(rows)
 }

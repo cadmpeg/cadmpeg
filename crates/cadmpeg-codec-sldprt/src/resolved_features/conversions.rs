@@ -11,12 +11,12 @@ use cadmpeg_core::CodecError;
 
 use super::component_paths::is_profile_feature_object;
 use super::is_class_token;
+use super::lane_objects;
 use super::sheet_classes::BEND_CLASS;
 use super::terminations::declared_single_face_path;
 use crate::layout::sheet_metal_convert_parameters_head as head;
-use crate::records::{
-    Feature, FeatureHistory, FeatureInputComponentPathEntry, FeatureInputLane, ObjectId,
-};
+use crate::records::{Feature, FeatureHistory, FeatureInputComponentPathEntry, FeatureInputLane};
+use crate::sole::unanimous;
 
 pub(crate) const CONVERT_CLASS: &str = "moSolidToSheetMetal_c";
 const PARAMETERS_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x16\x00moCompSheetmetalFeat_c";
@@ -89,7 +89,7 @@ pub(crate) fn read(
 ) -> Result<Vec<Conversion>, CodecError> {
     let mut conversions = Vec::new();
     for history in histories {
-        let by_source = sources(history);
+        let by_source = history.features_by_source();
         for feature in history
             .features
             .iter()
@@ -123,15 +123,7 @@ fn agreed(
         };
         readings.push(stated(ctx, &lane.native_payload, window)?.map(|(stated, _)| stated));
     }
-    let Some((first, rest)) = readings.split_first() else {
-        return Ok(None);
-    };
-    Ok(match first {
-        Some(first) if rest.iter().all(|other| other.as_ref() == Some(first)) => {
-            Some(first.clone())
-        }
-        _ => None,
-    })
+    Ok(unanimous(readings).flatten())
 }
 
 /// The bytes of `lane` from the object `source` to the next object of a
@@ -142,35 +134,19 @@ fn window(
     source: u32,
     by_source: &HashMap<u32, Option<&Feature>>,
 ) -> Option<(usize, usize)> {
-    let mut first = HashMap::<u32, u64>::new();
-    for name in &lane.names {
-        if let Some(id) = name.object_id.and_then(ObjectId::value) {
-            first
-                .entry(id)
-                .and_modify(|offset| *offset = (*offset).min(name.offset))
-                .or_insert(name.offset);
+    let (start, after) = lane_objects::from_object(lane, source)?;
+    let end = after.iter().find(|(_, id)| match by_source.get(id) {
+        Some(Some(feature)) => {
+            feature.input_class.as_deref() != Some(BEND_CLASS)
+                && !is_profile_feature_object(feature)
         }
-    }
-    let start = *first.get(&source)?;
-    let mut order = first
-        .into_iter()
-        .map(|(id, offset)| (offset, id))
-        .collect::<Vec<_>>();
-    order.sort_unstable();
-    let mut end = lane.native_payload.len();
-    for &(offset, id) in order.iter().filter(|(offset, _)| *offset > start) {
-        match by_source.get(&id) {
-            Some(Some(feature))
-                if feature.input_class.as_deref() == Some(BEND_CLASS)
-                    || is_profile_feature_object(feature) => {}
-            Some(_) => {
-                end = usize::try_from(offset).ok()?;
-                break;
-            }
-            None => {}
-        }
-    }
-    Some((usize::try_from(start).ok()?, end))
+        Some(None) => true,
+        None => false,
+    });
+    Some((
+        start,
+        end.map_or(lane.native_payload.len(), |(offset, _)| *offset),
+    ))
 }
 
 /// The fixed face of the conversion `feature` in `lane`: the marker of its
@@ -190,25 +166,10 @@ pub(crate) fn fixed_face(
     else {
         return Ok(None);
     };
-    let Some(window) = window(lane, source, &sources(history)) else {
+    let Some(window) = window(lane, source, &history.features_by_source()) else {
         return Ok(None);
     };
     Ok(stated(ctx, &lane.native_payload, window)?.map(|(stated, marker)| (marker, stated.fixed)))
-}
-
-/// The feature of each object identifier of `history`, or `None` where
-/// several features share it.
-fn sources(history: &FeatureHistory) -> HashMap<u32, Option<&Feature>> {
-    let mut by_source = HashMap::<u32, Option<&Feature>>::new();
-    for feature in &history.features {
-        if let Some(source) = feature.source_value() {
-            by_source
-                .entry(source)
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(feature));
-        }
-    }
-    by_source
 }
 
 /// The parameters of the one `moCompSheetmetalFeat_c` that `payload`

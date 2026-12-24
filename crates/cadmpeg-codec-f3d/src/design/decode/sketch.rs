@@ -4,9 +4,7 @@
 use crate::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
 use cadmpeg_core::decode::u64_from_index;
 
-use crate::records::sketch_placement::{
-    DesignSketchFrame, DesignSketchFrameForm, SketchPlacementMatrix,
-};
+use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
 
 use crate::layout::sketch_typed_compact_member_head as typed_compact;
 use cadmpeg_core::container::ContainerRole;
@@ -14,9 +12,11 @@ use cadmpeg_core::container::ContainerRole;
 use super::record::{DesignRecord, GivenUpFrame, RecordFrame};
 use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::lp_u32_bytes_at;
-use crate::bytes::{f64s_at, take_reference, Reference};
+use crate::bytes::{f64s_at, take_matrix_rows, take_reference, Reference};
 use crate::container::ContainerScan;
+use crate::design::decode::entity_offsets::EntityOffsets;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::design_record_id;
 
@@ -207,15 +207,18 @@ pub(crate) fn decode_sketch_placements(
     // it. Otherwise a localized Sketch scope belongs to the preceding sketch
     // entity interval: it follows that entity and precedes the next sketch
     // entity in the same stream. Some member-run sketches have no scope.
-    let initial_placements = out.len();
-    for entity in entities.iter().filter(|entity| entity.in_sketch_module()) {
+    let sketch_entities = || entities.iter().filter(|entity| entity.in_sketch_module());
+    let offsets = EntityOffsets::of(sketch_entities());
+    let scope_placed = out
+        .iter()
+        .filter_map(|placement| Some((native_stream(&placement.id)?, placement.entity_id.suffix())))
+        .collect::<HashSet<_>>();
+    let mut member_runs = Vec::new();
+    for entity in sketch_entities() {
         let Some(stream) = native_stream(&entity.id) else {
             continue;
         };
-        if out.iter().take(initial_placements).any(|placement| {
-            native_stream(&placement.id) == Some(stream)
-                && placement.entity_id.suffix() == entity.entity_id.suffix()
-        }) {
+        if scope_placed.contains(&(stream, entity.entity_id.suffix())) {
             continue;
         }
         let Some(entry_name) = stream.strip_prefix(ids::SCHEME_PREFIX) else {
@@ -230,15 +233,7 @@ pub(crate) fn decode_sketch_placements(
         else {
             continue;
         };
-        let next_entity_offset = entities
-            .iter()
-            .filter(|candidate| {
-                candidate.in_sketch_module()
-                    && native_stream(&candidate.id) == Some(stream)
-                    && candidate.byte_offset > entity.byte_offset
-            })
-            .map(|candidate| candidate.byte_offset)
-            .min();
+        let next_entity_offset = offsets.next_after(stream, entity.byte_offset);
         let owner = member_run_sketch_scope(scopes, stream, entity, next_entity_offset);
         if let Some(scope) = owner {
             placement.scope_record_index = Some(scope.record_index);
@@ -249,8 +244,9 @@ pub(crate) fn decode_sketch_placements(
             placement.byte_offset(),
         );
 
-        out.push(placement);
+        member_runs.push(placement);
     }
+    out.extend(member_runs);
     for placement in &mut out {
         let Some(stream) = native_stream(&placement.id) else {
             continue;
@@ -930,18 +926,13 @@ fn parse_member_run_head_placement(
                 {
                     return None;
                 }
-                let values = f64s_at::<16>(bytes, head_at + transform_at)?;
-                let mut transform = [[0.0; 4]; 4];
-                for (ordinal, value) in values.iter().copied().enumerate() {
-                    transform[ordinal / 4][ordinal % 4] = value;
-                }
+                let transform = rigid_transform_at(bytes, head_at + transform_at)?;
                 if bytes.get(head_at + padding) != Some(&0)
                     || bytes.get(head_at + closing_reference)
                         != Some(&u8::from(frame_length != null_head::LEN))
                 {
                     return None;
                 }
-                let transform = SketchPlacementMatrix::try_from(transform).ok()?;
                 if frame_length == null_head::LEN {
                     DesignSketchFrameForm::MemberNullExplicit {
                         paired_byte_offset: u64_from_index(paired_at),
@@ -1050,14 +1041,7 @@ fn parse_sketch_placement_candidates(
         let form = match frame_length {
             201 => DesignSketchFrameForm::ScopeCompact,
             305 | 325 => {
-                let Some(values) = f64s_at::<16>(bytes, start + 48) else {
-                    continue;
-                };
-                let mut transform = [[0.0; 4]; 4];
-                for (ordinal, value) in values.iter().copied().enumerate() {
-                    transform[ordinal / 4][ordinal % 4] = value;
-                }
-                let Ok(transform) = SketchPlacementMatrix::try_from(transform) else {
+                let Some(transform) = rigid_transform_at(bytes, start + 48) else {
                     continue;
                 };
                 if frame_length == 305 {
@@ -1067,14 +1051,7 @@ fn parse_sketch_placement_candidates(
                 }
             }
             329 => {
-                let Some(values) = f64s_at::<16>(bytes, start + 55) else {
-                    continue;
-                };
-                let mut transform = [[0.0; 4]; 4];
-                for (ordinal, value) in values.iter().copied().enumerate() {
-                    transform[ordinal / 4][ordinal % 4] = value;
-                }
-                let Ok(transform) = SketchPlacementMatrix::try_from(transform) else {
+                let Some(transform) = rigid_transform_at(bytes, start + 55) else {
                     continue;
                 };
                 DesignSketchFrameForm::ScopeExplicit(transform)
@@ -1094,14 +1071,7 @@ fn parse_sketch_placement_candidates(
                 match (frame_length, bytes.get(start + 65)) {
                     (213, Some(&1)) => DesignSketchFrameForm::ScopeGenesisCompact,
                     (341, Some(&0)) => {
-                        let Some(values) = f64s_at::<16>(bytes, start + 66) else {
-                            continue;
-                        };
-                        let mut transform = [[0.0; 4]; 4];
-                        for (ordinal, value) in values.iter().copied().enumerate() {
-                            transform[ordinal / 4][ordinal % 4] = value;
-                        }
-                        let Ok(transform) = SketchPlacementMatrix::try_from(transform) else {
+                        let Some(transform) = rigid_transform_at(bytes, start + 66) else {
                             continue;
                         };
                         DesignSketchFrameForm::ScopeGenesisExplicit(transform)
@@ -6590,12 +6560,7 @@ fn parse_text_glyph_run(payload: &[u8], at: usize) -> Result<Option<TextGlyphRun
             if view.u32_le()? != 16 {
                 return None;
             }
-            let mut transform = [[0.0; 4]; 4];
-            for row in &mut transform {
-                for cell in row {
-                    *cell = view.f64_le()?;
-                }
-            }
+            let transform = take_matrix_rows(&mut view)?;
             transforms.push(SketchGlyphTransform::try_from(transform).ok()?);
         }
         Some(Ok((text_reference, transforms, view.position())))

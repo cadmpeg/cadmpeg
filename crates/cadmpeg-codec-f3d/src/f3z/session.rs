@@ -80,7 +80,7 @@ pub struct F3zDecodedMember {
     id: String,
     origin: Arc<()>,
     pub(super) decoded: Option<Result<Decoded, CodecError>>,
-    occurrence_poses: OccurrencePoses,
+    poses: MemberPoses,
     scene_sources: crate::scene::Sources,
     joints: Vec<ScopeJoint>,
     walk: RootWalk,
@@ -106,36 +106,49 @@ pub(super) struct RootWalk {
     pub(super) body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
 }
 
-/// What the documents of an archive state about the poses of their occurrences, by
-/// native record.
+/// What the pose passes read from the documents of an archive, by native
+/// record.
 #[derive(Debug, Default)]
-pub(super) struct OccurrencePoses {
-    /// The operation table that poses the occurrence.
-    pub(super) operation: BTreeMap<String, crate::xref::operation_pose::OperationPose>,
+pub(super) struct MemberPoses {
+    /// The poses of the operation tables, by occurrence record.
+    pub(super) operations: BTreeMap<String, crate::xref::operation_pose::OperationPose>,
     /// The local occurrence carriers whose two-element component path gives no pose.
     pub(super) superseded: std::collections::BTreeSet<String>,
+    /// The compact legacy placements.
+    pub(super) insertion_frames: crate::xref_compose::insertion_frame::InsertionFrames,
 }
 
-impl OccurrencePoses {
-    /// Add the poses of the `member` that is merged at `occurrence`.
-    pub(super) fn merge(&mut self, member: Self, occurrence: &str) -> Result<(), CodecError> {
+impl MemberPoses {
+    /// Add the poses of the `member` that is merged at `occurrence`. `label`
+    /// names the member in the losses of its placements.
+    pub(super) fn merge(
+        &mut self,
+        member: Self,
+        label: &str,
+        occurrence: &str,
+    ) -> Result<(), CodecError> {
         let rescope = |key: &str| {
             super::merge::rescope(key, occurrence)
                 .ok_or_else(|| CodecError::malformed("invalid F3Z operation-pose identity"))
         };
-        for (key, pose) in member.operation {
-            self.operation.insert(rescope(&key)?, pose);
+        for (key, pose) in member.operations {
+            self.operations.insert(rescope(&key)?, pose);
         }
         for key in member.superseded {
             self.superseded.insert(rescope(&key)?);
         }
+        self.insertion_frames.append(
+            member
+                .insertion_frames
+                .in_member(label, |id| super::merge::rescope(id, occurrence))?,
+        );
         Ok(())
     }
 }
 
 type MemberDecoded = (
     Decoded,
-    OccurrencePoses,
+    MemberPoses,
     crate::scene::Sources,
     Vec<ScopeJoint>,
     RootWalk,
@@ -363,18 +376,18 @@ impl<'a> F3zSession<'a> {
         }
         let arena = DecodeArena::new();
         let ctx = self.checkpoint.resume(&arena);
-        let mut occurrence_poses = OccurrencePoses::default();
+        let mut poses = MemberPoses::default();
         let mut scene_sources = crate::scene::Sources::new();
         let mut joints = Vec::new();
         let mut walk = RootWalk::default();
         let decoded = match self.archive.members.get(id) {
             Some(ClassifiedMember::Scanned { .. }) => {
                 Some(self.decode_in_context(&ctx, id, false).map(
-                    |(decoded, poses, sources, scope_joints, root_walk)| {
+                    |(decoded, member_poses, sources, scope_joints, root_walk)| {
                         joints = scope_joints;
                         walk = root_walk;
                         scene_sources = sources;
-                        occurrence_poses = poses;
+                        poses = member_poses;
                         decoded
                     },
                 ))
@@ -385,7 +398,7 @@ impl<'a> F3zSession<'a> {
             id: id.to_owned(),
             origin: Arc::clone(&self.origin),
             decoded,
-            occurrence_poses,
+            poses,
             scene_sources,
             joints,
             walk,
@@ -622,7 +635,7 @@ impl<'a> F3zSession<'a> {
                     return decoded.map(|decoded| {
                         (
                             decoded,
-                            result.occurrence_poses,
+                            result.poses,
                             result.scene_sources,
                             result.joints,
                             result.walk,
@@ -716,9 +729,10 @@ impl<'a> F3zSession<'a> {
                 if identity_changed || id == self.model_root {
                     decoded.ir.finalize();
                 }
-                let poses = OccurrencePoses {
-                    operation: std::mem::take(&mut decoded.operation_poses),
+                let poses = MemberPoses {
+                    operations: std::mem::take(&mut decoded.operation_poses),
                     superseded: std::mem::take(&mut decoded.superseded_poses),
+                    insertion_frames: std::mem::take(&mut decoded.insertion_frames),
                 };
                 let sources = std::mem::take(&mut decoded.scene_sources);
                 let joints = std::mem::take(&mut decoded.joints);
