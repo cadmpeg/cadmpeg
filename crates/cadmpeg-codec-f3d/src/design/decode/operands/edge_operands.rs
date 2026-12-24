@@ -454,6 +454,27 @@ pub(crate) fn edge_recipe_terminal_delta(
     }
 }
 
+/// The two-clause tail of an edge recipe of a `kind` scope.
+pub(crate) fn two_clause_recipe_structure(
+    kind: &crate::records::feature::scope::DesignFeatureKind,
+    program: &[i32],
+    references: &[crate::records::dimensions::DesignRecipeReference],
+) -> Option<crate::records::topology::edge_recipe::DesignSurfacePatchRecipeStructure> {
+    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    let admitted = match kind {
+        Kind::SurfacePatch => true,
+        Kind::SurfaceExtend => program.get(5..7) == Some(&[2, -1]),
+        _ => false,
+    };
+    if !admitted {
+        return None;
+    }
+    super::recipe_structure::surface_patch_recipe_structure(
+        program,
+        crate::records::dimensions::reference_lanes(references).len(),
+    )
+}
+
 /// Whether `delta` is an admitted indexed-record distance from an edge-recipe
 /// primary record to its terminal record for `kind`.
 pub(crate) fn edge_recipe_terminal_delta_admitted(

@@ -807,8 +807,8 @@ fn decode_projects_feature_input_extrusion_operations() {
         }
     }
 
-    for code in [1, 6, 21] {
-        let expected = (code == 1).then_some(cadmpeg_ir::design::options::BooleanOp::Cut);
+    for code in [1, 5, 6, 21] {
+        let expected = matches!(code, 1 | 5).then_some(cadmpeg_ir::design::options::BooleanOp::Cut);
         let mut source = sldprt_with_body(&triangle_body());
         add_solidworks_version(&mut source, 17_000);
         source.extend(make_block(
@@ -841,7 +841,8 @@ fn decode_projects_feature_input_extrusion_operations() {
     }
 
     // The Keywords type token outranks form code 6, which states no
-    // operation, and form code 1, whose subtraction is only its likely reading.
+    // operation, and form codes 1 and 5, whose subtraction is only their likely
+    // reading.
     for (code, kind, expected) in [
         (
             6,
@@ -851,6 +852,11 @@ fn decode_projects_feature_input_extrusion_operations() {
         (6, "CutExtrude", cadmpeg_ir::design::options::BooleanOp::Cut),
         (
             1,
+            "BossExtrude",
+            cadmpeg_ir::design::options::BooleanOp::Join,
+        ),
+        (
+            5,
             "BossExtrude",
             cadmpeg_ir::design::options::BooleanOp::Join,
         ),
