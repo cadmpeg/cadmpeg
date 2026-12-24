@@ -235,39 +235,128 @@ fn a_through_all_side_keeps_its_group_of_bodies_from_the_start() {
     assert!(!absent(DesignExtrudeStart::ProfilePlane, held));
 }
 
+/// An Extrude in the scope 7 that starts at a face and goes through all, and
+/// its `ProfileOffset`.
+fn through_all_from_a_face() -> (DesignParameterScope, DesignParameter) {
+    let scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:scope#7",
+        DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+            extrude_prologue: Some(prologue(
+                DesignExtrudeExtent::OneSidedThroughAll,
+                DesignExtrudeStart::FromFace,
+            )),
+            ..DesignExtrudeScope::default()
+        })),
+        7,
+    );
+    (scope, parameter(30, "ProfileOffset", "mm", 0.2))
+}
+
+fn start_faces() -> TravelStart {
+    TravelStart::Faces {
+        group: "f3d:Design/BulkStream.dat:group#90".to_owned(),
+        offset: 2.0,
+    }
+}
+
+/// A role-`0x11` group selects start faces, also in the seventh slot of a
+/// through-all side.
+#[test]
+fn a_face_group_in_the_seventh_slot_of_a_through_all_side_is_the_start_group() {
+    use crate::design::decode::operands::extrude_roles::assign_extrude_face_roles;
+
+    let (scope, offset) = through_all_from_a_face();
+    let role = DesignConstructionOperandRole::Other(DesignOperandRole::FACES);
+    let mut groups = [group(7, 90, &[91], role)];
+    assign_extrude_face_roles(&scope, &mut groups, Some(90));
+    assert_eq!(
+        groups[0].extrude_face_role(),
+        Some(DesignExtrudeFaceRole::Start)
+    );
+    let travel = read(&scope, groups.iter(), &[&offset]).unwrap();
+    assert_eq!(travel.start, start_faces());
+}
+
+/// A role-`5` group in the seventh slot of a through-all side is the start group
+/// when a face recipe or an entity selection is a member of it.
+#[test]
+fn a_group_with_a_face_member_is_the_start_group_of_a_through_all_side() {
+    use crate::design::decode::operands::extrude_roles::{
+        assign_extrude_face_roles, restore_extrude_start_groups,
+    };
+
+    const OPERAND: &str = "f3d:Design/BulkStream.dat:operand#91";
+    let (scope, offset) = through_all_from_a_face();
+    for (operand, restored) in [
+        (Some((OPERAND, 7, 90)), true),
+        (Some((OPERAND, 7, 95)), false),
+        (Some((OPERAND, 8, 90)), false),
+        (Some(("f3d:Other/BulkStream.dat:operand#91", 7, 90)), false),
+        (None, false),
+    ] {
+        let role = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
+        let mut groups = [group(7, 90, &[91], role)];
+        assign_extrude_face_roles(&scope, &mut groups, Some(90));
+        restore_extrude_start_groups(
+            std::slice::from_ref(&scope),
+            &mut groups,
+            operand.into_iter(),
+        );
+        let travel = read(&scope, groups.iter(), &[&offset]).unwrap();
+        let expected = if restored {
+            start_faces()
+        } else {
+            TravelStart::Offset(2.0)
+        };
+        assert_eq!(travel.start, expected, "{operand:?}");
+    }
+
+    let mut groups = [
+        group(
+            7,
+            90,
+            &[91],
+            DesignConstructionOperandRole::Other(DesignOperandRole::FACES),
+        ),
+        group(
+            7,
+            95,
+            &[96],
+            DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
+        ),
+    ];
+    assign_extrude_face_roles(&scope, &mut groups, Some(95));
+    restore_extrude_start_groups(
+        std::slice::from_ref(&scope),
+        &mut groups,
+        std::iter::once((OPERAND, 7, 95)),
+    );
+    assert_eq!(
+        groups
+            .each_ref()
+            .map(DesignConstructionOperandGroup::extrude_face_role),
+        [
+            Some(DesignExtrudeFaceRole::Start),
+            Some(DesignExtrudeFaceRole::Termination)
+        ]
+    );
+}
+
 /// The group that the seventh reference slot of a through-all side names is no
 /// start group, also where its members are not read as bodies.
 #[test]
 fn the_group_that_the_seventh_slot_names_is_the_group_of_a_through_all_side() {
     use crate::design::decode::operands::extrude_roles::assign_extrude_face_roles;
 
-    let form = prologue(
-        DesignExtrudeExtent::OneSidedThroughAll,
-        DesignExtrudeStart::FromFace,
-    );
-    let scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:scope#7",
-        DesignScopePayload::Extrude(Some(DesignExtrudeScope {
-            extrude_prologue: Some(form),
-            ..DesignExtrudeScope::default()
-        })),
-        7,
-    );
-    let offset = parameter(30, "ProfileOffset", "mm", 0.2);
+    let (scope, offset) = through_all_from_a_face();
+    let form = scope.extrude_prologue().unwrap();
     for (slot, usage, start) in [
         (
             Some(90),
             DesignExtrudeFaceRole::Termination,
             TravelStart::Offset(2.0),
         ),
-        (
-            None,
-            DesignExtrudeFaceRole::Start,
-            TravelStart::Faces {
-                group: "f3d:Design/BulkStream.dat:group#90".to_owned(),
-                offset: 2.0,
-            },
-        ),
+        (None, DesignExtrudeFaceRole::Start, start_faces()),
     ] {
         let role = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
         let mut groups = [group(7, 90, &[91], role)];

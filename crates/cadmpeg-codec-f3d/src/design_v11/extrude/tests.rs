@@ -1068,7 +1068,11 @@ fn a_start_on_no_face_before_a_through_all_side_is_an_offset() {
     };
     let absent = F3dLossCode::FeatureExtrudeStartFaceAbsentAssumed;
     let bodies = group(1, 120, &[121], DesignOperandRole::ROLE_0X5);
-    let named = end(1, 120, 121);
+    let mut named = group(1, 120, &[121], DesignOperandRole::ROLE_0X5);
+    named.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
+        encoding: DesignExtrudeFaceEncoding::SelectedStart,
+        usage: DesignExtrudeFaceRole::Termination,
+    };
     let start = faces(1, 120, 121, DesignExtrudeFaceRole::Start);
     for (held, offset) in [(bodies, true), (named, true), (start, false)] {
         let document = length(document(cut), "ProfileOffset", 2.0);

@@ -172,7 +172,7 @@ impl<'a> LimitGroups<'a> {
                 }
                 Some(DesignExtrudeExtent::OneSidedThroughAll) => {
                     groups
-                        .filter(|group| Self::shape(group) || end(group))
+                        .filter(|group| group.role() == DesignOperandRole::ROLE_0X5)
                         .count()
                         == 1
                 }

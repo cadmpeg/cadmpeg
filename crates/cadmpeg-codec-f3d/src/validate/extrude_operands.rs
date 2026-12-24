@@ -521,6 +521,9 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                     && face_groups.iter().all(|group| {
                         group.extrude_face_role()
                             == Some(records::topology::extrude_selection::DesignExtrudeFaceRole::Termination)
+                            && (extrude_extent
+                                == records::feature::extrude::DesignExtrudeExtent::OneSidedToFace
+                                || group.role() == DesignOperandRole::ROLE_0X5)
                     })));
             // DR-360: a one-sided face target whose roster stores every
             // expected group except its termination group.

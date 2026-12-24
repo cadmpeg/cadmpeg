@@ -356,10 +356,8 @@ fn a_through_all_extrude_can_store_a_selected_face_start_without_a_group() {
     use crate::records::topology::extrude_selection::{
         DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
     };
-    let faces = |usage| Role::ExtrudeFaces {
-        encoding: DesignExtrudeFaceEncoding::SelectedStart,
-        usage,
-    };
+    let encoded = |encoding, usage| Role::ExtrudeFaces { encoding, usage };
+    let faces = |usage| encoded(DesignExtrudeFaceEncoding::SelectedStart, usage);
     let native = |role: Option<Role>| {
         let mut native = fixed_extrude(
             DesignExtrudeExtent::OneSidedThroughAll,
@@ -387,6 +385,13 @@ fn a_through_all_extrude_can_store_a_selected_face_start_without_a_group() {
         (Some(Role::Other(DesignOperandRole::ROLE_0X5)), false),
         (Some(faces(DesignExtrudeFaceRole::Termination)), false),
         (Some(faces(DesignExtrudeFaceRole::Start)), false),
+        (
+            Some(encoded(
+                DesignExtrudeFaceEncoding::Faces,
+                DesignExtrudeFaceRole::Termination,
+            )),
+            true,
+        ),
         (None, true),
     ] {
         assert_eq!(conflicts(&native(role)), conflict, "{role:?}");
