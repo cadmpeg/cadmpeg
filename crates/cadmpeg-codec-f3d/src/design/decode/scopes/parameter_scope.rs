@@ -40,6 +40,7 @@ use super::direct_face::move_transform_prefix_losses;
 use super::direct_face::move_transform_references_loss;
 use super::draft::exact_draft_operation_with_owners;
 use super::emboss::exact_emboss_construction;
+use super::extrude::place_words::exact_extrude_target_words;
 use super::extrude::side_controls::exact_extrude_side_controls;
 use super::extrude::walls::{exact_extrude_walls, stores_wall_block};
 use super::extrude::{
@@ -2923,6 +2924,9 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         let extrude_side_controls = extrude_prologue.and_then(|prologue| {
             exact_extrude_side_controls(bytes, prologue, typed_references, reference_members)
         });
+        let extrude_target_words = extrude_prologue.and_then(|prologue| {
+            exact_extrude_target_words(bytes, prologue, typed_references, reference_members)
+        });
         let coil_discriminators = if family == Some(DesignFeatureFamily::Coil) {
             exact_coil_discriminators(bytes, start, paired_at, &kind, reference_members)
         } else {
@@ -3067,6 +3071,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                 let construction = Some(scope::DesignExtrudeScope {
                     extrude_prologue: Some(prologue),
                     extrude_side_controls,
+                    extrude_target_words,
                     extrude_walls,
                     ..scope::DesignExtrudeScope::default()
                 });

@@ -37944,10 +37944,12 @@ type = "bytes[11]"
 source = "spec"
 anchor = "first-side offset reference at payload offset 4"
 
-[[record.gap]]
+[[record.field]]
+name = "first_side_target_word"
 offset = 15
-size = 4
-note = "Target padding."
+type = "u32"
+source = "spec"
+anchor = "offset 15 stores it for the first side"
 
 [[record.field]]
 name = "target_option"
@@ -37975,10 +37977,12 @@ type = "bytes[11]"
 source = "spec"
 anchor = "offset 28 stores the second-side offset reference"
 
-[[record.gap]]
+[[record.field]]
+name = "second_side_target_word"
 offset = 39
-size = 4
-note = "Target padding."
+type = "u32"
+source = "spec"
+anchor = "offset 39 stores it for a second-side extent `2`"
 
 [[record.field]]
 name = "second_side_taper_reference"

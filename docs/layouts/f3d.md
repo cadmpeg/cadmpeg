@@ -11363,16 +11363,16 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `first_side_extent` | `u32` | little | spec | The current face-target payload starts at the first-side extent |
 | 4 | 11 | `first_side_offset_reference` | `bytes[11]` | little | spec | first-side offset reference at payload offset 4 |
+| 15 | 4 | `first_side_target_word` | `u32` | little | spec | offset 15 stores it for the first side |
 | 19 | 4 | `target_option` | `u32` | little | spec | target option at offset 19 is one |
 | 23 | 4 | `second_side_extent` | `u32` | little | spec | offset 23 stores the second-side extent |
 | 28 | 11 | `second_side_offset_reference` | `bytes[11]` | little | spec | offset 28 stores the second-side offset reference |
+| 39 | 4 | `second_side_target_word` | `u32` | little | spec | offset 39 stores it for a second-side extent `2` |
 | 43 | 11 | `second_side_taper_reference` | `bytes[11]` | little | spec | offset 43 stores the second-side taper reference |
 
 Unstated regions:
 
-- `15..19` (4 B): Target padding.
 - `27..28` (1 B): Target separator.
-- `39..43` (4 B): Target padding.
 
 ## `emboss_single_control_head`
 

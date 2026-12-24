@@ -992,6 +992,9 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeSymmetricMeasureUnstated,
     FeatureExtrudeAuxiliarySelectionNative,
     FeatureExtrudeFaceControlAssumed,
+    /// The place that a nonzero target word selects on a target other than one
+    /// plane face is unstated (DR-329).
+    FeatureExtrudeTargetWordAssumed,
     FeatureExtrudeTargetOptionAssumed,
     /// The through-all control reading assumes independent side taper laws (DR-1197).
     FeatureExtrudeThroughAllControlsAssumed,
@@ -2261,6 +2264,7 @@ impl F3dLossCode {
                 "feature.extrude-auxiliary-selection-native"
             }
             Self::FeatureExtrudeFaceControlAssumed => "feature.extrude-face-control-assumed",
+            Self::FeatureExtrudeTargetWordAssumed => "feature.extrude-target-word-assumed",
             Self::FeatureExtrudeTargetOptionAssumed => "feature.extrude-target-option-assumed",
             Self::FeatureExtrudeThroughAllControlsAssumed => {
                 "feature.extrude-through-all-controls-assumed"
@@ -3225,6 +3229,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeSymmetricMeasureUnstated
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
+            | Self::FeatureExtrudeTargetWordAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
@@ -3916,6 +3921,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeSymmetricMeasureUnstated
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
+            | Self::FeatureExtrudeTargetWordAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
@@ -4818,6 +4824,7 @@ mod tests {
                 "feature.extrude-symmetric-measure-unstated",
                 "feature.extrude-auxiliary-selection-native",
                 "feature.extrude-face-control-assumed",
+                "feature.extrude-target-word-assumed",
                 "feature.extrude-target-option-assumed",
                 "feature.extrude-through-all-controls-assumed",
                 "feature.extrude-side-control-assumed",
