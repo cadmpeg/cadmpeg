@@ -2,10 +2,17 @@
 //! `Draft` arrays and mirrored products, decoded as occurrences of the object
 //! they copy.
 
+use std::fmt::Write;
+
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::assembly::ComponentPattern;
+use cadmpeg_ir::design::ops::shared::{LinearRun, PatternLayout, Spacing};
+use cadmpeg_ir::design::selection::{PickContext, PickTarget, Picks, StepRef};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::products::{Occurrence, ProductDefinitionKind};
+use cadmpeg_test_support::losses::charged_kind;
 
 use super::shape_placement::{
     assert_world, decode_result, located_vertex, shape, world_vertices, Frame,
@@ -103,16 +110,11 @@ fn placement_list(object: &str) -> String {
 
 /// The side entry of a `PlacementList` of translations.
 fn translations(positions: &[[f64; 3]]) -> Vec<u8> {
-    let mut bytes = u32::try_from(positions.len())
-        .expect("placement count")
-        .to_le_bytes()
-        .to_vec();
-    for [x, y, z] in positions {
-        for value in [*x, *y, *z, 0.0, 0.0, 0.0, 1.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-    bytes
+    let stored = positions
+        .iter()
+        .map(|&[x, y, z]| [x, y, z, 0.0, 0.0, 0.0, 1.0])
+        .collect::<Vec<_>>();
+    placements(&stored)
 }
 
 fn object_id(name: &str) -> String {
@@ -494,4 +496,393 @@ fn a_hidden_array_hides_its_own_occurrence_and_not_its_copies() {
         .find(|occurrence| occurrence.id.as_str() == "fcstd:model:occurrence#Array:container")
         .expect("occurrence of the array");
     assert_eq!(own.visible, Some(false));
+}
+
+fn number(name: &str, value: u32) -> String {
+    format!(
+        r#"<Property name="{name}" type="App::PropertyInteger"><Integer value="{value}"/></Property>"#
+    )
+}
+
+fn distances(name: &str, [x, y, z]: [f64; 3]) -> String {
+    format!(
+        r#"<Property name="{name}" type="App::PropertyVectorDistance"><PropertyVector valueX="{x}" valueY="{y}" valueZ="{z}"/></Property>"#
+    )
+}
+
+fn array_type(index: u32) -> String {
+    format!(
+        r#"<Property name="ArrayType" type="App::PropertyEnumeration"><Integer value="{index}" CustomEnum="true"/><CustomEnumList count="3"><Enum value="ortho"/><Enum value="polar"/><Enum value="circular"/></CustomEnumList></Property>"#
+    )
+}
+
+fn expressions(bindings: &[(&str, &str)]) -> String {
+    let mut stored = String::new();
+    for (path, expression) in bindings {
+        write!(
+            stored,
+            r#"<Expression path="{path}" expression="{expression}"/>"#
+        )
+        .expect("expression");
+    }
+    format!(
+        r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="{}">{stored}</ExpressionEngine></Property>"#,
+        bindings.len()
+    )
+}
+
+/// The side entry of a `PlacementList` of positions and quaternions.
+fn placements(stored: &[[f64; 7]]) -> Vec<u8> {
+    let mut bytes = u32::try_from(stored.len())
+        .expect("placement count")
+        .to_le_bytes()
+        .to_vec();
+    for value in stored.iter().flatten() {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes
+}
+
+/// A document with an array of `count` copies, stored at `list`, of a vertex.
+fn patterned(count: usize, numbers: Vec<String>, list: Vec<u8>) -> cadmpeg_ir::DecodeResult {
+    let origin = at([0.0, 0.0, 0.0]);
+    let mut properties = array(ARRAY, "Base", count, &at([0.0, 0.0, 7.0]));
+    properties.push(placement_list("Array"));
+    properties.extend(numbers);
+    decode_result(
+        &[
+            (
+                "Base",
+                "Part::Feature",
+                vec![shape("Base"), origin.property("Placement")],
+            ),
+            ("Array", "Part::FeaturePython", properties),
+        ],
+        &[
+            (
+                "Base.Shape.brp",
+                located_vertex(&origin, [1.0, 0.0, 0.0]).into_bytes(),
+            ),
+            ("Array.PlacementList", list),
+        ],
+    )
+}
+
+fn pattern(ir: &CadIr) -> &ComponentPattern {
+    let FeatureOperation::ComponentPattern(pattern) = operation(ir, "Array") else {
+        panic!("the numbers of the array give its copies");
+    };
+    pattern
+}
+
+fn losses_of(result: &cadmpeg_ir::DecodeResult, code: FreecadLossCode) -> Vec<String> {
+    charged_kind(&result.report().losses, &code.note("").code)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The seed is the first copy, and the instances are the others at `indices`.
+fn assert_instances(ir: &CadIr, indices: &[&[i32]]) {
+    let placed = copies(ir, "Array");
+    let pattern = pattern(ir);
+    let Picks::Named(seeds) = &pattern.seeds.picks else {
+        panic!("the seed is a named pick");
+    };
+    let [seed] = seeds.as_slice() else {
+        panic!("the array has one seed");
+    };
+    assert_eq!(seed.target, PickTarget::Component);
+    let Some(PickContext::Occurrence(path)) = &seed.context else {
+        panic!("the seed is picked through its occurrence");
+    };
+    assert_eq!(path.0.len(), 1);
+    assert_eq!(
+        path.0[0].occurrence,
+        StepRef::Occurrence(placed[0].id.clone())
+    );
+    let instances = pattern
+        .instances
+        .iter()
+        .map(|instance| (instance.index.0.as_slice(), instance.occurrences.as_slice()))
+        .collect::<Vec<_>>();
+    let expected = indices
+        .iter()
+        .zip(&placed[1..])
+        .map(|(index, copy)| (*index, std::slice::from_ref(&copy.id)))
+        .collect::<Vec<_>>();
+    assert_eq!(instances, expected);
+    assert_eq!(placed.len(), indices.len() + 1);
+}
+
+fn literal_pitch(run: &LinearRun) -> (u32, f64) {
+    let Spacing::Pitch {
+        count: Some(Dimension::Literal(count)),
+        pitch: Some(Dimension::Literal(pitch)),
+    } = &run.run.spacing
+    else {
+        panic!("a pitch of literal numbers: {:?}", run.run.spacing);
+    };
+    (*count, pitch.get())
+}
+
+fn bound<'a, T: std::fmt::Debug>(ir: &'a CadIr, dimension: Option<&Dimension<T>>) -> &'a str {
+    let Some(Dimension::Parameter(id) | Dimension::Negated(id)) = dimension else {
+        panic!("a bound number: {dimension:?}");
+    };
+    let mut parameters = ir.design.parameters.iter();
+    let parameter = parameters.find(|parameter| parameter.id == *id);
+    parameter
+        .and_then(|parameter| parameter.name.as_ref())
+        .expect("named parameter")
+        .as_str()
+}
+
+fn ortho_numbers() -> Vec<String> {
+    vec![
+        array_type(0),
+        number("NumberX", 2),
+        number("NumberY", 1),
+        number("NumberZ", 3),
+        distances("IntervalX", [3.0, 0.0, 4.0]),
+        distances("IntervalY", [0.0, 0.0, 0.0]),
+        distances("IntervalZ", [0.0, 0.0, -20.0]),
+    ]
+}
+
+const ORTHO_COPIES: [[f64; 3]; 6] = [
+    [0.0, 0.0, 0.0],
+    [0.0, 0.0, -20.0],
+    [0.0, 0.0, -40.0],
+    [3.0, 0.0, 4.0],
+    [3.0, 0.0, -16.0],
+    [3.0, 0.0, -36.0],
+];
+
+#[test]
+fn an_ortho_array_in_two_directions_is_a_component_pattern() {
+    let result = patterned(6, ortho_numbers(), translations(&ORTHO_COPIES));
+    let ir = result.ir();
+    assert_instances(ir, &[&[0, 1], &[0, 2], &[1, 0], &[1, 1], &[1, 2]]);
+    let PatternLayout::Linear(layout) = &pattern(ir).layout else {
+        panic!("two directions are a linear layout");
+    };
+    let second = layout.second.as_ref().expect("second direction");
+    assert_eq!(literal_pitch(&layout.first), (2, 5.0));
+    assert_eq!(literal_pitch(second), (3, 20.0));
+    let direction = second.direction.resolved.as_ref().expect("direction");
+    assert!((direction.as_raw().z + 1.0).abs() < 1.0e-12);
+    assert_eq!(
+        losses_of(&result, FreecadLossCode::FeatureArrayLayoutUnstated),
+        Vec::<String>::new()
+    );
+    assert_valid_document(ir);
+    assert!(crate::test_support::validate_native(ir).is_empty());
+}
+
+#[test]
+fn an_array_in_three_directions_is_two_linear_stages() {
+    let mut numbers = ortho_numbers();
+    numbers[2] = number("NumberY", 2);
+    numbers[3] = number("NumberZ", 2);
+    numbers[5] = distances("IntervalY", [0.0, 9.0, 0.0]);
+    let mut stored = Vec::new();
+    for x in [0.0, 1.0] {
+        for y in [0.0, 9.0] {
+            for z in [0.0, -20.0] {
+                stored.push([3.0 * x, y, 4.0 * x + z]);
+            }
+        }
+    }
+    let result = patterned(8, numbers, translations(&stored));
+    let ir = result.ir();
+    assert_instances(
+        ir,
+        &[
+            &[0, 0, 1],
+            &[0, 1, 0],
+            &[0, 1, 1],
+            &[1, 0, 0],
+            &[1, 0, 1],
+            &[1, 1, 0],
+            &[1, 1, 1],
+        ],
+    );
+    assert!(matches!(
+        &pattern(ir).layout,
+        PatternLayout::Composite(stages) if stages.len() == 2
+    ));
+    assert_valid_document(ir);
+}
+
+#[test]
+fn the_numbers_of_an_array_follow_their_expressions() {
+    let mut numbers = ortho_numbers();
+    numbers.push(expressions(&[
+        ("NumberX", "1 + 1"),
+        (".IntervalZ.z", "-(10 mm + 10 mm)"),
+        (".IntervalX.x", "1 mm + 2 mm"),
+    ]));
+    let result = patterned(6, numbers, translations(&ORTHO_COPIES));
+    let ir = result.ir();
+    let PatternLayout::Linear(layout) = &pattern(ir).layout else {
+        panic!("two directions are a linear layout");
+    };
+    let Spacing::Pitch { count, .. } = &layout.first.run.spacing else {
+        panic!("a pitch");
+    };
+    assert_eq!(bound(ir, count.as_ref()), "NumberX");
+    let second = layout.second.as_ref().expect("second direction");
+    let Spacing::Pitch { pitch, .. } = &second.run.spacing else {
+        panic!("a pitch");
+    };
+    // The direction points along the negative interval.
+    assert!(matches!(pitch, Some(Dimension::Negated(_))));
+    assert_eq!(bound(ir, pitch.as_ref()), "IntervalZ.z");
+    // The length of an oblique interval is no one number of the array.
+    let unbound = losses_of(&result, FreecadLossCode::FeatureOperandNotTransferred);
+    assert_eq!(unbound.len(), 1, "{unbound:?}");
+    assert!(unbound[0].contains("IntervalX.x"));
+    assert_valid_document(ir);
+}
+
+fn polar_numbers(count: u32, degrees: f64) -> Vec<String> {
+    vec![
+        array_type(1),
+        number("NumberPolar", count),
+        format!(
+            r#"<Property name="Angle" type="App::PropertyAngle"><Float value="{degrees}"/></Property>"#
+        ),
+        vector("Axis", [0.0, 0.0, 2.0]),
+        distances("Center", [0.0, 10.0, 0.0]),
+        distances("IntervalAxis", [0.0, 0.0, 0.0]),
+    ]
+}
+
+/// Copies turned about z through (0, 10, 0) by 0, 90, and 180 degrees.
+fn quarter_turns() -> Vec<u8> {
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    placements(&[
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+        [10.0, 10.0, 0.0, 0.0, 0.0, half, half],
+        [0.0, 20.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+    ])
+}
+
+#[test]
+fn a_polar_array_is_a_component_pattern_about_its_axis() {
+    let mut numbers = polar_numbers(3, 180.0);
+    numbers.push(expressions(&[
+        ("NumberPolar", "1 + 2"),
+        (".Center.y", "5 mm * 2"),
+    ]));
+    let result = patterned(3, numbers, quarter_turns());
+    let ir = result.ir();
+    assert_instances(ir, &[&[1], &[2]]);
+    let PatternLayout::Circular(layout) = &pattern(ir).layout else {
+        panic!("a polar array is a circular layout");
+    };
+    let Spacing::Span {
+        count,
+        span: Some(Dimension::Literal(span)),
+    } = &layout.angular.spacing
+    else {
+        panic!("a span with a stored angle: {:?}", layout.angular.spacing);
+    };
+    assert_eq!(bound(ir, count.as_ref()), "NumberPolar");
+    assert!((span.get() - std::f64::consts::PI).abs() < 1.0e-12);
+    // The axis passes through a point whose coordinates the array binds.
+    assert_eq!(layout.axis.inputs.len(), 2);
+    let axis = layout.axis.resolved.as_ref().expect("axis");
+    assert!((axis.origin.get().y - 10.0).abs() < 1.0e-12);
+    assert!((axis.direction.as_raw().z - 1.0).abs() < 1.0e-12);
+    assert_eq!(
+        losses_of(&result, FreecadLossCode::FeatureOperandNotTransferred),
+        Vec::<String>::new()
+    );
+    assert_valid_document(ir);
+}
+
+#[test]
+fn a_full_turn_is_read_as_equal_steps_and_names_the_assumption() {
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let copies = [
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+        [10.0, 10.0, 0.0, 0.0, 0.0, half, half],
+        [0.0, 20.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        [-10.0, 10.0, 0.0, 0.0, 0.0, half, -half],
+    ];
+    let result = patterned(4, polar_numbers(4, 360.0), placements(&copies));
+    let ir = result.ir();
+    assert_instances(ir, &[&[1], &[2], &[3]]);
+    let PatternLayout::Circular(layout) = &pattern(ir).layout else {
+        panic!("a polar array is a circular layout");
+    };
+    let Spacing::Span {
+        count: Some(Dimension::Literal(4)),
+        span: Some(Dimension::Literal(span)),
+    } = &layout.angular.spacing
+    else {
+        panic!("a span of four copies: {:?}", layout.angular.spacing);
+    };
+    assert!((span.get() - std::f64::consts::TAU).abs() < 1.0e-12);
+    let assumed = losses_of(&result, FreecadLossCode::FeatureArrayFullTurnAssumed);
+    assert_eq!(assumed.len(), 1, "{assumed:?}");
+    assert!(assumed[0].contains("equal steps"));
+    assert_valid_document(ir);
+
+    // The other reading, a step of 360 / 3 degrees, places the last copy on
+    // the first. These numbers do not give such copies.
+    let third = 3.0_f64.sqrt() / 2.0;
+    let repeated = [
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+        [10.0 * third, 15.0, 0.0, 0.0, 0.0, third, 0.5],
+        [-10.0 * third, 15.0, 0.0, 0.0, 0.0, third, -0.5],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+    ];
+    let result = patterned(4, polar_numbers(4, 360.0), placements(&repeated));
+    assert!(matches!(
+        operation(result.ir(), "Array"),
+        FeatureOperation::PlaceSet(_)
+    ));
+    let unstated = losses_of(&result, FreecadLossCode::FeatureArrayLayoutUnstated);
+    assert_eq!(unstated.len(), 1, "{unstated:?}");
+    assert_eq!(
+        losses_of(&result, FreecadLossCode::FeatureArrayFullTurnAssumed),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn an_array_whose_numbers_do_not_give_its_copies_stays_a_place_set() {
+    let mut moved = ORTHO_COPIES;
+    moved[4][1] = 0.001;
+    let mut circular = ortho_numbers();
+    circular[0] = array_type(2);
+    let mut fewer = ortho_numbers();
+    fewer[1] = number("NumberX", 1);
+    let cases = [
+        (6, ortho_numbers(), translations(&moved), "copy 4"),
+        (
+            6,
+            circular,
+            translations(&ORTHO_COPIES),
+            "neither ortho nor polar",
+        ),
+        (6, fewer, translations(&ORTHO_COPIES), "its 6 copies"),
+        // A left-handed quarter turn.
+        (3, polar_numbers(3, -180.0), quarter_turns(), "copy 1"),
+    ];
+    for (count, numbers, list, reason) in cases {
+        let result = patterned(count, numbers, list);
+        let ir = result.ir();
+        let FeatureOperation::PlaceSet(set) = operation(ir, "Array") else {
+            panic!("the copies stay placed: {reason}");
+        };
+        assert_eq!(set.occurrences.len(), count);
+        let losses = losses_of(&result, FreecadLossCode::FeatureArrayLayoutUnstated);
+        assert_eq!(losses.len(), 1, "{reason}");
+        assert!(losses[0].contains(reason), "{}", losses[0]);
+        assert_valid_document(ir);
+    }
 }

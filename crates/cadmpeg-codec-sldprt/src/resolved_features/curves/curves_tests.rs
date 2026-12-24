@@ -134,6 +134,24 @@ fn shared_endpoint_block_cycles_remain_profile_chains() {
 }
 
 #[test]
+fn two_lines_between_the_same_markers_close_no_profile() {
+    let sketch = SketchId::mint("synthetic:test:id#two-lines").unwrap();
+    let line = |id| {
+        let definition = SketchGeometryDefinition::Line {
+            start: Point2::new(0.0, 0.0),
+            end: Point2::new(1.0, 0.0),
+        };
+        sketch_entity(&sketch, id, definition, id, &["p0", "p1"])
+    };
+    let entities = [
+        line("synthetic:test:id#first"),
+        line("synthetic:test:id#second"),
+    ];
+    assert!(super::closed_marker_profiles(&entities).is_empty());
+    assert!(closed_marker_profiles_allowing_shared_endpoints(&entities).is_empty());
+}
+
+#[test]
 fn compact_line_region_is_an_ordered_one_based_curve_roster() {
     let mut payload = compact_region_payload();
     assert_eq!(region_addresses(&payload), Some(vec![2, 1, 4, 3]));
@@ -852,11 +870,7 @@ fn compact_line_endpoint_pairs_form_one_oriented_cycle() {
         ),
     ];
 
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    let profile = ordered_compact_line_profile(&ctx, &lines)
-        .expect("profile allocation")
-        .expect("closed line cycle");
+    let profile = ordered_compact_line_profile(&lines).expect("closed line cycle");
     assert_eq!(
         profile
             .iter()
@@ -869,10 +883,7 @@ fn compact_line_endpoint_pairs_form_one_oriented_cycle() {
             ("synthetic:test:id#left", true)
         ]
     );
-    assert_eq!(
-        complete_ordered_compact_line_profile(&ctx, &lines, 5).unwrap(),
-        None
-    );
+    assert_eq!(complete_ordered_compact_line_profile(&lines, 5), None);
 }
 
 fn linked_semicircle_fixture() -> (Vec<u8>, [SketchInputEntity; 2], Vec<SketchEntity>) {

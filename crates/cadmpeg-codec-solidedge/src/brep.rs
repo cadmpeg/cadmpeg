@@ -292,12 +292,7 @@ fn sense(node: Node<'_>) -> Option<Sense> {
         _ => None,
     }
 }
-fn reverse(value: Sense) -> Sense {
-    match value {
-        Sense::Forward => Sense::Reversed,
-        Sense::Reversed => Sense::Forward,
-    }
-}
+
 fn tolerance(node: Node<'_>, losses: &mut Vec<LossNote>) -> Option<PositiveLength> {
     if node.is_null("tolerance") == Some(true) {
         return None;
@@ -1639,18 +1634,15 @@ pub(crate) fn project(
             .copied()
             .filter(|_| face.surface != face.index);
         if let Some(carrier) = carrier {
-            let negative_major = matches!(
-                geometry::analytic(carrier),
-                Some(cadmpeg_parasolid::geometry::Analytic::Surface {
-                    negative_major: true,
-                    ..
-                })
-            );
-            if (carrier.char("sense") == Some(b'-')) != negative_major {
-                face_sense = reverse(face_sense);
-            }
-            if spun_lineage(&nodes, carrier) {
-                face_sense = reverse(face_sense);
+            let header_reversed = carrier.char("sense") == Some(b'-');
+            if cadmpeg_parasolid::geometry::model_normal_reversed(
+                carrier.kind(),
+                header_reversed,
+                || spun_lineage(&nodes, carrier),
+            )
+            .unwrap_or(header_reversed)
+            {
+                face_sense = face_sense.reversed();
             }
         }
         let Some(face_node) = nodes.get(&face.index).copied() else {
@@ -1692,7 +1684,15 @@ pub(crate) fn project(
             tolerance: tolerance(face_node, losses),
         });
     }
-    drop_unused_surfaces(&nodes, &mut ir, stream, &supports, dropped_faces, losses);
+    drop_unused_surfaces(
+        ctx,
+        &nodes,
+        &mut ir,
+        stream,
+        &supports,
+        dropped_faces,
+        losses,
+    )?;
     let dropped_any_face = face_shells.len() != ir.geometry.faces.len();
     if dropped_any_face {
         let transferred: BTreeSet<&FaceId> =
@@ -1766,7 +1766,7 @@ pub(crate) fn project(
             .and_then(|index| nodes.get(&index))
             .copied();
         if curve.is_some_and(|curve| geometry::runs_against_carrier(&nodes, curve)) {
-            use_sense = reverse(use_sense);
+            use_sense = use_sense.reversed();
         }
         // The next fin around the edge that a transferred loop uses.
         let mut radial = *fin;
@@ -2452,7 +2452,7 @@ fn trim_edges(
     }
     for coedge in &mut ir.geometry.coedges {
         if reversed.contains(&coedge.edge) {
-            coedge.sense = reverse(coedge.sense);
+            coedge.sense = coedge.sense.reversed();
         }
     }
     Ok(())

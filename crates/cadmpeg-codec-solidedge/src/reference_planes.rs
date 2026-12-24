@@ -22,6 +22,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use std::collections::BTreeMap;
 
@@ -96,36 +97,24 @@ pub(crate) fn plane(object: &Object<'_>) -> Result<Construction<kinds::Plane>, S
     if (normal.norm() - 1.0).abs() > EPS_NORMAL_UNIT {
         return Err("the reference-plane normal slot 37 is not a unit vector".to_owned());
     }
+    let origin = finite_point(Vector3::new(
+        point.x * MM_PER_M,
+        point.y * MM_PER_M,
+        point.z * MM_PER_M,
+    ))?;
+    let normal = UnitVector3::normalized(normal)
+        .ok_or_else(|| "the reference-plane normal slot 37 is not a unit vector".to_owned())?;
     let stored_x = vec3_at(object.bytes, X_AXIS_OFFSET)
         .filter(|candidate| {
             (candidate.norm() - 1.0).abs() <= EPS_NORMAL_UNIT
-                && candidate.dot(normal).abs() <= EPS_NORMAL_UNIT
+                && candidate.dot(*normal.as_raw()).abs() <= EPS_NORMAL_UNIT
         })
         .and_then(UnitVector3::normalized);
-    let x_axis = match stored_x {
-        Some(axis) => axis,
-        None => {
-            let basis = if normal.x.abs() <= normal.y.abs() && normal.x.abs() <= normal.z.abs() {
-                Vector3::new(1.0, 0.0, 0.0)
-            } else if normal.y.abs() <= normal.z.abs() {
-                Vector3::new(0.0, 1.0, 0.0)
-            } else {
-                Vector3::new(0.0, 0.0, 1.0)
-            };
-            UnitVector3::normalized(normal.cross(basis))
-                .ok_or_else(|| "the reference plane frame is degenerate".to_owned())?
-        }
-    };
+    let x_axis = stored_x.unwrap_or_else(|| ReferenceRule::SOLID_EDGE_PLANE.direction(normal));
     Ok(Construction::<kinds::Plane> {
         resolved: Some(PlaneValue {
-            origin: finite_point(Vector3::new(
-                point.x * MM_PER_M,
-                point.y * MM_PER_M,
-                point.z * MM_PER_M,
-            ))?,
-            normal: UnitVector3::normalized(normal).ok_or_else(|| {
-                "the reference-plane normal slot 37 is not a unit vector".to_owned()
-            })?,
+            origin,
+            normal,
             x_axis,
         }),
         ..Construction::default()
