@@ -23,7 +23,6 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use std::collections::HashMap;
 use std::ops::Range;
 
 #[derive(Clone, Copy)]
@@ -85,7 +84,7 @@ impl PointDirectionCarrier<'_> {
         bytes: &[u8],
         version: u32,
         records: &IndexedRecordOffsets,
-        types: &HashMap<u64, (&str, u32)>,
+        types: &crate::design::decode::meta::StreamTypes<'_>,
     ) -> DesignDirectionFrame {
         self.tail()
             .placement_frame(bytes, version == 4, records, types)
@@ -124,7 +123,7 @@ impl FrameTail {
         bytes: &[u8],
         current: bool,
         records: &IndexedRecordOffsets,
-        types: &HashMap<u64, (&str, u32)>,
+        types: &crate::design::decode::meta::StreamTypes<'_>,
     ) -> DesignDirectionFrame {
         if !current && self.references.is_none() {
             return DesignDirectionFrame::Unstated;

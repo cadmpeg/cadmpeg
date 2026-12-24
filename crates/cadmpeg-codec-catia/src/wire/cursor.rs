@@ -1,9 +1,8 @@
 //! Bounded byte cursor for CATIA record payloads.
 //!
-//! It backs the compact-int and reference-token readers (`object_ref`,
-//! `compact_uint`) and the finite-checked scalar and compound reads (`f64`,
-//! `point3`, `vector3`, `unit3`, `skip`) that drive the analytic surface
-//! frame readers in `analytic.rs`.
+//! It backs the reference-token reader (`object_ref`) and the finite-checked
+//! scalar and compound reads (`f64`, `point3`, `vector3`, `unit3`, `skip`)
+//! that drive the analytic surface frame readers in `analytic.rs`.
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -60,33 +59,6 @@ impl<'a> Cursor<'a> {
             0x08 => u32::from(view.u8()?),
             0x80..=0xff => u32::from(lead - 0x80),
             _ => return None,
-        };
-        self.view = view;
-        Some(value)
-    }
-
-    /// Reads the compact unsigned integer at the cursor, advancing past it.
-    ///
-    /// A lead byte with `lead % 4 == 1` encodes `(lead - 1) / 4` in one byte.
-    /// A nonzero lead with `lead % 4 == 0` encodes a `lead / 4`-byte
-    /// little-endian value (width at most four).
-    pub(super) fn compact_uint(&mut self) -> Option<u32> {
-        let mut view = self.view;
-        let lead = view.u8()?;
-        let value = if lead % 4 == 1 {
-            u32::from((lead - 1) / 4)
-        } else if lead != 0 && lead % 4 == 0 {
-            let width = usize::from(lead / 4);
-            if width > 4 {
-                return None;
-            }
-            let mut value = 0u32;
-            for shift in 0..width {
-                value |= u32::from(view.u8()?) << (8 * shift);
-            }
-            value
-        } else {
-            return None;
         };
         self.view = view;
         Some(value)
@@ -166,26 +138,5 @@ mod tests {
         assert!(Cursor::new_at(&bytes, bytes.len() + 1).is_none());
         assert!(Cursor::new_at(&bytes, usize::MAX).is_none());
         assert!(Cursor::new_at(&[], 1).is_none());
-    }
-
-    #[test]
-    fn compact_uint_matches_single_and_multi_byte_encodings() {
-        assert_eq!(
-            Cursor::new_at(&[0x05], 0)
-                .expect("a position inside the payload")
-                .compact_uint(),
-            Some(1)
-        );
-        let mut cursor =
-            Cursor::new_at(&[0x08, 0x2a, 0x00], 0).expect("a position inside the payload");
-        assert_eq!(cursor.compact_uint(), Some(42));
-        assert_eq!(cursor.position(), 3);
-
-        assert_eq!(
-            Cursor::new_at(&[0x14, 0x01, 0x00, 0x00, 0x00, 0x00], 0)
-                .expect("a position inside the payload")
-                .compact_uint(),
-            None
-        );
     }
 }

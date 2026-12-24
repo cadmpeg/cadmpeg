@@ -14,7 +14,6 @@ use crate::records::feature::surface_ops::{
 };
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use std::collections::HashMap;
 
 const LOCAL_REFERENCE_LEN: usize = 11;
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
@@ -142,7 +141,7 @@ pub(super) fn direction(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     operation: &DesignRuledSurfaceOperation,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Result<Option<DesignRuledSurfaceDirection>, CodecError> {
     let Some(carrier) = operation
         .input_record_indices

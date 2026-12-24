@@ -52,7 +52,7 @@ impl cadmpeg_core::decode::Companions for Files {
                 id: (*candidate).to_owned(),
                 bytes: bytes.to_vec(),
             })
-            .ok_or_else(|| format!("{name}: not found"))
+            .ok_or_else(|| "not found".to_owned())
     }
 
     fn locate(&self, _anchor: Option<&str>, path: &str) -> Result<String, String> {
@@ -61,7 +61,7 @@ impl cadmpeg_core::decode::Companions for Files {
             .iter()
             .find(|(candidate, _)| *candidate == name)
             .map(|(candidate, _)| (*candidate).to_owned())
-            .ok_or_else(|| format!("{name}: not found"))
+            .ok_or_else(|| "not found".to_owned())
     }
 }
 

@@ -1504,7 +1504,8 @@ fn owner_key(parameter: &DesignParameter) -> Option<&str> {
 
 /// The candidates in the stable topological order of their references, ties
 /// by arena order. A cycle is broken at its member of lowest arena order,
-/// which is written as its cached value (the indices in the second set).
+/// which is written as its cached value (the indices in the second set). A
+/// candidate that only depends on a cycle is not broken.
 fn dependency_order(candidates: &[(&DesignParameter, Form)]) -> (Vec<usize>, BTreeSet<usize>) {
     let index = candidates
         .iter()
@@ -1530,9 +1531,10 @@ fn dependency_order(candidates: &[(&DesignParameter, Form)]) -> (Vec<usize>, BTr
         let ready =
             (0..candidates.len()).find(|&position| !done[position] && pending[position].is_empty());
         let Some(next) = ready else {
-            let Some(broken) = (0..candidates.len()).find(|&position| !done[position]) else {
+            let Some(blocked) = (0..candidates.len()).find(|&position| !done[position]) else {
                 break;
             };
+            let broken = lowest_on_cycle(&pending, blocked);
             forced.insert(broken);
             pending[broken].clear();
             continue;
@@ -1544,6 +1546,18 @@ fn dependency_order(candidates: &[(&DesignParameter, Form)]) -> (Vec<usize>, BTr
         }
     }
     (order, forced)
+}
+
+/// The lowest position on the cycle that the first dependencies of `blocked`
+/// lead to, where each position they pass has a dependency.
+fn lowest_on_cycle(pending: &[BTreeSet<usize>], blocked: usize) -> usize {
+    let next = |position: usize| pending[position].first().copied().unwrap_or(position);
+    let on_cycle = (0..pending.len()).fold(blocked, |position, _| next(position));
+    std::iter::successors(Some(next(on_cycle)), |&position| {
+        (position != on_cycle).then(|| next(position))
+    })
+    .min()
+    .unwrap_or(on_cycle)
 }
 
 /// Legal and unique Fusion names of the candidates, in arena order.

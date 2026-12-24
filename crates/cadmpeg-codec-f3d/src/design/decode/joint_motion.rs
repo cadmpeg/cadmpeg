@@ -143,7 +143,7 @@ pub(crate) struct SkippedMotion {
 
 #[derive(Default)]
 struct AsBuiltJoints<'a> {
-    types: HashMap<u64, (&'a str, u32)>,
+    types: crate::design::decode::meta::StreamTypes<'a>,
     joints: HashSet<u32>,
     /// The record indices of the stream's `AsBuilt` scopes.
     scopes: HashSet<u32>,
@@ -326,7 +326,8 @@ fn decode_stream(
     let record_end = |start: usize| records.next_offset(start + 1).unwrap_or(bytes.len());
     let (mut by_record, ungrammatical) = registered_records(bytes, records, &record_end, as_built);
     // A registered record is read by its grammar and is not searched.
-    let registered: HashSet<usize> = by_record.iter().map(|record| record.start).collect();
+    let registered: crate::history_records::fast_map::FastSet<usize> =
+        by_record.iter().map(|record| record.start).collect();
     // Freedom entries of the other records, grouped by the record that holds
     // them.
     let mut starts = memchr::memmem::find_iter(bytes, &FREEDOM_ENTRY_PREFIX)
@@ -439,20 +440,23 @@ fn decode_stream(
             }
             .filter(|joint| !as_built.joints.contains(joint))
         });
-        // The state of the record belongs to the joint of an `Assemble` scope.
+        // The state of the record belongs to the joint of an `Assemble` scope or
+        // of a compact `As-built` scope.
         let activation = match source {
-            EntrySource::Grammar { activation, .. } if as_built_joint.is_none() => activation,
-            _ => None,
+            EntrySource::Grammar { activation, .. } => activation,
+            EntrySource::Search => None,
         }
         .filter(|_| {
-            joint
-                .and_then(|joint| {
-                    let separate = as_built.separate.get(&joint).copied();
-                    separate.or_else(|| joint.checked_add(1))
-                })
-                .is_some_and(|scope| {
-                    assemble_scopes.get(&scope) == Some(&true) && !as_built.scopes.contains(&scope)
-                })
+            as_built_joint.is_some()
+                || joint
+                    .and_then(|joint| {
+                        let separate = as_built.separate.get(&joint).copied();
+                        separate.or_else(|| joint.checked_add(1))
+                    })
+                    .is_some_and(|scope| {
+                        assemble_scopes.get(&scope) == Some(&true)
+                            && !as_built.scopes.contains(&scope)
+                    })
         });
         let Some(joint_index) = joint else {
             // A partner record repeats the entries and names a scope.

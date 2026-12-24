@@ -151,8 +151,11 @@ fn work_axis_scope() -> DesignParameterScope {
     scope
 }
 
-fn carrier_types(version: u32) -> HashMap<u64, (&'static str, u32)> {
-    HashMap::from([(u64::from(CARRIER), (POINT_DIRECTION_TYPE_GUID, version))])
+fn carrier_types(version: u32) -> crate::design::decode::meta::StreamTypes<'static> {
+    crate::design::decode::meta::StreamTypes::from_iter([(
+        u64::from(CARRIER),
+        (POINT_DIRECTION_TYPE_GUID, version),
+    )])
 }
 
 struct ReadAxis {
@@ -192,7 +195,7 @@ impl ReadAxis {
     }
 }
 
-fn read(bytes: &[u8], types: &HashMap<u64, (&str, u32)>) -> ReadAxis {
+fn read(bytes: &[u8], types: &crate::design::decode::meta::StreamTypes<'_>) -> ReadAxis {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, source) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
         bytes,
@@ -431,7 +434,7 @@ fn work_axis_missing_competing_carrier_does_not_establish_unique_geometry() {
 fn work_axis_unregistered_or_unsupported_carrier_keeps_metadata_without_geometry() {
     let mut bytes = Vec::new();
     Carrier::new(unassigned_rule_values(), 18).write(&mut bytes);
-    let result = read(&bytes, &HashMap::new());
+    let result = read(&bytes, &crate::design::decode::meta::StreamTypes::default());
     assert!(result.axis().is_none());
     assert_eq!(result.evidence.candidates[0].version, ReadField::Value(1));
     assert!(result.evidence.candidates[0].source.is_none());
@@ -652,8 +655,11 @@ fn point_direction_work_axis_requires_the_registered_carrier_type() {
     let mut bytes = Vec::new();
     Carrier::new(unassigned_rule_values(), 18).write(&mut bytes);
     for types in [
-        HashMap::new(),
-        HashMap::from([(u64::from(CARRIER), (POINT_DATA_TYPE_GUID, 1))]),
+        crate::design::decode::meta::StreamTypes::default(),
+        crate::design::decode::meta::StreamTypes::from_iter([(
+            u64::from(CARRIER),
+            (POINT_DATA_TYPE_GUID, 1),
+        )]),
         carrier_types(3),
     ] {
         let read = read(&bytes, &types);
@@ -1239,7 +1245,10 @@ mod rule_roles {
 
 /// Two locators with the poses of
 /// [`crate::test_support::direction_frame::located_direction`].
-fn write_locators(bytes: &mut Vec<u8>, types: &mut HashMap<u64, (&'static str, u32)>) {
+fn write_locators(
+    bytes: &mut Vec<u8>,
+    types: &mut crate::design::decode::meta::StreamTypes<'static>,
+) {
     use crate::test_support::direction_frame::{push_locator, Locator};
     let owner = [
         [1.0, 0.0, 0.0, 5.0],

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::design::decode::meta::StreamTypes;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
@@ -9,7 +10,6 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 use crate::test_support::indexed_header;
 use crate::test_support::lp_utf16;
-use std::collections::HashMap;
 
 const EPS_HOLE_TEST_VALUE: f64 = 1.0e-12;
 
@@ -17,7 +17,7 @@ fn exact_hole_construction(
     bytes: &[u8],
     records: &crate::metastream::IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<crate::records::feature::hole::DesignHoleConstruction> {
     crate::test_support::with_decode_context(|ctx| {
         exact_hole_construction_with_ctx(
@@ -44,7 +44,10 @@ fn hole_carrier_reads_borrowed_as_built_scope() {
         })
         .unwrap();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let types = HashMap::from([(55_u64, (POINT_DIRECTION_TYPE_GUID, 4))]);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([(
+        55_u64,
+        (POINT_DIRECTION_TYPE_GUID, 4),
+    )]);
     let construction = crate::test_support::with_decode_context(|ctx| {
         exact_hole_construction_with_ctx(
             ctx,
@@ -99,7 +102,10 @@ fn qualified_inputs_preserve_the_hole_and_as_built_carrier() {
             bytes[input_at - 4..input_at].copy_from_slice(&count.to_le_bytes());
             bytes.splice(input_at..input_at + 11, inputs);
             let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-            let types = HashMap::from([(55_u64, (POINT_DIRECTION_TYPE_GUID, version))]);
+            let types = crate::design::decode::meta::StreamTypes::from_iter([(
+                55_u64,
+                (POINT_DIRECTION_TYPE_GUID, version),
+            )]);
             for kind in [DesignFeatureKind::Hole, DesignFeatureKind::AsBuilt] {
                 let mut scope = scope.clone();
                 scope
@@ -264,7 +270,10 @@ fn hole_construction_reads_the_versioned_point_and_direction_carrier() {
         &bytes,
         &records,
         &scope,
-        &HashMap::from([(55_u64, (POINT_DIRECTION_TYPE_GUID, 4))]),
+        &crate::design::decode::meta::StreamTypes::from_iter([(
+            55_u64,
+            (POINT_DIRECTION_TYPE_GUID, 4),
+        )]),
     )
     .expect("hole point carrier");
 
@@ -299,7 +308,10 @@ fn hole_construction_reads_the_legacy_point_and_direction_carrier_without_tangen
         &bytes,
         &records,
         &scope,
-        &HashMap::from([(55_u64, (POINT_DIRECTION_TYPE_GUID, 1))]),
+        &crate::design::decode::meta::StreamTypes::from_iter([(
+            55_u64,
+            (POINT_DIRECTION_TYPE_GUID, 1),
+        )]),
     )
     .expect("legacy hole point carrier");
 
@@ -333,7 +345,10 @@ fn hole_construction_reads_a_version_four_class_tail_before_its_paired_header() 
         &bytes,
         &records,
         &scope,
-        &HashMap::from([(55_u64, (POINT_DIRECTION_TYPE_GUID, 4))]),
+        &crate::design::decode::meta::StreamTypes::from_iter([(
+            55_u64,
+            (POINT_DIRECTION_TYPE_GUID, 4),
+        )]),
     )
     .expect("version-four carrier with its class tail");
     assert_eq!(
@@ -357,7 +372,10 @@ fn hole_construction_refuses_another_record_before_its_paired_header() {
             &bytes,
             &records,
             &scope,
-            &HashMap::from([(55_u64, (POINT_DIRECTION_TYPE_GUID, version))]),
+            &crate::design::decode::meta::StreamTypes::from_iter([(
+                55_u64,
+                (POINT_DIRECTION_TYPE_GUID, version)
+            )]),
         )
         .is_none());
     }
@@ -420,7 +438,7 @@ fn hole_locations_read_every_point_record_in_reference_order() {
         &bytes,
         &records,
         &scope,
-        &HashMap::from([
+        &crate::design::decode::meta::StreamTypes::from_iter([
             (55_u64, (POINT_DIRECTION_TYPE_GUID, 4)),
             (70_u64, (super::POINT_DATA_TYPE_GUID, 3)),
             (71_u64, (super::POINT_DATA_TYPE_GUID, 3)),
@@ -461,7 +479,7 @@ fn hole_locations_keep_the_sole_input_of_a_vertex_rule_record() {
         &bytes,
         &records,
         &scope,
-        &HashMap::from([
+        &crate::design::decode::meta::StreamTypes::from_iter([
             (55_u64, (POINT_DIRECTION_TYPE_GUID, 4)),
             (70_u64, (super::POINT_DATA_TYPE_GUID, 3)),
             (71_u64, (super::POINT_DATA_TYPE_GUID, 3)),
@@ -496,7 +514,7 @@ fn hole_locations_read_the_edge_of_a_center_and_of_a_point_on_an_edge() {
             bytes,
             &records,
             &scope,
-            &HashMap::from([
+            &StreamTypes::from_iter([
                 (55_u64, (POINT_DIRECTION_TYPE_GUID, 4)),
                 (70_u64, (super::POINT_DATA_TYPE_GUID, 3)),
                 (71_u64, (super::POINT_DATA_TYPE_GUID, 3)),
@@ -556,8 +574,8 @@ const PLANE_FRAME: [[f64; 3]; 3] = [[0.5, 0.25, 2.0], [0.0, -1.0, 0.0], [0.0, 0.
 fn plane_location_types(
     plane_record: u64,
     plane_version: u32,
-) -> HashMap<u64, (&'static str, u32)> {
-    HashMap::from([
+) -> crate::design::decode::meta::StreamTypes<'static> {
+    crate::design::decode::meta::StreamTypes::from_iter([
         (55_u64, (POINT_DIRECTION_TYPE_GUID, 4)),
         (70_u64, (super::POINT_DATA_TYPE_GUID, 3)),
         (SELECTION_RECORD, (HOLE_FACE_SELECTION_TYPE_GUID, 1)),
@@ -569,7 +587,7 @@ fn plane_location_types(
 }
 
 fn plane_location(
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     plane_records: &[u32],
 ) -> Option<crate::records::feature::hole::DesignHolePlane> {
     let (mut bytes, mut scope, _, _) = hole_point_stream();
@@ -653,7 +671,7 @@ fn hole_locations_drop_the_run_when_one_point_record_does_not_read() {
         &bytes,
         &records,
         &scope,
-        &HashMap::from([
+        &crate::design::decode::meta::StreamTypes::from_iter([
             (55_u64, (POINT_DIRECTION_TYPE_GUID, 4)),
             (70_u64, (super::POINT_DATA_TYPE_GUID, 3)),
             (71_u64, (super::POINT_DATA_TYPE_GUID, 3)),
@@ -715,7 +733,10 @@ fn hole_face_selection_reads_the_direct_persistent_identity_envelope() {
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
         &scope,
-        &HashMap::from([(100_u64, (HOLE_FACE_SELECTION_TYPE_GUID, 1))]),
+        &crate::design::decode::meta::StreamTypes::from_iter([(
+            100_u64,
+            (HOLE_FACE_SELECTION_TYPE_GUID, 1),
+        )]),
         None,
     )
     .expect("direct Hole face selection");
@@ -777,7 +798,7 @@ fn a_plane_point_carrier_keeps_the_selection_that_its_one_input_names() {
             })
             .unwrap();
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-        let types = HashMap::from([
+        let types = crate::design::decode::meta::StreamTypes::from_iter([
             (55_u64, (POINT_DIRECTION_TYPE_GUID, 4)),
             (100_u64, (HOLE_FACE_SELECTION_TYPE_GUID, 1)),
             (110_u64, (HOLE_FACE_SELECTION_TYPE_GUID, 1)),
@@ -897,6 +918,25 @@ fn hole_extent_reads_distance_and_saved_through_all() {
                 Some(1.0)
             );
         }
+    }
+}
+
+#[test]
+fn a_hole_reads_its_extent_beside_another_property() {
+    for saved in [false, true] {
+        let plain = extent_payload(&[0, 0, 0, 0, 1, 1, u8::from(saved), 0], saved);
+        let extended = crate::test_support::with_another_property(&plain, 2);
+        let [expected, extent] = [plain, extended]
+            .map(|payload| super::hole_extent_payload(&payload, 0, WORDED).unwrap());
+        assert_eq!(extent.extent_control, expected.extent_control);
+        let depth = |extent: &crate::records::feature::hole::DesignHoleExtent| {
+            extent
+                .saved_non_distance_depth
+                .as_ref()
+                .map(|depth| depth.value)
+        };
+        assert_eq!(depth(&extent), depth(&expected));
+        assert_eq!(depth(&extent).is_some(), saved);
     }
 }
 
@@ -1163,7 +1203,7 @@ fn hole_construction_reads_version_two_tangent_data_without_a_prefix() {
         &bytes,
         &records,
         &scope,
-        &HashMap::from([
+        &crate::design::decode::meta::StreamTypes::from_iter([
             (55_u64, (POINT_DIRECTION_TYPE_GUID, 2)),
             (70_u64, (super::POINT_DATA_TYPE_GUID, 3)),
         ]),
@@ -1274,7 +1314,7 @@ fn located_hole(
         &bytes,
         &records,
         &scope,
-        &HashMap::from([
+        &StreamTypes::from_iter([
             (55_u64, (POINT_DIRECTION_TYPE_GUID, version)),
             (70_u64, (super::POINT_DATA_TYPE_GUID, 3)),
             (u64::from(OWNER_LOCATOR), (LOCATOR_TYPE, 5)),
@@ -1330,7 +1370,7 @@ fn a_hole_and_its_point_record_name_the_frames_of_their_numbers() {
 fn an_older_carrier_without_a_reference_pair_names_no_locators() {
     let (bytes, scope, _, _) = hole_point_stream_version(1);
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let types = HashMap::from([(55_u64, (POINT_DIRECTION_TYPE_GUID, 1))]);
+    let types = StreamTypes::from_iter([(55_u64, (POINT_DIRECTION_TYPE_GUID, 1))]);
     let hole = exact_hole_construction(&bytes, &records, &scope, &types).unwrap();
     assert_eq!(
         hole.frame,

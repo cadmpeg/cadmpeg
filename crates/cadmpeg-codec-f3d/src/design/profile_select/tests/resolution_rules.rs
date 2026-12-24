@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{
-    historical_extrude_to_distance, selection_containing_points,
+    historical_extrude_to_distance, selection_containing_points, selects_explicit_regions,
     transition_inserted_profile_selection, transition_profile_selection, ExtrudeProfileResolution,
     ResolvedProfileSelection,
 };
@@ -25,7 +25,7 @@ use crate::records::topology::extrude_selection::{
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-fn extrude_group(members: Vec<u32>) -> DesignExtrudeSelectionGroup {
+pub(super) fn extrude_group(members: Vec<u32>) -> DesignExtrudeSelectionGroup {
     let member_offsets = vec![37; members.len()];
     DesignExtrudeSelectionGroup::try_from(DesignExtrudeSelectionGroupWire {
         id: "f3d:Design/BulkStream.dat:selection-group#9".into(),
@@ -79,7 +79,7 @@ fn circle_entity(sketch_id: &SketchId, name: &str, center: Point2, radius: f64) 
     )
 }
 
-fn make_member(
+pub(super) fn make_member(
     group_record_index: u32,
     ordinal: u32,
     record_index: u32,
@@ -202,6 +202,16 @@ fn multiloop_fallback_selects_smallest_profile() {
             resolved,
             ProfileRef::Planar(PlanarProfileRef::sketch_profiles(sk_id, vec![1]).unwrap())
         );
+        profile_work.finish_selection();
+        let codes: Vec<_> = profile_work
+            .losses()
+            .into_iter()
+            .map(|loss| loss.code)
+            .collect();
+        assert_eq!(
+            codes,
+            [crate::loss::F3dLossCode::FeatureProfileShortestLoopAssumed.kind()]
+        );
     });
 }
 
@@ -259,33 +269,28 @@ fn multiloop_fallback_fails_when_member_not_curve() {
 // 2. Merged vs Explicit Precedence & Negatives
 // ---------------------------------------------------------------------------
 
-/// Whether the merged selection of `regions` stays when the explicit loops are
-/// `explicit_profiles`.
+/// Whether the merged selection of `regions` stays when the explicit regions
+/// are the loops `explicit_profiles`.
 fn keeps_merged(
-    sk_id: SketchId,
-    explicit_profiles: Option<&[u32]>,
+    sk_id: &SketchId,
+    explicit_profiles: &[u32],
     regions: NonEmpty<SketchProfileRegion>,
 ) -> bool {
+    let explicit = explicit_profiles
+        .iter()
+        .map(|&outer| SketchProfileRegion::loops(outer, vec![]).unwrap())
+        .collect::<Vec<_>>();
     let merged = ProfileRef::Planar(PlanarProfileRef::SketchRegions {
-        sketch: sk_id,
+        sketch: sk_id.clone(),
         regions,
     });
-    match (explicit_profiles, &merged) {
-        (None, _) => true,
-        (Some(exp), ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. })) => {
-            regions.as_slice().iter().all(|reg| match reg {
-                SketchProfileRegion::Loops { loops } => exp.contains(&loops.outer()),
-                SketchProfileRegion::Trimmed { .. } => false,
-            })
-        }
-        _ => false,
-    }
+    selects_explicit_regions(&merged, sk_id, &explicit)
 }
 
 #[test]
 fn merged_selection_retained_when_untrimmed_loops_in_explicit() {
     let sk_id = SketchId::mint("f3d:model:sketch#test_prec").unwrap();
-    let explicit_profiles = Some(vec![0, 1]);
+    let explicit_profiles = [0, 1];
     let regions: NonEmpty<SketchProfileRegion> = vec![
         SketchProfileRegion::loops(0, vec![]).unwrap(),
         SketchProfileRegion::loops(1, vec![]).unwrap(),
@@ -293,13 +298,13 @@ fn merged_selection_retained_when_untrimmed_loops_in_explicit() {
     .try_into()
     .unwrap();
 
-    assert!(keeps_merged(sk_id, explicit_profiles.as_deref(), regions));
+    assert!(keeps_merged(&sk_id, &explicit_profiles, regions));
 }
 
 #[test]
 fn explicit_precedence_when_merged_region_trimmed() {
     let sk_id = SketchId::mint("f3d:model:sketch#test_prec_trim").unwrap();
-    let explicit_profiles = Some(vec![0]);
+    let explicit_profiles = [0];
     let trimmed = SketchProfileRegion::trimmed(
         vec![SketchProfileBoundaryUse {
             entity: SketchEntityId::mint("synthetic:test:id#entity1").unwrap(),
@@ -314,19 +319,19 @@ fn explicit_precedence_when_merged_region_trimmed() {
     .unwrap();
     let regions: NonEmpty<SketchProfileRegion> = vec![trimmed].try_into().unwrap();
 
-    assert!(!keeps_merged(sk_id, explicit_profiles.as_deref(), regions));
+    assert!(!keeps_merged(&sk_id, &explicit_profiles, regions));
 }
 
 #[test]
 fn explicit_precedence_when_merged_loop_not_in_explicit() {
     let sk_id = SketchId::mint("f3d:model:sketch#test_prec_outside").unwrap();
-    let explicit_profiles = Some(vec![0]);
+    let explicit_profiles = [0];
     let regions: NonEmpty<SketchProfileRegion> =
         vec![SketchProfileRegion::loops(1, vec![]).unwrap()]
             .try_into()
             .unwrap();
 
-    assert!(!keeps_merged(sk_id, explicit_profiles.as_deref(), regions));
+    assert!(!keeps_merged(&sk_id, &explicit_profiles, regions));
 }
 
 // ---------------------------------------------------------------------------

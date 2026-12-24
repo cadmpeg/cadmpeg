@@ -12,7 +12,8 @@ use crate::history_records::{
     fast_map::{FastMap, FastSet},
     same_axis_line,
     states::{
-        effective_scope_previous_history_state_id, history_state_reaches, unique_history_state_pair,
+        effective_scope_previous_history_state_id, histories_of_scope, history_state_reaches,
+        scope_state_pair,
     },
     AsmHistoricalCoedge, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, AsmTopologyScope,
     FamilySlots,
@@ -1383,19 +1384,17 @@ pub(crate) fn bind_mirror_selection_planes(
     operands: &[crate::records::topology::entity_selection::DesignEntitySelectionOperand],
     face_operands: &[crate::records::topology::face::DesignFaceOperand],
     identities: &[crate::records::topology::construction::DesignConstructionOperandIdentity],
-    histories: &[AsmHistory],
+    (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
     design_types: &[crate::records::entity_header::SegmentType],
 ) {
     for scope in scopes {
         let stream = crate::ids::native_stream(&scope.id).map(str::to_owned);
         let record_index = scope.record_index;
-        let history_state_id = scope.history_state_id();
-        // A scope that stores no preceding state takes it from its history
-        // state.
-        let previous_history_state_id =
-            crate::history_records::states::effective_scope_previous_history_state_id(
-                scope, histories,
-            );
+        let histories = histories_of_scope(&scope.id, scope_histories, histories);
+        let history_context = scope
+            .mirror_construction()
+            .and_then(|_| scope_state_pair(scope, histories))
+            .map(|(history, _, previous)| (history, previous.state_id));
         let Some(construction) = scope.mirror_construction_mut() else {
             continue;
         };
@@ -1405,12 +1404,6 @@ pub(crate) fn bind_mirror_selection_planes(
         let Some(selection_record_index) = construction.plane_selection_record_index else {
             continue;
         };
-        let history_context = history_state_id.zip(previous_history_state_id).and_then(
-            |(state_id, previous_state_id)| {
-                unique_history_state_pair(histories, state_id, previous_state_id)
-                    .map(|(history, _, _)| (history, previous_state_id))
-            },
-        );
         let mut matching_groups = groups.iter().filter(|group| {
             crate::ids::native_stream(&group.id) == stream.as_deref()
                 && group.scope_record_index == record_index

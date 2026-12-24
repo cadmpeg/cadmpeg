@@ -37,7 +37,9 @@ use crate::xt::emitted::replay_solves::ReplaySolves;
 use crate::xt::identity::{XtIdentityKind, XtScopeRole};
 use crate::xt::policy::{EmittedProjectionHost, IdentityCandidate, XtKeySources, XtProjectionSite};
 use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
-use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::pcurve::{image::CurveImage, PcurveGeometry};
+use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::units::FinitePoint3;
 
 /// The staging a shared projection writes through while it resolves host steps.
@@ -568,7 +570,8 @@ pub(crate) fn nurbs_parameter_at_point(
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
     let key = || {
-        let mut key = super::replay_solves::CompactInputKey::default();
+        use super::replay_solves::{CompactInputKey, KeySink};
+        let mut key = CompactInputKey::default();
         key.add([target.x.to_bits(), target.y.to_bits(), target.z.to_bits()].into_iter())?;
         key.nurbs_curve(nurbs)?;
         Some(key)
@@ -1001,6 +1004,26 @@ pub(crate) const EPS_PLANAR_DISTANCE: f64 = 1.0e-6;
 /// Residual within which a direction counts as lying in a plane.
 pub(crate) const EPS_GEOMETRY_RESIDUAL: f64 = 1.0e-9;
 
+/// Whether the axes of a circle and a surface are aligned within
+/// [`EPS_AXIS_ALIGNMENT`] of one in their cosine, from the sine of their angle.
+fn axes_align(tilt: f64) -> bool {
+    tilt * tilt <= 2.0 * EPS_AXIS_ALIGNMENT
+}
+
+/// The image of a line, a circle or an ellipse that lies in `plane`.
+fn planar_image(plane: &PlaneSurface, curve: &CurveGeometry) -> Option<PcurveGeometry> {
+    let CurveGeometry::Solved(curve) = curve else {
+        return None;
+    };
+    let aligned = match curve {
+        SolvedCurveGeometry::Line(_) => |tilt: f64| tilt <= EPS_GEOMETRY_RESIDUAL,
+        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => axes_align,
+        _ => return None,
+    };
+    let CurveImage { pcurve, departure } = plane.image(curve).ok()??;
+    (departure.offset <= EPS_PLANAR_DISTANCE && aligned(departure.tilt)).then_some(pcurve)
+}
+
 /// The planar pcurves one derived pass attaches to coedges.
 #[derive(Debug, Default)]
 pub(crate) struct PlanarPcurves {
@@ -1043,139 +1066,18 @@ pub(crate) fn derive_planar_pcurves_with_lookup(
         let Some(surface) = surfaces.get(&face.surface) else {
             continue;
         };
-        if !matches!(
-            surface.geometry,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
-        ) {
-            continue;
-        }
-        let Some(SolvedSurfaceGeometry::Plane(plane_surface)) = surface.geometry.solved() else {
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
             continue;
         };
-        let origin = plane_surface.origin().get();
-        let normal = *plane_surface.frame().axis().as_raw();
-        let u_reference = *plane_surface.frame().reference().as_raw();
-        let v_reference = cadmpeg_ir::math::Vector3::new(
-            normal.y * u_reference.z - normal.z * u_reference.y,
-            normal.z * u_reference.x - normal.x * u_reference.z,
-            normal.x * u_reference.y - normal.y * u_reference.x,
-        );
-        let Some(edge) = edges.get(&coedge.edge) else {
+        let Some(curve) = edges
+            .get(&coedge.edge)
+            .and_then(|edge| edge.curve())
+            .and_then(|id| curves.get(id))
+        else {
             continue;
         };
-        let Some(curve) = edge.curve().and_then(|id| curves.get(id).copied()) else {
+        let Some(geometry) = planar_image(plane, &curve.geometry) else {
             continue;
-        };
-        let uv = |point: cadmpeg_ir::math::Point3| {
-            let d = [point.x - origin.x, point.y - origin.y, point.z - origin.z];
-            cadmpeg_ir::math::Point2::new(
-                d[0] * u_reference.x + d[1] * u_reference.y + d[2] * u_reference.z,
-                d[0] * v_reference.x + d[1] * v_reference.y + d[2] * v_reference.z,
-            )
-        };
-        let project_direction = |direction: cadmpeg_ir::math::Vector3| {
-            let projected = cadmpeg_ir::math::Point2::new(
-                direction.x * u_reference.x
-                    + direction.y * u_reference.y
-                    + direction.z * u_reference.z,
-                direction.x * v_reference.x
-                    + direction.y * v_reference.y
-                    + direction.z * v_reference.z,
-            );
-            let norm = (projected.u * projected.u + projected.v * projected.v).sqrt();
-            (norm > EPS_NORMAL_NONZERO)
-                .then(|| cadmpeg_ir::math::Point2::new(projected.u / norm, projected.v / norm))
-        };
-        let plane_distance = |point: cadmpeg_ir::math::Point3| {
-            (point.x - origin.x) * normal.x
-                + (point.y - origin.y) * normal.y
-                + (point.z - origin.z) * normal.z
-        };
-        let geometry = match &curve.geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-                let curve_origin = line_curve.origin().get();
-                let direction = *line_curve.direction().as_raw();
-                if plane_distance(curve_origin).abs() > EPS_PLANAR_DISTANCE
-                    || (direction.x * normal.x + direction.y * normal.y + direction.z * normal.z)
-                        .abs()
-                        > EPS_GEOMETRY_RESIDUAL
-                {
-                    continue;
-                }
-                let Some(direction) = project_direction(direction) else {
-                    continue;
-                };
-                PcurveGeometry::Line(
-                    match cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                        uv(curve_origin),
-                        direction,
-                    ) {
-                        Ok(payload) => payload,
-                        Err(_) => continue,
-                    },
-                )
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-                let center = circle_curve.center().get();
-                let axis = circle_curve.frame().axis().as_raw();
-                let ref_direction = circle_curve.frame().reference().as_raw();
-                let radius = circle_curve.radius().get();
-                let axis_dot = axis.x * normal.x + axis.y * normal.y + axis.z * normal.z;
-                if axis_dot.abs() < 1.0 - EPS_AXIS_ALIGNMENT
-                    || plane_distance(center).abs() > EPS_PLANAR_DISTANCE
-                {
-                    continue;
-                }
-                let Some(ref_direction) = project_direction(*ref_direction) else {
-                    continue;
-                };
-                PcurveGeometry::Circle(
-                    match cadmpeg_ir::geometry::pcurve::CirclePcurve::try_new(
-                        uv(center),
-                        ref_direction,
-                        if axis_dot < 0.0 {
-                            cadmpeg_ir::math::Point2::new(ref_direction.v, -ref_direction.u)
-                        } else {
-                            cadmpeg_ir::math::Point2::new(-ref_direction.v, ref_direction.u)
-                        },
-                        radius,
-                    ) {
-                        Ok(payload) => payload,
-                        Err(_) => continue,
-                    },
-                )
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
-                let center = ellipse_curve.center().get();
-                let axis = ellipse_curve.frame().axis().as_raw();
-                let major_direction = ellipse_curve.frame().reference().as_raw();
-                let major_radius = ellipse_curve.major_radius().get();
-                let minor_radius = ellipse_curve.minor_radius().get();
-                let axis_dot = axis.x * normal.x + axis.y * normal.y + axis.z * normal.z;
-                if axis_dot.abs() < 1.0 - EPS_AXIS_ALIGNMENT
-                    || plane_distance(center).abs() > EPS_PLANAR_DISTANCE
-                {
-                    continue;
-                }
-                let Some(major_direction) = project_direction(*major_direction) else {
-                    continue;
-                };
-                PcurveGeometry::Ellipse(match cadmpeg_ir::geometry::pcurve::EllipsePcurve::try_new(
-                    uv(center),
-                    major_direction,
-                    if axis_dot < 0.0 {
-                        cadmpeg_ir::math::Point2::new(major_direction.v, -major_direction.u)
-                    } else {
-                        cadmpeg_ir::math::Point2::new(-major_direction.v, major_direction.u)
-                    },
-                    major_radius,
-                    minor_radius,
-                ) {
-                    Ok(payload) => payload,
-                    Err(_) => continue,
-                })
-            }
-            _ => continue,
         };
         let key = coedge.id.key();
         let id: PcurveId = mint(
@@ -1292,208 +1194,71 @@ pub(crate) fn derive_cylindrical_pcurves_with_lookup(
             .map(|point| point.position().get())
     };
     let evaluate_candidate = |ctx: &DecodeContext<'_>, candidate: &CylindricalCandidate<'_>| {
-        let cylinder_surface = candidate.cylinder;
         let edge = candidate.edge;
-        let curve = candidate.curve;
-        let origin = cylinder_surface.origin().get();
-        let axis = cylinder_surface.frame().axis().as_raw();
-        let u_reference = cylinder_surface.frame().reference().as_raw();
-        let radius = cylinder_surface.radius().get();
-        let cross = cadmpeg_ir::math::Vector3::new(
-            axis.y * u_reference.z - axis.z * u_reference.y,
-            axis.z * u_reference.x - axis.x * u_reference.z,
-            axis.x * u_reference.y - axis.y * u_reference.x,
-        );
-        let dot = |a: [f64; 3], b: cadmpeg_ir::math::Vector3| a[0] * b.x + a[1] * b.y + a[2] * b.z;
+        let form = RevolvedForm::from(candidate.cylinder);
+        let radius = candidate.cylinder.radius();
         let mut parameter_range = None;
         let mut fit_tolerance = None;
-        let geometry = match &curve.geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve))
-                if {
-                    let circle_axis = circle_curve.frame().axis().as_raw();
-                    let circle_radius = circle_curve.radius().get();
-                    (circle_radius.abs() - radius.abs()).abs() < EPS_CIRCLE_RADIUS_MATCH
-                        && (circle_axis.x * axis.x
-                            + circle_axis.y * axis.y
-                            + circle_axis.z * axis.z)
-                            .abs()
-                            > 1.0 - EPS_AXIS_ALIGNMENT
-                } =>
-            {
-                let center = circle_curve.center().get();
-                let circle_axis = circle_curve.frame().axis().as_raw();
-                let circle_reference = circle_curve.frame().reference().as_raw();
-                let d = [
-                    center.x - origin.x,
-                    center.y - origin.y,
-                    center.z - origin.z,
-                ];
-                let axial = dot(d, *axis);
-                let radial = [
-                    d[0] - axial * axis.x,
-                    d[1] - axial * axis.y,
-                    d[2] - axial * axis.z,
-                ];
-                if dot(
-                    radial,
-                    cadmpeg_ir::math::Vector3::new(radial[0], radial[1], radial[2]),
-                )
-                .sqrt()
-                    > EPS_PLANAR_DISTANCE
-                {
-                    return Ok(CylindricalOutcome::Skip);
-                }
-                let Some((phase, sense)) =
-                    circle_azimuth_parameter(*axis, *u_reference, *circle_axis, *circle_reference)
-                else {
+        let CurveGeometry::Solved(curve) = &candidate.curve.geometry else {
+            return Ok(CylindricalOutcome::Skip);
+        };
+        let geometry = match curve {
+            SolvedCurveGeometry::Circle(circle) => {
+                let Some(CurveImage { pcurve, departure }) = form.image(curve, 0.0) else {
                     return Ok(CylindricalOutcome::Skip);
                 };
-                let departure = tilted_circle_line_departure(
-                    *axis,
-                    *circle_axis,
-                    circle_curve.radius().get(),
-                    radius,
-                    radial,
-                ) + evaluate::rounding_scale(cadmpeg_ir::math::Point3::new(
-                    center.x.abs() + radius.abs(),
-                    center.y.abs() + radius.abs(),
-                    center.z.abs() + radius.abs(),
-                ));
-                if departure > crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM {
-                    fit_tolerance = Some(departure);
-                }
-                let Ok(payload) = cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                    cadmpeg_ir::math::Point2::new(phase, axial),
-                    cadmpeg_ir::math::Point2::new(sense, 0.0),
-                ) else {
+                let fits = departure.offset <= EPS_PLANAR_DISTANCE
+                    && departure.radius < EPS_CIRCLE_RADIUS_MATCH
+                    && axes_align(departure.tilt);
+                if !fits {
                     return Ok(CylindricalOutcome::Skip);
-                };
-                PcurveGeometry::Line(payload)
+                }
+                let center = circle.center().get();
+                let distance = departure.of_circle(circle.radius().get())
+                    + evaluate::rounding_scale(cadmpeg_ir::math::Point3::new(
+                        center.x.abs() + radius.get(),
+                        center.y.abs() + radius.get(),
+                        center.z.abs() + radius.get(),
+                    ));
+                if distance > crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM {
+                    fit_tolerance = Some(distance);
+                }
+                pcurve
             }
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-                let curve_origin = line_curve.origin().get();
-                let direction = *line_curve.direction().as_raw();
-                let axial_rate = dot([direction.x, direction.y, direction.z], *axis);
-                let transverse = [
-                    direction.x - axial_rate * axis.x,
-                    direction.y - axial_rate * axis.y,
-                    direction.z - axial_rate * axis.z,
-                ];
-                if dot(
-                    transverse,
-                    cadmpeg_ir::math::Vector3::new(transverse[0], transverse[1], transverse[2]),
-                ) > 2.0 * EPS_AXIS_ALIGNMENT
-                {
-                    return Ok(CylindricalOutcome::Skip);
-                }
-                let d = [
-                    curve_origin.x - origin.x,
-                    curve_origin.y - origin.y,
-                    curve_origin.z - origin.z,
-                ];
-                let v = dot(d, *axis);
-                let radial = [d[0] - v * axis.x, d[1] - v * axis.y, d[2] - v * axis.z];
-                let radial_distance = dot(
-                    radial,
-                    cadmpeg_ir::math::Vector3::new(radial[0], radial[1], radial[2]),
-                )
-                .sqrt();
-                let tolerance = EPS_RADIUS_ABSOLUTE.max(radius.abs() * EPS_RADIUS_RELATIVE);
-                if (radial_distance - radius.abs()).abs() > tolerance {
-                    return Ok(CylindricalOutcome::Skip);
-                }
-                let u = dot(radial, cross).atan2(dot(radial, *u_reference));
-                let Ok(payload) = cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                    cadmpeg_ir::math::Point2::new(u, v),
-                    cadmpeg_ir::math::Point2::new(0.0, axial_rate),
-                ) else {
+            SolvedCurveGeometry::Line(_) | SolvedCurveGeometry::Ellipse(_) => {
+                let Some(CurveImage { pcurve, departure }) = form.image(curve, 0.0) else {
                     return Ok(CylindricalOutcome::Skip);
                 };
-                PcurveGeometry::Line(payload)
+                let tolerance = EPS_RADIUS_ABSOLUTE.max(radius.get() * EPS_RADIUS_RELATIVE);
+                let fits = departure.offset <= tolerance
+                    && departure.radius <= tolerance
+                    && axes_align(departure.tilt);
+                if !fits {
+                    return Ok(CylindricalOutcome::Skip);
+                }
+                pcurve
             }
-            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
-                let center = ellipse_curve.center().get();
-                let ellipse_axis = ellipse_curve.frame().axis().as_raw();
-                let major_direction = ellipse_curve.frame().reference().as_raw();
-                let major_radius = ellipse_curve.major_radius().get();
-                let minor_radius = ellipse_curve.minor_radius().get();
-                let minor_direction = cadmpeg_ir::math::Vector3::new(
-                    ellipse_axis.y * major_direction.z - ellipse_axis.z * major_direction.y,
-                    ellipse_axis.z * major_direction.x - ellipse_axis.x * major_direction.z,
-                    ellipse_axis.x * major_direction.y - ellipse_axis.y * major_direction.x,
-                );
-                let relative = [
-                    center.x - origin.x,
-                    center.y - origin.y,
-                    center.z - origin.z,
-                ];
-                let major = [
-                    major_radius * major_direction.x,
-                    major_radius * major_direction.y,
-                    major_radius * major_direction.z,
-                ];
-                let minor = [
-                    minor_radius * minor_direction.x,
-                    minor_radius * minor_direction.y,
-                    minor_radius * minor_direction.z,
-                ];
-                let radial_center = cadmpeg_ir::math::Point2::new(
-                    dot(relative, *u_reference),
-                    dot(relative, cross),
-                );
-                let radial_cos =
-                    cadmpeg_ir::math::Point2::new(dot(major, *u_reference), dot(major, cross));
-                let radial_sin =
-                    cadmpeg_ir::math::Point2::new(dot(minor, *u_reference), dot(minor, cross));
-                let norm = |value: cadmpeg_ir::math::Point2| value.u.hypot(value.v);
-                let product = |a: cadmpeg_ir::math::Point2, b: cadmpeg_ir::math::Point2| {
-                    a.u * b.u + a.v * b.v
-                };
-                let tolerance = EPS_RADIUS_ABSOLUTE.max(radius.abs() * EPS_RADIUS_RELATIVE);
-                if norm(radial_center) > tolerance
-                    || (norm(radial_cos) - radius.abs()).abs() > tolerance
-                    || (norm(radial_sin) - radius.abs()).abs() > tolerance
-                    || product(radial_cos, radial_sin).abs() > tolerance * radius.abs()
-                {
-                    return Ok(CylindricalOutcome::Skip);
-                }
-                let Ok(payload) = cadmpeg_ir::geometry::pcurve::PolarHarmonicPcurve::try_new(
-                    radial_center,
-                    radial_cos,
-                    radial_sin,
-                    dot(relative, *axis),
-                    dot(major, *axis),
-                    dot(minor, *axis),
-                ) else {
-                    return Ok(CylindricalOutcome::Skip);
-                };
-                PcurveGeometry::PolarHarmonic(payload)
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                let project = |point: cadmpeg_ir::math::Point3| {
-                    let relative = [point.x - origin.x, point.y - origin.y, point.z - origin.z];
-                    cadmpeg_ir::math::Point2::new(dot(relative, *u_reference), dot(relative, cross))
-                };
-                let mut radial_control_points = Vec::new();
-                let curve_weights = match nurbs.pole_rows() {
-                    cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } => {
-                        radial_control_points
-                            .extend(points.iter().map(|point| project(point.get())));
-                        None
-                    }
-                    cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => {
-                        radial_control_points
-                            .extend(points.iter().map(|pole| project(pole.point.get())));
-                        let mut weights = Vec::new();
-                        weights.extend(points.iter().map(|pole| pole.weight.get()));
-                        Some(weights)
+            SolvedCurveGeometry::Nurbs(nurbs) => {
+                let polar = match form.spline_image(nurbs) {
+                    Ok(Some(polar)) => polar,
+                    Ok(None) => return Ok(CylindricalOutcome::Skip),
+                    Err(error) => {
+                        return Ok(CylindricalOutcome::Refusal(format!(
+                            "cylindrical pcurve for edge {}: {error}",
+                            edge.id
+                        )));
                     }
                 };
+                let radial_control_points: Vec<_> = polar
+                    .radial_control_points()
+                    .into_iter()
+                    .map(cadmpeg_ir::units::FinitePoint2::get)
+                    .collect();
                 if !quadratic_nurbs_has_constant_radius(
                     &radial_control_points,
-                    curve_weights.as_deref(),
+                    polar.pole_rows().weights().as_deref(),
                     nurbs.knots(),
-                    cylinder_surface.radius(),
+                    radius,
                 ) {
                     return Ok(CylindricalOutcome::Skip);
                 }
@@ -1517,44 +1282,6 @@ pub(crate) fn derive_cylindrical_pcurves_with_lookup(
                             return Ok(CylindricalOutcome::Ambiguous);
                         }
                         _ => return Ok(CylindricalOutcome::Skip),
-                    }
-                };
-                let mut poles = Vec::new();
-                for (index, radial) in radial_control_points.iter().enumerate() {
-                    let Some(point) = nurbs.pole_rows().point_at(index) else {
-                        continue;
-                    };
-                    poles.push(cadmpeg_ir::geometry::pcurve::PolarNurbsPole {
-                        radial: *radial,
-                        axial: dot(
-                            [point.x - origin.x, point.y - origin.y, point.z - origin.z],
-                            *axis,
-                        ),
-                    });
-                }
-                let knots = nurbs.knots().clone();
-                let weights = if let cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } =
-                    nurbs.pole_rows()
-                {
-                    let mut weights = Vec::new();
-                    weights.extend(points.iter().map(|pole| pole.weight));
-                    Some(weights)
-                } else {
-                    None
-                };
-                let polar = match cadmpeg_ir::geometry::pcurve::PolarPcurveNurbs::from_checked_lanes(
-                    nurbs.degree(),
-                    knots,
-                    poles,
-                    weights,
-                    nurbs.periodic(),
-                ) {
-                    Ok(polar) => polar,
-                    Err(error) => {
-                        return Ok(CylindricalOutcome::Refusal(format!(
-                            "cylindrical pcurve for edge {}: {error}",
-                            edge.id
-                        )));
                     }
                 };
                 PcurveGeometry::PolarNurbs { nurbs: polar }
@@ -1679,31 +1406,6 @@ pub(crate) fn derive_cylindrical_pcurves_with_lookup(
     })
 }
 
-/// The largest distance between a circle of radius `circle_radius`, whose
-/// axis `circle_axis` lies within [`EPS_AXIS_ALIGNMENT`] of the axis `axis`
-/// of a cylinder of radius `cylinder_radius`, and the constant-height line of
-/// the cylinder through its centre, whose radial offset from the cylinder axis
-/// is `radial`. The tilt moves each circle point by at most the chord of the
-/// tilt angle on the circle; the radius mismatch and the centre offset add
-/// their lengths. The caller adds the rounding of the evaluated points.
-#[must_use]
-pub(crate) fn tilted_circle_line_departure(
-    axis: cadmpeg_ir::math::Vector3,
-    circle_axis: cadmpeg_ir::math::Vector3,
-    circle_radius: f64,
-    cylinder_radius: f64,
-    radial: [f64; 3],
-) -> f64 {
-    let tilt = axis
-        .cross(circle_axis)
-        .norm()
-        .atan2(axis.dot(circle_axis).abs());
-    let chord = 2.0 * circle_radius.abs() * (tilt / 2.0).sin();
-    let mismatch = (circle_radius.abs() - cylinder_radius.abs()).abs();
-    let offset = (radial[0] * radial[0] + radial[1] * radial[1] + radial[2] * radial[2]).sqrt();
-    chord + mismatch + offset
-}
-
 /// Whether a quadratic B-spline's homogeneous identity proves a constant
 /// radius from the cylinder's axis.
 #[must_use]
@@ -1778,35 +1480,40 @@ pub(crate) fn quadratic_nurbs_has_constant_radius(
     true
 }
 
-/// The azimuth and sense of one circle on a cylinder: the surface's stored
-/// parameter of its reference direction, and the sign of the axis alignment.
-#[must_use]
-pub(crate) fn circle_azimuth_parameter(
-    surface_axis: cadmpeg_ir::math::Vector3,
-    surface_reference: cadmpeg_ir::math::Vector3,
-    circle_axis: cadmpeg_ir::math::Vector3,
-    circle_reference: cadmpeg_ir::math::Vector3,
-) -> Option<(f64, f64)> {
-    let axis_dot = surface_axis.x * circle_axis.x
-        + surface_axis.y * circle_axis.y
-        + surface_axis.z * circle_axis.z;
-    if axis_dot.abs() < 1.0 - EPS_AXIS_ALIGNMENT {
+/// The image of a circle about the axis of a circular cone or a torus.
+fn coaxial_circle_image(
+    surface: &SurfaceGeometry,
+    curve: &CurveGeometry,
+) -> Option<PcurveGeometry> {
+    let (
+        SurfaceGeometry::Solved(surface),
+        CurveGeometry::Solved(curve @ SolvedCurveGeometry::Circle(_)),
+    ) = (surface, curve)
+    else {
         return None;
-    }
-    let surface_tangent = cadmpeg_ir::math::Vector3::new(
-        surface_axis.y * surface_reference.z - surface_axis.z * surface_reference.y,
-        surface_axis.z * surface_reference.x - surface_axis.x * surface_reference.z,
-        surface_axis.x * surface_reference.y - surface_axis.y * surface_reference.x,
-    );
-    let phase = (circle_reference.x * surface_tangent.x
-        + circle_reference.y * surface_tangent.y
-        + circle_reference.z * surface_tangent.z)
-        .atan2(
-            circle_reference.x * surface_reference.x
-                + circle_reference.y * surface_reference.y
-                + circle_reference.z * surface_reference.z,
-        );
-    Some((phase, axis_dot.signum()))
+    };
+    let tolerance = match surface {
+        SolvedSurfaceGeometry::Cone(cone)
+            if (cone.ratio().get() - 1.0).abs() < EPS_NORMAL_NONZERO =>
+        {
+            EPS_CIRCLE_RADIUS_MATCH
+        }
+        SolvedSurfaceGeometry::Torus(torus) => {
+            EPS_RADIUS_ABSOLUTE.max(torus.minor_radius().get().abs() * EPS_RADIUS_RELATIVE)
+        }
+        _ => return None,
+    };
+    let CurveImage { pcurve, departure } = RevolvedForm::of(surface)?.image(curve, 0.0)?;
+    (runs_along_parallel(&pcurve)
+        && departure.offset <= EPS_PLANAR_DISTANCE
+        && departure.radius <= tolerance
+        && axes_align(departure.tilt))
+    .then_some(pcurve)
+}
+
+/// Whether a pcurve on a surface of revolution keeps its latitude.
+fn runs_along_parallel(pcurve: &PcurveGeometry) -> bool {
+    matches!(pcurve, PcurveGeometry::Line(line) if line.direction().as_raw().v == 0.0)
 }
 
 /// The revolved-circle pcurves one derived pass attaches to coedges.
@@ -1860,7 +1567,6 @@ pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
         curves,
         ..
     } = lookup;
-    let dot = |a: [f64; 3], b: cadmpeg_ir::math::Vector3| a[0] * b.x + a[1] * b.y + a[2] * b.z;
     let mut derived = Vec::new();
     for (index, coedge) in coedges.iter().enumerate() {
         if !coedge.pcurves.is_empty() {
@@ -1873,115 +1579,14 @@ pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
         else {
             continue;
         };
-        let Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve))) = edges
+        let Some(curve) = edges
             .get(&coedge.edge)
             .and_then(|edge| edge.curve())
             .and_then(|curve_id| curves.get(curve_id))
-            .map(|curve| &curve.geometry)
         else {
             continue;
         };
-        let circle_center = circle_curve.center().get();
-        let circle_axis = circle_curve.frame().axis().as_raw();
-        let circle_reference = circle_curve.frame().reference().as_raw();
-        let circle_radius = circle_curve.radius().get();
-        let (surface_axis, surface_reference, v, phase_shift) = match &surface.geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface))
-                if {
-                    let ratio = cone_surface.ratio().get();
-                    (ratio - 1.0).abs() < EPS_NORMAL_NONZERO
-                } =>
-            {
-                let origin = cone_surface.origin().get();
-                let axis = cone_surface.frame().axis().as_raw();
-                let ref_direction = cone_surface.frame().reference().as_raw();
-                let radius = cone_surface.radius().get();
-                let half_angle = cone_surface.half_angle().get();
-                let d = [
-                    circle_center.x - origin.x,
-                    circle_center.y - origin.y,
-                    circle_center.z - origin.z,
-                ];
-                let v = dot(d, *axis);
-                let radial = [d[0] - v * axis.x, d[1] - v * axis.y, d[2] - v * axis.z];
-                let expected_radius = radius + v * half_angle.tan();
-                if dot(
-                    radial,
-                    cadmpeg_ir::math::Vector3::new(radial[0], radial[1], radial[2]),
-                )
-                .sqrt()
-                    > EPS_PLANAR_DISTANCE
-                    || (circle_radius.abs() - expected_radius.abs()).abs() > EPS_CIRCLE_RADIUS_MATCH
-                {
-                    continue;
-                }
-                (*axis, *ref_direction, v, 0.0)
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-                let center = torus_surface.center().get();
-                let axis = torus_surface.frame().axis().as_raw();
-                let ref_direction = torus_surface.frame().reference().as_raw();
-                let major_radius = torus_surface.major_radius().get();
-                let minor_radius = torus_surface.minor_radius().get();
-                let d = [
-                    circle_center.x - center.x,
-                    circle_center.y - center.y,
-                    circle_center.z - center.z,
-                ];
-                let height = dot(d, *axis);
-                let radial = [
-                    d[0] - height * axis.x,
-                    d[1] - height * axis.y,
-                    d[2] - height * axis.z,
-                ];
-                if dot(
-                    radial,
-                    cadmpeg_ir::math::Vector3::new(radial[0], radial[1], radial[2]),
-                )
-                .sqrt()
-                    > EPS_PLANAR_DISTANCE
-                {
-                    continue;
-                }
-                // A torus whose minor radius is at least its major radius is
-                // self-intersecting, and its point set is two sheets: the
-                // outer `(d - R)^2 + h^2 = r^2` and the inner
-                // `(d + R)^2 + h^2 = r^2`, for a point `d` from the axis and
-                // `h` along it. A coaxial circle lies on one sheet, and its
-                // latitude is that sheet's. A negative ring radius states the
-                // inner sheet's point at the opposite azimuth, so the inner
-                // sheet shifts the phase by half a turn.
-                let circle_radius = circle_radius.abs();
-                let radius = minor_radius.abs();
-                let tolerance = EPS_RADIUS_ABSOLUTE.max(radius * EPS_RADIUS_RELATIVE);
-                let outer = (circle_radius - major_radius).hypot(height);
-                let (offset, shift) = if (outer - radius).abs() <= tolerance {
-                    (circle_radius - major_radius, 0.0)
-                } else if ((-circle_radius - major_radius).hypot(height) - radius).abs()
-                    <= tolerance
-                {
-                    (-circle_radius - major_radius, std::f64::consts::PI)
-                } else {
-                    continue;
-                };
-                // A reversed parameter frame gives at `(u, v)` the point the
-                // table gives at `(u + pi, pi - v)`, so the table's latitude
-                // is mirrored and its phase moves by half a turn.
-                let (offset, shift) = if torus_surface.parameter_frame_reversed() {
-                    (-offset, std::f64::consts::PI - shift)
-                } else {
-                    (offset, shift)
-                };
-                (*axis, *ref_direction, height.atan2(offset), shift)
-            }
-            _ => continue,
-        };
-        let Some((phase, sense)) = circle_azimuth_parameter(
-            surface_axis,
-            surface_reference,
-            *circle_axis,
-            *circle_reference,
-        ) else {
+        let Some(geometry) = coaxial_circle_image(&surface.geometry, &curve.geometry) else {
             continue;
         };
         let key = format!("{key_prefix}{}", coedge.id.key());
@@ -1999,15 +1604,7 @@ pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
             index,
             Pcurve {
                 id,
-                geometry: PcurveGeometry::Line(
-                    match cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                        cadmpeg_ir::math::Point2::new(phase + phase_shift, v),
-                        cadmpeg_ir::math::Point2::new(sense, 0.0),
-                    ) {
-                        Ok(payload) => payload,
-                        Err(_) => continue,
-                    },
-                ),
+                geometry,
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
             },
         ));
@@ -2023,32 +1620,6 @@ pub(crate) fn admitted_surface_poles(
         .flat_map(move |u| (0..surface.v_count()).filter_map(move |v| surface.pole(u, v)))
 }
 
-/// Answer the sphere latitude of a circle whose plane is normal to the sphere
-/// axis, or refuse a plane the sphere does not carry.
-///
-/// `height` is the signed axial distance from the sphere center to the circle
-/// plane, so a circle on the sphere has `height.abs() <= radius.abs()` and the
-/// latitude is `asin(height / radius)`. The radius match that precedes this
-/// compares the circle radius against `sqrt(radius^2 - height^2)`, which
-/// saturates at zero, so a small circle passes that match at any height beyond
-/// the pole. The height is therefore stated here against the same distance
-/// tolerance, and only the excess that tolerance admits is mapped onto the
-/// pole. A larger height states a circle on another sphere.
-fn sphere_latitude(height: f64, radius: f64) -> Option<f64> {
-    let pole = radius.abs() + EPS_CIRCLE_RADIUS_MATCH;
-    if !(-pole..=pole).contains(&height) {
-        return None;
-    }
-    let sine = height / radius;
-    if sine < -1.0 {
-        return Some(-std::f64::consts::FRAC_PI_2);
-    }
-    if sine > 1.0 {
-        return Some(std::f64::consts::FRAC_PI_2);
-    }
-    Some(sine.asin())
-}
-
 /// The spherical pcurves one derived pass attaches to coedges.
 #[derive(Debug, Default)]
 pub(crate) struct SphericalPcurves {
@@ -2059,8 +1630,7 @@ pub(crate) struct SphericalPcurves {
 
 /// One straight span of a circle's image in a sphere's parameter plane.
 pub(crate) struct SphereLineSpan {
-    pub(crate) origin: cadmpeg_ir::math::Point2,
-    pub(crate) direction: cadmpeg_ir::math::Point2,
+    pub(crate) geometry: PcurveGeometry,
     pub(crate) range: Option<[f64; 2]>,
 }
 
@@ -2098,18 +1668,25 @@ pub(crate) fn meridian_interval(
     })
 }
 
-/// The chart lines of a meridian over `interval`, one per piece between the
-/// interior poles, in the direction the coedge runs.
+/// The chart lines of the meridian `circle` over `interval`, one per piece
+/// between the interior poles, in the direction the coedge runs.
 pub(crate) fn meridian_spans(
     ctx: &DecodeContext<'_>,
-    longitude: f64,
-    phase: f64,
+    sphere: &RevolvedForm,
+    circle: &SolvedCurveGeometry,
     interval: Option<[f64; 2]>,
     margin: f64,
     reversed: bool,
 ) -> Result<Vec<SphereLineSpan>, CodecError> {
+    let line_at = |parameter: f64| Some(sphere.image(circle, parameter)?.pcurve);
     let mut bounds = Vec::new();
     if let Some(interval) = interval {
+        let Some(PcurveGeometry::Line(line)) = line_at(0.0) else {
+            return Ok(Vec::new());
+        };
+        // A falling latitude reaches the poles where the rising one of the
+        // opposite phase does.
+        let phase = line.origin().get().v * line.direction().as_raw().v;
         bounds.push(interval[0]);
         for pole in meridian_poles(interval, phase, margin) {
             ctx.charge_entities(1, "admit a spherical meridian piece")?;
@@ -2118,28 +1695,26 @@ pub(crate) fn meridian_spans(
         bounds.push(interval[1]);
     }
     if bounds.len() <= 2 {
-        let middle = interval.map(|[start, end]| start.midpoint(end));
-        let (origin, direction) = meridian_line(longitude, phase, middle);
-        return Ok(vec![SphereLineSpan {
-            origin,
-            direction,
-            range: None,
-        }]);
+        let middle = interval.map_or(0.0, |[start, end]| start.midpoint(end));
+        return Ok(line_at(middle)
+            .map(|geometry| SphereLineSpan {
+                geometry,
+                range: None,
+            })
+            .into_iter()
+            .collect());
     }
     let mut spans: Vec<SphereLineSpan> = bounds
         .windows(2)
-        .map(|pair| {
-            let (origin, direction) =
-                meridian_line(longitude, phase, Some(pair[0].midpoint(pair[1])));
-            SphereLineSpan {
-                origin,
-                direction,
+        .filter_map(|pair| {
+            Some(SphereLineSpan {
+                geometry: line_at(pair[0].midpoint(pair[1]))?,
                 range: Some(if reversed {
                     [pair[1], pair[0]]
                 } else {
                     [pair[0], pair[1]]
                 }),
-            }
+            })
         })
         .collect();
     if reversed {
@@ -2148,40 +1723,11 @@ pub(crate) fn meridian_spans(
     Ok(spans)
 }
 
-/// The line of a meridian with latitude `phase + t`. It shifts by whole turns
-/// so `middle` is within half a turn of the equator. Beyond a pole, it uses the
-/// opposite meridian, where latitude falls.
-pub(crate) fn meridian_line(
-    longitude: f64,
-    phase: f64,
-    middle: Option<f64>,
-) -> (cadmpeg_ir::math::Point2, cadmpeg_ir::math::Point2) {
-    let pi = std::f64::consts::PI;
-    let phase = middle.map_or(phase, |middle| {
-        let tau = std::f64::consts::TAU;
-        phase - ((phase + middle) / tau).round() * tau
-    });
-    match middle.map(|middle| phase + middle) {
-        Some(latitude) if latitude.abs() > std::f64::consts::FRAC_PI_2 => (
-            cadmpeg_ir::math::Point2::new(
-                longitude - pi.copysign(longitude),
-                pi.copysign(latitude) - phase,
-            ),
-            cadmpeg_ir::math::Point2::new(0.0, -1.0),
-        ),
-        _ => (
-            cadmpeg_ir::math::Point2::new(longitude, phase),
-            cadmpeg_ir::math::Point2::new(0.0, 1.0),
-        ),
-    }
-}
-
 /// Derive the spherical pcurve of each coedge whose face lies on a sphere.
 ///
-/// A circle on a sphere becomes a line in the sphere's `uv` parameters: its
-/// axial plane gives the latitude, its equatorial plane the longitude, and
-/// both frame axes are checked against the sampled curve before the pcurve is
-/// kept.
+/// A circle about the sphere axis and a great circle through the poles become
+/// lines in the sphere's `uv` parameters. The pcurve is kept where the circle
+/// lies within the fit tolerance of the points of its image.
 ///
 /// # Errors
 ///
@@ -2217,7 +1763,6 @@ pub(crate) fn derive_spherical_pcurves_with_lookup(
     struct SphericalCandidate<'a> {
         index: usize,
         coedge: &'a IrCoedge,
-        surface: &'a Surface,
         sphere: &'a cadmpeg_ir::geometry::analytic::SphereSurface,
         edge: &'a Edge,
         circle: &'a cadmpeg_ir::geometry::analytic::CircleCurve,
@@ -2232,142 +1777,51 @@ pub(crate) fn derive_spherical_pcurves_with_lookup(
         ..
     } = lookup;
     let evaluate_candidate = |ctx: &DecodeContext<'_>, candidate: &SphericalCandidate<'_>| {
-        let sphere_surface = candidate.sphere;
-        let circle_curve = candidate.circle;
-        let coedge = candidate.coedge;
         let edge = candidate.edge;
-        let surface = candidate.surface;
-        let sphere_center = sphere_surface.center().get();
-        let v_reference = *sphere_surface.frame().axis().as_raw();
-        let u_reference = *sphere_surface.frame().reference().as_raw();
-        let radius = sphere_surface.radius().get();
-        let center = circle_curve.center().get();
-        let axis = *circle_curve.frame().axis().as_raw();
-        let circle_radius = circle_curve.radius().get();
-        let axis_dot = axis.dot(v_reference);
-        let reference = *circle_curve.frame().reference().as_raw();
-        let tangent = v_reference.cross(u_reference);
-        let offset = center.vector_from(sphere_center);
+        let radius = candidate.sphere.radius().get().abs();
+        let circle = SolvedCurveGeometry::Circle(*candidate.circle);
+        let form = RevolvedForm::from(candidate.sphere);
+        let Some(CurveImage { pcurve, departure }) = form.image(&circle, 0.0) else {
+            return Ok(Vec::new());
+        };
         // Allow rounding of the frame projections as well as the existing
         // absolute carrier fit tolerance; never form squared radii.
         let fit_tolerance = EPS_CIRCLE_RADIUS_MATCH + 64.0 * f64::EPSILON * radius;
-        let spans: Vec<SphereLineSpan> = if axis_dot.abs() > 1.0 - EPS_AXIS_ALIGNMENT {
-            let height = offset.dot(v_reference);
-            let transverse = cadmpeg_ir::math::Vector3::new(
-                offset.x - height * v_reference.x,
-                offset.y - height * v_reference.y,
-                offset.z - height * v_reference.z,
-            );
-            let Some(latitude) = sphere_latitude(height, radius) else {
-                return Ok(Vec::new());
-            };
-            let sine = (height / radius).clamp(-1.0, 1.0);
-            let section_radius = radius * ((1.0 - sine.abs()) * (1.0 + sine.abs())).sqrt();
-            if transverse.norm() > fit_tolerance
-                || (section_radius - circle_radius).abs() > fit_tolerance
-            {
-                return Ok(Vec::new());
-            }
-            let phase = reference.dot(tangent).atan2(reference.dot(u_reference));
-            vec![SphereLineSpan {
-                origin: cadmpeg_ir::math::Point2::new(phase, latitude),
-                direction: cadmpeg_ir::math::Point2::new(axis_dot.signum(), 0.0),
-                range: None,
-            }]
-        } else if axis_dot.abs() < EPS_AXIS_ALIGNMENT
-            && (circle_radius - radius).abs() <= fit_tolerance
-            && offset.norm() <= fit_tolerance
-        {
-            // With equator = sphere_axis × circle_axis, increasing latitude
-            // follows the circle's positive orientation. Its reference fixes
-            // the initial latitude, including a reference at either pole.
-            let Some(equator) = sphere_surface
-                .frame()
-                .axis()
-                .finite_cross(*circle_curve.frame().axis())
-                .unit_nonzero()
-            else {
-                return Ok(Vec::new());
-            };
-            let longitude = equator.dot(tangent).atan2(equator.dot(u_reference));
-            let phase = reference.dot(v_reference).atan2(reference.dot(equator));
-            let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(*circle_curve));
-            let angle = |vertex: Option<&VertexId>| {
-                let point = vertex_points.get(vertex?)?.position().get();
-                carrier_angle(&circle, point, f64::INFINITY)
-            };
-            let vertex_angles = angle(edge.start()).zip(angle(edge.end()));
-            let interval = meridian_interval(
-                edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
-                vertex_angles.map(|(start, end)| [start, end]),
-                edge.start().is_some() && edge.start() == edge.end(),
-            );
-            meridian_spans(
-                ctx,
-                longitude,
-                phase,
-                interval,
-                fit_tolerance / radius,
-                coedge.sense == Sense::Reversed,
-            )?
+        let about_axis = runs_along_parallel(&pcurve);
+        let aligned = if about_axis {
+            axes_align(departure.tilt)
         } else {
-            return Ok(Vec::new());
+            departure.tilt < EPS_AXIS_ALIGNMENT
         };
-        let mut pieces = Vec::with_capacity(spans.len());
-        for span in &spans {
-            let Ok(line) =
-                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(span.origin, span.direction)
-            else {
-                pieces.clear();
-                break;
-            };
-            let geometry = PcurveGeometry::Line(line);
-            // Verify both frame axes and their opposite points before assigning a
-            // derived support relation. Near-aligned frames still need a physical fit.
-            let mut fits = true;
-            for parameter in [
-                0.0,
-                std::f64::consts::FRAC_PI_2,
-                std::f64::consts::PI,
-                -std::f64::consts::FRAC_PI_2,
-            ] {
-                let Some(uv) =
-                    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::pcurve_uv(ctx, &geometry, parameter),
-                    )?)?
-                else {
-                    fits = false;
-                    break;
-                };
-                let Some(lifted) = evaluate::surface_point(ctx, &surface.geometry, uv.u, uv.v)?
-                else {
-                    fits = false;
-                    break;
-                };
-                let Some(curve_point) =
-                    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::curve_point(
-                            ctx,
-                            &CurveGeometry::Solved(SolvedCurveGeometry::Circle(*circle_curve)),
-                            parameter,
-                        ),
-                    )?)?
-                else {
-                    fits = false;
-                    break;
-                };
-                if lifted.distance(curve_point.get()) > fit_tolerance {
-                    fits = false;
-                    break;
-                }
-            }
-            if !fits {
-                pieces.clear();
-                break;
-            }
-            pieces.push((geometry, span.range));
+        let fits = departure.of_circle(candidate.circle.radius().get()) <= fit_tolerance;
+        if !(aligned && fits) {
+            return Ok(Vec::new());
         }
-        Ok(pieces)
+        if about_axis {
+            return Ok(vec![SphereLineSpan {
+                geometry: pcurve,
+                range: None,
+            }]);
+        }
+        let carrier = CurveGeometry::Solved(circle.clone());
+        let angle = |vertex: Option<&VertexId>| {
+            let point = vertex_points.get(vertex?)?.position().get();
+            carrier_angle(&carrier, point, f64::INFINITY)
+        };
+        let vertex_angles = angle(edge.start()).zip(angle(edge.end()));
+        let interval = meridian_interval(
+            edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+            vertex_angles.map(|(start, end)| [start, end]),
+            edge.start().is_some() && edge.start() == edge.end(),
+        );
+        meridian_spans(
+            ctx,
+            &form,
+            &circle,
+            interval,
+            fit_tolerance / radius,
+            candidate.coedge.sense == Sense::Reversed,
+        )
     };
     let mut candidates = Vec::new();
     for (index, coedge) in coedges.iter().enumerate() {
@@ -2399,7 +1853,6 @@ pub(crate) fn derive_spherical_pcurves_with_lookup(
         candidates.push(SphericalCandidate {
             index,
             coedge,
-            surface,
             sphere,
             edge,
             circle,
@@ -2419,7 +1872,7 @@ pub(crate) fn derive_spherical_pcurves_with_lookup(
             continue;
         }
         let chained = pieces.len() > 1;
-        for (piece, (geometry, range)) in pieces.into_iter().enumerate() {
+        for (piece, SphereLineSpan { geometry, range }) in pieces.into_iter().enumerate() {
             let key = if chained {
                 format!("{key_prefix}{}:{piece}", candidate.coedge.id.key())
             } else {

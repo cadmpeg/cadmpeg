@@ -258,7 +258,7 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
         primary_identity_offset: 0,
         secondary: None,
         historical_face_candidates: Vec::new(),
-        placement_face_slot: None,
+        placement_face: None,
         next_record_index: 104,
         next_byte_offset: 0,
     };

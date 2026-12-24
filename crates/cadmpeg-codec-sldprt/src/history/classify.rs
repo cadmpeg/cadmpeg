@@ -3,12 +3,11 @@
 
 use crate::classification::{
     classify, classify_type_token, classify_xml_element, native_object_class,
-    principal_plane_with_siblings, FeatureClass, NativeClassKind, TreeNodeRole,
+    principal_plane_with_siblings, FeatureClass, NativeClassKind, PrincipalPlane, TreeNodeRole,
 };
 use crate::records::{Feature, FeatureContent};
 use cadmpeg_ir::design::options::BooleanOp;
 use std::cell::OnceCell;
-use std::collections::HashMap;
 
 use crate::history::literals::parse_dimension_length_mm;
 use crate::records::FeatureSource;
@@ -553,61 +552,64 @@ pub(super) fn is_offset_plane(feature: &Feature) -> bool {
             .is_some()
 }
 
-pub(crate) fn principal_plane_in_history(
-    feature: &Feature,
-    features_by_source: &HashMap<FeatureSource, &Feature>,
-    history_features: &[Feature],
-) -> Option<crate::classification::PrincipalPlane> {
-    use crate::classification::PrincipalPlane;
+/// The principal planes of one history.
+pub(crate) struct PrincipalPlanes<'a> {
+    features: &'a [Feature],
+    /// The Front, Top, and Right records of a history without feature-input
+    /// classes.
+    legacy: Option<[&'a Feature; 3]>,
+}
 
-    if let Some(plane) = principal_plane_with_siblings(feature, history_features) {
-        return Some(plane);
-    }
-    let legacy_shape = |record: &Feature| {
-        record.input_class.is_none()
-            && record.xml_tag.eq_ignore_ascii_case("Feature")
-            && record.parameters.is_empty()
-            && record.properties.is_empty()
-            && !record.kind.is_empty()
-    };
-    let source_triplet = [2, 3, 4].map(|source| {
-        FeatureSource::from_value(source)
-            .and_then(|source| features_by_source.get(&source).copied())
-    });
-    if let [Some(front), Some(top), Some(right)] = source_triplet {
-        if [front, top, right].into_iter().all(legacy_shape)
-            && front.kind == top.kind
-            && front.kind == right.kind
-        {
-            return match feature.source_value() {
-                Some(2) => Some(PrincipalPlane::Front),
-                Some(3) => Some(PrincipalPlane::Top),
-                Some(4) => Some(PrincipalPlane::Right),
-                _ => None,
-            };
+impl<'a> PrincipalPlanes<'a> {
+    pub(crate) fn new(features: &'a [Feature]) -> Self {
+        Self {
+            features,
+            legacy: numbered_plane_triplet(features).or_else(|| unnumbered_plane_triplet(features)),
         }
     }
 
-    // Only idless plane candidates can match the fallback triplet.
-    if !history_features.iter().any(|record| {
-        record.id == feature.id
-            && record.source_id.is_none()
-            && record.tree_parent.is_none()
-            && record.parameters.is_empty()
-            && record
-                .input_class
-                .as_deref()
-                .is_none_or(|class| native_object_class(class) == NativeClassKind::ReferencePlane)
-    }) {
-        return None;
+    /// The principal plane that `feature`, a record of the history, is.
+    pub(crate) fn of(&self, feature: &Feature) -> Option<PrincipalPlane> {
+        principal_plane_with_siblings(feature, self.features).or_else(|| {
+            let [front, top, right] = self.legacy?;
+            match feature.id.as_str() {
+                id if id == front.id => Some(PrincipalPlane::Front),
+                id if id == top.id => Some(PrincipalPlane::Top),
+                id if id == right.id => Some(PrincipalPlane::Right),
+                _ => None,
+            }
+        })
     }
-    let mut source_features = history_features.iter().collect::<Vec<_>>();
+}
+
+/// The classless plane records with the source ids 2, 3, and 4. A record of
+/// another element can repeat one of these ids.
+fn numbered_plane_triplet(features: &[Feature]) -> Option<[&Feature; 3]> {
+    let plane = |source| {
+        crate::sole::sole(features.iter().filter(|record| {
+            record.source_value() == Some(source)
+                && record.input_class.is_none()
+                && record.xml_tag.eq_ignore_ascii_case("Feature")
+                && record.parameters.is_empty()
+                && record.properties.is_empty()
+                && !record.kind.is_empty()
+        }))
+    };
+    let triplet = [plane(2)?, plane(3)?, plane(4)?];
+    let [front, top, right] = triplet;
+    (front.kind == top.kind && front.kind == right.kind).then_some(triplet)
+}
+
+/// The one run of three plane records without source ids that the origin
+/// record follows.
+fn unnumbered_plane_triplet(features: &[Feature]) -> Option<[&Feature; 3]> {
+    let mut source_features = features.iter().collect::<Vec<_>>();
     source_features.sort_by_key(|feature| feature.source_ordinal());
-    let mut triplets = source_features.windows(4).filter_map(|records| {
+    crate::sole::sole(source_features.windows(4).filter_map(|records| {
         let [front, top, right, successor] = records else {
             return None;
         };
-        let triplet = [front, top, right];
+        let triplet = [*front, *top, *right];
         if !triplet.into_iter().all(|record| {
             record.xml_tag.eq_ignore_ascii_case("Feature")
                 && record.parameters.is_empty()
@@ -636,18 +638,8 @@ pub(crate) fn principal_plane_in_history(
         {
             return None;
         }
-        Some([*front, *top, *right])
-    });
-    let [front, top, right] = triplets.next()?;
-    if triplets.next().is_some() {
-        return None;
-    }
-    match feature.id.as_str() {
-        id if id == front.id => Some(PrincipalPlane::Front),
-        id if id == top.id => Some(PrincipalPlane::Top),
-        id if id == right.id => Some(PrincipalPlane::Right),
-        _ => None,
-    }
+        Some(triplet)
+    }))
 }
 
 pub(super) fn extrude_op(kind: &str) -> Option<BooleanOp> {
@@ -680,9 +672,9 @@ pub(crate) fn is_thin_revolve(feature: &Feature) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::principal_plane_in_history;
+    use super::PrincipalPlanes;
+    use crate::classification::PrincipalPlane;
     use crate::history::tests::feature;
-    use std::collections::HashMap;
 
     #[test]
     fn idless_planes_keep_source_classification_after_origin_moves_first() {
@@ -701,16 +693,16 @@ mod tests {
             feature.ordinal = u32::try_from(ordinal).unwrap();
         }
         assert_eq!(
-            principal_plane_in_history(&records[1], &HashMap::new(), &records),
-            Some(crate::classification::PrincipalPlane::Front)
+            PrincipalPlanes::new(&records).of(&records[1]),
+            Some(PrincipalPlane::Front)
         );
         assert_eq!(
-            principal_plane_in_history(&records[2], &HashMap::new(), &records),
-            Some(crate::classification::PrincipalPlane::Top)
+            PrincipalPlanes::new(&records).of(&records[2]),
+            Some(PrincipalPlane::Top)
         );
         assert_eq!(
-            principal_plane_in_history(&records[3], &HashMap::new(), &records),
-            Some(crate::classification::PrincipalPlane::Right)
+            PrincipalPlanes::new(&records).of(&records[3]),
+            Some(PrincipalPlane::Right)
         );
     }
 }

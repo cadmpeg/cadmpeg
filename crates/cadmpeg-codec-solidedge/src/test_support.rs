@@ -585,6 +585,7 @@ pub(crate) fn feature_document_streams(
     let mut streams = vec![
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ];
     if features
@@ -635,8 +636,6 @@ pub(crate) enum Member2d {
     Constraint,
     /// The identifier `0xFFFFFFFF`, which names no object.
     None,
-    /// The identifier `0xFFFFFFFD`.
-    AssumedEmpty,
     /// A member whose object the document deleted.
     Deleted,
     /// The identifier of the member at this earlier index, listed again.
@@ -664,7 +663,7 @@ pub(crate) fn profile_group(
             id: set,
             form: 5,
             flags: 0,
-            body: vec![0; 8],
+            body: profile_set_body(&[set + 1], &[], true),
         },
         Object {
             id: set + 1,
@@ -678,10 +677,6 @@ pub(crate) fn profile_group(
     for (index, member) in members.iter().enumerate() {
         if matches!(member, Member2d::None) {
             ids.push(u32::MAX);
-            continue;
-        }
-        if matches!(member, Member2d::AssumedEmpty) {
-            ids.push(0xFFFF_FFFD);
             continue;
         }
         if let Member2d::Repeat(earlier) = member {
@@ -698,7 +693,7 @@ pub(crate) fn profile_group(
         };
         ids.push(id);
         let (form, body) = match member {
-            Member2d::None | Member2d::AssumedEmpty | Member2d::Repeat(_) | Member2d::Shared(_) => {
+            Member2d::None | Member2d::Repeat(_) | Member2d::Shared(_) => {
                 panic!("handled above")
             }
             Member2d::Line(values) | Member2d::KeyedLine(_, values) => {
@@ -727,11 +722,13 @@ pub(crate) fn profile_group(
             body,
         });
     }
+    let mut list_body = profile_2d_body(&ids);
+    list_body.extend(second_member_table(&ids, 1));
     objects.push(Object {
         id: set + 2,
         form: 7,
         flags: 0,
-        body: profile_2d_body(&ids),
+        body: list_body,
     });
     objects.extend(stored);
     objects
@@ -828,7 +825,7 @@ pub(crate) fn sketch_document_with_classes(
 
 /// A document with one base-plane triple, the feature object 10 with body
 /// `body`, the objects `extra` and a navigator that lists the feature.
-fn feature_with_groups(body: Vec<u8>, extra: Vec<Object>, classes: &[&str]) -> Vec<u8> {
+pub(crate) fn feature_with_groups(body: Vec<u8>, extra: Vec<Object>, classes: &[&str]) -> Vec<u8> {
     feature_with_streams(body, extra, classes, &[])
 }
 
@@ -878,6 +875,7 @@ fn feature_with_streams(
     let mut all = vec![
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", cluster_table(&[0])),
         ("PSMtypetable", type_table(classes, &[])),
     ];
     all.extend(streams.iter().cloned());
@@ -969,7 +967,7 @@ fn dim_body(p: usize, target: u32, repeat: u32, value: f64) -> Vec<u8> {
     body
 }
 
-fn slot_object(id: u32, slot: Slot) -> Option<Object> {
+pub(crate) fn slot_object(id: u32, slot: Slot) -> Option<Object> {
     let (form, body) = match slot {
         Slot::KeyPoint(_) | Slot::ExternalKeyPoint(_) => {
             let mut body = vec![0_u8; 360 - 8];
@@ -1251,11 +1249,13 @@ fn extent_document_in_form(
         if matches!(form.profile, legacy::ProfileForm::Both) {
             put_words(&mut profile.body, 127, &[EXTENT_SET + 2]);
             put_words(&mut profile.body, 148, &[EXTENT_SET + 3]);
+            let mut empty_list = profile_2d_body(&[]);
+            empty_list.extend(second_member_table(&[], 1));
             extra.push(Object {
                 id: EXTENT_SET + 3,
                 form: 7,
                 flags: 0,
-                body: profile_2d_body(&[]),
+                body: empty_list,
             });
         }
     }
@@ -1673,8 +1673,8 @@ pub(crate) use spline_edge::spline_edge_record;
 mod container;
 use container::name;
 pub(crate) use container::{
-    compound, compound_with, property_set, property_set_of_form, with_cluster, RecordValue,
-    ASSEMBLY, FAMILY, OTHER, PART, SHEET_METAL,
+    cluster_table, compound, compound_with, property_set, property_set_of_form, with_cluster,
+    RecordValue, ASSEMBLY, FAMILY, OTHER, PART, SHEET_METAL,
 };
 
 mod navigator;
@@ -1686,14 +1686,16 @@ pub(crate) use navigator::{
 
 mod profiles;
 pub(crate) use profiles::{
-    part_body_with_profile, profile_2d_body, profile_body, second_member_table, ProfileFrame,
+    part_body_with_profile, profile_2d_body, profile_body, profile_set_body, second_member_table,
+    ProfileFrame,
 };
 use profiles::{put_reals, put_words};
 
 mod patterns;
 pub(crate) use patterns::{
-    fast_mirror_document, mirror_document, mirror_document_listing, mirror_of_mirror_document,
-    older_pattern_document, pattern_document, MirrorSpec, PatternSpec, FIRST_COPY, SECOND_MIRROR,
+    fast_mirror_document, mirror_copy_list_body, mirror_document, mirror_document_listing,
+    mirror_of_mirror_document, older_pattern_document, pattern_document, MirrorSpec, PatternSpec,
+    FIRST_COPY, SECOND_MIRROR,
 };
 
 mod assembly;
@@ -1702,12 +1704,12 @@ pub(crate) use assembly::{
     assembly_document_with_names, assembly_document_with_relation_classes,
     assembly_document_with_relations, assembly_document_with_structure,
     assembly_document_with_table, assembly_document_with_visibility, assembly_pattern_document,
-    assembly_pattern_document_named, assembly_with_embedded_document, family_document,
-    family_document_with_streams, family_info, link_stream, member_table, member_table_of,
-    member_table_with_replacements, plane_pick_bytes, relation_list_body, structure_entry,
-    structure_items, structure_node, structure_stream, visibility_stream, words_bytes,
-    AssemblyPatternSpec, BodyCopySpec, CopySpec, MemberSpec, OccurrenceSpec, RecordSpec,
-    RelationSpec, SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
+    assembly_pattern_document_named, assembly_with_embedded_document, assembly_with_embedded_files,
+    document_of, family_document, family_document_with_streams, family_info, link_stream,
+    member_table, member_table_of, member_table_with_replacements, plane_pick_bytes,
+    relation_list_body, structure_entry, structure_items, structure_node, structure_stream,
+    visibility_stream, words_bytes, AssemblyPatternSpec, BodyCopySpec, CopySpec, MemberSpec,
+    OccurrenceSpec, RecordSpec, RelationSpec, SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
 };
 
 mod flange;
@@ -1819,11 +1821,12 @@ pub(crate) fn break_stream(mut file: Vec<u8>, value: &str) -> Vec<u8> {
 mod partitions;
 pub(crate) use partitions::{
     body_entry, construction_tolerant_partition, cube_partition, disc_partition, edge_sp_partition,
-    intersection_ring_partition, intersection_swept_support_partition, older_body_entry,
-    role_partition, role_partition_with_identifier, solid_regions_with_void_shell_partition,
+    general_acorn_and_wire_partition, intersection_ring_partition,
+    intersection_swept_support_partition, older_body_entry, role_partition,
+    role_partition_with_identifier, solid_regions_with_void_shell_partition,
     solid_with_cavity_partition, sphere_partition, spun_partition, swept_ring_partition,
     two_solid_regions_partition, two_sphere_bodies_partition, uncarried_ring_partition,
-    uncarried_swept_ring_partition, wire_members_partition,
+    uncarried_swept_ring_partition, wire_members_partition, AcornVertexCase,
 };
 use partitions::{integer, node, partition_header, pointer, pointers, real, vector};
 

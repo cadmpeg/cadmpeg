@@ -3,8 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::collections::unique_values;
-use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
+use cadmpeg_core::decode::{unique_index, BudgetExhausted, WorkBudget};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
@@ -35,25 +34,25 @@ pub(super) struct EdgeTraces(HashMap<i64, EdgeTrace>);
 
 impl EdgeTraces {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
-        let positions = unique_values(
+        let positions = unique_index(
             topology
                 .point_positions
                 .iter()
                 .map(|point| (point.point, point.position)),
         );
-        let points = unique_values(
+        let points = unique_index(
             topology
                 .vertex_points
                 .iter()
                 .map(|binding| (binding.entity, binding.carrier)),
         );
-        let middles = unique_values(
+        let middles = unique_index(
             topology
                 .edge_samples
                 .iter()
                 .map(|sample| (sample.edge, (sample.interior, sample.tangent))),
         );
-        let vertices = unique_values(
+        let vertices = unique_index(
             topology
                 .edge_vertices
                 .iter()
@@ -586,17 +585,15 @@ mod tests {
                 .enumerate()
                 .map(|(index, [start, end])| {
                     let (start, end) = (positions[*start], positions[*end]);
-                    AsmHistoricalEdgeSample {
-                        edge: 100 + id(index),
-                        interior: Point3::new(
+                    AsmHistoricalEdgeSample::compact(
+                        100 + id(index),
+                        Point3::new(
                             f64::midpoint(start.x, end.x),
                             f64::midpoint(start.y, end.y),
                             f64::midpoint(start.z, end.z),
                         ),
-                        tangent: end.vector_from(start).unit(),
-                        bounds: None,
-                        carrier: None,
-                    }
+                        end.vector_from(start).unit(),
+                    )
                 })
                 .collect::<Vec<_>>()
                 .into(),
@@ -722,13 +719,11 @@ mod tests {
                 .map(|(point, position)| AsmHistoricalPoint { point, position })
                 .to_vec()
                 .into(),
-            edge_samples: vec![AsmHistoricalEdgeSample {
-                edge: 100,
-                interior: middle,
-                tangent: Vector3::new(tangent[0], tangent[1], tangent[2]).unit(),
-                bounds: None,
-                carrier: None,
-            }]
+            edge_samples: vec![AsmHistoricalEdgeSample::compact(
+                100,
+                middle,
+                Vector3::new(tangent[0], tangent[1], tangent[2]).unit(),
+            )]
             .into(),
             ..AsmHistoricalTopology::default()
         }

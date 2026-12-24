@@ -701,7 +701,6 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
- "flate2",
  "roxmltree",
  "serde",
  "serde_json",
