@@ -20,6 +20,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
+use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Sense};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
@@ -640,24 +641,10 @@ pub fn record_reversed(rec: &Record) -> bool {
 }
 
 /// Reverse a curve carrier to its opposite orientation, `C'(t) = C(-t)`.
-/// Lines negate their direction, conics negate their plane normal (flipping
-/// the angular sweep while keeping the zero-angle direction), and B-splines
-/// reverse poles and knots. Carriers without an orientation pass through.
+/// A carrier without a decoded shape has no orientation and passes through.
 pub(super) fn reverse_curve_geometry(geometry: &mut CurveGeometry) {
-    match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-            line_curve.reverse_parameterization();
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-            circle_curve.reverse_parameterization();
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
-            ellipse_curve.reverse_parameterization();
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) => {
-            curve.reverse_parameterization();
-        }
-        _ => {}
+    if let CurveGeometry::Solved(curve) = geometry {
+        let _unreversed = curve.reverse_parameterization();
     }
 }
 
@@ -1201,39 +1188,6 @@ pub(super) fn clamp_edge_ranges_to_carrier_domains(
     Ok(())
 }
 
-/// Solid or sheet kind of a faced body without wire topology, from the edge
-/// and sense of each coedge use.
-///
-/// The faces bound a volume when every edge that does not collapse to a point
-/// has as many forward as reversed uses. A non-manifold edge closes the faces
-/// in the same way as a two-use edge. A collapsed edge bounds no area, so its
-/// uses do not open the faces. A body with no counted edge is a sheet.
-pub fn faced_body_kind<'a>(
-    uses: impl IntoIterator<Item = (&'a EdgeId, Sense)>,
-    collapsed: impl Fn(&EdgeId) -> bool,
-) -> BodyKind {
-    let mut balance = FastMap::<&EdgeId, (usize, usize)>::default();
-    for (edge, sense) in uses {
-        if collapsed(edge) {
-            continue;
-        }
-        let (forward, reversed) = balance.entry(edge).or_default();
-        match sense {
-            Sense::Forward => *forward += 1,
-            Sense::Reversed => *reversed += 1,
-        }
-    }
-    if !balance.is_empty()
-        && balance
-            .values()
-            .all(|(forward, reversed)| forward == reversed)
-    {
-        BodyKind::Solid
-    } else {
-        BodyKind::Sheet
-    }
-}
-
 pub(super) fn collapsed_edges_dense(
     records: &[impl AsRef<Record>],
     view: &super::dense::RecordTableView,
@@ -1405,7 +1359,7 @@ pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>
     let mut body_has_faces = vec![false; out.bodies.len()];
     let mut body_has_wires = vec![false; out.bodies.len()];
     let mut body_has_bounded_faces = vec![false; out.bodies.len()];
-    let mut body_uses: Vec<Vec<(&EdgeId, Sense)>> = vec![Vec::new(); out.bodies.len()];
+    let mut body_uses = vec![EdgeBalance::<&EdgeId>::default(); out.bodies.len()];
 
     for shell in &out.shells {
         if let Some(&body_ord) = shell_bodies.get(&shell.id) {
@@ -1459,8 +1413,11 @@ pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>
         }
     }
     for coedge in &out.coedges {
+        if collapsed.contains(&coedge.edge) {
+            continue;
+        }
         if let Some(&body_ord) = coedge_bodies.get(&coedge.id) {
-            body_uses[body_ord].push((&coedge.edge, coedge.sense));
+            body_uses[body_ord].add(&coedge.edge, coedge.sense);
         }
     }
     for (ord, body) in out.bodies.iter_mut().enumerate() {
@@ -1472,12 +1429,10 @@ pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>
             body.kind = BodyKind::General;
             continue;
         }
-        body.kind = if body_has_bounded_faces[ord] {
-            faced_body_kind(body_uses[ord].iter().copied(), |edge| {
-                collapsed.contains(edge)
-            })
-        } else {
+        body.kind = if !body_has_bounded_faces[ord] || body_uses[ord].closes() == Some(true) {
             BodyKind::Solid
+        } else {
+            BodyKind::Sheet
         };
     }
 }

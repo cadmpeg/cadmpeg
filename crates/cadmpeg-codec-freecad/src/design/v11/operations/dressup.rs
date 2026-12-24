@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::construction::{InputRole, PlaneValue, PostStep, Relation, Subject};
+use cadmpeg_ir::design::construction::{InputRole, PostStep, Relation, Subject};
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Chamfer, ChamferSet, ChamferSize, Draft, DraftAngle, DraftSet, FaceMeeting,
     Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
@@ -198,19 +198,14 @@ pub(super) fn draft(
         value: None,
         reversed: None,
     };
-    let neutral_resolved = read.neutral_plane.and_then(|(origin, normal)| {
-        Some(PlaneValue {
-            origin,
-            normal,
-            x_axis: super::across(normal)?,
-        })
-    });
     let neutral = Construction::<kinds::Plane> {
         inputs: vec![input(Relation::Coincident, &read.neutral)],
         after: Vec::new(),
         solution: None,
         mode: None,
-        resolved: neutral_resolved,
+        resolved: read
+            .neutral_plane
+            .map(|(origin, normal)| super::plane(origin, normal)),
         resolved_in: BTreeMap::new(),
     };
     let (relation, source) = match &read.pull_source {

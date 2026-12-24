@@ -14,7 +14,7 @@ use super::markers::{
     marker_native_code,
 };
 use super::operations::repeated_class_token;
-use super::scalars::{feature_object_name, operand_kind, FeatureObjectNames};
+use super::scalars::{operand_kind, FeatureObjects};
 use super::terminations::{
     compact_extrusion_offset_from_face_at, compact_extrusion_to_face_at,
     compact_extrusion_to_vertex_at, compact_single_face_reference_record_at,
@@ -35,8 +35,7 @@ use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use std::{
     cell::LazyCell,
-    collections::{hash_map::DefaultHasher, HashMap, HashSet},
-    hash::{Hash, Hasher},
+    collections::{HashMap, HashSet},
     ops::Range,
 };
 
@@ -58,69 +57,35 @@ use cadmpeg_core::decode::u64_from_index;
 
 pub(crate) mod edge_owners;
 
-const SELECTION_ORDINAL_OVERFLOW: &str = "SLDPRT feature-input selection ordinal overflows u32";
+/// The type prefix, source feature and identity of a surface component.
+const SURFACE_SIGNATURE_LEN: usize = 12;
+/// A signature and the tail that holds the instance of the next component or
+/// the feature-local identity.
+const SURFACE_COMPONENT_LEN: usize = SURFACE_SIGNATURE_LEN + 4;
 
-fn selection_objects<'history, 'lane>(
-    histories: &'history [crate::records::FeatureHistory],
-    lane: &'lane FeatureInputLane,
-) -> Vec<(
-    &'lane crate::records::FeatureInputName,
-    &'history crate::records::Feature,
-    usize,
-)> {
-    let names = FeatureObjectNames::new(&lane.names);
-    let mut objects = Vec::new();
-    for (input_index, feature) in histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .enumerate()
-    {
-        let Some(name) = names.of(feature) else {
-            continue;
-        };
-        objects.push((name, feature, input_index));
-    }
-    objects.sort_unstable_by(|(left_name, _, left_index), (right_name, _, right_index)| {
-        (left_name.offset, left_index).cmp(&(right_name.offset, right_index))
-    });
-    objects
-}
+const SELECTION_ORDINAL_OVERFLOW: &str = "SLDPRT feature-input selection ordinal overflows u32";
 
 pub(super) fn compact_body_selections(
     histories: &[crate::records::FeatureHistory],
     lane: &FeatureInputLane,
 ) -> Result<Vec<FeatureInputBodySelection>, CodecError> {
-    let objects = selection_objects(histories, lane);
-    let lane_key = lane
-        .id
-        .rsplit_once('#')
-        .map_or(lane.id.as_str(), |(_, key)| key);
+    let objects = FeatureObjects::new(histories, lane);
+    let lane_key = lane.key();
     let state_token = compact_body_state_token(lane);
     let mut result = Vec::new();
-    for (object_index, &(name, feature, _)) in objects.iter().enumerate() {
+    for (feature, Range { start, end }) in objects.spans() {
         let kind = native_object_class(feature.input_class.as_deref().unwrap_or_default());
-        let Some(start) = usize::try_from(name.offset).ok() else {
+        let Some(name) = objects.names().of(feature) else {
             continue;
         };
-        let next = objects.get(object_index + 1);
-        let end = next
-            .and_then(|(next, _, _)| usize::try_from(next.offset).ok())
-            .unwrap_or(lane.native_payload.len());
-        let next_token = next.and_then(|(next, next_feature, _)| {
-            (native_object_class(next_feature.input_class.as_deref().unwrap_or_default())
+        let next_token = objects.after(start).first().and_then(|&(next, feature)| {
+            (native_object_class(feature.input_class.as_deref().unwrap_or_default())
                 == NativeClassKind::DeleteBody)
-                .then(|| {
-                    usize::try_from(next.offset)
-                        .ok()
-                        .and_then(|offset| repeated_class_token(&lane.native_payload, offset))
-                })
+                .then(|| repeated_class_token(&lane.native_payload, next))
                 .flatten()
         });
         let selection = if kind == NativeClassKind::DeleteBody {
-            match lane.native_payload.get(start..end) {
-                Some(payload) => compact_body_selection_vector(payload, start, next_token),
-                None => None,
-            }
+            compact_body_selection_vector(&lane.native_payload[start..end], start, next_token)
         } else if kind == NativeClassKind::Operation(FeatureClass::MoveBody) {
             let mut data_classes = lane.classes.iter().filter(|class| {
                 class.name == "moMoveCopyBodyData_c"
@@ -312,11 +277,8 @@ pub(super) fn compact_edge_selections(
     let features = LazyCell::new(|| {
         FeatureIndex::for_lane(histories.iter().flat_map(|history| &history.features), lane)
     });
-    let objects = selection_objects(histories, lane);
-    let lane_key = lane
-        .id
-        .rsplit_once('#')
-        .map_or(lane.id.as_str(), |(_, key)| key);
+    let objects = FeatureObjects::new(histories, lane);
+    let lane_key = lane.key();
     let mut result = Vec::new();
     let mut compact_edge_classes = lane
         .classes
@@ -332,7 +294,7 @@ pub(super) fn compact_edge_selections(
     });
     let compact_edge_token =
         class_name_end.and_then(|offset| View::u16_le_at(&lane.native_payload, offset));
-    for (object_index, &(name, feature, _)) in objects.iter().enumerate() {
+    for (feature, Range { start, end }) in objects.spans() {
         let kind = native_object_class(feature.input_class.as_deref().unwrap_or_default());
         let break_corner = feature.input_class.as_deref() == Some("moBreakCornerFeat_c");
         if !break_corner
@@ -343,17 +305,13 @@ pub(super) fn compact_edge_selections(
         {
             continue;
         }
-        let Some(start) = usize::try_from(name.offset).ok() else {
+        let Some(name) = objects.names().of(feature) else {
             continue;
         };
-        let object_end = objects
-            .get(object_index + 1)
-            .and_then(|(next, _, _)| usize::try_from(next.offset).ok())
-            .unwrap_or(lane.native_payload.len());
         let end = if kind == NativeClassKind::Fillet {
-            fillet_edge_roster_end(lane, start, object_end).unwrap_or(object_end)
+            fillet_edge_roster_end(lane, start, end).unwrap_or(end)
         } else {
-            object_end
+            end
         };
         let pattern = kind == NativeClassKind::LinearPattern;
         let direct_child = compact_edge_class
@@ -618,15 +576,12 @@ pub(super) fn compact_surface_selections(
         cylinder_reference_tokens.insert(token);
     }
     let mirror_surface_prefix = mirror_surface_type_prefix(lane);
-    let objects = selection_objects(histories, lane);
-    let lane_key = lane
-        .id
-        .rsplit_once('#')
-        .map_or(lane.id.as_str(), |(_, key)| key);
+    let objects = FeatureObjects::new(histories, lane);
+    let lane_key = lane.key();
     let mut result = Vec::new();
     let mut ranges = Vec::new();
     let mut generated_identities = None;
-    for (index, &(name, feature, _)) in objects.iter().enumerate() {
+    for (feature, Range { start, end }) in objects.spans() {
         let classified = native_object_class(feature.input_class.as_deref().unwrap_or_default());
         let kind = match classified {
             NativeClassKind::Unknown if matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut") => {
@@ -642,24 +597,9 @@ pub(super) fn compact_surface_selections(
             }
             classified => classified,
         };
-        let Some(start) = usize::try_from(name.offset).ok() else {
+        let Some(name) = objects.names().of(feature) else {
             continue;
         };
-        let next_object = if kind == NativeClassKind::Extrusion {
-            let mut next_object = None;
-            for next in &objects[index + 1..] {
-                if next.1.id != feature.id {
-                    next_object = Some(next);
-                    break;
-                }
-            }
-            next_object
-        } else {
-            objects.get(index + 1)
-        };
-        let end = next_object
-            .and_then(|(next, _, _)| usize::try_from(next.offset).ok())
-            .unwrap_or(lane.native_payload.len());
         let candidates = match kind {
             // A conversion writes its fixed face after its bend objects.
             _ if feature.input_class.as_deref() == Some(super::conversions::CONVERT_CLASS) => {
@@ -797,9 +737,11 @@ pub(super) fn compact_surface_selections(
                     }
                 }
                 if let Some(prefix) = mirror_surface_prefix {
-                    let inline =
-                        inline_mirror_surface_paths(&lane.native_payload, start, end, prefix);
-                    candidates.extend(inline);
+                    candidates.extend(
+                        surface_chains(&lane.native_payload, start..end, &HashSet::from([prefix]))
+                            .into_iter()
+                            .map(|chain| (chain.offset, chain.components)),
+                    );
                 }
                 candidates
             }
@@ -1967,7 +1909,7 @@ fn compact_surface_reference_at(
     if let Some(path) = compact_sketch_surface_component_path_at(payload, marker) {
         return Ok(Some(path));
     }
-    Ok(inline_surface_reference_at(payload, marker))
+    Ok(surface_chain_at(payload, marker))
 }
 
 pub(crate) fn surface_reference_matches_at(
@@ -1984,7 +1926,7 @@ pub(crate) fn surface_reference_matches_at(
         counted_surface_component_path_at(payload, marker),
         compact_termination_reference_path_at(ctx, payload, marker)?,
         compact_sketch_surface_component_path_at(payload, marker),
-        inline_surface_reference_at(payload, marker),
+        surface_chain_at(payload, marker),
     ];
     for components in candidates.into_iter().flatten() {
         if components == expected {
@@ -2295,165 +2237,148 @@ fn mirror_surface_type_prefix(lane: &FeatureInputLane) -> Option<[u8; 4]> {
     (is_class_token(family) && variant != 0).then_some(prefix)
 }
 
-fn inline_mirror_surface_paths(
-    payload: &[u8],
-    start: usize,
-    end: usize,
-    prefix: [u8; 4],
-) -> Vec<(usize, Vec<FeatureInputComponentPathEntry>)> {
-    let signature_at = |offset: usize| -> Option<[u8; 12]> {
-        let signature: [u8; 12] = payload.get(offset..offset + 12)?.try_into().ok()?;
-        let source = View::u32_le_at(&signature, 4)?;
-        let identity = View::u32_le_at(&signature, 8)?;
-        (signature[..4] == prefix && source != 0 && identity != 0).then_some(signature)
-    };
-    let instance_before = |offset: usize| -> Option<u16> {
-        let bytes = payload.get(offset.checked_sub(4)?..offset)?;
-        let instance = View::u16_le_at(bytes, 0)?;
-        (is_class_token(instance) && bytes[2..] == [0, 0]).then_some(instance)
-    };
-    let mut result = Vec::<(usize, Vec<FeatureInputComponentPathEntry>)>::new();
-    let Some(scan_end) = end.checked_sub(16) else {
-        return result;
-    };
-    'terminals: for terminal in start..scan_end {
-        if signature_at(terminal).is_none() {
-            continue;
-        }
-        let Some(instance) = View::u16_le_at(payload, terminal + 12) else {
-            continue;
-        };
-        let Some(local_tail) = payload.get(terminal + 14..terminal + 16) else {
-            continue;
-        };
-        let next_is_component = {
-            is_class_token(instance)
-                && local_tail == [0, 0]
-                && signature_at(terminal + 16).is_some()
-        };
-        if next_is_component {
-            continue;
-        }
-        let mut cursor = terminal;
-        loop {
-            if instance_before(cursor).is_none() {
-                break;
-            }
-            let Some(previous) = cursor.checked_sub(16) else {
-                break;
-            };
-            if signature_at(previous).is_none() {
-                break;
-            }
-            cursor = previous;
-        }
-        let offset = cursor;
-        let Some(parsed_components) = inline_surface_components_at(payload, offset) else {
-            continue;
-        };
-        let mut components = Vec::new();
-        for component in parsed_components {
-            let Some(component) = component else {
-                continue 'terminals;
-            };
-            components.push(component);
-        }
-        let mut duplicate = false;
-        for (_, existing) in &result {
-            if existing == &components {
-                duplicate = true;
-                break;
-            }
-        }
-        if !duplicate {
-            result.push((offset, components));
-        }
-    }
-    result
+/// Whether a surface signature with `prefix` stands at `offset`. Its source
+/// word is not zero; `ffffffff` names no feature.
+fn is_surface_signature(payload: &[u8], offset: usize, prefix: [u8; 4]) -> bool {
+    let word = |at| View::u32_le_at(payload, offset + at).is_some_and(|word| word != 0);
+    payload.get(offset..offset + prefix.len()) == Some(prefix.as_slice()) && word(4) && word(8)
 }
 
-fn inline_surface_components_at(
-    payload: &[u8],
-    offset: usize,
-) -> Option<impl Iterator<Item = Option<FeatureInputComponentPathEntry>> + '_> {
+/// The instance of the surface component whose signature starts at `offset`.
+fn surface_instance(payload: &[u8], offset: usize) -> Option<u16> {
+    let bytes = payload.get(offset.checked_sub(4)?..offset)?;
+    let instance = View::u16_le_at(bytes, 0)?;
+    (is_class_token(instance) && bytes[2..] == [0, 0]).then_some(instance)
+}
+
+/// The signature after the one at `offset` in the same chain. The instance of
+/// the next component lies between the two.
+fn next_surface_signature(payload: &[u8], offset: usize, prefix: [u8; 4]) -> Option<usize> {
+    let next = offset.checked_add(SURFACE_COMPONENT_LEN)?;
+    surface_instance(payload, next)?;
+    is_surface_signature(payload, next, prefix).then_some(next)
+}
+
+/// The signature before the one at `offset` in the same chain.
+fn previous_surface_signature(payload: &[u8], offset: usize, prefix: [u8; 4]) -> Option<usize> {
+    surface_instance(payload, offset)?;
+    let previous = offset.checked_sub(SURFACE_COMPONENT_LEN)?;
+    is_surface_signature(payload, previous, prefix).then_some(previous)
+}
+
+/// The components of the surface chain whose first signature is at `offset`.
+fn surface_chain_at(payload: &[u8], offset: usize) -> Option<Vec<FeatureInputComponentPathEntry>> {
     if payload.get(offset..offset + COMPACT_EDGE_VECTOR_MARKER.len())
         == Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
         || offset.checked_sub(8).is_some_and(|start| {
             payload.get(start..start + COMPACT_EDGE_VECTOR_MARKER.len())
                 == Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
         })
-        || payload.get(offset..offset + 16).is_some_and(|window| {
-            window
-                .windows(CLASS_MARKER.len())
-                .any(|w| w == CLASS_MARKER)
-        })
+        || payload
+            .get(offset..offset + SURFACE_COMPONENT_LEN)
+            .is_some_and(|window| {
+                window
+                    .windows(CLASS_MARKER.len())
+                    .any(|w| w == CLASS_MARKER)
+            })
     {
         return None;
     }
     let prefix: [u8; 4] = payload.get(offset..offset + 4)?.try_into().ok()?;
     let family = View::u16_le_at(&prefix, 0)?;
     let variant = View::u16_le_at(&prefix, 2)?;
-    if !is_class_token(family) || variant == 0 {
+    if !is_class_token(family) || variant == 0 || !is_surface_signature(payload, offset, prefix) {
         return None;
     }
-    let signature_at = move |offset: usize| -> Option<[u8; 12]> {
-        let signature: [u8; 12] = payload.get(offset..offset + 12)?.try_into().ok()?;
-        let source = View::u32_le_at(&signature, 4)?;
-        let identity = View::u32_le_at(&signature, 8)?;
-        (signature[..4] == prefix && source != 0 && identity != 0).then_some(signature)
-    };
-    let instance_before = move |offset: usize| -> Option<u16> {
-        let bytes = payload.get(offset.checked_sub(4)?..offset)?;
-        let instance = View::u16_le_at(bytes, 0)?;
-        (is_class_token(instance) && bytes[2..] == [0, 0]).then_some(instance)
-    };
-    let mut cursor = offset;
-    let mut finished = false;
-    Some(std::iter::from_fn(move || {
-        if finished {
-            return None;
+    let mut components = Vec::new();
+    let mut at = offset;
+    loop {
+        let tail = at + SURFACE_SIGNATURE_LEN;
+        let signature: [u8; SURFACE_SIGNATURE_LEN] = payload.get(at..tail)?.try_into().ok()?;
+        let local_id = View::u32_le_at(payload, tail)?;
+        let next = next_surface_signature(payload, at, prefix);
+        components.push(FeatureInputComponentPathEntry {
+            instance: surface_instance(payload, at),
+            type_signature: signature.into(),
+            local_id: next.is_none().then_some(local_id),
+        });
+        match next {
+            Some(next) => at = next,
+            None => return Some(components),
         }
-        let node = (|| {
-            let signature = signature_at(cursor)?;
-            let tail: [u8; 4] = payload.get(cursor + 12..cursor + 16)?.try_into().ok()?;
-            let instance = View::u16_le_at(&tail, 0)?;
-            let continues = is_class_token(instance)
-                && tail[2..] == [0, 0]
-                && signature_at(cursor + 16).is_some();
-            let component = FeatureInputComponentPathEntry {
-                instance: instance_before(cursor),
-                type_signature: signature.into(),
-                local_id: (!continues).then(|| View::u32_le_at(&tail, 0)).flatten(),
-            };
-            Some((component, continues))
-        })();
-        match node {
-            Some((component, continues)) => {
-                finished = !continues;
-                if continues {
-                    cursor += 16;
-                }
-                Some(Some(component))
-            }
-            None => {
-                finished = true;
-                Some(None)
-            }
-        }
-    }))
+    }
 }
 
-fn inline_surface_reference_at(
-    payload: &[u8],
+/// A run of surface components with one type prefix.
+struct SurfaceChain {
     offset: usize,
-) -> Option<Vec<FeatureInputComponentPathEntry>> {
-    let parsed_components = inline_surface_components_at(payload, offset)?;
-    let mut components = Vec::new();
-    for component in parsed_components {
-        let component = component?;
-        components.push(component);
+    prefix: [u8; 4],
+    components: Vec<FeatureInputComponentPathEntry>,
+}
+
+impl SurfaceChain {
+    /// The source feature that the last component with one names, and the word
+    /// after the signature of that component.
+    fn source(&self, payload: &[u8]) -> Option<(FeatureSourceId, u32)> {
+        let named = |component| FeatureSourceId::try_from(component_source(component)?).ok();
+        let (index, source) = self
+            .components
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, component)| Some((index, named(component)?)))?;
+        let tail = self.offset + index * SURFACE_COMPONENT_LEN + SURFACE_SIGNATURE_LEN;
+        Some((source, View::u32_le_at(payload, tail)?))
     }
-    Some(components)
+}
+
+/// The surface chains with one of `prefixes` whose last component lies in
+/// `range`, in the order of their last components. A chain that repeats an
+/// earlier one is left out.
+fn surface_chains(
+    payload: &[u8],
+    range: Range<usize>,
+    prefixes: &HashSet<[u8; 4]>,
+) -> Vec<SurfaceChain> {
+    let searched = payload.get(range.clone()).unwrap_or_default();
+    let mut signatures = prefixes
+        .iter()
+        .flat_map(|prefix| {
+            let finder = memchr::memmem::Finder::new(prefix);
+            let mut from = 0;
+            std::iter::from_fn(move || {
+                let at = from + finder.find(searched.get(from..)?)?;
+                from = at + 1;
+                Some((range.start + at, *prefix))
+            })
+        })
+        .collect::<Vec<_>>();
+    signatures.sort_unstable();
+    let mut seen = HashSet::new();
+    signatures
+        .into_iter()
+        .filter(|(last, _)| last + SURFACE_COMPONENT_LEN <= range.end)
+        .filter_map(|(last, prefix)| {
+            if !is_surface_signature(payload, last, prefix)
+                || next_surface_signature(payload, last, prefix).is_some()
+            {
+                return None;
+            }
+            let offset = std::iter::successors(Some(last), |&at| {
+                previous_surface_signature(payload, at, prefix)
+            })
+            .last()?;
+            let components = surface_chain_at(payload, offset)?;
+            // The first instance and the bytes of a chain hold all its components.
+            let bytes = &payload[offset..last + SURFACE_COMPONENT_LEN];
+            seen.insert((surface_instance(payload, offset), bytes))
+                .then_some(SurfaceChain {
+                    offset,
+                    prefix,
+                    components,
+                })
+        })
+        .collect()
 }
 
 /// Decode persistent surface identities declared by `*SurfIdRep_c` classes.
@@ -2462,184 +2387,49 @@ fn inline_surface_reference_at(
 pub(crate) fn generated_surface_identities(
     lane: &FeatureInputLane,
 ) -> Result<Vec<crate::records::FeatureInputGeneratedSurfaceIdentity>, CodecError> {
-    struct SurfaceIdentityFields {
-        offset: u64,
-        input_index: usize,
-        type_prefix: [u8; 4],
-        feature_source_id: FeatureSourceId,
-        local_identity: u32,
-        components: Vec<FeatureInputComponentPathEntry>,
-    }
-
-    let signature_prefix = |bytes: &[u8], prefix: [u8; 4]| -> Option<FeatureSourceId> {
-        let signature = bytes.first_chunk::<12>()?;
-        let source = FeatureSourceId::try_from(View::u32_le_at(signature, 4)?).ok()?;
-        let identity = View::u32_le_at(signature, 8)?;
-        (signature[..4] == prefix && identity != 0).then_some(source)
-    };
-    let instance_before = |offset: usize| -> Option<u16> {
-        let bytes = lane.native_payload.get(offset.checked_sub(4)?..offset)?;
-        let instance = View::u16_le_at(bytes, 0)?;
-        (is_class_token(instance) && bytes[2..] == [0, 0]).then_some(instance)
-    };
-    let mut prefixes = HashSet::new();
-    for class in &lane.classes {
-        if !class.name.ends_with("SurfIdRep_c") {
-            continue;
-        }
-        let prefix = (|| {
+    let payload = &lane.native_payload;
+    let prefixes = lane
+        .classes
+        .iter()
+        .filter(|class| class.name.ends_with("SurfIdRep_c"))
+        .filter_map(|class| {
             let body = usize::try_from(class.offset)
                 .ok()?
                 .checked_add(6 + class.name.len())?;
-            if lane.native_payload.get(body..body + 2)? != [0, 0] {
+            if payload.get(body..body + 2)? != [0, 0] {
                 return None;
             }
-            let prefix: [u8; 4] = lane
-                .native_payload
-                .get(body + 2..body + 6)?
-                .try_into()
-                .ok()?;
+            let prefix: [u8; 4] = payload.get(body + 2..body + 6)?.try_into().ok()?;
             let family = View::u16_le_at(&prefix, 0)?;
             let variant = View::u16_le_at(&prefix, 2)?;
             (is_class_token(family) && variant != 0).then_some(prefix)
-        })();
-        let Some(prefix) = prefix else {
-            continue;
-        };
-        prefixes.insert(prefix);
-    }
-
-    if prefixes.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut result = Vec::<SurfaceIdentityFields>::new();
-    let mut identities_by_hash = HashMap::<u64, Vec<usize>>::new();
-    let Some(last) = lane.native_payload.len().checked_sub(16) else {
-        return Ok(Vec::new());
-    };
-    let search_slice = &lane.native_payload[..last + 4];
-    let mut candidate_terminals = Vec::new();
-    for prefix in &prefixes {
-        let finder = memchr::memmem::Finder::new(prefix);
-        let mut cursor = 0usize;
-        while let Some(relative) = search_slice
-            .get(cursor..)
-            .and_then(|rest| finder.find(rest))
-        {
-            let terminal = cursor + relative;
-            candidate_terminals.push(terminal);
-            cursor = terminal + 1;
-        }
-    }
-    candidate_terminals.sort_unstable();
-    candidate_terminals.dedup();
-    for terminal in candidate_terminals {
-        let Some(window) = lane
-            .native_payload
-            .get(terminal..terminal + 16)
-            .and_then(<[u8]>::first_chunk::<16>)
-        else {
-            continue;
-        };
-        let [p0, p1, p2, p3, .., t0, t1, t2, t3] = *window;
-        let prefix = [p0, p1, p2, p3];
-        let Some(feature_source_id) = signature_prefix(window, prefix) else {
-            continue;
-        };
-        let tail = [t0, t1, t2, t3];
-        let possible_instance = cadmpeg_core::bytes::assemble_u16_le([t0, t1]);
-        if is_class_token(possible_instance)
-            && tail[2..] == [0, 0]
-            && lane
-                .native_payload
-                .get(terminal + 16..)
-                .and_then(|bytes| signature_prefix(bytes, prefix))
-                .is_some()
-        {
-            continue;
-        }
-        let mut offset = terminal;
-        loop {
-            if instance_before(offset).is_none() {
-                break;
-            }
-            let Some(previous) = offset.checked_sub(16) else {
-                break;
-            };
-            if lane
-                .native_payload
-                .get(previous..)
-                .and_then(|bytes| signature_prefix(bytes, prefix))
-                .is_none()
-            {
-                break;
-            }
-            offset = previous;
-        }
-        let Some(components) = inline_surface_components_at(&lane.native_payload, offset)
-            .and_then(Iterator::collect::<Option<Vec<_>>>)
-        else {
-            continue;
-        };
-        let mut hash = DefaultHasher::new();
-        prefix.hash(&mut hash);
-        for component in &components {
-            component.instance.hash(&mut hash);
-            component.type_signature.hash(&mut hash);
-            component.local_id.hash(&mut hash);
-        }
-        let key = hash.finish();
-        let mut duplicate = false;
-        for &index in identities_by_hash.get(&key).into_iter().flatten() {
-            let identity = &result[index];
-            if identity.type_prefix == prefix && identity.components == components {
-                duplicate = true;
-                break;
-            }
-        }
-        if duplicate {
-            continue;
-        }
-        let local_identity = cadmpeg_core::bytes::assemble_u32_le(tail);
-        let input_index = result.len();
-        identities_by_hash.entry(key).or_default().push(input_index);
-        result.push(SurfaceIdentityFields {
-            offset: u64_from_index(offset),
-            input_index,
-            type_prefix: prefix,
-            feature_source_id,
-            local_identity,
-            components,
-        });
-    }
-    result.sort_unstable_by(|left, right| {
-        (left.offset, left.input_index).cmp(&(right.offset, right.input_index))
-    });
-    let lane_key = lane
-        .id
-        .rsplit_once('#')
-        .map_or(lane.id.as_str(), |(_, key)| key);
-    let mut identities = Vec::new();
-    for (ordinal, fields) in result.into_iter().enumerate() {
-        let ordinal = u32::try_from(ordinal)
-            .map_err(|_| CodecError::malformed(SELECTION_ORDINAL_OVERFLOW))?;
-        let id = format!(
-            "sldprt:feature-input:generated-surface#{lane_key}:{}",
-            fields.offset
-        );
-        let parent = lane.id.clone();
-        identities.push(crate::records::FeatureInputGeneratedSurfaceIdentity {
-            id,
-            parent,
-            ordinal,
-            offset: fields.offset,
-            type_prefix: fields.type_prefix.into(),
-            feature_source_id: fields.feature_source_id,
-            local_identity: fields.local_identity,
-            components: fields.components,
-        });
-    }
-    Ok(identities)
+        })
+        .collect::<HashSet<_>>();
+    let mut chains = surface_chains(payload, 0..payload.len(), &prefixes);
+    chains.sort_by_key(|chain| chain.offset);
+    let lane_key = lane.key();
+    chains
+        .into_iter()
+        .filter_map(|chain| Some((chain.source(payload)?, chain)))
+        .enumerate()
+        .map(|(ordinal, ((source, local_identity), chain))| {
+            let ordinal = u32::try_from(ordinal)
+                .map_err(|_| CodecError::malformed(SELECTION_ORDINAL_OVERFLOW))?;
+            Ok(crate::records::FeatureInputGeneratedSurfaceIdentity {
+                id: format!(
+                    "sldprt:feature-input:generated-surface#{lane_key}:{}",
+                    chain.offset
+                ),
+                parent: lane.id.clone(),
+                ordinal,
+                offset: u64_from_index(chain.offset),
+                type_prefix: chain.prefix.into(),
+                feature_source_id: source,
+                local_identity,
+                components: chain.components,
+            })
+        })
+        .collect()
 }
 
 fn compact_edge_selection_vector(
@@ -2932,17 +2722,15 @@ pub(super) struct VariableFilletControl(pub String, pub Vec<Vec<FeatureInputComp
 pub(super) fn variable_fillet_control_references(
     feature: &crate::records::Feature,
     lane: &FeatureInputLane,
-    object_end: usize,
+    object: &Range<usize>,
 ) -> Option<Vec<VariableFilletControl>> {
     if !crate::history::project::modify::variable_fillet(feature) {
         return None;
     }
-    let object_start =
-        feature_object_name(feature, lane).and_then(|name| usize::try_from(name.offset).ok())?;
-    let control_start = fillet_edge_roster_end(lane, object_start, object_end)?;
+    let control_start = fillet_edge_roster_end(lane, object.start, object.end)?;
     let (Some(marker_start), Some(marker_end)) = (
         control_start.checked_add(12),
-        object_end.checked_sub(COMPACT_EDGE_VECTOR_MARKER.len()),
+        object.end.checked_sub(COMPACT_EDGE_VECTOR_MARKER.len()),
     ) else {
         return None;
     };

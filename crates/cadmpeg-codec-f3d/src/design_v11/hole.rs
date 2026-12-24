@@ -33,6 +33,7 @@ use crate::design::feature_project::hole::{
 use crate::design::feature_project::reverse_normal::{foreign_bodies, unverified_bodies};
 use crate::history::body_closures::stable_ref;
 use crate::loss::F3dLossCode;
+use crate::records::dimensions::names_nothing;
 use crate::records::feature::hole::{
     DesignHoleConstruction, DesignHoleScope, POINT_DATA_EDGE_CENTER,
 };
@@ -684,8 +685,8 @@ struct BodyFollower {
     names_body: bool,
 }
 
-/// The direct `bounded_face` operand without references, alternate selector
-/// faces or resolved faces that follows the role-0x5 body, where its face
+/// The direct `bounded_face` operand whose prefix names nothing, without
+/// alternate selector faces or resolved faces, that follows the role-0x5 body, where its face
 /// lanes and support contexts are empty, or where its two candidate lanes hold
 /// exactly the two or more preceding faces of the role-0x4 body and its
 /// preceding and changed lanes and support contexts hold only those faces.
@@ -694,7 +695,7 @@ fn body_follower(source: &Source<'_>) -> Option<BodyFollower> {
     let follower = source.read.face(source.scope, body.next_record_index())?;
     if follower.group_record_index().is_some()
         || follower.recipe_kind != ConstructionRecipeKind::BoundedFace
-        || !follower.recipe_references.is_empty()
+        || !names_nothing(&follower.recipe_references)
         || !follower.alternate_selector_candidate_faces.is_empty()
         || !follower.resolved_face_slots.is_empty()
         || follower.resolved_active_face.is_some()

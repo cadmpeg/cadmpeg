@@ -450,14 +450,15 @@ fn group_moving(
     (joints, frame)
 }
 
-/// Runs the pose passes of the archive merge, rigid groups included.
+/// Runs the pose passes of the archive merge, rigid groups included, and
+/// returns the occurrences that a stored pose places.
 fn place_merged(
     ir: &mut CadIr,
     references: Vec<XrefReference>,
     member_tables: &[(OccurrenceId, crate::xref::XrefTable)],
     operation_poses: &BTreeMap<String, OperationPose>,
     joints: &mut [ScopeJoint],
-) {
+) -> BTreeSet<OccurrenceId> {
     crate::f3z::merge::pose_passes::PosePasses {
         token: cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         table: &crate::xref::XrefTable {
@@ -478,7 +479,7 @@ fn place_merged(
         &mut BTreeSet::new(),
         &mut Vec::new(),
     )
-    .unwrap();
+    .unwrap()
 }
 
 /// What states the pose of placement 500, 60 mm along x.
@@ -541,12 +542,13 @@ fn an_own_path_keeps_its_world_pose_when_a_rigid_group_places_its_owner() {
             let case = format!("{by:?} {merged}");
             let (reference, tables) = stated(by);
             let (mut ir, mut joints, frame) = moved_outer_owner(&reference);
-            if merged {
+            let posed = if merged {
                 let references = references_beside(&reference);
-                place_merged(&mut ir, references, &[], &tables, &mut joints);
+                place_merged(&mut ir, references, &[], &tables, &mut joints)
             } else {
-                place_standalone(&mut ir, &tables, &mut joints);
-            }
+                place_standalone(&mut ir, &tables, &mut joints)
+            };
+            assert_eq!(posed, BTreeSet::from([occ_id("xref-0")]), "{case}");
             let local = |at: usize| ir.model.occurrences[at].transform.unwrap();
             assert_transform_close(local(0), frame);
             let pose = translate(60.0, 0.0, 0.0);
@@ -562,6 +564,42 @@ fn an_own_path_keeps_its_world_pose_when_a_rigid_group_places_its_owner() {
             assert_transform_close(actual, pose);
             // A placement without a stated pose follows its owner.
             assert_transform_close(local(3), translate(30.0, 0.0, 0.0));
+        }
+    }
+}
+
+/// The placement `xref-0` has a stored pose and `xref-1` has none.
+#[test]
+fn the_charge_of_a_derive_source_leaves_its_occurrences_and_records() {
+    use crate::xref_compose::insertion_frame::InsertionFrames;
+
+    let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
+    for by in [
+        Stated::Chain(&[9, 10, 500]),
+        Stated::Table(&[9, 10, 500], true),
+        Stated::Table(&[9, 10, 500], false),
+    ] {
+        let (reference, tables) = stated(by);
+        let (mut ir, joints, _) = moved_outer_owner(&reference);
+        let source = ir.clone();
+        for (at, charged) in [(0, 0), (1, 1)] {
+            let mut losses = Vec::new();
+            crate::f3z::merge::derive_source::charge_insertion_frames(
+                &service_decode_context(),
+                token,
+                &InsertionFrames::of_reference(&references_beside(&reference)[at].id),
+                &mut ir,
+                &joints,
+                &tables,
+                &mut losses,
+            )
+            .unwrap();
+            assert_eq!(losses.len(), charged, "{by:?}: {losses:?}");
+            for loss in losses {
+                assert_eq!(loss.code, F3dLossCode::XrefPlacementPoseUnstated.kind());
+                assert!(loss.message.contains("and 1 of its 1 placed"), "{by:?}");
+            }
+            assert_eq!(ir, source, "{by:?}");
         }
     }
 }
@@ -608,12 +646,13 @@ fn moved_outer_owner(reference: &XrefReference) -> (CadIr, Vec<ScopeJoint>, Tran
     (ir, joints, frame)
 }
 
-/// Runs the pose passes of a document without an archive.
+/// Runs the pose passes of a document without an archive, and returns the
+/// occurrences that a stored pose places.
 fn place_standalone(
     ir: &mut CadIr,
     tables: &BTreeMap<String, OperationPose>,
     joints: &mut [ScopeJoint],
-) {
+) -> BTreeSet<OccurrenceId> {
     let ctx = service_decode_context();
     let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
     let operations = crate::xref_compose::operation_pose::project_protected(
@@ -633,7 +672,7 @@ fn place_standalone(
         operations,
         &mut Vec::new(),
     )
-    .unwrap();
+    .unwrap()
 }
 
 /// The captured pose of the outer owner in [`recorded_outer_owner`].
