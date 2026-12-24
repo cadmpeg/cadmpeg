@@ -4,8 +4,8 @@
 use crate::history::binding_histories::BindingHistories;
 use crate::history::edge_operand_history::bind_edge_operand_history_candidates_with_notes;
 use crate::history_records::{
-    AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
-    AsmHistoricalRelation, AsmHistoricalTopology,
+    AsmDeltaState, AsmEntityVersion, AsmHistoricalCoedge, AsmHistoricalEdge,
+    AsmHistoricalPersistentSubentityTag, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -115,6 +115,19 @@ pub(super) fn bind_recipe(
     before: AsmHistoricalTopology,
     after: AsmHistoricalTopology,
 ) -> (DesignEdgeOperand, Vec<String>) {
+    bind_recipe_updating(kind, program, references, before, after, &[])
+}
+
+/// As [`bind_recipe`], across a transition that also gives each entity of
+/// `updated` a new record revision.
+pub(super) fn bind_recipe_updating(
+    kind: DesignFeatureKind,
+    program: &[i32],
+    references: &[Names<'_>],
+    before: AsmHistoricalTopology,
+    after: AsmHistoricalTopology,
+    updated: &[i64],
+) -> (DesignEdgeOperand, Vec<String>) {
     let stream = "f3d:Design/BulkStream.dat";
     let mut scope =
         DesignParameterScope::empty(&format!("{stream}:design-parameter-scope#10"), kind, 10);
@@ -181,7 +194,13 @@ pub(super) fn bind_recipe(
                 transition: None,
             },
             Some(topology),
-            Vec::new(),
+            updated
+                .iter()
+                .map(|&entity_ref| AsmEntityVersion {
+                    entity_ref,
+                    record_ref: state_id,
+                })
+                .collect(),
         )
     };
     let history = crate::test_support::history::history(
