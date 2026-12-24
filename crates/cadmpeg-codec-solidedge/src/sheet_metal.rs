@@ -27,7 +27,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
 
 use crate::extents::{
-    dimension_slot, double_slot, is, measure_slot, optional_double_slot, profile_of, slot,
+    dimension_slot, double_slot, entity_pick_filter, is, measure_slot, optional_double_slot, slot,
     MM_PER_M, SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::features::{feature_id, part_functions, Listed};
@@ -385,10 +385,6 @@ fn wall(
     if tab.profiles.is_empty() {
         return Err("the tab stores no profile".to_owned());
     }
-    for &profile in &tab.profiles {
-        let sketch = crate::sketches::stated_sketch(ir, id, profile, what)?;
-        profile_of(ir, &sketch).ok_or_else(|| "the profile is not a stated sketch".to_owned())?;
-    }
     let selection =
         crate::sketches::profiles_selection(ir, cluster, types, id, &tab.profiles, false, what)?;
     let (thickness_after, side_after) = if is_tab {
@@ -502,27 +498,8 @@ fn insert_bend(
         false,
         "insert bend",
     )?;
-    let selected_ids: Option<Vec<_>> = match &selection.picks {
-        Picks::Named(members)
-            if members
-                .as_slice()
-                .iter()
-                .all(|pick| matches!(pick.target, PickTarget::SketchEntity(_))) =>
-        {
-            Some(
-                members
-                    .as_slice()
-                    .iter()
-                    .filter_map(|pick| match &pick.target {
-                        PickTarget::SketchEntity(entity) => Some(entity.clone()),
-                        _ => None,
-                    })
-                    .collect(),
-            )
-        }
-        _ => None,
-    };
     let sketch = crate::sketches::stated_sketch(ir, id, profile, "insert bend")?;
+    let selected_ids = entity_pick_filter(ir, &sketch, &selection);
     let mut lines = ir.design.sketch_entities.iter().filter(|entity| {
         let in_profile = match &selected_ids {
             Some(ids) => ids.contains(&entity.id),

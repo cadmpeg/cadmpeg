@@ -1304,6 +1304,13 @@ struct PendingSketch {
     extra_unread: Vec<u32>,
 }
 
+struct SharedSketchOwner {
+    before_owner: FeatureId,
+    set_fid: FeatureId,
+    sketch: SketchId,
+    unstated: bool,
+}
+
 struct EmitState<'a> {
     feature_indices: &'a BTreeMap<FeatureId, usize>,
     ir: &'a mut CadIr,
@@ -1312,7 +1319,7 @@ struct EmitState<'a> {
     curves: Vec<ListedCurve>,
     source_curves: BTreeSet<u32>,
     contexts: Vec<PendingSketch>,
-    shared_owners: Vec<(FeatureId, FeatureId, SketchId)>,
+    shared_owners: Vec<SharedSketchOwner>,
 }
 
 /// Emit one stated sketch for the profiles in `group_profiles` (either one
@@ -1357,22 +1364,43 @@ fn emit_sketch_group(
         .iter()
         .filter_map(|(pid, _)| claims.get(pid).map(|claim| claim.feature_object))
         .collect();
-    let has_unclaimed_nonempty = group_profiles
-        .iter()
-        .any(|(pid, prof)| !claims.contains_key(pid) && !prof.curves.is_empty());
+    let has_unclaimed_nonempty = group_profiles.iter().any(|(pid, prof)| {
+        !claims.contains_key(pid)
+            && prof
+                .curves
+                .iter()
+                .any(|(curve_id, _)| !prof.construction.contains(curve_id))
+    });
+    let needs_shared_owner = group_profiles.len() >= 2
+        && !has_direct
+        && (distinct_claimers.len() > 1 || has_unclaimed_nonempty);
     let shared_set_id = set_id.filter(|&id| {
-        group_profiles.len() >= 2
-            && !has_direct
-            && (distinct_claimers.len() > 1 || has_unclaimed_nonempty)
-            && !state.feature_indices.contains_key(&feature_id(id))
+        if !needs_shared_owner {
+            return false;
+        }
+        if state.feature_indices.contains_key(&feature_id(id)) {
+            state
+                .losses
+                .push(SolidEdgeLossCode::SketchUnread.note(format!(
+                    "profile set object {id:#x} shares an identifier with an existing feature; \
+                     sketch ownership falls back to feature object {claim_owner_object:#x}"
+                )));
+            return false;
+        }
+        true
     });
     let owner_object = shared_set_id.unwrap_or(claim_owner_object);
     let gid = sketch_id(primary_profile);
+    let shared_unstated =
+        shared_set_id.is_some() && group_profiles.iter().any(|(_, prof)| prof.unread > 0);
     if let Some(id) = shared_set_id {
         ctx.charge_entities(1, "project Solid Edge shared profile-set sketch feature")?;
-        state
-            .shared_owners
-            .push((feature_id(claim_owner_object), feature_id(id), gid.clone()));
+        state.shared_owners.push(SharedSketchOwner {
+            before_owner: feature_id(claim_owner_object),
+            set_fid: feature_id(id),
+            sketch: gid.clone(),
+            unstated: shared_unstated,
+        });
     }
     let frame = primary_data.frame.clone();
     let is_pattern = primary_data.pattern_sources.is_some();
@@ -1611,15 +1639,18 @@ fn emit_sketch_group(
 
 /// Insert a `Sketch` owner feature for each merged profile set that no single
 /// feature claims in full, immediately before the first feature that uses it.
-fn insert_shared_sketch_features(
-    ir: &mut CadIr,
-    shared_owners: Vec<(FeatureId, FeatureId, SketchId)>,
-) {
+fn insert_shared_sketch_features(ir: &mut CadIr, shared_owners: Vec<SharedSketchOwner>) {
     use cadmpeg_ir::design::container::Container;
     use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
     use cadmpeg_ir::design::refs::Member;
 
-    for (before_owner, set_fid, gid) in shared_owners {
+    for owner in shared_owners {
+        let SharedSketchOwner {
+            before_owner,
+            set_fid,
+            sketch: gid,
+            unstated,
+        } = owner;
         if ir
             .design
             .features
@@ -1641,7 +1672,7 @@ fn insert_shared_sketch_features(
             placement: None,
             component: None,
             driven_by: None,
-            unstated: None,
+            unstated: unstated.then_some(cadmpeg_ir::topology::Unstated::Members),
             native_ref: None,
         };
         if let Some(at) = ir
@@ -1716,6 +1747,12 @@ pub(crate) fn project(
         contexts: Vec::new(),
         shared_owners: Vec::new(),
     };
+    for &(set_id, reason) in &profile_sets.skipped {
+        state.losses.push(
+            SolidEdgeLossCode::SketchUnread
+                .note(format!("profile set object {set_id:#x}: {reason}")),
+        );
+    }
     let standalone =
         |entry: &&Listed| matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
     let loose: BTreeSet<u32> = listed
@@ -1778,7 +1815,7 @@ pub(crate) fn project(
                 order: claim_order,
             };
             claim_order += 1;
-            if let Some(set) = profile_sets.get(&profile_id) {
+            if let Some(set) = profile_sets.get(profile_id) {
                 if let Some(&index) = group_of_set.get(&set.id) {
                     groups[index].claims.insert(profile_id, claim);
                 } else {
@@ -1842,6 +1879,18 @@ pub(crate) fn project(
                 &group.claims,
             )?;
         } else {
+            if readable.len() >= 2 {
+                let set_label = group
+                    .set_id
+                    .map_or_else(|| "unknown".to_owned(), |id| format!("{id:#x}"));
+                state
+                    .losses
+                    .push(SolidEdgeLossCode::SketchUnread.note(format!(
+                        "profile set object {set_label} has {} readable profiles with differing \
+                         frames; each profile stays a separate sketch",
+                        readable.len()
+                    )));
+            }
             for item in readable {
                 let mut single_claims = BTreeMap::new();
                 if let Some(claim) = group.claims.get(&item.0) {

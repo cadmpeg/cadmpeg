@@ -1100,41 +1100,43 @@ pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
     )
 }
 
-/// The sketch with sample points of its curves (restricted to `selected` when
-/// picking a subset of entities from a shared profile-set sketch).
-pub(crate) fn profile_of(ir: &CadIr, id: &SketchId) -> Option<Profile> {
-    let sketch = ir.design.sketches.iter().find(|s| &s.id == id)?;
-    let frame = sketch_frame(ir, &sketch.id)?;
-    Some(profile_geometry(ir, &sketch.id, frame, None))
+/// Entity identifiers in `selection` belonging to `sketch`, or `None` when
+/// `selection` picks the whole `sketch` (or selects no entity of `sketch`).
+pub(crate) fn entity_pick_filter(
+    ir: &CadIr,
+    sketch: &SketchId,
+    selection: &OrderedSelection,
+) -> Option<std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchEntityId>> {
+    let Picks::Named(picks) = &selection.picks else {
+        return None;
+    };
+    let mut entities = std::collections::BTreeSet::new();
+    for pick in picks.as_slice() {
+        match &pick.target {
+            PickTarget::Sketch(picked) if picked == sketch => return None,
+            PickTarget::SketchEntity(entity)
+                if ir
+                    .design
+                    .sketch_entities
+                    .iter()
+                    .any(|row| &row.id == entity && &row.sketch == sketch) =>
+            {
+                entities.insert(entity.clone());
+            }
+            _ => {}
+        }
+    }
+    (!entities.is_empty()).then_some(entities)
 }
 
-fn profile_of_selection(
+pub(crate) fn profile_of_selection(
     ir: &CadIr,
     id: &SketchId,
     selection: &OrderedSelection,
 ) -> Option<Profile> {
     let sketch = ir.design.sketches.iter().find(|s| &s.id == id)?;
     let frame = sketch_frame(ir, &sketch.id)?;
-    let filter = match &selection.picks {
-        Picks::Named(picks)
-            if picks
-                .as_slice()
-                .iter()
-                .all(|pick| matches!(pick.target, PickTarget::SketchEntity(_))) =>
-        {
-            Some(
-                picks
-                    .as_slice()
-                    .iter()
-                    .filter_map(|pick| match &pick.target {
-                        PickTarget::SketchEntity(entity) => Some(entity.clone()),
-                        _ => None,
-                    })
-                    .collect::<std::collections::BTreeSet<_>>(),
-            )
-        }
-        _ => None,
-    };
+    let filter = entity_pick_filter(ir, &sketch.id, selection);
     Some(profile_geometry(ir, &sketch.id, frame, filter.as_ref()))
 }
 

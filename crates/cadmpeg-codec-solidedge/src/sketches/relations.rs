@@ -63,7 +63,9 @@ pub(super) struct RelationCtx<'a, 'c> {
 
 impl RelationCtx<'_, '_> {
     pub(super) fn missing_operand_reason(&self, ids: &[u32]) -> &'static str {
-        if ids.iter().any(|&id| {
+        if ids.contains(&0) {
+            "null operand"
+        } else if ids.iter().any(|&id| {
             self.cluster
                 .object(id)
                 .and_then(|object| self.types.class_name(object.form, object.flags))

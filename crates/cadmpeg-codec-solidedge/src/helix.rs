@@ -30,7 +30,7 @@ use cadmpeg_ir::design::names::CodecName;
 
 use crate::extents::{
     axis_at, axis_length_at, double_slot, is, measure_slot, named, optional_double_slot, output,
-    profile_of, real_at, slot, Profile, KIND_FINITE, MM_PER_M,
+    profile_of_selection, real_at, slot, Profile, KIND_FINITE, MM_PER_M,
 };
 use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::{helix_options, sweep_list_header};
@@ -515,8 +515,8 @@ pub(crate) fn project(
                     .find(|sketch| sketch.owner == id)
                     .map(|sketch| sketch.id.clone())
             });
-        let read = match sketch.and_then(|sketch| profile_of(ir, &sketch)) {
-            Some(profile) => {
+        let read = match sketch {
+            Some(sketch) => {
                 let section = match stored_profile {
                     Some(profile_id) => crate::sketches::profiles_selection(
                         ir,
@@ -527,9 +527,11 @@ pub(crate) fn project(
                         false,
                         "helix",
                     ),
-                    None => crate::extents::profile_selection(&profile.id),
+                    None => crate::extents::profile_selection(&sketch),
                 };
                 section.and_then(|section| {
+                    let profile = profile_of_selection(ir, &sketch, &section)
+                        .ok_or_else(|| "the profile is not a stated sketch".to_owned())?;
                     helix(
                         cluster,
                         types,

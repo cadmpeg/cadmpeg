@@ -24,6 +24,23 @@ pub(super) struct ProfileSet {
     pub(super) profiles: Vec<u32>,
 }
 
+/// Index mapping each `CLSID_JProfile` identifier to its single owning
+/// [`ProfileSet`], storing each set once so indexing uses linear memory.
+#[derive(Debug, Default)]
+pub(super) struct ProfileSets {
+    sets: Vec<ProfileSet>,
+    by_profile: BTreeMap<u32, usize>,
+    pub(super) skipped: Vec<(u32, &'static str)>,
+}
+
+impl ProfileSets {
+    pub(super) fn get(&self, profile: u32) -> Option<&ProfileSet> {
+        self.by_profile
+            .get(&profile)
+            .and_then(|&i| self.sets.get(i))
+    }
+}
+
 /// Read one counted list of `u32` profile identifiers at `count_at`, returning
 /// the identifiers and the offset immediately after the list.
 fn read_id_list(bytes: &[u8], count_at: usize) -> Option<(Vec<u32>, usize)> {
@@ -83,32 +100,46 @@ pub(super) fn parse(
 
 /// Map each `CLSID_JProfile` object identifier to its owning [`ProfileSet`].
 /// A profile listed by more than one parsed profile set is left unmapped so
-/// grouping never merges conflicting sets.
-pub(super) fn index(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeMap<u32, ProfileSet> {
-    let mut by_profile = BTreeMap::new();
-    let mut ambiguous = BTreeSet::new();
+/// grouping never merges conflicting sets. Malformed and conflicting sets are
+/// recorded in [`ProfileSets::skipped`].
+pub(super) fn index(cluster: &Cluster<'_>, types: &TypeTable) -> ProfileSets {
+    let mut out = ProfileSets::default();
+    let mut owner_of_profile = BTreeMap::<u32, usize>::new();
+    let mut conflicted_sets = BTreeSet::<usize>::new();
     for object in cluster.objects() {
         if types.class_name(object.form, object.flags) != Some(PROFILE_SET_CLASS) {
             continue;
         }
         let Some(profiles) = parse(cluster, types, &object) else {
+            out.skipped
+                .push((object.id, "profile set record does not match layout"));
             continue;
         };
-        let set = ProfileSet {
+        let set_index = out.sets.len();
+        out.sets.push(ProfileSet {
             id: object.id,
-            profiles: profiles.clone(),
-        };
-        for profile in profiles {
-            if ambiguous.contains(&profile) {
-                continue;
-            }
-            if by_profile.insert(profile, set.clone()).is_some() {
-                by_profile.remove(&profile);
-                ambiguous.insert(profile);
+            profiles,
+        });
+        for &profile in &out.sets[set_index].profiles {
+            if let Some(&prev) = owner_of_profile.get(&profile) {
+                conflicted_sets.insert(prev);
+                conflicted_sets.insert(set_index);
+            } else {
+                owner_of_profile.insert(profile, set_index);
             }
         }
     }
-    by_profile
+    for &set_index in &conflicted_sets {
+        out.skipped.push((
+            out.sets[set_index].id,
+            "profile listed by more than one profile set; kept ungrouped",
+        ));
+    }
+    out.by_profile = owner_of_profile
+        .into_iter()
+        .filter(|(_, set_index)| !conflicted_sets.contains(set_index))
+        .collect();
+    out
 }
 
 /// Whether all frames in `frames` are equal to the first frame.

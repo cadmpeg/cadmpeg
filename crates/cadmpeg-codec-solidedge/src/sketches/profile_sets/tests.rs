@@ -438,6 +438,7 @@ fn profiles_in_one_set_with_different_frames_stay_separate() {
     let result = decode(doc);
     assert_valid(&result);
     assert_eq!(result.ir().design.sketches.len(), 2);
+    assert_eq!(messages(&result, "sketch.unread").len(), 1);
     assert!(!messages(&result, "sketch.relations-unread").is_empty());
     let FeatureOperation::Extrude(extrude) = &result.ir().design.features[0].definition.operation
     else {
@@ -676,5 +677,130 @@ fn shared_profile_set_preserves_rollback_before_first_claimer() {
         &Some(Rollback::Before(Member::Feature(
             crate::features::feature_id(100)
         )))
+    );
+}
+
+#[test]
+fn conflicting_and_malformed_profile_sets_report_sketch_unread() {
+    let doc = build_doc(
+        &[10],
+        vec![
+            obj(10, "CLSID_JMPart", part_extrude(&[101, 111], 20, 21, 22)),
+            obj(20, "Double Value Object", double_body(13.0)),
+            obj(21, "Double Value Object", double_body(2.0)),
+            obj(22, "Double Value Object", double_body(0.01)),
+            obj(
+                100,
+                "CLSID_JProfileSet",
+                profile_set_body(&[101, 111], &[], true),
+            ),
+            obj(
+                103,
+                "CLSID_JProfileSet",
+                profile_set_body(&[101], &[], true),
+            ),
+            obj(104, "CLSID_JProfileSet", vec![0_u8; 16]),
+            obj(101, "CLSID_JProfile", profile_body(&XY, 102, 1)),
+            obj(102, "CLSID_JProfile2d", profile_2d(&[200])),
+            obj(111, "CLSID_JProfile", profile_body(&XY, 112, 1)),
+            obj(112, "CLSID_JProfile2d", profile_2d(&[201])),
+            obj(200, "CLSID_JCircle2d", circle_body(0.0, 0.0, 0.005)),
+            obj(201, "CLSID_JCircle2d", circle_body(0.02, 0.0, 0.004)),
+        ],
+    );
+    let result = decode(doc);
+    assert_valid(&result);
+    assert_eq!(result.ir().design.sketches.len(), 2);
+    let unread = messages(&result, "sketch.unread");
+    assert_eq!(unread.len(), 3, "got {unread:?}");
+}
+
+#[test]
+fn entity_pick_filter_handles_mixed_sketch_and_entity_picks() {
+    use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, Picked};
+
+    let doc = build_doc(
+        &[10, 11],
+        vec![
+            obj(10, "CLSID_JMPart", part_extrude(&[101], 20, 21, 22)),
+            obj(11, "CLSID_JMPart", part_extrude(&[201], 20, 21, 22)),
+            obj(20, "Double Value Object", double_body(13.0)),
+            obj(21, "Double Value Object", double_body(2.0)),
+            obj(22, "Double Value Object", double_body(0.01)),
+            obj(
+                100,
+                "CLSID_JProfileSet",
+                profile_set_body(&[101, 111], &[], true),
+            ),
+            obj(101, "CLSID_JProfile", profile_body(&XY, 102, 1)),
+            obj(102, "CLSID_JProfile2d", profile_2d(&[300])),
+            obj(111, "CLSID_JProfile", profile_body(&XY, 112, 1)),
+            obj(112, "CLSID_JProfile2d", profile_2d(&[301])),
+            obj(201, "CLSID_JProfile", profile_body(&XY, 202, 1)),
+            obj(202, "CLSID_JProfile2d", profile_2d(&[302])),
+            obj(300, "CLSID_JCircle2d", circle_body(0.0, 0.0, 0.005)),
+            obj(301, "CLSID_JCircle2d", circle_body(0.02, 0.0, 0.004)),
+            obj(302, "CLSID_JCircle2d", circle_body(0.04, 0.0, 0.004)),
+        ],
+    );
+    let result = decode(doc);
+    let ir = result.ir();
+    let s1 = crate::sketches::sketch_id(101);
+    let s2 = crate::sketches::sketch_id(201);
+    let e300 = ir
+        .design
+        .sketch_entities
+        .iter()
+        .find(|e| e.id.as_str().ends_with("#300"))
+        .unwrap()
+        .id
+        .clone();
+    let pick = |target| Picked {
+        target,
+        context: None,
+        native: None,
+        domain: None,
+        witness: None,
+        resolved: None,
+        resolution: None,
+    };
+    let mixed = OrderedSelection {
+        at: Anchor::Input,
+        picks: Picks::Named(
+            Members::new(vec![
+                pick(PickTarget::SketchEntity(e300.clone())),
+                pick(PickTarget::Sketch(s2.clone())),
+            ])
+            .unwrap(),
+        ),
+        native: None,
+    };
+    let f1 = crate::extents::entity_pick_filter(ir, &s1, &mixed).unwrap();
+    assert_eq!(f1.len(), 1);
+    assert!(f1.contains(&e300));
+    assert_eq!(crate::extents::entity_pick_filter(ir, &s2, &mixed), None);
+}
+
+#[test]
+fn null_operand_reports_null_operand_reason() {
+    let doc = build_doc(
+        &[10],
+        vec![
+            obj(10, "CLSID_JMPart", part_extrude(&[101], 20, 21, 22)),
+            obj(20, "Double Value Object", double_body(13.0)),
+            obj(21, "Double Value Object", double_body(2.0)),
+            obj(22, "Double Value Object", double_body(0.01)),
+            obj(101, "CLSID_JProfile", profile_body(&XY, 102, 1)),
+            obj(102, "CLSID_JProfile2d", profile_2d(&[200, 300])),
+            obj(200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.01, 0.0)),
+            obj(300, "CLSID_JKeyPoint2d", keypoint_body(0, 200, 0x1, 0x1)),
+        ],
+    );
+    let result = decode(doc);
+    assert_valid(&result);
+    let msgs = messages(&result, "sketch.relations-unread");
+    assert_eq!(
+        msgs,
+        vec!["1 profile member(s) of class CLSID_JKeyPoint2d are not read: null operand"]
     );
 }
