@@ -8180,7 +8180,7 @@ pub(crate) mod unmarked_symmetric_revolve_prologue {
 /// Spec §3.1. Record length 196 B.
 ///
 /// ```text
-/// Offsets are relative to the u32 feature ordinal that begins the fixed scope tail after the LP-UTF16 kind.
+/// Offsets are relative to the u32 feature ordinal that begins the fixed scope tail after the LP-UTF16 kind. In a `Base Feature` scope that a paste object owns, a 51-byte typed reference to the object stands at offset 194 in place of the null reference slot, and the size is 246.
 /// ```
 pub(crate) mod typed_reference_parameter_scope_tail {
     /// Record length in bytes. Spec §3.1.

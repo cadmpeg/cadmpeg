@@ -187,6 +187,7 @@
               ],
               "texts": [
                 {
+                  "field": "Title",
                   "height": 4.0,
                   "position": [
                     115.0,
@@ -347,6 +348,7 @@
               ],
               "texts": [
                 {
+                  "field": "Title",
                   "height": 4.0,
                   "position": [
                     115.0,

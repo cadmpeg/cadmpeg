@@ -514,6 +514,17 @@ pub(super) fn coincident<K: ConstructionKind>(reference: OrderedSelection) -> Co
     Construction::new(vec![ConstructionInput::coincident(reference)], None)
 }
 
+/// The direction parallel to `reference`: the normal of a face.
+pub(super) fn along(
+    reference: OrderedSelection,
+) -> Construction<cadmpeg_ir::design::construction::kinds::Direction> {
+    let role = InputRole {
+        subject: Subject::Whole,
+        relation: Relation::Parallel,
+    };
+    through(Some(role), reference)
+}
+
 /// The construction from `reference`, whose role the record does not state.
 pub(super) fn construction<K: ConstructionKind>(reference: OrderedSelection) -> Construction<K> {
     through(None, reference)
