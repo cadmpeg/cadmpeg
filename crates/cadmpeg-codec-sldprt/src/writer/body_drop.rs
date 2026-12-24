@@ -3,15 +3,15 @@
 //! hold"). The generated partitions are encoded again without each body that
 //! owns the record an encode failure names (§3.2), until they encode.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::edit::ExtentIndex;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::body_records::BodyRecords;
 use crate::loss::SldprtLossCode;
 
 /// The encoded partitions, the reduced document when bodies were left out,
@@ -61,7 +61,7 @@ pub(super) fn encode_without_unwritable_bodies<T>(
             Err(error) => error,
         };
         let reason = error.to_string();
-        let named = named_bodies(&current.geometry, &reason)?;
+        let named = BodyRecords::new(&current.geometry).named_in(&reason);
         let kept = if named.is_empty() {
             let all = current
                 .geometry
@@ -119,29 +119,6 @@ fn entry(ir: &CadIr, body: &BodyId, reason: &str) -> String {
             meshes.join(", ")
         )
     }
-}
-
-/// Bodies that reach a record `message` names as a whole token.
-fn named_bodies(geometry: &Topology, message: &str) -> Result<BTreeSet<BodyId>, CodecError> {
-    let tokens = message
-        .split_whitespace()
-        .map(|token| {
-            token.trim_matches(|c: char| {
-                matches!(c, ',' | ';' | ':' | '.' | '(' | ')' | '\'' | '"' | '`')
-            })
-        })
-        .collect::<HashSet<_>>();
-    let extents = ExtentIndex::new(geometry).map_err(CodecError::malformed)?;
-    let mut named = BTreeSet::new();
-    for body in &geometry.bodies {
-        let reached = extents
-            .ids(std::slice::from_ref(&body.id))
-            .map_err(CodecError::malformed)?;
-        if reached.iter().any(|id| tokens.contains(id)) {
-            named.insert(body.id.clone());
-        }
-    }
-    Ok(named)
 }
 
 fn record_count(ir: &CadIr) -> usize {
