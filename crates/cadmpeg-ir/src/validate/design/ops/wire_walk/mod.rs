@@ -552,6 +552,9 @@ impl WireWalk for FeatureOperation {
             Self::DeleteBodies(v0) => {
                 v0.walk_wire(owner, out);
             }
+            Self::ReverseBodies(v0) => {
+                v0.walk_wire(owner, out);
+            }
             Self::Extract(v0) => {
                 v0.walk_wire(owner, out);
             }

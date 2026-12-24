@@ -912,11 +912,17 @@ pub(crate) fn own_once(
                 );
             }
         }
-        for connector in joints.iter_mut().flat_map(|joint| &mut joint.connectors) {
+        for container in joints
+            .iter_mut()
+            .flat_map(|joint| &mut joint.connectors)
+            .flat_map(|connector| {
+                std::iter::once(&mut connector.operand.container).chain(connector.origin.as_mut())
+            })
+        {
             if let OperandContainer::Occurrence {
                 occurrence,
                 occurrence_path,
-            } = &mut connector.operand.container
+            } = container
             {
                 if let Some((top, keys)) = selections.get(occurrence) {
                     let mut path = keys.clone();
