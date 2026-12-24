@@ -293,7 +293,19 @@ fn rolled_back(record: u64, state: i64) -> Tails<'static> {
 /// The losses of the states of `design` in an archive with no model blob,
 /// after the evaluations go to its document.
 fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote> {
-    let bytes = f3d_with_smbh(&[]);
+    project_blob(design, tails, &[], &[])
+}
+
+/// The losses of the states of `design` in an archive with the model blob
+/// `smbh`, whose states `body_states` hold a body, after the evaluations go to
+/// its document.
+fn project_blob(
+    design: &mut Design,
+    tails: &Tails<'_>,
+    smbh: &[u8],
+    body_states: &[i64],
+) -> Vec<LossNote> {
+    let bytes = f3d_with_smbh(smbh);
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, root) =
@@ -308,12 +320,26 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
         history_owners: &history_owners,
         fidelity: &fidelity,
     };
+    let body_states = super::histories(walk.histories)
+        .expect("the archive reads")
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|history| {
+            body_states
+                .iter()
+                .filter_map(move |state| history.states.get(state).cloned())
+        })
+        .collect();
+    let records = super::super::records::Records {
+        body_states,
+        ..Default::default()
+    };
     let mut losses = Vec::new();
     let carried = project(
         &ctx,
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &mut design.ir,
-        (&super::super::records::Records::default(), &walk),
+        (&records, &walk),
         &design.scope,
         tails,
         &mut losses,

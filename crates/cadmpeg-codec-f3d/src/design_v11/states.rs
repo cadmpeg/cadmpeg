@@ -68,7 +68,9 @@
 //! own, and a loss names one that holds a body. Where the evaluation after
 //! the item before that first item states it, the loss instead names the
 //! earlier evaluations that hold a body of the history, if any: no item is
-//! known to make that body.
+//! known to make that body. Where that item has no evaluation, the
+//! evaluations before it can hold a body that it makes, and the loss of the
+//! state before the first item names the history for them.
 //!
 //! The walk is a task of the decode: where its charges reach a limit of the
 //! decode, the scope states no evaluation and a loss names it.

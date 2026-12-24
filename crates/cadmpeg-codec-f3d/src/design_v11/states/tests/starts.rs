@@ -138,6 +138,59 @@ fn a_body_that_only_a_state_before_the_nearest_one_holds_is_inferred() {
     assert_inferred(losses, "f3d:brep:entity#old");
 }
 
+/// The model holds two bodies, and the state 2 of its history, before the one
+/// item `x` that changes it, holds the first of them.
+#[test]
+fn a_walk_charges_the_body_before_the_first_item_as_inferred_in_place_of_unread() {
+    let smbh = crate::test_support::history_stream::DesignScale {
+        states: 2,
+        bodies: 2,
+        faces_per_body: 1,
+        updates_per_state: 1,
+    }
+    .history_smbh();
+    let decoded = crate::test_support::round_trip::decode_smbh(&smbh, "two bodies");
+    let geometry = decoded.ir().geometry.clone();
+    let first = geometry.bodies[0].id.clone();
+    let mut design = design(&["joint", "x"], "x", geometry.bodies.clone());
+    design.ir.geometry = geometry;
+    let tails = Tails::from([(
+        (STREAM, 11),
+        Tail {
+            state: Some(3),
+            previous: Some(2),
+            flags: None,
+            history: None,
+            linked: &[],
+        },
+    )]);
+    let losses = project_blob(&mut design, &tails, &smbh, &[2]);
+    let [joint, x] = ["joint", "x"].map(feature_id);
+    assert!(design
+        .ir
+        .design
+        .evaluations
+        .iter()
+        .any(|evaluation| evaluation.of == after("joint")));
+    let inferred = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::HistoryStateInferred.kind())
+        .map(|loss| loss.message.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        inferred,
+        [format!(
+            "scope test:design:definition#root: the states after features {joint} are inferred: they hold the bodies {first} of FusionAssetName[Active]/Breps.BlobParts/Body1.smbh after state 2, the state before feature {x}, and no timeline item is known to make them."
+        )]
+    );
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code != F3dLossCode::HistoryStateUnread.kind()),
+        "{losses:#?}"
+    );
+}
+
 #[test]
 fn a_member_with_no_entry_before_the_first_item_keeps_the_charge() {
     assert_eq!(replaced(&[], &[2], |_| ()), None);
