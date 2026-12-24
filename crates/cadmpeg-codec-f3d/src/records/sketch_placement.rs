@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch visibility, placement and the frame a sketch is placed on.
 
+use super::feature::scope_layout::sole;
 use super::identity::{DesignAffineTransform, DesignEntityId, IDENTITY_MATRIX};
 use super::references::DesignClassTag;
+use crate::ids::native_stream;
 use crate::layout::sketch_explicit_member_head as marked_head;
 use crate::layout::sketch_null_explicit_member_head as null_head;
 use crate::layout::sketch_typed_compact_member_head as typed_compact;
@@ -342,6 +344,29 @@ impl DesignSketchFrame {
 }
 
 impl DesignSketchPlacement {
+    /// The one placement of the Sketch `entity` in `stream`.
+    pub(crate) fn sole_of_sketch<'a>(
+        placements: &'a [Self],
+        stream: &str,
+        entity: &DesignEntityId,
+    ) -> Option<&'a Self> {
+        sole(placements.iter().filter(|placement| {
+            native_stream(&placement.id) == Some(stream) && placement.entity_id == *entity
+        }))
+    }
+
+    /// The one placement in `stream` of a Sketch whose entity id ends in
+    /// `suffix`.
+    pub(crate) fn sole_of_suffix<'a>(
+        placements: &'a [Self],
+        stream: &str,
+        suffix: u64,
+    ) -> Option<&'a Self> {
+        sole(placements.iter().filter(|placement| {
+            native_stream(&placement.id) == Some(stream) && placement.entity_id.suffix() == suffix
+        }))
+    }
+
     pub(crate) fn byte_offset(&self) -> u64 {
         self.frame.byte_offset
     }
