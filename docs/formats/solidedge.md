@@ -4935,4 +4935,13 @@ its cached value as a literal expression and adds
 The decoder emits named entries from the `Name Manager object` and omits
 owner-tag `1` groups `3`, `5`, `7`, and `8`, owner-tag `0` `Double Value
 Object` shadow copies (flag `0x0100`), group-`4` dimensionless option codes
-without flag `0x0200`, and unnamed `Double Value Object` records.
+without flag `0x0200`, and unnamed `Double Value Object` records. Relation
+formulas whose outputs are omitted `Name Manager object` entries or unnamed
+copies of omitted group-`4` option codes are omitted with no loss. For an
+emitted literal sketch dimension whose object identifier is not in the `Name
+Manager object`, a `0E` relation of the form `0E$1` (with optional `=` and
+spaces) binds `Dimension::Parameter` when input port `1` is a kept parameter
+with matching quantity and value within `1e-9` relative tolerance; any other
+`0E`, `1E`, or `0M` relation on an emitted literal sketch dimension keeps the
+literal value and adds one grouped `parameters.expression-unread` loss per
+kind.

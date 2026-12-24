@@ -184,11 +184,21 @@ pub(crate) fn project(
     };
     let (formulas, external_links) = collect_formulas(ctx, cluster, types, losses);
     let kept = filter_entries(ctx, cluster, types, entries, losses);
+    let existing_features = features_in_scope(ir, definition);
     if kept.is_empty() {
+        if !formulas.is_empty() || !external_links.is_empty() {
+            link_sketch_dimensions(
+                &existing_features,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &formulas,
+                &external_links,
+                ir,
+                losses,
+            );
+        }
         return Ok(());
     }
-
-    let existing_features = features_in_scope(ir, definition);
     let def_units = ir
         .model
         .product_definitions
@@ -289,7 +299,15 @@ pub(crate) fn project(
         ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
         ensure_scope(ir, definition);
         links::link_feature_inputs(cluster, types, &existing_features, &by_oid, ir, losses);
-        link_sketch_dimensions(&existing_features, &dim_links, ir);
+        link_sketch_dimensions(
+            &existing_features,
+            &dim_links,
+            &by_oid,
+            &formulas,
+            &external_links,
+            ir,
+            losses,
+        );
     }
     Ok(())
 }
@@ -1306,15 +1324,66 @@ impl Parser<'_> {
 
 mod links;
 
+fn single_ref_index(text: &str) -> Option<usize> {
+    let body = text.strip_prefix("0E")?.trim();
+    let trimmed = body.strip_prefix('=').unwrap_or(body).trim();
+    let digits = trimmed.strip_prefix('$')?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<usize>().ok()?.checked_sub(1)
+}
+
+fn within_rel_tol(stored: f64, evaluated: f64) -> bool {
+    if !stored.is_finite() || !evaluated.is_finite() {
+        return false;
+    }
+    let scale = stored.abs().max(evaluated.abs());
+    (stored - evaluated).abs() <= links::EPS_LINK * scale
+}
+
+fn apply_formula_to_dim<T>(
+    value: &mut Dimension<T>,
+    literal: f64,
+    qty: Quantity,
+    formula: &RelationFormula,
+    by_oid: &BTreeMap<u32, BoundParam>,
+    unread_formula_dims: &mut usize,
+) {
+    let matched = single_ref_index(&formula.text)
+        .and_then(|idx| formula.inputs.get(idx))
+        .and_then(|oid| by_oid.get(oid))
+        .filter(|param| {
+            param.quantity == Some(qty)
+                && param.value.is_some_and(|val| within_rel_tol(literal, val))
+        })
+        .map(|param| param.id.clone());
+    if let Some(param_id) = matched {
+        *value = Dimension::Parameter(param_id);
+    } else {
+        *unread_formula_dims += 1;
+    }
+}
+
 /// Binds each sketch dimension constraint whose member object identifier
 /// matches a named `CLSID_JDim` parameter in the same scope when its literal
 /// quantity and value agree.
+///
+/// For an emitted literal sketch dimension whose member object is not in the
+/// `Name Manager object`, binds a direct `0E$1` reference to a kept parameter
+/// when quantity and value agree within relative tolerance `1e-9`; reports
+/// other formulas and `0M` external links with one grouped
+/// `parameters.expression-unread` loss per kind.
 fn link_sketch_dimensions(
     scope_features: &BTreeSet<FeatureId>,
-    links: &BTreeMap<u32, (ParameterId, Quantity, f64)>,
+    dim_links: &BTreeMap<u32, (ParameterId, Quantity, f64)>,
+    by_oid: &BTreeMap<u32, BoundParam>,
+    formulas: &BTreeMap<u32, RelationFormula>,
+    external_links: &BTreeMap<u32, u32>,
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
 ) {
-    if links.is_empty() {
+    if dim_links.is_empty() && formulas.is_empty() && external_links.is_empty() {
         return;
     }
     let scope_sketches: BTreeMap<_, BTreeSet<u32>> = ir
@@ -1333,6 +1402,8 @@ fn link_sketch_dimensions(
     if scope_sketches.is_empty() {
         return;
     }
+    let mut unread_formula_dims = 0_usize;
+    let mut unread_external_link_dims = 0_usize;
     for constraint in &mut ir.design.sketch_constraints {
         if constraint.name.is_some() {
             continue;
@@ -1353,43 +1424,110 @@ fn link_sketch_dimensions(
         if !profiles.contains(&id_profile) || constraint.id != constraint_id(id_profile, member) {
             continue;
         }
-        let Some((param_id, qty, param_val)) = links.get(&member) else {
-            continue;
-        };
-        let tol = links::EPS_LINK * param_val.abs().max(1.0);
-        match (&mut constraint.relation, *qty) {
-            (
-                SketchRelation::Distance {
-                    value: value @ Dimension::Literal(_),
-                    ..
-                }
-                | SketchRelation::Radial {
-                    value: value @ Dimension::Literal(_),
-                    ..
-                },
-                Quantity::LENGTH,
-            ) => {
-                if let Dimension::Literal(len) = *value {
-                    if (len.get() - param_val).abs() <= tol {
-                        *value = Dimension::Parameter(param_id.clone());
+        if let Some((param_id, qty, param_val)) = dim_links.get(&member) {
+            let tol = links::EPS_LINK * param_val.abs().max(1.0);
+            match (&mut constraint.relation, *qty) {
+                (
+                    SketchRelation::Distance {
+                        value: value @ Dimension::Literal(_),
+                        ..
                     }
+                    | SketchRelation::Radial {
+                        value: value @ Dimension::Literal(_),
+                        ..
+                    },
+                    Quantity::LENGTH,
+                ) => {
+                    if let Dimension::Literal(len) = *value {
+                        if (len.get() - param_val).abs() <= tol {
+                            *value = Dimension::Parameter(param_id.clone());
+                        }
+                    }
+                }
+                (
+                    SketchRelation::Angle {
+                        value: value @ Dimension::Literal(_),
+                        ..
+                    },
+                    Quantity::ANGLE,
+                ) => {
+                    if let Dimension::Literal(ang) = *value {
+                        if (ang.get() - param_val).abs() <= tol {
+                            *value = Dimension::Parameter(param_id.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        if by_oid.contains_key(&member) {
+            continue;
+        }
+        let formula = formulas.get(&member);
+        let has_external_link = external_links.contains_key(&member);
+        if formula.is_none() && !has_external_link {
+            continue;
+        }
+        match &mut constraint.relation {
+            SketchRelation::Distance {
+                value: value @ Dimension::Literal(_),
+                ..
+            }
+            | SketchRelation::Radial {
+                value: value @ Dimension::Literal(_),
+                ..
+            } => {
+                if let Some(formula) = formula {
+                    if let Dimension::Literal(len) = *value {
+                        apply_formula_to_dim(
+                            value,
+                            len.get(),
+                            Quantity::LENGTH,
+                            formula,
+                            by_oid,
+                            &mut unread_formula_dims,
+                        );
+                    }
+                }
+                if has_external_link {
+                    unread_external_link_dims += 1;
                 }
             }
-            (
-                SketchRelation::Angle {
-                    value: value @ Dimension::Literal(_),
-                    ..
-                },
-                Quantity::ANGLE,
-            ) => {
-                if let Dimension::Literal(ang) = *value {
-                    if (ang.get() - param_val).abs() <= tol {
-                        *value = Dimension::Parameter(param_id.clone());
+            SketchRelation::Angle {
+                value: value @ Dimension::Literal(_),
+                ..
+            } => {
+                if let Some(formula) = formula {
+                    if let Dimension::Literal(ang) = *value {
+                        apply_formula_to_dim(
+                            value,
+                            ang.get(),
+                            Quantity::ANGLE,
+                            formula,
+                            by_oid,
+                            &mut unread_formula_dims,
+                        );
                     }
+                }
+                if has_external_link {
+                    unread_external_link_dims += 1;
                 }
             }
             _ => {}
         }
+    }
+    if unread_formula_dims > 0 {
+        losses.push(SolidEdgeLossCode::ParameterExpressionUnread.note(format!(
+            "{unread_formula_dims} sketch dimension(s) carry a formula that is not transferred; \
+             the literal value is kept"
+        )));
+    }
+    if unread_external_link_dims > 0 {
+        losses.push(SolidEdgeLossCode::ParameterExpressionUnread.note(format!(
+            "{unread_external_link_dims} sketch dimension(s) carry a 0M external link that is not \
+             transferred; the literal value is kept"
+        )));
     }
 }
 
