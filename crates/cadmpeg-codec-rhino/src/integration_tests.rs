@@ -321,7 +321,7 @@ fn a_rotated_extrusion_cap_pcurve_is_the_planar_projection_the_writer_checks() {
     let mismatches = report
         .losses
         .iter()
-        .filter(|loss| loss.message.contains("planar C3 projection"))
+        .filter(|loss| loss.message.contains("pcurve"))
         .map(|loss| loss.message.clone())
         .collect::<Vec<_>>();
     assert!(mismatches.is_empty(), "{mismatches:?}");

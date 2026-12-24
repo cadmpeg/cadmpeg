@@ -3948,13 +3948,13 @@ against its line or aperiodic NURBS curve. Such an edge leaves out the
 faces that use it. A face that uses a ranged edge is written where each trim
 that the writer writes for it from a pcurve lies within the trim tolerance
 of its edge curve and of its coedge's vertices: the largest of the face,
-edge and pcurve fit tolerances. A written plane trim that is not the exact
-projection of its edge is charged `export:record.invalid`. A face with a
-trim beyond the trim tolerance or outside the parameter domain of its NURBS
-surface, a singular trim that leaves its vertex, or a trim that cannot be
-measured, is left out, with the edge and the finding
-(`writer.record-omitted`). The edges that only such faces use stay
-unranged where every other ranged edge keeps its range.
+edge and pcurve fit tolerances. A face with a trim beyond the trim
+tolerance or outside the parameter domain of its NURBS surface, a singular
+trim that leaves its vertex, or a trim that cannot be measured, is left out,
+with the edge and the finding (`writer.record-omitted`). The edges that only
+such faces use stay unranged where every other ranged edge keeps its range.
+A face without a ranged edge is written with such a trim, and the trim is
+charged `export:record.invalid`.
 
 ### 15.3 Trim
 
