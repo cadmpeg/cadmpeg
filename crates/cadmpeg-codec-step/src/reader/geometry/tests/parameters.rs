@@ -132,7 +132,7 @@ fn periodic_curve_trim_shifts_a_wide_finite_seam_endpoint() {
         true,
     )
     .expect("wide periodic curve");
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
+    let geometry = SolvedCurveGeometry::Nurbs(curve);
     assert_eq!(
         trimmed_curve_parameter_range(&geometry, max * 0.5, -max, true),
         [max * 0.5, max]

@@ -8,7 +8,8 @@ use crate::history::face_operand_history::{
 use crate::history::fallback_face::Withdrawals;
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::{
-    AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, HeldTopologies,
+    AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalFaceSense,
+    HeldTopologies,
 };
 use crate::records::dimensions::DesignRecipeReference;
 use crate::records::feature::extrude::DesignExtrudeOperation;
@@ -26,7 +27,7 @@ const GROUP: &str = "f3d:test:group#1448";
 fn to_face(offset: f64) -> TravelSides {
     TravelSides::One(TravelEnd::Faces {
         group: GROUP.into(),
-        offset,
+        offset: Some(offset),
     })
 }
 
@@ -341,6 +342,38 @@ fn recipe_target_planes_match_stored_signed_offset_caps() {
             ),
             Some(10)
         );
+    }
+}
+
+/// The offset runs along the outward normal of the target face, also when that
+/// normal runs against the travel.
+#[test]
+fn a_target_offset_runs_along_the_outward_normal_of_its_face() {
+    for (forward, cap) in [(true, 24.0), (false, 16.0)] {
+        for up in [1.0, -1.0] {
+            let mut before = AsmHistoricalTopology::default();
+            add_plane(&mut before, 10, 20.0);
+            before
+                .face_senses
+                .push(AsmHistoricalFaceSense { face: 10, forward });
+            let cap_plane = AsmHistoricalPlane {
+                surface: 20,
+                origin: Point3::new(0.0, 0.0, cap),
+                normal: Vector3::new(0.0, 0.0, 1.0),
+            };
+            assert_eq!(
+                select_target(
+                    &BTreeSet::from([10]),
+                    &before,
+                    &[&cap_plane],
+                    None,
+                    Vector3::new(0.0, 0.0, up),
+                    4.0,
+                    (LINEAR_TOLERANCE, ANGULAR_TOLERANCE)
+                ),
+                Some(10)
+            );
+        }
     }
 }
 

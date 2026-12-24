@@ -10,6 +10,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::extrude_face_offset::along_face;
 use super::face_operand_history::OwnNameFace;
 use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::output_chain::OutputChain;
@@ -199,13 +200,7 @@ fn reconciled(
                 TravelStart::ProfilePlane => Some(origin.get()),
                 TravelStart::Offset(offset) => Some(origin.get().translated(normal.get(), *offset)),
                 TravelStart::Faces { offset, .. } => start_face.and_then(|slot| {
-                    let offset = super::extrude_start_offset::along_face(
-                        &before,
-                        slot,
-                        *offset,
-                        sweep,
-                        input.angular_tolerance,
-                    );
+                    let offset = along_face(&before, slot, *offset, sweep, input.angular_tolerance);
                     Some(exact_plane(&before, slot)?.origin.translated(sweep, offset))
                 }),
                 TravelStart::Unread => None,
@@ -227,7 +222,15 @@ fn reconciled(
                 terminal_caps.as_slice()
             };
             let cap_match = |candidates, start, caps: &[&AsmHistoricalPlane]| {
-                select_target(candidates, &before, caps, start, sweep, *offset, tolerances)
+                select_target(
+                    candidates,
+                    &before,
+                    caps,
+                    start,
+                    sweep,
+                    (*offset)?,
+                    tolerances,
+                )
             };
             let ahead =
                 |candidates| start.and_then(|start| cap_match(candidates, Some(start), &caps));
@@ -481,6 +484,7 @@ fn select_target(
         if !aligned(target.normal) {
             return false;
         }
+        let offset = along_face(before, *slot, offset, sweep, angular);
         let end = target.origin.translated(sweep, offset);
         start.is_none_or(|start| end.vector_from(start).dot(sweep) > linear)
             && caps.iter().any(|cap| {

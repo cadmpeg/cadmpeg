@@ -29,7 +29,7 @@ use crate::assembly::changed_solids::{participant_body, SegmentRecords, PARTICIP
 use crate::design::DesignInventory;
 use crate::pmdc::{Cursor, PmDcReference, PmDcReferenceList};
 use crate::record_identity::{RecordIdentity, RecordPayload};
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
+use crate::rse::{RseInventory, SegmentKind};
 
 /// The holder node of a feature item, which owns the feature nodes of the
 /// occurrences the feature is applied to.
@@ -192,18 +192,10 @@ pub(crate) fn joins(
         if segment.kind != SegmentKind::AmDc {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.readable_version() else {
             continue;
         };
-        if !crate::pmdc::record_version_supported(version)
-            || crate::pmdc::class_offsets::stores_class_offsets(version)
-        {
-            continue;
-        }
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         let token = segment.pair.token.as_str();

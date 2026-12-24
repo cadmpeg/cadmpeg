@@ -95,6 +95,8 @@ fn decode(
         .expect("mesh archive")
 }
 
+/// Asserts the corners of the one triangle of a placed mesh, in the order that
+/// states its outside.
 fn assert_vertices(result: &cadmpeg_ir::DecodeResult, index: usize, expected: [[f64; 3]; 3]) {
     let meshes = &result.ir().model.tessellations;
     let is_source = |mesh: &&cadmpeg_ir::tessellation::Tessellation| {
@@ -108,10 +110,10 @@ fn assert_vertices(result: &cadmpeg_ir::DecodeResult, index: usize, expected: [[
         meshes.iter().filter(|mesh| !is_source(mesh)).nth(index - 1)
     }
     .expect("placed mesh use");
-    assert_eq!(mesh.triangles(), [[0, 1, 2]]);
+    assert_eq!(mesh.triangles().len(), 1);
     assert_eq!(mesh.vertex_count(), 3);
-    for (point, expected) in mesh.vertices().iter().zip(expected) {
-        let point = point.get();
+    for (corner, expected) in mesh.triangles()[0].into_iter().zip(expected) {
+        let point = mesh.vertices()[usize::try_from(corner).unwrap()].get();
         for (actual, expected) in [point.x, point.y, point.z].into_iter().zip(expected) {
             assert!(
                 (actual - expected).abs() < EPS_COORDINATE,
@@ -492,7 +494,7 @@ fn application_mesh_link_scale_transforms_prototype_translation_and_vertices() {
     assert_vertices(
         &result,
         1,
-        [[6.0, 0.0, 0.0], [2.0, 0.0, 0.0], [6.0, 9.0, 0.0]],
+        [[6.0, 0.0, 0.0], [6.0, 9.0, 0.0], [2.0, 0.0, 0.0]],
     );
     assert_eq!(loss_codes(&result), Vec::<String>::new());
 }

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::pmdc::{Cursor, PmDcReference};
 use crate::record_identity::{Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
+use crate::rse::{RseInventory, SegmentKind};
 
 pub(crate) const RULE_TYPE: [u8; 16] = [
     0x3e, 0x0b, 0x6b, 0xda, 0xf5, 0x41, 0x7a, 0x64, 0x8d, 0xa9, 0x1f, 0xbd, 0x09, 0x3f, 0xe2, 0x13,
@@ -216,13 +216,10 @@ pub(crate) fn admit(
         if segment.kind != SegmentKind::PmApp {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.version_major() else {
             continue;
         };
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         let token = segment.pair.token.key();
@@ -256,18 +253,17 @@ pub(crate) fn admit(
                 _ => continue,
             };
             if let Err(error) = parsed {
-                if matches!(error, CodecError::ResourceLimit(_)) {
-                    return Err(error);
-                }
-                ctx.charge_entities(1, "admit Inventor unfold-rule issue")?;
-                issues.push(RecordIssue {
-                    family: RecordIssueFamily::Feature {
+                RecordIssue::admit(
+                    ctx,
+                    issues,
+                    RecordIssueFamily::Feature {
                         type_id: crate::record_identity::RecordTypeId::from_bytes(record.type_id),
                     },
-                    segment_token: token.clone(),
-                    record_ordinal: record.ordinal,
-                    detail: crate::issue_detail(error)?,
-                });
+                    token,
+                    record.ordinal,
+                    "admit Inventor unfold-rule issue",
+                    error,
+                )?;
             }
         }
     }
