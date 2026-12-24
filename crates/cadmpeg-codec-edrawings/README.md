@@ -1,12 +1,12 @@
 # cadmpeg-codec-edrawings
 
-`cadmpeg-codec-edrawings` decodes SolidWorks eDrawings part (`.eprt`) and assembly (`.easm`) packages into [`cadmpeg-ir`][ir] (read-only).
+`cadmpeg-codec-edrawings` decodes SolidWorks eDrawings part (`.eprt`), assembly (`.easm`), and drawing (`.edrw`) packages and bare HSF streams into [`cadmpeg-ir`][ir] (read-only).
 
 An eDrawings package is a ZIP archive whose `eModel` member contains a HOOPS Stream Format (HSF) model. Because HSF streams store display meshes only, each decoded body becomes a faceted B-rep (planar faces, straight edges) and reports `edrawings/geometry.reconstructed-from-mesh`.
 
 <!-- generated: capability edrawings -->
 
-Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solidworks-edrawings-eprt-and-easm)).
+Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solidworks-edrawings-eprt-easm-and-edrw)).
 
 <!-- /generated: capability edrawings -->
 
@@ -65,4 +65,4 @@ SolidWorks, eDrawings, HOOPS, and other product names are trademarks of their re
 [open-items]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/edrawings-open-items.md
 [repo]: https://github.com/cadmpeg/cadmpeg
 [spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/edrawings.md
-[support]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solidworks-edrawings-eprt-and-easm
+[support]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solidworks-edrawings-eprt-easm-and-edrw

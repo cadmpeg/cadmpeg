@@ -5640,6 +5640,7 @@
     },
     "source": {
       "attributes": {
+        "hsf_revision": "44",
         "hsf_version": "18.00",
         "member_count": "6",
         "model_stream_bytes": "6143"

@@ -1123,3 +1123,114 @@ fn nested_shells_in_a_row_take_the_innermost_shell_around_them() {
         );
     }
 }
+
+#[test]
+fn coincident_opposite_pair_on_solid_edge_closes() {
+    // Two cubes placed face-to-face share degree-4 edges with coincident
+    // opposite-direction triangles on the touching face; pairing closes both
+    // lobes into solids with combined volume 2000 mm^3.
+    let mut positions = cube_corners([0.0; 3], 10.0);
+    let mut triangles = quads_to_triangles(&CUBE_QUADS);
+    let offset = index(positions.len());
+    positions.extend(cube_corners([10.0, 0.0, 0.0], 10.0));
+    triangles.extend(
+        quads_to_triangles(&CUBE_QUADS)
+            .into_iter()
+            .map(|t| t.map(|i| i + offset)),
+    );
+    let (ir, summary) = convert(&positions, &triangles).unwrap();
+    assert!(summary.closed, "{summary:?}");
+    assert_eq!(summary.non_manifold_edges, 0);
+    assert!((summary.signed_volume_mm3 - 2000.0).abs() < 1e-6);
+    assert_eq!(body_kind(&ir), BodyKind::Solid);
+    assert_valid(&ir);
+}
+
+#[test]
+fn double_sided_zero_volume_sheet_stays_a_sheet() {
+    // Two coincident open boxes facing opposite ways share degree-4 edges and
+    // enclose zero volume; pairing coincident faces must not collapse the body.
+    let positions = cube_corners([0.0; 3], 10.0);
+    let mut triangles = quads_to_triangles(&CUBE_QUADS[..5]);
+    let opposite: Vec<[u32; 3]> = triangles.iter().map(|&[a, b, c]| [a, c, b]).collect();
+    triangles.extend(opposite);
+    let (ir, summary) = convert(&positions, &triangles).unwrap();
+    assert!(!summary.closed, "{summary:?}");
+    assert_eq!(body_kind(&ir), BodyKind::Sheet);
+    assert_valid(&ir);
+}
+
+#[test]
+fn fine_weld_is_skipped_when_extent_raises_it_above_requested() {
+    // At extent 2000 mm, 8 * f32::EPSILON * extent (~1.9e-3 mm) exceeds the
+    // default 1e-3 mm weld tolerance, so coarse and fine tolerances are equal.
+    let positions = vec![[2000.0, 0.0, 0.0], [2010.0, 0.0, 0.0], [2000.0, 10.0, 0.0]];
+    let (ir, summary) = convert(&positions, &[[0, 1, 2]]).unwrap();
+    assert!(!summary.closed);
+    assert!(!summary.fine_weld);
+    assert_eq!(body_kind(&ir), BodyKind::Sheet);
+    assert_valid(&ir);
+}
+
+#[test]
+fn nesting_ray_budget_stops_box_tree_and_uses_bbox_fallback() {
+    // Build a closed L-shaped voxel shell (> 128 triangles) spanning [0..4]^3
+    // with an empty corner pocket containing an inner cube at [2.2..2.8]^3.
+    let occupied = |x: i32, y: i32, z: i32| {
+        (0..4).contains(&x) && (0..4).contains(&y) && (0..4).contains(&z) && (x == 0 || y == 0)
+    };
+    let mut positions = Vec::new();
+    let mut triangles = Vec::new();
+    let dirs: [([i32; 3], [[i32; 3]; 4]); 6] = [
+        ([1, 0, 0], [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]]),
+        ([-1, 0, 0], [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]]),
+        ([0, 1, 0], [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]]),
+        ([0, -1, 0], [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]]),
+        ([0, 0, 1], [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]),
+        ([0, 0, -1], [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]]),
+    ];
+    for x in 0..4 {
+        for y in 0..4 {
+            for z in 0..4 {
+                if !occupied(x, y, z) {
+                    continue;
+                }
+                for (d, quad) in dirs {
+                    if occupied(x + d[0], y + d[1], z + d[2]) {
+                        continue;
+                    }
+                    let base = index(positions.len());
+                    for corner in quad {
+                        positions.push([
+                            f64::from(x + corner[0]),
+                            f64::from(y + corner[1]),
+                            f64::from(z + corner[2]),
+                        ]);
+                    }
+                    triangles.push([base, base + 1, base + 2]);
+                    triangles.push([base, base + 2, base + 3]);
+                }
+            }
+        }
+    }
+    assert!(triangles.len() > 128, "triangles={}", triangles.len());
+    add_cube(&mut positions, &mut triangles, [2.2, 2.2, 1.5], 0.6, false);
+
+    let (mesh, mut generous) = nesting_of(&positions, &triangles);
+    generous.nest(&mesh).unwrap();
+    assert_eq!(generous.components.len(), 2);
+    let inner = generous
+        .components
+        .iter()
+        .position(|c| c.triangles == 12)
+        .unwrap();
+    assert_eq!(generous.components[inner].depth, 0);
+    assert_eq!(generous.components[inner].parent, None);
+
+    // A small budget must stop the tree traversal (counting visited nodes)
+    // and fall back to bounding-box plus larger-volume containment.
+    let (_, mut limited) = nesting_of(&positions, &triangles);
+    limited.nest_with_budget(&mesh, 5).unwrap();
+    assert_eq!(limited.components[inner].depth, 1);
+    assert!(limited.components[inner].parent.is_some());
+}

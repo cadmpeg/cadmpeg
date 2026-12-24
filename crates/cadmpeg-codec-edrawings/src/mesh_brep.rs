@@ -419,21 +419,35 @@ pub(crate) fn add_mesh_body(
     input: &MeshInput<'_>,
     options: MeshBrepOptions,
 ) -> Result<MeshBrepSummary, MeshBrepError> {
-    let (mut entities, mut summary) = build(input, options)?;
-    if !summary.closed && FINE_WELD_TOLERANCE_MM < options.weld_tolerance_mm {
+    check_input(input, options)?;
+    let coarse_tol = effective_weld_tolerance(input, options);
+    let coarse = prepare_mesh(input, coarse_tol)?;
+    let mut built = None;
+    if !coarse.closed && FINE_WELD_TOLERANCE_MM < options.weld_tolerance_mm {
         let fine = MeshBrepOptions {
             weld_tolerance_mm: FINE_WELD_TOLERANCE_MM,
         };
-        if let Ok((fine_entities, fine_summary)) = build(input, fine) {
-            if fine_summary.closed {
-                entities = fine_entities;
-                summary = MeshBrepSummary {
-                    fine_weld: true,
-                    ..fine_summary
-                };
+        let fine_tol = effective_weld_tolerance(input, fine);
+        if fine_tol < coarse_tol {
+            if let Ok(prepared_fine) = prepare_mesh(input, fine_tol) {
+                if prepared_fine.closed {
+                    if let Ok((fine_entities, fine_summary)) = finish_mesh(prepared_fine, input) {
+                        built = Some((
+                            fine_entities,
+                            MeshBrepSummary {
+                                fine_weld: true,
+                                ..fine_summary
+                            },
+                        ));
+                    }
+                }
             }
         }
     }
+    let (entities, summary) = match built {
+        Some(pair) => pair,
+        None => finish_mesh(coarse, input)?,
+    };
     let geometry = &mut ir.geometry;
     geometry.points.extend(entities.points);
     geometry.vertices.extend(entities.vertices);
@@ -449,15 +463,19 @@ pub(crate) fn add_mesh_body(
     Ok(summary)
 }
 
-/// Build the entities of one body at the weld tolerance of `options`.
-fn build(
-    input: &MeshInput<'_>,
-    options: MeshBrepOptions,
-) -> Result<(emit::Entities, MeshBrepSummary), MeshBrepError> {
-    use geom::Slot;
+/// Result of welding, degeneracy filtering, repair, and non-manifold pairing.
+struct PreparedMesh {
+    mesh: mesh::Mesh,
+    adjacency: adjacency::Adjacency,
+    welded_points: usize,
+    t_junction_splits: usize,
+    crack_merged_points: usize,
+    closed: bool,
+}
 
-    check_input(input, options)?;
-    let tolerance = effective_weld_tolerance(input, options);
+/// Steps 1 to 5 at `tolerance`: weld, drop degenerates, repair T-junctions
+/// and cracks, and pair edges shared by more than two triangles.
+fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, MeshBrepError> {
     let welded = weld::weld(input.positions, input.triangles, tolerance)?;
     let welded_points = {
         let referenced = welded.map.iter().filter(|&&m| m != geom::NONE).count();
@@ -480,7 +498,7 @@ fn build(
     let mut adjacency = adjacency::build(&mesh.tris)?;
     let mut t_junction_splits = 0;
     let mut crack_merged_points = 0;
-    if adjacency.open_edges > 0 || adjacency.non_manifold_edges > 0 {
+    if adjacency.open_edges > 0 {
         let t_tolerance = T_JUNCTION_TOLERANCE_MM.max(tolerance);
         let repaired =
             repair::split_with_adjacency(&mesh.pos, &mesh.tris, t_tolerance, &mut adjacency)?;
@@ -490,7 +508,7 @@ fn build(
         if adjacency.open_edges > 0 {
             let crack_tolerance = CRACK_TOLERANCE_MM.max(tolerance);
             if let Some(merged) =
-                repair::close_cracks(&mesh.pos, &tris, crack_tolerance, &adjacency.twin)?
+                repair::close_cracks(&mesh.pos, &tris, crack_tolerance, &adjacency.open_he)?
             {
                 adjacency = adjacency::build(&merged.tris)?;
                 let again = repair::split_with_adjacency(
@@ -513,8 +531,67 @@ fn build(
         }
     }
     if adjacency.non_manifold_edges > 0 {
-        adjacency::pair_around_edges(&mesh, &mut adjacency)?;
+        pair_non_manifold(&mesh, &mut adjacency)?;
     }
+    let closed = adjacency.open_edges == 0 && adjacency.non_manifold_edges == 0;
+    Ok(PreparedMesh {
+        mesh,
+        adjacency,
+        welded_points,
+        t_junction_splits,
+        crack_merged_points,
+        closed,
+    })
+}
+
+/// Pairs non-manifold edges strictly first; retries allowing coincident
+/// opposite-direction pairs only when doing so creates no new zero-volume
+/// closed component.
+fn pair_non_manifold(
+    mesh: &mesh::Mesh,
+    adjacency: &mut adjacency::Adjacency,
+) -> Result<(), MeshBrepError> {
+    adjacency::pair_around_edges(mesh, adjacency, false)?;
+    if adjacency.non_manifold_edges == 0 {
+        return Ok(());
+    }
+    let mut trial = adjacency.clone();
+    adjacency::pair_around_edges(mesh, &mut trial, true)?;
+    if trial.non_manifold_edges >= adjacency.non_manifold_edges {
+        return Ok(());
+    }
+    let before_zero = nesting::components(mesh, &adjacency.twin)?
+        .components
+        .iter()
+        .filter(|c| c.degenerate())
+        .count();
+    let after_zero = nesting::components(mesh, &trial.twin)?
+        .components
+        .iter()
+        .filter(|c| c.degenerate())
+        .count();
+    if after_zero <= before_zero {
+        *adjacency = trial;
+    }
+    Ok(())
+}
+
+/// Steps 6 to 11 on a prepared mesh: component nesting, coplanar region
+/// growing, loop tracing, collinear simplification, and CADIR emission.
+fn finish_mesh(
+    prepared: PreparedMesh,
+    input: &MeshInput<'_>,
+) -> Result<(emit::Entities, MeshBrepSummary), MeshBrepError> {
+    use geom::Slot;
+
+    let PreparedMesh {
+        mut mesh,
+        mut adjacency,
+        welded_points,
+        t_junction_splits,
+        crack_merged_points,
+        closed: _,
+    } = prepared;
     let mut before = nesting::components(&mesh, &adjacency.twin)?;
     before.nest(&mesh)?;
     let mut reversed_components = 0;
@@ -530,7 +607,7 @@ fn build(
         }
         adjacency = adjacency::build(&mesh.tris)?;
         if adjacency.non_manifold_edges > 0 {
-            adjacency::pair_around_edges(&mesh, &mut adjacency)?;
+            pair_non_manifold(&mesh, &mut adjacency)?;
         }
         reversed_components = rewrite.reversed_components;
         dropped_components = (

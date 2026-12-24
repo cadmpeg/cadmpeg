@@ -10,6 +10,7 @@
 
 mod drawings;
 mod emit;
+mod mesh_decode;
 mod shape;
 mod structure;
 mod tree;

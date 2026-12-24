@@ -7,11 +7,11 @@
 //! splits each unpaired edge at the unpaired-edge vertices that lie on it and
 //! fans the triangle from its opposite corner, which keeps the winding.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 
-use super::geom::{cell_of, corner, dot, norm, sub, Cell, Slot, NONE, V3};
+use super::geom::{cell_of, corner, dot, norm, sub, Cell, Slot, SpatialGrid, NONE, V3};
 use super::{adjacency, weld};
 use super::{
     MeshBrepError, MAX_REPAIR_PROBES, MAX_REPAIR_ROUNDS, REPAIR_PROBES_PER_TRIANGLE,
@@ -62,7 +62,7 @@ pub(super) fn split_with_adjacency(
     let mut current = tris.to_vec();
     let mut splits = 0_usize;
     for _ in 0..MAX_REPAIR_ROUNDS {
-        let Some(next) = round(positions, &current, tolerance, &adj.twin)? else {
+        let Some(next) = round(positions, &current, tolerance, &adj.open_he)? else {
             break;
         };
         current = next.tris;
@@ -80,14 +80,8 @@ fn round(
     positions: &[V3],
     tris: &[[usize; 3]],
     tolerance: f64,
-    twin: &[Option<usize>],
+    open: &[usize],
 ) -> Result<Option<Repaired>, MeshBrepError> {
-    let open: Vec<usize> = twin
-        .iter()
-        .enumerate()
-        .filter(|(_, t)| t.is_none())
-        .map(|(he, _)| he)
-        .collect();
     if open.is_empty() {
         return Ok(None);
     }
@@ -95,9 +89,9 @@ fn round(
         let tri = tris.slot(he / 3)?;
         Ok((corner(tri, he % 3)?, corner(tri, (he % 3 + 1) % 3)?))
     };
-    let mut vertices: Vec<usize> = Vec::new();
-    let mut lengths: Vec<f64> = Vec::new();
-    for &he in &open {
+    let mut vertices: Vec<usize> = Vec::with_capacity(open.len() * 2);
+    let mut lengths: Vec<f64> = Vec::with_capacity(open.len());
+    for &he in open {
         let (start, end) = ends(he)?;
         vertices.push(start);
         vertices.push(end);
@@ -109,11 +103,9 @@ fn round(
     let median = lengths.get(lengths.len() / 2).copied().unwrap_or(0.0);
     let cell_size = median.max(REPAIR_SAMPLE_CELL_FACTOR * tolerance);
     let inverse = 1.0 / cell_size;
-    let mut grid: BTreeMap<Cell, Vec<usize>> = BTreeMap::new();
+    let mut grid = SpatialGrid::with_capacity(vertices.len());
     for &v in &vertices {
-        grid.entry(cell_of(*positions.slot(v)?, inverse)?)
-            .or_default()
-            .push(v);
+        grid.insert(cell_of(*positions.slot(v)?, inverse)?, v);
     }
 
     let Some(mut budget) = tris
@@ -124,7 +116,9 @@ fn round(
         return Ok(None);
     };
     let mut splits: BTreeMap<usize, Vec<OnEdge>> = BTreeMap::new();
-    for &he in &open {
+    let mut cells: Vec<Cell> = Vec::new();
+    let mut gathered: Vec<usize> = Vec::new();
+    for &he in open {
         let (start, end) = ends(he)?;
         let (pu, pv) = (*positions.slot(start)?, *positions.slot(end)?);
         let direction = sub(pv, pu);
@@ -148,7 +142,6 @@ fn round(
         else {
             return Ok(None);
         };
-        let gathered: Vec<usize>;
         let candidates: &[usize] = if sample_cost >= vertices.len() {
             if vertices.len() > budget {
                 return Ok(None);
@@ -160,7 +153,7 @@ fn round(
                 return Ok(None);
             }
             budget -= sample_cost;
-            let mut cells: BTreeSet<Cell> = BTreeSet::new();
+            cells.clear();
             for k in 0..=steps {
                 let k_f = f64_from_index(k).ok_or(MeshBrepError::Internal("step index"))?;
                 let home = cell_of(lerp(pu, pv, k_f / steps_f), inverse)?;
@@ -174,17 +167,17 @@ fn round(
                             ) else {
                                 continue;
                             };
-                            cells.insert([cx, cy, cz]);
+                            cells.push([cx, cy, cz]);
                         }
                     }
                 }
             }
-            gathered = cells
-                .iter()
-                .filter_map(|cell| grid.get(cell))
-                .flatten()
-                .copied()
-                .collect();
+            cells.sort_unstable();
+            cells.dedup();
+            gathered.clear();
+            for &cell in &cells {
+                gathered.extend(grid.iter_cell(cell));
+            }
             &gathered
         };
         let mut found: Vec<OnEdge> = Vec::new();
@@ -243,15 +236,13 @@ pub(super) fn close_cracks(
     positions: &[V3],
     tris: &[[usize; 3]],
     tolerance: f64,
-    twin: &[Option<usize>],
+    open_he: &[usize],
 ) -> Result<Option<Repaired>, MeshBrepError> {
     let mut boundary = vec![false; positions.len()];
-    for (he, partner) in twin.iter().enumerate() {
-        if partner.is_none() {
-            let tri = tris.slot(he / 3)?;
-            for k in [he % 3, (he % 3 + 1) % 3] {
-                *boundary.slot_mut(corner(tri, k)?)? = true;
-            }
+    for &he in open_he {
+        let tri = tris.slot(he / 3)?;
+        for k in [he % 3, (he % 3 + 1) % 3] {
+            *boundary.slot_mut(corner(tri, k)?)? = true;
         }
     }
     let welded = weld::weld_marked(positions, &boundary, tolerance)?;
