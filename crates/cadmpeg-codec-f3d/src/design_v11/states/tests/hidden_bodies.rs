@@ -671,7 +671,7 @@ fn a_history_with_an_unconsumed_body_whose_read_fails_leaves_the_other_states() 
 }
 
 #[test]
-fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
+fn parallel_walks_retry_the_same_history_at_the_entity_limit() {
     let design = design(&["a", "b"], "b", Vec::new());
     let current = design
         .ir
@@ -705,9 +705,8 @@ fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
     let wants = vec![vec![Some(want(2, &[])); count], vec![None; count]];
     let run = |workers, limit| {
         let mut policy = DecodePolicy::desktop();
-        policy.limits.max_retained_bytes = limit;
+        policy.limits.max_entities = limit;
         crate::test_support::with_decode_policy(&policy, |ctx| {
-            let before = ctx.retained_allowance();
             let outcomes = with_reader(ctx, &design, workers, &mut Vec::new(), |reader| {
                 reader
                     .reads(&histories, &held, &heads, &consumed, &wants, &current)
@@ -719,7 +718,7 @@ fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
                     .collect::<Vec<_>>()
             });
             assert_eq!(ctx.resource_refusal(), None);
-            (outcomes, before - ctx.retained_allowance())
+            (outcomes, ctx.usage().entities)
         })
     };
     let full = run(1, u64::MAX);

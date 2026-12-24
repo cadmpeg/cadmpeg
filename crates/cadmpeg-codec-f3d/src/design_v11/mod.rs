@@ -44,6 +44,7 @@ mod emboss;
 pub(crate) mod exactness;
 mod extrude;
 mod gaps;
+mod grounded;
 mod hole;
 mod image;
 mod input_faces;
@@ -389,6 +390,14 @@ pub(crate) fn project_with_states(
             ..Projected::default()
         });
     }
+    if history {
+        image::names(
+            &mut stored,
+            &records.design_canvas_images,
+            &records.design_decal_images,
+            losses,
+        );
+    }
     let documents = timeline::project(
         ctx,
         &stored,
@@ -590,6 +599,12 @@ pub(crate) fn project_with_states(
             ir.design.containers.extend(projected.containers);
             ir.design.features.extend(projected.features);
         }
+        grounded::state(
+            ir,
+            &records.design_component_occurrences,
+            &records.design_types,
+            losses,
+        );
         let active = scoped_configurations
             .records
             .into_iter()
@@ -828,8 +843,21 @@ pub(crate) fn project_with_states(
             ));
         }
     }
+    place::names(
+        &mut projected_features,
+        &ir.model.occurrences,
+        &ir.model.product_definitions,
+        records,
+        losses,
+    );
     ir.design.features.extend(projected_features);
     losses.extend(joint::unbound(scope_joints, &ir.design.features));
+    grounded::state(
+        ir,
+        &records.design_component_occurrences,
+        &records.design_types,
+        losses,
+    );
     ctx.charge_entities(
         u64::try_from(scoped_parameters.len() + scoped_configurations.records.len())
             .map_err(|_| CodecError::malformed("F3D v11 design record count exceeds u64"))?,
@@ -1367,6 +1395,13 @@ fn joint_inputs<'a>(
             Some((
                 scope.id.as_str(),
                 joint::Source {
+                    owner: owning_definition(&model.product_definitions, scope).and_then(|owner| {
+                        model
+                            .product_definitions
+                            .iter()
+                            .map(|definition| &definition.id)
+                            .find(|definition| **definition == owner)
+                    }),
                     as_built: !group
                         && scope.kind()
                             == crate::records::feature::scope::DesignFeatureKind::AsBuilt,
