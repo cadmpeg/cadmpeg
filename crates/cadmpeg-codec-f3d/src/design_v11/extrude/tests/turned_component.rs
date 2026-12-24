@@ -18,16 +18,18 @@ const DIRECTION: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed
 const START: F3dLossCode = F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed;
 const SKETCH: u32 = 60;
 
-/// The placement of the sketch's component that the profile group names.
+/// What the profile group states of the placement of the sketch's component.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Placed {
     /// Turned by 180 degrees about x and moved along z.
     Turned,
     Aligned,
+    /// The carrier states the identity, and the group names no placements.
+    Own,
     /// The carrier states that the placement is not the identity, without the
     /// matrix.
     Unstated,
-    /// The group names no placements.
+    /// The group has no carrier and names no placements.
     Absent,
 }
 
@@ -42,9 +44,11 @@ fn sketch_elsewhere(mut document: Document, placed: Placed) -> Document {
         return document;
     }
     let frame = &mut records.design_construction_operand_groups[0].frame;
-    frame.auxiliary_records = [(200, 36), (201, 47)]
-        .map(|(value, offset)| Located { value, offset })
-        .to_vec();
+    if placed != Placed::Own {
+        frame.auxiliary_records = [(200, 36), (201, 47)]
+            .map(|(value, offset)| Located { value, offset })
+            .to_vec();
+    }
     if placed == Placed::Turned {
         frame.try_set_trailing_transforms(vec![turned()]).unwrap();
     } else {
@@ -52,7 +56,7 @@ fn sketch_elsewhere(mut document: Document, placed: Placed) -> Document {
             record_index: 210,
             byte_offset: 1_000,
             class_tag: "321".to_owned().try_into().unwrap(),
-            value: placed == Placed::Aligned,
+            value: placed != Placed::Unstated,
             value_offset: 1_022,
         };
         frame.try_set_trailing_flags(vec![flag]).unwrap();
@@ -95,47 +99,37 @@ fn past_face(down: bool, reversed: bool, placed: Placed) -> Stated {
 /// the component of the sketch is turned.
 #[test]
 fn a_target_offset_takes_the_profile_normal_in_the_frame_of_the_face() {
-    for placed in [Placed::Turned, Placed::Aligned] {
+    for (placed, reversed, travels_down, charged) in [
+        (Placed::Turned, false, true, true),
+        (Placed::Turned, true, false, true),
+        (Placed::Aligned, false, false, false),
+        (Placed::Own, false, false, false),
+        (Placed::Unstated, false, false, true),
+        (Placed::Unstated, true, true, true),
+        (Placed::Absent, false, false, true),
+        (Placed::Absent, true, true, true),
+    ] {
         for down in [false, true] {
-            for reversed in [false, true] {
-                let stated = past_face(down, reversed, placed);
-                let travels_down = reversed != (placed == Placed::Turned);
-                let expected = if down == travels_down {
-                    parameter(0)
-                } else {
-                    negated(0)
-                };
-                let case = format!("{placed:?} {down} {reversed}");
-                assert_eq!(
-                    target(limits(&stated).1).1,
-                    Some(&LimitOffset::Distance(expected)),
-                    "{case}"
-                );
-                assert!(stated.noted(TARGET), "{case}");
-                assert!(stated.noted(DIRECTION), "{case}");
-            }
-        }
-    }
-}
-
-#[test]
-fn a_target_offset_without_the_placement_of_the_sketch_is_an_option() {
-    for placed in [Placed::Unstated, Placed::Absent] {
-        for down in [false, true] {
-            let stated = past_face(down, false, placed);
-            assert_eq!(target(limits(&stated).1).1, None, "{placed:?} {down}");
+            let stated = past_face(down, reversed, placed);
+            let expected = if down == travels_down {
+                parameter(0)
+            } else {
+                negated(0)
+            };
+            let case = format!("{placed:?} {down} {reversed}");
             assert_eq!(
-                extrude(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:Side1Offset")],
-                NativeOption::Length(parameter(0))
+                target(limits(&stated).1).1,
+                Some(&LimitOffset::Distance(expected)),
+                "{case}"
             );
-            assert!(!stated.noted(TARGET), "{placed:?} {down}");
-            assert!(stated.noted(DIRECTION), "{placed:?} {down}");
+            assert_eq!(stated.noted(TARGET), charged, "{case}");
+            assert_eq!(stated.noted(DIRECTION), charged, "{case}");
         }
     }
 }
 
-/// A start face at an offset of 2 mm. Without the placement of the sketch, the
-/// offset is a distance along the travel.
+/// A start face at an offset of 2 mm. Without the placement of the sketch, its
+/// normal is read as not turned.
 #[test]
 fn a_start_offset_takes_the_profile_normal_in_the_frame_of_the_face() {
     let form = Form {
@@ -144,14 +138,16 @@ fn a_start_offset_takes_the_profile_normal_in_the_frame_of_the_face() {
     };
     let inclined = Vector3::new(0.8, 0.0, 0.6);
     let literal = Dimension::Literal(Length::new(-2.0 / 0.6).unwrap());
-    for (placed, normal, down, expected) in [
-        (Placed::Turned, UP, false, negated(0)),
-        (Placed::Turned, UP, true, parameter(0)),
-        (Placed::Turned, inclined, false, literal),
-        (Placed::Aligned, UP, false, parameter(0)),
-        (Placed::Aligned, UP, true, negated(0)),
-        (Placed::Absent, UP, false, parameter(0)),
-        (Placed::Absent, UP, true, parameter(0)),
+    for (placed, normal, down, expected, charged) in [
+        (Placed::Turned, UP, false, negated(0), true),
+        (Placed::Turned, UP, true, parameter(0), true),
+        (Placed::Turned, inclined, false, literal, true),
+        (Placed::Aligned, UP, false, parameter(0), false),
+        (Placed::Aligned, UP, true, negated(0), false),
+        (Placed::Own, UP, true, negated(0), false),
+        (Placed::Absent, UP, false, parameter(0), true),
+        (Placed::Absent, UP, true, negated(0), true),
+        (Placed::Unstated, UP, true, negated(0), true),
     ] {
         let start = faces(1, 120, 121, DesignExtrudeFaceRole::Start);
         let document = over_face(form, normal, down).groups([start]);
@@ -162,7 +158,7 @@ fn a_start_offset_takes_the_profile_normal_in_the_frame_of_the_face() {
             panic!("expected start faces")
         };
         assert_eq!(*offset, Some(expected), "{placed:?} {normal:?} {down}");
-        assert!(stated.noted(START), "{placed:?} {normal:?} {down}");
+        assert_eq!(stated.noted(START), charged, "{placed:?} {normal:?} {down}");
     }
 }
 
@@ -194,5 +190,38 @@ fn the_offset_of_a_start_plane_of_another_component_is_charged() {
             Some(ExtrudeOrigin::Plane(_))
         ));
         assert_eq!(stated.noted(START), elsewhere);
+    }
+}
+
+/// A work plane of the component of the extrusion has the frame of the sketch
+/// where the carrier states the identity.
+#[test]
+fn a_target_plane_beside_the_extrusion_has_the_frame_of_an_aligned_sketch() {
+    for (placed, charged) in [
+        (Placed::Own, false),
+        (Placed::Aligned, false),
+        (Placed::Turned, true),
+        (Placed::Absent, true),
+    ] {
+        let mut plane = work_plane(40);
+        plane.with_work_plane_transform(
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.8],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+            .try_into()
+            .unwrap(),
+        );
+        let mut document = over_face(to(DesignExtrudeExtent::OneSidedToFace), UP, false)
+            .groups([end(1, 130, 131)])
+            .entities([entity(131, 39, None)]);
+        document.records.design_parameter_scopes.push(plane);
+        let document = length(document, "Side1Offset", 2.0);
+        let stated = sketch_elsewhere(document, placed).stated();
+        for code in [TARGET, DIRECTION] {
+            assert_eq!(stated.noted(code), charged, "{placed:?} {code:?}");
+        }
     }
 }

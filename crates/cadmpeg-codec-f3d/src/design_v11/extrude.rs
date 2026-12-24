@@ -994,15 +994,19 @@ fn start_height(
 
 /// Whether what `group` selects has the frame of the profile sketch.
 fn in_profile_frame(group: &Group, source: &Source<'_>) -> bool {
-    let read = source.read;
+    let (read, scope) = (source.read, source.scope);
+    let shared = || read.profile_frame(scope) == ProfileFrame::Shared;
     let work_plane = match group.members() {
-        [member] => read.named_work_plane(source.scope, member.value),
+        [member] => read.named_work_plane(scope, member.value),
         _ => None,
     };
     match work_plane {
-        Some(plane) => read.shares_profile_component(source.scope, plane),
+        Some(plane) => {
+            read.shares_profile_component(scope, plane)
+                || (plane.product_owner == scope.product_owner && shared())
+        }
         // A face and an origin plane have the frame of the extrusion.
-        None => read.profile_frame(source.scope) == ProfileFrame::Shared,
+        None => shared(),
     }
 }
 
@@ -1233,7 +1237,7 @@ fn origin(
     let framed = matches!(faces.start[..], [group] if in_profile_frame(group, source));
     if stored.is_some() && (cosine.is_none() || reversed.is_none() || !framed) {
         losses.push(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed.note(format!(
-            "Extrude {} states its start-face offset as a distance along the travel; its start face is not read as a plane that crosses the travel in the component of the profile, or its travel direction is not stated (DR-1085).",
+            "Extrude {} states its start-face offset as a distance along the travel; its start face is not read as a plane that crosses the travel in the frame of the profile sketch, or its travel direction is not stated (DR-1085).",
             source.feature
         )));
     }

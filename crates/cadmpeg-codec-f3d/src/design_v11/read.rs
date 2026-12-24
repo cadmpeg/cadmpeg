@@ -2415,42 +2415,40 @@ impl<'a> Read<'a> {
                 .copied(),
             None => self.group(scope, DesignOperandRole::PROFILE),
         };
-        // The carrier relates the components that the two auxiliary records name.
-        let carrier = group
-            .map(|group| &group.frame)
-            .filter(|frame| frame.auxiliary_records.len() == 2);
-        if let Some(carried) = carrier.and_then(|frame| frame.trailing_transforms().first()) {
+        let carrier = group.map(|group| &group.frame);
+        // The matrix relates the components that the two auxiliary records name.
+        let placed = carrier
+            .filter(|frame| frame.auxiliary_records.len() == 2)
+            .and_then(|frame| frame.trailing_transforms().first());
+        if let Some(carried) = placed {
             return ProfileFrame::Placed(carried.transform);
-        }
-        if self.shares_profile_component(scope, scope) {
-            return ProfileFrame::Shared;
         }
         let identity = carrier
             .and_then(|frame| frame.trailing_flags().first())
             .is_some_and(|flag| flag.value);
-        if identity {
-            ProfileFrame::Placed(SketchPlacementMatrix::IDENTITY)
+        if identity || self.shares_profile_component(scope, scope) {
+            ProfileFrame::Shared
         } else {
             ProfileFrame::Unknown
         }
     }
 
     /// The unit normal of the profile sketch of `scope` in the frame of the
-    /// bodies that `scope` works on.
+    /// bodies that `scope` works on. A placement that is not read is taken not to
+    /// turn the normal.
     pub(super) fn profile_normal_at_bodies(
         &self,
         scope: &'a DesignParameterScope,
     ) -> Option<Vector3> {
         let (_, normal) = self.profile_plane(scope)?;
         match self.profile_frame(scope) {
-            ProfileFrame::Shared => Some(normal),
+            ProfileFrame::Shared | ProfileFrame::Unknown => Some(normal),
             ProfileFrame::Placed(placement) => {
                 let [x, y, z, _] = placement
                     .rows()
                     .map(|[x, y, z, _]| Vector3::new(x, y, z).dot(normal));
                 Vector3::new(x, y, z).unit()
             }
-            ProfileFrame::Unknown => None,
         }
     }
 
