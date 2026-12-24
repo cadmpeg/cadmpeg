@@ -1198,6 +1198,10 @@ pub(crate) enum F3dLossCode {
     /// A Rib or Web whose nonzero or unevaluated draft angle or root fillet
     /// radius stays in its native options (DR-1250).
     FeatureRibWallFinishNative,
+    /// A Rib or Web with a set wall-control byte or a curve entry with flag `0`,
+    /// whose effect is not established, reads as if the byte were `0` and the
+    /// flag `1` (DR-1250).
+    FeatureRibWallControlAssumed,
     ReplaceFaceFrameAssumed,
     ReplaceFaceIdentityAssumed,
     ReplaceFaceFlaggedPrefixWordAssumed,
@@ -2440,6 +2444,7 @@ impl F3dLossCode {
                 "feature.silhouette-split-prefix-unparsed"
             }
             Self::FeatureRibWallFinishNative => "feature.rib-wall-finish-native",
+            Self::FeatureRibWallControlAssumed => "feature.rib-wall-control-assumed",
             Self::ReplaceFaceFrameAssumed => "feature.replace-face-frame-assumed",
             Self::ReplaceFaceIdentityAssumed => "feature.replace-face-identity-assumed",
             Self::ReplaceFaceFlaggedPrefixWordAssumed => {
@@ -3327,6 +3332,7 @@ impl F3dLossCode {
             | Self::FeatureCombineToolExternalFinalStateAssumed
             | Self::FeatureSilhouetteSplitPrefixUnparsed
             | Self::FeatureRibWallFinishNative
+            | Self::FeatureRibWallControlAssumed
             | Self::ReplaceFaceFrameAssumed
             | Self::ReplaceFaceIdentityAssumed
             | Self::ReplaceFaceFlaggedPrefixWordAssumed
@@ -4016,6 +4022,7 @@ impl F3dLossCode {
             | Self::FeatureCombineToolExternalFinalStateAssumed
             | Self::FeatureSilhouetteSplitPrefixUnparsed
             | Self::FeatureRibWallFinishNative
+            | Self::FeatureRibWallControlAssumed
             | Self::ReplaceFaceFrameAssumed
             | Self::ReplaceFaceIdentityAssumed
             | Self::ReplaceFaceFlaggedPrefixWordAssumed
@@ -4916,6 +4923,7 @@ mod tests {
                 "feature.combine-tool-external-final-state-assumed",
                 "feature.silhouette-split-prefix-unparsed",
                 "feature.rib-wall-finish-native",
+                "feature.rib-wall-control-assumed",
                 "feature.replace-face-frame-assumed",
                 "feature.replace-face-identity-assumed",
                 "feature.replace-face-flagged-prefix-word-assumed",

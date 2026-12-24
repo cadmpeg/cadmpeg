@@ -17,6 +17,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{HashMap, HashSet};
 
+type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+
 mod two_sided;
 
 const PERPENDICULAR_SIDE: f64 = 1.0e-9;
@@ -146,7 +148,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
     ) else {
         return Ok(false);
     };
-    let mut witnessed = HashSet::new();
+    let mut witnessed = FastSet::default();
     let mut outline = Vec::new();
     for plane in &planes {
         let changed = |point| {
@@ -1039,7 +1041,7 @@ fn extent_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
 fn intersect_agrees(
     planes: &[PlaneSides],
     sampled: &[super::Sampled<'_>],
-    removed: &HashSet<usize>,
+    removed: &FastSet<usize>,
     kept: &[usize],
 ) -> bool {
     let removed_material = removed.iter().any(|index| {
@@ -1106,7 +1108,7 @@ fn fragment(
 /// boundary curve of the remaining faces.
 fn profile_faces(
     sampled: &[super::Sampled<'_>],
-    removed: &HashSet<usize>,
+    removed: &FastSet<usize>,
     named: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
 ) -> Vec<usize> {
     let mut across: HashMap<(&cadmpeg_ir::design::ids::SketchEntityId, [u64; 2]), Vec<usize>> =
@@ -1284,7 +1286,7 @@ pub(in crate::design::profile_select) fn intersect_candidate(
     let Some(sampled) = sample_regions(&regions, tolerance, resolution.profile_work) else {
         return Ok(None);
     };
-    let mut removed = HashSet::new();
+    let mut removed = FastSet::default();
     let mut retained = Vec::new();
     for (index, region) in sampled.iter().enumerate() {
         let (mut lost, mut held) = (false, false);
@@ -1310,7 +1312,7 @@ pub(in crate::design::profile_select) fn intersect_candidate(
         return Ok(None);
     }
     let kept = profile_faces(&sampled, &removed, named);
-    let kept_set: HashSet<usize> = kept.iter().copied().collect();
+    let kept_set: FastSet<usize> = kept.iter().copied().collect();
     if kept.is_empty()
         || retained.iter().any(|index| !kept_set.contains(index))
         || kept
