@@ -27,6 +27,7 @@ mod drawing;
 mod dressup;
 mod embedded;
 mod extents;
+mod face_names;
 mod family;
 mod features;
 mod geometry;

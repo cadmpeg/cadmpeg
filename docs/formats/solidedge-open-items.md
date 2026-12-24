@@ -429,7 +429,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save a sheet-metal part with a material thickness from the gage table and a part with a synchronous mirror, a synchronous smart pattern, and a procedural thread. Compare the `PROCEDURE` owner entries, navigator sections, and exported geometry after changing one parameter of each.
 
-### DR-9960. Curve-driven smart pattern (`CLSID_JMPattern3dCurve`)
+### DR-4525. Curve-driven smart pattern (`CLSID_JMPattern3dCurve`)
 
 **Question.** Which fields of `CLSID_JMPattern3dCurve` state the drive curve, orientation mode, counts, spacing, and alignment of a curve-driven smart pattern?
 
@@ -437,21 +437,13 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save a part with a protrusion and a 3D curve pattern along one edge. Save copies changing only the count, only the spacing, only the alignment mode, and only the anchor point. Compare the `CLSID_JMPattern3dCurve` triples and scalar objects.
 
-### DR-9961. Body pattern carrier (`JMBodyPatternFunction`)
+### DR-4526. Body pattern carrier (`JMBodyPatternFunction`)
 
 **Question.** Does `JMBodyPatternFunction` always share the `JMFastPatternFunction` profile layout and seed semantics for whole-body patterns?
 
 **Known.** A `JMGroupDummyFastPatternFunction` wrapper group can name a `CLSID_JMPart` with function `JMBodyPatternFunction` at name end + 40 and a `JMPartCopyFunction` seed at name end + 68 (§8.1). The carrier stores a `CLSID_JProfile` with a `CLSID_JPattern2d` at function-name end + 68. The decoder reads it as a pattern of the seed under `feature.body-pattern-assumed`.
 
 **Need.** Save parts with rectangular and circular body patterns of a body copy and of a protrusion body, with copies changing only count, only spacing, and only join/copy mode. Compare the carrier slots and `CLSID_JPattern2d` parameters.
-
-### DR-9962. Multi-hole `JMUserDefinedPatternFunction` group projection
-
-**Question.** How should a listed `JMUserDefinedPatternFunction` multi-hole group project its child `JMHoleFunction` parts into the feature timeline?
-
-**Known.** Section 8.3 states the header, counted name entries, and form-3 list of chained `JMHoleFunction` parts. The group stays unresolved with `feature.pattern-unread` while its chained child holes are excluded from `feature.unlisted`.
-
-**Need.** Save a part with a multi-hole feature of two holes, then copies adding a third hole, suppressing one hole, and changing only the hole diameter. Compare the group object, its `JMHoleFunction` children, and the suppression words.
 
 ### DR-3811. Empty profile-side selection with several profiles
 
@@ -602,13 +594,13 @@ folded and flattened states. Also save a document that contains both
 `STREAM<n>.P_B` and `STREAM<n>.X_B` for one index `<n>` and compare both body
 graphs against the exported solid.
 
-### DR-4517. Compound edge monikers and moniker-to-face resolution
+### DR-4517. Remaining moniker tags, group/face-set producers, and delta replay
 
-**Question.** How do moniker tags `0x43` and `0x46`, `0x42` record counts that differ from the stated edge count, and the `MONIKER/MONIKER_DATA_ATTRIB` and `SolidEdge/MNKR_ATTR_CID` Parasolid attributes map topology-proxy edge picks to persistent face identities?
+**Question.** What do the third pair list and non-body GUIDs of `0x02 93 43 02`, the extra pair lists of `0x46`, the `0x8B` variant tag byte, the `0x0C 93 20 00` / `0x01 09 93 20 00` face wrappers, and multi-edge selector monikers represent; how should `CLSID_JMGroup` child `CLSID_JMPart` identifiers map to structured face names; and how do `STREAM<n>.D_B` deltas supply `Anchor::Input` evaluations?
 
-**Known.** Section 7.6 defines the `0x42` edge moniker record and its relation to `MONIKER/GUID_TABLE_ATTRIB` and `MONIKER/MONIKER_DATA_ATTRIB` in the primary Parasolid partition. A proxy can hold `0x43` or `0x46` moniker records beside `0x42` records, or hold a different number of `0x42` records than geometry records; in those cases the decoder leaves the pick's native name unset. In the primary Parasolid partition, `MONIKER/GUID_TABLE_ATTRIB` maps integer indices to GUID strings attached to the body, and `MONIKER/MONIKER_DATA_ATTRIB` attaches three-field records whose first and second fields hold integer `(guid_index, face_index)` values on surviving faces and whose third field is null; a merged face can carry more than one attribute. `SolidEdge/MNKR_ATTR_CID` and `SDL/TYSA_BLEND_ID` also appear on faces with feature-object integer values. The partition reader currently reads only `MONIKER/BODY_ID_ATTRIB` and does not expose moniker attributes or delta-state evaluations (`STREAM<n>.D_B`) to feature projection, so input-anchored dressup picks remain native picks with witness geometry and without `resolved` entities.
+**Known.** Section 7.6 defines the sequential `0x93`-tagged proxy header grammar, the 30-byte footer, and how `0x02 93 42 02` and `0x01 93 42 02` monikers resolve against `MONIKER/GUID_TABLE_ATTRIB`, `MONIKER/MONIKER_DATA_ATTRIB`, and `SolidEdge/MNKR_ATTR_CID` (§12.1). `SDL/TYSA_BLEND_ID` sits on surface nodes and carries a six-character marker and blend or chamfer parameters rather than feature identifiers. `0x02 93 43 02` frames three pair lists whose GUIDs do not appear in body GUID tables. `0x02 93 46 02` frames two pair lists, two `u32` counts `k1` and `k2`, and `k1 + k2` pair lists; `0x01 93 46 02` frames one pair list, `u32 k`, and `k` pair lists. The `0x8B` tag byte replaces `0x93` on rare single-edge headers, and `0x0C 93 20 00` with `0x01 09 93 20 00` wraps region-face selections. Some edge proxies wrap a selector such as `SEGetSmoothEdgeSeq`, `SEGetRoundableEdgeSeq`, or `JMGetRoundableEdgesOfFace2` whose leaf count is smaller than the geometry record count, so those picks keep no moniker bytes. Every `SolidEdge/MNKR_ATTR_CID` identifier resolves in `PSMcluster0` through `PSMclustertable`; faces without a structured `TopoName` carry either a `CLSID_JMPart` member of a `CLSID_JMGroup` (pattern or mirror group, including `JMFastPatternFunction` and `JMFastMirrorFunction`), a `CLSID_JFaceSet` owned by `CLSID_JFaceSetOwner` under `Part Graphic Support Object`, a rare unlisted function such as `JMThreadFunction`, or no attribute, and charge `face.producer-unlinked`. Because `SolidEdge/MNKR_ATTR_CID` carries no per-face role or generator, picks whose sides share a feature name stay native with `feature.pick-name-ambiguous`, and ambiguous two-sided `TopoName::Bounded` picks also charge `feature.pick-name-ambiguous`. Because `STREAM<n>.D_B` delta replay is not implemented, `Anchor::Input` picks carry no `resolved` entities.
 
-**Need.** Save a part with a round on a chain of tangent arcs and spline edges, a chamfer whose edge removes an entire adjacent face, and a later cut that splits a surviving face, then compare the proxy `0x42`/`0x43`/`0x46` records, the `MONIKER/*` and `SolidEdge/MNKR_ATTR_CID` attributes on every face, and the `STREAM<n>.D_B` delta stream.
+**Need.** Save a part with a round on a chain of tangent arcs and spline edges, a chamfer whose edge removes an entire adjacent face, a reference-geometry edge pick, a region-face binding, a pattern or mirror copy, and a later cut that splits a surviving face, then compare the proxy `0x42`/`0x43`/`0x46`/`0x0C` records, the `MONIKER/*` and `SolidEdge/MNKR_ATTR_CID` attributes on every face, the `CLSID_JMGroup` membership, and the `STREAM<n>.D_B` delta stream.
 
 ### DR-4518. Quantization and scaling of `0x4006OBGR` style library diffuse colours
 
@@ -722,7 +714,7 @@ without moving the lines. Save a copy with a hole diameter dimension and a
 diagonal linear dimension whose orientation bits are `0x05`. Compare the header
 bytes, operand entries and trailing value block.
 
-### DR-9980. Thread feature pitch, hand, modeled state, and direction code
+### DR-4527. Thread feature pitch, hand, modeled state, and direction code
 
 **Question.** Where does a `JMThreadFunction` store thread pitch, hand, modeled flag, and the meaning of its direction `Double Value Object`?
 
@@ -730,29 +722,29 @@ bytes, operand entries and trailing value block.
 
 **Need.** Save paired parts changing only thread pitch, left/right hand, physical vs cosmetic thread, and thread direction. Compare the `JMThreadFunction` slots and `CLSID_JMHolePropData` tail.
 
-### DR-9981. User coordinate system construction constraints
+### DR-4528. User coordinate system construction constraints
 
-**Question.** Which rules apply the relative rotation, translation, mode, and parent slots of a listed `CLSID_JMCoordinateSystem`?
+**Question.** Which rules apply the world rotation, translation, mode, and parent slots of a listed `CLSID_JMCoordinateSystem`?
 
-**Known.** Section 8.2 states the stored right-handed orthonormal world transform at offset 1727 and the scalar and parent target slots after `JMCoordinateSystemAssocFunction\0`. Only two design groups in the observed documents contain listed user coordinate systems. The decoder states `DatumElement::Frame` at the stored world frame, retains the parent, angles, offsets, and mode as native options, and charges `feature.csys-construction-assumed`.
+**Known.** Section 8.2 states the stored right-handed orthonormal world transform at offset 1727 and the typed scalar and parent target slots after `JMCoordinateSystemAssocFunction\0`. The Euler angles (`Rz(az) * Ry(ay) * Rx(ax)`) and origin coordinates match the stored world transform even when the parent is a rotated or translated coordinate system. The decoder states `DatumElement::Frame` at the stored world frame, retains the parent, angles, offsets, and mode as native options, and charges `feature.csys-construction-assumed`.
 
 **Need.** Save user coordinate systems parented to a base plane, a rotated coordinate system, and a model feature, changing one angle, translation, or mode value per copy. Compare the transform and scalar slots against the parent placement.
 
-### DR-9982. Draft and move-face pull direction, sign, and mode codes
+### DR-4529. Draft and move-face pull direction, sign, and mode codes
 
 **Question.** Which fields select the pull direction and angle sign of `JMAddDraftAssocFuntionEx`, and the translation sign, reference role, and mode codes of `SEMoveFaceAssocFunction`?
 
-**Known.** Section 7.8 states the face, angle, mode, and neutral-plane slots of `JMAddDraftAssocFuntionEx` and the face, reference, distance, and mode slots of `SEMoveFaceAssocFunction`. Each function appears in only two design groups across the observed documents. The decoder emits `Draft` and `MoveFaces` with `feature.draft-assumed` and `feature.move-face-assumed`.
+**Known.** Section 7.8 states the face, angle, mode, and neutral-plane slots of `JMAddDraftAssocFuntionEx` and the face, reference, distance, and mode slots of `SEMoveFaceAssocFunction`. Nonzero move-face distances agree with both `+normal` and `-normal` depending on the feature (`mode-4` differs between the two signs, but too few designs exist to settle the rule). The decoder emits `Draft` with `feature.draft-assumed` and `MoveFaces` with `TransformStep::Native`, unstated members, and `feature.move-face-assumed`.
 
 **Need.** Save paired parts changing only draft pull direction, draft angle sign, draft mode, move-face distance sign, move-face pivot/target reference, and live-rule/mode options. Compare the function slots and resulting face geometry.
 
-### DR-9983. Suppression bit for construction, coordinate-system, and plane objects
+### DR-4530. Suppression bit for sketch, construction, coordinate-system, and plane objects
 
-**Question.** Which state-word bit marks a listed `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, or `ReferencePlaneObject` as suppressed?
+**Question.** Which state-word bit marks a listed `CLSID_JProfile`, `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, or `ReferencePlaneObject` as suppressed?
 
-**Known.** Section 4.2 defines bit `0x10` of the offset-8 state word on `CLSID_JMPart`. The offset-12 word on `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and `CLSID_SERegionProfile` shares the `0x0500xxxx` shape, but no observed object sets bit `0x10`. Listed `ReferencePlaneObject` entries never set bit `0x10` at offset 8; an unlisted plane referenced by the local plane owner and a sketch sets `0x10` inconclusively. `CLSID_JProfile` holds `0` at offset 8 in every observed object and no longer charges `feature.suppression-unread`.
+**Known.** Section 4.2 defines bit `0x10` of the offset-8 state word on `CLSID_JMPart`. The offset-12 word on `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and `CLSID_SERegionProfile` shares the `0x0500xxxx` shape, but no observed object sets bit `0x10`. Listed `ReferencePlaneObject` entries never set bit `0x10` at offset 8; an unlisted plane referenced by the local plane owner and a sketch sets `0x10` inconclusively. `CLSID_JProfile` does not share the `CLSID_JMPart` state-word header layout at offset 8 or 12, so zero at offset 8 does not settle its suppression state; it keeps `feature.suppression-unread`.
 
-**Need.** Save paired documents toggling suppression on a listed construction surface, a listed user coordinate system, and a listed reference plane. Compare the offset-8 and offset-12 state words against the unsuppressed baseline.
+**Need.** Save paired documents toggling suppression on a listed sketch, a listed construction surface, a listed user coordinate system, and a listed reference plane. Compare the offset-8 and offset-12 state words against the unsuppressed baseline.
 
 ### DR-9880. Lofted cutout options and proxy section references
 
@@ -809,5 +801,3 @@ bytes, operand entries and trailing value block.
 **Known.** Section 7.2 states the offset-80 threaded flag (`1` for tapped holes, `0` otherwise), the `CLSID_JHole2d` offset-40 bore diameter matching the solid cylinder, and the inline thread triple (`major`, `internal_minor`, `minor`), designation, and standard after the last update function's slot list. Metric standard strings store millimetres and inch standard strings store inches. The decoder scales by `25.4` when the standard string contains `Inch` and keeps `1.0` otherwise, and states offset 92 with the same scale as a blind length with `feature.thread-depth-assumed`.
 
 **Need.** Save paired metric and inch parts with tapped holes in both solid and sheet-metal documents, varying thread size, standard, blind vs full thread depth, and cosmetic thread display. Compare offset 80, offset 92, and the inline thread block.
-
-

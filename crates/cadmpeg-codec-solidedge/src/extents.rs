@@ -171,6 +171,67 @@ pub(crate) fn is(value: f64, code: f64) -> bool {
     (value - code).abs() <= EPS_CODE
 }
 
+/// Slot tag and mark words for single and list object references.
+pub(crate) const TAG_ONE: u32 = 0x10;
+pub(crate) const TAG_LIST: u32 = 0x8000_0010;
+pub(crate) const MARK_REF: u32 = 0x8000_0000;
+pub(crate) const MARK_ALT: u32 = 0x4000_0000;
+
+/// Whether `bytes` holds the `(TAG_ONE, MARK_REF)` slot header at `at`.
+pub(crate) fn has_slot_header(bytes: &[u8], at: usize) -> bool {
+    View::u32_le_at(bytes, at) == Some(TAG_ONE)
+        && at
+            .checked_add(4)
+            .and_then(|next| View::u32_le_at(bytes, next))
+            == Some(MARK_REF)
+}
+
+/// Target identifier of a typed single-object slot whose header starts at `at`.
+pub(crate) fn typed_one_slot(bytes: &[u8], at: usize) -> Option<u32> {
+    if View::u32_le_at(bytes, at)? != TAG_ONE {
+        return None;
+    }
+    let mark = View::u32_le_at(bytes, at.checked_add(4)?)?;
+    if mark != MARK_REF && mark != MARK_ALT {
+        return None;
+    }
+    View::u32_le_at(bytes, at.checked_add(8)?)
+}
+
+/// Target identifier of a typed one-item list slot whose header starts at `at`.
+pub(crate) fn typed_list1_slot(bytes: &[u8], at: usize) -> Option<u32> {
+    if View::u32_le_at(bytes, at)? != TAG_LIST
+        || View::u32_le_at(bytes, at.checked_add(4)?)? != 1
+        || View::u32_le_at(bytes, at.checked_add(8)?)? != MARK_REF
+    {
+        return None;
+    }
+    View::u32_le_at(bytes, at.checked_add(12)?)
+}
+
+/// Finite scalar value of a `Double Value Object` or `CLSID_JDim` target.
+pub(crate) fn scalar_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
+    if id == 0 {
+        return None;
+    }
+    let target = cluster.object(id)?;
+    match types.class_name(target.form, target.flags) {
+        Some(DOUBLE_CLASS) => {
+            View::f64_le_at(target.bytes, double_value::VALUE).filter(|value| value.is_finite())
+        }
+        Some(DIMENSION_CLASS) => crate::dimension::value(target.bytes),
+        _ => None,
+    }
+}
+
+/// Three consecutive finite `f64` values starting at `at`.
+pub(crate) fn vec3_at(bytes: &[u8], at: usize) -> Option<Vector3> {
+    let x = View::f64_le_at(bytes, at)?;
+    let y = View::f64_le_at(bytes, at.checked_add(8)?)?;
+    let z = View::f64_le_at(bytes, at.checked_add(16)?)?;
+    (x.is_finite() && y.is_finite() && z.is_finite()).then_some(Vector3::new(x, y, z))
+}
+
 /// The `u32` identifier stored `after` bytes past the function name ending at
 /// `end`.
 pub(crate) fn slot(object: &Object<'_>, end: usize, after: usize) -> Result<u32, String> {
@@ -448,7 +509,7 @@ fn end_pick(
     end_operand: &Object<'_>,
     keys: &BTreeMap<u32, BodyId>,
 ) -> (Picked, Option<LossNote>) {
-    let (name, witness, resolved, note) = if let Some(key) =
+    let (native, witness, resolved, note) = if let Some(key) =
         crate::proxy::picked_body(end_operand.bytes)
     {
         let body = keys.get(&key);
@@ -464,7 +525,7 @@ fn end_pick(
                 ))
         };
         (
-            key,
+            cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(key)]),
             None,
             body.map(|body| vec![EntityRef::Body(body.clone())]),
             Some(note),
@@ -482,14 +543,26 @@ fn end_pick(
             SolidEdgeLossCode::FeatureSelectionUnread
                 .note(format!("feature object {:#x}: {reason}", object.id))
         });
-        (end_operand.id, witness, None, note)
+        let value = crate::proxy::single_face_moniker(end_operand.bytes).map_or_else(
+            || {
+                cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(
+                    end_operand.id,
+                )])
+            },
+            |raw| {
+                cadmpeg_ir::design::names::NativeNameValue::Bytes(
+                    cadmpeg_ir::design::names::Base64Bytes(raw.to_vec()),
+                )
+            },
+        );
+        (value, witness, None, note)
     };
     let pick = Picked {
         target: PickTarget::Native { within: None },
         context: None,
         native: Some(cadmpeg_ir::design::names::NativeName {
             codec: cadmpeg_ir::codec_id!("solidedge"),
-            value: cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(name)]),
+            value: native,
         }),
         domain: None,
         witness,

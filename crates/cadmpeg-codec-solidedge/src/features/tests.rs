@@ -1290,25 +1290,9 @@ fn navigator_profile_set_tail_requires_matching_profile_set_object() {
 }
 
 #[test]
-fn standalone_sketch_skips_suppression_unread_while_other_classes_charge_it() {
-    let sketch_only = [Listed {
-        object: 10,
-        kind: Kind::Other("CLSID_JProfile".to_owned()),
-        suppressed: None,
-    }];
-    let mut sketch_losses = Vec::new();
-    let built = super::timeline(
-        &sketch_only,
-        &std::collections::BTreeMap::new(),
-        &mut sketch_losses,
-    )
-    .unwrap();
-    assert_eq!(built.features[0].suppressed, None);
-    assert!(!sketch_losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "feature.suppression-unread"));
-
+fn classes_without_readable_suppression_state_charge_suppression_unread() {
     for class in [
+        "CLSID_JProfile",
         "ReferencePlaneObject",
         "CLSID_JMCoordinateSystem",
         "CLSID_JMConstruction",
@@ -1319,7 +1303,9 @@ fn standalone_sketch_skips_suppression_unread_while_other_classes_charge_it() {
             suppressed: None,
         }];
         let mut losses = Vec::new();
-        super::timeline(&entry, &std::collections::BTreeMap::new(), &mut losses).unwrap();
+        let built =
+            super::timeline(&entry, &std::collections::BTreeMap::new(), &mut losses).unwrap();
+        assert_eq!(built.features[0].suppressed, None);
         assert!(
             losses
                 .iter()

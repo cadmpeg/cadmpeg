@@ -812,8 +812,108 @@ fn dummy_fast_doc(
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ])
+}
+
+#[test]
+fn malformed_dummy_fast_wrapper_does_not_fall_back_to_fixed_offsets() {
+    use crate::layout::reference_plane;
+    use crate::test_support::{
+        cluster_and_map, document, navigator_body, part_body, part_body_with_profile, type_table,
+        Object,
+    };
+    let mut wrapper = dummy_wrapper_body("GeometricOcc12", 12, 10);
+    // Corrupt the reference tag at name_end + 32 so wrapper parsing fails.
+    let marker = b"JMGroupDummyFastPatternFunction\0";
+    let pos = wrapper
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .unwrap();
+    let tag_at = pos + marker.len() + 32;
+    wrapper[tag_at..tag_at + 4].copy_from_slice(&0_u32.to_le_bytes());
+    // Put valid fixed-offset slots at 106 and 337 (minus 8-byte frame) to prove
+    // they are not consulted as a fallback.
+    if wrapper.len() < 341 - 8 {
+        wrapper.resize(341 - 8, 0);
+    }
+    wrapper[106 - 8..106 - 4].copy_from_slice(&12_u32.to_le_bytes());
+    wrapper[337 - 8..337 - 4].copy_from_slice(&10_u32.to_le_bytes());
+
+    let mut plane = vec![0; reference_plane::NORMAL + 24 - 8];
+    plane[reference_plane::POINT - 8..reference_plane::POINT]
+        .copy_from_slice(&0.015_f64.to_le_bytes());
+    plane[reference_plane::NORMAL - 8..reference_plane::NORMAL]
+        .copy_from_slice(&1.0_f64.to_le_bytes());
+    let objects = vec![
+        Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 2,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 3,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 10,
+            form: 1,
+            flags: 0,
+            body: part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 11,
+            form: 2,
+            flags: 0,
+            body: wrapper,
+        },
+        Object {
+            id: 12,
+            form: 1,
+            flags: 0,
+            body: part_body_with_profile("JMFastMirrorFunction", 68, 20),
+        },
+        Object {
+            id: 20,
+            form: 0,
+            flags: 0,
+            body: plane,
+        },
+        Object {
+            id: 5000,
+            form: 3,
+            flags: 0,
+            body: navigator_body([1, 2, 3], &[10, 11]),
+        },
+    ];
+    let classes = [
+        "ReferencePlaneObject",
+        "CLSID_JMPart",
+        "CLSID_JMGroup",
+        "FeatureNavigatorObject",
+    ];
+    let (cluster, map) = cluster_and_map(&objects);
+    let result = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+        ("PSMtypetable", type_table(&classes, &[])),
+    ]));
+    assert!(unresolved(&result));
+    let unread = result_messages(&result, "feature.pattern-unread");
+    assert!(unread
+        .iter()
+        .any(|msg| msg.contains("JMGroupDummyFastPatternFunction")));
 }
 
 #[test]
@@ -848,7 +948,7 @@ fn dummy_fast_mirror_reads_name_relative_slots_across_digit_lengths() {
         assert!(near3(origin, [15.0, 0.0, 0.0]), "{label}");
         assert!(near3(normal, [1.0, 0.0, 0.0]), "{label}");
         assert!(
-            codes(&result).contains(&"feature.mirror-layout-assumed".to_owned()),
+            !codes(&result).contains(&"feature.mirror-layout-assumed".to_owned()),
             "{label}"
         );
         assert!(
@@ -1034,6 +1134,7 @@ fn dummy_fast_pattern_and_body_pattern_read_name_relative_slots() {
         let result = decode(document(&[
             ("PSMcluster0", cluster),
             ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", crate::test_support::cluster_table(&[0])),
             ("PSMtypetable", type_table(&classes, &[])),
         ]));
         let pat = pattern(&result);
@@ -1044,12 +1145,10 @@ fn dummy_fast_pattern_and_body_pattern_read_name_relative_slots() {
         assert_angle_pitch(angular, 4, PI / 2.0);
         let all_codes = codes(&result);
         assert!(!all_codes.contains(&"feature.pattern-unread".to_owned()));
-        let expected_code = crate::loss::SolidEdgeLossCode::FeatureBodyPatternAssumed
-            .note("")
-            .code
-            .local_code()
-            .to_owned();
-        assert_eq!(all_codes.contains(&expected_code), expect_body_loss);
+        assert_eq!(
+            all_codes.contains(&"feature.body-pattern-assumed".to_owned()),
+            expect_body_loss
+        );
     }
 }
 
@@ -1104,6 +1203,7 @@ fn smart_pattern_reads_profile_driver_and_rejects_mismatch_or_curve_driver() {
         decode(document(&[
             ("PSMcluster0", cluster),
             ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", crate::test_support::cluster_table(&[0])),
             ("PSMtypetable", type_table(&classes, &[])),
         ]))
     };
@@ -1283,6 +1383,7 @@ fn mirror_collapses_all_copies_of_an_earlier_smart_pattern() {
         let result = decode(document(&[
             ("PSMcluster0", cluster),
             ("PSMspacemap/0x00000000", map),
+            ("PSMclustertable", crate::test_support::cluster_table(&[0])),
             ("PSMtypetable", type_table(&classes, &[])),
         ]));
         let mirror = result
