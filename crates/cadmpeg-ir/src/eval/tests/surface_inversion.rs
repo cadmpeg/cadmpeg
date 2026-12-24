@@ -539,10 +539,10 @@ fn nurbs_surface_local_inverse_answers_alike_whether_or_not_it_is_charged() {
 /// budget it leaves: its remainder, or `None` once exhausted.
 fn sliced_inversion(
     budget: usize,
-    recompute: bool,
+    each_step: bool,
     run: &dyn Fn(&cadmpeg_core::decode::DecodeContext<'_>, &WorkBudget) -> String,
 ) -> (String, Option<usize>) {
-    super::CHARGE_EACH_STEP.set(recompute);
+    super::CHARGE_EACH_STEP.set(each_step);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let parent = WorkBudget::new(budget);
     let answer = run(&ctx, &parent);
@@ -587,9 +587,9 @@ fn surface_inversion_with_its_point_answers_as_inversion_then_evaluation() {
     }
 }
 
-/// Reusing a kept evaluation answers and charges as evaluating again does,
-/// under every budget up to the complete run.
-fn reuse_answers_and_charges_as_recomputation(
+/// Paying work at once answers and charges as paying each step does, under
+/// every budget up to the complete run.
+fn answers_and_charges_as_each_step(
     run: &dyn Fn(&cadmpeg_core::decode::DecodeContext<'_>, &WorkBudget) -> String,
 ) -> usize {
     let unlimited = 1 << 40;
@@ -645,7 +645,7 @@ fn cubic_patch() -> NurbsSurface {
 }
 
 #[test]
-fn surface_inversions_that_reuse_evaluations_answer_and_charge_as_recomputation() {
+fn surface_inversions_that_pay_their_work_at_once_answer_and_charge_as_each_step() {
     let mut charged = 0;
     for surface in [quarter_cylinder(), cubic_patch()] {
         let on_surface = crate::eval::decode::nurbs_surface_point(
@@ -666,7 +666,7 @@ fn surface_inversions_that_reuse_evaluations_answer_and_charge_as_recomputation(
                 Some(Point2::new(0.9, 0.1)),
                 Some(Point2::new(0.37, 0.61)),
             ] {
-                charged += reuse_answers_and_charges_as_recomputation(&|ctx, budget| {
+                charged += answers_and_charges_as_each_step(&|ctx, budget| {
                     let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
                         .within_work_slice(budget, |admission| {
                             crate::eval::nurbs_surface_parameter_fit_near_point(
@@ -679,7 +679,7 @@ fn surface_inversions_that_reuse_evaluations_answer_and_charge_as_recomputation(
                         });
                     format!("{answer:?}")
                 });
-                charged += reuse_answers_and_charges_as_recomputation(&|ctx, budget| {
+                charged += answers_and_charges_as_each_step(&|ctx, budget| {
                     let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
                         .within_work_slice(budget, |admission| {
                             Ok::<_, crate::eval::EvaluationFailure<()>>(
@@ -690,7 +690,7 @@ fn surface_inversions_that_reuse_evaluations_answer_and_charge_as_recomputation(
                         });
                     format!("{answer:?}")
                 });
-                charged += reuse_answers_and_charges_as_recomputation(&|ctx, budget| {
+                charged += answers_and_charges_as_each_step(&|ctx, budget| {
                     let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
                         .within_work_slice(budget, |admission| {
                             Ok::<_, crate::eval::EvaluationFailure<()>>(
@@ -701,7 +701,7 @@ fn surface_inversions_that_reuse_evaluations_answer_and_charge_as_recomputation(
                         });
                     format!("{answer:?}")
                 });
-                charged += reuse_answers_and_charges_as_recomputation(&|ctx, budget| {
+                charged += answers_and_charges_as_each_step(&|ctx, budget| {
                     let answer = nurbs_surface_parameter_within_tolerance_with_budget(
                         ctx,
                         &surface,
@@ -746,6 +746,39 @@ fn a_search_from_no_seed_answers_alike_after_another_surface_takes_its_place() {
         let second = search(&surface, point);
         assert_eq!(first, alone(quarter_cylinder, point), "{point:?}");
         assert_eq!(second, alone(cubic_patch, point), "{point:?}");
+    }
+}
+
+#[test]
+fn a_search_from_no_seed_charges_alike_whether_or_not_its_thread_has_the_grid() {
+    let search = |surface: &NurbsSurface, point: Point3, budget: usize| {
+        sliced_inversion(budget, false, &|ctx, budget| {
+            let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
+                .within_work_slice(budget, |admission| {
+                    Ok::<_, crate::eval::EvaluationFailure<()>>(nurbs_surface_parameter_near_point(
+                        admission, surface, point, None,
+                    ))
+                });
+            format!("{answer:?}")
+        })
+    };
+    let unlimited = 1 << 40;
+    for surface in [quarter_cylinder(), cubic_patch()] {
+        for point in [Point3::new(1.3, 1.1, 0.7), Point3::new(2.5, 0.4, 2.0)] {
+            let (_, remaining) = search(&surface, point, unlimited);
+            let charged = unlimited - remaining.expect("an unlimited budget remains");
+            for budget in [charged / 2, charged - 1, charged, unlimited] {
+                let alone = std::thread::scope(|scope| {
+                    scope.spawn(|| search(&surface, point, budget)).join()
+                })
+                .expect("search thread");
+                assert_eq!(
+                    search(&surface, point, budget),
+                    alone,
+                    "{budget} of {charged}"
+                );
+            }
+        }
     }
 }
 
@@ -798,7 +831,7 @@ fn surface_jets_that_pay_their_work_at_once_answer_and_charge_as_each_step() {
         };
         for u in axis(surface.u_knots()) {
             for v in axis(surface.v_knots()) {
-                charged += reuse_answers_and_charges_as_recomputation(&|ctx, budget| {
+                charged += answers_and_charges_as_each_step(&|ctx, budget| {
                     let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
                         .within_work_slice(budget, |admission| {
                             crate::eval::nurbs_surface_second_partials(admission, &surface, u, v)

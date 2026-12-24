@@ -13,7 +13,9 @@ use crate::families::consolidated::a5_chart::{
     a5_chart_boundaries, chart_bounds, chart_side_payload, ChartAxis,
 };
 use crate::wire::compact_unsigned::CompactUnsigned;
-use crate::wire::records::{ConsolidatedRawFrame, ConsolidatedRecord, WidthCodedToken};
+use crate::wire::records::{
+    ConsolidatedFamily, ConsolidatedRawFrame, ConsolidatedRecord, WidthCodedToken,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "ChartBoundaryWire")]
@@ -101,7 +103,7 @@ impl TryFrom<ChartBoundaryWire> for CatiaConsolidatedA5Chart {
             if payload_len > u64::from(u8::MAX) {
                 return Err("chart payload exceeds its B-family frame");
             }
-            let frame_len = 4 + u64::from(u8::from(side.frame.width())) + payload_len;
+            let frame_len = 4 + u64_from_index(side.frame.token_len()) + payload_len;
             next = side
                 .source_offset
                 .checked_add(frame_len)
@@ -133,6 +135,12 @@ pub(super) fn derive(
 ) -> Result<Vec<CatiaConsolidatedA5Chart>, CodecError> {
     let by_position = records
         .iter()
+        .filter(|record| {
+            matches!(
+                (record.family(), record.class()),
+                (ConsolidatedFamily::A, 0x34) | (ConsolidatedFamily::B, 0x18)
+            )
+        })
         .map(|record| ((record.source_index(), record.source_range().start), record))
         .collect::<HashMap<_, _>>();
     let mut result = Vec::new();
