@@ -9,7 +9,7 @@ use crate::layout::{
     working_sheet_reference_prefix as refs,
 };
 use crate::loss::SolidEdgeLossCode as Loss;
-use crate::psm::{Cluster, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
+use crate::psm::{open_document_maps, Cluster, TypeTable, TYPE_TABLE_STREAM};
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -46,41 +46,43 @@ pub(crate) fn project<'a>(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut streams = Vec::new();
-    for path in [
-        SPACE_MAP_STREAM,
-        TYPE_TABLE_STREAM,
-        crate::settings::CLUSTER_STREAM,
-    ] {
-        let Some(entry) = snapshot.stream(path) else {
-            losses.push(Loss::DrawingSheetPrefixUnread.note(format!("missing {path}")));
+    let doc = match open_document_maps(
+        |path| snapshot.stream(path),
+        |entry| snapshot.open(ctx, entry),
+    )? {
+        Ok(doc) => doc,
+        Err(error) => {
+            losses.push(Loss::DrawingSheetPrefixUnread.note(error.message().to_owned()));
             return Ok(());
-        };
-        match snapshot.open(ctx, entry) {
-            Ok(stream) => streams.push(stream),
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => {
-                losses.push(
-                    Loss::DrawingSheetPrefixUnread
-                        .note(format!("the {path} stream could not be read: {error}")),
-                );
-                return Ok(());
-            }
         }
-    }
-    let (Some(map), Some(types)) = (
-        SpaceMap::parse(streams[0].window()),
-        TypeTable::parse(streams[1].window()),
-    ) else {
-        losses.push(Loss::DrawingSheetPrefixUnread.note("PSM map or type table is unread"));
+    };
+    let Some(cluster_entry) = snapshot.stream(crate::settings::CLUSTER_STREAM) else {
+        losses.push(
+            Loss::DrawingSheetPrefixUnread
+                .note(format!("missing {}", crate::settings::CLUSTER_STREAM)),
+        );
         return Ok(());
     };
-    let Some(cluster) = Cluster::parse(streams[2].window(), &map) else {
+    let cluster_stream = match snapshot.open(ctx, cluster_entry) {
+        Ok(stream) => stream,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) => {
+            losses.push(Loss::DrawingSheetPrefixUnread.note(format!(
+                "the {} stream could not be read: {error}",
+                crate::settings::CLUSTER_STREAM
+            )));
+            return Ok(());
+        }
+    };
+    let Some(cluster) = Cluster::parse_many(cluster_stream.window(), &doc.maps) else {
         losses.push(Loss::DrawingSheetPrefixUnread.note("PSM cluster is unread"));
         return Ok(());
     };
-    let models = model_references(ctx, snapshot, &cluster, &types, ir)?;
-    transfer(&cluster, &types, &models, ir, losses);
+    if let Some(reason) = doc.cluster_table_assumed {
+        losses.push(Loss::ContainerClusterTableAssumed.note(reason));
+    }
+    let models = model_references(ctx, snapshot, &cluster, &doc.types, ir, losses)?;
+    transfer(&cluster, &doc.types, &models, ir, losses);
     Ok(())
 }
 
@@ -195,6 +197,7 @@ fn model_references<'a>(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<u32, (ProductDefinitionId, bool)>, CodecError> {
     let mut models = BTreeMap::new();
     let mut definitions = BTreeMap::<u32, (ProductDefinitionId, bool)>::new();
@@ -223,7 +226,12 @@ fn model_references<'a>(
         }
         let path = if let Some(entry) = snapshot.stream(&crate::assembly::site_stream(site.id)) {
             match snapshot.open(ctx, entry) {
-                Ok(bytes) => crate::assembly::link_path(bytes.window()),
+                Ok(bytes) => crate::assembly::link_path(bytes.window()).map(|found| {
+                    if found.short_assumed {
+                        losses.push(crate::assembly::short_path_loss(site.id));
+                    }
+                    found.path
+                }),
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(_) => None,
             }

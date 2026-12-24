@@ -42,27 +42,40 @@ pub(crate) struct LimitPlace {
     pub(crate) place: DesignOccurrencePlace,
 }
 
-/// The two components of a termination group that selects a face of another
-/// component than the one that the Extrude works in.
+/// The two places of a termination group that selects a face in another
+/// occurrence than the one that the Extrude works in.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LimitPlaces {
     pub(crate) own: LimitPlace,
     pub(crate) target: LimitPlace,
 }
 
-/// The groups that select in another component than the one that their feature
+impl LimitPlaces {
+    /// Whether both places are occurrences of one component.
+    pub(crate) fn same_component(&self) -> bool {
+        same(&self.own.context, &self.target.context)
+    }
+
+    /// Whether the places are two components, or two occurrences of one.
+    fn apart(&self) -> bool {
+        !self.same_component() || !self.own.place.is_same_occurrence(&self.target.place)
+    }
+}
+
+/// The groups that select in another occurrence than the one that their feature
 /// works in.
 #[derive(Debug, Default)]
 pub(crate) struct GroupPlaces {
-    /// The components of each termination group, by group.
+    /// The places of each termination group, by group.
     pub(crate) limits: HashMap<String, LimitPlaces>,
     /// The components of each profile group, with the id of the group.
     pub(crate) profiles: Vec<(String, DesignProfilePlaces)>,
 }
 
-/// The components of each termination group with one member and of each profile
-/// group, whose two locators name different components. The member of the
-/// termination group names the second one.
+/// The places of each termination group with one member whose two locators name
+/// different occurrences and whose member names the component of the second one,
+/// and the components of each profile group whose two locators name different
+/// components.
 pub(crate) fn read(
     scan: &ContainerScan<'_>,
     groups: &[DesignConstructionOperandGroup],
@@ -153,8 +166,9 @@ impl<'a> Reader<'a> {
         }))
     }
 
-    /// Add the components of `group` to `places`, where its two locators name
-    /// different ones.
+    /// Add the places of `group` to `places`, where its two locators name
+    /// different ones: two occurrences for a termination group, two components
+    /// for a profile group.
     fn group(&self, group: &DesignConstructionOperandGroup, places: &mut GroupPlaces) {
         let [own, target] = group.frame.auxiliary_records.as_slice() else {
             return;
@@ -163,11 +177,16 @@ impl<'a> Reader<'a> {
         let named = self
             .place(scope, own.value)
             .zip(self.place(scope, target.value))
-            .filter(|(own, target)| !same(&own.context, &target.context));
-        let Some((own, target)) = named else {
+            .map(|(own, target)| LimitPlaces { own, target })
+            .filter(LimitPlaces::apart);
+        let Some(found) = named else {
             return;
         };
         if selects_profile(group) {
+            if found.same_component() {
+                return;
+            }
+            let LimitPlaces { own, target } = found;
             places.profiles.push((
                 group.id.clone(),
                 DesignProfilePlaces {
@@ -183,11 +202,9 @@ impl<'a> Reader<'a> {
         };
         if self
             .member_context(member.value)
-            .is_some_and(|context| same(&context, &target.context))
+            .is_some_and(|context| same(&context, &found.target.context))
         {
-            places
-                .limits
-                .insert(group.id.clone(), LimitPlaces { own, target });
+            places.limits.insert(group.id.clone(), found);
         }
     }
 

@@ -305,6 +305,12 @@ fn exact_pattern_direction_frame(
             1
         }
         (spacing::LEN, 7 | 8 | 10) if bytes.get(start + spacing::SPACING_FLAG) == Some(&0) => 1,
+        (
+            spacing::LEN,
+            patterns::AXIS_OF_FACE
+            | patterns::AXIS_OF_CIRCULAR_EDGE
+            | patterns::AXIS_OF_CIRCULAR_SKETCH_CURVE,
+        ) if circular_axis && bytes.get(start + spacing::SPACING_FLAG) == Some(&0) => 1,
         (compact::LEN, 7 | 8)
         | (compact_extent::LEN, 8 | 10)
         | (linked::LEN, 7)
@@ -430,7 +436,8 @@ fn exact_pattern_direction_frame(
         displacement_offset: u64::try_from(start.checked_add(frame::DISPLACEMENT)?).ok()?,
         selection_identity: None,
     };
-    direction.direction().is_some().then_some(direction)
+    // `direction` admits the entity kinds of a linear direction.
+    (circular_axis || direction.direction().is_some()).then_some(direction)
 }
 
 /// Spelling of a rectangular-pattern payload.
@@ -1215,7 +1222,7 @@ pub(super) fn exact_circular_pattern_construction_with_owners(
                 && owner.local_ordinal() == 1)
                 .then_some(())?;
             Some((
-                cadmpeg_ir::scalar::PositiveAngle::new(owner.evaluated_value().get())?,
+                cadmpeg_ir::scalar::NonZeroAngle::new(owner.evaluated_value().get())?,
                 owner.record_index(),
                 owner.evaluated_value_offset(),
             ))
@@ -1232,7 +1239,7 @@ pub(super) fn exact_circular_pattern_construction_with_owners(
                 if scalar.owner_record_index != Some(scope.record_index) || scalar.ordinal != 1 {
                     continue;
                 }
-                let Some(angle) = cadmpeg_ir::scalar::PositiveAngle::new(scalar.value.get()) else {
+                let Some(angle) = cadmpeg_ir::scalar::NonZeroAngle::new(scalar.value.get()) else {
                     continue;
                 };
 
@@ -1597,6 +1604,8 @@ fn exact_circular_pattern_axis(
         u64::try_from(start.checked_add(25)?).ok()?,
         displacement,
         u64::try_from(start.checked_add(49)?).ok()?,
+        View::u32_le_at(bytes, start + 89),
+        u32::try_from(paired_at.checked_sub(start)?).ok(),
     )
 }
 
@@ -1634,6 +1643,8 @@ fn exact_extended_circular_pattern_axis(
         record.origin_offset,
         record.displacement.map(FiniteReal::get),
         record.displacement_offset,
+        Some(record.entity_kind),
+        u32::try_from(paired_at.checked_sub(start)?).ok(),
     )
 }
 
