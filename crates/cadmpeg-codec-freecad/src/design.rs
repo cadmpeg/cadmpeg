@@ -2923,6 +2923,7 @@ fn parse_constraints(
                         .filter(|name| first_named.get(name) == Some(&index))
                         .and_then(|name| binding(&format!(".Constraints.{name}")));
                     let expression = match (indexed, named) {
+                        (Some(indexed), Some((_, named))) if indexed.1 == named => Some(indexed),
                         (Some(_), Some(_)) => {
                             losses.push(
                                 crate::loss::FreecadLossCode::SketchConstraintBindingConflict.note(

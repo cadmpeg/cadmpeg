@@ -637,8 +637,9 @@ case-sensitive. An absent or empty `Name` supplies no name path. A repeated name
 first constraint in list order that stores it. An expression can refer to a named constraint with
 `object.Constraints.name`, where `object` is the sketch object's persisted name.
 
-CADIR decision: concurrent index and name bindings emit `sketch.constraint-binding-conflict`;
-neither binding enters the neutral parameter. Exact expression records remain native.
+CADIR decision: an index binding and a name binding of one constraint with the same expression text are
+one binding. Where the texts differ, they emit `sketch.constraint-binding-conflict`, and neither binding
+enters the neutral parameter. Exact expression records remain native.
 
 An expression binding is retained independently from its target property's cached scalar. The
 neutral parameter carries the exact decoded expression, evaluated canonical value, scalar-property

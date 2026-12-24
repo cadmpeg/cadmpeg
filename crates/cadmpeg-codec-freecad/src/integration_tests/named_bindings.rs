@@ -189,8 +189,8 @@ fn named_constraint_path_grammar_and_ambiguity() {
         (
             [" Name=\"width\"", ""],
             vec!["Constraints[1]", ".Constraints.width"],
-            false,
-            Some(crate::loss::FreecadLossCode::SketchConstraintBindingConflict),
+            true,
+            None,
         ),
     ] {
         let expressions = paths.iter().fold(String::new(), |mut out, path| {
@@ -625,4 +625,52 @@ fn a_binding_that_no_parameter_holds_or_reads_is_named() {
             && message.contains(".Placement.Base.x = <<Sizes>>.depth")),
         "{unheld:?}"
     );
+}
+
+/// Both paths of one constraint bind the same text, or two texts whose order
+/// no stored file shows.
+#[test]
+fn index_and_name_bindings_of_one_constraint_agree_or_conflict() {
+    for (indexed, named, text) in [("6 mm", "6 mm", "6"), ("6 mm", "7 mm", "12")] {
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object name="Sketch" type="Sketcher::SketchObject"/></Objects>
+<ObjectData Count="1"><Object name="Sketch"><Properties Count="3">
+<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="1"><Geometry type="Part::GeomLineSegment"><LineSegment StartX="0" StartY="0" EndX="12" EndY="0"/></Geometry></GeometryList></Property>
+<Property name="Constraints" type="Sketcher::PropertyConstraintList"><ConstraintList count="1">
+<Constrain Name="width" Type="6" First="0" FirstPos="0" Value="12"/>
+</ConstraintList></Property>
+<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="2"><Expression path="Constraints[0]" expression="{indexed}"/><Expression path=".Constraints.width" expression="{named}"/></ExpressionEngine></Property>
+</Properties></Object></ObjectData></Document>"#
+        );
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&document)),
+                &DecodeOptions::default(),
+            )
+            .expect("synthetic document");
+        let conflict = crate::loss::FreecadLossCode::SketchConstraintBindingConflict
+            .note("")
+            .code;
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|note| note.code == conflict),
+            indexed != named
+        );
+        let parameter = result
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| parameter.id.as_str() == "fcstd:design:parameter#Sketch:constraint:1")
+            .expect("dimension parameter");
+        let definition = cadmpeg_core::serde_erase::json::to_value(&parameter.definition).unwrap();
+        let stated = definition["value"]["value"]["text"]
+            .as_str()
+            .expect("a neutral expression");
+        assert!(stated.starts_with(text), "{stated}");
+    }
 }
