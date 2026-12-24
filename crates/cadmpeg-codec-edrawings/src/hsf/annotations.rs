@@ -158,6 +158,13 @@ pub(super) fn apply<'a>(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    if ir.model.product_definitions.is_empty() {
+        ir.state_root_definition(
+            ctx,
+            crate::ids::definition(0),
+            cadmpeg_ir::products::ExternalDocument::default(),
+        )?;
+    }
     let root_def = ir
         .model
         .product_definitions
@@ -790,9 +797,7 @@ impl Projector<'_, '_> {
                     out.text_style = parse_text_font(font);
                 }
                 RecordKind::Slot {
-                    id,
-                    kind: SlotKind::Text,
-                    closed_segment,
+                    id, closed_segment, ..
                 } => {
                     let closed_is_text = closed_segment
                         .and_then(|cid| self.tree.segment(cid))

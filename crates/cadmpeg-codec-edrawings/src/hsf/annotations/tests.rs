@@ -512,3 +512,72 @@ fn targets_product_definition_when_present() {
         .literal_nominal()
         .is_some_and(|v| (v.value.get() - 25.4).abs() < 1e-9));
 }
+
+#[test]
+fn reads_textseg_other_slot_and_creates_root_definition_for_massprops() {
+    let mut s = Stream::new();
+    s.header(2)
+        .user_option("length=3,angle=0")
+        .open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("2dmodel")
+        .open("dim_annot")
+        .open("dim1")
+        .open("flip1")
+        .open("r")
+        .user_option("n=0 0 1,u=1 0 0")
+        .open("t")
+        .open("layer-1")
+        .open("text0")
+        .v_text()
+        .open("textseg0")
+        .modelling_matrix(&IDENTITY)
+        .slot()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .open("massprops")
+        .user_option("mass=2.0,volume=0.001,area=0.06,grav_center_x=0.01,grav_center_y=0.02,grav_center_z=0.03,material=\"Steel\"")
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .separator();
+    side_text_at(&mut s, 0, [0.01, 0.02, 0.03], "12.50");
+    s.separator().trailer_and_end();
+
+    let (ir, _) = run_annotations(s, false);
+    assert_eq!(ir.model.product_definitions.len(), 1);
+    assert!(ir.model.product_definitions[0].is_root());
+    assert_eq!(ir.model.mass_properties.len(), 1);
+    assert_eq!(ir.model.physical_materials.len(), 1);
+    assert_eq!(
+        ir.model.physical_materials[0].name.as_deref(),
+        Some("Steel")
+    );
+    let dim_ann = ir
+        .model
+        .pmi
+        .iter()
+        .find(|ann| matches!(ann.definition, PmiDefinition::Dimension(_)))
+        .expect("dimension annotation from textseg with SlotKind::Other");
+    assert_eq!(
+        dim_ann.targets[0].entity,
+        PmiTarget::Product {
+            product: crate::ids::definition(0)
+        }
+    );
+    let PmiDefinition::Dimension(dim) = &dim_ann.definition else {
+        panic!("expected dimension");
+    };
+    assert!(dim
+        .literal_nominal()
+        .is_some_and(|v| (v.value.get() - 12.5).abs() < 1e-9));
+}

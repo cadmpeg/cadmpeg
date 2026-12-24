@@ -75,7 +75,14 @@
           "name": "axis99",
           "native_options": {},
           "source_settings": {},
-          "targets": []
+          "targets": [
+            {
+              "entity": {
+                "kind": "product",
+                "product": "edrawings:model:definition#0"
+              }
+            }
+          ]
         },
         {
           "definition": {
@@ -102,7 +109,14 @@
           "name": "axis99",
           "native_options": {},
           "source_settings": {},
-          "targets": []
+          "targets": [
+            {
+              "entity": {
+                "kind": "product",
+                "product": "edrawings:model:definition#0"
+              }
+            }
+          ]
         }
       ],
       "point_clouds": [],
