@@ -1438,7 +1438,7 @@ fn scan_one_design_bulkstream(
         return Ok(None);
     };
     let body_map = crate::design::decode::body::body_bindings(bytes, &metadata)?;
-    let body_appearances = collect_body_appearances(bytes, &metadata)?;
+    let mut body_appearances = collect_body_appearances(bytes, &metadata)?;
     let occurrence_appearances = occurrences::read_stream(stream_name, bytes, &metadata)?;
     let presentations = crate::design::decode::presentation::scan_body_presentations(
         scan,
@@ -1446,6 +1446,16 @@ fn scan_one_design_bulkstream(
         bytes,
         &metadata,
     )?;
+    body_appearances.map_assumed.retain(|(entity, token)| {
+        !presentations.iter().any(|presentation| {
+            presentation.entity_suffix == *entity
+                && matches!(presentation.owner, BodyPresentationOwner::Named { .. })
+                && presentation
+                    .material
+                    .as_ref()
+                    .is_some_and(|material| material.visual_guid == *token)
+        })
+    });
     Ok(Some(ScannedDesignBulkStream {
         stream: stream_name.to_owned(),
         body_map,
@@ -2102,7 +2112,8 @@ struct BodyAppearances {
     /// The members of `set` that only the record of another body gives.
     owner_assumed: Vec<(u64, DesignVisualToken)>,
     /// The appearances of a record that the body map alone, or a browser node
-    /// of a form that is not settled, joins to a body.
+    /// of a form that is not settled, joins to a body, without those of a named
+    /// owner.
     map_assumed: Vec<(u64, DesignVisualToken)>,
 }
 

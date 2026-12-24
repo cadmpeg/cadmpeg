@@ -372,16 +372,18 @@ fn a_scope_with_the_guid_of_a_record_is_no_browser_node() {
 }
 
 /// No registered browser node has the GUID, and the members of one follow it in
-/// another record.
+/// another record. The owner header and the scene node of a record of type
+/// version `19` name its body, whatever the GUID names.
 #[test]
 fn a_guid_with_the_members_of_a_browser_node_names_a_body_by_assumption() {
     for library in LIBRARIES {
-        for version in [18, 19, 20] {
-            let unsettled = usize::from(version == 20);
-            for (entity, expected) in [
-                (985, (vec![BODY_VISUAL.to_owned()], 0, unsettled, 1)),
-                (1, (Vec::new(), 1, 0, 0)),
-            ] {
+        let bound = || vec![BODY_VISUAL.to_owned()];
+        for (version, own, other) in [
+            (18, (bound(), 0, 0, 1), (Vec::new(), 1, 0, 0)),
+            (19, (bound(), 0, 0, 0), (bound(), 0, 0, 0)),
+            (20, (bound(), 0, 1, 1), (Vec::new(), 1, 0, 0)),
+        ] {
+            for (entity, expected) in [(985, own), (1, other)] {
                 let stated = UnnamedBody {
                     library,
                     version,
