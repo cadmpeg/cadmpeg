@@ -145,13 +145,9 @@ fn stable_edge_slot(edge: &cadmpeg_ir::ids::EdgeId) -> Option<i64> {
         .ok()
 }
 
-/// Resolve a selectorless `EdgeFlange` group from its updated source edges.
-///
-/// An `EdgeFlange` operation preserves the selected source edge as an updated
-/// edge. This fallback is admitted only when each group member has exactly one
-/// such edge and carries no selector or reference-context evidence. A
-/// multi-edge update therefore remains native instead of assigning every
-/// changed boundary edge to the group.
+/// Resolve an `EdgeFlange` group from the evidence of its members, else from
+/// its updated source edges. A member that neither settles stays unresolved
+/// beside the edges of the others.
 fn edge_flange_edges(
     group: &DesignConstructionOperandGroup,
     groups: &[DesignConstructionOperandGroup],
@@ -159,6 +155,7 @@ fn edge_flange_edges(
     identity_operands: &[DesignEdgeIdentityOperand],
     previous_state_id: Option<i64>,
     ctx: &DecodeContext<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<GroupEdges, CodecError> {
     let selection = edge_group(
         group,
@@ -168,50 +165,237 @@ fn edge_flange_edges(
         previous_state_id,
         ctx,
     )?;
-    if selection != GroupEdges::Unread {
-        return Ok(selection);
+    let updated =
+        edge_flange_updated_edges(group, operands, &selection, previous_state_id, ctx, losses)?;
+    match updated {
+        Some(updated) => Ok(updated),
+        None => name_unsettled_members(group, operands, identity_operands, selection, ctx),
     }
-    let Some(previous_state_id) = previous_state_id else {
-        return Ok(selection);
-    };
-    let stream = native_stream(&group.id);
-    let mut members = HashSet::new();
-    let mut candidate_sets = Vec::new();
-    for member in group.members() {
-        if !members.insert(member.value) {
-            return Ok(selection);
-        }
-        let mut matching = operands.iter().filter(|operand| {
-            native_stream(&operand.id) == stream
-                && operand.scope_record_index == group.scope_record_index
-                && operand.record_index() == member.value
-        });
-        let Some(operand) = matching.next() else {
-            return Ok(selection);
-        };
-        if matching.next().is_some() {
-            return Ok(selection);
-        }
-        let Some(candidate) = edge_flange_updated_edge_candidate(operand) else {
-            return Ok(selection);
-        };
-        candidate_sets.push(candidate);
-    }
-    let Some(edges) = unique_bipartite_assignment(&candidate_sets, ctx)? else {
-        return Ok(selection);
-    };
-    if edges.is_empty() {
-        return Ok(selection);
-    }
-    Ok(GroupEdges::state(previous_state_id, edges))
 }
 
-fn edge_flange_updated_edge_candidate(operand: &DesignEdgeOperand) -> Option<Vec<i64>> {
-    if !operand.recipe_references.is_empty()
-        || !operand.recipe_selectors.is_empty()
-        || !operand.recipe_reference_contexts.is_empty()
-        || operand.local_topology_references.is_some()
+/// Resolve a selectorless `EdgeFlange` group from its updated source edges.
+///
+/// An `EdgeFlange` operation preserves the selected source edge as an updated
+/// edge. This fallback is admitted only when no member carries names that a zero
+/// discriminator closes, and each member whose names select no edge has exactly
+/// one such edge and carries no selector evidence. A member whose discriminated
+/// names select an edge keeps it, also beside a member without names. A
+/// multi-edge update therefore remains native instead of assigning every
+/// changed boundary edge to the group. An updated edge beside names that select
+/// none is an assumption, which a loss states for each such member.
+fn edge_flange_updated_edges(
+    group: &DesignConstructionOperandGroup,
+    operands: &[DesignEdgeOperand],
+    selection: &GroupEdges,
+    previous_state_id: Option<i64>,
+    ctx: &DecodeContext<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<Option<GroupEdges>, CodecError> {
+    // The edges that the names select for fewer than all members.
+    let named: &[i64] = match selection {
+        GroupEdges::Unread => &[],
+        GroupEdges::State {
+            slots, unresolved, ..
+        } if !unresolved.is_empty() || slots.len() < group.members().len() => slots,
+        _ => return Ok(None),
+    };
+    let Some(previous_state_id) = previous_state_id else {
+        return Ok(None);
+    };
+    let mut record_indices = HashSet::new();
+    let mut members = Vec::new();
+    for member in group.members() {
+        if !record_indices.insert(member.value) {
+            return Ok(None);
+        }
+        let Some(operand) = sole_group_operand(group, member.value, operands) else {
+            return Ok(None);
+        };
+        members.push(operand);
+    }
+    let mut candidate_sets = Vec::new();
+    let mut assumed = Vec::new();
+    for (operand, selected) in members
+        .iter()
+        .zip(named_member_edges(&members, named, ctx)?)
     {
+        let discriminated =
+            crate::records::dimensions::stores_discriminator(&operand.recipe_references);
+        let edge = match selected {
+            Some(edge) if discriminated => edge,
+            _ => {
+                let Some(edge) = edge_flange_updated_edge_candidate(operand, discriminated) else {
+                    return Ok(None);
+                };
+                if discriminated {
+                    assumed.push((operand, edge));
+                }
+                edge
+            }
+        };
+        candidate_sets.push(vec![edge]);
+    }
+    let Some(edges) = unique_bipartite_assignment(&candidate_sets, ctx)? else {
+        return Ok(None);
+    };
+    if edges.is_empty() || named.iter().any(|edge| !edges.contains(edge)) {
+        return Ok(None);
+    }
+    let updated = GroupEdges::state(previous_state_id, edges);
+    if assumed.is_empty() {
+        return Ok(Some(updated));
+    }
+    for (operand, edge) in assumed {
+        let names = if named_faces_miss_edge(operand, edge) {
+            "the names of its recipe select no edge, and no face that they join bounds this edge"
+        } else {
+            "the names of its recipe select no edge"
+        };
+        let note = crate::loss::F3dLossCode::HistoricalEdgeSelectionUpdatedEdgeAssumed.note(format!(
+            "Operand {} is read with the assumption that the one boundary edge that the flange updates is the selected edge; {names}.",
+            operand.id
+        ));
+        if !losses.contains(&note) {
+            losses.push(note);
+        }
+    }
+    Ok(Some(updated.assumed()))
+}
+
+/// By member, the edge that its names select, alone or in the one assignment of
+/// the group to the edges `named`.
+fn named_member_edges(
+    members: &[&DesignEdgeOperand],
+    named: &[i64],
+    ctx: &DecodeContext<'_>,
+) -> Result<Vec<Option<i64>>, CodecError> {
+    let mut edges = members
+        .iter()
+        .map(|operand| resolved_edge_operand(operand))
+        .collect::<Vec<_>>();
+    let assigned = unique_edge_group_assignment(members, ctx)?;
+    let Some(assigned) = assigned.filter(|assigned| assigned.as_slice() == named) else {
+        return Ok(edges);
+    };
+    let mut assigned = assigned.into_iter();
+    for (operand, edge) in members.iter().zip(&mut edges) {
+        if edge.is_some() || !contributes_context_only(operand) {
+            *edge = assigned.next();
+        }
+    }
+    Ok(edges)
+}
+
+/// Whether the recipe of `operand` holds no proof that assigns it an edge.
+fn contributes_context_only(operand: &DesignEdgeOperand) -> bool {
+    edge_group_assignment_candidates(
+        &operand.recipe_selectors,
+        edge_operand_reference_edge_sets(operand),
+    ) == Some(EdgeAssignmentCandidates::Context)
+}
+
+/// The one edge operand of the scope of `group` at the record `member`.
+fn sole_group_operand<'a>(
+    group: &DesignConstructionOperandGroup,
+    member: u32,
+    operands: &'a [DesignEdgeOperand],
+) -> Option<&'a DesignEdgeOperand> {
+    let stream = native_stream(&group.id);
+    let mut matching = operands.iter().filter(|operand| {
+        native_stream(&operand.id) == stream
+            && operand.scope_record_index == group.scope_record_index
+            && operand.record_index() == member
+    });
+    let operand = matching.next()?;
+    matching.next().is_none().then_some(operand)
+}
+
+/// Name the members that contribute no edge to a `selection` with fewer edges
+/// than members. Members that share one edge all contribute it. A set that is
+/// neither the assignment of the member evidence nor made of edges that members
+/// state alone shows no member for its edges, and stays as it is.
+fn name_unsettled_members(
+    group: &DesignConstructionOperandGroup,
+    operands: &[DesignEdgeOperand],
+    identity_operands: &[DesignEdgeIdentityOperand],
+    mut selection: GroupEdges,
+    ctx: &DecodeContext<'_>,
+) -> Result<GroupEdges, CodecError> {
+    let GroupEdges::State {
+        slots, unresolved, ..
+    } = &mut selection
+    else {
+        return Ok(selection);
+    };
+    if !unresolved.is_empty() || slots.len() >= group.members().len() {
+        return Ok(selection);
+    }
+    let Some(members) = group
+        .members()
+        .iter()
+        .map(|member| sole_group_operand(group, member.value, operands))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(selection);
+    };
+    let assigned = unique_edge_group_assignment(&members, ctx)?
+        .is_some_and(|edges| edges.as_slice() == slots.as_slice());
+    let stream = native_stream(&group.id);
+    let identities = |record_index: u32| {
+        identity_operands.iter().filter(move |identity| {
+            native_stream(&identity.id) == stream
+                && identity.scope_record_index == group.scope_record_index
+                && identity.group_record_index == group.record_index
+                && identity.record_index() == record_index
+        })
+    };
+    if !assigned {
+        let own = members
+            .iter()
+            .flat_map(|operand| {
+                resolved_edge_operand(operand).into_iter().chain(
+                    identities(operand.record_index())
+                        .filter_map(|identity| identity.resolved_edge_slot),
+                )
+            })
+            .collect::<HashSet<_>>();
+        if !slots.iter().all(|slot| own.contains(slot)) {
+            return Ok(selection);
+        }
+    }
+    for operand in members {
+        let identified = identities(operand.record_index()).any(|identity| {
+            identity.resolved_edge_slot.is_some() || !identity.resolved_edge_slots.is_empty()
+        });
+        if identified || resolved_edge_operand(operand).is_some() {
+            continue;
+        }
+        let context = if assigned {
+            contributes_context_only(operand)
+        } else {
+            operand.changed_boundary_edge_slots.is_empty()
+        };
+        if context {
+            unresolved.push(operand.id.clone());
+        }
+    }
+    Ok(selection)
+}
+
+/// The one updated boundary edge of an `EdgeFlange` member whose names select no
+/// edge. Names admit it where they are `discriminated`.
+fn edge_flange_updated_edge_candidate(
+    operand: &DesignEdgeOperand,
+    discriminated: bool,
+) -> Option<i64> {
+    if !discriminated
+        && (!operand.recipe_references.is_empty()
+            || !operand.recipe_reference_contexts.is_empty()
+            || operand.local_topology_references.is_some())
+    {
+        return None;
+    }
+    if !operand.recipe_selectors.is_empty() {
         return None;
     }
     let [edge] = operand.updated_boundary_edge_slots.as_slice() else {
@@ -224,7 +408,19 @@ fn edge_flange_updated_edge_candidate(operand: &DesignEdgeOperand) -> Option<Vec
     {
         return None;
     }
-    Some(vec![*edge])
+    Some(*edge)
+}
+
+/// Whether the names of `operand` join faces and none of these faces bounds
+/// `edge`.
+fn named_faces_miss_edge(operand: &DesignEdgeOperand, edge: i64) -> bool {
+    let mut contexts = operand
+        .recipe_reference_contexts
+        .iter()
+        .filter(|context| !context.preceding_faces.is_empty())
+        .peekable();
+    contexts.peek().is_some()
+        && !contexts.any(|context| context.changed_reference_edge_slots.contains(&edge))
 }
 
 #[derive(Clone, Copy)]

@@ -1,4 +1,4 @@
-use crate::design::decode::property_block::{Property, PropertyBlock, PropertyValue};
+use crate::bytes::property_block::{Property, PropertyBlock, PropertyValue};
 use crate::design::decode::text::{fixed_guid_end, fixed_relaxed_guid_text, fixed_utf16_ascii_eq};
 use crate::layout::base_feature_class_377_prefix as class_377;
 use crate::layout::base_feature_class_452_262_compact as class_452_compact;

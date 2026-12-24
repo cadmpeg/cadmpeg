@@ -43,6 +43,7 @@ fn draft_edge_groups_require_an_explicit_parting_tool_or_fixed_edge_reference() 
                 flags: Some(DesignDraftFlags {
                     parting: Some(DesignDraftParting {
                         form: 3,
+                        moving_direction: None,
                         mode: 1,
                         prefix_scalars: [cadmpeg_ir::scalar::FiniteReal::new(0.5).unwrap(); 2],
                         boundary_flag: false,
@@ -160,6 +161,37 @@ fn native_with_scope(
         .unwrap();
     native.design_parameter_scopes = vec![scope];
     native
+}
+
+/// The one construction group of a mesh plane cut selects its plane.
+#[test]
+fn a_mesh_plane_cut_admits_the_group_of_its_plane_alone() {
+    use crate::records::feature::mesh_operation::{
+        DesignMeshOperation, DesignMeshSettings, PLANE_CUT_KIND,
+    };
+    use crate::records::feature::scope::DesignFeatureKind;
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    for (plane_group, admitted) in [(None, false), (Some(100), true), (Some(99), false)] {
+        let mut native =
+            native_with_scope(DesignFeatureKind::native(PLANE_CUT_KIND), vec![100, 101]);
+        assert!(group_findings(&native).is_empty());
+        native.design_parameter_scopes[0].mesh_operation = Some(DesignMeshOperation {
+            prefix_word: None,
+            input_geometry: None,
+            output_geometry: None,
+            settings: DesignMeshSettings::PlaneCut {
+                cut: 0,
+                matrix: [FiniteReal::ZERO; 16],
+                fill: 0,
+                side: 0,
+                plane_group,
+                output_group: None,
+            },
+            deviations: Vec::new(),
+        });
+        assert_eq!(group_findings(&native).is_empty(), admitted);
+    }
 }
 
 /// The group findings for `native` beside an empty document.

@@ -894,20 +894,7 @@ fn transfer_primitive_appearance(
         physical_token: None,
         schema: Some(format!("FCStd ViewProvider {label} style")),
         category: None,
-        base_color: Some(Color::from_rgba8(
-            u8::try_from((packed_color >> 24) & 0xff).map_err(|_| {
-                CodecError::Malformed("GUI color channel exceeds byte range".into())
-            })?,
-            u8::try_from((packed_color >> 16) & 0xff).map_err(|_| {
-                CodecError::Malformed("GUI color channel exceeds byte range".into())
-            })?,
-            u8::try_from((packed_color >> 8) & 0xff).map_err(|_| {
-                CodecError::Malformed("GUI color channel exceeds byte range".into())
-            })?,
-            u8::try_from(packed_color & 0xff).map_err(|_| {
-                CodecError::Malformed("GUI color channel exceeds byte range".into())
-            })?,
-        )),
+        base_color: Some(decode_color(packed_color, None)?),
         textures: Vec::new(),
         properties: admitted_size
             .map(|width| [(property, width)].into())
@@ -3388,13 +3375,11 @@ fn transfer_shape_appearances(
         };
         let group = displayed_shape_topology(object_id, &lookups.shapes, "Face")?;
         let mapped_count = group.len().max(lookups.unbound_count(object_id, "Face"));
-        if materials.len() == 1 {
-            retired.retire(object_appearance_id(&provider_key)?);
-        } else {
-            if mapped_count == 0 {
-                continue;
-            }
-            if materials.len() != mapped_count {
+        match ListSpread::of(materials.len(), mapped_count) {
+            Some(ListSpread::Uniform) => retired.retire(object_appearance_id(&provider_key)?),
+            _ if mapped_count == 0 => continue,
+            Some(ListSpread::OneEach) => {}
+            None => {
                 push_gui_appearance_loss(
                     losses,
                     FreecadLossCode::AppearanceTopologyColorCountMismatch,
@@ -3444,14 +3429,23 @@ fn transfer_shape_appearances(
                     });
                 }
             } else if let Some(faces) = group.get(index) {
-                bind_material_faces(
+                bind_subelements(
                     ir,
                     &lookups.topology,
                     plan,
-                    &retired,
-                    faces,
-                    &appearance_id,
-                    (&provider_key, object_id),
+                    ElementBinding {
+                        kind: TopologyColorKind::Face,
+                        appearance: &appearance_id,
+                        object_id,
+                    },
+                    faces.iter().copied(),
+                    |plan, _| {
+                        let bound = ir.model.appearance_bindings.len();
+                        let index = bound + retired.live_bindings(plan);
+                        binding_id(format_args!(
+                            "fcstd:appearance:binding#shape-material:{provider_key}:{index}"
+                        ))
+                    },
                 )?;
             }
         }
@@ -3803,32 +3797,78 @@ fn material_appearance(
     })
 }
 
-fn bind_material_faces(
+/// How a list of a view provider covers the subelements of its shape.
+#[derive(Clone, Copy)]
+enum ListSpread {
+    /// The one value is for every subelement.
+    Uniform,
+    /// Each value is for the subelement at its position.
+    OneEach,
+}
+
+impl ListSpread {
+    /// The spread of `count` values over `subelements`, or `None` where the
+    /// counts do not match.
+    fn of(count: usize, subelements: usize) -> Option<Self> {
+        if count == 1 {
+            Some(Self::Uniform)
+        } else {
+            (count == subelements).then_some(Self::OneEach)
+        }
+    }
+}
+
+/// What a view provider binds to the subelements of its shape.
+#[derive(Clone, Copy)]
+struct ElementBinding<'a> {
+    kind: TopologyColorKind,
+    appearance: &'a AppearanceId,
+    object_id: &'a str,
+}
+
+/// Binds an appearance to each subelement of `names` that the model holds,
+/// once, under the identity that `id` gives. Returns whether it bound one.
+fn bind_subelements<'n>(
     ir: &CadIr,
     topology: &TopologyIndex<'_>,
     plan: &mut AppearancePlan,
-    retired: &Retired,
-    topology_ids: &[&str],
-    appearance_id: &AppearanceId,
-    provider: (&IdentityKey, &str),
-) -> Result<(), CodecError> {
-    let (provider_key, object_id) = provider;
-    let mut bound = HashSet::new();
-    for &topology_id in topology_ids {
-        if !bound.insert(topology_id) {
+    binding: ElementBinding<'_>,
+    names: impl Iterator<Item = &'n str>,
+    id: impl Fn(&AppearancePlan, &str) -> Result<AppearanceBindingId, CodecError>,
+) -> Result<bool, CodecError> {
+    let ElementBinding {
+        kind,
+        appearance,
+        object_id,
+    } = binding;
+    let start = plan.bindings.len();
+    let mut seen = HashSet::<_, FastBuildHasher>::default();
+    for name in names {
+        if !seen.insert(name) {
             continue;
         }
-        let Some(index) = topology.faces.position(topology_id) else {
+        let target = match kind {
+            TopologyColorKind::Face => topology
+                .faces
+                .position(name)
+                .map(|index| AppearanceTarget::Face(ir.geometry.faces[index].id.clone())),
+            TopologyColorKind::Edge => topology
+                .edges
+                .position(name)
+                .map(|index| AppearanceTarget::Edge(ir.geometry.edges[index].id.clone())),
+            TopologyColorKind::Vertex => topology
+                .vertices
+                .position(name)
+                .map(|index| AppearanceTarget::Vertex(ir.geometry.vertices[index].id.clone())),
+        };
+        let Some(target) = target else {
             continue;
         };
-        let face = ir.geometry.faces[index].id.clone();
-        let binding_index = ir.model.appearance_bindings.len() + retired.live_bindings(plan);
+        let id = id(plan, name)?;
         plan.bindings.push(AppearanceBinding {
-            id: binding_id(format_args!(
-                "fcstd:appearance:binding#shape-material:{provider_key}:{binding_index}"
-            ))?,
-            target: AppearanceTarget::Face(face).into(),
-            appearance: appearance_id.clone(),
+            id,
+            target: target.into(),
+            appearance: appearance.clone(),
             precedence: None,
             source_entity_id: Some(object_id.to_owned()),
             visible: None,
@@ -3836,7 +3876,7 @@ fn bind_material_faces(
             native_ref: None,
         });
     }
-    Ok(())
+    Ok(plan.bindings.len() > start)
 }
 
 #[derive(Clone, Copy)]
@@ -3917,7 +3957,7 @@ fn transfer_topology_colors(
     if mapped_count == 0 {
         return Ok(());
     }
-    if count != 1 && mapped_count != count {
+    let Some(spread) = ListSpread::of(count, mapped_count) else {
         push_gui_appearance_loss(
             losses,
             FreecadLossCode::AppearanceTopologyColorCountMismatch,
@@ -3928,7 +3968,7 @@ fn transfer_topology_colors(
             provenance,
         );
         return Ok(());
-    }
+    };
     let default_appearance = match kind {
         TopologyColorKind::Face => None,
         TopologyColorKind::Edge => Some(edge_appearance_id(provider_key)?),
@@ -3961,58 +4001,30 @@ fn transfer_topology_colors(
     }
     for (index, packed) in colors.into_iter().enumerate() {
         let appearance_id = topology_appearance_id(kind, provider_key, index)?;
-        let uniform_names = (count == 1)
-            .then_some(&group)
-            .into_iter()
-            .flat_map(|groups| groups.iter().flatten());
-        let indexed_names = group
-            .get(index)
-            .filter(|_| count != 1)
-            .into_iter()
-            .flatten();
-        let mut emit_appearance = unbound > 0;
-        let mut bound_topology = HashSet::<_, FastBuildHasher>::default();
-        for &topology_id in uniform_names.chain(indexed_names) {
-            if !bound_topology.insert(topology_id) {
-                continue;
-            }
-            let target = match kind {
-                TopologyColorKind::Face => lookups
-                    .topology
-                    .faces
-                    .position(topology_id)
-                    .map(|index| AppearanceTarget::Face(ir.geometry.faces[index].id.clone())),
-                TopologyColorKind::Edge => lookups
-                    .topology
-                    .edges
-                    .position(topology_id)
-                    .map(|index| AppearanceTarget::Edge(ir.geometry.edges[index].id.clone())),
-                TopologyColorKind::Vertex => lookups
-                    .topology
-                    .vertices
-                    .position(topology_id)
-                    .map(|index| AppearanceTarget::Vertex(ir.geometry.vertices[index].id.clone())),
-            };
-            let Some(target) = target else {
-                continue;
-            };
-            emit_appearance = true;
-            let topology_key = crate::native::id_key(topology_id);
-            let kind_key = topology_binding_kind(kind);
-            plan.bindings.push(AppearanceBinding {
-                id: binding_id(format_args!(
+        let names = match spread {
+            ListSpread::Uniform => &group[..],
+            ListSpread::OneEach => group.get(index..=index).unwrap_or_default(),
+        };
+        let kind_key = topology_binding_kind(kind);
+        let bound = bind_subelements(
+            ir,
+            &lookups.topology,
+            plan,
+            ElementBinding {
+                kind,
+                appearance: &appearance_id,
+                object_id,
+            },
+            names.iter().flatten().copied(),
+            |_, topology_id| {
+                let topology_key = crate::native::id_key(topology_id);
+                binding_id(format_args!(
                     "fcstd:appearance:binding#{kind_key}:{provider_key}:{}:{topology_key}",
                     index + 1,
-                ))?,
-                target: target.into(),
-                appearance: appearance_id.clone(),
-                precedence: None,
-                source_entity_id: Some(object_id.to_owned()),
-                visible: None,
-                channels: BTreeMap::new(),
-                native_ref: None,
-            });
-        }
+                ))
+            },
+        )?;
+        let emit_appearance = unbound > 0 || bound;
         if emit_appearance {
             plan.appearances.push(Appearance {
                 id: appearance_id,
@@ -4027,20 +4039,7 @@ fn transfer_topology_colors(
                 physical_token: None,
                 schema: Some(kind.schema().into()),
                 category: None,
-                base_color: Some(Color::from_rgba8(
-                    u8::try_from((packed >> 24) & 0xff).map_err(|_| {
-                        CodecError::Malformed("GUI color channel exceeds byte range".into())
-                    })?,
-                    u8::try_from((packed >> 16) & 0xff).map_err(|_| {
-                        CodecError::Malformed("GUI color channel exceeds byte range".into())
-                    })?,
-                    u8::try_from((packed >> 8) & 0xff).map_err(|_| {
-                        CodecError::Malformed("GUI color channel exceeds byte range".into())
-                    })?,
-                    u8::try_from(packed & 0xff).map_err(|_| {
-                        CodecError::Malformed("GUI color channel exceeds byte range".into())
-                    })?,
-                )),
+                base_color: Some(decode_color(packed, None)?),
                 textures: Vec::new(),
                 properties: inherited_properties.clone(),
             });
@@ -4049,30 +4048,15 @@ fn transfer_topology_colors(
     Ok(())
 }
 
+/// The color of a packed `0xRRGGBBAA` value. A stated `transparency` replaces
+/// the packed opacity.
 fn decode_color(value: u32, transparency: Option<f32>) -> Result<Color, CodecError> {
-    Color::new(
-        f64::from(
-            u8::try_from((value >> 24) & 0xff).map_err(|_| {
-                CodecError::Malformed("GUI color channel exceeds byte range".into())
-            })?,
-        ) / 255.0,
-        f64::from(
-            u8::try_from((value >> 16) & 0xff).map_err(|_| {
-                CodecError::Malformed("GUI color channel exceeds byte range".into())
-            })?,
-        ) / 255.0,
-        f64::from(
-            u8::try_from((value >> 8) & 0xff).map_err(|_| {
-                CodecError::Malformed("GUI color channel exceeds byte range".into())
-            })?,
-        ) / 255.0,
-        transparency.map_or(
-            f64::from(u8::try_from(value & 0xff).map_err(|_| {
-                CodecError::Malformed("GUI color channel exceeds byte range".into())
-            })?) / 255.0,
-            |value| 1.0 - f64::from(value),
-        ),
-    )
+    let [r, g, b, a] = value.to_be_bytes();
+    let color = Color::from_rgba8(r, g, b, a);
+    match transparency {
+        None => Some(color),
+        Some(transparency) => color.with_alpha(1.0 - f64::from(transparency)),
+    }
     .ok_or_else(|| CodecError::Malformed("GUI color components must be in [0, 1]".into()))
 }
 

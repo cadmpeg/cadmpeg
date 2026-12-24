@@ -5,7 +5,8 @@ use cadmpeg_core::decode::ResourceLimit;
 
 use super::admission::EvaluationAdmission;
 use super::decode::curve_point_solved;
-use super::{bounded_curve_domain, curve_tangent_solved, finite_or_refusal};
+use super::edge_range::bounded_domain;
+use super::{curve_tangent_solved, finite_or_refusal};
 use crate::geometry::{Curve, SolvedCurveGeometry};
 use crate::topology::Edge;
 use crate::units::{FinitePoint3, UnitVector3};
@@ -18,7 +19,7 @@ pub fn edge_interval(edge: &Edge, curve: &Curve) -> Option<[f64; 2]> {
     let closes = edge.ends.as_ref().is_none_or(|ends| ends.start == ends.end);
     edge.param_range()
         .map(crate::units::FiniteVector::get)
-        .or_else(|| bounded_curve_domain(curve))
+        .or_else(|| bounded_domain(curve))
         .or_else(|| {
             let range = curve.geometry.solved()?.closed_traversal_range()?;
             closes.then(|| range.endpoints())

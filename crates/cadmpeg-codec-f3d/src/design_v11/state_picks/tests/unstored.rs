@@ -275,7 +275,7 @@ fn assert_a_blend_without_a_stored_entering_state_gives_up_its_edges(later: usiz
         "{fixture:?}"
     );
     let mut marks = vec![Mark {
-        feature: id("fillet"),
+        owner: MarkOwner::Feature(id("fillet")),
         field: "value.sets.0.edges.picks.value.resolved.0.resolved".to_owned(),
         exactness: Exactness::Inferred,
     }];

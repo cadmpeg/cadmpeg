@@ -348,47 +348,76 @@ fn absent_or_unknown_hem_alignment_refuses_as_a_native_form() {
     }
 }
 
-#[test]
-fn sheet_metal_extrusion_second_direction_follows_its_own_flag() {
-    for reversed in [false, true] {
-        for opposite in [false, true] {
-            let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
-                if path.ends_with("/features.json") {
-                    value["features"][1]["featureType"] = json!("sheetMetalStart");
-                    value["features"][1]["parameters"] = json!([
-                        {"parameterId":"sketchCurves","queries":[
-                            {"btType":"BTMIndividualSketchRegionQuery-140","featureId":"Base sketch"}]},
-                        {"parameterId":"process","value":"EXTRUDE"},
-                        {"parameterId":"oppositeDirection","value":false},
-                        {"parameterId":"oppositeExtrudeDirection","value":reversed},
-                        {"parameterId":"symmetric","value":false},
-                        {"parameterId":"endBound","value":"BLIND"},
-                        {"parameterId":"depth","expression":"20 mm"},
-                        {"parameterId":"hasSecondDirection","value":true},
-                        {"parameterId":"secondDirectionBound","value":"BLIND"},
-                        {"parameterId":"secondDirectionDepth","expression":"10 mm"},
-                        {"parameterId":"secondDirectionOppositeDirection","value":opposite},
-                        {"parameterId":"thickness","expression":"1 mm"}
-                    ]);
-                }
-            });
-            let result = review::decode(&bytes);
-            let operation = review::design_operation(result.ir(), "Plate");
-            assert_eq!(
-                operation["kind"],
-                "sheet_metal",
-                "{reversed} {opposite}: {:?}",
-                result.report().losses
-            );
-            let span = &operation["value"]["kind"]["value"]["extent"];
-            let second = if opposite == reversed { 10.0 } else { -10.0 };
-            assert_eq!(
-                span["start"],
-                json!({"kind":"amount","value":{"kind":"literal","value":second}}),
-                "{reversed} {opposite}"
+fn extruded_wall_extent(rows: &[(&str, Value)]) -> Value {
+    let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+        if path.ends_with("/features.json") {
+            let feature = &mut value["features"][1];
+            feature["featureType"] = json!("sheetMetalStart");
+            feature["parameters"] = json!([
+                {"parameterId":"sketchCurves","queries":[
+                    {"btType":"BTMIndividualSketchRegionQuery-140","featureId":"Base sketch"}]},
+                {"parameterId":"process","value":"EXTRUDE"},
+                {"parameterId":"oppositeDirection","value":false},
+                {"parameterId":"depth","expression":"20 mm"},
+                {"parameterId":"secondDirectionDepth","expression":"10 mm"},
+                {"parameterId":"thickness","expression":"1 mm"}
+            ]);
+            feature["parameters"].as_array_mut().unwrap().extend(
+                rows.iter()
+                    .map(|(key, value)| json!({"parameterId":key,"value":value})),
             );
         }
+    });
+    let result = review::decode(&bytes);
+    let operation = review::design_operation(result.ir(), "Plate");
+    assert_eq!(
+        operation["kind"],
+        "sheet_metal",
+        "{rows:?}: {:?}",
+        result.report().losses
+    );
+    operation["value"]["kind"]["value"]["extent"].clone()
+}
+
+#[test]
+fn both_ends_of_a_sheet_metal_extrusion_lie_along_the_profile_normal() {
+    let at = |value: f64| json!({"kind":"amount","value":{"kind":"literal","value":value}});
+    for (reversed, opposite, start, end) in [
+        (false, false, 10.0, 20.0),
+        (false, true, -10.0, 20.0),
+        (true, false, 20.0, -10.0),
+        (true, true, 20.0, 10.0),
+    ] {
+        let extent = extruded_wall_extent(&[
+            ("oppositeExtrudeDirection", json!(reversed)),
+            ("symmetric", json!(false)),
+            ("endBound", json!("BLIND")),
+            ("hasSecondDirection", json!(true)),
+            ("secondDirectionBound", json!("BLIND")),
+            ("secondDirectionOppositeDirection", json!(opposite)),
+        ]);
+        assert_eq!(extent["start"], at(start), "{reversed} {opposite}");
+        assert_eq!(extent["end"], at(end), "{reversed} {opposite}");
     }
+}
+
+#[test]
+fn a_turned_sheet_metal_extrusion_runs_against_the_profile_normal() {
+    let extent = |symmetric: bool, bound: &str| {
+        extruded_wall_extent(&[
+            ("oppositeExtrudeDirection", json!(true)),
+            ("symmetric", json!(symmetric)),
+            ("endBound", json!(bound)),
+            ("hasSecondDirection", json!(false)),
+        ])
+    };
+    let through = extent(false, "THROUGH_ALL");
+    assert_eq!(through["start"], json!({"kind":"through_all"}));
+    assert_eq!(through["end"], json!({"kind":"at_origin"}));
+    assert_eq!(
+        extent(true, "BLIND")["amount"],
+        json!({"kind":"literal","value":20.0})
+    );
 }
 
 fn corner_break(blend: &str) -> Vec<Value> {

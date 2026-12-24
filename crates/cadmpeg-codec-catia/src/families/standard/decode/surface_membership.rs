@@ -8,6 +8,7 @@ use super::{
     NURBS_SURFACE_REFINEMENT_ITERATIONS, NURBS_SURFACE_SEEDS_PER_SPAN,
 };
 use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
+use cadmpeg_ir::geometry::nurbs::bezier::{homogeneous_spans, split};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::{Point2, Point3};
 
@@ -418,7 +419,6 @@ fn patch_box_distance(patch: &HomogeneousPatch, target: [f64; 3]) -> Option<BoxD
 
 /// Decompose a non-periodic positive-weight surface into Bezier patches.
 fn homogeneous_patches(surface: &NurbsSurface) -> Option<Vec<HomogeneousPatch>> {
-    use cadmpeg_ir::geometry::nurbs::bezier::homogeneous_spans;
     use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
 
     if surface.u_periodic() || surface.v_periodic() {
@@ -511,30 +511,12 @@ fn homogeneous_patches(surface: &NurbsSurface) -> Option<Vec<HomogeneousPatch>> 
     Some(patches)
 }
 
-/// Split one homogeneous Bezier polygon at its parameter midpoint.
-fn split_polygon(controls: &[[f64; 4]]) -> [Vec<[f64; 4]>; 2] {
-    let mut work = controls.to_vec();
-    let mut left = Vec::with_capacity(work.len());
-    let mut right = Vec::with_capacity(work.len());
-    while let (Some(&first), Some(&last)) = (work.first(), work.last()) {
-        left.push(first);
-        right.push(last);
-        for index in 0..work.len() - 1 {
-            work[index] =
-                std::array::from_fn(|axis| 0.5 * (work[index][axis] + work[index + 1][axis]));
-        }
-        work.pop();
-    }
-    right.reverse();
-    [left, right]
-}
-
 fn split_patch_u(patch: &HomogeneousPatch) -> [HomogeneousPatch; 2] {
     let columns = patch.first().map_or(0, Vec::len);
     let mut halves = [vec![Vec::new(); patch.len()], vec![Vec::new(); patch.len()]];
     for v in 0..columns {
         let column: Vec<[f64; 4]> = patch.iter().map(|row| row[v]).collect();
-        for (half, polygon) in halves.iter_mut().zip(split_polygon(&column)) {
+        for (half, polygon) in halves.iter_mut().zip(split(&column, 0.5)) {
             for (row, control) in half.iter_mut().zip(polygon) {
                 row.push(control);
             }
@@ -549,7 +531,7 @@ fn split_patch_v(patch: &HomogeneousPatch) -> [HomogeneousPatch; 2] {
         Vec::with_capacity(patch.len()),
     ];
     for row in patch {
-        for (half, polygon) in halves.iter_mut().zip(split_polygon(row)) {
+        for (half, polygon) in halves.iter_mut().zip(split(row, 0.5)) {
             half.push(polygon);
         }
     }

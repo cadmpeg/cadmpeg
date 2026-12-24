@@ -87,9 +87,6 @@ pub(crate) enum FreecadLossCode {
     FeatureArrayCopiesUnstated,
     /// The numbers of a `Draft` array do not state the layout of its copies.
     FeatureArrayLayoutUnstated,
-    /// The copies of a polar `Draft` array of 360 degrees are read as equal
-    /// steps of a full turn.
-    FeatureArrayFullTurnAssumed,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
     /// A sheet metal object cannot be stated in the design layer.
@@ -232,6 +229,12 @@ pub(crate) enum FreecadLossCode {
     /// A sketch relation states a curve for a point whose position the curve
     /// does not store.
     DesignSketchLocusUnplaced,
+    /// A text that a step takes as its profile is a sketch of the curves of
+    /// its stored outline. The text and its font are not editable.
+    DesignTextOutlineAsCurves,
+    /// The stored outline of a text that a step takes as its profile does not
+    /// make a sketch; the text keeps its native kind.
+    DesignTextOutlineUnstated,
     /// A manufacturing operand is stored and no process field states it.
     ProcessOperandNotTransferred,
 }
@@ -282,7 +285,6 @@ impl FreecadLossCode {
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
             Self::FeatureArrayCopiesUnstated => "feature.array-copies-unstated",
             Self::FeatureArrayLayoutUnstated => "feature.array-layout-unstated",
-            Self::FeatureArrayFullTurnAssumed => "feature.array-full-turn-assumed",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureSheetMetalNotTransferred => "feature.sheet-metal-not-transferred",
             Self::FeatureOutputNotStated => "feature.output-not-stated",
@@ -341,6 +343,8 @@ impl FreecadLossCode {
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
+            Self::DesignTextOutlineAsCurves => "design.text-outline-as-curves",
+            Self::DesignTextOutlineUnstated => "design.text-outline-unstated",
             Self::ProcessOperandNotTransferred => "process.operand-not-transferred",
         }
     }
@@ -402,7 +406,6 @@ impl FreecadLossCode {
             | Self::FeatureOperandNotTransferred
             | Self::FeatureArrayCopiesUnstated
             | Self::FeatureArrayLayoutUnstated
-            | Self::FeatureArrayFullTurnAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated
             | Self::AssemblyPlacementAliasNoncanonical
@@ -436,6 +439,8 @@ impl FreecadLossCode {
             | Self::DesignSketchEntityNative
             | Self::DesignSketchRelationNative
             | Self::DesignSketchLocusUnplaced
+            | Self::DesignTextOutlineAsCurves
+            | Self::DesignTextOutlineUnstated
             | Self::ProcessOperandNotTransferred => Severity::Warning,
         }
     }
@@ -479,7 +484,6 @@ impl FreecadLossCode {
             | Self::FeatureOperandNotTransferred
             | Self::FeatureArrayCopiesUnstated
             | Self::FeatureArrayLayoutUnstated
-            | Self::FeatureArrayFullTurnAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureSheetMetalNotTransferred
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
@@ -525,7 +529,9 @@ impl FreecadLossCode {
             | Self::DesignSketchOffsetUnbound
             | Self::DesignSketchEntityNative
             | Self::DesignSketchRelationNative
-            | Self::DesignSketchLocusUnplaced => LossTaxonomy::FeatureHistoryRetained,
+            | Self::DesignSketchLocusUnplaced
+            | Self::DesignTextOutlineAsCurves
+            | Self::DesignTextOutlineUnstated => LossTaxonomy::FeatureHistoryRetained,
             Self::ProcessOperandNotTransferred => LossTaxonomy::RecordNotTyped,
             Self::AssemblyPlacementAliasNoncanonical => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
@@ -606,7 +612,6 @@ mod tests {
                 "feature.operand-not-transferred",
                 "feature.array-copies-unstated",
                 "feature.array-layout-unstated",
-                "feature.array-full-turn-assumed",
                 "feature.native-value-omitted",
                 "feature.sheet-metal-not-transferred",
                 "feature.output-not-stated",
@@ -664,6 +669,8 @@ mod tests {
                 "design.sketch-entity-native",
                 "design.sketch-relation-native",
                 "design.sketch-locus-unplaced",
+                "design.text-outline-as-curves",
+                "design.text-outline-unstated",
                 "process.operand-not-transferred",
             ]
         );
