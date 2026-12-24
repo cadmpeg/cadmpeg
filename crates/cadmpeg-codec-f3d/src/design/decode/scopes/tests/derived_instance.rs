@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::design::decode::scopes::derived_instance::construction;
+use crate::design::decode::scopes::derived_instance::{construction, occurrence_step};
 use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignDerivedInstanceConstruction, DesignDerivedInstancePlacement,
 };
@@ -212,58 +212,34 @@ fn competing_relation_frames_do_not_choose_one_carrier() {
 }
 
 #[test]
-fn a_creation_step_must_point_back_to_its_group() {
-    let (bytes, scope, _) = fixture(&[(700, Some(IDENTITY))], None, false);
+fn one_reader_takes_the_step_of_a_scope_and_of_a_group() {
+    let (mut bytes, scope, occurrences) = fixture(&[(700, Some(IDENTITY))], None, false);
     let relation_at = usize::try_from(scope.paired_byte_offset()).unwrap() + 11;
-    let frame = &bytes[relation_at..relation_at + 57];
+    let after_carrier = crate::layout::derived_instance_prefix::REFERENCE_MARKER
+        + crate::layout::derived_instance_reference::LEN;
+    let frame = bytes[relation_at..relation_at + 57].to_vec();
+    let owner_type = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let group_type = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
-    let (relation, flagged) =
-        super::super::derived_instance::group_relation(&ctx, frame, scope.record_index, group_type)
-            .unwrap()
-            .unwrap();
-    assert_eq!(relation.carrier_reference.target, 800);
-    assert!(!flagged);
-    assert!(super::super::derived_instance::group_relation(
-        &ctx,
-        frame,
-        scope.record_index + 1,
-        group_type
-    )
-    .unwrap()
-    .is_none());
-    let mut flagged_form = frame.to_vec();
-    flagged_form.insert(
-        crate::layout::derived_instance_prefix::REFERENCE_MARKER
-            + crate::layout::derived_instance_reference::LEN,
-        1,
-    );
-    let (relation, flagged) = super::super::derived_instance::group_relation(
-        &ctx,
-        &flagged_form,
-        scope.record_index,
-        group_type,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(relation.carrier_reference.target, 800);
-    assert!(flagged);
-    let mut other_form = frame.to_vec();
-    other_form.insert(
-        crate::layout::derived_instance_prefix::REFERENCE_MARKER
-            + crate::layout::derived_instance_reference::LEN,
-        2,
-    );
-    assert!(super::super::derived_instance::group_relation(
-        &ctx,
-        &other_form,
-        scope.record_index,
-        group_type,
-    )
-    .unwrap()
-    .is_none());
+    let read_step = |frame: &[u8], owner| occurrence_step(&ctx, frame, owner, owner_type).unwrap();
+    let step = read_step(&frame, scope.record_index).unwrap();
+    assert_eq!(step.relation.carrier_reference.target, 800);
+    assert!(!step.member_byte);
+    assert_eq!(step.flags, [false; 2]);
+    assert!(read_step(&frame, scope.record_index + 1).is_none());
+    for (byte, stored) in [(1, true), (2, false)] {
+        let mut longer = frame.clone();
+        longer.insert(after_carrier, byte);
+        let step = read_step(&longer, scope.record_index);
+        assert_eq!(step.is_some(), stored);
+        assert!(step.is_none_or(|step| step.member_byte));
+    }
+    bytes[relation_at + after_carrier] = 1;
+    let step = read_step(&bytes[relation_at..relation_at + 57], scope.record_index).unwrap();
+    assert_eq!(step.flags, [true, false]);
+    let construction = read(&bytes, &scope, &occurrences).unwrap();
+    assert_eq!(construction.sources[0].relation, None);
 }
 
 fn fixture(
