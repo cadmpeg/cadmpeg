@@ -84,13 +84,7 @@ impl Homogeneous {
         work: Option<usize>,
     ) -> Option<Self> {
         if let Some(traversal_work) = work {
-            let total = traversal_work.checked_mul(5)?;
-            if !scratch.can_pay(total) {
-                return None;
-            }
-            if total > 0 {
-                scratch.work(total)?;
-            }
+            super::pay_at_once(scratch, traversal_work.checked_mul(5)?)?;
         }
         Some(Self::zero())
     }
@@ -560,20 +554,9 @@ impl LanePass {
                     if let LaneSum::Settled(value) = separated {
                         value
                     } else {
-                        let mut sum = ExactSignedSum::default();
-                        for (row, &u_value) in rows_slice.iter().zip(u_values) {
-                            if u_value == 0.0 {
-                                continue;
-                            }
-                            for (&point, &v_value) in row[columns.clone()].iter().zip(v_values) {
-                                if v_value == 0.0 {
-                                    continue;
-                                }
-                                let coord = [point.x, point.y, point.z, 1.0][axis];
-                                sum.add_factors([u_value, v_value, coord]);
-                            }
-                        }
-                        sum.finish()
+                        exact_pole_sum(rows_slice, &columns, u_values, v_values, |u, v, point| {
+                            [u, v, [point.x, point.y, point.z, 1.0][axis]]
+                        })
                     }
                 }
             };
@@ -597,20 +580,10 @@ impl LanePass {
             *value = match lane {
                 LaneSum::Settled(value) => value,
                 LaneSum::Replay => {
-                    let mut sum = ExactSignedSum::default();
-                    for (row, &u_value) in rows_slice.iter().zip(u_values) {
-                        if u_value == 0.0 {
-                            continue;
-                        }
-                        for (pole, &v_value) in row[columns.clone()].iter().zip(v_values) {
-                            if v_value == 0.0 {
-                                continue;
-                            }
-                            let coord = [pole.point.x, pole.point.y, pole.point.z, 1.0][axis];
-                            sum.add_factors([u_value, v_value, pole.weight.get(), coord]);
-                        }
-                    }
-                    sum.finish()
+                    exact_pole_sum(rows_slice, &columns, u_values, v_values, |u, v, pole| {
+                        let coord = [pole.point.x, pole.point.y, pole.point.z, 1.0][axis];
+                        [u, v, pole.weight.get(), coord]
+                    })
                 }
             };
         }
@@ -683,6 +656,30 @@ impl LanePass {
             constant: self.constant,
         })
     }
+}
+
+/// The exact sum of the factors `factors` gives each pole of the block,
+/// skipping each pole whose blend is zero.
+fn exact_pole_sum<P: Copy, const N: usize>(
+    rows_slice: &[Vec<P>],
+    columns: &std::ops::Range<usize>,
+    u_values: &[f64],
+    v_values: &[f64],
+    factors: impl Fn(f64, f64, P) -> [f64; N],
+) -> Option<ScaledValue> {
+    let mut sum = ExactSignedSum::default();
+    for (row, &u_value) in rows_slice.iter().zip(u_values) {
+        if u_value == 0.0 {
+            continue;
+        }
+        for (&pole, &v_value) in row[columns.clone()].iter().zip(v_values) {
+            if v_value == 0.0 {
+                continue;
+            }
+            sum.add_factors(factors(u_value, v_value, pole));
+        }
+    }
+    sum.finish()
 }
 
 /// The weight lane sum of a polynomial surface patch (`weight == 1.0`).

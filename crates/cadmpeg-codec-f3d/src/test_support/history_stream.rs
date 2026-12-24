@@ -319,6 +319,62 @@ impl DesignScale {
     }
 }
 
+/// A model of one triangular face with a history of three states: the last
+/// inserts the model, the next one changes nothing, and the head updates the
+/// first edge from a revision equal to it but for the change of `archive`.
+pub(crate) fn one_edge_update_smbh(archive: impl FnOnce(&mut OneEdge)) -> Vec<u8> {
+    let scale = DesignScale {
+        states: 1,
+        bodies: 1,
+        faces_per_body: 1,
+        updates_per_state: 0,
+    };
+    let face = scale.body_base(0) + BODY_HEADER_RECORDS;
+    let mut edge = OneEdge {
+        attribute: -1,
+        parameter_end: 1.0,
+    };
+    archive(&mut edge);
+    let mut archived = edge_record_with(
+        edge.attribute,
+        face + FIRST_VERTEX,
+        face + FIRST_VERTEX + 1,
+        edge.parameter_end,
+    );
+    archived.pop();
+    let active = i64::try_from(scale.active_records()).unwrap();
+    let board = |number, changes| vec![BulletinBoard { number, changes }];
+    let mut smbh = scale.active_smbh();
+    HistoryPartition {
+        states: vec![
+            board(
+                2,
+                vec![EntityChange::Update {
+                    old: active,
+                    new: face + FIRST_EDGE,
+                }],
+            ),
+            Vec::new(),
+            board(
+                1,
+                (1..active)
+                    .map(|new| EntityChange::Insert { new })
+                    .collect(),
+            ),
+        ],
+        snapshot: vec![archived],
+    }
+    .append_to(&mut smbh);
+    smbh
+}
+
+/// The fields of an archived edge that a fixture changes.
+pub(crate) struct OneEdge {
+    /// The attribute chain of the edge.
+    pub(crate) attribute: i64,
+    pub(crate) parameter_end: f64,
+}
+
 /// One sheet body of `faces` planar triangular faces, each in the face layout
 /// of `synthetic_geometry_smbh`. Its records are numbered from `base`; face
 /// `f` lies at `(ordinal, f) × FACE_PITCH` in x and y. Each record keeps its
@@ -465,9 +521,14 @@ fn framed(write: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
 
 /// A curveless edge between two vertex slots, with its terminator.
 fn edge_record(start: i64, end: i64, parameter_end: f64) -> Vec<u8> {
+    edge_record_with(-1, start, end, parameter_end)
+}
+
+/// `edge_record` of an edge with the attribute chain `attribute`.
+fn edge_record_with(attribute: i64, start: i64, end: i64, parameter_end: f64) -> Vec<u8> {
     let mut r = Vec::new();
     t_ident(&mut r, "edge");
-    t_ref(&mut r, -1);
+    t_ref(&mut r, attribute);
     t_long(&mut r, -1);
     t_ref(&mut r, -1);
     t_ref(&mut r, start);

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Chamfer set lists named by the prefix of a parameter-owned `Chamfer` scope.
 
+use super::shared_frames::distinct_marked_references;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::ids::native_stream;
@@ -21,7 +23,6 @@ use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::View;
 
 const INDEXED_HEADER_LEN: usize = 11;
-const REFERENCE_LEN: usize = 11;
 const ENTRY_LEN: usize = 10;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
 const CURRENT_RUN: [u8; 2] = [0, 1];
@@ -101,10 +102,10 @@ pub(super) fn chamfer_set_list(
     }
     let count = View::u32_le_at(frame, cursor)?;
     cursor += 4;
-    let set_references = references(frame, &mut cursor, count)?;
+    let set_references = distinct_marked_references(frame, &mut cursor, count)?;
     let group_count = View::u32_le_at(frame, cursor)?;
     cursor += 4;
-    let group_references = references(frame, &mut cursor, group_count)?;
+    let group_references = distinct_marked_references(frame, &mut cursor, group_count)?;
     if View::u32_le_at(frame, cursor)? != ENTITY_GUID_CODE_UNITS {
         return None;
     }
@@ -154,25 +155,6 @@ pub(super) fn set_entry_counts(entry_sets: &[u32], set_count: u32) -> Option<Vec
         *slot = slot.checked_add(1)?;
     }
     counts.iter().all(|count| *count > 0).then_some(counts)
-}
-
-/// `count` consecutive distinct marked references from `cursor`.
-fn references(frame: &[u8], cursor: &mut usize, count: u32) -> Option<Vec<u32>> {
-    let count = usize::try_from(count).ok()?;
-    if count > frame.len() / REFERENCE_LEN {
-        return None;
-    }
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for _ in 0..count {
-        let value = marked_record_reference(frame, *cursor)?;
-        if !seen.insert(value) {
-            return None;
-        }
-        out.push(value);
-        *cursor += REFERENCE_LEN;
-    }
-    Some(out)
 }
 
 /// Dimensional specification a set form stores.
@@ -272,7 +254,7 @@ const SET_FORMS: [SetForm; 5] = [
     },
     SetForm {
         len: compact::LEN,
-        tangent_chain: compact::FLAG,
+        tangent_chain: compact::TANGENT_CHAIN,
         distance_reversed: None,
         spec: SpecForm::EqualDistance,
         owners: [compact::DISTANCE_OWNER_REFERENCE, 0],
@@ -294,18 +276,18 @@ impl SetForm {
             (0, INDEXED_HEADER_LEN),
             (self.tangent_chain, 1),
             (self.kind.0, 4),
-            (self.group, REFERENCE_LEN),
+            (self.group, MARKED_REFERENCE_LEN),
             (self.set_number, 4),
-            (self.auxiliary, REFERENCE_LEN),
-            (self.scope, REFERENCE_LEN),
+            (self.auxiliary, MARKED_REFERENCE_LEN),
+            (self.scope, MARKED_REFERENCE_LEN),
         ];
         fields.extend(
             self.owners
                 .iter()
                 .take(self.owner_count)
-                .map(|at| (*at, REFERENCE_LEN)),
+                .map(|at| (*at, MARKED_REFERENCE_LEN)),
         );
-        fields.extend(self.face_group.map(|at| (at, REFERENCE_LEN)));
+        fields.extend(self.face_group.map(|at| (at, MARKED_REFERENCE_LEN)));
         fields.extend(self.one_byte.map(|at| (at, 1)));
         fields.extend(self.distance_reversed.map(|at| (at, 1)));
         frame.iter().enumerate().all(|(at, byte)| {

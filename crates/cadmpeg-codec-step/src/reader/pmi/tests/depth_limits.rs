@@ -7,6 +7,8 @@ use std::fmt::Write as _;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
 
+use crate::test_support::depth_refusal;
+
 const HEADER: &str = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;";
 const TAIL: &str = "ENDSEC;END-ISO-10303-21;";
 
@@ -81,22 +83,15 @@ fn pmi_datum_id_walk_refuses_depth_limit() {
 
 fn measure_id_refusal(depth_limit: u64) -> CodecError {
     let source = format!("{HEADER}#1=MEASURE_REPRESENTATION_ITEM();{TAIL}");
-    let (exchange, _) =
-        crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
-            .expect("valid measure exchange");
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = depth_limit;
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(b"", &arena, &policy).expect("empty root fits policy");
-    super::super::collect_measure_ids(
-        &crate::parse::Value::Reference(1),
-        &exchange,
-        &mut std::collections::BTreeSet::new(),
-        &mut std::collections::BTreeSet::new(),
-        &ctx,
-    )
-    .expect_err("measure ID walk exceeds the limit")
+    depth_refusal(source.as_bytes(), depth_limit, |exchange, ctx| {
+        super::super::collect_measure_ids(
+            &crate::parse::Value::Reference(1),
+            exchange,
+            &mut std::collections::BTreeSet::new(),
+            &mut std::collections::BTreeSet::new(),
+            ctx,
+        )
+    })
 }
 
 #[test]
@@ -150,28 +145,21 @@ fn pmi_measure_id_walk_refuses_depth_limit() {
 
 fn measure_eval_refusal(depth_limit: u64, record: &str) -> CodecError {
     let source = format!("{HEADER}{record}{TAIL}");
-    let (exchange, _) =
-        crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
-            .expect("valid measure exchange");
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = depth_limit;
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(b"", &arena, &policy).expect("empty root fits policy");
-    let mut losses = Vec::new();
-    let mut measurements = super::super::MeasureContext {
-        length_scale: 1.0,
-        angle_scale: 1.0,
-        losses: &mut losses,
-        measured: BTreeMap::new(),
-    };
-    super::super::measure(
-        &crate::parse::Value::Reference(1),
-        &exchange,
-        &mut measurements,
-        &ctx,
-    )
-    .expect_err("measure evaluation exceeds the limit")
+    depth_refusal(source.as_bytes(), depth_limit, |exchange, ctx| {
+        let mut losses = Vec::new();
+        let mut measurements = super::super::MeasureContext {
+            length_scale: 1.0,
+            angle_scale: 1.0,
+            losses: &mut losses,
+            measured: BTreeMap::new(),
+        };
+        super::super::measure(
+            &crate::parse::Value::Reference(1),
+            exchange,
+            &mut measurements,
+            ctx,
+        )
+    })
 }
 
 #[test]

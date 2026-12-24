@@ -81,6 +81,7 @@ pub(crate) enum SolidEdgeLossCode {
     SketchEmptyMemberAssumed,
     SketchPolynomialAssumed,
     SketchArcDirectionAssumed,
+    SketchEllipticalArcAssumed,
     SketchDeletedMemberAssumed,
     SketchPatternProfileAssumed,
     SketchPatternLinkNotTransferred,
@@ -126,10 +127,15 @@ pub(crate) enum SolidEdgeLossCode {
     AssemblyGroundingUnread,
     AssemblyStorageUnread,
     AssemblyOccurrenceUnread,
+    AssemblyOccurrenceNameUnread,
     AssemblyReferenceTailShifted,
     AssemblyOccurrenceOrderAssumed,
+    AssemblyCollectionFormAssumed,
     AssemblyReferenceUnread,
+    AssemblyInstanceBodyAssumed,
+    AssemblyEmbeddedBodyUnlinked,
     AssemblyVisibilityUnread,
+    AssemblyVisibilityFormAssumed,
     AssemblyPatternUnread,
     SheetMetalRuleUnread,
     SheetMetalBendMethodUnread,
@@ -199,6 +205,7 @@ pub(crate) enum SolidEdgeLossCode {
     BodyDisplayUnread,
     BodyNameAssumed,
     BodyDisplayAssumed,
+    FeatureRoundRadiusAssumed,
 }
 }
 
@@ -547,6 +554,10 @@ impl SolidEdgeLossCode {
                 "assembly.occurrence-order-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::AssemblyCollectionFormAssumed => (
+                "assembly.collection-form-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::AssemblyReferenceTailShifted => (
                 "assembly.reference-tail-shifted",
                 LossTaxonomy::DecodeDiagnostic,
@@ -560,12 +571,28 @@ impl SolidEdgeLossCode {
             Self::AssemblyOccurrenceUnread => {
                 ("assembly.occurrence-unread", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::AssemblyOccurrenceNameUnread => (
+                "assembly.occurrence-name-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::AssemblyReferenceUnread => {
                 ("assembly.reference-unread", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::AssemblyInstanceBodyAssumed => (
+                "assembly.instance-body-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::AssemblyEmbeddedBodyUnlinked => (
+                "assembly.embedded-body-unlinked",
+                LossTaxonomy::RecordNotTyped,
+            ),
             Self::AssemblyVisibilityUnread => (
                 "assembly.visibility-unread",
                 LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyVisibilityFormAssumed => (
+                "assembly.visibility-form-assumed",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::AssemblyOldListAssumed => {
                 ("assembly.old-list-assumed", LossTaxonomy::DecodeDiagnostic)
@@ -650,6 +677,10 @@ impl SolidEdgeLossCode {
             ),
             Self::SketchArcDirectionAssumed => (
                 "sketch.arc-direction-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchEllipticalArcAssumed => (
+                "sketch.elliptical-arc-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::SketchEmptyMemberAssumed => (
@@ -823,6 +854,10 @@ impl SolidEdgeLossCode {
                 ("feature.scale-factor-invalid", LossTaxonomy::RecordNotTyped)
             }
             Self::BodiesPending => ("body.decode-pending", LossTaxonomy::MissingGeometryStream),
+            Self::FeatureRoundRadiusAssumed => (
+                "feature.round-radius-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
         };
         LossNote::new(
             NamespacedLossKind::new(NAMESPACE, code, taxonomy)

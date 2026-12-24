@@ -1,14 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Great-circle pcurves on a sphere and their split at the poles.
 
-fn with_test_context<T>(f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("test context");
-    f(&ctx)
-}
+use crate::test_support::with_decode_context;
 
 fn meridian_poles(interval: [f64; 2], phase: f64, margin: f64) -> Vec<f64> {
     crate::xt::emitted::project::meridian_poles(interval, phase, margin).collect()
@@ -113,7 +106,7 @@ fn spherical_meridian_fold_crosses_to_the_opposite_longitude_of_either_sign() {
 fn spherical_meridian_reversed_coedge_runs_its_pieces_backwards() {
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
     let spans = |reversed| {
-        with_test_context(|ctx| {
+        with_decode_context(|ctx| {
             crate::xt::emitted::project::meridian_spans(
                 ctx,
                 0.3,
@@ -173,7 +166,7 @@ fn spherical_meridian_without_a_stored_range_splits_between_its_vertices() {
     );
     let interval = crate::xt::emitted::project::meridian_interval(None, Some([start, end]), false);
     assert_eq!(interval, Some([start, end]));
-    let spans = with_test_context(|ctx| {
+    let spans = with_decode_context(|ctx| {
         crate::xt::emitted::project::meridian_spans(ctx, 0.0, 0.0, interval, 1.0e-10, false)
             .expect("spans")
     });

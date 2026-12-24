@@ -66,10 +66,10 @@ fn a_pool_of_no_worker_runs_only_the_caller() {
 
 #[test]
 fn the_global_pool_has_no_worker_where_one_thread_is_allowed() {
-    if super::parallelism() == 1 {
+    if super::process_parallelism() == 1 {
         assert_eq!(WorkerPool::global().threads, 0);
     } else {
-        assert_eq!(WorkerPool::global().threads, super::parallelism());
+        assert_eq!(WorkerPool::global().threads, super::process_parallelism());
     }
 }
 
@@ -494,4 +494,14 @@ fn active_calls_during_idle_window_keep_pool_alive_without_waking_waiter() {
         "expected idle workers to exit after calls stopped, still live: {}",
         pool.live_workers()
     );
+}
+
+#[test]
+fn a_pool_first_used_by_serial_work_keeps_the_process_workers() {
+    let threads = super::super::serially(|| WorkerPool::global().threads);
+    let expected = match super::super::process_parallelism() {
+        1 => 0,
+        threads => threads,
+    };
+    assert_eq!(threads, expected);
 }

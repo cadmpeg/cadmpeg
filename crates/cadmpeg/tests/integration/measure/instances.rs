@@ -14,7 +14,8 @@ use tempfile::tempdir;
 
 #[cfg(feature = "step")]
 use super::only_body;
-use super::{assert_measured, cadmpeg, measure_json};
+use super::{assert_measured, measure_json};
+use crate::binary_support::cadmpeg;
 
 #[cfg(feature = "step")]
 fn assembly() -> PathBuf {

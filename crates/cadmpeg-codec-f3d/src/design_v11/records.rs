@@ -462,6 +462,9 @@ macro_rules! declare_records {
             /// The native ids of the ASM history states that hold a body.
             /// The records of a merged archive name those of the root document.
             pub(crate) body_states: BTreeSet<String>,
+            /// The component-path carriers of the document. A merged archive
+            /// states none.
+            pub(crate) component_paths: Vec<crate::records::component_path::DesignComponentPath>,
         }
 
         impl Records {
@@ -503,6 +506,7 @@ macro_rules! declare_records {
                         .iter()
                         .any(|(name, records)| name.as_str() == HISTORIES && !records.is_empty()),
                     body_states,
+                    component_paths: Vec::new(),
                     histories,
                     body_slots: BodySlotIndex::default(),
                 };
@@ -531,6 +535,7 @@ macro_rules! declare_records {
                         .flat_map(AsmHistory::body_states)
                         .map(str::to_owned)
                         .collect(),
+                    component_paths: native.design_component_paths,
                     histories: native.asm_histories,
                     body_slots: BodySlotIndex::default(),
                 }

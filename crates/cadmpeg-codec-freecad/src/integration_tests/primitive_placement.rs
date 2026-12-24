@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Primitive frames from CC0 recipe placements and explicit container frames.
 
-use crate::test_support::test_archive::{archive, assert_valid_document};
+use crate::test_support::feature_of;
+use crate::test_support::test_archive::{archive, assert_valid_document, decode_document};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
@@ -589,22 +590,9 @@ fn primitive_placement_composes_the_body_frame() {
 #[test]
 fn primitive_placement_unknown_mode_and_missing_frame_emit_loss() {
     for (mode, placement) in [("2", PLACEMENT), ("0", ""), ("54", PLACEMENT)] {
-        let decoded = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(&box_document(mode, placement))),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let decoded = decode_document(&box_document(mode, placement)).unwrap();
         assert!(matches!(
-            decoded
-                .ir()
-                .design
-                .features
-                .iter()
-                .find(|feature| crate::test_support::of_object(feature, "Box"))
-                .unwrap()
-                .definition
-                .operation,
+            feature_of(decoded.ir(), "Box").definition.operation,
             cadmpeg_ir::design::feature::FeatureOperation::Primitive(_)
         ));
         assert!(decoded
@@ -756,22 +744,9 @@ fn primitive_placement_missing_container_frame_and_cycle_emit_loss() {
             "<LinkList count=\"2\"><Link value=\"Body\"/><Link value=\"Box\"/>",
         ),
     ] {
-        let decoded = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(&document)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let decoded = decode_document(&document).unwrap();
         assert!(matches!(
-            decoded
-                .ir()
-                .design
-                .features
-                .iter()
-                .find(|feature| crate::test_support::of_object(feature, "Box"))
-                .unwrap()
-                .definition
-                .operation,
+            feature_of(decoded.ir(), "Box").definition.operation,
             cadmpeg_ir::design::feature::FeatureOperation::Primitive(_)
         ));
         assert!(decoded
@@ -788,22 +763,9 @@ fn primitive_placement_ambiguous_support_names_remain_native_with_loss() {
     let document = box_document("1", PLACEMENT)
         .replace("<Properties Count=\"5\">", "<Properties Count=\"7\">")
         .replace(PLACEMENT, &format!("{PLACEMENT}{aliases}"));
-    let decoded = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(&document)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_document(&document).unwrap();
     assert!(matches!(
-        decoded
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| crate::test_support::of_object(feature, "Box"))
-            .unwrap()
-            .definition
-            .operation,
+        feature_of(decoded.ir(), "Box").definition.operation,
         cadmpeg_ir::design::feature::FeatureOperation::Primitive(_)
     ));
     assert!(decoded

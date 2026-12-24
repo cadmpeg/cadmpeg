@@ -6,9 +6,133 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
 
+use crate::design::decode::components::StreamComponents;
+use crate::records::component_path::{DesignComponentPath, DesignComponentPathElementKind as Kind};
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::OperandContainer;
+
+/// The occurrence chain that closes `path`, outermost first, without the root
+/// instances of its stream that stand in front of it.
+pub(crate) fn occurrence_chain(
+    path: &DesignComponentPath,
+    root_instances: &BTreeSet<u64>,
+) -> Option<Vec<u64>> {
+    let mut chain = super::closing_references(path)?;
+    let outermost = chain
+        .iter()
+        .position(|record| !root_instances.contains(record))?;
+    chain.drain(..outermost);
+    Some(chain)
+}
+
+/// The occurrence carriers by Design stream and record.
+pub(crate) fn carriers_by_record(
+    occurrences: &[DesignComponentOccurrence],
+) -> BTreeMap<(&str, u64), &DesignComponentOccurrence> {
+    occurrences
+        .iter()
+        .filter_map(|carrier| {
+            let stream = crate::ids::native_stream(&carrier.id)?;
+            Some(((stream, u64::from(carrier.record_index)), carrier))
+        })
+        .collect()
+}
+
+/// Follows an occurrence chain, outermost first, through the component
+/// structure of `stream`. Gives the component that its last occurrence places
+/// and whether each occurrence sits in the component that the one before it
+/// places; the first one sits in `container`, where that is given. `None` when
+/// a record is no occurrence carrier or its component is not known.
+pub(crate) fn follow_chain(
+    chain: impl IntoIterator<Item = u64>,
+    mut container: Option<u64>,
+    (stream, components): (&str, &StreamComponents),
+    carriers: &BTreeMap<(&str, u64), &DesignComponentOccurrence>,
+) -> Option<(u64, bool)> {
+    let mut contained = true;
+    for record in chain {
+        let carrier = *carriers.get(&(stream, record))?;
+        contained &= container.is_none_or(|container| carrier.owner_entity == container);
+        container = Some(
+            components
+                .roots
+                .get(&carrier.component_record_index)?
+                .root_entity,
+        );
+    }
+    Some((container?, contained))
+}
+
+/// The component-path carriers whose stored occurrence chain is superseded, by
+/// Design stream and carrier record.
+///
+/// The chain lists occurrence carriers from the root component to the target
+/// (spec §1.4, "Local component paths of any length"). It is superseded when
+/// each of its records is an occurrence carrier, the last one is the target,
+/// and one of them does not sit in the component that the record before it
+/// places. A chain that this function cannot follow is not superseded.
+pub(crate) fn superseded_paths<'a>(
+    paths: &'a [DesignComponentPath],
+    occurrences: &[DesignComponentOccurrence],
+    components: &BTreeMap<String, StreamComponents>,
+) -> BTreeSet<(&'a str, u64)> {
+    if paths.is_empty() {
+        return BTreeSet::new();
+    }
+    let carriers = carriers_by_record(occurrences);
+    paths
+        .iter()
+        .filter_map(|path| {
+            let stream = crate::ids::native_stream(&path.id)?;
+            let components = components.get(stream)?;
+            let chain = occurrence_chain(path, &components.root_instances)?;
+            let root = components
+                .roots
+                .get(&components.root_component?)?
+                .root_entity;
+            let target = *carriers.get(&(stream, *chain.last()?))?;
+            let (_, contained) = follow_chain(chain, Some(root), (stream, components), &carriers)?;
+            let names = |kind, record_index| {
+                path.elements
+                    .iter()
+                    .any(|element| element.kind == kind && element.record_index == record_index)
+            };
+            let names_target = names(Kind::Component, target.component_record_index)
+                && names(Kind::Occurrence, u64::from(target.record_index));
+            (names_target && !contained).then_some((stream, path.carrier_record_index))
+        })
+        .collect()
+}
+
+/// The pose of the one two-element component path that names `carrier`, unless
+/// the occurrence chain of that path is superseded.
+pub(crate) fn current_pose<'c>(
+    carrier: &'c DesignComponentOccurrence,
+    superseded: &BTreeSet<(&str, u64)>,
+) -> Option<&'c crate::records::xref::XrefCurrentPose> {
+    let stream = crate::ids::native_stream(&carrier.id)?;
+    carrier
+        .current_pose
+        .as_ref()
+        .filter(|pose| !superseded.contains(&(stream, pose.carrier_record_index)))
+}
+
+/// Mark each current pose whose component path has a superseded occurrence
+/// chain.
+pub(crate) fn mark_superseded(
+    occurrences: &mut [DesignComponentOccurrence],
+    paths: &[DesignComponentPath],
+    components: &BTreeMap<String, StreamComponents>,
+) {
+    let superseded = superseded_paths(paths, occurrences, components);
+    for occurrence in occurrences {
+        let applies = current_pose(occurrence, &superseded).is_some();
+        if let Some(pose) = &mut occurrence.current_pose {
+            pose.superseded = !applies;
+        }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct LocalOccurrencePaths {

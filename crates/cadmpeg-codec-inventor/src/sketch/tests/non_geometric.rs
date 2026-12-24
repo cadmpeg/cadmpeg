@@ -4,51 +4,26 @@ use super::super::{
     curve, BLOCK_GROUP_TYPE, BLOCK_MEMBER_TYPE, POINT_TYPE, POLYGON_CONTROL_TYPE,
     POLYGON_RELATION_TYPE, POLYGON_TYPE,
 };
+use super::circle_parameter::list_members;
+use super::projection;
+use crate::test_support::located;
 
 use super::*;
-use crate::sketch::SketchProjection as Projected;
-
-fn located<T>(value: T, type_id: [u8; 16], ordinal: u32) -> Located<T> {
-    Located::new(
-        value,
-        crate::record_identity::RecordTypeId::from_bytes(type_id),
-        cadmpeg_ir::identity_key!("segment"),
-        ordinal,
-    )
-}
-
-fn projection(inventory: &SketchInventory) -> Projected {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("projection context");
-    project(&ctx, inventory, &[]).expect("sketch projection")
-}
-
-fn add_members(inventory: &mut SketchInventory, indices: &[u32]) {
-    let mut sketch = PmDcSketchPayload::clone(&inventory.sketches[0]);
-    let (marker, metadata, mut references) = sketch.entities.into_parts();
-    references.extend(indices.iter().copied().map(PmDcReference::from_packed));
-    sketch.entities = PmDcReferenceList::new(marker, metadata, references).expect("member list");
-    inventory.sketches[0] = located(sketch, SKETCH_TYPE, 2);
-}
-
 #[test]
 fn polygon_controls_keep_edge_lines_and_native_relation_losses() {
     let (mut inventory, _) = closed_square_inventory();
     for entity in &mut inventory.entities {
-        crate::test_support::sketch_curves::edit_entity(entity, |payload| {
-            match &mut payload.kind {
-                PmDcSketchEntityKind::Point { position, .. } => {
-                    position[1] = real(position[1].get() * 2.0);
-                }
-                PmDcSketchEntityKind::Line {
-                    origin, direction, ..
-                } => {
-                    origin[1] = real(origin[1].get() * 2.0);
-                    direction[1] = real(direction[1].get() * 2.0);
-                }
-                _ => panic!("square point or line"),
+        entity.edit(|payload| match &mut payload.kind {
+            PmDcSketchEntityKind::Point { position, .. } => {
+                position[1] = real(position[1].get() * 2.0);
             }
+            PmDcSketchEntityKind::Line {
+                origin, direction, ..
+            } => {
+                origin[1] = real(origin[1].get() * 2.0);
+                direction[1] = real(direction[1].get() * 2.0);
+            }
+            _ => panic!("square point or line"),
         });
     }
     let mut polygon = entity_prefix(11, 3, 0);
@@ -69,7 +44,7 @@ fn polygon_controls_keep_edge_lines_and_native_relation_losses() {
     inventory
         .constraints
         .push(located(relation, POLYGON_RELATION_TYPE, 12));
-    add_members(&mut inventory, &[12, 13]);
+    list_members(&mut inventory, &[12, 13]);
     let projected = projection(&inventory);
     assert_eq!(projected.reads.sketches.len(), 1);
     assert_eq!(projected.reads.entities.len(), 8);
@@ -112,21 +87,19 @@ fn polygon_controls_keep_edge_lines_and_native_relation_losses() {
 fn square_polygon_inventory(corners: [[f64; 2]; 4], center: [f64; 2]) -> SketchInventory {
     let (mut inventory, _) = closed_square_inventory();
     for (index, entity) in inventory.entities.iter_mut().enumerate() {
-        crate::test_support::sketch_curves::edit_entity(entity, |payload| {
-            match &mut payload.kind {
-                PmDcSketchEntityKind::Point { position, .. } => {
-                    *position = corners[index].map(real);
-                }
-                PmDcSketchEntityKind::Line {
-                    origin, direction, ..
-                } => {
-                    let start = corners[index - 4];
-                    let end = corners[(index - 3) % 4];
-                    *origin = start.map(real);
-                    *direction = [real(end[0] - start[0]), real(end[1] - start[1])];
-                }
-                _ => panic!("square point or line"),
+        entity.edit(|payload| match &mut payload.kind {
+            PmDcSketchEntityKind::Point { position, .. } => {
+                *position = corners[index].map(real);
             }
+            PmDcSketchEntityKind::Line {
+                origin, direction, ..
+            } => {
+                let start = corners[index - 4];
+                let end = corners[(index - 3) % 4];
+                *origin = start.map(real);
+                *direction = [real(end[0] - start[0]), real(end[1] - start[1])];
+            }
+            _ => panic!("square point or line"),
         });
     }
     let center = parse(&point_bytes(11, 3, center), |_, source| {
@@ -165,7 +138,7 @@ fn square_polygon_inventory(corners: [[f64; 2]; 4], center: [f64; 2]) -> SketchI
             .constraints
             .push(located(relation, POLYGON_RELATION_TYPE, ordinal));
     }
-    add_members(&mut inventory, &[12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    list_members(&mut inventory, &[12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
     inventory
 }
 
@@ -255,11 +228,10 @@ fn a_polygon_control_relation_parses_its_operands_and_stays_native() {
     ));
 }
 
-#[test]
-fn a_polygon_control_relation_keeps_the_sketch_closed_and_stays_a_native_constraint() {
-    let (mut inventory, _) = closed_square_inventory();
+/// Adds a polygon-control relation at ordinal 11 on `references`.
+fn add_polygon_control(inventory: &mut SketchInventory, references: [u32; 3]) {
     let control = parse(
-        &polygon_control_bytes(11, [4, 5, 5], [0, 0, 1]),
+        &polygon_control_bytes(11, references, [0, 0, 1]),
         |_, source| {
             parse_constraint(SketchConstraintTag::PolygonControl, source, 22)
                 .expect("polygon control")
@@ -268,7 +240,13 @@ fn a_polygon_control_relation_keeps_the_sketch_closed_and_stays_a_native_constra
     inventory
         .constraints
         .push(located(control, POLYGON_CONTROL_TYPE, 11));
-    add_members(&mut inventory, &[12]);
+}
+
+#[test]
+fn a_polygon_control_relation_keeps_the_sketch_closed_and_stays_a_native_constraint() {
+    let (mut inventory, _) = closed_square_inventory();
+    add_polygon_control(&mut inventory, [4, 5, 5]);
+    list_members(&mut inventory, &[12]);
     let projected = projection(&inventory);
     assert_eq!(projected.reads.sketches.len(), 1);
     assert_eq!(projected.reads.entities.len(), 8);
@@ -280,7 +258,7 @@ fn a_polygon_control_relation_keeps_the_sketch_closed_and_stays_a_native_constra
 #[test]
 fn a_polygon_control_member_without_a_record_keeps_a_partial_sketch() {
     let (mut inventory, _) = closed_square_inventory();
-    add_members(&mut inventory, &[12]);
+    list_members(&mut inventory, &[12]);
     let projected = projection(&inventory);
     assert!(projected.reads.sketches.is_empty());
     assert_eq!(projected.reads.partial_sketches.len(), 1);
@@ -292,17 +270,8 @@ fn a_polygon_control_member_without_a_record_keeps_a_partial_sketch() {
 #[test]
 fn a_polygon_control_member_listed_twice_keeps_the_sketch_unresolved() {
     let (mut inventory, _) = closed_square_inventory();
-    let control = parse(
-        &polygon_control_bytes(11, [4, 5, 5], [0, 0, 1]),
-        |_, source| {
-            parse_constraint(SketchConstraintTag::PolygonControl, source, 22)
-                .expect("polygon control")
-        },
-    );
-    inventory
-        .constraints
-        .push(located(control, POLYGON_CONTROL_TYPE, 11));
-    add_members(&mut inventory, &[12, 12]);
+    add_polygon_control(&mut inventory, [4, 5, 5]);
+    list_members(&mut inventory, &[12, 12]);
     assert!(projection(&inventory).reads.sketches.is_empty());
 }
 
@@ -325,15 +294,16 @@ fn block_inventory() -> SketchInventory {
     inventory
         .entities
         .push(block_instance(11, [0x0111, 0x00ca], &[0.0, 0.0]));
-    crate::test_support::sketch_curves::edit_entity(
-        inventory.entities.last_mut().expect("instance"),
-        |payload| {
+    inventory
+        .entities
+        .last_mut()
+        .expect("instance")
+        .edit(|payload| {
             let PmDcSketchEntityKind::BlockInstance { group, .. } = &mut payload.kind else {
                 panic!("block instance");
             };
             *group = PmDcReference::from_packed(14);
-        },
-    );
+        });
     let mut member = entity_prefix(12, 3, 0);
     member.extend(list(2, &[12]));
     member.extend_from_slice(&4_u32.to_le_bytes());
@@ -353,7 +323,7 @@ fn block_inventory() -> SketchInventory {
         .constraints
         .push(located(group, BLOCK_GROUP_TYPE, 13));
     inventory.entities.extend(block_definition());
-    add_members(&mut inventory, &[12, 13, 14]);
+    list_members(&mut inventory, &[12, 13, 14]);
     inventory
 }
 
@@ -388,7 +358,7 @@ fn block_members_and_groups_keep_placed_curves_without_native_entities() {
 fn unknown_grammar_and_duplicate_members_keep_the_sketch_unresolved() {
     for indices in [&[12][..], &[4][..], &[0][..]] {
         let (mut inventory, _) = closed_square_inventory();
-        add_members(&mut inventory, indices);
+        list_members(&mut inventory, indices);
         let projected = projection(&inventory);
         assert!(projected.reads.sketches.is_empty());
         assert!(projected.reads.entities.is_empty());
@@ -443,7 +413,7 @@ fn decoded_relations_to_block_members_stay_native_without_removing_the_sketch() 
             parse_constraint(tag, source, 22).expect("relation to block member")
         });
         inventory.constraints.push(located(source, record_type, 14));
-        add_members(&mut inventory, &[15]);
+        list_members(&mut inventory, &[15]);
         let projected = projection(&inventory);
         assert_eq!(projected.reads.sketches.len(), 1);
         assert_eq!(projected.reads.entities.len(), 10);
@@ -509,17 +479,8 @@ fn a_polygon_control_record_with_two_different_vertices_keeps_both_and_reports_a
 #[test]
 fn a_polygon_control_relation_with_two_different_vertices_keeps_the_sketch_closed() {
     let (mut inventory, _) = closed_square_inventory();
-    let control = parse(
-        &polygon_control_bytes(11, [4, 5, 6], [0, 0, 1]),
-        |_, source| {
-            parse_constraint(SketchConstraintTag::PolygonControl, source, 22)
-                .expect("polygon control")
-        },
-    );
-    inventory
-        .constraints
-        .push(located(control, POLYGON_CONTROL_TYPE, 11));
-    add_members(&mut inventory, &[12]);
+    add_polygon_control(&mut inventory, [4, 5, 6]);
+    list_members(&mut inventory, &[12]);
     let projected = projection(&inventory);
     assert_eq!(projected.reads.sketches.len(), 1);
     assert_eq!(projected.unresolved_sketches, 0);

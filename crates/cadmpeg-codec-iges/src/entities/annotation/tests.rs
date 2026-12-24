@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::directory::{DirectoryEntry, SourceStatus};
+use crate::test_support::{
+    assert_lossless, code_count, decode, directory_target, iges_arena, record_where, GLOBAL_V5_0,
+};
 use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
 use std::collections::BTreeMap;
@@ -162,12 +165,7 @@ fn general_note_forms_follow_the_section_4_60_string_minima() {
 
 #[test]
 fn decode_preserves_general_note_text_runs_and_new_note_control_codes() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(text_annotation_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(text_annotation_file());
     let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
     assert_eq!(annotations.len(), 2);
     assert_eq!(annotations[0].fields().unwrap()["kind"], "general_note");
@@ -272,12 +270,7 @@ fn general_note_kanji_text_uses_biased_jis_hex_pairs() {
 
 #[test]
 fn decode_accepts_and_retains_v5_0_kanji_general_note() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(v5_0_kanji_general_note_file("34413B7A")),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(v5_0_kanji_general_note_file("34413B7A"));
     let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
     assert_eq!(
         cadmpeg_core::json!(crate::test_support::native_bytes(
@@ -299,23 +292,13 @@ fn decode_accepts_and_retains_v5_0_kanji_general_note() {
 #[test]
 fn decode_rejects_malformed_v5_0_kanji_general_note_text() {
     for text in ["34413B7", "34413B7G", "20413B7A"] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(v5_0_kanji_general_note_file(text)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(v5_0_kanji_general_note_file(text));
         assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.code == IgesLossCode::EntityNotProjected.kind()),
+            code_count(result.report(), IgesLossCode::EntityNotProjected) > 0,
             "text {text:?}: {:#?}",
             result.report().losses
         );
-        let annotations =
-            &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
+        let annotations = iges_arena(&result, "annotations");
         assert_eq!(
             crate::test_support::native_bytes(
                 &annotations[0].fields().unwrap()["strings"][0]["text"]
@@ -331,156 +314,78 @@ fn v5_0_kanji_general_note_file(text: &str) -> Vec<u8> {
         length = text.len()
     );
     owned_test_file_with_global(
-        &[OwnedTestEntity {
-            entity_type: 212,
-            form: 0,
-            label: "KANJI".into(),
-            status: "00000100",
-            parameters,
-        }],
+        &[OwnedTestEntity::new(212, 0, "KANJI", "00000100", parameters)],
         b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;",
     )
 }
 
 #[test]
 fn decode_applies_new_general_note_defaults_with_positive_metrics() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(defaulted_new_general_note_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let annotation = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0];
+    let result = decode(defaulted_new_general_note_file());
+    let annotation = &iges_arena(&result, "annotations")[0];
     assert_eq!(annotation.fields().unwrap()["kind"], "new_general_note");
     assert_eq!(
         annotation.fields().unwrap()["strings"][0]["fixed_or_variable"],
         0
     );
     assert!(annotation.fields().unwrap()["strings"][0]["control_codes"].is_null());
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_lossless(&result);
 }
 
 #[test]
 fn decode_applies_variable_spacing_default() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(variable_spacing_default_new_general_note_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let annotation = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0];
+    let result = decode(variable_spacing_default_new_general_note_file());
+    let annotation = &iges_arena(&result, "annotations")[0];
     assert_eq!(
         annotation.fields().unwrap()["strings"][0]["fixed_or_variable"],
         1
     );
     assert!(annotation.fields().unwrap()["strings"][0]["character_spacing"].is_null());
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_lossless(&result);
 }
 
 #[test]
 fn decode_requires_new_general_note_character_count() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(omitted_character_count_new_general_note_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(omitted_character_count_new_general_note_file());
 
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::EntityNotProjected.kind()));
+    assert!(code_count(result.report(), IgesLossCode::EntityNotProjected) > 0);
 }
 
 #[test]
 fn decode_does_not_default_wrong_typed_general_note_fields() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(malformed_general_note_parameter_types_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let losses = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == IgesLossCode::EntityNotProjected.kind())
-        .count();
+    let result = decode(malformed_general_note_parameter_types_file());
+    let losses = code_count(result.report(), IgesLossCode::EntityNotProjected);
     assert_eq!(losses, 2, "{:#?}", result.report().losses);
 }
 
 #[test]
 fn decode_rejects_zero_new_general_note_character_metrics() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(zero_character_metrics_new_general_note_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(zero_character_metrics_new_general_note_file());
 
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::EntityNotProjected.kind()));
+    assert!(code_count(result.report(), IgesLossCode::EntityNotProjected) > 0);
 }
 
 #[test]
 fn decode_rejects_omitted_new_general_note_character_metrics() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(omitted_character_metrics_new_general_note_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(omitted_character_metrics_new_general_note_file());
 
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::EntityNotProjected.kind()));
+    assert!(code_count(result.report(), IgesLossCode::EntityNotProjected) > 0);
 }
 
 #[test]
 fn decode_rejects_omitted_new_general_note_font_style() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(omitted_font_style_new_general_note_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(omitted_font_style_new_general_note_file());
 
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::EntityNotProjected.kind()));
+    assert!(code_count(result.report(), IgesLossCode::EntityNotProjected) > 0);
 }
 
 #[test]
 fn decode_accepts_new_general_note_character_set_table_and_default() {
     for character_set in ["", "1", "1001", "1002", "1003", "2001", "3001"] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(new_general_note_character_set_file(character_set)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
-        assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .all(|loss| loss.code != IgesLossCode::EntityNotProjected.kind()),
+        let result = decode(new_general_note_character_set_file(character_set));
+        assert_eq!(
+            code_count(result.report(), IgesLossCode::EntityNotProjected),
+            0,
             "character set {character_set:?}: {:#?}",
             result.report().losses
         );
@@ -490,43 +395,23 @@ fn decode_accepts_new_general_note_character_set_table_and_default() {
 #[test]
 fn decode_rejects_new_general_note_character_set_outside_table() {
     for character_set in ["0", "4", "1000", "3002"] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(new_general_note_character_set_file(character_set)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(new_general_note_character_set_file(character_set));
         assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.code == IgesLossCode::EntityNotProjected.kind()),
+            code_count(result.report(), IgesLossCode::EntityNotProjected) > 0,
             "character set {character_set}: {:#?}",
             result.report().losses
         );
-        assert_eq!(
-            result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"].len(),
-            1
-        );
+        assert_eq!(iges_arena(&result, "annotations").len(), 1);
     }
 }
 
 #[test]
 fn decode_accepts_new_general_note_type_310_character_set_pointer() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(new_general_note_type_310_character_set_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(new_general_note_type_310_character_set_file());
 
-    assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .all(|loss| loss.code != IgesLossCode::EntityNotProjected.kind()),
+    assert_eq!(
+        code_count(result.report(), IgesLossCode::EntityNotProjected),
+        0,
         "{:#?}",
         result.report().losses
     );
@@ -538,9 +423,7 @@ fn decode_rejects_new_general_note_even_or_wrong_type_character_set_pointer() {
         new_general_note_even_character_set_pointer_file(),
         new_general_note_wrong_type_character_set_pointer_file(),
     ] {
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
         assert!(result
             .report()
             .losses
@@ -551,12 +434,7 @@ fn decode_rejects_new_general_note_even_or_wrong_type_character_set_pointer() {
 
 #[test]
 fn decode_rejects_out_of_table_annotation_font_values() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(out_of_table_annotation_font_values_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(out_of_table_annotation_font_values_file());
 
     let losses = result
         .report()
@@ -569,40 +447,18 @@ fn decode_rejects_out_of_table_annotation_font_values() {
 
 #[test]
 fn decode_rejects_out_of_table_sectioned_area_pattern() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(out_of_table_sectioned_area_pattern_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(out_of_table_sectioned_area_pattern_file());
 
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::EntityNotProjected.kind()));
+    assert!(code_count(result.report(), IgesLossCode::EntityNotProjected) > 0);
 }
 
 #[test]
 fn decode_rejects_negative_text_box_dimensions_at_cadir_boundary() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(negative_text_box_dimensions_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(negative_text_box_dimensions_file());
 
-    let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
+    let annotations = iges_arena(&result, "annotations");
     assert_eq!(annotations.len(), 2);
-    assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == IgesLossCode::EntityNotProjected.kind())
-            .count()
-            >= 2
-    );
+    assert!(code_count(result.report(), IgesLossCode::EntityNotProjected) >= 2);
 }
 
 #[test]
@@ -1026,26 +882,10 @@ fn leader_record(arrowhead_height: f64, arrowhead_width: f64) -> ParameterRecord
 
 fn leader_entry(form: i64) -> DirectoryEntry {
     DirectoryEntry {
-        source_offset: 0,
-        source_length: Some(160),
-        sequence: 1,
-        entity_type: 214,
         parameter_start: 0,
-        structure: 0,
-        line_font: Some(0),
-        level: Some(0),
-        view: Some(0),
-        transform: 0,
-        label_display: Some(0),
-        status_padding_recovered: false,
         status: SourceStatus::from_codes([0, 0, 1, 0]),
-        line_weight: Some(0),
-        color: Some(0),
-        parameter_line_count: 1,
         form,
-        reserved: [[b' '; 8]; 2],
-        label: [b' '; 8],
-        subscript: Some(0),
+        ..directory_target(1, 214)
     }
 }
 
@@ -1123,12 +963,7 @@ fn general_symbol_zero_note_pointer_follows_the_declared_dialect() {
 
 #[test]
 fn decode_types_every_leader_arrow_form_and_segment_chain() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(leader_forms_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(leader_forms_file());
     let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
     assert_eq!(annotations.len(), 12);
     let mut forms = Vec::new();
@@ -1167,12 +1002,7 @@ fn decode_types_every_leader_arrow_form_and_segment_chain() {
 
 #[test]
 fn decode_types_dimension_component_roles_for_every_admitted_form() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(dimension_forms_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(dimension_forms_file());
     let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
     let kinds = annotations
         .iter()
@@ -1247,12 +1077,7 @@ fn decode_types_dimension_component_roles_for_every_admitted_form() {
 
 #[test]
 fn decode_types_angular_curve_diameter_flag_and_label_annotations() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(legacy_dimension_and_label_forms_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(legacy_dimension_and_label_forms_file());
     let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
     for kind in [
         "angular_dimension",
@@ -1274,17 +1099,9 @@ fn decode_types_angular_curve_diameter_flag_and_label_annotations() {
 
 #[test]
 fn decode_types_general_symbol_components_and_section_fill_definition() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(symbol_and_sectioned_area_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
-    let symbol = annotations
-        .iter()
-        .find(|annotation| annotation.fields().unwrap()["kind"] == "general_symbol")
-        .unwrap();
+    let result = decode(symbol_and_sectioned_area_file());
+    let annotations = iges_arena(&result, "annotations");
+    let symbol = record_where(annotations, "kind", "general_symbol");
     assert_eq!(
         symbol.fields().unwrap()["note"],
         "iges:presentation:annotation#D1"
@@ -1299,10 +1116,7 @@ fn decode_types_general_symbol_components_and_section_fill_definition() {
         symbol.fields().unwrap()["leaders"][0],
         "iges:presentation:annotation#D5"
     );
-    let section = annotations
-        .iter()
-        .find(|annotation| annotation.fields().unwrap()["kind"] == "sectioned_area")
-        .unwrap();
+    let section = record_where(annotations, "kind", "sectioned_area");
     assert_eq!(
         section.fields().unwrap()["boundary"],
         "iges:entity:directory#9"
@@ -1313,11 +1127,7 @@ fn decode_types_general_symbol_components_and_section_fill_definition() {
         section.fields().unwrap()["islands"][0],
         "iges:entity:directory#11"
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_lossless(&result);
 }
 
 #[test]
@@ -1328,12 +1138,7 @@ fn decode_general_symbol_standard_forms_preserves_form_in_iges_4_0_and_5_0() {
     ];
     for (global, version) in globals {
         for form in 1..=3 {
-            let result = IgesCodec
-                .decode(
-                    &mut Cursor::new(general_symbol_form_file(form, global)),
-                    &DecodeOptions::default(),
-                )
-                .unwrap();
+            let result = decode(general_symbol_form_file(form, global));
             let symbol = result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"]
                 .iter()
                 .find(|annotation| annotation.fields().unwrap()["kind"] == "general_symbol")
@@ -1366,34 +1171,19 @@ fn decode_general_symbol_standard_forms_preserves_form_in_iges_4_0_and_5_0() {
 
 #[test]
 fn decode_general_symbol_implementor_form_is_admitted_in_iges_5_0() {
-    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(general_symbol_form_file(5001, global)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let symbol = result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"]
-        .iter()
-        .find(|annotation| annotation.fields().unwrap()["kind"] == "general_symbol")
-        .unwrap();
+    let result = decode(general_symbol_form_file(5001, GLOBAL_V5_0));
+    let symbol = record_where(iges_arena(&result, "annotations"), "kind", "general_symbol");
     assert_eq!(symbol.fields().unwrap()["form"], 5001);
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .all(|loss| loss.code != IgesLossCode::EntityNotProjected.kind()));
+    assert_eq!(
+        code_count(result.report(), IgesLossCode::EntityNotProjected),
+        0
+    );
 }
 
 #[test]
 fn decode_type230_form1_preserves_inverted_crosshatching() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(inverted_sectioned_area_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
+    let result = decode(inverted_sectioned_area_file());
+    let annotations = iges_arena(&result, "annotations");
     assert_eq!(annotations.len(), 1);
     let section = &annotations[0];
     assert_eq!(section.fields().unwrap()["kind"], "sectioned_area");
@@ -1403,22 +1193,13 @@ fn decode_type230_form1_preserves_inverted_crosshatching() {
         section.fields().unwrap()["islands"][0],
         "iges:entity:directory#1"
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_lossless(&result);
 }
 
 #[test]
 fn decode_type230_form1_is_admitted_in_iges_5_0() {
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(inverted_sectioned_area_file_with_global(global)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(inverted_sectioned_area_file_with_global(global));
     assert_eq!(
         result.report().dialects().unwrap().primary().declared()["effective_version"],
         "5.0"

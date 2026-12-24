@@ -368,7 +368,7 @@ impl<'a> FaceStates<'a> {
         for eval_idx in chain.into_iter().rev() {
             let content = self.ir.design.evaluations[eval_idx].content.as_ref()?;
             for removed in &content.delta.removed {
-                let id = record_ref_id(removed);
+                let id = removed.id();
                 bodies.remove(id);
                 regions.remove(id);
                 shells.remove(id);
@@ -424,27 +424,6 @@ impl<'a> FaceStates<'a> {
             face_unique,
             surfaces: surface_unique,
         })
-    }
-}
-
-fn record_ref_id(reference: &cadmpeg_ir::design::refs::RecordRef) -> &str {
-    use cadmpeg_ir::design::refs::RecordRef;
-    match reference {
-        RecordRef::Body(id) => id.as_str(),
-        RecordRef::Region(id) => id.as_str(),
-        RecordRef::Shell(id) => id.as_str(),
-        RecordRef::Face(id) => id.as_str(),
-        RecordRef::Loop(id) => id.as_str(),
-        RecordRef::Coedge(id) => id.as_str(),
-        RecordRef::Edge(id) => id.as_str(),
-        RecordRef::Vertex(id) => id.as_str(),
-        RecordRef::Point(id) => id.as_str(),
-        RecordRef::Surface(id) => id.as_str(),
-        RecordRef::Curve(id) => id.as_str(),
-        RecordRef::Subd(id) => id.as_str(),
-        RecordRef::Pcurve(id) => id.as_str(),
-        RecordRef::ProceduralSurface(id) => id.as_str(),
-        RecordRef::ProceduralCurve(id) => id.as_str(),
     }
 }
 

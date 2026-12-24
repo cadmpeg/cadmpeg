@@ -569,16 +569,12 @@ pub(super) fn body_appearances(ir: &CadIr, bodies: &BTreeMap<BodyId, String>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_core::decode::DecodeDepth;
     use cadmpeg_ir::appearance::{Appearance, AppearanceBinding};
     use cadmpeg_ir::products::ExternalDocument;
     use cadmpeg_ir::topology::Color;
-    use cadmpeg_ir::{codec::Codec, codec::DecodeOptions};
-    use cadmpeg_test_support::EditableDecodeResult;
-    use std::io::Cursor;
 
     fn assembly_ir() -> CadIr {
-        let document = json!({
+        crate::test_support::design_ir(&json!({
             "format": "solidcraft/87", "name": "Assembly", "units": "mm",
             "params": [], "features": [],
             "components": [{"id": 1, "name": "Part", "parent": 0}],
@@ -591,18 +587,7 @@ mod tests {
                 "a": {"occurrence": 1, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}},
                 "b": {"occurrence": 2, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}}
             }]}
-        });
-        let options = DecodeOptions {
-            demand: DecodeDepth::Design.into(),
-            ..DecodeOptions::default()
-        };
-        let decoded = crate::SolidcraftCodec
-            .decode(
-                &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
-                &options,
-            )
-            .unwrap();
-        EditableDecodeResult::from(decoded).ir().clone()
+        }))
     }
 
     #[test]

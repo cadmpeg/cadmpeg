@@ -9,6 +9,10 @@ use crate::decode::sweep::extent::{
 use crate::decode::sweep::planes::{
     agreed_generated_cylinder_extent, unique_available_positional_cylinder_frame_records,
 };
+use crate::test_support::feature_entity_table;
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::table_entry;
+use crate::test_support::{cylinder_geometry, model_surface, surface_row};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
@@ -29,14 +33,7 @@ fn agreeing_generated_cylinders_define_blind_extrusion_extent() {
     )
     .expect("valid section frame");
     let frame = |origin| {
-        crate::surface::PositionalCylinderFrame::new(
-            origin,
-            [0.0, 1.0, 0.0],
-            [1.0, 0.0, 0.0],
-            0.75,
-            Some(34.0),
-        )
-        .expect("valid positional cylinder frame")
+        positional_cylinder_frame(origin, [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], 0.75, Some(34.0))
     };
     let frames = [frame([-12.5, 4.0, 0.0]), frame([12.5, 4.0, 0.0])];
     assert_eq!(
@@ -57,26 +54,24 @@ fn agreeing_generated_cylinders_define_blind_extrusion_extent() {
     assert!(directed_blind_extrusion_span(transform.normal(), [1.0, 0.0, 0.0], 34.0).is_none());
 
     let mut inconsistent = frames;
-    inconsistent[1] = crate::surface::PositionalCylinderFrame::new(
+    inconsistent[1] = positional_cylinder_frame(
         frames[1].frame().origin(),
         frames[1].frame().axis(),
         frames[1].frame().ref_direction(),
         frames[1].radius().get(),
         Some(33.0),
-    )
-    .expect("valid positional cylinder frame");
+    );
     assert!(agreed_generated_cylinder_extent(&transform, &inconsistent).is_none());
     inconsistent = frames;
     let mut origin = frames[1].frame().origin();
     origin[1] = 5.0;
-    inconsistent[1] = crate::surface::PositionalCylinderFrame::new(
+    inconsistent[1] = positional_cylinder_frame(
         origin,
         frames[1].frame().axis(),
         frames[1].frame().ref_direction(),
         frames[1].radius().get(),
         frames[1].length().map(PositiveLength::get),
-    )
-    .expect("valid positional cylinder frame");
+    );
     assert!(agreed_generated_cylinder_extent(&transform, &inconsistent).is_none());
 
     let diagonal = 0.5_f64.sqrt();
@@ -89,27 +84,25 @@ fn agreeing_generated_cylinders_define_blind_extrusion_extent() {
         transform.offset,
     )
     .expect("valid section frame");
-    let perpendicular = [crate::surface::PositionalCylinderFrame::new(
+    let perpendicular = [positional_cylinder_frame(
         diagonal_transform.origin(),
         [diagonal, -diagonal, 0.0],
         [0.0, 0.0, 1.0],
         frames[0].radius().get(),
         frames[0].length().map(PositiveLength::get),
-    )
-    .expect("valid positional cylinder frame")];
+    )];
     assert!(agreed_generated_cylinder_extent(&diagonal_transform, &perpendicular).is_none());
 }
 
 #[test]
 fn generated_cylinder_extent_uses_unique_available_parameter_frames() {
-    let frame = crate::surface::PositionalCylinderFrame::new(
+    let frame = positional_cylinder_frame(
         [1.0, 2.0, 3.0],
         [0.0, 0.0, 1.0],
         [1.0, 0.0, 0.0],
         4.0,
         Some(5.0),
-    )
-    .expect("valid positional cylinder frame");
+    );
     let parameter =
         |surface_id, positional_cylinder_frame: Option<crate::surface::PositionalCylinderFrame>| {
             crate::surface::SurfaceParameterRecord {
@@ -153,14 +146,13 @@ fn generated_cylinder_extent_uses_unique_available_parameter_frames() {
 #[test]
 fn bounded_generated_cylinders_define_a_blind_extrusion() {
     {
-        let row = |id, kind: crate::surface::SurfaceKind| crate::surface::SurfaceRow {
-            id,
-            kind,
-            feature_id: 7,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: usize::try_from(id).expect("fixture index fits usize"),
+        let row = |id, kind: crate::surface::SurfaceKind| {
+            surface_row(
+                id,
+                kind,
+                7,
+                usize::try_from(id).expect("fixture index fits usize"),
+            )
         };
         let mut scan = crate::test_support::empty_container_scan();
         scan.surfaces.rows.extend([
@@ -176,14 +168,13 @@ fn bounded_generated_cylinders_define_a_blind_extrusion() {
             scalar_frames: Vec::new(),
             carrier: crate::surface::SurfaceParameterCarrier::Resolved(
                 crate::surface::InlineSurfaceCarrier::Cylinder {
-                    frame: crate::surface::PositionalCylinderFrame::new(
+                    frame: positional_cylinder_frame(
                         [2.0, 4.0, 0.0],
                         [0.0, -1.0, 0.0],
                         [1.0, 0.0, 0.0],
                         1.0,
                         Some(8.0),
-                    )
-                    .expect("valid positional cylinder frame"),
+                    ),
                     split_bounds: None,
                 },
             ),
@@ -209,20 +200,10 @@ fn bounded_generated_cylinders_define_a_blind_extrusion() {
         ir.geometry.surfaces.extend([
             plane(31, 4.0, Vector3::new(0.0, 1.0, 0.0)),
             plane(32, -4.0, Vector3::new(0.0, -1.0, 0.0)),
-            Surface {
-                id: SurfaceId::mint("creo:visibgeom:surface#33".to_string())
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                    cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                        Point3::new(2.0, 4.0, 0.0),
-                        Vector3::new(0.0, -1.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        1.0,
-                    )
-                    .expect("valid CylinderSurface fixture"),
-                )),
-                source_object: None,
-            },
+            model_surface(
+                33,
+                cylinder_geometry([2.0, 4.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0], 1.0),
+            ),
         ]);
 
         let expected = Some((
@@ -241,27 +222,16 @@ fn bounded_generated_cylinders_define_a_blind_extrusion() {
             expected
         );
 
-        let entry = |entity_id, class, source| crate::feature::entity::FeatureEntityTableEntry {
-            entity_id,
-            payload: crate::feature::entity::entry_payload(class, source, None, None),
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
-        scan.features
-            .entity_tables
-            .push(crate::feature::entity::FeatureEntityTable::new(
-                7,
-                79,
-                vec![
-                    entry(31, 204, None),
-                    entry(32, 203, None),
-                    entry(34, 200, Some(4)),
-                    entry(33, 200, None),
-                ],
-                &BTreeSet::new(),
-                0,
-            ));
+        scan.features.entity_tables.push(feature_entity_table(
+            7,
+            79,
+            vec![
+                table_entry(31, 204, None),
+                table_entry(32, 203, None),
+                table_entry(34, 200, Some(4)),
+                table_entry(33, 200, None),
+            ],
+        ));
         let start = scan.surfaces.rows.remove(0);
         scan.surfaces.nonvisible_rows.push(start);
         assert!(generated_bounded_cylinder_extent(
@@ -380,14 +350,13 @@ fn bounded_generated_cylinders_define_a_blind_extrusion() {
         else {
             panic!("cylinder frame");
         };
-        *frame = crate::surface::PositionalCylinderFrame::new(
+        *frame = positional_cylinder_frame(
             frame.frame().origin(),
             frame.frame().axis(),
             frame.frame().ref_direction(),
             frame.radius().get(),
             None,
-        )
-        .expect("valid positional cylinder frame");
+        );
         assert_eq!(
             generated_bounded_cylinder_extent(
                 &scan,
@@ -428,14 +397,13 @@ fn bounded_generated_cylinders_define_a_blind_extrusion() {
         else {
             panic!("cylinder frame");
         };
-        *frame = crate::surface::PositionalCylinderFrame::new(
+        *frame = positional_cylinder_frame(
             frame.frame().origin(),
             frame.frame().axis(),
             frame.frame().ref_direction(),
             frame.radius().get(),
             Some(8.0),
-        )
-        .expect("valid positional cylinder frame");
+        );
 
         let transform = crate::placement::FeatureSectionTransform::new(
             7,
@@ -580,14 +548,13 @@ fn bounded_generated_cylinders_define_a_blind_extrusion() {
         else {
             panic!("cylinder frame");
         };
-        *frame = crate::surface::PositionalCylinderFrame::new(
+        *frame = positional_cylinder_frame(
             frame.frame().origin(),
             frame.frame().axis(),
             frame.frame().ref_direction(),
             frame.radius().get(),
             Some(7.0),
-        )
-        .expect("valid positional cylinder frame");
+        );
         assert!(generated_bounded_cylinder_extent(
             &scan,
             &ir,
@@ -603,14 +570,13 @@ fn bounded_generated_cylinders_define_a_blind_extrusion() {
         else {
             panic!("cylinder frame");
         };
-        *frame = crate::surface::PositionalCylinderFrame::new(
+        *frame = positional_cylinder_frame(
             frame.frame().origin(),
             frame.frame().axis(),
             frame.frame().ref_direction(),
             frame.radius().get(),
             Some(8.0),
-        )
-        .expect("valid positional cylinder frame");
+        );
 
         scan.surfaces.rows.push(scan.surfaces.rows[0].clone());
         assert!(generated_bounded_cylinder_extent(

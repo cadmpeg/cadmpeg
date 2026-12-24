@@ -3,10 +3,13 @@
 //! preservation, and the refusals.
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::decode::demanding;
 use cadmpeg_test_support::wire;
 
 use crate::native::DocumentFacts;
-use crate::test_support::test_archive::{archive, rewrite_schema_version, CORE_DESIGN_PRODUCT};
+use crate::test_support::test_archive::{
+    archive, entry_payloads, rewrite_schema_version, CORE_DESIGN_PRODUCT,
+};
 use crate::writer::target::UNCARRIED_DIGEST;
 use crate::FcstdCodec;
 use cadmpeg_core::decode::DecodeDepth;
@@ -122,21 +125,6 @@ fn inherit(
     fidelity: Option<&cadmpeg_ir::SourceFidelity>,
 ) -> Result<cadmpeg_ir::codec::write::ExportPlan, EncodeError> {
     Encoder::plan(&FcstdCodec, EncodeInput::new(ir, fidelity))
-}
-
-/// Names every archive entry with its payload, so preservation can be
-/// asserted against the source rather than against the writer's own output.
-fn entry_payloads(archive: &[u8]) -> std::collections::BTreeMap<String, Vec<u8>> {
-    let mut zip = zip::ZipArchive::new(Cursor::new(archive.to_vec())).expect("readable ZIP");
-    (0..zip.len())
-        .map(|index| {
-            let mut entry = zip.by_index(index).expect("archive entry");
-            let name = entry.name().expect("entry name").into_owned();
-            let mut payload = Vec::new();
-            std::io::Read::read_to_end(&mut entry, &mut payload).expect("inflate entry");
-            (name, payload)
-        })
-        .collect()
 }
 
 /// `Inherit` on a schema-4 source states schema 4 and writes every retained
@@ -800,15 +788,7 @@ fn an_untyped_retained_record_is_patched_and_reported() {
 }
 
 fn decode_at(depth: DecodeDepth) -> cadmpeg_ir::DecodeResult {
-    FcstdCodec
-        .decode(
-            &mut Cursor::new(CORE_DESIGN_PRODUCT),
-            &DecodeOptions {
-                demand: depth.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .expect("decode source")
+    demanding(&FcstdCodec, CORE_DESIGN_PRODUCT, depth).expect("decode source")
 }
 
 fn recorded_digest(

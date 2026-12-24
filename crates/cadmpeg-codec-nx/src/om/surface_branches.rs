@@ -438,6 +438,7 @@ pub(crate) fn surface_feature_payload_branches(
 mod tests {
     use super::{surface_feature_payload_branches, BranchPathSearch, SurfaceFamily, SurfaceSuffix};
     use crate::om::operation_record::OperationPayload;
+    use crate::test_support::test_wire::assert_canonical_wire;
     use cadmpeg_core::serde_erase::json;
 
     const SKIN_TERMINATOR: [u8; 11] = [
@@ -528,8 +529,7 @@ mod tests {
             "\"000102ff\"",
             "\"ff00010203\"",
         ] {
-            let decoded: SurfaceSuffix = serde_json::from_str(wire).unwrap();
-            assert_eq!(json::to_string(&decoded).unwrap(), wire);
+            let decoded = assert_canonical_wire::<SurfaceSuffix>(wire);
             assert!((1..=5).contains(&decoded.into_vec().len()));
         }
         for wire in ["\"\"", "\"000102030405\""] {

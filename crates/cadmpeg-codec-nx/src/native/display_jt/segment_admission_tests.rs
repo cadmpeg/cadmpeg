@@ -3,16 +3,11 @@
 
 use cadmpeg_core::decode::{ResourceDimension, View};
 use cadmpeg_core::CodecError;
-use flate2::write::ZlibEncoder;
-use flate2::Compression;
-use std::io::Write;
 
 use crate::container::{Container, DirEntry, DirEntryBody, Region};
 
 fn compressed_member() -> Vec<u8> {
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(b"DisplayJT payload").unwrap();
-    encoder.finish().unwrap()
+    crate::test_support::test_bytes::zlib_compress(b"DisplayJT payload")
 }
 
 #[test]
@@ -24,7 +19,7 @@ fn display_jt_cache_charges_each_read_even_for_a_warm_segment() {
     let first = root.child(0, member.len()).unwrap();
     let second = root.child(member.len(), data.len()).unwrap();
     let payload = b"DisplayJT payload".as_slice();
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &data,
         |policy| policy.limits.max_decompressed_bytes_total = 51,
         |ctx| {
@@ -54,7 +49,7 @@ fn display_jt_inflate_propagates_expansion_limit() {
     let member = compressed_member();
     let source = View::over_retained(&member);
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &[],
         |policy| {
             policy.limits.max_decompressed_bytes_total = 16;
@@ -95,7 +90,7 @@ fn display_jt_segment_entity_refuses_before_identity_and_record_allocation() {
         let indices = super::display_jt_indices(index_ctx, &container).unwrap();
         let documents = super::display_jt_documents(index_ctx, &container, &indices).unwrap();
 
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &[],
             |policy| {
                 policy.limits.max_entities = 0;
@@ -168,7 +163,7 @@ fn display_jt_shape_element_entity_refuses_before_identity_and_record_allocation
         source_offset: 0,
     };
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &[],
         |policy| {
             policy.limits.max_entities = 0;
@@ -209,7 +204,7 @@ fn legacy_display_jt_expands_the_logical_container_member() {
     file[physical_start..physical_start + 4096].fill(0);
     file[physical_start..physical_start + jt.len()].copy_from_slice(&jt);
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &file,
         |_| {},
         |ctx| {

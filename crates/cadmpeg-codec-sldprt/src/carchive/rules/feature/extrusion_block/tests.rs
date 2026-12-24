@@ -2,29 +2,28 @@ use super::{
     drafted_block, drafted_block_start, drafted_tail_len, face_block_start, isclass,
     second_slot_tail_len,
 };
-use crate::carchive::reader::{Reader, Res};
+use crate::carchive::reader::Res;
 use crate::test_support::carchive::declaration;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 fn read_start(bytes: &[u8], at: usize, version: u32, face: bool) -> Res<Option<usize>> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let class = if face {
         "moSingleFaceRef_w"
     } else {
         "moDisplayAngularDim_c"
     };
     let known = HashMap::from([(1, Arc::<str>::from(class))]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, Some(version));
-    reader.p = at;
-    if face {
-        face_block_start(&reader)
-    } else {
-        drafted_block_start(&reader)
-    }
+    read_with_classes(bytes, known, 2, Some(version), |reader| {
+        reader.p = at;
+        if face {
+            face_block_start(reader)
+        } else {
+            drafted_block_start(reader)
+        }
+    })
 }
 
 fn prefix(face: bool, declared: bool) -> Vec<u8> {
@@ -90,11 +89,7 @@ fn an_overlapped_block_needs_its_header_and_child() {
 }
 
 fn tail_len(bytes: &[u8], version: u32) -> Res<Option<usize>> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    drafted_tail_len(&reader)
+    read_with(bytes, Some(version), |reader| drafted_tail_len(reader))
 }
 
 fn tail(zeros: usize, flag: u32) -> Vec<u8> {
@@ -151,19 +146,17 @@ fn drafted_blocks_read_one_or_two_angular_displays_before_the_tail() {
             ending.extend(declaration("moFromEndSpec_c"));
             bytes.extend(ending);
             let end = bytes.len() - declaration("moFromEndSpec_c").len();
-            let arena = DecodeArena::new();
-            let (ctx, _root) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
             let known = HashMap::from([(1, Arc::<str>::from("moDisplayAngularDim_c"))]);
-            let mut reader = Reader::new(&ctx, &bytes, 0, known, 2, Some(version));
-            reader.depth = 1;
-            let result = drafted_block(&mut reader);
-            if count <= 2 {
-                result.expect("drafted block");
-                assert_eq!(reader.p, end);
-            } else {
-                assert!(result.is_err());
-            }
+            read_with_classes(&bytes, known, 2, Some(version), |reader| {
+                reader.depth = 1;
+                let result = drafted_block(reader);
+                if count <= 2 {
+                    result.expect("drafted block");
+                    assert_eq!(reader.p, end);
+                } else {
+                    assert!(result.is_err());
+                }
+            });
         }
     }
 }
@@ -175,15 +168,13 @@ fn a_9000_drafted_block_ends_after_two_angular_displays_and_the_second_slot_tail
     angular_display(&mut bytes, 9000);
     bytes.extend(second_slot_tail(4, 1, "moFromEndSpec_c"));
     let end = bytes.len() - declaration("moFromEndSpec_c").len();
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
     let known = HashMap::from([(1, Arc::<str>::from("moDisplayAngularDim_c"))]);
-    let mut reader = Reader::new(&ctx, &bytes, 0, known, 2, Some(9000));
-    reader.depth = 1;
-    drafted_block(&mut reader).expect("drafted block");
-    assert_eq!(reader.p, end);
-    assert!(isclass(&reader, reader.p, &["moFromEndSpec_c"]).unwrap());
+    read_with_classes(&bytes, known, 2, Some(9000), |reader| {
+        reader.depth = 1;
+        drafted_block(reader).expect("drafted block");
+        assert_eq!(reader.p, end);
+        assert!(isclass(reader, reader.p, &["moFromEndSpec_c"]).unwrap());
+    });
 }
 
 #[test]
@@ -206,11 +197,7 @@ fn a_compact_drafted_tail_requires_its_version_and_start_specification() {
 }
 
 fn slot_tail_len(bytes: &[u8], version: u32) -> Res<Option<usize>> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    second_slot_tail_len(&reader)
+    read_with(bytes, Some(version), |reader| second_slot_tail_len(reader))
 }
 
 /// Twenty zero bytes, the u32 `flag`, `trailing` zero bytes and a declaration of `next`.

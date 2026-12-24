@@ -478,15 +478,11 @@ fn moved_corner_gap() -> f64 {
 /// The cube's point at the origin, moved by (-0.02, -0.02, -0.02): off the
 /// ends of its three edges by 0.02·√3 and off their lines by 0.02·√2.
 fn moved_origin_corner(ir: &CadIr) -> crate::topology::Point {
-    let mut corner = ir
-        .geometry
-        .points
-        .iter()
-        .find(|point| point.position().get() == Point3::new(0.0, 0.0, 0.0))
-        .unwrap()
-        .clone();
-    corner.set_position(FinitePoint3::new(Point3::new(-0.02, -0.02, -0.02)).unwrap());
-    corner
+    moved_point(
+        ir,
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(-0.02, -0.02, -0.02),
+    )
 }
 
 fn assert_close(stated: f64, expected: f64) {

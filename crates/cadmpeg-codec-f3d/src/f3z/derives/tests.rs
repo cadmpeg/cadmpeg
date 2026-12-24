@@ -5,9 +5,7 @@ use crate::design::decode::external_derive::DesignExternalDerive;
 use crate::design_v11::derived_context::source_selection;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::test_support::service_decode_context;
-use cadmpeg_ir::design::feature::{
-    Feature, FeatureDefinition, FeatureOperation, OperationFamily, StoredOrigin,
-};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::names::CodecName;
@@ -15,26 +13,18 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, PickContext, PickTarget, Picks};
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_test_support::design::bare_feature;
 
 const SCOPE: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#10";
 const OTHER: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#20";
 
 fn feature(index: usize, operation: FeatureOperation, native_ref: Option<&str>) -> Feature {
     Feature {
-        unstated: None,
-        id: FeatureId::mint(format!("f3d:model:feature#{index}")).unwrap(),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
         native_ref: native_ref.map(|value| Identity::try_from(value).unwrap()),
+        ..bare_feature(
+            FeatureId::mint(format!("f3d:model:feature#{index}")).unwrap(),
+            operation,
+        )
     }
 }
 

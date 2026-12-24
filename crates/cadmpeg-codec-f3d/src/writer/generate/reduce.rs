@@ -18,6 +18,7 @@
 //! records it names and each record that needs them, then the next part of
 //! the design scope's form, then the design scope.
 
+use cadmpeg_ir::disjoint_set;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -2436,11 +2437,7 @@ fn split_disconnected_shells(
                 }
                 for incidence in incidences {
                     let owner = *first.entry(incidence).or_insert(local);
-                    let (a, b) = (
-                        component_root(&mut parents, owner),
-                        component_root(&mut parents, local),
-                    );
-                    parents[a.max(b)] = a.min(b);
+                    disjoint_set::union_to_least(&mut parents, owner, local);
                 }
             }
         }
@@ -2448,7 +2445,7 @@ fn split_disconnected_shells(
         let mut ordinal = 0usize;
         let mut after = shell.id.clone();
         for (local, &index) in members.iter().enumerate() {
-            let root = component_root(&mut parents, local);
+            let root = disjoint_set::root(&mut parents, local);
             if root == 0 {
                 continue;
             }
@@ -2481,15 +2478,6 @@ fn split_disconnected_shells(
         }
         geometry.shells.push(Shell::new(id, region));
     }
-}
-
-/// The root of `node`, halving the path on the way.
-fn component_root(parents: &mut [usize], mut node: usize) -> usize {
-    while parents[node] != node {
-        parents[node] = parents[parents[node]];
-        node = parents[node];
-    }
-    node
 }
 
 /// A hyphenated GUID allocated from `id`: the first 16 bytes of its SHA-256.

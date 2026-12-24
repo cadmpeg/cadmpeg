@@ -6,9 +6,20 @@ use cadmpeg_ir::design::expr::{self, Expression, ExpressionToken, Neutral};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
-use crate::formula::record::Value;
+/// A stored value in the kind its parameter states.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Value {
+    /// Length in millimetres.
+    Length(Length),
+    /// Angle in radians.
+    Angle(Angle),
+    Real(FiniteReal),
+    Integer(i64),
+    Boolean(bool),
+    String(String),
+}
 
 /// The parameter's name.
 pub(crate) fn name(parameter: &DesignParameter) -> &str {

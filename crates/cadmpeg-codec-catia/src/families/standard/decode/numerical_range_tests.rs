@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_test_support::model::bilinear_surface;
 
 const SMALL_PARAMETER_DOMAIN: f64 = 1e-12;
 
@@ -50,32 +51,16 @@ fn standard_limit_curve_finds_interior_point_on_wide_finite_domain() {
     assert!((parameter / f64::MAX + 0.6).abs() <= 0.01);
 }
 
-use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
-fn audit_plane(d: [f64; 2], s: f64) -> NurbsSurface {
-    NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![d[0], d[0], d[1], d[1]], false),
-        NurbsSurfaceAxis::new(1, vec![0., 0., 1., 1.], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0., 0., 0.), Point3::new(0., s, 0.)],
-                vec![Point3::new(s, 0., 0.), Point3::new(s, s, 0.)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .expect("valid bilinear surface")
-}
 #[test]
 fn numerical_0922b_surface_membership_wide_chart() {
     for d in [[0., 1.], [-1e308, 1e308]] {
         let r = point_on_nurbs_surface(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             Point3::new(0.3, 0.7, 0.),
-            &audit_plane(d, 1.),
+            &bilinear_surface(d, 1.),
         );
         println!("CATIA plane chart{d:?}: {r:?}");
-        assert_eq!(r, Ok(Some(true)));
+        assert_eq!(r, Ok(true));
     }
 }
 #[test]
@@ -84,10 +69,10 @@ fn numerical_0922b_surface_membership_large_plane() {
         let r = point_on_nurbs_surface(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             Point3::new(0.3 * scale, 0.7 * scale, 0.),
-            &audit_plane([0., 1.], scale),
+            &bilinear_surface([0., 1.], scale),
         );
         println!("CATIA plane scale{scale:e}: {r:?}");
-        assert_eq!(r, Ok(Some(true)));
+        assert_eq!(r, Ok(true));
     }
 }
 
@@ -155,42 +140,6 @@ fn limit_curve_binding_keeps_a_finite_midpoint_on_large_same_sign_domains() {
             }]]
         );
     }
-}
-
-#[test]
-fn circle_endpoint_search_keeps_antipodal_seams_at_a_large_origin() {
-    use crate::families::standard::records::{StandardCurveGeometry, StandardCurveSupport};
-
-    let mut ir = CadIr::empty();
-    for (index, y) in [-1.0, 1.0].into_iter().enumerate() {
-        ir.geometry.points.push(Point::new(
-            PointId::mint(format!("catia:test:point#wide-circle-{index}")).expect("id"),
-            FinitePoint3::new(Point3::new(1e308, y, 0.0)).expect("point"),
-            None,
-        ));
-    }
-    let result = crate::test_support::with_service_context(|ctx| {
-        resolve_standard_endpoint_pairs(
-            ctx,
-            &ir,
-            &[],
-            &HashMap::new(),
-            &[StandardCurveSupport {
-                pos: 0,
-                tag: 1,
-                faces: [0, 0],
-                geometry: StandardCurveGeometry::Circle {
-                    center: FinitePoint3::new(Point3::new(1e308, 0.0, 0.0)).expect("center"),
-                    radius: PositiveLength::new(1.0).expect("radius"),
-                },
-            }],
-            &[vec![0, 1]],
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("endpoint search")
-    .expect("relation");
-    assert_eq!(result, vec![vec![[0, 0], [0, 1], [1, 1]]]);
 }
 
 #[test]

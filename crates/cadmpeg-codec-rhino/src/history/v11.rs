@@ -199,7 +199,6 @@ pub(crate) fn project(
     ctx.charge_entities(2, "project Rhino v11 history scope")?;
     features.sort_by(|a, b| a.id.cmp(&b.id));
     containers.sort_by(|a, b| a.id().cmp(b.id()));
-    let unproduced = unproduced(ir, &root, &current);
     let mut losses = unread.losses();
     if unplaced != 0 {
         losses.push(
@@ -208,19 +207,23 @@ pub(crate) fn project(
             )),
         );
     }
+    let mut scope = DesignScope {
+        definition: root,
+        roots,
+        active_configuration: None,
+        active_arrangements: BTreeSet::default(),
+        occurrences: BTreeMap::default(),
+        current,
+        unproduced: BTreeSet::default(),
+        unstated: None,
+    };
+    let spanned = ir.spanned_definitions(&scope.definition);
+    scope.unproduced =
+        ir.unproduced_bodies(&scope, |definition| spanned.contains(definition.as_str()));
     Ok(Design {
         features,
         containers,
-        scope: DesignScope {
-            definition: root,
-            roots,
-            active_configuration: None,
-            active_arrangements: BTreeSet::default(),
-            occurrences: BTreeMap::default(),
-            current,
-            unproduced,
-            unstated: None,
-        },
+        scope,
         losses,
     })
 }
@@ -290,41 +293,6 @@ impl Unread {
         .map(|(code, count, text)| code.note(format_args!("{count} {text}")))
         .collect()
     }
-}
-
-/// The bodies of the definitions the scope of `definition` spans that no
-/// current state holds (§5.5).
-fn unproduced(
-    ir: &CadIr,
-    definition: &ProductDefinitionId,
-    current: &[CurrentState],
-) -> BTreeSet<BodyId> {
-    let spanned = ir.spanned_definitions(definition);
-    let produced = current
-        .iter()
-        .flat_map(|state| &state.bodies)
-        .collect::<HashSet<_>>();
-    let geometry = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| &body.id)
-        .collect::<HashSet<_>>();
-    ir.model
-        .product_definitions
-        .iter()
-        .filter(|candidate| spanned.contains(candidate.id.as_str()))
-        .flat_map(|candidate| {
-            candidate.bodies.iter().chain(
-                candidate
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|instance| &instance.bodies),
-            )
-        })
-        .filter(|body| geometry.contains(body) && !produced.contains(body))
-        .cloned()
-        .collect()
 }
 
 /// The record that lists each object among its descendants: `Some` where

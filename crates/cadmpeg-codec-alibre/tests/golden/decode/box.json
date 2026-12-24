@@ -379,7 +379,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#193",
-                "index": 4,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#162"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -405,7 +408,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#193",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#159"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -456,7 +462,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#193",
-                "index": 2,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#160"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -507,7 +516,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#193",
-                "index": 3,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#161"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -5127,7 +5139,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "d99300294211fc6d2a9ad9dfd000e0ab36f83294b993bfc61e46580f78e5510a",
+    "content_digest": "8574281dfe4ed5b468c6672d78d4ff603948c919a2cab2ed535a8f5ac2f93fe7",
     "decode_digest": "3748e1ccaa7813ef7fb868eac6fe0afdd1c76938c3fc3f84b83b401ad1bcfb26",
     "file_digests": {},
     "retained_records": {},

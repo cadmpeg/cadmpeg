@@ -15,8 +15,8 @@ use super::body_selection::Scope;
 use super::node::Node;
 use super::result::FeatureResult;
 use super::{
-    ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcKernelEntityLink,
+    unique_owner, ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty,
+    PmDcFeaturePropertyKind, PmDcKernelEntityLink,
 };
 use crate::loss::InventorLossCode;
 use crate::native::ActiveCarrierRecord;
@@ -309,18 +309,6 @@ pub(crate) fn resolve(
         return Err("slot 1 members require distinct current bodies");
     }
     Ok(resolved)
-}
-
-pub(crate) fn unique_owner(labels: &[super::PmDcFeatureLabel], feature: &PmDcFeature) -> bool {
-    labels
-        .iter()
-        .filter(|label| {
-            label.identity.segment_token == feature.identity.segment_token
-                && label.header.owner.record_ordinal() == Some(feature.identity.record_ordinal)
-        })
-        .take(2)
-        .count()
-        == 1
 }
 
 /// Join the external result references of every composite with their links.

@@ -92,7 +92,7 @@ impl MeshOperationRecords<'_> {
         }
         let (guid, at) = crate::bytes::lp_utf16_bounded(record, output::GUID_LENGTH, 36..=36)
             .ok_or(MeshOperationFraming("conversion output body GUID"))?;
-        if !crate::bytes::is_guid_hyphenated(&guid) {
+        if !cadmpeg_core::text::is_guid_hyphenated(&guid) {
             return Err(MeshOperationFraming("conversion output body GUID"));
         }
         let mut cursor = Cursor {
@@ -142,7 +142,7 @@ fn output_envelope(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
         return None;
     }
     let (text, _) = crate::bytes::lp_utf16_bounded(bytes, guid, 36..=36)?;
-    if !crate::bytes::is_guid_hyphenated(&text) {
+    if !cadmpeg_core::text::is_guid_hyphenated(&text) {
         return None;
     }
     Some((count, start))

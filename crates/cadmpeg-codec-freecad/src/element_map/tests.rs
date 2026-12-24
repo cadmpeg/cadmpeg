@@ -7,21 +7,14 @@ use super::{
 };
 use crate::native::{EntryRecord, PropertyRecord};
 use crate::test_support::test_archive::{
-    archive, archive_entries, assert_valid_document, GEOMETRY,
+    archive_entries, assert_valid_document, decode_document, decode_entries, GEOMETRY,
 };
+use crate::test_support::with_default_context;
 use crate::FcstdCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::{Cursor, Read};
-
-fn in_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("empty root is within the input limit");
-    f(&ctx)
-}
 
 fn test_parse(
     document: &[u8],
@@ -35,7 +28,7 @@ fn test_parse(
     ),
     CodecError,
 > {
-    in_decode_context(|ctx| {
+    with_default_context(|ctx| {
         parse(
             ctx,
             document,
@@ -268,7 +261,7 @@ fn unverified_file_version_withholds_only_nonempty_inline_legacy_maps() {
         ),
         (empty, Vec::new(), 0, 0),
     ] {
-        in_decode_context(|ctx| {
+        with_default_context(|ctx| {
             let mut losses = Vec::new();
             let (_, maps) = parse(
                 ctx,
@@ -387,7 +380,7 @@ Face ChildCount 0 NameCount 2
 EndMap
 </ElementMap2></Property>"#,
     );
-    let (maps, losses) = in_decode_context(|ctx| {
+    let (maps, losses) = with_default_context(|ctx| {
         let mut losses = Vec::new();
         let (_, maps) = parse(
             ctx,
@@ -455,7 +448,7 @@ fn rejects_legacy_element_count_and_side_entry_errors() {
                 .children()
                 .find(|node| node.has_tag_name("ElementMap"))
                 .unwrap();
-            in_decode_context(|ctx| {
+            with_default_context(|ctx| {
                 super::parse_legacy_element_map(
                     ctx,
                     marker,
@@ -482,7 +475,7 @@ fn rejects_legacy_element_count_and_side_entry_errors() {
                 .children()
                 .find(|node| node.has_tag_name("ElementMap"))
                 .unwrap();
-            in_decode_context(|ctx| {
+            with_default_context(|ctx| {
                 super::parse_legacy_element_map(
                     ctx,
                     marker,
@@ -509,7 +502,7 @@ fn rejects_legacy_element_count_and_side_entry_errors() {
                 .children()
                 .find(|node| node.has_tag_name("ElementMap"))
                 .unwrap();
-            in_decode_context(|ctx| {
+            with_default_context(|ctx| {
                 super::parse_legacy_element_map(
                     ctx,
                     marker,
@@ -652,7 +645,7 @@ Co 1001000 +2 0 *
     let face_colors = [1_u8, 0, 0, 0, 0, 0, 0, 255];
     let edge_colors = [2_u8, 0, 0, 0, 255, 0, 0, 255, 0, 255, 0, 255];
     let point_colors = [2_u8, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 255];
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("GuiDocument.xml", gui),
         ("DiffuseColor", &face_colors),
@@ -660,10 +653,8 @@ Co 1001000 +2 0 *
         ("PointColorArray", &point_colors),
         ("AuxShape.brp", brep),
         ("Shape.brp", brep),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("persistent element map");
+    ])
+    .expect("persistent element map");
     let namespace = result
         .ir()
         .native
@@ -744,12 +735,7 @@ fn retains_interleaved_new_string_hasher_payload_source_only() {
 <Property name="Shape" type="Part::PropertyPartShape"><Part file=""/>
 <StringHasher new="1" count="0"/><Interleaved/><StringHasher2 count="0"/>
 </Property></Properties></Object></ObjectData></Document>"#;
-    let recovered = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("independent shape carrier survives");
+    let recovered = decode_document(document).expect("independent shape carrier survives");
 
     assert!(recovered
         .report()
@@ -795,49 +781,34 @@ fn rejects_ambiguous_shape_carriers() {
     ));
 }
 
-#[test]
-fn rejects_nested_element_map_successor() {
-    let nested_map = test_property(
-        "Part::PropertyPartShape",
-        r#"<Property><Part ElementMap="1.0"/><ElementMap new="1" count="1"><Element key="compat" value="compat"/></ElementMap><Wrapper><ElementMap2/></Wrapper></Property>"#,
-    );
+/// Asserts that the element map of the shape property `xml` is refused.
+#[track_caller]
+fn assert_element_map_refused(xml: &str) {
+    let property = test_property("Part::PropertyPartShape", xml);
+    let document = roxmltree::Document::parse(property.xml.text()).unwrap();
     assert!(matches!(
-        {
-            let xml = roxmltree::Document::parse(nested_map.xml.text()).unwrap();
-            super::direct_element_map(xml.root_element()).map(|_| ())
-        },
+        super::direct_element_map(document.root_element()).map(|_| ()),
         Err(cadmpeg_core::CodecError::Malformed(_))
     ));
+}
+
+#[test]
+fn rejects_nested_element_map_successor() {
+    assert_element_map_refused(
+        r#"<Property><Part ElementMap="1.0"/><ElementMap new="1" count="1"><Element key="compat" value="compat"/></ElementMap><Wrapper><ElementMap2/></Wrapper></Property>"#,
+    );
 }
 
 #[test]
 fn rejects_non_adjacent_element_map_successor() {
-    let non_adjacent_map = test_property(
-        "Part::PropertyPartShape",
+    assert_element_map_refused(
         r#"<Property><Part ElementMap="1.0"/><ElementMap new="1" count="1"><Element key="compat" value="compat"/></ElementMap><Wrapper/><ElementMap2/></Property>"#,
     );
-    assert!(matches!(
-        {
-            let xml = roxmltree::Document::parse(non_adjacent_map.xml.text()).unwrap();
-            super::direct_element_map(xml.root_element()).map(|_| ())
-        },
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
 }
 
 #[test]
 fn rejects_element_map_without_compatibility_marker() {
-    let unmarked_map = test_property(
-        "Part::PropertyPartShape",
-        r#"<Property><Part ElementMap="1.0"/><ElementMap2/></Property>"#,
-    );
-    assert!(matches!(
-        {
-            let xml = roxmltree::Document::parse(unmarked_map.xml.text()).unwrap();
-            super::direct_element_map(xml.root_element()).map(|_| ())
-        },
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
+    assert_element_map_refused(r#"<Property><Part ElementMap="1.0"/><ElementMap2/></Property>"#);
 }
 
 #[test]
@@ -919,7 +890,14 @@ fn rejects_ambiguous_string_table_property_ownership() {
     second.xml = crate::native::RetainedXml::from_text(" ".repeat(1000), 0).unwrap();
 
     assert!(matches!(
-        in_decode_context(|ctx| parse(ctx, xml, Some(0), &[first, second], &[], &mut Vec::new())),
+        with_default_context(|ctx| parse(
+            ctx,
+            xml,
+            Some(0),
+            &[first, second],
+            &[],
+            &mut Vec::new()
+        )),
         Err(cadmpeg_core::CodecError::Malformed(_))
     ));
 }
