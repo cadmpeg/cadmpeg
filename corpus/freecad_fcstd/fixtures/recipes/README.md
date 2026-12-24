@@ -9,6 +9,11 @@ F06b: rectangle x=20..30, z=0..40, revolved 270 degrees about Z.
 F15b: the same rectangle, 90 degrees on the first side and 45 on the second.
 F15c: the same rectangle, a symmetric total sweep of 180 degrees.
 
+Datum planes attached to a solid:
+
+F16f: cylinder of radius 10 and height 10, and a plane tangent to its side face at a vertex.
+F16h: block x=-10..10, y=-15..15, z=0..10, and a plane normal to a vertical edge at half its length.
+
 Sheet metal base wall and fold, made with the SheetMetal add-on:
 
 S08a: sheet metal base wall, 2 mm thick and 40 mm long, from an open profile of 50 mm and 30 mm, bend radius 1 mm.

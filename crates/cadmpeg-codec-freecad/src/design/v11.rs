@@ -51,6 +51,7 @@ use crate::native::joint::JointRecord;
 use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord};
 use crate::product::{ProductNodes, UnresolvedLink};
 
+mod attached_geometry;
 mod bindings;
 mod component_mirror;
 mod joints;
@@ -311,6 +312,18 @@ pub(crate) fn project(
         bodies: body_objects,
         grouped: &grouped,
         containers: &containers,
+        attached_geometry: properties
+            .iter()
+            .filter(|property| property.name == "MapMode")
+            .filter_map(crate::attachment::map_mode_name)
+            .any(attached_geometry::needs_geometry)
+            .then(|| {
+                attached_geometry::AttachedGeometry::of(
+                    &ir.geometry,
+                    assembly.topology,
+                    ir.tolerances,
+                )
+            }),
     };
     let sketches = sketches::project(&scope, &mut features, losses)?;
     let stated_features = features
