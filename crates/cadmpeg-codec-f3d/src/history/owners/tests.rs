@@ -274,7 +274,11 @@ fn a_feature_before_every_naming_space_has_no_owner() {
 /// owner collection names, and to none where it names none.
 #[test]
 fn a_joint_belongs_to_the_component_of_its_owner_collection() {
-    for kind in [DesignFeatureKind::Assemble, DesignFeatureKind::AsBuilt] {
+    for kind in [
+        DesignFeatureKind::Assemble,
+        DesignFeatureKind::AsBuilt,
+        DesignFeatureKind::GeometricRelationship,
+    ] {
         for (component, owner) in [(Some(10), Some(0)), (Some(30), Some(1)), (None, None)] {
             let mut document = Document::new([(5, kind.clone()), (40, kind.clone())]);
             for record in [5, 40] {

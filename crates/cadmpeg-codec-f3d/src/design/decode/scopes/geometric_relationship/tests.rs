@@ -384,12 +384,12 @@ fn constraint(stream: &mut Stream, base: u32, angular_form: bool, variant: Varia
         (LINEAR_RELATION_TYPE, LINEAR, linear::LEN)
     };
     stream.closed(relation, (kind, 0), length, |bytes| {
-        if !angular_form {
+        if angular_form {
+            bytes[angular::SENSE_WORD..][..4].copy_from_slice(&2_u32.to_le_bytes());
+        } else {
             bytes[linear::RELATION_CODE] = variant.code;
             let word = if variant.flipped { 1_u32 } else { 2 };
             bytes[linear::FLIP_WORD..][..4].copy_from_slice(&word.to_le_bytes());
-        } else {
-            bytes[angular::SENSE_WORD..][..4].copy_from_slice(&2_u32.to_le_bytes());
         }
         for (offset, index) in [
             (offsets.owner, owner),

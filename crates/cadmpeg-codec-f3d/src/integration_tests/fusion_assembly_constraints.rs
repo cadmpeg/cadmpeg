@@ -37,16 +37,23 @@ fn charged(result: &DecodeResult, code: F3dLossCode) -> bool {
         .any(|loss| loss.code == code.kind())
 }
 
+/// The one joint. Its scope stores the owner collection of the root component,
+/// although its record follows the records of `B`.
 fn joint(result: &DecodeResult) -> &Joint {
-    let mut joints = result.ir().design.features.iter().filter_map(|feature| {
+    let design = &result.ir().design;
+    let mut joints = design.features.iter().filter_map(|feature| {
         if let FeatureOperation::Joint(joint) = &feature.definition.operation {
-            Some(joint.as_ref())
+            Some((feature, joint.as_ref()))
         } else {
             None
         }
     });
-    let joint = joints.next().expect("a joint");
+    let (feature, joint) = joints.next().expect("a joint");
     assert!(joints.next().is_none());
+    assert_eq!(
+        feature.component.as_ref(),
+        Some(&design.scopes[0].definition)
+    );
     joint
 }
 

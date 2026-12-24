@@ -117,11 +117,13 @@ fn owners(bytes: &[u8], records: &IndexedRecordOffsets, types: &Types<'_>) -> Ha
     owners
 }
 
-/// Whether `scope` is a joint or a rigid group.
+/// Whether `scope` is a joint, an assembly constraint, or a rigid group.
 pub(crate) fn is_joint(scope: &DesignParameterScope) -> bool {
     matches!(
         scope.kind(),
-        DesignFeatureKind::Assemble | DesignFeatureKind::AsBuilt
+        DesignFeatureKind::Assemble
+            | DesignFeatureKind::AsBuilt
+            | DesignFeatureKind::GeometricRelationship
     )
 }
 

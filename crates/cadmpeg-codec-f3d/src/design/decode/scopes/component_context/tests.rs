@@ -149,7 +149,11 @@ impl Stream {
 
 #[test]
 fn a_joint_belongs_to_the_component_whose_context_names_its_owner_collection() {
-    for kind in [DesignFeatureKind::Assemble, DesignFeatureKind::AsBuilt] {
+    for kind in [
+        DesignFeatureKind::Assemble,
+        DesignFeatureKind::AsBuilt,
+        DesignFeatureKind::GeometricRelationship,
+    ] {
         for typed in [false, true] {
             for owner in [PART, LAST] {
                 let stream = Stream {
