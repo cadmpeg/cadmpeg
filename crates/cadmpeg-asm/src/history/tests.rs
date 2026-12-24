@@ -759,7 +759,7 @@ fn delta_state_header_reads_its_eight_integers_in_both_widths() {
     for width in BOTH_WIDTHS {
         let mut bytes = vec![0x11];
         bytes.extend(delta_state(width, [7, 1, 0, -1, 4, 3, -1, 9], &[]));
-        let DeltaStateHeaderRead::Framed(header) = read_delta_state_header(&bytes, 0, width) else {
+        let Ok(Some(header)) = DeltaStateHeader::read(&bytes, 0, width) else {
             panic!("header did not frame at {width:?}");
         };
         assert_eq!(
@@ -791,19 +791,16 @@ fn delta_state_header_distinguishes_a_missing_body_from_a_bad_integer() {
         let body_marker = 1 + 13 + 3 * (1 + width.bytes()) + 5 * (1 + width.bytes());
         let mut unframed = good.clone();
         unframed[body_marker] = 0x11;
-        assert_eq!(
-            read_delta_state_header(&unframed, 0, width),
-            DeltaStateHeaderRead::Unframed
-        );
+        assert_eq!(DeltaStateHeader::read(&unframed, 0, width), Ok(None));
         let mut mistagged = good.clone();
         mistagged[1 + 13] = 0x0c;
         assert_eq!(
-            read_delta_state_header(&mistagged, 0, width),
-            DeltaStateHeaderRead::Invalid
+            DeltaStateHeader::read(&mistagged, 0, width),
+            Err(DeltaStateFault::Header)
         );
         assert_eq!(
-            read_delta_state_header(&good[..good.len() / 2], 0, width),
-            DeltaStateHeaderRead::Invalid
+            DeltaStateHeader::read(&good[..good.len() / 2], 0, width),
+            Err(DeltaStateFault::Header)
         );
     }
 }
@@ -912,6 +909,25 @@ fn chain_framing_reports_absent_and_unframed_histories() {
 }
 
 #[test]
+fn chain_framing_skips_a_marker_that_ends_the_stream() {
+    for width in BOTH_WIDTHS {
+        let mut bytes = record_bytes("face");
+        bytes.extend(delta_state(width, [11, 1, 0, -1, -1, 0, -1, -1], &[]));
+        bytes.extend_from_slice(&DELTA_STATE_MARKER[1..]);
+        let ChainFraming::Framed(chain) = frame_chain(&bytes, width).unwrap() else {
+            panic!("chain did not frame at {width:?}");
+        };
+        assert_eq!(chain.states.len(), 1);
+        assert_eq!(chain.states[0].header.state_id, 11);
+        bytes.push(0x04);
+        assert!(matches!(
+            frame_chain(&bytes, width).unwrap(),
+            ChainFraming::Unframed { .. }
+        ));
+    }
+}
+
+#[test]
 fn old_ref_names_the_old_entity_of_update_and_delete_only() {
     assert_eq!(EntityChange::Insert { new: 7 }.old_ref(), None);
     assert_eq!(EntityChange::Delete { old: 8 }.old_ref(), Some(8));
@@ -920,8 +936,6 @@ fn old_ref_names_the_old_entity_of_update_and_delete_only() {
 
 #[test]
 fn entity_version_walker_and_slot_versions_match_walk_and_handle_edge_slots() {
-    use std::ops::ControlFlow;
-
     // Exercise dense 0..active_count slots plus overflow/deleted slots and i64::MIN sentinel.
     let mut sv = SlotVersions::new(4);
     assert_eq!(sv.len(), 4);
@@ -965,20 +979,11 @@ fn entity_version_walker_and_slot_versions_match_walk_and_handle_edge_slots() {
         // Contiguous archived_ids [101, 102] vs non-contiguous [100, 101, 201, 202].
         for archived_ids in [vec![100, 101, 201, 202], vec![101]] {
             let mut walk_steps = Vec::new();
-            let walk_done = try_walk_entity_versions_hashed::<
-                std::collections::hash_map::RandomState,
-            >(&views, 3, &archived_ids, |idx, map| {
-                let mut pairs: Vec<(i64, i64)> = map.iter().map(|(&k, &v)| (k, v)).collect();
-                pairs.sort_unstable();
-                walk_steps.push((idx, pairs));
-                ControlFlow::Continue(())
+            let walk_done = walk_entity_versions(&views, 3, &archived_ids, |idx, map| {
+                walk_steps.push((idx, map.iter().map(|(&k, &v)| (k, v)).collect::<Vec<_>>()));
             });
 
-            let mut walker = EntityVersionWalker::<std::collections::hash_map::RandomState>::new(
-                &views,
-                3,
-                &archived_ids,
-            );
+            let mut walker = EntityVersionWalker::new(&views, 3, &archived_ids);
             let mut stepped = Vec::new();
             while let Some(idx) = walker.next_step() {
                 let mut pairs: Vec<(i64, i64)> = walker.versions().iter().collect();
@@ -987,17 +992,13 @@ fn entity_version_walker_and_slot_versions_match_walk_and_handle_edge_slots() {
             }
             let walker_done = walker.finish();
 
-            assert_eq!(walk_done, ControlFlow::Continue(walker_done));
+            assert_eq!(walk_done, walker_done);
             assert_eq!(stepped, walk_steps);
         }
 
         // Broken chain -> incomplete walk matches on both paths.
         let truncated = &views[..2];
-        let mut walker = EntityVersionWalker::<std::collections::hash_map::RandomState>::new(
-            truncated,
-            3,
-            &[100, 101, 201, 202],
-        );
+        let mut walker = EntityVersionWalker::new(truncated, 3, &[100, 101, 201, 202]);
         while walker.next_step().is_some() {}
         assert!(!walker.complete());
         assert!(!walker.finish());

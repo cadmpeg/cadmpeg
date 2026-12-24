@@ -2,6 +2,7 @@
 //! Project dimension constraint relations.
 
 use crate::design::constraints::scalar_close;
+use crate::design::decode::property_block::PropertyBlock;
 use crate::design::geometry::{angle_in_sweep, point_on_sketch_curve, sketch_entity_endpoints};
 use crate::design::parameters::{design_dimension_unit, design_length};
 use crate::design::sketches::{
@@ -10,9 +11,6 @@ use crate::design::sketches::{
     SpatialSketchConstraintDefinition, SpatialSketchEntityPair, SpatialSketchGeometry,
 };
 use crate::ids::native_stream;
-use crate::layout::dimension_annotation_absent_metadata as annotation_absent_metadata;
-use crate::layout::dimension_annotation_genesis_metadata as annotation_genesis;
-use crate::layout::dimension_annotation_metadata_header as annotation_metadata;
 use crate::layout::sketch_item_dimension_frame_angular as angular_measurement;
 use crate::layout::sketch_item_dimension_frame_linear as linear_measurement;
 use crate::layout::sketch_item_dimension_frame_radial as radial_measurement;
@@ -1949,18 +1947,7 @@ fn measured_value(bytes: &[u8], parameter: &DesignParameter) -> Option<f64> {
 
 /// The bytes after the property block that starts `bytes`.
 fn after_properties(bytes: &[u8]) -> Option<&[u8]> {
-    let len = match *bytes.first()? {
-        annotation_absent_metadata::PRESENT_VALUE => annotation_absent_metadata::LEN,
-        annotation_metadata::PRESENT_VALUE => {
-            match View::u32_le_at(bytes, annotation_metadata::ENTRY_COUNT)? {
-                0 => annotation_metadata::LEN,
-                annotation_genesis::ENTRY_COUNT_VALUE => annotation_genesis::LEN,
-                _ => return None,
-            }
-        }
-        _ => return None,
-    };
-    bytes.get(len..)
+    bytes.get(PropertyBlock::read(bytes, 0)?.end()..)
 }
 
 /// The style byte of a dimension frame's text frame, where `bytes` start
