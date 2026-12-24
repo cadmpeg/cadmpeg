@@ -13,7 +13,7 @@ use cadmpeg_ir::geometry::{
     nurbs::{
         arc::RationalArc, NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3,
     },
-    pcurve::{ParabolaPcurve, PcurveGeometry},
+    pcurve::PcurveGeometry,
     placement, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
 use cadmpeg_ir::math::portable::Portable;

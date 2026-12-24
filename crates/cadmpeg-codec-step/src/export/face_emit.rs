@@ -172,7 +172,7 @@ impl<'a> ModelTables<'a> {
     /// The chart of the record that states `surface`, and whether the surface
     /// declares its normal against the cross product of its partials. A surface
     /// over another one declares the normal of that one.
-    pub(super) fn declared_side(&self, surface: &str) -> (Option<geometry::WrittenChart>, bool) {
+    pub(super) fn declared_side(&self, surface: &str) -> (Option<UnsignedChart>, bool) {
         let (mut surface, mut of_part) = (surface, false);
         for _ in 0..=self.procedural_surfaces.len() {
             let solved = self
@@ -212,7 +212,7 @@ impl<'a> ModelTables<'a> {
             let Some(solved) = solved.filter(|_| !stated) else {
                 break;
             };
-            let chart = geometry::WrittenChart::of(solved).filter(|_| !of_part);
+            let chart = solved.unsigned().1.filter(|_| !of_part);
             let reversed =
                 matches!(solved, SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed());
             return (chart, reversed);
@@ -224,7 +224,7 @@ impl<'a> ModelTables<'a> {
     /// `GEOMETRIC_SET`, has the normal of the face. The member states no sense.
     pub(super) fn set_member_has_normal_of(&self, face: &Face) -> bool {
         let (chart, reversed) = self.declared_side(face.surface.as_str());
-        let mirrored = chart.is_some_and(geometry::WrittenChart::reverses_normal);
+        let mirrored = chart.is_some_and(UnsignedChart::reverses_normal);
         (face.sense == Sense::Forward) == (reversed == mirrored)
     }
 
@@ -2201,7 +2201,7 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                     let support = subset.support().as_str();
                     let mirrored = s
                         .surface_chart(support)
-                        .is_some_and(geometry::WrittenChart::reverses_normal);
+                        .is_some_and(UnsignedChart::reverses_normal);
                     (None, s.surface_normal_reversed(support) != mirrored)
                 }
                 (None, ProceduralSurfaceDefinition::DegenerateTorus { .. }) => {
