@@ -45,6 +45,51 @@ pub(super) fn face_changes_across_state_chain(
     Some(changed)
 }
 
+/// Whether the transitions from the preceding state to `state` change faces of
+/// `topology`, the preceding state, but neither `face` nor its surface nor one
+/// of its boundary edges. `false` where the transitions form no complete chain.
+pub(super) fn leaves_face_unchanged<'a>(
+    (history, state, previous_state_id): (&AsmHistory, &AsmDeltaState, i64),
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
+    face: i64,
+) -> bool {
+    let changed = face_changes_across_state_chain(history, state, previous_state_id);
+    if changed.is_none_or(|changed| changed.is_empty() || changed.contains(&face)) {
+        return false;
+    }
+    let surfaces = topology
+        .face_surfaces
+        .iter()
+        .filter(|binding| binding.entity == face)
+        .map(|binding| binding.carrier)
+        .collect::<HashSet<_>>();
+    let edges = topology_queries
+        .boundaries
+        .get(topology, super::topology_cache::FaceBoundaries::new)
+        .stated_edges(face)
+        .collect::<HashSet<_>>();
+    state_chain_transitions(history, state, previous_state_id).is_some_and(|slice| {
+        slice
+            .iter()
+            .filter_map(|&index| history.states()[index].transition.as_ref())
+            .all(|transition| {
+                [
+                    (&transition.topology.surfaces, &surfaces),
+                    (&transition.topology.edges, &edges),
+                ]
+                .into_iter()
+                .all(|(delta, held)| {
+                    delta
+                        .deleted
+                        .iter()
+                        .chain(&delta.updated)
+                        .all(|slot| !held.contains(slot))
+                })
+            })
+    })
+}
+
 /// The faces that the transitions from the preceding state to `state` delete
 /// and that `state` does not hold again.
 pub(super) fn face_deletions_across_state_chain(
