@@ -4711,11 +4711,11 @@ fn edge_middle(
     Ok(middle.map(FinitePoint3::get))
 }
 
-/// The interval of the pcurve that the edge runs over. Both ends of a pcurve
-/// that closes over its domain carry one point, so an end of the edge there can
-/// stand for either; the interval is the one that passes `middle`, a point
-/// inside the edge. `None` where no interval does, as for an edge that runs
-/// across the closing point.
+/// The interval of the pcurve that the edge runs over, from vertex to vertex.
+/// Both ends of a pcurve that closes over its domain carry one point, so an end
+/// of the edge there can stand for either; the interval is the one that passes
+/// `middle`, a point inside the edge. `None` where no interval does, as for an
+/// edge that runs across the closing point.
 fn pcurve_interval_of_edge(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
@@ -4726,7 +4726,10 @@ fn pcurve_interval_of_edge(
     seeds: &[f64],
 ) -> Result<Option<[f64; 2]>, CodecError> {
     let PcurveWitness {
-        endpoint, bound, ..
+        endpoint,
+        curve_start,
+        curve_end,
+        bound,
     } = witness;
     let [start, end] = [endpoint.start_parameter, endpoint.end_parameter];
     let meet = |first: f64, second: f64| -> Result<bool, ResourceLimit> {
@@ -4743,25 +4746,36 @@ fn pcurve_interval_of_edge(
         }
         None => None,
     };
-    let Some([low, high]) = closed else {
-        return Ok((start != end).then_some([start, end]));
+    let admitted = if let Some([low, high]) = closed {
+        let candidates = match [meet(start, low)?, meet(end, low)?] {
+            [false, false] => [[start, end]; 3],
+            [true, false] => [[start, end], [low, end], [high, end]],
+            [false, true] => [[start, end], [start, low], [start, high]],
+            [true, true] => return Ok(None),
+        };
+        let Some(middle) = middle else {
+            return Ok(None);
+        };
+        pcurve_surface_closest(ctx, index, surface_id, geometry, middle, seeds)?
+            .filter(|(miss, _)| *miss <= bound)
+            .and_then(|(_, inside)| {
+                candidates
+                    .into_iter()
+                    .find(|[first, last]| first.min(*last) < inside && inside < first.max(*last))
+            })
+    } else {
+        Some([start, end])
     };
-    let candidates = match [meet(start, low)?, meet(end, low)?] {
-        [false, false] => [[start, end]; 3],
-        [true, false] => [[start, end], [low, end], [high, end]],
-        [false, true] => [[start, end], [start, low], [start, high]],
-        [true, true] => return Ok(None),
-    };
-    let Some(middle) = middle else {
+    let Some([first, last]) = admitted else {
         return Ok(None);
     };
-    let inside = pcurve_surface_closest(ctx, index, surface_id, geometry, middle, seeds)?
-        .filter(|(miss, _)| *miss <= bound);
-    Ok(inside.and_then(|(_, inside)| {
-        candidates
-            .into_iter()
-            .find(|[first, last]| first.min(*last) < inside && inside < first.max(*last))
-    }))
+    // The search for the endpoints ends within the coincidence tolerance.
+    let at_vertex = |vertex: Point3, parameter: f64| -> Result<f64, ResourceLimit> {
+        let foot = mapped_pcurve_closest(ctx, index, surface_id, geometry, vertex, parameter, 0.0)?;
+        Ok(foot.map_or(parameter, |(_, parameter)| parameter))
+    };
+    let interval = [at_vertex(curve_start, first)?, at_vertex(curve_end, last)?];
+    Ok((interval[0] != interval[1]).then_some(interval))
 }
 
 const PCURVE_LOCUS_SAMPLE_COUNT: usize = 23;
@@ -5128,8 +5142,15 @@ fn pcurve_surface_closest(
     // otherwise retain the best residual over the finite seed set.
     let mut best: Option<(f64, f64)> = None;
     for &seed in seeds {
-        let Some(candidate) =
-            mapped_pcurve_closest(ctx, index, surface_id, geometry, target, seed)?
+        let Some(candidate) = mapped_pcurve_closest(
+            ctx,
+            index,
+            surface_id,
+            geometry,
+            target,
+            seed,
+            COINCIDENCE_TOLERANCE,
+        )?
         else {
             continue;
         };
@@ -5147,7 +5168,7 @@ fn pcurve_surface_closest(
 /// 3D surface curve need not share parameter units, so this is an independent
 /// one-dimensional inverse rather than a parameter copy. The returned distance
 /// is evaluated at the returned parameter and is an admission witness, not a
-/// proof of a global minimum.
+/// proof of a global minimum. The search is done within `reach`.
 fn mapped_pcurve_closest(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     index: &ModelIndex<'_>,
@@ -5155,6 +5176,7 @@ fn mapped_pcurve_closest(
     geometry: &PcurveGeometry,
     target: Point3,
     seed: f64,
+    reach: f64,
 ) -> Result<Option<(f64, f64)>, ResourceLimit> {
     let Some(seed) = FiniteReal::new(seed) else {
         return Ok(None);
@@ -5164,7 +5186,7 @@ fn mapped_pcurve_closest(
         geometry,
         target,
         seed,
-        COINCIDENCE_TOLERANCE,
+        reach,
         |uv| {
             Ok(surface_selection_point(ctx, index, surface_id, uv.u, uv.v)?
                 .and_then(FinitePoint3::new))
