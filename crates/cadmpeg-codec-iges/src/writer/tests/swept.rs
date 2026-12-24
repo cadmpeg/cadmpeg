@@ -12,5 +12,6 @@ const ON_EDGE: f64 = 1.1e-5;
 fn the_edges_of_a_revolution_stay_on_its_written_spline() {
     let (losses, read) = written_and_read(&revolved_sheet());
     assert_eq!(read.geometry.faces.len(), 1, "{losses:?}");
-    assert!(boundary_gap(&read) < ON_EDGE);
+    let gap = boundary_gap(&read);
+    assert!(gap < ON_EDGE, "{gap}");
 }

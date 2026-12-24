@@ -6,7 +6,7 @@ use std::f64::consts::PI;
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
 use cadmpeg_ir::eval::decode::pcurve_uv;
-use cadmpeg_ir::eval::{model_curve_point_by_id, model_surface_point_by_id};
+use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
@@ -37,7 +37,7 @@ const RADIUS: f64 = 10.0;
 const HEIGHT: f64 = 30.0;
 /// The angles that bound the face, neither at a knot of the solved form.
 const ANGLES: [f64; 2] = [PI / 8.0, 5.0 * PI / 8.0];
-/// The parts of an edge at which [`boundary_gap`] reads it.
+/// The parts of a parameter-space curve at which [`boundary_gap`] reads it.
 const STEPS: u32 = 16;
 
 /// A sheet of one face, a part of the half cylinder of radius 10 that the line
@@ -56,10 +56,8 @@ const STEPS: u32 = 16;
 pub fn revolved_sheet() -> CadIr {
     let mut ir = CadIr::empty();
     let axis = Vector3::new(0.0, 0.0, 1.0);
-    let at =
-        |angle: f64, height: f64| Point3::new(RADIUS * angle.cos(), RADIUS * angle.sin(), height);
     let ruling = |angle: f64| {
-        SolvedCurveGeometry::Line(LineCurve::try_new(at(angle, 0.0), axis).expect("a ruling"))
+        SolvedCurveGeometry::Line(LineCurve::try_new(on_sheet(angle, 0.0), axis).expect("a ruling"))
     };
     let [near, far] = ANGLES;
     for (key, angle, height) in [
@@ -68,7 +66,7 @@ pub fn revolved_sheet() -> CadIr {
         ("far-bottom", far, 0.0),
         ("far-top", far, HEIGHT),
     ] {
-        push_vertex(&mut ir, key, at(angle, height));
+        push_vertex(&mut ir, key, on_sheet(angle, height));
     }
     for (key, angle, ends) in [
         ("near", near, ["near-bottom", "near-top"]),
@@ -100,7 +98,7 @@ pub fn revolved_sheet() -> CadIr {
         1,
         vec![0.0, 0.0, 1.0, 1.0],
         NurbsPoles3::Polynomial {
-            points: vec![at(0.0, 0.0), at(0.0, HEIGHT)],
+            points: vec![on_sheet(0.0, 0.0), on_sheet(0.0, HEIGHT)],
         },
         false,
     )
@@ -226,20 +224,23 @@ pub fn revolved_sheet() -> CadIr {
     ir
 }
 
-/// The largest distance between an edge and the parameter-space curves on its
-/// faces, read at equal parts of both ranges in the direction that fits better.
+/// The largest distance between the boundary of [`revolved_sheet`] and the
+/// parameter-space curves of `ir`, which states the same sheet: at the ends the
+/// distance from the vertices of the edge, and between them from the closest
+/// edge.
 ///
 /// # Panics
 ///
-/// Panics when the model has no parameter-space curve, or when a curve or a
-/// surface has no point at a stated parameter.
+/// Panics when the model does not have the four edges of the sheet, each with
+/// one parameter-space curve, or when a curve or a surface has no point at a
+/// stated parameter.
 #[must_use]
 #[track_caller]
 pub fn boundary_gap(ir: &CadIr) -> f64 {
     let model = &ir.geometry;
+    assert_eq!(model.coedges.len(), 4);
     let index = ModelIndex::build(ir);
-    let mut gap = None;
-    for coedge in &model.coedges {
+    let gaps = model.coedges.iter().map(|coedge| {
         let owner = model
             .faces
             .iter()
@@ -258,31 +259,52 @@ pub fn boundary_gap(ir: &CadIr) -> f64 {
             .iter()
             .find(|pcurve| pcurve.id == use_.pcurve)
             .expect("a pcurve");
-        let along = edge.param_range().expect("a bounded edge").get();
-        let across = use_
+        let [start, end] = use_
             .parameter_range
             .map(DirectedParameterRange::endpoints)
             .or_else(|| pcurve.parameter_range().map(FiniteVector::get))
-            .unwrap_or(along);
-        let mut gaps = [0.0_f64; 2];
-        for step in 0..=STEPS {
-            let part = f64::from(step) / f64::from(STEPS);
-            let of = |[start, end]: [f64; 2], part: f64| (end - start).mul_add(part, start);
-            let uv = pcurve_uv(Standard, &pcurve.geometry, of(across, part))
+            .or_else(|| edge.param_range().map(FiniteVector::get))
+            .expect("a bounded curve");
+        let image = |part: f64| {
+            let parameter = (end - start).mul_add(part, start);
+            let uv = pcurve_uv(Standard, &pcurve.geometry, parameter)
                 .expect("a pcurve point")
                 .get();
-            let image = model_surface_point_by_id(Standard, &index, &owner.surface, uv.u, uv.v)
+            model_surface_point_by_id(Standard, &index, &owner.surface, uv.u, uv.v)
                 .expect("a surface point")
-                .get();
-            for (gap, part) in gaps.iter_mut().zip([part, 1.0 - part]) {
-                let curve = edge.curve().expect("an edge curve");
-                let point = model_curve_point_by_id(Standard, &index, curve, of(along, part))
-                    .expect("a curve point")
-                    .get();
-                *gap = gap.max(image.distance(point));
-            }
-        }
-        gap = Some(gaps[0].min(gaps[1]).max(gap.unwrap_or(0.0)));
-    }
-    gap.expect("a coedge")
+                .get()
+        };
+        let [first, last] = [edge.start(), edge.end()].map(|vertex| {
+            let vertex = vertex.expect("a bounded edge");
+            let (position, _) = index
+                .vertex_position(vertex.as_str())
+                .expect("a vertex position");
+            *position
+        });
+        let from_vertices =
+            |[first, last]: [Point3; 2]| image(0.0).distance(first).max(image(1.0).distance(last));
+        (0..=STEPS)
+            .map(|step| off_boundary(image(f64::from(step) / f64::from(STEPS))))
+            .fold(
+                from_vertices([first, last]).min(from_vertices([last, first])),
+                f64::max,
+            )
+    });
+    gaps.fold(0.0, f64::max)
+}
+
+/// The distance of `point` from the closest edge of [`revolved_sheet`].
+fn off_boundary(point: Point3) -> f64 {
+    let height = point.z.clamp(0.0, HEIGHT);
+    let [near, far] = ANGLES;
+    let angle = point.y.atan2(point.x).clamp(near, far);
+    [(near, height), (far, height), (angle, 0.0), (angle, HEIGHT)]
+        .into_iter()
+        .map(|(angle, height)| point.distance(on_sheet(angle, height)))
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The point of [`revolved_sheet`] at an angle and a height.
+fn on_sheet(angle: f64, height: f64) -> Point3 {
+    Point3::new(RADIUS * angle.cos(), RADIUS * angle.sin(), height)
 }
