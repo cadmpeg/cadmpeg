@@ -1703,3 +1703,4 @@ mod tests;
 
 mod identity_rewrite;
 mod nearest;
+pub(crate) use nearest::Nappe;

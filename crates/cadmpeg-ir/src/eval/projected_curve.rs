@@ -5,6 +5,7 @@ use super::admission::EvaluationAdmission;
 use super::{
     model_curve_differential_by_id_inner, model_curve_point_by_id_inner, EvaluationFailure,
 };
+use crate::geometry::analytic::Nappe;
 use crate::geometry::curve_offsets::{CurveOffsetRange, OffsetSide};
 use crate::geometry::curve_payloads::{OffsetCurveConstruction, ProjectionCurvePayload};
 use crate::index::ModelIndex;
@@ -46,6 +47,11 @@ pub(super) fn projection_point(
         .geometry
         .solved()
         .ok_or(EvaluationFailure::NoValue)?;
+    // Past the apex of a cone the nearest point is on the other nappe, and the
+    // projection of a curve cannot change to it.
+    if solved.nappe_at(point.get()) == Some(Nappe::Negative) {
+        return Err(EvaluationFailure::NoValue);
+    }
     solved
         .nearest_point(point.get())
         .ok_or(EvaluationFailure::NoValue)

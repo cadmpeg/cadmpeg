@@ -17,6 +17,7 @@ use super::surface_first_order;
 use super::surface_jet;
 use super::EvaluationFailure;
 use super::UNREACHED_POINT;
+use crate::geometry::analytic::Nappe;
 use crate::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use crate::geometry::nurbs::NurbsSurface;
 use crate::geometry::surface_payloads::BlendSurfacePayload;
@@ -215,8 +216,15 @@ pub fn spine_rolling_ball_domain(
     Ok(u_range.map(|u_range| [u_range, v_range]))
 }
 
+/// The share of its radius by which a ball at a seed can miss the surface that it
+/// touches. A ball that misses one nappe of a cone by more touches the other one,
+/// and a point of the ball that is farther from the surface is on the side of the
+/// ball.
+const SEEDED_MISS: f64 = 1.0e-2;
+
 /// A solved surface under a solve. It keeps its NURBS parameters between solver
-/// steps, so that each closest point starts from the previous one.
+/// steps, so that each closest point starts from the previous one, and the nappe
+/// of a cone, so that no closest point changes to the other one.
 struct Support<'surface, 'ctx, 'arena> {
     admission: admission::EvaluationAdmission<'ctx, 'arena>,
     geometry: Option<&'surface SurfaceGeometry>,
@@ -224,6 +232,7 @@ struct Support<'surface, 'ctx, 'arena> {
     parameters: Option<[f64; 2]>,
     surface_token: Option<super::nurbs_projection::SurfaceToken>,
     sweep: Option<(&'surface SolvedCurveGeometry, Vector3, f64)>,
+    nappe: Option<Nappe>,
 }
 
 impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
@@ -238,6 +247,7 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
             parameters: None,
             surface_token: None,
             sweep: None,
+            nappe: None,
         }
     }
 
@@ -264,8 +274,60 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
                 parameters: None,
                 surface_token: None,
                 sweep: None,
+                nappe: None,
             },
         }
+    }
+
+    fn nappe_at(&self, point: Point3) -> Option<Nappe> {
+        self.geometry?.solved()?.nappe_at(point)
+    }
+
+    /// The nappes that a solve near `point` can hold: the one that it holds, or
+    /// both of a cone. The only one of another support is `None`.
+    fn nappes(&self, point: Point3) -> impl Iterator<Item = Option<Nappe>> + Clone {
+        let both = self.nappe.is_none() && self.nappe_at(point).is_some();
+        let first = if both {
+            Some(Nappe::Positive)
+        } else {
+            self.nappe
+        };
+        std::iter::once(first).chain(both.then_some(Some(Nappe::Negative)))
+    }
+
+    /// By how much a ball of `radius` about `center` misses this support, and the
+    /// nappe that it touches.
+    ///
+    /// The nearest nappe is no answer: a ball that touches one nappe near the
+    /// apex can reach through the other one. Where both fit, it is the nappe with
+    /// the positive radius, on which the frame of the cone is.
+    fn touch(
+        &mut self,
+        center: Point3,
+        radius: f64,
+    ) -> Result<Option<(f64, Option<Nappe>)>, EvaluationFailure<Point3>> {
+        let held = self.nappe;
+        let mut touched: Option<(f64, Option<Nappe>)> = None;
+        for nappe in self.nappes(center) {
+            self.nappe = nappe;
+            let contact = self.closest_foot(center)?;
+            let miss = contact
+                .filter(|contact| self.holds(*contact))
+                .map(|contact| (difference(center, contact).norm() - radius).abs());
+            self.nappe = held;
+            if let Some(miss) = miss {
+                if touched.is_none_or(|(least, _)| least > SEEDED_MISS * radius && miss < least) {
+                    touched = Some((miss, nappe));
+                }
+            }
+        }
+        Ok(touched)
+    }
+
+    /// Whether a contact is on the nappe that this solve holds, and not past the
+    /// apex.
+    fn holds(&self, contact: Point3) -> bool {
+        self.nappe.is_none() || self.nappe_at(contact) == self.nappe
     }
 
     fn closest_foot(&mut self, point: Point3) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
@@ -314,7 +376,10 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
                 self.parameters = found.map(|(_, uv)| uv);
                 Ok(found.map(|(foot, _)| foot))
             }
-            Some(solved) => Ok(solved.nearest_point(point).map(FinitePoint3::get)),
+            Some(solved) => {
+                self.nappe = self.nappe.or_else(|| solved.nappe_at(point));
+                Ok(solved.foot(point, self.nappe).map(FinitePoint3::get))
+            }
             None => Ok(None),
         }
     }
@@ -346,7 +411,7 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
                     .map(FiniteVector3::get);
                 unit(du.cross(dv))
             }
-            (Some(solved), _) => surface_normal(solved, foot),
+            (Some(solved), _) => solved.normal_at(foot).map(|normal| *normal.as_raw()),
             (None, _) => None,
         };
         Ok(normal.map(|normal| (foot, normal)))
@@ -396,7 +461,8 @@ pub fn exact_blend_rail_point<'surface>(
     let (seed, derivative) = chart.sample(u);
     let mut supports = supports.map(|geometry| Support::from_section(admission, geometry.into()));
     let (foot, normal) = supports[side].foot_and_normal(seed)?.ok_or(no_value)?;
-    let start = ball_center_on_supported_side(&mut supports[1 - side], foot, normal, radius)?
+    let arms = [normal.scale(radius), normal.scale(-radius)];
+    let start = ball_center_on_supported_side(&mut supports[1 - side], foot, &arms, radius)?
         .ok_or(no_value)?;
     let section = anchored_rolling_ball_section(
         |support, point| supports[support].closest_foot(point),
@@ -406,30 +472,41 @@ pub fn exact_blend_rail_point<'surface>(
         derivative,
         radius,
     )?
+    .filter(|section| hold_contacts(&supports, section))
     .ok_or(no_value)?;
     admit_point(*section.contacts.get(side).ok_or(no_value)?)
 }
 
-/// The ball sits on one side of the surface at `foot`; the other support's distance
-/// from each candidate center selects that side.
+/// Whether each contact of `section` is on the nappe that its support holds.
+fn hold_contacts(supports: &[Support<'_, '_, '_>; 2], section: &RollingBallSection) -> bool {
+    supports
+        .iter()
+        .zip(section.contacts)
+        .all(|(support, contact)| support.holds(contact))
+}
+
+/// The ball sits at the end of one of `arms`, each to one side of the surface at
+/// `foot`; the other support's distance from each candidate center selects it.
 fn ball_center_on_supported_side(
     other: &mut Support<'_, '_, '_>,
     foot: Point3,
-    normal: Vector3,
+    arms: &[Vector3],
     radius: f64,
 ) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
-    let mut best: Option<(Point3, f64)> = None;
-    for signed in [radius, -radius] {
-        let center = offset(foot, &[(signed, normal)]);
-        let Some(contact) = other.closest_foot(center)? else {
+    let mut best: Option<(Point3, f64, Option<Nappe>)> = None;
+    for arm in arms {
+        let center = offset(foot, &[(1.0, *arm)]);
+        let Some((miss, nappe)) = other.touch(center, radius)? else {
             continue;
         };
-        let miss = (difference(center, contact).norm() - radius).abs();
-        if best.is_none_or(|(_, nearest)| miss < nearest) {
-            best = Some((center, miss));
+        if best.is_none_or(|(_, least, _)| miss < least) {
+            best = Some((center, miss, nappe));
         }
     }
-    Ok(best.map(|(center, _)| center))
+    Ok(best.map(|(center, _, nappe)| {
+        other.nappe = nappe;
+        center
+    }))
 }
 
 /// The point at `u` on the intersection of a constant rolling ball's surface with
@@ -493,37 +570,76 @@ fn closest_on_blend(
     point: Point3,
     direction: Vector3,
 ) -> Result<Option<(Point3, Vector3)>, EvaluationFailure<Point3>> {
-    let no_value = EvaluationFailure::NoValue;
-    let (foot, normal) = supports[0].foot_and_normal(point)?.ok_or(no_value)?;
-    let start =
-        ball_center_on_supported_side(&mut supports[1], foot, normal, radius)?.ok_or(no_value)?;
-    let Some(section) = anchored_rolling_ball_section(
-        |side, position| supports[side].closest_foot(position),
-        start,
-        point,
-        None,
-        direction,
-        radius,
-    )?
-    else {
+    let mut nearest: Option<(f64, Point3, [Option<Nappe>; 2])> = None;
+    // The point is on the ball and can be far from a contact, so on a cone each
+    // nappe can hold the contact. The ball that passes through the point tells.
+    let nappes = [0, 1].map(|side| supports[side].nappes(point));
+    for [first, second] in nappes[0]
+        .clone()
+        .flat_map(|first| nappes[1].clone().map(move |second| [first, second]))
+    {
+        [supports[0].nappe, supports[1].nappe] = [first, second];
+        let Some((foot, normal)) = supports[0].foot_and_normal(point)? else {
+            continue;
+        };
+        // The ball is on one side of the support, which is the side of its point.
+        let height = difference(point, foot).dot(normal);
+        let normal = if height < 0.0 {
+            normal.scale(-1.0)
+        } else {
+            normal
+        };
+        let arms = [normal.scale(radius), normal.scale(-radius)];
+        let sides = if height.abs() > SEEDED_MISS * radius {
+            &arms[..1]
+        } else {
+            &arms
+        };
+        let Some(start) = ball_center_on_supported_side(&mut supports[1], foot, sides, radius)?
+        else {
+            continue;
+        };
+        let section = anchored_rolling_ball_section(
+            |side, position| supports[side].closest_foot(position),
+            start,
+            point,
+            None,
+            direction,
+            radius,
+        )?
+        .filter(|section| hold_contacts(supports, section));
+        if let Some(section) = section {
+            let miss = (difference(point, section.center).norm() - radius).abs();
+            if nearest.is_none_or(|(least, ..)| miss < least) {
+                nearest = Some((miss, section.center, [first, second]));
+            }
+        }
+    }
+    let Some((_, center, nappes)) = nearest else {
         return Ok(None);
     };
-    let outward = unit(difference(point, section.center)).ok_or(no_value)?;
-    Ok(Some((
-        offset(section.center, &[(radius, outward)]),
-        outward,
-    )))
+    [supports[0].nappe, supports[1].nappe] = nappes;
+    Ok(unit(difference(point, center))
+        .map(|outward| (offset(center, &[(radius, outward)]), outward)))
 }
 
 /// The point and unit tangent on the intersection of two solved surfaces
 /// nearest `seed`, or `None` when the intersection does not converge or is
 /// tangential.
+///
+/// On a cone, the intersection is that on the nappe nearest to `beside`, so that
+/// a seed past the apex does not lead to the other nappe.
 pub fn surface_intersection_point_near<'surface>(
     admission: admission::EvaluationAdmission<'_, '_>,
     supports: [impl Into<SectionSupport<'surface>>; 2],
     seed: Point3,
+    beside: Point3,
 ) -> Result<Option<(Point3, Vector3)>, EvaluationFailure<Point3>> {
-    let supports = supports.map(|geometry| Support::from_section(admission, geometry.into()));
+    let supports = supports.map(|geometry| {
+        let mut support = Support::from_section(admission, geometry.into());
+        support.nappe = support.nappe_at(beside);
+        support
+    });
     Ok(intersection_point_with_tangent(supports, seed)?
         .and_then(|(point, tangent)| tangent.map(|tangent| (point, tangent))))
 }
@@ -585,43 +701,6 @@ fn intersection_point_with_tangent(
         );
     }
     Ok(None)
-}
-
-/// The unit normal of an analytic surface at a point on it.
-fn surface_normal(surface: &SolvedSurfaceGeometry, point: Point3) -> Option<Vector3> {
-    match surface {
-        SolvedSurfaceGeometry::Plane(plane) => Some(*plane.frame().axis().as_raw()),
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            let axis = *cylinder.frame().axis().as_raw();
-            axial_parts(point, cylinder.origin().get(), axis).map(|(_, radial)| radial)
-        }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            let axis = *cone.frame().axis().as_raw();
-            let (along, radial) = axial_parts(point, cone.origin().get(), axis)?;
-            let (sine, cosine) = cone.half_angle().get().portable_sin_cos();
-            // Past the apex the surface leans the other way.
-            let past_apex = (cone.radius().get() * cosine + along * sine) * cosine < 0.0;
-            let sine = if past_apex { -sine } else { sine };
-            unit(Vector3::new(
-                cosine * radial.x - sine * axis.x,
-                cosine * radial.y - sine * axis.y,
-                cosine * radial.z - sine * axis.z,
-            ))
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => unit(difference(point, sphere.center().get())),
-        SolvedSurfaceGeometry::Torus(torus) => {
-            let center = torus.center().get();
-            let axis = *torus.frame().axis().as_raw();
-            let (_, radial) = axial_parts(point, center, axis)?;
-            let major = torus.major_radius().get();
-            let minor = torus.minor_radius().get().abs();
-            let [near, far] =
-                [major, -major].map(|arm| difference(point, offset(center, &[(arm, radial)])));
-            let miss = |arm: Vector3| (arm.norm() - minor).abs();
-            unit(if miss(far) < miss(near) { far } else { near })
-        }
-        _ => None,
-    }
 }
 
 type SpineDomain = ([f64; 2], bool, bool);
@@ -1041,22 +1120,19 @@ fn supported_section(
     tangent: Vector3,
     radius: f64,
 ) -> Result<Option<RollingBallSection>, EvaluationFailure<Point3>> {
-    let mut surfaces = supports.map(|support| match support {
-        SectionSupport::Surface(_) | SectionSupport::Sweep { .. } => {
-            Some(Support::from_section(admission, support))
+    let mut supports = supports.map(|support| Support::from_section(admission, support));
+    for support in &mut supports {
+        if support.nappe_at(seed).is_some() {
+            support.nappe = support.touch(seed, radius)?.and_then(|(_, nappe)| nappe);
         }
-        SectionSupport::Edge(_) => None,
-    });
-    rolling_ball_section(
-        |side, point| match (&mut surfaces[side], supports[side]) {
-            (Some(surface), _) => surface.closest_foot(point),
-            (None, SectionSupport::Edge(edge)) => Ok(closest_on_edge(edge, point)),
-            (None, SectionSupport::Surface(_) | SectionSupport::Sweep { .. }) => Ok(None),
-        },
+    }
+    let section = rolling_ball_section(
+        |side, point| supports[side].closest_foot(point),
         seed,
         tangent,
         radius,
-    )
+    )?;
+    Ok(section.filter(|section| hold_contacts(&supports, section)))
 }
 
 /// The Greville parameters of the control point nearest `point`. A surface stays
@@ -1496,11 +1572,11 @@ fn unit(vector: Vector3) -> Option<Vector3> {
 mod tests {
     use super::{
         closest_nurbs_point, exact_blend_rail_point, exact_intersection_point, intersection_point,
-        rolling_ball_section, spine_parameter, BlendSurfacePayload, SmoothChart, SpineSeeds,
+        rolling_ball_section, spine_parameter, unit, BlendSurfacePayload, SmoothChart, SpineSeeds,
         Support,
     };
     use crate::eval::admission::EvaluationAdmission;
-    use crate::geometry::analytic::{CylinderSurface, PlaneSurface};
+    use crate::geometry::analytic::{ConeSurface, CylinderSurface, PlaneSurface};
     use crate::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
     use crate::ids::CurveId;
@@ -2411,6 +2487,193 @@ mod tests {
             near_surface.z - foot.z,
         );
         assert!(arm.cross(normal).norm() < 1.0e-9);
+    }
+
+    /// A cone about the z axis with its apex at the origin, and the plane y = 2.
+    fn cone_and_plane(half_angle: f64) -> [SurfaceGeometry; 2] {
+        let cone = ConeSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            0.0,
+            1.0,
+            half_angle,
+        );
+        let plane = PlaneSurface::try_new(
+            Point3::new(0.0, 2.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
+        [
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone.unwrap())),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane.unwrap())),
+        ]
+    }
+
+    #[test]
+    fn a_ball_keeps_its_contact_on_a_nappe_when_it_reaches_through_the_other_one() {
+        for (degrees, across, nappe) in [
+            (80.0_f64, 3.0, 1.0),
+            (80.0, 5.0, -1.0),
+            (75.0, 3.0, 1.0),
+            (60.0, 1.0, 1.0),
+            (45.0, 1.0, -1.0),
+            (45.0, 30.0, 1.0),
+        ] {
+            let geometry = cone_and_plane(degrees.to_radians());
+            let (sine, cosine) = degrees.to_radians().sin_cos();
+            // The ball of radius 2 is outside of the cone and touches the ruling
+            // in the plane y = 0.
+            let along = Vector3::new(sine, 0.0, nappe * cosine);
+            let outward = Vector3::new(cosine, 0.0, -nappe * sine);
+            let on_cone = Point3::new(0.0, 0.0, 0.0).translated(along, across / sine);
+            let center = on_cone.translated(outward, 2.0);
+            let contacts = [on_cone, center.translated(Vector3::new(0.0, 1.0, 0.0), 2.0)];
+            let close = |actual: Point3, expected: Point3| {
+                assert!(
+                    distance(actual, expected) < 1.0e-9,
+                    "{degrees} {across}: {actual:?}"
+                );
+            };
+
+            let section = super::supported_section(
+                EvaluationAdmission::Standard,
+                [&geometry[0], &geometry[1]].map(super::SectionSupport::Surface),
+                center,
+                along,
+                2.0,
+            )
+            .unwrap()
+            .unwrap();
+            close(section.center, center);
+            close(section.contacts[0], contacts[0]);
+
+            for (side, contact) in contacts.into_iter().enumerate() {
+                let chart = NurbsCurve::from_lanes(
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    [-0.1, 0.1]
+                        .map(|step| contact.translated(along, step))
+                        .to_vec(),
+                    None,
+                    false,
+                )
+                .unwrap();
+                let rail = exact_blend_rail_point(
+                    EvaluationAdmission::Standard,
+                    [&geometry[0], &geometry[1]],
+                    side,
+                    2.0,
+                    &SmoothChart::of(&chart).unwrap(),
+                    0.5,
+                );
+                close(rail.unwrap().get(), contact);
+            }
+
+            for toward_cone in [5.0, 1.0, 0.3] {
+                let arm = Vector3::new(0.0, 1.0, 0.0) - outward.scale(toward_cone);
+                let arm = unit(arm).unwrap();
+                let on_ball = center.translated(arm, 2.0);
+                let (foot, normal) =
+                    super::closest_on_blend(&mut supports(&geometry), 2.0, on_ball, along)
+                        .unwrap()
+                        .unwrap();
+                close(foot, on_ball);
+                assert!((normal - arm).norm() < 1.0e-9);
+            }
+        }
+    }
+
+    #[test]
+    fn a_ball_is_on_the_side_of_its_support_on_which_its_point_is() {
+        // The planes z = 0 and y = 0 are perpendicular, so the distance from one
+        // of them does not tell the side of the other.
+        let up = Vector3::new(0.0, 0.0, 1.0);
+        let across = Vector3::new(0.0, 1.0, 0.0);
+        for normal in [up, up.scale(-1.0)] {
+            let geometry = [normal, across].map(|normal| {
+                let plane = PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    normal,
+                    Vector3::new(1.0, 0.0, 0.0),
+                );
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane.unwrap()))
+            });
+            let center = Point3::new(0.0, 2.0, 2.0);
+            for (y, z) in [(-1.0, -5.0), (-1.0, -1.0), (-5.0, -1.0)] {
+                let arm = unit(Vector3::new(0.0, y, z)).unwrap();
+                let on_ball = center.translated(arm, 2.0);
+                let (foot, _) = super::closest_on_blend(
+                    &mut supports(&geometry),
+                    2.0,
+                    on_ball,
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap()
+                .unwrap();
+                assert!(
+                    distance(foot, on_ball) < 1.0e-9,
+                    "{normal:?} {arm:?}: {foot:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_intersection_stays_on_the_nappe_of_the_curve() {
+        // The plane y = 2 cuts the cone in two hyperbolas, 3z² = x² + 4. The seed
+        // is past the apex.
+        let geometry = cone_and_plane(std::f64::consts::FRAC_PI_3);
+        let (point, tangent) = super::surface_intersection_point_near(
+            EvaluationAdmission::Standard,
+            [&geometry[0], &geometry[1]],
+            Point3::new(4.0, 2.0, -0.5),
+            Point3::new(0.0, 2.0, 7.0),
+        )
+        .unwrap()
+        .unwrap();
+        assert!((point.z - ((point.x * point.x + 4.0) / 3.0).sqrt()).abs() < 1.0e-9);
+        let along = unit(Vector3::new(3.0 * point.z, 0.0, point.x)).unwrap();
+        assert!(tangent.cross(along).norm() < 1.0e-9);
+    }
+
+    #[test]
+    fn the_tangent_on_an_elliptic_cone_is_that_of_its_section() {
+        let cone = ConeSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+            0.5,
+            0.3,
+        );
+        let plane = PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 5.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
+        let geometry = [
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone.unwrap())),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane.unwrap())),
+        ];
+        let size = 10.0 + 5.0 * 0.3_f64.tan();
+        for angle in [0.0_f64, 0.7, 1.9, 4.0] {
+            let (sine, cosine) = angle.sin_cos();
+            let on_section = Point3::new(size * cosine, 0.5 * size * sine, 5.0);
+            let seed = on_section.translated(Vector3::new(0.01, -0.02, 0.03), 1.0);
+            let (point, tangent) = super::surface_intersection_point_near(
+                EvaluationAdmission::Standard,
+                [&geometry[0], &geometry[1]],
+                seed,
+                seed,
+            )
+            .unwrap()
+            .unwrap();
+            assert!(((point.x / size).hypot(2.0 * point.y / size) - 1.0).abs() < 1.0e-10);
+            assert!((point.z - 5.0).abs() < 1.0e-9);
+            let along = unit(Vector3::new(-4.0 * point.y, point.x, 0.0)).unwrap();
+            assert!(tangent.cross(along).norm() < 1.0e-9, "{angle}: {tangent:?}");
+        }
     }
 
     #[test]

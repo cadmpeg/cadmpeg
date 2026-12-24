@@ -68,6 +68,18 @@ struct CurveSpan {
     tol: f64,
 }
 
+impl CurveSpan {
+    /// The middle of the chord. Where the curve is on one nappe of a cone, this
+    /// point is on the same side of the apex.
+    fn middle(&self) -> Point3 {
+        Point3::new(
+            self.p_lo.x.midpoint(self.p_hi.x),
+            self.p_lo.y.midpoint(self.p_hi.y),
+            self.p_lo.z.midpoint(self.p_hi.z),
+        )
+    }
+}
+
 /// Center and conjugate semi-axes of a conic section.
 #[derive(Clone, Copy)]
 struct ConicBasis {
@@ -627,6 +639,7 @@ fn fit_from_pcurve(
     pair: Option<[&SurfaceGeometry; 2]>,
     span: CurveSpan,
 ) -> Result<Option<(NurbsCurve, f64)>, CodecError> {
+    let beside = span.middle();
     let CurveSpan {
         domain: forward_domain,
         p_lo,
@@ -672,7 +685,8 @@ fn fit_from_pcurve(
         };
         let mut tan = None;
         if let Some(supports) = pair {
-            match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, pt) {
+            match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, pt, beside)
+            {
                 Ok(Some((refined, t_vec))) => {
                     pt = refined;
                     tan = Some(t_vec);
@@ -705,6 +719,7 @@ fn march_surface_intersection(
     supports: [&SurfaceGeometry; 2],
     span: CurveSpan,
 ) -> Result<Option<(NurbsCurve, f64)>, CodecError> {
+    let beside = span.middle();
     let CurveSpan {
         domain: forward_domain,
         p_lo,
@@ -717,7 +732,8 @@ fn march_surface_intersection(
         return Ok(None);
     }
     let Some((start_pt, start_tan)) =
-        (match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, p_lo) {
+        (match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, p_lo, beside)
+        {
             Ok(res) => res,
             Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
             Err(_) => None,
@@ -726,7 +742,8 @@ fn march_surface_intersection(
         return Ok(None);
     };
     let Some((end_pt, _)) =
-        (match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, p_hi) {
+        (match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, p_hi, beside)
+        {
             Ok(res) => res,
             Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
             Err(_) => None,
@@ -770,7 +787,7 @@ fn march_surface_intersection(
                         );
                         if let Ok(Some((mid_pt, mid_tan))) =
                             cadmpeg_ir::eval::surface_intersection_point_near(
-                                admission, supports, mid_seed,
+                                admission, supports, mid_seed, beside,
                             )
                         {
                             let oriented = if mid_tan.dot(cur_tan) >= 0.0 {
@@ -800,7 +817,7 @@ fn march_surface_intersection(
                 cur.z + h * cur_tan.z,
             );
             let next = match cadmpeg_ir::eval::surface_intersection_point_near(
-                admission, supports, seed,
+                admission, supports, seed, beside,
             ) {
                 Ok(res) => res,
                 Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),

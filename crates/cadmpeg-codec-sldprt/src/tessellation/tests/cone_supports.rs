@@ -2,7 +2,7 @@
 //! Conical display support and trim bounds.
 
 use super::{add_face, model_with_body, set_shell_faces};
-use crate::tessellation::{analytic_surface_normal, ConicalTrim, MeshSamples};
+use crate::tessellation::{ConicalTrim, MeshSamples};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -95,7 +95,8 @@ fn cone_chordal_display_list_uses_analytic_normal_for_ownership() {
         vertices
             .iter()
             .map(|point| {
-                analytic_surface_normal(cone.solved().expect("solved cone"), *point).unwrap()
+                let normal = cone.solved().expect("solved cone").normal_at(*point);
+                *normal.expect("normal").as_raw()
             })
             .collect(),
     );
