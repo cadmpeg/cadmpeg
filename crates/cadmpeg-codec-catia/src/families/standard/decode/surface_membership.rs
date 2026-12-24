@@ -20,7 +20,7 @@ use cadmpeg_ir::units::FinitePoint2;
 /// The distance from a surface at which `point` lies on it: the membership
 /// tolerance, or the rounding of coordinates that no longer resolve it.
 pub(super) fn membership_reach(point: Point3) -> f64 {
-    NURBS_SURFACE_MEMBERSHIP_TOLERANCE.max(rounding_at(point))
+    NURBS_SURFACE_MEMBERSHIP_TOLERANCE.max(rounding_at(point, 1.0))
 }
 
 /// The distance from `point` to the place of `surface` nearest it that a

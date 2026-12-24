@@ -50,24 +50,19 @@ impl FootAxis {
         }
     }
 
-    /// The step to the end of the interval, where `parameter` stands at that
-    /// end to rounding and `step` leads out of it.
+    /// The step from `parameter` to the end of the interval that `step` passes,
+    /// absent where it passes none.
     #[inline]
-    fn rest(self, parameter: FiniteReal, step: FiniteReal) -> Option<FiniteReal> {
+    fn cut(self, parameter: FiniteReal, step: FiniteReal) -> Option<FiniteReal> {
         let Self::Within(domain) = self else {
             return None;
         };
-        let [lower, upper] = domain.finite_endpoints();
-        let end = if step > FiniteReal::ZERO {
-            lower
-        } else if step < FiniteReal::ZERO {
-            upper
-        } else {
+        let full = ExtendedReal::stepped(parameter, FiniteReal::ONE, step);
+        let reached = domain.project(full);
+        if full.finite() == Some(reached) {
             return None;
-        };
-        let rest = parameter.get() - end.get();
-        let rounding = 4.0 * f64::EPSILON * lower.get().abs().max(upper.get().abs());
-        FiniteReal::new(rest).filter(|_| rest.abs() <= rounding)
+        }
+        FiniteReal::new(parameter.get() - reached.get())
     }
 
     fn admit(self, value: ExtendedReal) -> Option<FiniteReal> {
@@ -143,7 +138,10 @@ pub fn curve_foot<E>(
         search,
         target,
         [seed],
-        |_, [tangent], residual| projection_step(tangent.get(), residual).map(|step| [step]),
+        |[parameter], [tangent], residual| {
+            let step = projection_step(tangent.get(), residual)?;
+            Some([search.axes[0].cut(parameter, step).unwrap_or(step)])
+        },
         |[parameter]| jet(parameter),
     )
 }
@@ -164,23 +162,51 @@ pub fn surface_foot<E>(
         search,
         target,
         seed,
-        |parameters, [du, dv], residual| {
-            let (u, v) = fast_gauss_newton_step(du, dv, residual)?;
-            let [u_axis, v_axis] = search.axes;
-            let rest = [u_axis.rest(parameters[0], u), v_axis.rest(parameters[1], v)];
-            // The step on an edge is the one along that edge. At a corner at
-            // most one of the two edges leads inside.
-            let u_edge = || projection_step(du.get(), residual);
-            let v_edge = || projection_step(dv.get(), residual);
-            match rest {
-                [None, None] => Some([u, v]),
-                [Some(u), None] => Some([u, v_edge()?]),
-                [None, Some(v)] => Some([u_edge()?, v]),
-                [Some(_), Some(_)] => Some([u_edge()?, v_edge()?]),
-            }
-        },
+        |parameters, partials, residual| surface_step(search.axes, parameters, partials, residual),
         jet,
     )
+}
+
+/// The step to the foot on the tangent plane, within the ends of the axes.
+///
+/// A step that passes an end goes to the foot on the line at that end, which a
+/// skew surface has at another place than the cut step. A step that passes an end
+/// of both axes goes to the nearer of the two feet.
+#[inline]
+fn surface_step(
+    axes: [FootAxis; 2],
+    parameters: [FiniteReal; 2],
+    [du, dv]: [FiniteVector3; 2],
+    residual: Vector3,
+) -> Option<[FiniteReal; 2]> {
+    let (u, v) = fast_gauss_newton_step(du, dv, residual)?;
+    let left = |residual: Vector3, partial: FiniteVector3, step: FiniteReal| {
+        Vector3::new(
+            residual.x - partial.x * step.get(),
+            residual.y - partial.y * step.get(),
+            residual.z - partial.z * step.get(),
+        )
+    };
+    let along = |axis: usize, partial: FiniteVector3, residual| {
+        let step = projection_step(partial.get(), residual)?;
+        Some(axes[axis].cut(parameters[axis], step).unwrap_or(step))
+    };
+    let on_u_end = |u| Some([u, along(1, dv, left(residual, du, u))?]);
+    let on_v_end = |v| Some([along(0, du, left(residual, dv, v))?, v]);
+    match [axes[0].cut(parameters[0], u), axes[1].cut(parameters[1], v)] {
+        [None, None] => Some([u, v]),
+        [Some(u), None] => on_u_end(u),
+        [None, Some(v)] => on_v_end(v),
+        [Some(u), Some(v)] => {
+            let miss = |[u, v]: [FiniteReal; 2]| left(left(residual, du, u), dv, v).norm();
+            let [first, second] = [on_u_end(u)?, on_v_end(v)?];
+            Some(if miss(second) < miss(first) {
+                second
+            } else {
+                first
+            })
+        }
+    }
 }
 
 /// The foot of `target` on `pcurve` lifted through a surface, from `seed`,
@@ -301,7 +327,10 @@ fn foot<const N: usize, E>(
             return Ok(Some(here));
         };
         let way = length_of(&partials, &step);
-        let rounding = rounding_at(here.point.get());
+        let least = partials.iter().fold(0.0_f64, |least, partial| {
+            least.max(largest_component(partial.x, partial.y, partial.z))
+        });
+        let rounding = rounding_at(here.point.get(), least.min(1.0));
         let next = if way <= rounding {
             None
         } else if way <= 2.0 * rounding * (here.distance / way) {
@@ -338,14 +367,16 @@ fn length_of<const N: usize>(partials: &[FiniteVector3; N], step: &[FiniteReal; 
 }
 
 /// The rounding of a computed point and of its distance from a near one.
+/// `least` is the size of the terms that a point near the origin is summed from.
 #[inline]
 #[must_use]
-pub fn rounding_at(point: Point3) -> f64 {
-    let scale = 1.0_f64
-        .max(point.x.abs())
-        .max(point.y.abs())
-        .max(point.z.abs());
-    64.0 * f64::EPSILON * scale
+pub fn rounding_at(point: Point3, least: f64) -> f64 {
+    64.0 * f64::EPSILON * least.max(largest_component(point.x, point.y, point.z))
+}
+
+#[inline]
+fn largest_component(x: f64, y: f64, z: f64) -> f64 {
+    x.abs().max(y.abs()).max(z.abs())
 }
 
 /// The place that `scale` of `step` reaches from `here`, absent where that
@@ -379,7 +410,6 @@ fn nearer<const N: usize, E>(
     trials: usize,
     mut jet: impl FnMut([FiniteReal; N]) -> Result<Option<FootJet<N>>, E>,
 ) -> Result<Option<Foot<N>>, E> {
-    let step = shortened(axes, here.parameters, step);
     let mut scale = FiniteReal::ONE;
     for _ in 0..trials {
         let place = trial(axes, target, here, scale, step, &mut jet)?;
@@ -404,47 +434,6 @@ fn stepped<const N: usize>(
         *value = axes[index].admit(ExtendedReal::stepped(*value, scale, step[index]))?;
     }
     Some(candidate)
-}
-
-/// `step`, cut as a whole at the first end of a bounded axis that it passes.
-/// The halvings then divide the way to that end, and the direction stays that
-/// of `step`: on a skew surface another direction can lead away from the
-/// target. An axis that stands at its end does not cut the others.
-#[inline]
-fn shortened<const N: usize>(
-    axes: &[FootAxis; N],
-    parameters: [FiniteReal; N],
-    mut step: [FiniteReal; N],
-) -> [FiniteReal; N] {
-    let mut part = 1.0;
-    let mut first = None;
-    for (index, axis) in axes.iter().enumerate() {
-        if let Some(rest) = axis.rest(parameters[index], step[index]) {
-            step[index] = rest;
-            continue;
-        }
-        let FootAxis::Within(domain) = axis else {
-            continue;
-        };
-        let full = ExtendedReal::stepped(parameters[index], FiniteReal::ONE, step[index]);
-        let reached = domain.project(full);
-        if full.finite() == Some(reached) {
-            continue;
-        }
-        let way = parameters[index].get() - reached.get();
-        let share = way / step[index].get();
-        if share < part {
-            part = share;
-            first = Some((index, way));
-        }
-    }
-    if let Some((end, way)) = first {
-        for (index, step) in step.iter_mut().enumerate() {
-            let cut = if index == end { way } else { step.get() * part };
-            *step = FiniteReal::new(cut).unwrap_or(*step);
-        }
-    }
-    step
 }
 
 #[cfg(test)]
