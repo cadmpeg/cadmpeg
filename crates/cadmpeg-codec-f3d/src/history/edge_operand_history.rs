@@ -1083,7 +1083,14 @@ fn clause_edge<'a>(
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Option<i64> {
     let lanes = named_faces(operand);
-    match clause_edge_slots(operand, &lanes, &topology.edges, topology, topology_queries)[..] {
+    match clause_edge_slots(
+        operand,
+        &lanes,
+        &topology.edges.to_vec(),
+        topology,
+        topology_queries,
+    )[..]
+    {
         [edge] => Some(edge),
         _ => None,
     }
