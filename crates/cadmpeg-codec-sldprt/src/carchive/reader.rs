@@ -574,7 +574,13 @@ impl WalkedFaceHop {
 
     /// Whether the hop names an edge, and no face.
     pub(crate) fn names_edge(&self) -> bool {
-        self.class.ends_with(EDGE_IDENTITY_SUFFIX) || self.class == PROJECTED_LINE_IDENTITY
+        self.class.ends_with(EDGE_IDENTITY_SUFFIX)
+            || self.class == PROJECTED_LINE_IDENTITY
+            || (self.class == EXTENSION_NEIGHBOR_IDENTITY
+                && self
+                    .wraps
+                    .as_ref()
+                    .is_some_and(|(inner, _)| inner.names_edge()))
     }
 
     /// Whether the class of the hop, or of a hop that it wraps, has no code in a `FACE_ID_2001` list.
@@ -608,6 +614,9 @@ const FACE_IDENTITY_SUFFIX: &str = "SurfIdRep_c";
 const EDGE_IDENTITY_SUFFIX: &str = "EdgeIdRep_c";
 /// The class of an identity hop that names the edge of a line projected onto a face.
 const PROJECTED_LINE_IDENTITY: &str = "moPLineProjIdRep_c";
+/// The class of the identity of an entity beside an extended surface, which names an edge where
+/// it wraps the identity of one.
+const EXTENSION_NEIGHBOR_IDENTITY: &str = "moSurfExtNeighborIdRep_c";
 
 /// One `moFaceRef_c` object read inside an archive walk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2744,12 +2753,19 @@ impl<'b> Reader<'b> {
         only_in(&self.edge_refs, &span).cloned()
     }
 
-    /// Keep the hop just read as the edge's own in the edge reference whose marker stands at
-    /// `marker`.
-    pub(crate) fn note_edge_identity(&mut self, marker: usize) {
-        if let Some((_, hop)) = self.hop_reads.last() {
-            self.edge_identities.push((marker, (**hop).clone()));
+    /// Keep the one hop read since `before` as the edge's own in the edge reference whose marker
+    /// stands at `marker`, where the hop names an edge.
+    pub(crate) fn note_edge_identity(&mut self, marker: usize, before: usize) {
+        if let Some([(_, hop)]) = self.hop_reads.get(before..) {
+            if hop.names_edge() {
+                self.edge_identities.push((marker, (**hop).clone()));
+            }
         }
+    }
+
+    /// Drop the hops read since `before` (see [`Self::hop_marks`]).
+    pub(crate) fn forget_hops(&mut self, before: usize) {
+        self.hop_reads.truncate(before);
     }
 
     /// The edge's own hop in the one edge reference with such a hop whose marker stands in `span`.

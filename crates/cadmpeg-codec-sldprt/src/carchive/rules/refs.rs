@@ -200,19 +200,23 @@ fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
     }
     if kind2 {
         // The hops after the counted ones of the vertex are the reference's own.
+        let [before, _] = r.hop_marks();
         let vertex = r.ptr(Some(&["moVertexRef_c"]))?;
-        let counted = match &vertex {
-            Ptr::Obj { value, .. } => value.as_int(),
-            _ => None,
-        };
-        *from += counted.and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+        if let Ptr::Obj { value, .. } = &vertex {
+            let counted = value.as_int().and_then(|n| usize::try_from(n).ok());
+            *from += counted.unwrap_or(0);
+        } else {
+            // A pointer to an earlier vertex repeats its hops, which are not the reference's.
+            r.forget_hops(before);
+        }
     }
     let mut worded = false;
     let mut last_null = false;
     for entry in 0..cnt {
+        let [before, _] = r.hop_marks();
         last_null = r.ptr(None)?.is_null();
-        if edge && entry == EDGE_IDENTITY_ENTRY && !last_null {
-            r.note_edge_identity(h + 20);
+        if edge && entry == EDGE_IDENTITY_ENTRY {
+            r.note_edge_identity(h + 20, before);
         }
         if r.eq(r.p, &HOP_WORD) && (hop_at(r, r.p + 4) || r.zeros(r.p + 4, 8)) {
             r.skip(HOP_WORD.len());

@@ -495,6 +495,39 @@ fn the_fifth_entry_of_an_edge_reference_names_the_edge_itself() {
     assert!(own.names_edge());
     assert_eq!(own_edge(&[face, face, bottom, top]), None);
     assert_eq!(own_edge(&[face, None, bottom, top, None]), None);
+    // A fifth entry that names a face is no identity of the edge.
+    assert_eq!(own_edge(&[face, None, bottom, top, face]), None);
+}
+
+/// A fifth entry that reads no hop leaves the edge without an identity, and does not take the
+/// hop before it.
+#[test]
+fn an_entry_without_a_hop_gives_the_edge_no_identity() {
+    crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+        reader.p = 40;
+        reader.note_id_rep("moTopEdgeIdRep_c", 62, 7, Vec::new());
+        let [before, _] = reader.hop_marks();
+        reader.note_edge_identity(20, before);
+        assert_eq!(reader.edge_identity_in(20..21), None);
+        reader.note_id_rep("moStartEdgeIdRep_c", 63, 7, Vec::new());
+        reader.note_edge_identity(20, before);
+        assert!(reader.edge_identity_in(20..21).is_some());
+    });
+}
+
+/// The entity beside an extended surface is an edge where it wraps the identity of an edge.
+#[test]
+fn an_extension_neighbor_names_an_edge_where_it_wraps_one() {
+    let neighbor = |class: &str| {
+        crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+            let marks = reader.hop_marks();
+            reader.note_id_rep(class, 62, 7, Vec::new());
+            reader.note_wrapping_id_rep("moSurfExtNeighborIdRep_c", Some((63, 7)), marks, &[]);
+            reader.hop_reads.last().expect("the hop").1.names_edge()
+        })
+    };
+    assert!(neighbor("moTopEdgeIdRep_c"));
+    assert!(!neighbor("moEndFaceSurfIdRep_c"));
 }
 
 /// An edge component takes the identity of its edge where no lists of the faces are read.
@@ -508,7 +541,9 @@ fn an_edge_component_takes_the_faces_beside_it_before_its_identity() {
                 reader.note_id_rep("moFromSktEntSurfIdRep_c", feature, 7, own);
             }
             reader.note_edge_ref(20, entries, 0);
-            reader.note_edge_identity(20);
+            let [before, _] = reader.hop_marks();
+            reader.note_id_rep("moStartEdgeIdRep_c", 63, 7, Vec::new());
+            reader.note_edge_identity(20, before);
             reader.entity("moCompEdge_c", 8, &V::None)
         })
     };
