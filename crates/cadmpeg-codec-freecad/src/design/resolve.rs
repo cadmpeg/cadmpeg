@@ -545,6 +545,7 @@ impl StatePickContext<'_> {
         use cadmpeg_ir::design::ops::shared::{
             CompositeStage, Limit, LinearLayout, Locus, PatternLayout, Span,
         };
+        use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
         use cadmpeg_ir::design::ops::surface::{CurveDefinition, PatchBounds};
         use cadmpeg_ir::design::ops::swept::{
             ExtrudeDirection, HelicalSection, SectionForm, Spine, SweepOrientation, SweepSection,
@@ -583,6 +584,11 @@ impl StatePickContext<'_> {
             }
             FeatureOperation::Shell(shell) => {
                 self.resolve_selection(&mut shell.removed, entering)?;
+            }
+            FeatureOperation::SheetMetal(sheet_metal) => {
+                if let SheetMetalKind::Flange(flange) = &mut sheet_metal.kind {
+                    self.resolve_selection(&mut flange.edges, entering)?;
+                }
             }
             FeatureOperation::Offset(offset) => {
                 for set in &mut offset.sets {
@@ -631,8 +637,14 @@ impl StatePickContext<'_> {
                 }
                 if let Some(Span::Between { start, end }) = &mut extrude.span {
                     for limit in [start.as_mut(), end.as_mut()] {
-                        if let Limit::ToGeometry { target, .. } = limit {
-                            self.resolve_selection(target, entering)?;
+                        match limit {
+                            Limit::ToGeometry { target, .. } => {
+                                self.resolve_selection(target, entering)?;
+                            }
+                            Limit::ToPlane(plane) => {
+                                self.resolve_inputs(&mut plane.inputs, entering)?;
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -644,8 +656,14 @@ impl StatePickContext<'_> {
                 }
                 if let Some(Span::Between { start, end }) = &mut revolve.span {
                     for limit in [start.as_mut(), end.as_mut()] {
-                        if let Limit::ToGeometry { target, .. } = limit {
-                            self.resolve_selection(target, entering)?;
+                        match limit {
+                            Limit::ToGeometry { target, .. } => {
+                                self.resolve_selection(target, entering)?;
+                            }
+                            Limit::ToPlane(plane) => {
+                                self.resolve_inputs(&mut plane.inputs, entering)?;
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -922,6 +940,7 @@ fn visit_design_picks_ref(ir: &CadIr, mut f: impl FnMut(&cadmpeg_ir::design::sel
     use cadmpeg_ir::design::ops::shared::{
         CompositeStage, Limit, LinearLayout, Locus, PatternLayout, Span,
     };
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
     use cadmpeg_ir::design::ops::sketch::SketchPlane;
     use cadmpeg_ir::design::ops::surface::{CurveDefinition, PatchBounds};
     use cadmpeg_ir::design::ops::swept::{
@@ -996,6 +1015,11 @@ fn visit_design_picks_ref(ir: &CadIr, mut f: impl FnMut(&cadmpeg_ir::design::sel
                 }
             }
             FeatureOperation::Shell(shell) => visit_selection(&shell.removed, &mut f),
+            FeatureOperation::SheetMetal(sheet_metal) => {
+                if let SheetMetalKind::Flange(flange) = &sheet_metal.kind {
+                    visit_selection(&flange.edges, &mut f);
+                }
+            }
             FeatureOperation::Offset(offset) => {
                 for set in &offset.sets {
                     visit_selection(&set.faces, &mut f);
@@ -1043,8 +1067,10 @@ fn visit_design_picks_ref(ir: &CadIr, mut f: impl FnMut(&cadmpeg_ir::design::sel
                 }
                 if let Some(Span::Between { start, end }) = &extrude.span {
                     for limit in [start.as_ref(), end.as_ref()] {
-                        if let Limit::ToGeometry { target, .. } = limit {
-                            visit_selection(target, &mut f);
+                        match limit {
+                            Limit::ToGeometry { target, .. } => visit_selection(target, &mut f),
+                            Limit::ToPlane(plane) => visit_inputs(&plane.inputs, &mut f),
+                            _ => {}
                         }
                     }
                 }
@@ -1056,8 +1082,10 @@ fn visit_design_picks_ref(ir: &CadIr, mut f: impl FnMut(&cadmpeg_ir::design::sel
                 }
                 if let Some(Span::Between { start, end }) = &revolve.span {
                     for limit in [start.as_ref(), end.as_ref()] {
-                        if let Limit::ToGeometry { target, .. } = limit {
-                            visit_selection(target, &mut f);
+                        match limit {
+                            Limit::ToGeometry { target, .. } => visit_selection(target, &mut f),
+                            Limit::ToPlane(plane) => visit_inputs(&plane.inputs, &mut f),
+                            _ => {}
                         }
                     }
                 }
