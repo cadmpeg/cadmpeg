@@ -2418,21 +2418,10 @@ fn split_shells(geometry: &mut cadmpeg_ir::document::Topology, shells: &BTreeSet
 /// A hyphenated GUID allocated from `id`: the first 16 bytes of its SHA-256.
 fn allocated_guid(id: &str) -> String {
     use sha2::Digest as _;
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let digest = sha2::Sha256::digest(id.as_bytes());
-    let hex = digest[..16]
-        .iter()
-        .flat_map(|byte| [byte >> 4, byte & 0x0f])
-        .map(|nibble| char::from(DIGITS[usize::from(nibble)]))
-        .collect::<String>();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    )
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    cadmpeg_core::text::guid_text(bytes)
 }
 
 fn mentions(value: &Value, removed: &BTreeSet<String>) -> bool {

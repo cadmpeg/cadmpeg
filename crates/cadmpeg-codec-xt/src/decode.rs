@@ -32,7 +32,7 @@ use cadmpeg_parasolid::xt::transfer::group::{attach_groups, stream_groups, Strea
 use cadmpeg_parasolid::xt::{XtKind, XtOrigin, XtStream};
 use cadmpeg_parasolid::Carrier;
 
-use crate::detect::{preamble, preamble_attributes, preamble_losses};
+use crate::detect::{insert_text, preamble, preamble_metadata};
 use crate::dialect::{self, StreamForm, STREAM_CARRIER};
 use crate::loss::{assembly_loss, completion_losses, project_issue_loss, xt_loss, XtLossCode};
 use crate::FORMAT;
@@ -75,7 +75,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 .to_owned(),
         });
     }
-    let mut losses = preamble_losses(&preamble);
+    let (mut attributes, mut losses) = preamble_metadata(&preamble);
     let text_header;
     let text_stream;
     let stream: &[u8] = match form {
@@ -92,11 +92,12 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     };
     let (layers, layer_losses) = dialect::layers(form, stream);
     losses.extend(layer_losses);
-    let mut attributes = preamble_attributes(&preamble);
     if let Some(header) = read_transmit_header(stream, TransmitForm::Transmit) {
-        attributes.insert(
+        insert_text(
+            &mut attributes,
             "transmit_description".to_owned(),
-            String::from_utf8_lossy(header.description).into_owned(),
+            header.description,
+            &mut losses,
         );
     }
     if let Some(schema) = dialect::stream_schema(stream) {
@@ -244,7 +245,7 @@ fn unframed_bare(
     offset: usize,
 ) -> Result<Decoded, CodecError> {
     let form = StreamForm::Binary { declared: true };
-    let mut losses = preamble_losses(preamble);
+    let (attributes, mut losses) = preamble_metadata(preamble);
     let (layers, layer_losses) = dialect::layers(form, &[]);
     losses.extend(layer_losses);
     losses.push(XtLossCode::SourceBareStreamUnframed.note(format!(
@@ -255,10 +256,7 @@ fn unframed_bare(
     )));
     let source_meta = SourceMeta::classified(
         layers,
-        cadmpeg_core::text::named_entries(
-            "the transmit-file preamble",
-            preamble_attributes(preamble),
-        )?,
+        cadmpeg_core::text::named_entries("the transmit-file preamble", attributes)?,
     );
     Ok(decoded(
         ctx,

@@ -383,4 +383,6 @@ change is one of the eleven it knows by name:
 
 A listed change the decoder reads is applied: `joint-lateral-offsets` gives
 the joints their `offset_xy`. A change it does not read is named by a loss.
-A design listing any other change stays on the residual path.
+A design listing any other change, or a format past 87, is
+`solidcraft:unknown`: the decoder reads it with the grammar of its format, or
+of format 87, and charges `solidcraft/source.dialect-unverified`.

@@ -49,25 +49,19 @@ fn source_meta_with_losses(
         cadmpeg_core::nonblank_const!("record_delimiter"),
         char::from(global.record_delimiter).to_string(),
     );
-    if let Some(value) = global.units_name() {
-        attributes.insert(
-            cadmpeg_core::nonblank_const!("native_units"),
-            value.to_owned(),
-        );
-    }
-    if let Some(value) = global.sender_product() {
-        attributes.insert(
-            cadmpeg_core::nonblank_const!("sender_product"),
-            value.to_owned(),
-        );
-    }
-    if let Some(value) = global.native_file_name() {
-        attributes.insert(
-            cadmpeg_core::nonblank_const!("native_file_name"),
-            value.to_owned(),
-        );
-    }
     for (key, value) in [
+        (
+            cadmpeg_core::nonblank_literal!("native_units"),
+            global.units_name(),
+        ),
+        (
+            cadmpeg_core::nonblank_literal!("sender_product"),
+            global.sender_product(),
+        ),
+        (
+            cadmpeg_core::nonblank_literal!("native_file_name"),
+            global.native_file_name(),
+        ),
         (
             cadmpeg_core::nonblank_literal!("native_system_id"),
             global.native_system(),
@@ -85,17 +79,11 @@ fn source_meta_with_losses(
         let Some(raw) = value else {
             continue;
         };
-        let (value, removed) = cadmpeg_core::text::attribute_text_checked(raw);
-        if removed {
+        if cadmpeg_core::text::insert_attribute_text(&mut attributes, key.clone(), raw) {
             losses.push(IgesLossCode::GlobalMetadataFieldUnusable.note(format!(
-                "IGES Global attribute {} contained control characters that were omitted.",
-                key.as_str()
+                "IGES Global attribute {key} contained control characters that were omitted."
             )));
         }
-        let Some(value) = value else {
-            continue;
-        };
-        attributes.insert(key, value);
     }
     if let Some(flag) = global.units_flag() {
         attributes.insert(

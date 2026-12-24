@@ -2514,7 +2514,7 @@ impl<'a> DecodeContext<'a> {
         if let Some(loss) = crate::dialect::admission_loss(&primary) {
             losses.push(loss);
         }
-        let attributes = full_source_attributes(self.scan)?;
+        let attributes = full_source_attributes(self.scan, &mut losses)?;
         ir.source = Some(crate::container::source_meta(
             primary,
             crate::container::SourceMetaDetail::Full {
@@ -6159,18 +6159,12 @@ fn build_ir(scan: &Scan<'_>) -> CadIr {
     ir
 }
 
-fn insert_full_source_attribute(
-    attributes: &mut BTreeMap<cadmpeg_core::text::NonBlankString, String>,
+fn source_attribute_key(
     key: std::fmt::Arguments<'_>,
-    value: std::fmt::Arguments<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let key = key.to_string();
-    let key = cadmpeg_core::text::NonBlankString::new(key).ok_or_else(|| {
+) -> Result<cadmpeg_core::text::NonBlankString, cadmpeg_core::CodecError> {
+    cadmpeg_core::text::NonBlankString::new(key.to_string()).ok_or_else(|| {
         cadmpeg_core::CodecError::malformed("generated Rhino source attribute key is blank")
-    })?;
-    let value = value.to_string();
-    attributes.insert(key, value);
-    Ok(())
+    })
 }
 
 struct LayerAttributePrefix {
@@ -6188,19 +6182,30 @@ impl std::fmt::Display for LayerAttributePrefix {
     }
 }
 
-/// Builds the path-specific facts available after full decoding.
+/// Builds the path-specific facts available after full decoding, and charges
+/// the control characters that a source text loses.
 fn full_source_attributes(
     scan: &Scan<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<cadmpeg_core::text::NonBlankString, String>, cadmpeg_core::CodecError> {
     let mut attributes = BTreeMap::new();
     macro_rules! attribute {
-        ($key:literal, $value:expr) => {
-            insert_full_source_attribute(
-                &mut attributes,
-                format_args!($key),
-                format_args!("{}", $value),
-            )?
-        };
+        ($key:literal, $value:expr) => {{
+            attributes.insert(
+                source_attribute_key(format_args!($key))?,
+                $value.to_string(),
+            );
+        }};
+    }
+    macro_rules! text_attribute {
+        ($key:literal, $value:expr) => {{
+            let key = source_attribute_key(format_args!($key))?;
+            if cadmpeg_core::text::insert_attribute_text(&mut attributes, key.clone(), $value) {
+                losses.push(RhinoLossCode::HeaderControlsOmitted.note(format_args!(
+                    "source attribute {key} contained control characters that were omitted"
+                )));
+            }
+        }};
     }
     let settings = &scan.metadata.settings;
     if let Some(units) = &settings.units {
@@ -6212,11 +6217,11 @@ fn full_source_attributes(
                 attribute!("unit_system", format_args!("standard:{}", value.value()));
             }
             crate::settings::UnitSystem::Custom(unit) => {
-                attribute!("unit_system", format_args!("custom:{}", unit.name()));
+                text_attribute!("unit_system", &format!("custom:{}", unit.name()));
             }
         }
         if let crate::settings::UnitSystem::Custom(unit) = &units.unit {
-            attribute!("custom_unit_name", unit.name());
+            text_attribute!("custom_unit_name", unit.name());
             attribute!("custom_meters_per_unit", unit.meters_per_unit().get());
         }
         if let Some(scale) = units.millimeters_per_unit() {
@@ -6236,9 +6241,9 @@ fn full_source_attributes(
         }
     }
     if let Some(application) = &scan.metadata.properties.application {
-        attribute!("application_name", application.name);
-        attribute!("application_url", application.url);
-        attribute!("application_details", application.details);
+        text_attribute!("application_name", &application.name);
+        text_attribute!("application_url", &application.url);
+        text_attribute!("application_details", &application.details);
     }
     if let Some(current) = settings.current_layer {
         attribute!("current_layer", current);
@@ -6267,7 +6272,7 @@ fn full_source_attributes(
         attribute!("current_dimstyle", current);
     }
     if let Some(url) = &settings.model_url {
-        attribute!("model_url", url);
+        text_attribute!("model_url", url);
     }
     let mut layer_index_counts = BTreeMap::<i32, usize>::new();
     for layer in &scan.metadata.layers {
@@ -6290,7 +6295,7 @@ fn full_source_attributes(
         if duplicate.is_some() {
             attribute!("{prefix}.index", layer.index);
         }
-        attribute!("{prefix}.name", layer.name);
+        text_attribute!("{prefix}.name", &layer.name);
         attribute!("{prefix}.visible", layer.visible);
         attribute!("{prefix}.locked", layer.locked);
         if let Some(id) = layer.id {

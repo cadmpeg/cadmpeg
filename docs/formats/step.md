@@ -2311,8 +2311,10 @@ and `application` references an `APPLICATION_CONTEXT` with one application
 string. Each declaration retains its own identity and context reference.
 CADIR stores these fields as source attributes under
 `application_protocol_definition.<instance-name>.`, including the referenced
-context's application string as `application_context.application`. The header
-`FILE_SCHEMA` remains the schema selection operand. An unreadable declaration
+context's application string as `application_context.application`. A string
+field leaves out control characters and is then charged
+`step/metadata.header-controls-omitted`; a string without another
+character keeps its field with an empty value. The header `FILE_SCHEMA` remains the schema selection operand. An unreadable declaration
 or context remains a native record with `decode.opaque-record-preserved`;
 readable declaration fields still transfer to source attributes.
 
