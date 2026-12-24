@@ -10,11 +10,14 @@ const EPS_CHAIN_END_MM: f64 = 1.0e-6;
 
 /// The order in which `curves` make one chain, open or closed, by their
 /// indices. The chain runs the way in which more of its curves run from their
-/// own start to their own end; the flag is whether all of them do. `None`
-/// where they make none, or where a curve has no known ends and is not alone.
+/// own start to their own end; the flag is whether the stored curves state that
+/// way and its start: all of them run it, and an end is free. A closed chain
+/// has no free end, so its start is the first curve. `None` where they make
+/// none, or where a curve has no known ends and is not alone.
 pub(super) fn order(curves: &[&PlanarCurve]) -> Option<(Vec<usize>, bool)> {
-    if curves.len() == 1 {
-        return Some((vec![0], true));
+    if let [curve] = curves {
+        let open = ends(curve).is_some_and(|[start, end]| !meets(start, end));
+        return Some((vec![0], open));
     }
     let ends = curves
         .iter()
@@ -30,7 +33,8 @@ pub(super) fn order(curves: &[&PlanarCurve]) -> Option<(Vec<usize>, bool)> {
     let free = (0..ends.len()).flat_map(|index| [(index, 0), (index, 1)]);
     let free = free.filter(|&(index, side)| touching(ends[index][side]) == 1);
     let mut starts: Vec<_> = free.collect();
-    if starts.is_empty() && !ends.is_empty() {
+    let closed = starts.is_empty();
+    if closed && !ends.is_empty() {
         starts = vec![(0, 0), (0, 1)];
     }
     let walks = starts.into_iter().map(|start| walk(&ends, start));
@@ -43,7 +47,7 @@ pub(super) fn order(curves: &[&PlanarCurve]) -> Option<(Vec<usize>, bool)> {
             best
         }
     })?;
-    Some((order, along == ends.len()))
+    Some((order, !closed && along == ends.len()))
 }
 
 fn meets(one: Point2, other: Point2) -> bool {
@@ -166,6 +170,10 @@ mod tests {
         let corners = [[0.0, 0.0], [2.0, 0.0], [2.0, 1.0]];
         let sides = [0, 1, 2].map(|at| line(corners[at], corners[(at + 1) % 3]));
         assert_eq!(chain(&sides), Some(vec![0, 1, 2]));
+        // No end is free, so the curves do not state the start.
+        let sides = sides.iter().collect::<Vec<_>>();
+        assert_eq!(order(&sides), Some((vec![0, 1, 2], false)));
+        assert_eq!(order(&sides[..1]), Some((vec![0], true)));
     }
 
     #[test]
@@ -180,7 +188,7 @@ mod tests {
             center: point(0.0, 0.0),
             radius: PositiveLength::new(1.0).unwrap(),
         };
-        assert_eq!(chain(std::slice::from_ref(&circle)), Some(vec![0]));
+        assert_eq!(order(&[&circle]), Some((vec![0], false)));
         assert_eq!(chain(&[one, circle]), None);
         assert_eq!(chain(&[]), None);
     }

@@ -1430,11 +1430,15 @@ fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
         }
         let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
-        let (timeline, _, _) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+        let (timeline, _, typed) =
+            super::typed_timeline_with_read(&ir, &native, None, objects, &read);
         let Operation::Sweep(sweep) = &timeline_feature(&timeline, "Sweep1").definition.operation
         else {
             panic!("sweep")
         };
+        // The rectangle is closed, so the sketch does not state the start of the path.
+        let assumed = SldprtLossCode::FeatureSweepPathOrientationAssumed;
+        assert_eq!(noted(&typed.operations, assumed).is_some(), chain);
         if !chain {
             assert!(is_unread(&sweep.path));
             continue;

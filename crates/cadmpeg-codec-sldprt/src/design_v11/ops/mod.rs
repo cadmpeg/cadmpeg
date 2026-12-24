@@ -294,8 +294,8 @@ impl Out {
             let features = self.sweep_paths.iter();
             notes.push(
                 SldprtLossCode::FeatureSweepPathOrientationAssumed.note(format!(
-                "{} sweeps read a path of a sketch whose curves do not all run one way; the path \
-                 runs the way of most of them: {}",
+                "{} sweeps read a path of a sketch whose curves do not all run one way, or close; the \
+                 path runs the way of most of them, and a closed path starts at its first curve: {}",
                 self.sweep_paths.len(),
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )),
