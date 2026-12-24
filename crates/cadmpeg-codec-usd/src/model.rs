@@ -1385,12 +1385,13 @@ impl Builder<'_, '_, '_, '_> {
         )
     }
 
-    /// The MDL module of `surface`: the identity of the file it names, or
-    /// the path as written for a module that the MDL search path finds.
+    /// The MDL module of `surface`: the path from the input of the file it
+    /// names, or the path as written for a module that the MDL search path
+    /// finds.
     fn module(&self, surface: &SurfaceShader) -> Option<String> {
         let (path, layer) = surface.module.as_ref()?;
         Some(match self.layers.texture(self.ctx, *layer, path) {
-            Resource::Located(id) => id,
+            Resource::Located(_) => self.layers.path_from_input(*layer, path),
             Resource::Embedded { .. } | Resource::Unlocated => path.clone(),
         })
     }
@@ -1402,17 +1403,16 @@ impl Builder<'_, '_, '_, '_> {
         for slot in &surface.textures {
             let texture = &slot.texture;
             let resource = self.layers.texture(self.ctx, texture.layer, &texture.file);
+            let path = self.layers.path_from_input(texture.layer, &texture.file);
             let identity = match &resource {
                 Resource::Embedded { id, .. } | Resource::Located(id) => id.clone(),
                 Resource::Unlocated => {
                     self.tallies.unlocated_textures.insert(texture.file.clone());
-                    texture.file.clone()
+                    path.clone()
                 }
             };
             let known = self.assets.get(&identity).cloned();
             let asset = known.clone().unwrap_or_else(|| {
-                // The identity of a file is its place on this machine, and
-                // reports state asset identities.
                 let name = match &resource {
                     Resource::Embedded { name, .. } => format!("[{name}]"),
                     Resource::Located(_) | Resource::Unlocated => texture.file.clone(),
@@ -1430,7 +1430,7 @@ impl Builder<'_, '_, '_, '_> {
                         AssetData::new(bytes).map(|data| AssetContent::Embedded { data })
                     }
                     Resource::Located(_) | Resource::Unlocated => {
-                        NonBlankString::new(identity).map(|uri| AssetContent::External { uri })
+                        NonBlankString::new(path).map(|uri| AssetContent::External { uri })
                     }
                 };
                 let Some(content) = content else {

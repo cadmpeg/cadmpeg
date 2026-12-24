@@ -22,7 +22,8 @@ pub(crate) enum Resource<'l, 'a> {
         package: &'l Package<'a>,
         name: String,
     },
-    /// A companion file, by identity.
+    /// A companion file, by identity. The identity can hold a path of this
+    /// machine, so no document states it.
     Located(String),
     /// Neither: the path is kept as written.
     Unlocated,
@@ -39,6 +40,8 @@ pub(crate) struct Loaded {
     /// The companion identity of the file that holds the layer, or `None`
     /// for the input.
     file: Option<String>,
+    /// The path of `file` from the input, as the layers state it.
+    path: Option<String>,
     /// The package and member name of a layer inside a package.
     member: Option<(usize, String)>,
 }
@@ -64,6 +67,7 @@ impl<'a> Layers<'a> {
                 layer,
                 assets: BTreeMap::new(),
                 file: None,
+                path: None,
                 member: None,
             }],
             packages: Vec::new(),
@@ -99,6 +103,15 @@ impl<'a> Layers<'a> {
             Ok(id) => Resource::Located(id),
             Err(_) => Resource::Unlocated,
         }
+    }
+
+    /// The path from the input of the file that `path` names from layer
+    /// `from`, as the layers state it.
+    pub(crate) fn path_from_input(&self, from: Option<usize>, path: &str) -> String {
+        let base = from
+            .and_then(|from| self.all.get(from))
+            .and_then(|loaded| loaded.path.as_deref());
+        joined(base, path)
     }
 
     /// The layer that `asset` names from layer `from`.
@@ -176,11 +189,31 @@ fn metadata_assets(metadata: &[MetaItem], out: &mut Vec<String>) {
     }
 }
 
+/// Whether `path` names a file without the layer that authors it: a rooted
+/// path, a path with a drive letter, or a URL.
+pub(crate) fn is_absolute(path: &str) -> bool {
+    path.starts_with(['/', '\\'])
+        || path
+            .split_once(':')
+            .is_some_and(|(scheme, _)| !scheme.is_empty() && !scheme.contains(['/', '\\']))
+}
+
+/// `path` as the file `base` names it, read where `base` is read.
+fn joined(base: Option<&str>, path: &str) -> String {
+    match base.and_then(|base| base.rfind(['/', '\\']).and_then(|end| base.get(..=end))) {
+        Some(directory) if !is_absolute(path) => {
+            format!("{directory}{}", path.strip_prefix("./").unwrap_or(path))
+        }
+        _ => path.to_owned(),
+    }
+}
+
 /// A layer that an asset path names: its identity, the file and package
 /// member that hold it, and its bytes.
 struct Named<'a> {
     id: String,
     file: Option<String>,
+    path: Option<String>,
     member: Option<(usize, String)>,
     view: View<'a>,
 }
@@ -236,6 +269,7 @@ fn open<'a>(
         return Ok(Ok(Named {
             id: member_id(from, &name),
             file: from.file.clone(),
+            path: from.path.clone(),
             member: Some((index, name)),
             view,
         }));
@@ -243,6 +277,7 @@ fn open<'a>(
     Ok(match ctx.open_companion(from.file.as_deref(), asset)? {
         CompanionLoad::Loaded { id, view } => Ok(Named {
             file: Some(id.clone()),
+            path: Some(joined(from.path.as_deref(), asset)),
             id,
             member: None,
             view,
@@ -327,6 +362,7 @@ pub(crate) fn load<'a>(
                 layer,
                 assets: BTreeMap::new(),
                 file: named.file,
+                path: named.path,
                 member,
             });
         }

@@ -156,6 +156,9 @@ impl<'ir> Writer<'ir, '_> {
         match &asset.content {
             AssetContent::External { uri } => {
                 if self.package.is_none() {
+                    if !crate::layers::is_absolute(uri.as_str()) {
+                        self.unwritten.external_textures.insert(uri.to_string());
+                    }
                     return Some(uri.to_string());
                 }
                 let opened = self.assets.map_or_else(
