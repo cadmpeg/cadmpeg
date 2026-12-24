@@ -7,12 +7,13 @@ use super::{
     currents, Anchor, ContainerOrder, Currents, DependencyEdgeKind, DependencyNode, Dependents,
     EditError, Extent, Graph, History, Step,
 };
-use crate::design::container::{Container, Rollback};
+use crate::design::container::Container;
 use crate::design::evaluation::StateBase;
 use crate::design::ids::{ContainerId, EvaluationId, FeatureId, ParameterId};
+use crate::design::ops::assembly::creating_features;
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::document::Design;
-use crate::ids::ProductDefinitionId;
+use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::CadIr;
 
 /// One direct read of the node [`DesignDependencies::direct_edges`] names.
@@ -82,28 +83,7 @@ impl CadIr {
         let design = &self.design;
         let history = History::new(design);
         let graph = Graph::new(design, &history)?;
-        let rollback_cutoffs = design
-            .containers
-            .iter()
-            .filter_map(|container| {
-                let Container::Ordered {
-                    id,
-                    members,
-                    rollback: Some(rollback),
-                    ..
-                } = container
-                else {
-                    return None;
-                };
-                let index = match rollback {
-                    Rollback::End => members.len(),
-                    Rollback::Before(before) => {
-                        members.iter().position(|member| member == before)?
-                    }
-                };
-                Some((id.clone(), index))
-            })
-            .collect();
+        let rollback_cutoffs = rollback_cutoffs(design);
         let timelines = history.timelines(design, &rollback_cutoffs);
         let evaluations = design
             .evaluations
@@ -131,6 +111,71 @@ impl CadIr {
             timelines,
         })
     }
+
+    /// The occurrences that do not exist in the document's current state: the
+    /// rollback of a container excludes the feature that creates them (§6.7,
+    /// Existence). An unstated rollback excludes no feature. An occurrence
+    /// that no stated feature creates, or that a member of an unordered
+    /// container creates, exists: a cut-and-paste moves an occurrence and
+    /// creates none.
+    #[must_use]
+    pub fn rolled_back_occurrences(&self) -> BTreeSet<&OccurrenceId> {
+        let cutoffs = rollback_cutoffs(&self.design);
+        let excludes = |container: &Container| {
+            cutoffs
+                .get(container.id())
+                .is_some_and(|&cut| cut < container.members().len())
+        };
+        if !self.design.containers.iter().any(excludes) {
+            return BTreeSet::new();
+        }
+        let history = History::new(&self.design);
+        let built = |feature: &FeatureId| {
+            history
+                .path(&Member::Feature(feature.clone()))
+                .is_none_or(|path| {
+                    path.last()
+                        .is_some_and(|step| step.order == ContainerOrder::Unordered)
+                        || !rolled_back(path, &cutoffs)
+                })
+        };
+        creating_features(&self.design.features)
+            .into_iter()
+            .filter(|(_, (_, creating))| !creating.iter().any(|feature| built(feature)))
+            .map(|(occurrence, _)| occurrence)
+            .collect()
+    }
+}
+
+/// The number of members that each ordered container with a stated rollback
+/// builds.
+fn rollback_cutoffs(design: &Design) -> BTreeMap<ContainerId, usize> {
+    design
+        .containers
+        .iter()
+        .filter_map(|container| {
+            let Container::Ordered {
+                id,
+                members,
+                rollback: Some(rollback),
+                ..
+            } = container
+            else {
+                return None;
+            };
+            Some((id.clone(), rollback.built(members)?.len()))
+        })
+        .collect()
+}
+
+/// Whether a rollback in the container of the member at `path`, or in one
+/// above it, excludes the member.
+fn rolled_back(path: &[Step], cutoffs: &BTreeMap<ContainerId, usize>) -> bool {
+    path.iter().any(|step| {
+        cutoffs
+            .get(&step.container)
+            .is_some_and(|&cut| step.index >= cut)
+    })
 }
 
 impl History {
@@ -155,11 +200,7 @@ impl History {
                         container: step.container.clone(),
                         ordinal: step.index,
                         feature: feature.clone(),
-                        rolled_back: path.iter().any(|step| {
-                            cutoffs
-                                .get(&step.container)
-                                .is_some_and(|&cut| step.index >= cut)
-                        }),
+                        rolled_back: rolled_back(path, cutoffs),
                     });
                 }
             }
