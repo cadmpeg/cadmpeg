@@ -105,6 +105,8 @@ names = [
     "StepCodec",
     "StepWriteOptions",
     "StepSchema",
+    "RegionShells",
+    "ShellRoles",
 ]
 fuzz = "required"
 

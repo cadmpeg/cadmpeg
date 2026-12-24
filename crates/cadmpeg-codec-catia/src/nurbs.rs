@@ -8,15 +8,14 @@
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
-use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface};
-use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PolarPcurveNurbs};
+use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FinitePoint2, FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
 const EPS_NURBS_COARSE_GEOMETRY: f64 = 1.0e-6;
 const EPS_NURBS_GEOMETRY: f64 = 1.0e-9;
@@ -894,6 +893,19 @@ impl LaneRefusals {
         );
     }
 
+    /// Record the B5 pcurves whose stored interval is not a span of their curve,
+    /// so that their edge uses state no pcurve.
+    pub(crate) fn push_b5_pcurves_unspanned(&mut self, pcurve_object_ids: &[u32]) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryPcurveSourceUseUntransferred.note(format!(
+                "{} B5 pcurve(s) store an interval that is not a span of their curve, by object \
+                 id: {}. The edge uses that name them state no pcurve.",
+                pcurve_object_ids.len(),
+                crate::loss::identity_statement(pcurve_object_ids)
+            )),
+        );
+    }
+
     /// Record a planar face whose loops were left unclassified because its
     /// boundaries state more points than the classification bound.
     pub(crate) fn push_planar_boundary_bounded(&mut self, first_loop: &str, points: usize) {
@@ -1079,11 +1091,11 @@ pub(crate) fn usable_weights(
         .collect()
 }
 
-/// Reverse a supported pcurve over an increasing source-stated range.
+/// Reverse a pcurve over an increasing source-stated range.
 ///
-/// Invalid source ranges and reconstructed NURBS lanes record a refusal.
-/// Other failures return `None` for unsupported geometry or a non-finite
-/// analytic reconstruction.
+/// Invalid source ranges and reconstructed NURBS lanes record a refusal. A
+/// NURBS pcurve with a negative weight and a non-finite analytic
+/// reconstruction return `None`.
 pub(crate) fn reverse_pcurve_geometry(
     geometry: &PcurveGeometry,
     range: [f64; 2],
@@ -1093,65 +1105,20 @@ pub(crate) fn reverse_pcurve_geometry(
     if !readable_range(range, true, refusal, record) {
         return None;
     }
-    match geometry {
-        PcurveGeometry::Line(line_pcurve) => {
-            let origin = line_pcurve.origin().as_raw();
-            let direction = line_pcurve.direction().as_raw();
-            let origin = FinitePoint2::new(Point2::new(
-                range[1].mul_add(direction.u, range[0].mul_add(direction.u, origin.u)),
-                range[1].mul_add(direction.v, range[0].mul_add(direction.v, origin.v)),
-            ));
-            origin.map(|origin| {
-                PcurveGeometry::Line(cadmpeg_ir::geometry::pcurve::LinePcurve::new(
-                    origin,
-                    line_pcurve.direction().reversed(),
-                ))
-            })
-        }
-        PcurveGeometry::Nurbs { nurbs } => {
-            if !pcurve_weights_are_positive(nurbs) {
-                return None;
-            }
-            let reversed_knots = reverse_knots(nurbs.knots(), range);
-            let mut poles = match nurbs.pole_rows() {
-                cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial { points } => {
-                    cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial {
-                        points: points.clone(),
-                    }
-                }
-                cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational { points } => {
-                    cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational {
-                        points: points.clone(),
-                    }
-                }
-            };
-            poles.reverse();
-            note_refusal(
-                KnotVector::new(reversed_knots).and_then(|knots| {
-                    PcurveNurbs::new(nurbs.degree(), knots, poles, nurbs.periodic())
-                }),
-                refusal,
-                record,
-            )
-            .map(|nurbs| PcurveGeometry::Nurbs { nurbs })
-        }
-        PcurveGeometry::PolarNurbs { nurbs } => {
-            let mut poles = nurbs.pole_rows().clone();
-            poles.reverse();
-            note_refusal(
-                KnotVector::new(reverse_knots(nurbs.knots(), range)).and_then(|knots| {
-                    PolarPcurveNurbs::new(nurbs.degree(), knots, poles, nurbs.periodic())
-                }),
-                refusal,
-                record,
-            )
-            .map(|nurbs| PcurveGeometry::PolarNurbs { nurbs })
-        }
-        PcurveGeometry::SphericalGreatCircle(circle) => circle
-            .reflected(range[0] + range[1])
-            .map(PcurveGeometry::SphericalGreatCircle),
-        _ => None,
+    if matches!(geometry, PcurveGeometry::Nurbs { nurbs } if !pcurve_weights_are_positive(nurbs)) {
+        return None;
     }
+    let reversed =
+        geometry.reversed_in_range([FiniteReal::new(range[0])?, FiniteReal::new(range[1])?]);
+    if reversed.is_none()
+        && matches!(
+            geometry,
+            PcurveGeometry::Nurbs { .. } | PcurveGeometry::PolarNurbs { .. }
+        )
+    {
+        refusal.push(record, &non_finite_knots());
+    }
+    reversed
 }
 
 /// Reverse a supported model-space curve over an increasing native range.
@@ -1239,24 +1206,13 @@ pub(crate) fn reverse_curve_geometry(
                 )
             })
         }
-        _ => None,
+        CurveGeometry::Solved(other) => {
+            let mut reversed = other.clone();
+            reversed.reverse_parameterization()?;
+            Some((CurveGeometry::Solved(reversed), [-range[1], -range[0]]))
+        }
+        CurveGeometry::Procedural { .. } => None,
     }
-}
-
-/// Reflect knots without summing the interval endpoints. Subtracting from
-/// the nearer endpoint preserves small spans at large parameter offsets.
-pub(crate) fn reverse_knots(knots: &[f64], [lower, upper]: [f64; 2]) -> Vec<f64> {
-    let mut reversed = knots.to_vec();
-    reversed.reverse();
-    for knot in &mut reversed {
-        let reflected = if (*knot - lower).abs() <= (upper - *knot).abs() {
-            upper - (*knot - lower)
-        } else {
-            lower + (upper - *knot)
-        };
-        *knot = if reflected == 0.0 { 0.0 } else { reflected };
-    }
-    reversed
 }
 
 /// Reverse a NURBS carrier in the stated parameter chart.
@@ -1268,21 +1224,16 @@ pub(crate) fn reverse_nurbs_curve(
         let message = "reversal range must be finite and ordered".to_owned();
         return Err(NurbsError::Structure(message));
     }
-    let mut poles = match curve.pole_rows() {
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } => {
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial {
-                points: points.clone(),
-            }
-        }
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => {
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational {
-                points: points.clone(),
-            }
-        }
-    };
-    poles.reverse();
-    let knots = KnotVector::new(reverse_knots(curve.knots(), range))?;
-    NurbsCurve::new(curve.degree(), knots, poles, curve.periodic())
+    let mut reversed = curve.clone();
+    FiniteReal::new(range[0])
+        .zip(FiniteReal::new(range[1]))
+        .and_then(|(start, end)| reversed.reverse_parameterization_in_range(start, end))
+        .ok_or_else(non_finite_knots)?;
+    Ok(reversed)
+}
+
+fn non_finite_knots() -> NurbsError {
+    NurbsError::Structure("knots contains a non-finite value".to_owned())
 }
 
 /// State one trim endpoint inside the carrier domain, or refuse it.

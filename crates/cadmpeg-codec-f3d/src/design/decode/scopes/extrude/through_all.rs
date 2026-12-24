@@ -2,8 +2,9 @@
 
 use cadmpeg_core::decode::{u64_from_index, View};
 
+use super::frame_layouts::stream_offsets;
 use crate::bytes::lp_utf16_bounded;
-use crate::design::decode::scopes::prologue_fields::{unit_normal_at, FieldOffsets, Fields};
+use crate::design::decode::scopes::prologue_fields::{unit_normal_at, Fields};
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::layout::class_349_two_sided_through_all_extrude_frame as layout;
 use crate::records::feature::extrude::{
@@ -55,31 +56,22 @@ impl FixedFrame<'_> {
 /// profile plane whose direction is not reversed.
 pub(super) fn fixed_prologue(
     start: usize,
-    offsets: FieldOffsets,
+    operation: usize,
     direction_face_extend_values: [u32; 2],
-    [first_side_extent, second_side_extent]: [usize; 2],
+    side_extents: [usize; 2],
     side_extent_discriminators: [u32; 2],
 ) -> Option<DesignExtrudePrologue> {
     let fields = Fields {
-        operation_offset: start.checked_add(offsets.operation)?,
+        prefix_marker_offset: None,
+        operation_offset: start.checked_add(operation)?,
         operation: DesignExtrudeOperation::Cut,
-        direction_face_extend_offsets: [
-            start.checked_add(offsets.direction)?,
-            start.checked_add(offsets.face_extend)?,
-        ],
         direction_face_extend_values,
-        direction_reversed_offset: start.checked_add(offsets.direction_reversed)?,
         direction_reversed: false,
-        solid_operation_offset: start.checked_add(offsets.geometry_kind)?,
         solid_operation: true,
-        start_offset: start.checked_add(offsets.start_support)?,
         start: DesignExtrudeStart::ProfilePlane,
     };
     Some(fields.legacy_shifted(
-        [
-            start.checked_add(first_side_extent)?,
-            start.checked_add(second_side_extent)?,
-        ],
+        stream_offsets(start, side_extents)?,
         side_extent_discriminators,
         DesignExtrudeExtent::TwoSidedThroughAll,
     ))
@@ -214,14 +206,7 @@ pub(crate) fn valid_prologue(scope: &DesignParameterScope, value: DesignExtrudeP
 fn prologue(start: usize) -> Option<DesignExtrudePrologue> {
     fixed_prologue(
         start,
-        FieldOffsets {
-            operation: layout::OPERATION,
-            direction: layout::DIRECTION,
-            face_extend: layout::FACE_EXTEND,
-            direction_reversed: layout::DIRECTION_REVERSED,
-            geometry_kind: layout::GEOMETRY_KIND,
-            start_support: layout::START_SUPPORT,
-        },
+        layout::OPERATION,
         [layout::DIRECTION_VALUE, layout::FACE_EXTEND_VALUE],
         [layout::FIRST_SIDE_EXTENT, layout::SECOND_SIDE_EXTENT],
         [

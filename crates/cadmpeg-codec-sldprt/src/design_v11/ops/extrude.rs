@@ -813,18 +813,25 @@ impl Reader<'_> {
         entities.into_iter().map(curve).collect()
     }
 
-    /// The span that `termination` states, which ends the extrude where its
-    /// depth ends it if there is no termination.
+    /// The span that `termination` states, else the end condition words of the
+    /// history record. The depth ends the extrude where neither states an end.
     fn span(
         &mut self,
         termination: Option<&Termination>,
         native_options: &mut NativeOptions,
     ) -> Span<Length> {
-        if termination.is_none() {
-            if let Some(condition) = self.record.properties.get("EndCondition").cloned() {
-                return self.source_span(&condition, native_options);
-            }
-        }
+        let word = |attribute: &str| {
+            let words = &self.record.properties;
+            words.get(attribute).filter(|_| termination.is_none())
+        };
+        let (condition, second) = (
+            word("EndCondition").cloned(),
+            word("EndCondition2").cloned(),
+        );
+        let worded = condition
+            .as_deref()
+            .and_then(|condition| worded_termination(condition, second.as_deref()));
+        let termination = termination.or(worded.as_ref());
         let end = match termination {
             Some(Termination::Symmetric) => {
                 let amount = self.depth(0).or_else(|| self.sole_depth());
@@ -864,7 +871,10 @@ impl Reader<'_> {
                 };
             }
             Some(termination) => self.end(termination, 0, true, native_options),
-            None => self.unstated_depth(),
+            None => match condition {
+                Some(condition) => self.named_end(&condition, native_options),
+                None => self.unstated_depth(),
+            },
         };
         let walked = self.context.read.objects.end_specs.get(&self.record.id);
         if let Some(second) = walked.and_then(|spec| spec.second.as_ref()) {
@@ -902,10 +912,6 @@ impl Reader<'_> {
                 end: Box::new(self.limit(end)),
             };
         }
-        let second = termination
-            .is_none()
-            .then(|| self.record.properties.get("EndCondition2").cloned())
-            .flatten();
         let start = match second.as_deref() {
             Some("ThroughAll") => Some(Limit::ThroughAll),
             Some("Blind") => self.depth(1).map(Limit::Amount),
@@ -1009,40 +1015,21 @@ impl Reader<'_> {
         })
     }
 
-    /// The end condition explicitly stated by the history record.
-    fn source_span(&mut self, condition: &str, native_options: &mut NativeOptions) -> Span<Length> {
-        if condition == "Symmetric" {
-            let amount = self.depth(0).or_else(|| self.sole_depth());
-            if amount.is_none() {
-                self.unread("the depth of an extrude");
+    /// The end at the vertex or the face that an attribute of the history
+    /// record names under the end condition `condition`.
+    fn named_end(
+        &mut self,
+        condition: &str,
+        native_options: &mut NativeOptions,
+    ) -> Option<Limit<Length>> {
+        let named_by = |attribute: &str| self.record.properties.get(attribute).cloned();
+        match condition {
+            "ToVertex" => {
+                let reference = named_by("Vertex")?;
+                self.vertex(&reference, None, None)
             }
-            return Span::Symmetric {
-                amount,
-                measure: Some(SymmetricMeasure::Total),
-                limit: None,
-            };
-        }
-        if condition == "ThroughAllBoth" {
-            return Span::Between {
-                start: Box::new(Limit::ThroughAll),
-                end: Box::new(Limit::ThroughAll),
-            };
-        }
-        let end = match condition {
-            "Blind" => self
-                .depth(0)
-                .or_else(|| self.sole_depth())
-                .map(Limit::Amount),
-            "TwoSided" => self.depth(0).map(Limit::Amount),
-            "ThroughAll" => Some(Limit::ThroughAll),
-            "ThroughNext" => Some(Limit::Next),
-            "ToVertex" => self
-                .record
-                .properties
-                .get("Vertex")
-                .cloned()
-                .and_then(|reference| self.vertex(&reference, None, None)),
             "ToFace" | "OffsetFromFace" => {
+                let reference = named_by("Face");
                 if condition == "OffsetFromFace" {
                     if let Some(offset) = self.depth(0).or_else(|| self.sole_depth()) {
                         native_options.insert(
@@ -1055,35 +1042,15 @@ impl Reader<'_> {
                         self.unread("the offset of an extrude from its face");
                     }
                 }
-                let reference = self.record.properties.get("Face").cloned();
-                reference.and_then(|reference| {
-                    let picks = named(std::iter::once(text(&reference, None)))?;
-                    Some(Limit::ToGeometry {
-                        target: self.selection(picks),
-                        offset: None,
-                        extend: None,
-                        far: None,
-                    })
+                let picks = named(std::iter::once(text(&reference?, None)))?;
+                Some(Limit::ToGeometry {
+                    target: self.selection(picks),
+                    offset: None,
+                    extend: None,
+                    far: None,
                 })
             }
             _ => None,
-        };
-        let second = self
-            .record
-            .properties
-            .get("EndCondition2")
-            .map(String::as_str)
-            .map(str::to_owned);
-        let start = match second.as_deref() {
-            Some("ThroughAll") => Some(Limit::ThroughAll),
-            Some("Blind") => self.depth(1).map(Limit::Amount),
-            Some(_) => None,
-            None if condition == "TwoSided" => self.depth(1).map(Limit::Amount),
-            None => Some(Limit::AtOrigin),
-        };
-        Span::Between {
-            start: Box::new(self.limit(start)),
-            end: Box::new(self.limit(end)),
         }
     }
 
@@ -1202,6 +1169,28 @@ impl Reader<'_> {
             unread
         })
     }
+}
+
+/// The termination that the words `condition` and `second` of the attributes
+/// `EndCondition` and `EndCondition2` state. An end at a face or a vertex has
+/// none: the attribute that names it has no lane record.
+fn worded_termination(condition: &str, second: Option<&str>) -> Option<Termination> {
+    Some(match condition {
+        "Blind" => Termination::Blind { depth_m: None },
+        "TwoSided" => Termination::BlindTwoDirections {
+            depth_m: None,
+            second: match second {
+                None | Some("Blind") => SecondDirection::Blind { depth_m: None },
+                Some("ThroughAll") => SecondDirection::ThroughAll,
+                Some(_) => SecondDirection::Unresolved,
+            },
+        },
+        "Symmetric" => Termination::Symmetric,
+        "ThroughAll" => Termination::ThroughAll,
+        "ThroughAllBoth" => Termination::ThroughAllBoth,
+        "ThroughNext" => Termination::ThroughNext,
+        _ => return None,
+    })
 }
 
 /// The point at `point_m`, in metres, in the model's millimetres.

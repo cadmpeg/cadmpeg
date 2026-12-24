@@ -21,7 +21,7 @@ use crate::design::scope::DesignScope;
 use crate::design::selection::{NativeOwner, PickTarget, Picks};
 use crate::document::Topology;
 use crate::geometry::analytic::PlaneSurface;
-use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use crate::geometry::{parallel, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::{BodyId, FaceId, ProductDefinitionId, RegionId, ShellId, SurfaceId};
 use crate::index::identities::FastBuildHasher;
 use crate::math::portable::Portable;
@@ -574,11 +574,9 @@ fn resolve_extrude_origin_and_axis_with<'a>(
                     match &found {
                         None => found = Some((f_orig, f_norm)),
                         Some((p0, n0)) => {
-                            if !planes_coincident(
-                                *p0,
-                                *n0,
-                                f_orig,
-                                f_norm,
+                            if !same_plane(
+                                (*p0, *n0),
+                                (f_orig, f_norm),
                                 linear_tol,
                                 angular_sin_tol,
                             ) {
@@ -598,7 +596,7 @@ fn resolve_extrude_origin_and_axis_with<'a>(
                 profile_normal = Some(norm);
             }
             (Some(p0), Some(n0)) => {
-                if !planes_coincident(*p0, *n0, orig, norm, linear_tol, angular_sin_tol) {
+                if !same_plane((*p0, *n0), (orig, norm), linear_tol, angular_sin_tol) {
                     return None;
                 }
             }
@@ -625,9 +623,7 @@ fn resolve_extrude_origin_and_axis_with<'a>(
         }
         Some(ExtrudeDirection::Along { direction, .. }) => {
             let dir = *construction_value(direction, scope, configuration)?;
-            if !vectors_parallel(dir, profile_normal, angular_sin_tol) {
-                return None;
-            }
+            parallel::directions(dir, profile_normal, angular_sin_tol)?;
             dir
         }
     };
@@ -650,9 +646,7 @@ fn resolve_extrude_origin_and_axis_with<'a>(
         }
         Some(ExtrudeOrigin::Plane(plane_const)) => {
             let plane = construction_value(plane_const, scope, configuration)?;
-            if !vectors_parallel(plane.normal, profile_normal, angular_sin_tol) {
-                return None;
-            }
+            parallel::directions(plane.normal, profile_normal, angular_sin_tol)?;
             plane.origin
         }
         Some(ExtrudeOrigin::Point(pt_const)) => {
@@ -664,45 +658,29 @@ fn resolve_extrude_origin_and_axis_with<'a>(
     Some((origin_point, travel_dir))
 }
 
-fn vectors_parallel(a: UnitVector3, b: UnitVector3, angular_sin_tol: f64) -> bool {
-    let va: Vector3 = a.into();
-    let vb: Vector3 = b.into();
-    let cross = Vector3::new(
-        va.y * vb.z - va.z * vb.y,
-        va.z * vb.x - va.x * vb.z,
-        va.x * vb.y - va.y * vb.x,
-    );
-    let cross_norm = (cross.x * cross.x + cross.y * cross.y + cross.z * cross.z).sqrt();
-    cross_norm <= angular_sin_tol
-}
-
-fn planes_coincident(
-    p0: FinitePoint3,
-    n0: UnitVector3,
-    p1: FinitePoint3,
-    n1: UnitVector3,
+fn same_plane(
+    plane: (FinitePoint3, UnitVector3),
+    other: (FinitePoint3, UnitVector3),
     linear_tol: f64,
     angular_sin_tol: f64,
 ) -> bool {
-    if !vectors_parallel(n0, n1, angular_sin_tol) {
-        return false;
-    }
-    let delta = Vector3::new(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z);
-    let vn0: Vector3 = n0.into();
-    let dist = (delta.x * vn0.x + delta.y * vn0.y + delta.z * vn0.z).abs();
-    dist <= linear_tol
+    signed_plane_offset(plane, other, angular_sin_tol)
+        .is_some_and(|distance| distance.abs() <= linear_tol)
 }
 
+/// The signed distance from `plane` to `other` along the normal of `plane`,
+/// or `None` where the planes are not parallel.
 fn signed_plane_offset(
-    face_origin: FinitePoint3,
-    ref_origin: FinitePoint3,
-    axis: UnitVector3,
+    plane: (FinitePoint3, UnitVector3),
+    other: (FinitePoint3, UnitVector3),
+    angular_sin_tol: f64,
 ) -> Option<f64> {
-    let va: Vector3 = axis.into();
-    let d = (face_origin.x - ref_origin.x) * va.x
-        + (face_origin.y - ref_origin.y) * va.y
-        + (face_origin.z - ref_origin.z) * va.z;
-    d.is_finite().then_some(d)
+    let (_, distance) = parallel::planes(
+        (plane.0.get(), plane.1),
+        (other.0.get(), other.1),
+        angular_sin_tol,
+    )?;
+    distance.is_finite().then_some(distance)
 }
 
 struct TopologyPlaneIndex<'a> {
@@ -751,17 +729,17 @@ impl<'a> TopologyPlaneIndex<'a> {
         let mut index = Self::raw(topo);
         for face in &topo.faces {
             if let Some((f_orig, f_norm, body_id)) = index.face_plane(&face.id) {
-                if vectors_parallel(f_norm, axis, angular_sin_tol) {
-                    if let Some(d) = signed_plane_offset(f_orig, ref_origin, axis) {
-                        index.face_parallel_offset.insert(&face.id, (d, body_id));
-                        index.parallel_offsets_all.push(d);
-                        if let Some(bid) = body_id {
-                            index
-                                .parallel_offsets_by_body
-                                .entry(bid)
-                                .or_default()
-                                .push(d);
-                        }
+                if let Some(d) =
+                    signed_plane_offset((ref_origin, axis), (f_orig, f_norm), angular_sin_tol)
+                {
+                    index.face_parallel_offset.insert(&face.id, (d, body_id));
+                    index.parallel_offsets_all.push(d);
+                    if let Some(bid) = body_id {
+                        index
+                            .parallel_offsets_by_body
+                            .entry(bid)
+                            .or_default()
+                            .push(d);
                     }
                 }
             }
@@ -1173,10 +1151,7 @@ impl<'a> PlaneTopoState<'a> {
         angular_sin_tol: f64,
     ) -> Option<(f64, Option<&'a BodyId>)> {
         let (f_orig, f_norm, body_id) = self.face_plane(face_id)?;
-        if !vectors_parallel(f_norm, axis, angular_sin_tol) {
-            return None;
-        }
-        let d = signed_plane_offset(f_orig, ref_origin, axis)?;
+        let d = signed_plane_offset((ref_origin, axis), (f_orig, f_norm), angular_sin_tol)?;
         Some((d, body_id))
     }
 
