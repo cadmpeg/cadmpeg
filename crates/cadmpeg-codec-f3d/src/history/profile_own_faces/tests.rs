@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bind, Inputs};
+use crate::design::extrude_travel::TravelStart;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history::face_operand_history::OwnNameFace;
 use crate::history_records::{
@@ -9,6 +10,7 @@ use crate::history_records::{
 };
 use crate::ids::brep_face_id;
 use crate::loss::F3dLossCode;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::DesignFaceOperand;
@@ -56,16 +58,20 @@ struct Case {
     updated: Vec<i64>,
     /// Whether the transition states another face set.
     contradicted: bool,
+    operation: DesignExtrudeOperation,
+    start: TravelStart,
 }
 
 impl Case {
-    /// The operation that deletes each face of `preceding`.
+    /// The Join from the profile plane that deletes each face of `preceding`.
     fn of(preceding: AsmHistoricalTopology) -> Self {
         Self {
             preceding,
             current: AsmHistoricalTopology::default(),
             updated: Vec::new(),
             contradicted: false,
+            operation: DesignExtrudeOperation::Join,
+            start: TravelStart::ProfilePlane,
         }
     }
 
@@ -165,11 +171,14 @@ fn bound(case: Case, mut operands: Vec<DesignFaceOperand>) -> Bound {
         .then(|| GROUP.to_owned())
         .into_iter()
         .collect::<HashSet<_>>();
+    let (operation, start) = (case.operation, case.start.clone());
     let history = history(case);
     let mut extrusion = new_body(
         &scope,
         ProfileRef::Planar(PlanarProfileRef::Native(GROUP.into())),
     );
+    extrusion.travel.operation = operation;
+    extrusion.travel.start = start;
     let mut named = Vec::new();
     let note = |group: &str| -> LossNote {
         F3dLossCode::FeatureExtrudeProfileFaceSetDisputed.note(format!(
@@ -255,7 +264,7 @@ fn a_face_that_two_members_name_or_that_has_no_plane_is_not_selected() {
 }
 
 #[test]
-fn of_the_pieces_of_a_split_face_the_one_that_the_operation_changes_is_selected() {
+fn of_the_pieces_of_a_split_face_the_one_that_a_join_or_a_cut_deletes_is_selected() {
     // Faces 100, 101 and 103 repeat the stored name; face 100 binds more nodes.
     let pieces = [100, 101, 103];
     let mut topology = on_planes(tetrahedron_topology(), &pieces.map(|face| (face, 0.0)));
@@ -265,23 +274,54 @@ fn of_the_pieces_of_a_split_face_the_one_that_the_operation_changes_is_selected(
         .into();
     let mut operand = member(110, 0);
     operand.recipe_references[0].candidate_faces = pieces.map(brep_face_id).to_vec();
-    let selected = |deleted: &[i64], updated: &[i64]| {
-        let mut case = Case::deleting(topology.clone(), deleted);
-        case.updated = updated.to_vec();
+    let selected_by = |operation, start: TravelStart, deleted: &[i64], updated: &[i64]| {
+        let case = Case {
+            updated: updated.to_vec(),
+            operation,
+            start,
+            ..Case::deleting(topology.clone(), deleted)
+        };
         let bound = bound(case, vec![operand.clone()]);
         assert_eq!(is_native(&bound), bound.faces[0].is_empty());
         bound.faces[0].clone()
     };
+    let selected = |deleted: &[i64], updated: &[i64]| {
+        let start = TravelStart::ProfilePlane;
+        selected_by(DesignExtrudeOperation::Join, start, deleted, updated)
+    };
     assert_eq!(selected(&[101], &[]), [101]);
-    assert_eq!(selected(&[], &[101]), [101]);
+    assert_eq!(selected(&[101], &[100]), [101], "face 100 is only revised");
+    assert_eq!(selected(&[], &[101]), [100], "face 101 is only revised");
     assert_eq!(selected(&[100, 101], &[]), [100]);
     assert_eq!(selected(&[], &[]), [100], "the operation keeps each piece");
     assert_eq!(selected(&[102], &[]), [100], "face 102 has another name");
-    assert!(selected(&[101], &[103]).is_empty());
+    assert_eq!(selected(&[101], &[103]), [101]);
+    assert!(selected(&[101, 103], &[]).is_empty());
+
+    for (operation, start, face) in [
+        (DesignExtrudeOperation::Cut, TravelStart::ProfilePlane, 101),
+        (
+            DesignExtrudeOperation::Intersect,
+            TravelStart::ProfilePlane,
+            100,
+        ),
+        (
+            DesignExtrudeOperation::NewBody,
+            TravelStart::ProfilePlane,
+            100,
+        ),
+        (DesignExtrudeOperation::Join, TravelStart::Offset(1.0), 100),
+    ] {
+        assert_eq!(
+            selected_by(operation, start.clone(), &[101], &[]),
+            [face],
+            "{operation:?} {start:?}"
+        );
+    }
 }
 
 #[test]
-fn a_changed_face_without_the_complete_name_does_not_replace_the_named_face() {
+fn a_deleted_face_without_the_complete_name_does_not_replace_the_named_face() {
     let mut topology = on_planes(tetrahedron_topology(), &[(100, 0.0), (101, 0.0)]);
     let mut operand = member(110, 0);
     operand.recipe_references[0].candidate_faces = vec![brep_face_id(100), brep_face_id(101)];

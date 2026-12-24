@@ -178,24 +178,24 @@ impl FaceRecipeIndex {
     }
 
     /// The face of [`Self::resolve_own_name`], or, where the operation deletes
-    /// and updates `changed` without it, the one of `changed` that repeats the
+    /// the faces `deleted` and keeps it, the one of `deleted` that repeats the
     /// same stored names in full. Several such faces select none.
-    pub(in crate::history) fn resolve_changed_own_name(
+    pub(in crate::history) fn resolve_deleted_own_name(
         &self,
         operand: &DesignFaceOperand,
         topology: &AsmHistoricalTopology,
-        changed: &HashSet<i64>,
+        deleted: &HashSet<i64>,
         work: &WorkBudget,
     ) -> Result<Option<i64>, BudgetExhausted> {
         let Some((own, others)) = self.rank_named_faces(operand, topology, work)? else {
             return Ok(None);
         };
-        if own.names.is_empty() || changed.contains(&own.slot) {
+        if own.names.is_empty() || deleted.contains(&own.slot) {
             return Ok(Some(own.slot));
         }
         let mut rivals = others
             .iter()
-            .filter(|face| face.names == own.names && changed.contains(&face.slot))
+            .filter(|face| face.names == own.names && deleted.contains(&face.slot))
             .map(|face| face.slot);
         Ok(match (rivals.next(), rivals.next()) {
             (None, _) => Some(own.slot),

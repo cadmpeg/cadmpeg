@@ -13,6 +13,7 @@ use super::face_operand_history::OwnNameFace;
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::fallback_face::{LaneFit, OperandLanes};
 use super::topology_cache::TopologyQueryCache;
+use crate::design::extrude_travel::TravelStart;
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{
     extrude_profile_group_operand_indices, extrude_profile_group_roots,
@@ -21,6 +22,7 @@ use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::history_records::states::{histories_of_scope, unique_history_state_pair};
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::DesignFaceOperand;
 
@@ -82,13 +84,19 @@ pub(crate) fn bind(
         let Some(topology) = history.topology(previous) else {
             continue;
         };
-        let changed = transitions_between(input.histories, history, current, previous)
+        // A Join or a Cut from the profile plane replaces its profile face.
+        // Another Extrude can keep the profile face and delete another piece.
+        let replaces_profile = matches!(
+            extrusion.travel.operation,
+            DesignExtrudeOperation::Join | DesignExtrudeOperation::Cut
+        ) && extrusion.travel.start == TravelStart::ProfilePlane;
+        let deleted = transitions_between(input.histories, history, current, previous)
+            .filter(|_| replaces_profile)
             .unwrap_or_default()
             .iter()
-            .map(|transition| &transition.topology.faces)
-            .flat_map(|faces| faces.deleted.iter().chain(&faces.updated).copied())
+            .flat_map(|transition| transition.topology.faces.deleted.iter().copied())
             .collect();
-        if !name_faces(&members, input, &topology, &changed, losses) {
+        if !name_faces(&members, input, &topology, &deleted, losses) {
             continue;
         }
         let Some(faces) = member_faces(&members, input.operands) else {
@@ -117,15 +125,15 @@ pub(crate) fn bind(
     Ok(())
 }
 
-/// Select the named face of each of `members` that has none, after an operation
-/// that deletes and updates the faces `changed`. Whether a member takes one: a
-/// face that another member has or names selects nothing, and faces of several
-/// planes select none.
+/// Select the named face of each of `members` that has none. `deleted` holds the
+/// faces that an operation deletes when it replaces its profile faces, else none.
+/// Whether a member takes a face: a face that another member has or names
+/// selects nothing, and faces of several planes select none.
 fn name_faces(
     members: &[usize],
     input: &mut Inputs<'_>,
     topology: &AsmHistoricalTopology,
-    changed: &HashSet<i64>,
+    deleted: &HashSet<i64>,
     losses: &mut Vec<LossNote>,
 ) -> bool {
     let mut faces = Vec::<i64>::new();
@@ -150,7 +158,7 @@ fn name_faces(
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
         let own = recipes
             .get_or_insert_with(|| FaceRecipeIndex::new(topology))
-            .resolve_changed_own_name(operand, topology, changed, &work);
+            .resolve_deleted_own_name(operand, topology, deleted, &work);
         let face = match own {
             Ok(Some(face)) => face,
             Ok(None) => continue,
