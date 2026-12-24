@@ -259,10 +259,27 @@ fn body_scope_requires_one_document_root_and_one_named_carrier_segment() {
         .admits(&wrapper, "seg"));
     }
     assert!(!Scope {
-        metadata: &[meta],
-        roots: &[root]
+        metadata: std::slice::from_ref(&meta),
+        roots: std::slice::from_ref(&root)
     }
     .admits(&wrapper, "other"));
+
+    // A root that names a repeated segment name selects no segment, so it is
+    // no second document root.
+    let repeated = |token: &str, segment_id: &str| {
+        let mut other = meta.clone();
+        other.token = token.into();
+        other.segment_id = segment_id.into();
+        other.display_name = "repeated".into();
+        other
+    };
+    let mut unresolved = root.clone();
+    unresolved.edit(|record| record.brep_segment = "repeated".into());
+    assert!(Scope {
+        metadata: &[meta.clone(), repeated("a", "a"), repeated("b", "b")],
+        roots: &[root, unresolved]
+    }
+    .admits(&wrapper, "seg"));
 }
 
 pub(crate) fn carrier() -> ActiveCarrierRecord {

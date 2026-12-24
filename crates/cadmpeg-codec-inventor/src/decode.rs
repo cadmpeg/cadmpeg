@@ -1447,13 +1447,8 @@ fn decode_container<'a>(
             .rse
             .segments
             .iter()
-            .filter_map(|segment| match &segment.bulk {
-                crate::rse::SegmentBulkState::Framed(bulk) => match &bulk.records {
-                    crate::rse::RecordFrameState::Framed(table) => Some(table.unread.len()),
-                    crate::rse::RecordFrameState::Unavailable(_) => None,
-                },
-                crate::rse::SegmentBulkState::Malformed(_) => None,
-            })
+            .filter_map(|segment| segment.record_table())
+            .map(|table| table.unread.len())
             .sum::<usize>();
         if unread_pmdc_records != 0 {
             losses.push(InventorLossCode::RsePmDcRecordUnread.note(format!(
@@ -1464,13 +1459,7 @@ fn decode_container<'a>(
             .rse
             .segments
             .iter()
-            .filter_map(|segment| match &segment.bulk {
-                crate::rse::SegmentBulkState::Framed(bulk) => match &bulk.records {
-                    crate::rse::RecordFrameState::Framed(table) => Some(table),
-                    crate::rse::RecordFrameState::Unavailable(_) => None,
-                },
-                crate::rse::SegmentBulkState::Malformed(_) => None,
-            })
+            .filter_map(|segment| segment.record_table())
             .flat_map(|table| table.records.iter().chain(&table.unread))
             .filter(|record| record.selector_assumed)
             .fold((0_usize, 0_usize), |(past, unpaged), record| {
@@ -1505,17 +1494,12 @@ fn decode_container<'a>(
             if crate::pmdc::record_version_supported(version) {
                 continue;
             }
-            let records = match &segment.bulk {
-                crate::rse::SegmentBulkState::Framed(bulk) => match &bulk.records {
-                    crate::rse::RecordFrameState::Framed(table) => {
-                        format!(
-                            "{} stored record(s)",
-                            table.records.len() + table.unread.len()
-                        )
-                    }
-                    crate::rse::RecordFrameState::Unavailable(_) => "unframed records".to_owned(),
-                },
-                crate::rse::SegmentBulkState::Malformed(_) => "unframed records".to_owned(),
+            let records = match segment.record_table() {
+                Some(table) => format!(
+                    "{} stored record(s)",
+                    table.records.len() + table.unread.len()
+                ),
+                None => "unframed records".to_owned(),
             };
             losses.push(InventorLossCode::RsePmDcVersionUnread.note(format!(
                 "PmDc segment {} has segment major version {version}, which has no record grammar; its {records}, with the feature timeline, sketches, and parameters, are retained unread.",
@@ -2918,12 +2902,7 @@ fn rse_record_frame<'s, 'a>(
         .segments
         .iter()
         .find(|segment| segment.pair.token.as_str() == token)?;
-    let crate::rse::SegmentBulkState::Framed(bulk) = &segment.bulk else {
-        return None;
-    };
-    let crate::rse::RecordFrameState::Framed(table) = &bulk.records else {
-        return None;
-    };
+    let table = segment.record_table()?;
     let frame = table
         .records
         .iter()

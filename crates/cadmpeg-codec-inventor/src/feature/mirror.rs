@@ -593,29 +593,24 @@ pub(crate) fn seed_feature_id(
     mirror_ordinal: u32,
     seed: &crate::record_identity::RecordIdentity,
 ) -> Option<FeatureId> {
-    let before = history.placement(seed.record_ordinal)?;
     let current = history.placement(mirror_ordinal)?;
-    if before.ordinal >= current.ordinal || before.model_root != current.model_root {
+    let before = history.seed(seed.record_ordinal, current)?;
+    if before.model_root != current.model_root {
         return None;
     }
-    let seed_type = match before.kind {
-        super::history::HistoryNodeKind::Feature => super::FEATURE_TYPE,
-        super::history::HistoryNodeKind::Pattern => {
-            if seed.type_id
-                == crate::record_identity::RecordTypeId::from_bytes(super::MIRROR_FEATURE_TYPE)
-            {
-                super::MIRROR_FEATURE_TYPE
-            } else {
-                super::RECTANGULAR_PATTERN_FEATURE_TYPE
-            }
-        }
-        super::history::HistoryNodeKind::Sketch
-        | super::history::HistoryNodeKind::WorkPlane
-        | super::history::HistoryNodeKind::WorkAxis
-        | super::history::HistoryNodeKind::WorkPoint
-        | super::history::HistoryNodeKind::WorkFrame => return None,
+    let seed_types: &[[u8; 16]] = if before.kind == super::history::HistoryNodeKind::Feature {
+        &[super::FEATURE_TYPE]
+    } else {
+        &[
+            super::MIRROR_FEATURE_TYPE,
+            super::RECTANGULAR_PATTERN_FEATURE_TYPE,
+            super::CIRCULAR_PATTERN_FEATURE_TYPE,
+        ]
     };
-    if seed.type_id != crate::record_identity::RecordTypeId::from_bytes(seed_type) {
+    if !seed_types
+        .iter()
+        .any(|type_id| seed.type_id == crate::record_identity::RecordTypeId::from_bytes(*type_id))
+    {
         return None;
     }
     history_feature_id(seed).ok()
@@ -699,7 +694,7 @@ pub(super) fn admit_operands(
     document: &crate::rse::RseInventory<'_>,
     inventory: &mut super::FeatureInventory,
 ) -> Result<(), CodecError> {
-    use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
+    use crate::rse::SegmentKind;
 
     let needed = operand_references(&inventory.pattern_features);
     if needed.is_empty() {
@@ -711,17 +706,10 @@ pub(super) fn admit_operands(
         if segment.kind != SegmentKind::PmDc {
             continue;
         }
-        let Some(version) = segment
-            .registry
-            .map(|join| join.version_major)
-            .filter(|&version| crate::pmdc::record_version_supported(version))
-        else {
+        let Some(version) = segment.readable_version() else {
             continue;
         };
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         for record in &table.records {
@@ -779,20 +767,19 @@ pub(super) fn admit_operands(
                 )?,
                 Ok(None) => {}
                 Err(error) => {
-                    if matches!(error, CodecError::ResourceLimit(_)) {
-                        return Err(error);
-                    }
-                    ctx.charge_entities(1, "admit Inventor mirror operand issue")?;
-                    inventory.issues.push(crate::record_issue::RecordIssue {
-                        family: crate::record_issue::RecordIssueFamily::Feature {
+                    crate::record_issue::RecordIssue::admit(
+                        ctx,
+                        &mut inventory.issues,
+                        crate::record_issue::RecordIssueFamily::Feature {
                             type_id: crate::record_identity::RecordTypeId::from_bytes(
                                 record.type_id,
                             ),
                         },
-                        segment_token: segment.pair.token.key().clone(),
-                        record_ordinal: record.ordinal,
-                        detail: crate::issue_detail(error)?,
-                    });
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor mirror operand issue",
+                        error,
+                    )?;
                 }
             }
         }

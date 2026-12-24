@@ -7,7 +7,8 @@ use crate::design_v11::tests::section_features::{
 };
 use crate::feature::tests::{test_feature, test_property};
 use crate::feature::{PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
-use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::design::options::{BooleanOp, Targets};
+use cadmpeg_ir::design::selection::{Anchor, Picks};
 
 fn selection_kind(entity: u32) -> PmDcFeaturePropertyKind {
     PmDcFeaturePropertyKind::ProfileSelection {
@@ -98,6 +99,22 @@ fn sweep_operations_map_to_their_booleans() {
             .boolean,
         Boolean::Apply {
             op: BooleanOp::Join,
+            targets: Some(Targets::unread(Anchor::Input))
+        }
+    );
+    set_enum(
+        &mut properties,
+        1,
+        crate::feature::PmDcFeatureEnumFamily::PartOperation,
+        5,
+        4,
+    );
+    assert_eq!(
+        sweep_operands(&source, lookup(&properties))
+            .expect("intersect")
+            .boolean,
+        Boolean::Apply {
+            op: BooleanOp::Intersect,
             targets: Some(Targets::unread(Anchor::Input))
         }
     );

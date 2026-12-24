@@ -40,6 +40,19 @@ pub(crate) enum BodyBoolean {
     Intersect,
 }
 
+impl BodyBoolean {
+    /// The operation that a part-operation code states.
+    pub(crate) fn from_code(code: u16) -> Option<Self> {
+        Some(match code {
+            1 => Self::NewBody,
+            2 => Self::Cut,
+            3 => Self::Join,
+            4 => Self::Intersect,
+            _ => return None,
+        })
+    }
+}
+
 /// Side a trim keeps. Unread is the record's own "not read", not a default.
 #[derive(Clone, Copy)]
 pub(crate) enum TrimSide {

@@ -132,6 +132,16 @@ fn mirror_seeds_precede_the_mirror_under_the_same_model_root() {
         history.placements.insert(2, invalid);
         assert!(seed_feature_id(&history, 20, &source.identity).is_none());
     }
+    history.placements.insert(
+        2,
+        HistoryPlacement {
+            kind: HistoryNodeKind::Pattern,
+            ..before
+        },
+    );
+    let mut circular = source.identity.clone();
+    circular.type_id = RecordTypeId::from_bytes(crate::feature::CIRCULAR_PATTERN_FEATURE_TYPE);
+    assert!(seed_feature_id(&history, 20, &circular).is_some());
     history.placements.insert(2, before);
     let mut wrong_type = source.identity.clone();
     wrong_type.type_id = RecordTypeId::from_bytes(WORK_PLANE_TYPE);

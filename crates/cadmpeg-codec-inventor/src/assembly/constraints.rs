@@ -26,10 +26,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use crate::compact_matrix::CompactMatrix;
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::records::RseRecordTable;
-use crate::rse::{
-    DatabaseState, RecordFrameState, RecordReferenceTargets, RseInventory, SegmentBulkState,
-    SegmentKind,
-};
+use crate::rse::{DatabaseState, RecordReferenceTargets, RseInventory, SegmentKind};
 
 /// The constraint node that any kind uses.
 pub(crate) const CONSTRAINT_NODE_TYPE: [u8; 16] = [
@@ -380,17 +377,14 @@ pub(crate) fn inventory<'a>(
         if segment.kind != SegmentKind::AmDc {
             continue;
         }
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         read_segment(
             ctx,
             segment.pair.token.as_str(),
             segment.pair.token.key(),
-            segment.registry.map(|join| join.version_major),
+            segment.version_major(),
             table,
             epoch,
             &mut inventory,
@@ -559,16 +553,15 @@ fn charge_issue(
     error: CodecError,
     inventory: &mut ConstraintInventory<'_>,
 ) -> Result<(), CodecError> {
-    if matches!(error, CodecError::ResourceLimit(_) | CodecError::Io(_)) {
-        return Err(error);
-    }
-    ctx.charge_entities(1, "admit Inventor assembly constraint issue")?;
-    inventory.issues.push(RecordIssue {
-        family: RecordIssueFamily::Assembly,
-        segment_token: token_key,
-        record_ordinal: ordinal,
-        detail: crate::issue_detail(error)?,
-    });
+    RecordIssue::admit(
+        ctx,
+        &mut inventory.issues,
+        RecordIssueFamily::Assembly,
+        &token_key,
+        ordinal,
+        "admit Inventor assembly constraint issue",
+        error,
+    )?;
     Ok(())
 }
 
