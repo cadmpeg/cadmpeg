@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::part21::lex::{Lexer, Token, TokenKind};
@@ -176,8 +177,8 @@ impl Part21 {
 /// The text of the stored octets of a string. The octets themselves are the
 /// text where a reverse solidus starts no escape.
 fn text(stored: &[u8]) -> Result<String, CodecError> {
-    let quotes = stored.iter().filter(|byte| **byte == b'\'').count() / 2;
-    if stored.len() - quotes > MAX_STRING_OCTETS {
+    let doubled_quotes = find_iter(stored, b"''").count();
+    if stored.len() - doubled_quotes > MAX_STRING_OCTETS {
         return Err(CodecError::malformed(format_args!(
             "STEP_DATA string exceeds {MAX_STRING_OCTETS} octets (MAX_STRING_OCTETS)"
         )));

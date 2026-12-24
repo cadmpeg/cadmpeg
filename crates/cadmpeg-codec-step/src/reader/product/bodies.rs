@@ -55,10 +55,9 @@ impl<'a> RepresentationOwnership<'a> {
             // A mapped child with an assembly usage is placed by that occurrence.
             RepresentationLink::Mapped(mapped) => {
                 let descendants = descendants.get_or_insert_with(|| self.descendants(definition));
-                !self
-                    .owners
+                self.owners
                     .get(&mapped)
-                    .is_some_and(|owners| !owners.is_disjoint(descendants))
+                    .is_none_or(|owners| owners.is_disjoint(descendants))
             }
             // Links within one definition may lead from a placement-only shape
             // to a geometric representation. A different definition owns its own bodies.

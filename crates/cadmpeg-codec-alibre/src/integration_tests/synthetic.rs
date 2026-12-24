@@ -836,8 +836,8 @@ fn a_hostile_component_path_is_not_looked_up() {
         "a/.",
         "",
         "C:evil",
-        "a/b\u{0}c",
-        "a/b\nc",
+        "a/b\\X\\00c",
+        "a/b\\X\\0Ac",
         "a/ab%",
     ];
     let synth = Synth::new(

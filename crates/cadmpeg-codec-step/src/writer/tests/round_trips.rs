@@ -658,10 +658,11 @@ fn a_trimmed_parabola_keeps_its_points_through_the_parameter_of_its_record(
                 .unwrap(),
         );
         let mut ir = template.clone();
-        ir.geometry.pcurves[0].geometry = PcurveGeometry::Trimmed(
+        let trimmed = PcurveGeometry::Trimmed(
             TrimmedPcurve::try_new([0.75, 6.0], true, Box::new(parabola.clone())).unwrap(),
         );
-        align_sheet_edge_to_pcurve(&mut ir, &parabola)?;
+        align_sheet_edge_to_pcurve(&mut ir, &trimmed)?;
+        ir.geometry.pcurves[0].geometry = trimmed;
 
         let decoded = decode_source(written_step(&ir, StepSchema::Ap214).0.into_bytes());
         let PcurveGeometry::Trimmed(trimmed) = &decoded.ir().geometry.pcurves[0].geometry else {
