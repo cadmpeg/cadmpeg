@@ -16,7 +16,7 @@ use cadmpeg_ir::design::construction::FrameAxis as DesignAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::{
-    AxisLimits, Bounds, Coupling, DriveAxis, DriveMode, Joint, JointKind, JointMotion,
+    Alignment, AxisLimits, Bounds, Coupling, DriveAxis, DriveMode, Joint, JointKind, JointMotion,
 };
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::ids::{
@@ -771,27 +771,23 @@ impl Writer<'_, '_> {
             } if !generic => *axis,
             _ => DesignAxis::Z,
         };
-        // The two frames of a USD joint coincide, so the second one of an opposed
-        // pair is turned over. Which of its transverse axes then agrees is not
-        // stated, so the alignment stays counted as unwritten.
-        let turn = crate::joint::alignment(axis);
-        let opposed = matches!(joint.kind, JointKind::Motion { .. })
-            && joint.opposed(|id| self.occurrences.get(id)?.transform);
-        let second = if opposed {
-            crate::schema::xform::compose(&crate::joint::OPPOSED, &turn)
-        } else {
-            turn
-        };
-        let (Some(first), Some(second)) = (Transform::affine(turn), Transform::affine(second))
+        let Some(meeting) =
+            crate::joint::Meeting::of(joint, |id| self.occurrences.get(id)?.transform)
         else {
             return false;
         };
+        let turn = crate::joint::alignment(axis);
+        let steps = [meeting.first, meeting.second]
+            .map(|step| Transform::affine(crate::schema::xform::compose(&step, &turn)));
+        let [Some(first), Some(second)] = steps else {
+            return false;
+        };
         let mut sides = Vec::new();
-        for (connector, turn) in joint.connectors.iter().zip([first, second]) {
+        for (connector, step) in joint.connectors.iter().zip([first, second]) {
             let Some((body, frame)) = crate::joint::side(connector) else {
                 return false;
             };
-            let Ok(frame) = frame.compose(turn) else {
+            let Ok(frame) = frame.compose(step) else {
                 return false;
             };
             let body = match body {
@@ -810,28 +806,27 @@ impl Writer<'_, '_> {
             sides.swap(0, 1);
         }
         let name = names.unique(feature.name.as_deref().unwrap_or("Joint"));
+        // The frames of a motion state the sense, and not that a solver may
+        // choose it.
+        let sense_unwritten = match &joint.alignment {
+            None => false,
+            Some(Alignment::Aligned | Alignment::Opposed) => {
+                !matches!(joint.kind, JointKind::Motion { .. })
+            }
+            Some(Alignment::Nearest | Alignment::Native(_)) => true,
+        };
         self.unwritten.joint_properties +=
-            usize::from(joint.alignment.is_some()) + joint.source_settings.len();
+            usize::from(sense_unwritten) + meeting.unwritten + joint.source_settings.len();
         let mut applied = Vec::new();
         let mut drives = Vec::new();
         let mut angular = [None, None];
         let mut linear = [None, None];
         if let JointKind::Motion {
-            offset,
             limits,
             drives: stated,
             ..
         } = &joint.kind
         {
-            self.unwritten.joint_properties += [
-                offset.x.is_some(),
-                offset.y.is_some(),
-                offset.z.is_some(),
-                offset.angle.is_some(),
-            ]
-            .into_iter()
-            .filter(|value| *value)
-            .count();
             let mut seen_angular = false;
             let mut seen_linear = false;
             for limit in limits {

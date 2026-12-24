@@ -3022,6 +3022,14 @@ matrix translations are in centimetres. Facing byte `0` selects identity
 translation, rotation, facing. This equation defines the joint
 relation. Occurrence transforms retain their stored placement.
 
+CADIR decision: a joint offset places the second frame in the first, so it is
+the inverse of this relation: `C1 = C0 * T(x, y, z) * Rz(a) * F`. For aligned
+frames, `(x, y, z) = -Rz(-angle) * (X, Y, Z)` and `a = -angle`. For opposed
+frames, `(x, y, z) = Rz(angle) * (-X, Y, Z)` and `a = angle`. A scope without a
+facing byte takes the sense of its placed frames. Where they do not give it,
+the offset is that of aligned frames, and `assembly.joint-offset-assumed` names
+the joint.
+
 The expanded two-matrix version-5 `Assemble` scope with sixteen reference-table
 entries spans 945 bytes and uses the wide operand-frame form. It stores
 `u8 1` at offset 20, four zero bytes, the frame-sense byte at offset 25, and zero

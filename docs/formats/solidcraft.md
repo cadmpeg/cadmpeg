@@ -276,7 +276,14 @@ come from the model. By default the two z axes oppose, as two faces meet;
 y, `offset` moves the frame of `b` along its z, and `angle` turns it about
 z. `values` hold the current degrees of freedom (an angle for `revolute`, a
 distance for `slider`, an angle and a distance for `cylindrical`) and
-`limits` hold one range, or `null`, for each.
+`limits` hold one range, or `null`, for each. With `A` and `B` the frames of
+`a` and `b`, `A * T(x, y, 0) = B * T(0, 0, offset) * Rz(angle) * F`, where `F`
+is the half turn about x, or no turn with `flip`.
+
+CADIR decision: the offset of a joint is that of `b` from `a`. `x` and `y` are
+`offset_xy`. `z` and the angle are `offset` and `angle` where the z axes
+oppose, and their negatives where `flip` is set. A joint that states no sense
+is written in the sense in which the placed frames lie.
 
 CADIR decision: a joint names an occurrence and not its copy, so a joint on an
 occurrence inside a component that is placed several times is stated on the

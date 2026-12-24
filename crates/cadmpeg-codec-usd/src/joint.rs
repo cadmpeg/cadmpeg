@@ -14,9 +14,12 @@ use cadmpeg_ir::design::selection::{
     Anchor, OccurrencePath, OrderedSelection, PickTarget, Picked, Selection, StepRef,
 };
 use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::products::JointId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
+
+use crate::schema::xform::{Affine, IDENTITY};
 
 /// The design axis of a `physics:axis` token.
 pub(crate) fn source_axis(letter: char) -> FrameAxis {
@@ -46,7 +49,7 @@ pub(crate) const fn instance(freedom: DriveAxis) -> &'static str {
 
 /// The rotation that turns a joint frame so that its z axis is `axis`, by
 /// a cyclic permutation of the axes.
-pub(crate) fn alignment(axis: FrameAxis) -> crate::schema::xform::Affine {
+pub(crate) fn alignment(axis: FrameAxis) -> Affine {
     match axis {
         FrameAxis::X => [
             [0.0, 0.0, 1.0, 0.0],
@@ -58,16 +61,87 @@ pub(crate) fn alignment(axis: FrameAxis) -> crate::schema::xform::Affine {
             [0.0, 0.0, 1.0, 0.0],
             [1.0, 0.0, 0.0, 0.0],
         ],
-        FrameAxis::Z => crate::schema::xform::IDENTITY,
+        FrameAxis::Z => IDENTITY,
     }
 }
 
-/// The half turn about x that opposes the z axis of a frame.
-pub(crate) const OPPOSED: crate::schema::xform::Affine = [
-    [1.0, 0.0, 0.0, 0.0],
-    [0.0, -1.0, 0.0, 0.0],
-    [0.0, 0.0, -1.0, 0.0],
-];
+/// What carries the two connector frames of a motion joint onto each other
+/// where its free coordinates are zero, as the two frames of a USD joint
+/// coincide.
+pub(crate) struct Meeting {
+    /// The step after the first frame: the translation that the motion locks.
+    /// It keeps the axes of that frame, along which the joint moves.
+    pub(crate) first: Affine,
+    /// The step after the second frame: the turn back to the first.
+    pub(crate) second: Affine,
+    /// The offsets on free coordinates, which the frames do not state.
+    pub(crate) unwritten: usize,
+}
+
+impl Meeting {
+    const COINCIDENT: Self = Self {
+        first: IDENTITY,
+        second: IDENTITY,
+        unwritten: 0,
+    };
+
+    /// The meeting of the frames of `joint`, whose occurrences `placement`
+    /// places. `None` where the offset of a locked coordinate is no literal.
+    pub(crate) fn of(
+        joint: &Joint,
+        placement: impl Fn(&OccurrenceId) -> Option<Transform>,
+    ) -> Option<Self> {
+        let JointKind::Motion { motion, offset, .. } = &joint.kind else {
+            return Some(Self::COINCIDENT);
+        };
+        let along = |axis| DriveAxis::Translation { axis };
+        let about = DriveAxis::Rotation { axis: FrameAxis::Z };
+        let mut locked = [0.0; 4];
+        let mut unwritten = 0;
+        for (slot, (freedom, stated)) in locked.iter_mut().zip([
+            (along(FrameAxis::X), literal(offset.x.as_ref(), Length::get)),
+            (along(FrameAxis::Y), literal(offset.y.as_ref(), Length::get)),
+            (along(FrameAxis::Z), literal(offset.z.as_ref(), Length::get)),
+            (about, literal(offset.angle.as_ref(), Angle::get)),
+        ]) {
+            if motion.leaves(freedom) == Some(false) {
+                *slot = stated?;
+            } else {
+                unwritten += usize::from(stated != Some(0.0));
+            }
+        }
+        let [x, y, z, angle] = locked;
+        let (sin, cos) = if joint.half_turned(&placement) {
+            (0.0, -1.0)
+        } else {
+            angle.portable_sin_cos()
+        };
+        let over = if joint.opposed(&placement) == Some(true) {
+            -1.0
+        } else {
+            1.0
+        };
+        Some(Self {
+            first: [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]],
+            second: [
+                [cos, sin, 0.0, 0.0],
+                [-over * sin, over * cos, 0.0, 0.0],
+                [0.0, 0.0, over, 0.0],
+            ],
+            unwritten,
+        })
+    }
+}
+
+/// The value of an offset, zero where it is not stated, and `None` where a
+/// parameter holds it.
+fn literal<Q: Copy>(stated: Option<&Dimension<Q>>, value: impl Fn(Q) -> f64) -> Option<f64> {
+    match stated {
+        None => Some(0.0),
+        Some(Dimension::Literal(stated)) => Some(value(*stated)),
+        Some(Dimension::Parameter(_) | Dimension::Negated(_)) => None,
+    }
+}
 
 /// One side of a joint: the occurrence path to its body from the joint's
 /// definition, or `None` for the world, and its local frame relative to the

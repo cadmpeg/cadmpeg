@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::design::construction::Construction;
-use crate::scalar::Length;
+use crate::design::ops::shared::JointOffset;
+use crate::scalar::{Angle, Length};
 
 fn path(ids: &[&str]) -> OccurrencePath {
     ids.iter()
@@ -88,7 +89,7 @@ fn the_sense_a_solver_keeps_follows_from_the_placed_frames() {
         |id: &str| JointConnector::on_component(Some(path(&[id])), Anchor::Current, shifted(1.0));
     let mut joint = Joint {
         connectors: [on("test:model:occurrence#a"), on("test:model:occurrence#b")],
-        kind: crate::design::ops::shared::JointKind::Parallel,
+        kind: JointKind::Parallel,
         alignment: None,
         native_options: std::collections::BTreeMap::new(),
         source_settings: std::collections::BTreeMap::new(),
@@ -103,10 +104,10 @@ fn the_sense_a_solver_keeps_follows_from_the_placed_frames() {
     let same = |_: &OccurrenceId| Some(turned);
     let unread = |_: &OccurrenceId| None;
     for (alignment, senses) in [
-        (None, [false, false, false]),
-        (Some(Alignment::Aligned), [false, false, false]),
-        (Some(Alignment::Opposed), [true, true, true]),
-        (Some(Alignment::Nearest), [true, false, false]),
+        (None, [Some(true), Some(false), None]),
+        (Some(Alignment::Aligned), [Some(false); 3]),
+        (Some(Alignment::Opposed), [Some(true); 3]),
+        (Some(Alignment::Nearest), [Some(true), Some(false), None]),
     ] {
         joint.alignment = alignment;
         assert_eq!(
@@ -119,6 +120,106 @@ fn the_sense_a_solver_keeps_follows_from_the_placed_frames() {
             "{:?}",
             joint.alignment
         );
+    }
+}
+
+/// A joint that leaves `motion`, on two components at their own frames.
+fn moving(motion: JointMotion, alignment: Option<Alignment>, angle: Option<Angle>) -> Joint {
+    let on = |id: &str| {
+        JointConnector::on_component(Some(path(&[id])), Anchor::Current, Transform::identity())
+    };
+    Joint {
+        connectors: [on("test:model:occurrence#a"), on("test:model:occurrence#b")],
+        kind: JointKind::Motion {
+            motion,
+            axes: None,
+            offset: JointOffset {
+                x: None,
+                y: None,
+                z: None,
+                angle: angle.map(Dimension::Literal),
+            },
+            limits: Vec::new(),
+            drives: Vec::new(),
+        },
+        alignment,
+        native_options: std::collections::BTreeMap::new(),
+        source_settings: std::collections::BTreeMap::new(),
+    }
+}
+
+/// The placement of the second component that keeps the axes with a positive
+/// sign and reverses the others.
+fn turned(signs: [f64; 3]) -> impl Fn(&OccurrenceId) -> Option<Transform> {
+    let [x, y, z] = signs;
+    move |id| {
+        if id.as_str().ends_with("#a") {
+            return Some(Transform::identity());
+        }
+        Transform::affine([[x, 0.0, 0.0, 5.0], [0.0, y, 0.0, 0.0], [0.0, 0.0, z, 0.0]])
+    }
+}
+
+#[test]
+fn a_motion_shows_the_sense_on_an_axis_that_it_does_not_turn() {
+    let (x, y, z) = (FrameAxis::X, FrameAxis::Y, FrameAxis::Z);
+    for (motion, sense) in [
+        (JointMotion::Rigid, Some(true)),
+        (JointMotion::Slider { axis: x }, Some(true)),
+        (JointMotion::Revolute { axis: z }, Some(true)),
+        (JointMotion::Planar { axis: z }, Some(true)),
+        (JointMotion::Revolute { axis: y }, Some(true)),
+        // The half turn about x is a position of these motions.
+        (JointMotion::Revolute { axis: x }, None),
+        (JointMotion::Ball, None),
+        (
+            JointMotion::Native(cadmpeg_core::nonblank_const!("test:motion")),
+            None,
+        ),
+    ] {
+        let over = turned([1.0, -1.0, -1.0]);
+        assert_eq!(
+            moving(motion.clone(), None, None).opposed(&over),
+            sense,
+            "{motion:?}"
+        );
+        let stated = moving(motion.clone(), Some(Alignment::Aligned), None);
+        assert_eq!(stated.opposed(&over), Some(false), "{motion:?}");
+    }
+    // A motion about y turns the z axis, and leaves the y axis in its place.
+    let about_y = moving(JointMotion::Revolute { axis: y }, None, None);
+    assert_eq!(about_y.opposed(turned([-1.0, 1.0, -1.0])), Some(false));
+}
+
+#[test]
+fn a_joint_that_turns_about_no_axis_keeps_the_half_turn_of_its_placement() {
+    let rigid = |alignment, angle| moving(JointMotion::Rigid, alignment, angle);
+    let about_z = [-1.0, -1.0, 1.0];
+    let about_y = [-1.0, 1.0, -1.0];
+    for alignment in [None, Some(Alignment::Nearest)] {
+        let joint = rigid(alignment, None);
+        for (signs, held) in [
+            ([1.0, 1.0, 1.0], [false, false]),
+            ([1.0, -1.0, -1.0], [true, false]),
+            (about_y, [true, true]),
+            (about_z, [false, true]),
+        ] {
+            let found = [
+                joint.opposed(turned(signs)).unwrap(),
+                joint.half_turned(turned(signs)),
+            ];
+            assert_eq!(found, held, "{signs:?}");
+        }
+        assert!(!joint.half_turned(|_| None));
+    }
+    // A stated sense, a stated angle, and a free rotation each leave none.
+    let hinge = JointMotion::Revolute { axis: FrameAxis::Z };
+    for joint in [
+        rigid(Some(Alignment::Aligned), None),
+        rigid(None, Some(Angle::default())),
+        moving(hinge, None, None),
+    ] {
+        assert!(!joint.half_turned(turned(about_z)), "{joint:?}");
     }
 }
 

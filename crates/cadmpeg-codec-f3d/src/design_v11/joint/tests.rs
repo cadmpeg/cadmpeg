@@ -38,7 +38,7 @@ fn carrier() -> DesignComponentOccurrence {
 
 /// A root that places `a` and `b`, a part of `a` that places `c`, which
 /// [`carrier`] carries, and a definition that the root does not place, which
-/// places `d`.
+/// places `d`. Only `d` states no placement.
 struct Model {
     definitions: Vec<ProductDefinition>,
     occurrences: Vec<Occurrence>,
@@ -60,13 +60,14 @@ impl Model {
         let part_c = ProductDefinition::new(definition("part-c"), Storage::Embedded);
         let mut unplaced = ProductDefinition::new(definition("unplaced"), Storage::Embedded);
         unplaced.occurrences = vec![occurrence("d")];
+        let placed = Some(Transform::identity());
         Self {
             definitions: vec![root, part_a, part_b, part_c, unplaced],
             occurrences: vec![
-                Occurrence::new(occurrence("a"), definition("part-a"), None),
-                Occurrence::new(occurrence("b"), definition("part-b"), None),
+                Occurrence::new(occurrence("a"), definition("part-a"), placed),
+                Occurrence::new(occurrence("b"), definition("part-b"), placed),
                 {
-                    let mut c = Occurrence::new(occurrence("c"), definition("part-c"), None);
+                    let mut c = Occurrence::new(occurrence("c"), definition("part-c"), placed);
                     c.native_ref = cadmpeg_ir::native::native_record_id(carrier().id);
                     c
                 },
@@ -478,7 +479,7 @@ fn a_slider_along_x_states_the_stored_frames_and_its_limits() {
     assert_eq!(motion, &JointMotion::Slider { axis: FrameAxis::X });
     assert_eq!(
         offset.z,
-        Some(Dimension::Literal(Length::new(4.0).unwrap()))
+        Some(Dimension::Literal(Length::new(-4.0).unwrap()))
     );
     assert_eq!(
         limits,
@@ -494,6 +495,106 @@ fn a_slider_along_x_states_the_stored_frames_and_its_limits() {
     for connector in &joint.connectors {
         assert_eq!(fixed_rows(construction(connector)), STORED);
     }
+}
+
+/// [`STORED`] turned over about its x axis.
+const OVER: [[f64; 4]; 3] = [
+    [1.0, 0.0, 0.0, 1.0],
+    [0.0, -1.0, 0.0, 2.0],
+    [0.0, 0.0, -1.0, 3.0],
+];
+
+/// A joint of `a` and `b` that turns by a quarter and moves by (1, 2, 3),
+/// with its restated offset and losses.
+fn displaced(
+    kind: JointMotion,
+    sense: Option<DesignJointFrameSense>,
+    second: [[f64; 4]; 3],
+) -> (JointOffset, Vec<LossNote>) {
+    let mut joint = joint(
+        "moved",
+        61,
+        JointForm::Motion(ScopeMotion {
+            kind,
+            angle: finite(std::f64::consts::FRAC_PI_2),
+            offset: [finite(1.0), finite(2.0), finite(3.0)],
+            limits: None,
+        }),
+        [connector(on("a"), STORED), connector(on("b"), second)],
+    );
+    joint.sense = sense;
+    let mut features = [unresolved("moved", &joint)];
+    let losses = restate(&mut features, &[joint], &[]);
+    let JointKind::Motion { offset, .. } = &the_joint(&features[0]).kind else {
+        panic!("a motion")
+    };
+    (offset.clone(), losses)
+}
+
+/// `T(x, y, z) * Rz(angle)`, turned over about x for `opposed` frames.
+fn displacement(at: [f64; 3], angle: f64, opposed: bool) -> Transform {
+    let (sin, cos) = angle.sin_cos();
+    let over = if opposed { -1.0 } else { 1.0 };
+    frame([
+        [cos, -sin * over, 0.0, at[0]],
+        [sin, cos * over, 0.0, at[1]],
+        [0.0, 0.0, over, at[2]],
+    ])
+}
+
+/// The scope places the first frame in the second, `C0 = C1 * T * Rz * F`,
+/// and the neutral offset places the second frame in the first.
+#[test]
+fn an_offset_places_the_second_frame_in_the_first() {
+    let length = |stated: &Option<Dimension<Length>>| match stated {
+        Some(Dimension::Literal(value)) => value.get(),
+        other => panic!("a literal: {other:?}"),
+    };
+    let quarter = std::f64::consts::FRAC_PI_2;
+    for (sense, second, opposed) in [
+        (Some(DesignJointFrameSense::Aligned), STORED, false),
+        (Some(DesignJointFrameSense::Opposed), STORED, true),
+        // The placed frames give a sense that the scope does not state.
+        (None, STORED, false),
+        (None, OVER, true),
+    ] {
+        let (offset, losses) = displaced(JointMotion::Rigid, sense, second);
+        assert!(losses.is_empty(), "{losses:?}");
+        let Some(Dimension::Literal(angle)) = offset.angle else {
+            panic!("a literal angle: {offset:?}")
+        };
+        let neutral = displacement(
+            [length(&offset.x), length(&offset.y), length(&offset.z)],
+            angle.get(),
+            opposed,
+        );
+        let scope = displacement([1.0, 2.0, 3.0], quarter, opposed);
+        assert!(
+            neutral
+                .compose(scope)
+                .unwrap()
+                .agrees_with(Transform::identity(), 1e-12, 1e-12),
+            "{sense:?} {opposed}: {offset:?}"
+        );
+    }
+}
+
+/// A ball joint turns the axes that show the sense, so its offset is that of
+/// aligned frames.
+#[test]
+fn an_offset_without_a_sense_is_charged() {
+    let aligned = displaced(
+        JointMotion::Ball,
+        Some(DesignJointFrameSense::Aligned),
+        STORED,
+    );
+    assert!(aligned.1.is_empty(), "{:?}", aligned.1);
+    let (offset, losses) = displaced(JointMotion::Ball, None, OVER);
+    assert_eq!(offset, aligned.0);
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [F3dLossCode::AssemblyJointOffsetAssumed.kind()]
+    );
 }
 
 #[test]

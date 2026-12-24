@@ -420,7 +420,8 @@ pub(super) fn strings<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
 }
 
 /// The record of `joint`, with the transform of an occurrence by `placement`.
-/// The z axes of a joint record oppose, and `flip` makes them agree.
+/// The z axes of a joint record oppose, and `flip` makes them agree. The
+/// offset along z and the angle move `b`, so they change sign with `flip`.
 pub(super) fn joint_record(
     joint: &cadmpeg_ir::design::ops::shared::Joint,
     id: u64,
@@ -461,6 +462,7 @@ pub(super) fn joint_record(
         _ => Err(fail()),
     };
     let angle = match &offset.angle {
+        None if joint.half_turned(&placement) => std::f64::consts::PI,
         None => 0.0,
         Some(cadmpeg_ir::design::dimension::Dimension::Literal(v)) => v.get(),
         _ => return Err(fail()),
@@ -478,8 +480,10 @@ pub(super) fn joint_record(
             json!({"occurrence": occurrence, "snap": {"type": "frame", "origin": origin, "x": x, "z": z}}),
         )
     };
+    let flip = joint.opposed(&placement) != Some(true);
+    let moved = |value: f64| if flip { 0.0 - value } else { value };
     Ok(
-        json!({"id": id, "name": name, "kind": kind, "a": connector(&joint.connectors[0])?, "b": connector(&joint.connectors[1])?, "offset_xy": [length(&offset.x)?, length(&offset.y)?], "offset": length(&offset.z)?, "angle": angle, "flip": !joint.opposed(placement)}),
+        json!({"id": id, "name": name, "kind": kind, "a": connector(&joint.connectors[0])?, "b": connector(&joint.connectors[1])?, "offset_xy": [length(&offset.x)?, length(&offset.y)?], "offset": moved(length(&offset.z)?), "angle": moved(angle), "flip": flip}),
     )
 }
 
@@ -518,9 +522,14 @@ pub(super) fn body_appearances(ir: &CadIr, bodies: &BTreeMap<BodyId, String>) ->
 mod tests {
     use super::*;
     use cadmpeg_ir::appearance::{Appearance, AppearanceBinding};
+    use cadmpeg_ir::design::ops::shared::JointKind;
     use cadmpeg_ir::topology::Color;
 
     fn assembly_ir() -> CadIr {
+        displaced_ir(false, [0.0, 0.0], 0.0, 0.0)
+    }
+
+    fn displaced_ir(flip: bool, offset_xy: [f64; 2], offset: f64, angle: f64) -> CadIr {
         crate::test_support::design_ir(&json!({
             "format": "solidcraft/87", "name": "Assembly", "units": "mm",
             "params": [], "features": [],
@@ -531,14 +540,23 @@ mod tests {
             ],
             "assembly": {"joints": [{
                 "id": 1, "name": "Joint", "kind": "rigid",
+                "flip": flip, "offset_xy": offset_xy, "offset": offset, "angle": angle,
                 "a": {"occurrence": 1, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}},
                 "b": {"occurrence": 2, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}}
             }]}
         }))
     }
 
-    /// The record of the one joint of `ir`.
+    /// The record of the one joint of `ir`, whose parts lie at the origin.
     fn joint_of(ir: &CadIr) -> Result<Value, cadmpeg_core::CodecError> {
+        joint_placed(ir, |_| Some(Transform::identity()))
+    }
+
+    /// The record of the one joint of `ir`, whose parts `placement` places.
+    fn joint_placed(
+        ir: &CadIr,
+        placement: impl Fn(&OccurrenceId) -> Option<Transform>,
+    ) -> Result<Value, cadmpeg_core::CodecError> {
         let plan = AssemblyPlan::build(ir).unwrap();
         let [feature] = ir.design.features.as_slice() else {
             panic!("one feature")
@@ -546,7 +564,7 @@ mod tests {
         let FeatureOperation::Joint(joint) = &feature.definition.operation else {
             panic!("a joint")
         };
-        joint_record(joint, 1, "Joint", &plan, |_| Some(Transform::identity()))
+        joint_record(joint, 1, "Joint", &plan, placement)
     }
 
     #[test]
@@ -566,6 +584,49 @@ mod tests {
             };
             joint.alignment = alignment;
             assert_eq!(joint_of(&ir).unwrap()["flip"], flip);
+        }
+    }
+
+    #[test]
+    fn a_displaced_joint_record_is_written_as_it_was_read() {
+        for flip in [false, true] {
+            let record = joint_of(&displaced_ir(flip, [1.0, 2.0], 10.0, 0.5)).unwrap();
+            assert_eq!(record["flip"], flip);
+            assert_eq!(record["offset_xy"], json!([1.0, 2.0]));
+            assert_eq!(record["offset"], 10.0);
+            assert_eq!(record["angle"], 0.5);
+        }
+    }
+
+    /// The second part lies turned by a half turn about x, y or z.
+    #[test]
+    fn a_joint_without_a_stated_sense_takes_it_from_the_placed_parts() {
+        use std::f64::consts::PI;
+
+        let mut ir = assembly_ir();
+        let FeatureOperation::Joint(joint) = &mut ir.design.features[0].definition.operation else {
+            panic!("a joint")
+        };
+        joint.alignment = None;
+        let JointKind::Motion { offset, .. } = &mut joint.kind else {
+            panic!("a motion")
+        };
+        offset.angle = None;
+        for ([x, y, z], flip, angle) in [
+            ([1.0, 1.0, 1.0], true, 0.0),
+            ([1.0, -1.0, -1.0], false, 0.0),
+            ([-1.0, 1.0, -1.0], false, PI),
+            ([-1.0, -1.0, 1.0], true, -PI),
+        ] {
+            let record = joint_placed(&ir, |id| {
+                if id.as_str().ends_with("#1") {
+                    return Some(Transform::identity());
+                }
+                Transform::affine([[x, 0.0, 0.0, 0.0], [0.0, y, 0.0, 0.0], [0.0, 0.0, z, 0.0]])
+            })
+            .unwrap();
+            assert_eq!(record["flip"], flip, "{record}");
+            assert_eq!(record["angle"], angle, "{record}");
         }
     }
 

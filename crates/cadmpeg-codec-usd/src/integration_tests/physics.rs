@@ -151,7 +151,7 @@ fn joint_write_matches_after_json_with_offset_and_bound_limit() {
         direct_report
             .losses
             .iter()
-            .any(|loss| loss.message.starts_with("2 joint properties")),
+            .any(|loss| loss.message.starts_with("1 joint properties")),
         "{:#?}",
         direct_report.losses
     );
@@ -284,7 +284,7 @@ fn a_force_limit_of_zero_survives_and_an_unusable_one_is_charged() {
 fn unwritable_motion_limit_and_alignment_are_reported() {
     let (mut ir, _, _) = decode(LAYER).into_parts();
     let joint = joint_feature(&mut ir, "/A/Hinge");
-    joint.alignment = Some(cadmpeg_ir::design::ops::shared::Alignment::Opposed);
+    joint.alignment = Some(cadmpeg_ir::design::ops::shared::Alignment::Nearest);
     let JointKind::Motion { motion, drives, .. } = &mut joint.kind else {
         panic!("motion joint")
     };

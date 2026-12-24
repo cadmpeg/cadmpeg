@@ -147,6 +147,12 @@ struct Relation {
     limits_unread: bool,
 }
 
+/// Whether the z axes of the two frames of a joint record agree. They oppose
+/// by default.
+fn flipped(record: &Value) -> bool {
+    record.get("flip").and_then(Value::as_bool) == Some(true)
+}
+
 /// The relation of a joint record; `None` for a kind that has no neutral
 /// family.
 fn relation(record: &Value) -> Option<Relation> {
@@ -196,6 +202,15 @@ fn relation(record: &Value) -> Option<Relation> {
     };
     let motion = |motion: JointMotion, limits: Vec<AxisLimits>| {
         let number = |key: &str| record.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+        // The two values move `b`, and the neutral offset is that of `b` from
+        // `a`: along the z axis of `a` it changes sign where the axes agree.
+        let moved = |key: &str| {
+            if flipped(record) {
+                0.0 - number(key)
+            } else {
+                number(key)
+            }
+        };
         let lateral = record
             .get("offset_xy")
             .and_then(Value::as_array)
@@ -207,8 +222,8 @@ fn relation(record: &Value) -> Option<Relation> {
             offset: JointOffset {
                 x: Some(make::length(lateral[0])?),
                 y: Some(make::length(lateral[1])?),
-                z: Some(make::length(number("offset"))?),
-                angle: Some(make::angle(number("angle"))?),
+                z: Some(make::length(moved("offset"))?),
+                angle: Some(make::angle(moved("angle"))?),
             },
             limits,
             drives: Vec::new(),
@@ -574,7 +589,7 @@ impl super::Walk<'_, '_> {
             };
             copies_assumed += usize::from(a_repeated || b_repeated);
             limits_unread += usize::from(relation.limits_unread);
-            let alignment = if joint.get("flip").and_then(Value::as_bool) == Some(true) {
+            let alignment = if flipped(joint) {
                 Alignment::Aligned
             } else {
                 Alignment::Opposed

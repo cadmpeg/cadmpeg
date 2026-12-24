@@ -9,7 +9,7 @@ use crate::design::construction::{
 };
 use crate::design::dimension::Dimension;
 use crate::design::ops::shared::{
-    Alignment, AxisLimits, Bounds, DriveAxis, Joint, JointConnector, JointMotion,
+    Alignment, AxisLimits, Bounds, DriveAxis, Joint, JointConnector, JointKind, JointMotion,
 };
 use crate::design::selection::{
     Anchor, OccurrencePath, PickContext, PickTarget, Picked, Picks, Selection, StepRef,
@@ -92,34 +92,101 @@ impl JointConnector {
 }
 
 impl Joint {
-    /// Whether the z axes of the two connector frames oppose. A sense that
-    /// the source leaves to its solver, or whose meaning is not established,
-    /// is the one in which `placement`, the transform of an occurrence, holds
-    /// the frames. The frames coincide where the sense is not stated or does
-    /// not follow.
-    pub fn opposed(&self, placement: impl Fn(&OccurrenceId) -> Option<Transform>) -> bool {
-        match &self.alignment {
-            None | Some(Alignment::Aligned) => return false,
-            Some(Alignment::Opposed) => return true,
-            Some(Alignment::Nearest | Alignment::Native(_)) => {}
-        }
-        let axis = |connector: &JointConnector| {
+    /// The frames of the two connectors where `placement`, the transform of
+    /// an occurrence, puts them. `None` for a connector that states no frame
+    /// in a component, and for a path with a step that has no transform.
+    pub fn placed_frames(
+        &self,
+        placement: impl Fn(&OccurrenceId) -> Option<Transform>,
+    ) -> Option<[Transform; 2]> {
+        let placed = |connector: &JointConnector| {
             let (path, frame) = connector.component_frame()?;
-            let mut placed = Transform::identity();
-            for step in path.map_or(&[][..], |path| &path.0) {
-                let StepRef::Occurrence(occurrence) = &step.occurrence else {
-                    return None;
-                };
-                placed = placed.compose(placement(occurrence)?).ok()?;
-            }
-            let [x, y, z] = placed.compose(frame).ok()?.affine_rows();
-            Some(Vector3::new(x[2], y[2], z[2]))
+            path.map_or(&[][..], |path| &path.0)
+                .iter()
+                .try_fold(Transform::identity(), |placed, step| {
+                    let StepRef::Occurrence(occurrence) = &step.occurrence else {
+                        return None;
+                    };
+                    placed.compose(placement(occurrence)?).ok()
+                })?
+                .compose(frame)
+                .ok()
         };
         let [first, second] = &self.connectors;
-        axis(first)
-            .zip(axis(second))
-            .is_some_and(|(first, second)| first.dot(second) < 0.0)
+        Some([placed(first)?, placed(second)?])
     }
+
+    /// Whether the second frame is turned over about its x axis, so that the
+    /// z axes of the two connector frames oppose. A sense that the source
+    /// does not state, leaves to its solver, or states without an established
+    /// meaning is the one in which `placement` holds the frames. `None` where
+    /// it does not follow from them: a frame is not placed, or the motion
+    /// turns the axes that show the sense.
+    pub fn opposed(&self, placement: impl Fn(&OccurrenceId) -> Option<Transform>) -> Option<bool> {
+        match &self.alignment {
+            Some(Alignment::Aligned) => return Some(false),
+            Some(Alignment::Opposed) => return Some(true),
+            None | Some(Alignment::Nearest | Alignment::Native(_)) => {}
+        }
+        let shown = self.sense_axis()?;
+        Some(reversed(&self.placed_frames(placement)?, shown))
+    }
+
+    /// Whether `placement` holds the second frame of a joint that leaves no
+    /// rotation half a turn about z from the first, where the joint states
+    /// neither its sense nor its angle.
+    pub fn half_turned(&self, placement: impl Fn(&OccurrenceId) -> Option<Transform>) -> bool {
+        let unstated = matches!(
+            self.alignment,
+            None | Some(Alignment::Nearest | Alignment::Native(_))
+        );
+        let held = matches!(
+            &self.kind,
+            JointKind::Motion { motion, axes: None, offset, .. }
+                if offset.angle.is_none() && !AXES.into_iter().any(|axis| turns(motion, axis))
+        );
+        unstated
+            && held
+            && self
+                .placed_frames(placement)
+                .is_some_and(|frames| reversed(&frames, FrameAxis::X))
+    }
+
+    /// The axis whose direction shows the sense: one that the half turn about
+    /// x reverses, and that the motion turns about no other axis.
+    fn sense_axis(&self) -> Option<FrameAxis> {
+        match &self.kind {
+            JointKind::Motion { axes: Some(_), .. } => None,
+            JointKind::Motion { motion, .. } => {
+                [FrameAxis::Z, FrameAxis::Y].into_iter().find(|shown| {
+                    !AXES
+                        .into_iter()
+                        .any(|axis| axis != *shown && turns(motion, axis))
+                })
+            }
+            _ => Some(FrameAxis::Z),
+        }
+    }
+}
+
+const AXES: [FrameAxis; 3] = [FrameAxis::X, FrameAxis::Y, FrameAxis::Z];
+
+/// Whether `motion` can turn one frame about `axis` of the other.
+fn turns(motion: &JointMotion, axis: FrameAxis) -> bool {
+    motion.leaves(DriveAxis::Rotation { axis }) != Some(false)
+}
+
+/// Whether `axis` of the two frames points in opposite directions.
+fn reversed([first, second]: &[Transform; 2], axis: FrameAxis) -> bool {
+    let direction = |frame: &Transform| {
+        let [x, y, z] = frame.affine_rows().map(|row| match axis {
+            FrameAxis::X => row[0],
+            FrameAxis::Y => row[1],
+            FrameAxis::Z => row[2],
+        });
+        Vector3::new(x, y, z)
+    };
+    direction(first).dot(direction(second)) < 0.0
 }
 
 /// The listed picks of a construction input.
@@ -189,8 +256,7 @@ impl JointMotion {
     /// `None` where no motion leaves that set.
     pub fn leaving(free: impl Fn(DriveAxis) -> bool) -> Option<Self> {
         let free = DriveAxis::ALL.map(free);
-        let axes = [FrameAxis::X, FrameAxis::Y, FrameAxis::Z];
-        let about = axes.into_iter().flat_map(|axis| {
+        let about = AXES.into_iter().flat_map(|axis| {
             [
                 Self::Revolute { axis },
                 Self::Slider { axis },
@@ -199,7 +265,7 @@ impl JointMotion {
             ]
             .into_iter()
             .chain(
-                axes.into_iter()
+                AXES.into_iter()
                     .filter(move |slide| *slide != axis)
                     .map(move |slide| Self::PinSlot { axis, slide }),
             )

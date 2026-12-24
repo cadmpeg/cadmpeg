@@ -3136,8 +3136,8 @@ impl<'ir> Writer<'ir, '_> {
         }
         if unwritten.joints > 0 {
             losses.push(UsdLossCode::ExportJointNotWritten.note(format!(
-                "{} joints have no UsdPhysics joint type, or connect a body that is not a \
-                 written prim, and were not written",
+                "{} joints have no UsdPhysics joint type, connect a body that is not a written \
+                 prim, or are displaced by a parameter, and were not written",
                 unwritten.joints
             )));
         }
