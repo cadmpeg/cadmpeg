@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::meta::{dynamic_type, record_header_class_tag};
+use super::mesh;
+use super::meta::CachedDesignPrimaryFrame;
 use crate::bytes::take_reference;
 use crate::container::ContainerScan;
 use crate::layout::indexed_design_record_header as header;
@@ -89,7 +90,14 @@ pub(crate) fn read(
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                     Err(_) => None,
                 };
-                entry.insert(meta.map(|meta| MeshOperationRecords::index(bytes, meta)))
+                // A stream whose record index does not read has no record that
+                // an operation can name.
+                let frames = match super::meta::scan_cached_primary_frames(scan, entry.key()) {
+                    Ok(frames) => frames.unwrap_or_default(),
+                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(_) => std::sync::Arc::default(),
+                };
+                entry.insert(meta.map(|meta| MeshOperationRecords::index(bytes, meta, frames)))
             }
         };
         let Some(records) = indexed.as_ref() else {
@@ -134,7 +142,9 @@ pub(crate) fn read(
                     MeshReference::TypedLocal {
                         target,
                         inline_type,
-                    } if inline_type.eq_ignore_ascii_case(MESH_GROUP_GUID) => Some(target),
+                    } if inline_type.eq_ignore_ascii_case(mesh::MESH_OPERATION_GROUP_TYPE_GUID) => {
+                        Some(target)
+                    }
                     _ => None,
                 };
                 if let Some(group) = group {
@@ -195,7 +205,9 @@ pub(crate) fn read(
                     MeshReference::TypedLocal {
                         target,
                         inline_type,
-                    } if inline_type.eq_ignore_ascii_case(MESH_GROUP_GUID) => Some(target),
+                    } if inline_type.eq_ignore_ascii_case(mesh::MESH_OPERATION_GROUP_TYPE_GUID) => {
+                        Some(target)
+                    }
                     _ => None,
                 };
                 if let Some(group) = group {
@@ -272,6 +284,7 @@ pub(crate) fn read(
                     owners: parsed.owners,
                     operand_count: parsed.operand_count,
                     operands,
+                    quads: parsed.quads,
                     refinement: parsed.refinement,
                     deviations: deviations
                         .into_iter()
@@ -425,8 +438,6 @@ pub(crate) fn read(
     }
     Ok(out)
 }
-
-pub(crate) const MESH_GROUP_GUID: &str = "22975A91-16AD-4CC9-A5E4-B4F8B4C27881";
 
 /// One record reference slot of a mesh operation scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -607,6 +618,28 @@ fn selection_words(cursor: &mut Cursor<'_>) -> Option<[u32; 2]> {
         cursor.at = end;
     }
     Some([first, cursor.u32("source member selection word").ok()?])
+}
+
+/// The records that lead from a mesh operation to the mesh bodies it takes.
+#[derive(Clone, Copy)]
+enum SourceRecord {
+    Group,
+    Member,
+    Body,
+}
+
+/// A cursor over the scope of one operation whose reader keeps each field that
+/// it reads before the framing breaks.
+struct ScopeCursor<'a>(View<'a>);
+
+impl ScopeCursor<'_> {
+    fn word(&mut self, field: &'static str) -> Result<u32, MeshOperationFraming> {
+        self.0.u32_le().ok_or(MeshOperationFraming(field))
+    }
+
+    fn byte(&mut self, field: &'static str) -> Result<u8, MeshOperationFraming> {
+        self.0.u8().ok_or(MeshOperationFraming(field))
+    }
 }
 
 struct Cursor<'a> {
@@ -798,48 +831,44 @@ pub(crate) fn read_scope(
     })
 }
 
+/// The records of one Design stream that a mesh operation can name.
 pub(crate) struct MeshOperationRecords<'a> {
     bytes: View<'a>,
     meta: std::sync::Arc<crate::metastream::MetaStream>,
-    primary: std::collections::HashMap<u64, Option<usize>>,
-    secondary: std::collections::HashMap<u64, Option<usize>>,
-    registrations: std::collections::HashMap<u64, Option<usize>>,
+    frames: std::sync::Arc<Vec<CachedDesignPrimaryFrame>>,
+    /// The place in `frames` of the frame of each entity.
+    frame_of_entity: HashMap<u64, usize>,
+    /// The row that registers each entity, or `None` where two do.
+    registrations: HashMap<u64, Option<usize>>,
 }
 
 impl<'a> MeshOperationRecords<'a> {
+    /// `frames` are the primary frames of the stream, each with a header that
+    /// selects a row that registers its entity.
     pub(crate) fn index(
         bytes: View<'a>,
         meta: std::sync::Arc<crate::metastream::MetaStream>,
+        frames: std::sync::Arc<Vec<CachedDesignPrimaryFrame>>,
     ) -> Self {
-        fn insert(
-            index: &mut std::collections::HashMap<u64, Option<usize>>,
-            entity: u64,
-            ordinal: usize,
-        ) {
-            index
-                .entry(entity)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(ordinal));
-        }
-        let mut primary = std::collections::HashMap::new();
-        let mut secondary = std::collections::HashMap::new();
-        let mut registrations = std::collections::HashMap::new();
-        for (ordinal, record) in meta.records.iter().enumerate() {
-            insert(&mut primary, record.entity_id, ordinal);
-        }
-        for (ordinal, record) in meta.secondary_records.iter().enumerate() {
-            insert(&mut secondary, record.entity_id, ordinal);
-        }
+        let frame_of_entity = frames
+            .iter()
+            .enumerate()
+            .map(|(place, frame)| (frame.entity_id, place))
+            .collect();
+        let mut registrations = HashMap::new();
         for (ordinal, row) in meta.types.iter().enumerate() {
             for &entity in row.entities.values() {
-                insert(&mut registrations, entity, ordinal);
+                registrations
+                    .entry(entity)
+                    .and_modify(|entry| *entry = None)
+                    .or_insert(Some(ordinal));
             }
         }
         Self {
             bytes,
             meta,
-            primary,
-            secondary,
+            frames,
+            frame_of_entity,
             registrations,
         }
     }
@@ -888,36 +917,9 @@ impl<'a> MeshOperationRecords<'a> {
             return Err(error);
         }
         let entity = u64::from(record_index);
-        let ordinal = self.primary.get(&entity).copied().flatten().ok_or(error)?;
-        let indexed = &self.meta.records[ordinal];
-        let start = usize::try_from(indexed.bulk_offset).map_err(|_| error)?;
-        let end = match self.meta.records.get(ordinal + 1) {
-            Some(next) => usize::try_from(next.bulk_offset).map_err(|_| error)?,
-            None => self.bytes.window().len(),
-        };
-        if start >= end
-            || end > self.bytes.window().len()
-            || ordinal.checked_sub(1).is_some_and(|previous| {
-                self.meta.records[previous].bulk_offset >= indexed.bulk_offset
-            })
-        {
-            return Err(error);
-        }
-        let member_end = if let Some(nested_index) = self.secondary.get(&entity) {
-            let nested = &self.meta.secondary_records[nested_index.ok_or(error)?];
-            let at = usize::try_from(nested.bulk_offset).map_err(|_| error)?;
-            if at <= start || at >= end {
-                return Err(error);
-            }
-            let tag = record_header_class_tag(self.bytes.window(), at, end, entity).ok_or(error)?;
-            dynamic_type(&self.meta, &tag).ok_or(error)?;
-            at
-        } else {
-            end
-        };
-        let tag =
-            record_header_class_tag(self.bytes.window(), start, member_end, entity).ok_or(error)?;
-        let (ordinal, kind) = dynamic_type(&self.meta, &tag).ok_or(error)?;
+        let place = *self.frame_of_entity.get(&entity).ok_or(error)?;
+        let frame = self.frames.get(place).ok_or(error)?;
+        let kind = self.meta.types.get(frame.type_ordinal).ok_or(error)?;
         if !kind.type_guid.as_str().eq_ignore_ascii_case(guid)
             || !kind
                 .base_type_guid
@@ -925,26 +927,56 @@ impl<'a> MeshOperationRecords<'a> {
                 .is_some_and(|value| value.as_str().eq_ignore_ascii_case(base))
             || version.is_some_and(|version| kind.version != version)
             || kind.module != module
-            || self.registrations.get(&entity).copied().flatten() != Some(ordinal)
+            || self.registrations.get(&entity).copied().flatten() != Some(frame.type_ordinal)
         {
             return Err(error);
         }
-        let start = self.bytes.start().checked_add(start).ok_or(error)?;
-        let end = self.bytes.start().checked_add(member_end).ok_or(error)?;
-        let record = self.bytes.child(start, end).ok_or(error)?;
-        Ok(record)
+        let start = self.bytes.start().checked_add(frame.start).ok_or(error)?;
+        let end = self
+            .bytes
+            .start()
+            .checked_add(frame.member_end)
+            .ok_or(error)?;
+        self.bytes.child(start, end).ok_or(error)
     }
 
     fn source_record(
         &self,
         record_index: u32,
         field: &'static str,
-        guid: &str,
-        base: &str,
+        source: SourceRecord,
+    ) -> Result<View<'a>, MeshOperationFraming> {
+        let (guid, base, module, version) = match source {
+            SourceRecord::Group => (
+                mesh::MESH_OPERATION_GROUP_TYPE_GUID,
+                mesh::MESH_OPERATION_GROUP_BASE_TYPE_GUID,
+                mesh::FUSION_MODULE,
+                Some(0),
+            ),
+            SourceRecord::Member => (
+                mesh::MESH_OPERATION_MEMBER_TYPE_GUID,
+                mesh::MESH_OPERATION_MEMBER_BASE_TYPE_GUID,
+                mesh::FUSION_MODULE,
+                Some(0),
+            ),
+            SourceRecord::Body => (
+                mesh::MESH_BODY_TYPE_GUID,
+                mesh::MESH_BODY_BASE_TYPE_GUID,
+                mesh::PARAMESH_MODULE,
+                None,
+            ),
+        };
+        self.record(record_index, field, guid, base, module, version)
+    }
+
+    /// The bytes of a group or member record that starts with its zero run.
+    fn source_list_record(
+        &self,
+        record_index: u32,
+        field: &'static str,
+        source: SourceRecord,
     ) -> Result<&'a [u8], MeshOperationFraming> {
-        let record = self
-            .record(record_index, field, guid, base, "Fusion", Some(0))?
-            .window();
+        let record = self.source_record(record_index, field, source)?.window();
         if record
             .get(member::ZERO_RUN_10..member::BODY_REFERENCE)
             .is_none_or(|run| run.iter().any(|byte| *byte != 0))
@@ -967,15 +999,11 @@ impl<'a> MeshOperationRecords<'a> {
             framing: None,
         };
         let result = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
-            let record = match self.source_record(
-                group,
-                "source group record",
-                MESH_GROUP_GUID,
-                "2CA5A1CD-C99B-4C9B-91AF-57989148E841",
-            ) {
-                Ok(record) => record,
-                Err(error) => return Ok(Err(error)),
-            };
+            let record =
+                match self.source_list_record(group, "source group record", SourceRecord::Group) {
+                    Ok(record) => record,
+                    Err(error) => return Ok(Err(error)),
+                };
             let mut cursor = Cursor {
                 bytes: record,
                 at: group::MEMBER_COUNT,
@@ -1018,11 +1046,10 @@ impl<'a> MeshOperationRecords<'a> {
                 };
                 *member = index;
                 let read = (|| -> Result<_, MeshOperationFraming> {
-                    let record = self.source_record(
+                    let record = self.source_list_record(
                         index,
                         "source member record",
-                        "1AA9CC7B-5C34-45DA-AE14-0444E7F966F2",
-                        "6144EA59-3ACA-4172-9F14-A6531E94D69B",
+                        SourceRecord::Member,
                     )?;
                     let mut cursor = Cursor {
                         bytes: record,
@@ -1036,14 +1063,9 @@ impl<'a> MeshOperationRecords<'a> {
                     Ok((index, words)) => {
                         *body = index;
                         *selection = words;
-                        if let Err(error) = self.record(
-                            index,
-                            "source body record",
-                            "EA90DA22-556C-4C61-89BB-20C2681B7A9D",
-                            "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
-                            "ParaMesh",
-                            None,
-                        ) {
+                        if let Err(error) =
+                            self.source_record(index, "source body record", SourceRecord::Body)
+                        {
                             failure.get_or_insert(error);
                         }
                     }

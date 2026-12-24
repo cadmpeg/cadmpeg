@@ -170,6 +170,31 @@ fn hole_profiles_inside_outer_profile_are_ordered() {
 }
 
 #[test]
+fn a_circle_in_a_circle_is_its_hole_whatever_their_stored_winding() {
+    for reversed in [false, true] {
+        let ordered = crate::decode::with_service_context(|ctx| {
+            super::ordered_extrusion_profiles(
+                ctx,
+                vec![
+                    vec![profile_circle([0.0, 0.0], 2.0, reversed)],
+                    vec![profile_circle([0.0, 0.0], 5.0, reversed)],
+                ],
+                &mut crate::lane_refusal::LaneRefusals::new(),
+            )
+        })
+        .expect("order the extrusion profiles")
+        .expect("a ring");
+        let turns = ordered
+            .iter()
+            .map(|profile| profile.entities()[0].reversed())
+            .collect::<Vec<_>>();
+        assert_eq!(turns, [reversed, !reversed]);
+        assert!(ordered[0].area().abs() > ordered[1].area().abs());
+        assert!(ordered[0].area() * ordered[1].area() < 0.0);
+    }
+}
+
+#[test]
 fn connected_profile_vertices_read_line_endpoints() {
     let sketch_id = SketchId::mint("creo:model:sketch#71").expect("identity grammar");
     let entity_id =

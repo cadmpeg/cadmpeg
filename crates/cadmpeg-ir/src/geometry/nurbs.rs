@@ -7,6 +7,8 @@ pub mod arc;
 pub mod bezier;
 /// Rational control-polygon speed bounds.
 pub mod bounds;
+/// Crossings, direction, and area of planar curves.
+pub mod crossings;
 /// Exact cuts, degree elevation and joins on homogeneous poles.
 pub mod homogeneous;
 /// The splines of the other solved curves.

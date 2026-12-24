@@ -201,7 +201,7 @@ pub fn homogeneous_spans<const DIMENSION: usize>(
 const INLINE_POLES: usize = 16;
 
 /// One level of de Casteljau's scheme: `poles` with one pole less, in place.
-fn level<const DIMENSION: usize>(poles: &mut [[f64; DIMENSION]], fraction: f64) {
+pub(super) fn level<const DIMENSION: usize>(poles: &mut [[f64; DIMENSION]], fraction: f64) {
     for index in 1..poles.len() {
         poles[index - 1] = std::array::from_fn(|lane| {
             (1.0 - fraction) * poles[index - 1][lane] + fraction * poles[index][lane]

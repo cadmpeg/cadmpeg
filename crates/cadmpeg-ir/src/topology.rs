@@ -10,12 +10,11 @@
 
 use crate::geometry::SurfaceGeometry;
 use crate::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, IdentityNamespace, LoopId, PcurveId,
-    PointId, RegionId, ShellId, SubdId, SurfaceId, VertexId,
+    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
+    SubdId, SurfaceId, VertexId,
 };
 use crate::index::identities::FastBuildHasher;
 use crate::math::Point3;
-use crate::members::NonEmptyMembers;
 use crate::scalar::{Fraction, UnitBinary32};
 use crate::transform::Transform;
 use crate::units::FinitePoint3;
@@ -1033,6 +1032,30 @@ pub struct PcurveUse {
     pub parameter_range: Option<crate::geometry::procedural_curves::DirectedParameterRange>,
 }
 
+impl PcurveUse {
+    /// The use of `pcurve` over `interval` of its own parameter. The use runs
+    /// from the second end to the first when it runs `against` the pcurve.
+    pub fn over(
+        pcurve: PcurveId,
+        interval: [f64; 2],
+        against: bool,
+    ) -> Result<Self, crate::geometry::procedural_curves::ParameterRangeError> {
+        let [first, second] = interval;
+        let directed = if against {
+            [second, first]
+        } else {
+            [first, second]
+        };
+        Ok(Self {
+            pcurve,
+            isoparametric: None,
+            parameter_range: Some(
+                crate::geometry::procedural_curves::DirectedParameterRange::new(directed)?,
+            ),
+        })
+    }
+}
+
 /// The mutually exclusive forms of a loop boundary.
 #[derive(
     Debug,
@@ -1123,35 +1146,6 @@ impl LoopRing {
         Self {
             coedges: vec![coedge],
             vertex_uses: Vec::new(),
-        }
-    }
-
-    /// Construct a generated ring from a nonempty vertex cycle.
-    ///
-    /// Each coedge identity is composed from `namespace`, `key_prefix`, and
-    /// its source ordinal. The corresponding vertex use is anchored to that
-    /// generated coedge, so the returned ring carries the member and anchor
-    /// relationship without reopening checked construction.
-    pub fn from_vertices(
-        namespace: &IdentityNamespace,
-        key_prefix: &IdentityKey,
-        vertices: NonEmptyMembers<VertexId>,
-    ) -> Self {
-        let mut coedges = Vec::new();
-        let mut vertex_uses = Vec::new();
-        for (ordinal, vertex) in vertices.into_iter().enumerate() {
-            let coedge = CoedgeId::compose(namespace, key_prefix.clone().colon(ordinal));
-            let vertex_use = AnchoredVertexUse {
-                vertex,
-                after: coedge.clone(),
-                pcurves: Vec::new(),
-            };
-            coedges.push(coedge);
-            vertex_uses.push(vertex_use);
-        }
-        Self {
-            coedges,
-            vertex_uses,
         }
     }
 
@@ -2256,7 +2250,7 @@ mod tests {
         Loop, LoopBoundary, LoopBoundaryRole, LoopId, LoopRing, Region, RegionId, RegionUnstated,
         ShellId, Unstated,
     };
-    use crate::members::NonEmptyMembers;
+    use crate::geometry::procedural_curves::DirectedParameterRange;
 
     #[test]
     fn incremental_loop_ring_keeps_order_and_rejects_duplicates() {
@@ -2315,30 +2309,18 @@ mod tests {
     }
 
     #[test]
-    fn generated_loop_ring_anchors_each_vertex_to_its_generated_coedge() {
-        let coedge_namespace = crate::identity_namespace!("test", "model", "coedge");
-        let vertex_namespace = crate::identity_namespace!("test", "model", "vertex");
-        let mut vertices =
-            NonEmptyMembers::one(super::VertexId::compose(&vertex_namespace, 3_usize));
-        vertices.push(super::VertexId::compose(&vertex_namespace, 8_usize));
-
-        let ring = LoopRing::from_vertices(
-            &coedge_namespace,
-            &crate::ids::IdentityKey::from(4_usize).colon(2_usize),
-            vertices,
-        );
-        assert_eq!(
-            ring.coedges()
-                .iter()
-                .map(super::CoedgeId::as_str)
-                .collect::<Vec<_>>(),
-            ["test:model:coedge#4:2:0", "test:model:coedge#4:2:1"]
-        );
-        assert!(ring
-            .vertex_uses()
-            .iter()
-            .zip(ring.coedges())
-            .all(|(vertex_use, coedge)| vertex_use.after == *coedge));
+    fn a_pcurve_use_states_its_interval_in_the_direction_of_the_use() {
+        let range = |against| {
+            let pcurve: super::PcurveId = "test:model:pcurve#0".try_into().unwrap();
+            super::PcurveUse::over(pcurve, [0.25, 0.75], against)
+                .unwrap()
+                .parameter_range
+                .map(DirectedParameterRange::endpoints)
+        };
+        assert_eq!(range(false), Some([0.25, 0.75]));
+        assert_eq!(range(true), Some([0.75, 0.25]));
+        let empty: super::PcurveId = "test:model:pcurve#0".try_into().unwrap();
+        assert!(super::PcurveUse::over(empty, [0.5, 0.5], false).is_err());
     }
 
     #[test]

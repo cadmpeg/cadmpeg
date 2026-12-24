@@ -4,10 +4,11 @@
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::test_archive::{
-    archive, archive_entries, streaming_archive, streaming_archive_with_options,
+    archive, archive_entries, entry_payloads, streaming_archive, streaming_archive_with_options,
 };
 use crate::FcstdCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::{Codec, Confidence, DecodeOptions};
 use std::io::Cursor;
 use zip::write::SimpleFileOptions;
@@ -461,6 +462,86 @@ pub(crate) fn rejects_unsafe_names() {
         )
         .expect_err("unsafe path must fail");
     assert!(error.to_string().contains("unsafe ZIP entry path"));
+}
+
+#[test]
+fn a_folder_entry_is_listed_and_holds_no_record() {
+    let xml = b"<Document SchemaVersion=\"4\" FileVersion=\"1\"><Objects Count=\"0\"/><ObjectData Count=\"0\"/></Document>";
+    let mut bytes = Cursor::new(Vec::new());
+    let mut zip = zip::ZipWriter::new(&mut bytes);
+    zip.start_file("Document.xml", SimpleFileOptions::default())
+        .expect("start entry");
+    std::io::Write::write_all(&mut zip, xml).expect("write entry");
+    zip.add_directory("thumbnails/", SimpleFileOptions::default())
+        .expect("add folder");
+    // A compressed folder entry stores the two bytes of an empty stream.
+    zip.start_file(
+        "shapes/",
+        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+    )
+    .expect("start folder");
+    zip.start_file("thumbnails/Thumbnail.png", SimpleFileOptions::default())
+        .expect("start entry");
+    std::io::Write::write_all(&mut zip, b"thumbnail").expect("write entry");
+    zip.finish().expect("finish ZIP");
+    let bytes = bytes.into_inner();
+
+    let summary = FcstdCodec
+        .inspect(
+            &mut Cursor::new(&bytes),
+            &cadmpeg_core::decode::InspectOptions::default(),
+        )
+        .expect("inspect an archive with folder entries");
+    let folders = summary
+        .entries
+        .iter()
+        .filter(|entry| entry.role == cadmpeg_core::container::ContainerRole::Directory)
+        .map(|entry| entry.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(folders, ["thumbnails/", "shapes/"]);
+
+    let result = FcstdCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("decode an archive with folder entries");
+    let mut output = Vec::new();
+    let report = FcstdCodec
+        .plan(EncodeInput::new(result.ir(), None))
+        .and_then(|plan| plan.write_to(&mut output))
+        .expect("write the decoded archive");
+    let omitted = report
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "native.records-omitted")
+        .collect::<Vec<_>>();
+    assert!(omitted.is_empty(), "{omitted:?}");
+    assert_eq!(
+        entry_payloads(&output).into_keys().collect::<Vec<_>>(),
+        ["Document.xml", "thumbnails/Thumbnail.png"]
+    );
+}
+
+#[test]
+fn a_folder_name_with_content_or_an_unsafe_path_is_refused() {
+    let xml = b"<Document SchemaVersion=\"4\" FileVersion=\"1\"/>";
+    for (name, content) in [
+        ("thumbnails/", b"content".as_slice()),
+        ("../", b""),
+        ("a/../", b""),
+        ("a//", b""),
+        ("/", b""),
+        ("a\\b/", b""),
+    ] {
+        let error = FcstdCodec
+            .inspect(
+                &mut Cursor::new(archive_entries(&[("Document.xml", xml), (name, content)])),
+                &cadmpeg_core::decode::InspectOptions::default(),
+            )
+            .expect_err("the name is not a folder of the archive");
+        assert!(
+            error.to_string().contains("unsafe ZIP entry path"),
+            "{name}: {error}"
+        );
+    }
 }
 
 #[test]

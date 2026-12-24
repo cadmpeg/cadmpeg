@@ -548,6 +548,7 @@ fn build_plan(
         let mut edge_support_plan = B5SupportPlan::new();
         let mut loop_senses = BTreeMap::new();
         let mut edge_ids = BTreeSet::new();
+        let mut unspanned_pcurves = BTreeSet::new();
         for loop_ in graph.loops.values() {
             if loop_.members.is_empty() {
                 return None;
@@ -631,9 +632,13 @@ fn build_plan(
                 {
                     return None;
                 }
+                let Some(parameter_range) = pcurve_parameter_domain(pcurve) else {
+                    unspanned_pcurves.insert(pcurve_id);
+                    edge_ids.insert(edge_id);
+                    continue;
+                };
                 let knots = pcurve_nurbs_knots(pcurve)?;
                 let knots = knots.into_iter().map(FiniteReal::get).collect::<Vec<_>>();
-                let parameter_range = pcurve_parameter_domain(pcurve)?;
                 let surface = graph.surfaces.get(&loop_.surface)?;
                 let cylinder_reparameterized = matches!(surface, B5Surface::Cylinder { .. });
                 let points = pcurve
@@ -935,6 +940,9 @@ fn build_plan(
             }
         }
 
+        if !unspanned_pcurves.is_empty() {
+            refusal.push_b5_pcurves_unspanned(&Vec::from_iter(unspanned_pcurves));
+        }
         Some(Ok(TransferPlan {
             ownership,
             face_senses,

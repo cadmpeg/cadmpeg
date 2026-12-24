@@ -14,7 +14,7 @@ type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuil
 
 use cadmpeg_core::CodecError;
 
-use crate::stage::under_prim;
+use crate::stage::resolve_relative;
 use crate::text::grammar::DOCUMENTATION_KEY;
 use crate::text::syntax::{
     AttributeField, AttributeSpec, AttributeValue, Dictionary, DictionaryValue, Layer, ListOp,
@@ -117,7 +117,8 @@ fn elements(path: &str) -> Result<Vec<(String, bool)>, CodecError> {
     Ok(out)
 }
 
-/// The text path of `element` under `parent`.
+/// The text path of `element` under `parent`. [`elements`] gives no
+/// relationship target element `[...]`, which a read path table can hold.
 fn child_path(parent: &str, element: &str, property: bool) -> String {
     if property {
         format!("{parent}.{element}")
@@ -128,25 +129,6 @@ fn child_path(parent: &str, element: &str, property: bool) -> String {
     } else {
         format!("{parent}/{element}")
     }
-}
-
-/// `path` made absolute against the prim at `anchor`.
-fn absolute(anchor: &str, path: &str) -> String {
-    if path.starts_with('/') {
-        return path.to_owned();
-    }
-    let mut parts: Vec<&str> = anchor.split('/').filter(|part| !part.is_empty()).collect();
-    let mut rest = path;
-    while let Some(next) = rest.strip_prefix("../") {
-        parts.pop();
-        rest = next;
-    }
-    if rest == ".." {
-        parts.pop();
-        rest = "";
-    }
-    let rest = rest.strip_prefix("./").unwrap_or(rest);
-    under_prim(&parts, rest)
 }
 
 impl Crate {
@@ -217,8 +199,12 @@ impl Crate {
         EMPTY_PATH
     }
 
-    /// The index of absolute path `path`, adding it and its ancestors.
+    /// The index of `path`, which is absolute or empty, adding an absolute
+    /// path and its ancestors.
     pub(super) fn path(&mut self, path: &str) -> Result<u32, CodecError> {
+        if path.is_empty() {
+            return Ok(EMPTY_PATH);
+        }
         if let Some(index) = self.path_index.get(path) {
             return Ok(*index);
         }
@@ -350,8 +336,9 @@ impl Crate {
                     for reference in list {
                         let mut reference = reference.clone();
                         if reference.asset.is_none() {
-                            reference.prim_path =
-                                reference.prim_path.map(|path| absolute(anchor, &path));
+                            reference.prim_path = reference
+                                .prim_path
+                                .map(|path| resolve_relative(anchor, &path));
                         }
                         absolute_items.push(reference);
                     }
@@ -380,9 +367,10 @@ impl Crate {
                     .iter()
                     .map(|item| {
                         let paths = match &item.value {
-                            MetaValue::Paths(paths) => {
-                                paths.iter().map(|path| absolute(anchor, path)).collect()
-                            }
+                            MetaValue::Paths(paths) => paths
+                                .iter()
+                                .map(|path| resolve_relative(anchor, path))
+                                .collect(),
                             _ => Vec::new(),
                         };
                         (item.list_op, paths)
@@ -700,9 +688,10 @@ impl Crate {
                 AttributeField::Connect(list) => {
                     let paths = match list {
                         PathList::None => Vec::new(),
-                        PathList::Paths(paths) => {
-                            paths.iter().map(|target| absolute(prim, target)).collect()
-                        }
+                        PathList::Paths(paths) => paths
+                            .iter()
+                            .map(|target| resolve_relative(prim, target))
+                            .collect(),
                     };
                     connections.push((statement.list_op, paths));
                 }
@@ -746,9 +735,10 @@ impl Crate {
                 RelationshipField::Targets(list) => {
                     let paths = match list {
                         PathList::None => Vec::new(),
-                        PathList::Paths(paths) => {
-                            paths.iter().map(|target| absolute(prim, target)).collect()
-                        }
+                        PathList::Paths(paths) => paths
+                            .iter()
+                            .map(|target| resolve_relative(prim, target))
+                            .collect(),
                     };
                     targets.push((statement.list_op, paths));
                 }
@@ -756,7 +746,7 @@ impl Crate {
                 // it names, as it takes the bracket form.
                 RelationshipField::BracketTarget(target)
                 | RelationshipField::DefaultTarget(target) => {
-                    targets.push((statement.list_op, vec![absolute(prim, target)]));
+                    targets.push((statement.list_op, vec![resolve_relative(prim, target)]));
                 }
             }
         }

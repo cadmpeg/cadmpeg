@@ -112,7 +112,9 @@ fn powered(factor: &LocationFactor, locations: &[TextLocation]) -> Result<Transf
     transform_power(location.transform, factor.power)
 }
 
-fn agrees(left: Transform, right: Transform) -> bool {
+/// Whether `left` and `right` are one placement within the tolerances of a
+/// stored copy.
+pub(crate) fn agrees(left: Transform, right: Transform) -> bool {
     left.affine_rows()
         .iter()
         .zip(&right.affine_rows())

@@ -42,10 +42,10 @@ fn work_point_plane_follows_the_placed_profile_and_reversed_travel() {
                 let native = &target.native;
                 assert_eq!(plane.origin.get(), Point3::new(40.0, 50.0, z * 10.0));
                 assert_eq!(
-                    plane.normal.get(),
+                    *plane.normal.as_raw(),
                     Vector3::new(0.0, 0.0, if reverse { -1.0 } else { 1.0 })
                 );
-                assert_eq!(plane.u_axis.get(), Vector3::new(0.0, 1.0, 0.0));
+                assert_eq!(*plane.u_axis.as_raw(), Vector3::new(0.0, 1.0, 0.0));
                 assert_eq!(native.as_str(), work_point(24, [4.0, 5.0, z]).id().as_str());
                 assert!(operands_state(index, source, label, definition));
             },

@@ -385,10 +385,7 @@ pub(super) fn standard_pcurve_geometry(
                     witness_arc_end(range[0], short_end, angle)
                 })
                 .unwrap_or(short_end);
-            (
-                ordered_range([range[0], end]),
-                witness.is_some() && end < range[0],
-            )
+            (ordered_range([range[0], end]), end < range[0])
         };
         let Some(mut geometry) = rational_pcurve_arc(
             [center_uv.u, center_uv.v],
