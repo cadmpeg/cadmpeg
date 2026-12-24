@@ -37,7 +37,7 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
-use super::exactness::{self, Mark};
+use super::exactness::{self, Mark, MarkOwner};
 use super::parameters::OwnerPlace;
 use super::read::{self, Read};
 use super::{bodies, pattern, selections, sheet_metal, stored, surfaces};
@@ -583,7 +583,7 @@ pub(super) fn project(
             let marked = source.marks.iter();
             let marked = marked.map(|(field, exactness)| ((*field).to_owned(), *exactness));
             let mark = |(field, exactness)| Mark {
-                feature: feature.id.clone(),
+                owner: MarkOwner::Feature(feature.id.clone()),
                 field,
                 exactness,
             };

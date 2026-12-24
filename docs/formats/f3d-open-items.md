@@ -1475,7 +1475,7 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Question.** Which body does a recipe selection of a sketch derivation name when its record has type version `1`, when its body-node run does not name one node, or when the history of the named body holds no single match of the recipe? What does the flag byte before the nested reference of a recipe selection state, and does it change which body the body-node run names? Which relation joins a derivation result entry that names no decoded sketch point or curve record?
 
-**Known.** A derivation record of type `F1451EC8-11A4-4952-84ED-5AB7C13E2E83` references a result map (`CA72DD8E-2861-4DDD-9721-03039B5FB113`), a `Sketch` scope (`8DA771B7-52ED-42FC-94E2-2353FE141373`), and a source selection (`2CA5A1CD-C99B-4C9B-91AF-57989148E841`). The result map closes with `[1, 0, 0, 0, 0, 0, 0, 0]`. Some derivation records do not close the grammar, and some result entries name no decoded sketch point or curve record. `f3d.md` §3.1 "A recipe selection of type" gives the body-node run of type versions `2` and `3`, and the history and the state in which the recipe is matched. With the flag byte `1`, the stored result can be the exact projection of the matched edge, and it can also be a curve that no projection of that edge gives, such as a spline for a straight edge.
+**Known.** A derivation record of type `F1451EC8-11A4-4952-84ED-5AB7C13E2E83` references a result map (`CA72DD8E-2861-4DDD-9721-03039B5FB113`), a `Sketch` scope (`8DA771B7-52ED-42FC-94E2-2353FE141373`), and a source selection (`2CA5A1CD-C99B-4C9B-91AF-57989148E841`). The result map closes with `[1, 0, 0, 0, 0, 0, 0, 0]`. Some derivation records do not close the grammar, some result entries name no decoded sketch point or curve record, and some recipes of a source selection name no single model entity in the state before the sketch (DR-4369). `f3d.md` §3.1 "A recipe selection of type" gives the body-node run of type versions `2` and `3`, and the history and the state in which the recipe is matched. With the flag byte `1`, the stored result can be the exact projection of the matched edge, and it can also be a curve that no projection of that edge gives, such as a spline for a straight edge.
 
 **Need.** A recipe selection of type version `1` with its body named by Fusion, a selection whose body-node run names several nodes or none, a selection whose recipe has no match in the history of its body, and two selections that differ in the flag byte. The derivation and result-map frames of the records that do not close.
 
@@ -5320,3 +5320,29 @@ A role-`0x4` group at the start of the ordered-reference table can thus hold bod
 **Need.** A Form save of a T-spline body with a mirror symmetry and Isolate Symmetry on two face pairs, and one with a circular symmetry and Isolate Symmetry on one face, each compared with the save before the change.
 
 **Note.** The decoder retains `105isolate` as an untyped record and reports `tspline.record-untyped`.
+
+### DR-4369. Source of a projection whose recipe names no single model entity
+
+**Question.** Which stored field states the picked face or edge of a projected sketch curve when the selection recipe names several entities or none in the model state before the sketch?
+
+**Known.** `f3d.md` §3.1 "**Sketch derivation record.**" gives the derivation record, its result map, and its source selection. A recipe member of the selection (type `5662F619-2281-4AD9-93DC-1FCFDA1062E7`) names its entity by references to faces and edges and by a program over them. The references and the program can leave more than one face or edge, and a reference can name no live face. The result map then still names the solved curves of the projection. No stored field that states the picked entity is known.
+
+The decoder assumes that the source is the one face or edge that the recipe admits and that agrees with the solved curves. It uses this reading under these conditions:
+
+- The projection flag is `1` and the kind is `1` or `3`. Each result is a point, a line, an arc, or a circle of the sketch that owns the derivation, and at least one result is a curve. An entry of the result map that names no result takes no part.
+- The recipe names no single entity in any history. An entity that a recipe names comes first, and entities that it names in several histories stay candidates.
+- One derivation uses the selection. The selection has no auxiliary locator, or each locator names one occurrence, and each occurrence is in place without a transform and owns the model state that is compared.
+- One history gives one entity, and no other history gives an entity or leaves the comparison open. A history whose state before the sketch is not read leaves it open, and so does a recipe whose search stops at its work limit.
+
+The comparison projects the start, the end, and the middle of the parameter range of a model edge onto the sketch plane, with the unit tangent at that middle. Points agree within `1e-3` mm, and directions agree within a sine of `1e-3`. An edge agrees with a line when the ends agree in either direction, the middle is on the line, and the tangent projects along the line. It agrees with an arc when the ends and the middles agree, and with a circle when its ends are one point and its start and its middle are two points on the circle. For an arc or a circle, the tangent is also in the sketch plane and normal to the radius.
+
+- An edge recipe with one result curve gives the edge that agrees with it. The edge is in the boundaries of two named live faces, in a face of each reference that names live faces, and among the edges of each reference that names live edges. Two or more references must name live faces.
+- A face recipe with two or more result curves gives the named live face whose boundary agrees with them. Each boundary edge agrees with a result curve or projects to a point, and each result curve agrees with an edge.
+
+The comparison is open when a second edge that the recipe admits, or a second live face, named or not, can also give the result curves. It is also open when the points agree and a direction does not, when the boundary of a compared face is not read, and when a compared edge has no position. An open comparison gives no source. The decoder marks the assumed source as inferred and reports `design.sketch-derivation-source-assumed`.
+
+A locator can name a path of several occurrences, for a component inside a component. The decoder does not compare the solved curves there and assumes no source.
+
+**Need.** Controlled saves with a known picked entity: a projection of one of two parallel faces with the same outline, and of one of two edges with the same projection, each before and after an edit of the source body that splits the picked face. The comparison must show whether a field of the member, of the recipe, or of the entity-tracking record of the result separates the two picks. A candidate rule for a path of several occurrences remains open. It needs a projection of a known face of a component inside a component, with each occurrence in place, and then with the outer occurrence moved.
+
+**Note.** The projection does not separate two edges that a recipe admits, or two live faces, that have the same projection. Those stay native and report `design.sketch-derivation-source-native`. The decoder does not use this reading when it merges the documents of an archive. The source stays native there too.
