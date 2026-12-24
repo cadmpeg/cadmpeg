@@ -286,6 +286,7 @@ fn circular_pattern_count_keeps_its_integer_kind() {
             direction: UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
             direction_offset: 0,
             entity_kind: None,
+            record_length: None,
         },
         axis_record_index: 13,
         selection_record_index: 14,

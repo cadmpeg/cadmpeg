@@ -1656,6 +1656,7 @@ fn exact_circular_pattern_axis(
         displacement,
         u64::try_from(start.checked_add(49)?).ok()?,
         View::u32_le_at(bytes, start + 89),
+        u32::try_from(paired_at.checked_sub(start)?).ok(),
     )
 }
 
@@ -1694,6 +1695,7 @@ fn exact_extended_circular_pattern_axis(
         record.displacement.map(FiniteReal::get),
         record.displacement_offset,
         Some(record.entity_kind),
+        u32::try_from(paired_at.checked_sub(start)?).ok(),
     )
 }
 

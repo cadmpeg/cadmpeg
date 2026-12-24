@@ -13,12 +13,22 @@ const EPS_HISTORY_SAME_AXIS_LINE_E9: f64 = 1.0e-9;
 const EPS_HISTORY_SAME_AXIS_LINE_E8: f64 = 1.0e-8;
 
 pub(crate) fn same_axis_line(left: (Point3, Vector3), right: (Point3, Vector3)) -> bool {
+    same_axis_line_within(left, right, EPS_HISTORY_SAME_AXIS_LINE_E8)
+}
+
+/// Whether two axes, each with a unit direction, lie on one line within
+/// `linear` millimetres. The senses of the directions can differ.
+pub(crate) fn same_axis_line_within(
+    left: (Point3, Vector3),
+    right: (Point3, Vector3),
+    linear: f64,
+) -> bool {
     let direction_dot = left.1.dot(right.1);
     if (direction_dot.abs() - 1.0).abs() > EPS_HISTORY_SAME_AXIS_LINE_E9 {
         return false;
     }
     let distance = right.0.vector_from(left.0).cross(left.1).norm();
-    distance.is_finite() && distance <= EPS_HISTORY_SAME_AXIS_LINE_E8
+    distance.is_finite() && distance <= linear
 }
 
 /// Stream-size and history-entry-count pair from an ASM history preamble.

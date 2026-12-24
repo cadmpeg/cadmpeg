@@ -23,7 +23,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::body::{input, Source, MM_PER_CM};
 use super::read;
-use crate::history_records::same_axis_line;
+use crate::history_records::same_axis_line_within;
 use crate::loss::F3dLossCode;
 use crate::records::feature::mirror::DesignMirrorConstruction;
 use crate::records::feature::patterns::{
@@ -39,6 +39,8 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 const SEEDS: &str = "the seeds";
 const MIRROR_PLANE: &str = "the mirror plane";
 const STITCH_TOLERANCE: &str = "the stitch tolerance";
+/// Largest deviation in radians of an angle that closes a full turn.
+const EPS_FULL_TURN: f64 = 1e-9;
 
 pub(super) fn pattern(
     seeds: PatternSeeds,
@@ -274,6 +276,55 @@ fn separator_decides(stored: &DesignCircularPatternConstruction, full: bool) -> 
                 .is_some_and(|keys| !keys.value.is_empty()))
 }
 
+/// The axis about which the sense of travel is open (DR-338). It is settled for
+/// an origin axis or a work axis in a 220-byte or 221-byte record.
+fn open_sense(stored: &DesignCircularPatternConstruction) -> Option<&'static str> {
+    use crate::layout::circular_pattern_axis_record as extended;
+    use crate::layout::rectangular_pattern_spacing_direction_record as spacing;
+    let DesignCircularPatternAxis::Inline {
+        entity_kind,
+        record_length,
+        ..
+    } = &stored.axis
+    else {
+        return Some("the axis of a historical entity");
+    };
+    let settled_form = record_length
+        .and_then(|length| usize::try_from(length).ok())
+        .is_some_and(|length| matches!(length, extended::LEN | spacing::LEN));
+    match *entity_kind {
+        Some(AXIS_ENTITY) if settled_form => None,
+        Some(AXIS_OF_FACE) => Some("the axis of a face"),
+        Some(AXIS_OF_CIRCULAR_EDGE) => Some("the axis of a circular edge"),
+        Some(AXIS_OF_CIRCULAR_SKETCH_CURVE) => Some("the axis of a sketch circle or arc"),
+        _ => Some("the axis of this record form"),
+    }
+}
+
+/// Whether the reversed sense of travel places other instances. It places the
+/// same ones where no instance is suppressed and the instances close a full
+/// turn or lie evenly on both sides of the seed.
+fn sense_decides(stored: &DesignCircularPatternConstruction, angle: f64, full: bool) -> bool {
+    if stored
+        .suppressed
+        .as_ref()
+        .is_some_and(|keys| !keys.value.is_empty())
+    {
+        return true;
+    }
+    let count = f64::from(stored.count.get());
+    // One further step after the last instance leads back to the seed.
+    let closed =
+        (angle * count - std::f64::consts::TAU * (count - 1.0)).abs() <= EPS_FULL_TURN * count;
+    let balanced = stored
+        .symmetric
+        .as_ref()
+        .is_some_and(|symmetric| symmetric.value)
+        && !stored.count.get().is_multiple_of(2);
+    let seed_alone = stored.count.get() == 1;
+    !(full || closed || balanced || seed_alone)
+}
+
 /// Whether a symmetric pattern has a negative total angle.
 fn sides_exchanged(stored: &DesignCircularPatternConstruction) -> bool {
     stored.angle.get() < 0.0
@@ -284,10 +335,15 @@ fn sides_exchanged(stored: &DesignCircularPatternConstruction) -> bool {
 }
 
 /// Whether the read payload settles equal spacing: a one-sided run or a
-/// symmetric partial turn of a positive angle, whose placements do not depend
-/// on the axis separator byte.
-fn equal_spacing_stated(stored: &DesignCircularPatternConstruction, full: bool) -> bool {
-    !separator_decides(stored, full)
+/// symmetric partial turn of a positive angle whose placements do not depend on
+/// the axis separator byte. An angle above a full turn is neither.
+fn equal_spacing_stated(
+    stored: &DesignCircularPatternConstruction,
+    angle: f64,
+    full: bool,
+) -> bool {
+    (full || angle < std::f64::consts::TAU)
+        && !separator_decides(stored, full)
         && !sides_exchanged(stored)
         && stored.suppressed.is_some()
         && stored
@@ -317,22 +373,30 @@ fn travelled(stored: &DesignCircularPatternConstruction, full: bool, key: u32) -
 
 /// The input that gives a pattern the axis `line` of its axis record: the
 /// entity that the selection operand names, or else the operand itself. An
-/// entity whose own axis is another line is not selected.
+/// origin axis, a face or an edge whose own axis is another line is not
+/// selected. A work axis or a sketch curve is selected by its identity alone.
+/// `decides` states whether the sense of the axis decides a placement.
 fn axis_input(
     stored: &DesignCircularPatternConstruction,
     line: Option<&AxisValue>,
     relation: Option<Relation>,
+    decides: bool,
     source: &mut Source<'_>,
 ) -> ConstructionInput {
     let record = stored.selection_record_index;
-    let target = stored
+    let named = stored
         .axis_entity
         .as_ref()
         .and_then(|entity| source.read.axis_entity(source.scope, entity));
-    let (pick, own) = match target {
-        Some(target) => {
-            let own = principal_axis(&target);
-            (read::named(target, record), own)
+    let (pick, own, by_identity) = match named {
+        Some((target, own)) => {
+            let origin_axis = principal_axis(&target);
+            let by_identity = origin_axis.is_none();
+            (
+                read::named(target, record),
+                own.or(origin_axis),
+                by_identity,
+            )
         }
         None => {
             let pick = source.read.pick(source.scope, record);
@@ -340,26 +404,40 @@ fn axis_input(
                 .read
                 .edge_operand(source.scope, record)
                 .and_then(|operand| operand.resolved_axis)
-                .map(|axis| (axis.origin, axis.direction))
+                .map(|axis| AxisValue {
+                    origin: axis.origin,
+                    direction: axis.direction,
+                })
                 .or_else(|| face_axis(pick.witness.as_ref()?.surface.as_ref()?));
-            (pick, own)
+            (pick, own, false)
         }
     };
-    let along =
-        |(origin, direction): (FinitePoint3, UnitVector3)| (origin.get(), Vector3::from(direction));
+    let linear = source.read.tolerances.linear.get();
+    let along = |axis: &AxisValue| (axis.origin.get(), Vector3::from(axis.direction));
     let lines = own
+        .as_ref()
         .zip(line)
-        .map(|(own, line)| (along(own), along((line.origin, line.direction))));
-    let picks = if lines.is_some_and(|(own, line)| !same_axis_line(own, line)) {
+        .map(|(own, line)| (along(own), along(line)));
+    let agrees = lines.map(|(own, line)| same_axis_line_within(own, line, linear));
+    let reversed = lines
+        .filter(|_| agrees == Some(true) && relation.is_some())
+        .map(|(own, line)| own.1.dot(line.1) < 0.0);
+    let picks = if agrees == Some(false) && !by_identity {
         Vec::new()
     } else {
         vec![pick]
     };
-    let reversed = lines
-        .is_some_and(|(own, line)| !picks.is_empty() && own.1.dot(line.1) < 0.0)
-        .then_some(true);
+    let resolved = picks
+        .iter()
+        .any(|pick| !matches!(pick.target, PickTarget::Native { .. }));
+    if decides && resolved && relation.is_some() && reversed.is_none() {
+        source.assume(
+            F3dLossCode::FeatureCircularPatternControlsAssumed,
+            "the axis of the selected entity is assumed to point along the stored direction (DR-338)",
+        );
+    }
     ConstructionInput {
-        reversed: reversed.filter(|_| relation.is_some()),
+        reversed,
         ..input(
             source.selection(picks, "the selection of the axis"),
             relation.map(|relation| (Subject::Whole, relation)),
@@ -368,7 +446,7 @@ fn axis_input(
 }
 
 /// The line of an origin axis.
-fn principal_axis(target: &PickTarget) -> Option<(FinitePoint3, UnitVector3)> {
+fn principal_axis(target: &PickTarget) -> Option<AxisValue> {
     let PickTarget::Principal { entity, .. } = target else {
         return None;
     };
@@ -378,17 +456,21 @@ fn principal_axis(target: &PickTarget) -> Option<(FinitePoint3, UnitVector3)> {
         PrincipalEntity::ZAxis => UnitVector3::Z_AXIS,
         _ => return None,
     };
-    Some((FinitePoint3::ZERO, direction))
+    Some(AxisValue {
+        origin: FinitePoint3::ZERO,
+        direction,
+    })
 }
 
 /// The axis of a face of revolution.
-fn face_axis(surface: &InlineSurface) -> Option<(FinitePoint3, UnitVector3)> {
-    match surface {
-        InlineSurface::Cylinder(surface) => Some((surface.origin(), *surface.frame().axis())),
-        InlineSurface::Cone(surface) => Some((surface.origin(), *surface.frame().axis())),
-        InlineSurface::Torus(surface) => Some((surface.center(), *surface.frame().axis())),
-        _ => None,
-    }
+fn face_axis(surface: &InlineSurface) -> Option<AxisValue> {
+    let (origin, direction) = match surface {
+        InlineSurface::Cylinder(surface) => (surface.origin(), *surface.frame().axis()),
+        InlineSurface::Cone(surface) => (surface.origin(), *surface.frame().axis()),
+        InlineSurface::Torus(surface) => (surface.center(), *surface.frame().axis()),
+        _ => return None,
+    };
+    Some(AxisValue { origin, direction })
 }
 
 fn circle(
@@ -396,11 +478,10 @@ fn circle(
     instances: &mut Vec<InstanceOverride>,
     source: &mut Source<'_>,
 ) -> CircularLayout {
-    const EPS_FULL_TURN: f64 = 1e-9;
     let angle = stored.angle.abs().get();
     let full = (angle - std::f64::consts::TAU).abs() <= EPS_FULL_TURN;
     let separator = separator_decides(stored, full);
-    if !equal_spacing_stated(stored, full) {
+    if !equal_spacing_stated(stored, angle, full) {
         let travel = if separator {
             " and its separator byte is assumed not to reverse the direction of travel"
         } else {
@@ -415,6 +496,15 @@ fn circle(
             F3dLossCode::FeatureCircularPatternControlsAssumed,
             format_args!(
                 "the instances are assumed to have equal spacing{travel}{sides} (DR-1030)"
+            ),
+        );
+    }
+    let decides = sense_decides(stored, angle, full);
+    if let Some(axis) = open_sense(stored).filter(|_| decides) {
+        source.assume(
+            F3dLossCode::FeatureCircularPatternControlsAssumed,
+            format_args!(
+                "a positive total angle is assumed to turn counterclockwise about the direction of {axis} (DR-338)"
             ),
         );
     }
@@ -481,7 +571,7 @@ fn circle(
                 _ => None,
             };
             (
-                axis_input(stored, line.as_ref(), relation, source),
+                axis_input(stored, line.as_ref(), relation, decides, source),
                 line.map(|line| AxisValue {
                     direction: sense(line.direction),
                     ..line

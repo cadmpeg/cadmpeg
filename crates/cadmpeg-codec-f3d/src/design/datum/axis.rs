@@ -47,6 +47,24 @@ fn point(values: [f64; 3]) -> Option<FinitePoint3> {
     ))
 }
 
+fn direction(displacement: [f64; 3]) -> Option<UnitVector3> {
+    let [x, y, z] = displacement;
+    (x.hypot(y).hypot(z) > f64::EPSILON)
+        .then(|| UnitVector3::normalized(Vector3::new(x, y, z)))
+        .flatten()
+}
+
+/// The line that the sole reading of the work axis `scope` stores.
+pub(crate) fn stored_line(scope: &DesignParameterScope) -> Option<AxisValue> {
+    let [candidate] = scope.work_axis_construction()?.candidates.as_slice() else {
+        return None;
+    };
+    Some(AxisValue {
+        origin: values(&candidate.origin).and_then(point)?,
+        direction: values(&candidate.displacement).and_then(direction)?,
+    })
+}
+
 fn endpoint(readings: &[AxisEndpointReading]) -> Option<[f64; 3]> {
     let mut eligible = readings
         .iter()
@@ -504,11 +522,7 @@ pub(crate) fn read(
     }
     if geometry {
         let line_origin = origin.and_then(point);
-        let line_direction = displacement.and_then(|value| {
-            (value[0].hypot(value[1]).hypot(value[2]) > f64::EPSILON)
-                .then(|| UnitVector3::normalized(Vector3::new(value[0], value[1], value[2])))
-                .flatten()
-        });
+        let line_direction = displacement.and_then(direction);
         if origin.is_some() && line_origin.is_none()
             || displacement.is_some() && line_direction.is_none()
         {

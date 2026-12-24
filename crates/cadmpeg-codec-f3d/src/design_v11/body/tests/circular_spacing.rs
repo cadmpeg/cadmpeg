@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_ir::design::ops::sketch::{
+    EntityDefinition, PlanarCurve, Sketch, SketchPlane, SketchSolve,
+};
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::units::FinitePoint2;
 
 /// Angles in degrees of the instances that an angular `Span` run of `count`
 /// over `span` radians places on one side of the seed, without `skipped`:
@@ -295,6 +300,149 @@ fn a_one_sided_partial_turn_with_a_read_payload_ends_at_its_total_angle() {
     ));
 }
 
+/// `about_axis` with a 221-byte axis record.
+fn about_entity(kind: u32, count: u32, degrees: f64, payload: Option<(bool, Vec<u32>)>) -> Stated {
+    about_axis(kind, 221, count, degrees, payload)
+}
+
+/// A circular pattern whose stored axis an entity of `kind` supplies, in an axis
+/// record of `length` bytes.
+fn about_axis(
+    kind: u32,
+    length: u32,
+    count: u32,
+    degrees: f64,
+    payload: Option<(bool, Vec<u32>)>,
+) -> Stated {
+    use crate::records::feature::patterns::DesignCircularPatternAxis;
+    let mut scope = circular_with(count, degrees.to_radians(), payload, false);
+    let construction = scope.circular_pattern_construction_mut().unwrap();
+    let DesignCircularPatternAxis::Inline {
+        entity_kind,
+        record_length,
+        ..
+    } = &mut construction.axis
+    else {
+        panic!("expected a stored line")
+    };
+    *entity_kind = Some(kind);
+    *record_length = Some(length);
+    stated_with_one_seed(scope)
+}
+
+/// The sense of travel about a face (6), a circular edge (9) and a sketch
+/// circle or arc (11) is an assumption (DR-338). The stated axis stays.
+#[test]
+fn the_sense_of_travel_about_an_entity_with_its_own_axis_is_assumed() {
+    let code = F3dLossCode::FeatureCircularPatternControlsAssumed;
+    for (kind, entity) in [
+        (6, "the axis of a face (DR-338)"),
+        (9, "the axis of a circular edge (DR-338)"),
+        (11, "the axis of a sketch circle or arc (DR-338)"),
+    ] {
+        let one_sided = about_entity(kind, 3, 90.0, Some((false, vec![])));
+        assert!(noted_with(&one_sided, code, entity));
+        assert_eq!(axis_sense(&one_sided).0, Some(1.0));
+        let unpaired = about_entity(kind, 4, 90.0, Some((true, vec![])));
+        assert!(noted_with(&unpaired, code, entity));
+        assert_eq!(axis_sense(&unpaired).0, Some(-1.0));
+    }
+    for (kind, length, settled) in [
+        (7, 220, true),
+        (7, 221, true),
+        (7, 195, false),
+        (7, 241, false),
+        (8, 221, false),
+        (10, 221, false),
+    ] {
+        let stated = about_axis(kind, length, 3, 90.0, Some((false, vec![])));
+        assert_eq!(
+            !noted_with(&stated, code, "counterclockwise"),
+            settled,
+            "{kind} {length}"
+        );
+    }
+}
+
+/// The direction of a historical axis is that of its carrier, about which the
+/// sense of travel is an assumption (DR-338).
+#[test]
+fn the_sense_of_travel_about_a_historical_axis_is_assumed() {
+    use crate::records::feature::patterns::{DesignCircularPatternAxis, DesignPatternAxisWrapper};
+    for (count, angle, symmetric, charged) in [
+        (3, std::f64::consts::FRAC_PI_2, false, true),
+        (4, std::f64::consts::FRAC_PI_2, true, true),
+        (3, std::f64::consts::TAU, false, false),
+    ] {
+        let mut scope = circular_with(count, angle, Some((symmetric, Vec::new())), false);
+        scope.circular_pattern_construction_mut().unwrap().axis =
+            DesignCircularPatternAxis::HistoricalEdge {
+                wrappers: vec![DesignPatternAxisWrapper {
+                    record_index: 15,
+                    identity_offset: 0,
+                }]
+                .try_into()
+                .unwrap(),
+                persistent_identity: 77,
+                resolved: None,
+            };
+        assert_eq!(
+            noted_with(
+                &stated_with_one_seed(scope),
+                F3dLossCode::FeatureCircularPatternControlsAssumed,
+                "the direction of the axis of a historical entity (DR-338)"
+            ),
+            charged
+        );
+    }
+}
+
+/// An angle above a full turn is neither the full turn nor the partial turn
+/// whose spacing the payload states.
+#[test]
+fn an_angle_above_a_full_turn_keeps_the_equal_spacing_assumption() {
+    for degrees in [450.0, -450.0] {
+        for symmetric in [false, true] {
+            let stated = about_axis(7, 221, 5, degrees, Some((symmetric, vec![])));
+            assert!(noted_with(
+                &stated,
+                F3dLossCode::FeatureCircularPatternControlsAssumed,
+                "equal spacing"
+            ));
+        }
+    }
+}
+
+/// The assumption is charged where the reversed sense places other instances.
+#[test]
+fn the_assumed_sense_of_travel_is_charged_where_it_decides_a_placement() {
+    for (count, degrees, payload, charged) in [
+        (2, 90.0, Some((false, vec![])), true),
+        (3, -90.0, Some((false, vec![])), true),
+        (3, 90.0, None, true),
+        (4, 360.0, Some((false, vec![3])), true),
+        (5, 90.0, Some((true, vec![2])), true),
+        (2, 180.0, Some((false, vec![])), false),
+        (3, 240.0, Some((false, vec![])), false),
+        (4, 360.0, Some((false, vec![])), false),
+        (4, 360.0, Some((true, vec![])), false),
+        (5, 90.0, Some((true, vec![])), false),
+        (1, 90.0, Some((false, vec![])), false),
+    ] {
+        let label = format!("{count} over {degrees}, {payload:?}");
+        let stated = about_entity(9, count, degrees, payload);
+        assert_eq!(
+            noted_with(
+                &stated,
+                F3dLossCode::FeatureCircularPatternControlsAssumed,
+                "counterclockwise about the direction of the axis of a circular edge"
+            ),
+            charged,
+            "{label}"
+        );
+    }
+}
+
 #[test]
 fn a_circular_pattern_without_a_read_payload_assumes_equal_spacing() {
     let unread = stated_with_one_seed(circular_with(6, std::f64::consts::TAU, None, false));
@@ -409,10 +557,59 @@ fn a_face_with_another_axis_is_not_the_axis_selection() {
     }
 }
 
+/// The scope of a work axis through (`x`, 0, 0) cm whose direction has the Z
+/// component `z`.
+fn work_axis(x: f64, z: f64) -> DesignParameterScope {
+    use crate::bytes::reference_fields::ReadField;
+    use crate::records::feature::work_axes::{DesignWorkAxisCandidate, DesignWorkAxisConstruction};
+    let mut scope = scope_at(DesignFeatureKind::WorkAxis, 459);
+    let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
+        panic!("work axis scope")
+    };
+    *slot = Some(DesignWorkAxisConstruction {
+        candidates: vec![DesignWorkAxisCandidate {
+            origin: [x, 0.0, 0.0].map(|value| ReadField::Value(real(value))),
+            displacement: [0.0, 0.0, z].map(|value| ReadField::Value(real(value))),
+            ..DesignWorkAxisCandidate::default()
+        }],
+        ..DesignWorkAxisConstruction::default()
+    });
+    scope
+}
+
+/// A sketch on the XY plane whose normal has the Z component `z`.
+fn sketch_with_normal(id: cadmpeg_ir::design::ids::SketchId, z: f64) -> Sketch {
+    let unit = |x, y, z| UnitVector3::normalized(Vector3::new(x, y, z)).unwrap();
+    Sketch {
+        id,
+        owner: crate::record_ids::neutral_feature_id(&scope_at(DesignFeatureKind::WorkAxis, 470)),
+        name: None,
+        plane: SketchPlane::Placed(Box::new(Construction::new(
+            Vec::new(),
+            Some(cadmpeg_ir::design::construction::FrameValue {
+                origin: FinitePoint3::ZERO,
+                x_axis: UnitVector3::X_AXIS,
+                y_axis: unit(0.0, z, 0.0),
+                z_axis: unit(0.0, 0.0, z),
+            }),
+        ))),
+        origin: None,
+        solve: SketchSolve {
+            state: None,
+            status: cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
+        },
+        loops: Vec::new(),
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+        native_ref: None,
+    }
+}
+
 /// The pick of the axis of a pattern about the line along Z through `x` cm,
-/// whose selection operand names `identity` and `curve`, with the scope of a
-/// work axis, one origin and one sketch line in the design.
-fn named_axis(x: f64, z: f64, identity: u64, curve: Option<u64>) -> Stated {
+/// whose selection operand names `identity` and `curve`, with one origin, one
+/// work axis and one sketch circle in the design. The axis of the last two is
+/// the line through `own.0` cm whose direction has the Z component `own.1`.
+fn named_axis(x: f64, z: f64, identity: u64, curve: Option<u64>, own: (f64, f64)) -> Stated {
     use crate::records::feature::patterns::{DesignCircularPatternAxis, DesignPatternAxisEntity};
     use crate::test_support::origin_types::{component_row, origin_design_types};
     let located = |value| Located { value, offset: 0 };
@@ -429,18 +626,31 @@ fn named_axis(x: f64, z: f64, identity: u64, curve: Option<u64>) -> Stated {
         [0.0, 0.0, z],
         0,
         Some(7),
+        Some(221),
     )
     .unwrap();
-    let mut document = Document::new([scope, scope_at(DesignFeatureKind::WorkAxis, 459)])
-        .groups([group(0, 100, &[101], DesignOperandRole::BODIES_B)]);
+    let mut document = Document::new([scope, work_axis(own.0, own.1)]).groups([group(
+        0,
+        100,
+        &[101],
+        DesignOperandRole::BODIES_B,
+    )]);
     document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
     document
         .records
         .design_types
         .push(component_row("f3d:Design/MetaStream.dat", [1]));
-    let (native, line) = super::split_compact_selection::sketch_line(494, 120, "axis");
+    let (native, mut circle) = super::split_compact_selection::sketch_line(494, 120, "axis");
+    circle.definition = EntityDefinition::Free(PlanarCurve::Circle {
+        center: FinitePoint2::new(Point2::new(own.0 * 10.0, 0.0)).unwrap(),
+        radius: cadmpeg_ir::scalar::PositiveLength::new(6.0).unwrap(),
+    });
     document.records.sketch_curve_identities.push(native);
-    document.sketches.entities.push(line);
+    document
+        .sketches
+        .records
+        .push(sketch_with_normal(circle.sketch.clone(), own.1));
+    document.sketches.entities.push(circle);
     document.stated()
 }
 
@@ -452,37 +662,63 @@ fn an_axis_selection_picks_the_origin_axis_the_work_axis_or_the_sketch_curve() {
         entity: PrincipalEntity::ZAxis,
         container: None,
     };
-    let curve = SketchEntityId::mint("synthetic:test:sketch-entity#axis").unwrap();
-    for (x, z, identity, curve, target, reversed) in [
-        (0.0, 2.0, 42, None, origin(), None),
-        (0.0, -2.0, 42, None, origin(), Some(true)),
-        (
-            1.0,
-            1.0,
-            458,
-            None,
-            datum(&scope_at(DesignFeatureKind::WorkAxis, 459)),
-            None,
-        ),
-        (
-            1.0,
-            1.0,
-            494,
-            Some(120),
-            PickTarget::SketchEntity(curve),
-            None,
-        ),
+    let circle = || {
+        PickTarget::SketchEntity(SketchEntityId::mint("synthetic:test:sketch-entity#axis").unwrap())
+    };
+    let work = || datum(&scope_at(DesignFeatureKind::WorkAxis, 459));
+    // The own axis of the work axis and of the circle lies along the stored
+    // line, against it, and beside it.
+    let (along, against, beside) = ((1.0, 1.0), (1.0, -1.0), (2.0, 1.0));
+    for ((x, z), (identity, curve), own, target, reversed) in [
+        ((0.0, 2.0), (42, None), along, origin(), Some(false)),
+        ((0.0, -2.0), (42, None), along, origin(), Some(true)),
+        ((1.0, 1.0), (458, None), along, work(), Some(false)),
+        ((1.0, 1.0), (458, None), against, work(), Some(true)),
+        ((1.0, 1.0), (458, None), beside, work(), None),
+        ((1.0, 1.0), (494, Some(120)), along, circle(), Some(false)),
+        ((1.0, 1.0), (494, Some(120)), against, circle(), Some(true)),
+        ((1.0, 1.0), (494, Some(120)), beside, circle(), None),
     ] {
-        let stated = named_axis(x, z, identity, curve);
+        let stated = named_axis(x, z, identity, curve, own);
         let input = &axis(&stated).inputs[0];
         assert_eq!(picks(reference(input))[0].target, target);
         assert_eq!(names(reference(input)), [14]);
         assert_eq!(input.reversed, reversed);
+        assert_eq!(
+            noted_with(
+                &stated,
+                F3dLossCode::FeatureCircularPatternControlsAssumed,
+                "assumed to point along the stored direction"
+            ),
+            reversed.is_none()
+        );
         assert!(!stated.native("layout"));
         assert!(stated.complete());
     }
     // Identity 41 is the origin Y axis, which is not the stored line, and no
     // record of the design has identity 700.
-    assert!(named_axis(0.0, 2.0, 41, None).lost("the selection of the axis"));
-    assert!(named_axis(1.0, 1.0, 700, None).native("layout"));
+    assert!(named_axis(0.0, 2.0, 41, None, along).lost("the selection of the axis"));
+    assert!(named_axis(1.0, 1.0, 700, None, along).native("layout"));
+}
+
+/// A picked face whose axis lies within the linear tolerance of the design from
+/// the stored line gives the axis.
+#[test]
+fn a_face_axis_within_the_linear_tolerance_is_the_axis_selection() {
+    use cadmpeg_ir::geometry::{analytic::CylinderSurface, InlineSurface};
+    let linear = cadmpeg_ir::units::Tolerances::default().linear.get();
+    for (offset, agrees) in [(0.5 * linear, true), (4.0 * linear, false)] {
+        let surface = InlineSurface::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(10.0 + offset, 0.0, 3.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                6.0,
+            )
+            .unwrap(),
+        );
+        let (stated, _) = axis_input(6, Some(surface));
+        assert_eq!(stated.lost("the selection of the axis"), !agrees);
+        assert_eq!(axis(&stated).inputs[0].reversed, agrees.then_some(false));
+    }
 }

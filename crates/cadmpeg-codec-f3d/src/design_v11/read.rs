@@ -8,8 +8,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::assets::{Asset, AssetContent};
-use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::construction::PlaneValue;
+use cadmpeg_ir::design::construction::{AxisValue, FrameValue};
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
@@ -1800,31 +1800,64 @@ impl<'a> Read<'a> {
         .or_else(|| self.within(stream, sketch))
     }
 
+    /// The axis of a planar sketch circle or arc: the line through its centre
+    /// along the normal of its sketch.
+    fn curve_axis(&self, target: &PickTarget) -> Option<AxisValue> {
+        let PickTarget::SketchEntity(id) = target else {
+            return None;
+        };
+        let curves = self.planar_curves(&[id])?;
+        let [PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. }] =
+            curves.as_slice()
+        else {
+            return None;
+        };
+        let entity = self
+            .planar_entities
+            .iter()
+            .find(|entity| entity.id == *id)?;
+        let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
+        let (origin, center) = (frame.origin.get(), center.get());
+        let (x, y) = (frame.x_axis.as_raw(), frame.y_axis.as_raw());
+        Some(AxisValue {
+            origin: FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                origin.x + center.u * x.x + center.v * y.x,
+                origin.y + center.u * x.y + center.v * y.y,
+                origin.z + center.u * x.z + center.v * y.z,
+            ))?,
+            direction: frame.z_axis,
+        })
+    }
+
     /// The origin axis, the work axis or the sketch curve that gives a circular
-    /// pattern its axis. The scope of a work axis is the record after its
+    /// pattern its axis, and the own line of a work axis, a circle or an arc
+    /// where it reads. The scope of a work axis is the record after its
     /// identity.
     pub(super) fn axis_entity(
         &self,
         scope: &'a DesignParameterScope,
         entity: &crate::records::feature::patterns::DesignPatternAxisEntity,
-    ) -> Option<PickTarget> {
+    ) -> Option<(PickTarget, Option<AxisValue>)> {
         let identity = entity.identity.value;
         if let Some(curve) = entity.curve {
-            return self.owned_curve(
+            let target = self.owned_curve(
                 native_stream(&scope.id)?,
                 identity,
                 curve.value,
                 entity.curve_secondary.map(|secondary| secondary.value),
-            );
+            )?;
+            let line = self.curve_axis(&target);
+            return Some((target, line));
         }
         if let Some(axis) = self.origin_axis(scope, identity) {
-            return Some(principal(OriginEntity::Axis(axis)));
+            return Some((principal(OriginEntity::Axis(axis)), None));
         }
         let record = u32::try_from(identity).ok()?.checked_add(1)?;
         let axis = self
             .scope(scope, record)
             .filter(|axis| axis.kind() == DesignFeatureKind::WorkAxis)?;
-        self.datum(axis).map(|pick| pick.target)
+        let line = crate::design::datum::axis::stored_line(axis);
+        self.datum(axis).map(|pick| (pick.target, line))
     }
 
     /// The work plane whose entity `selection` names alone.
