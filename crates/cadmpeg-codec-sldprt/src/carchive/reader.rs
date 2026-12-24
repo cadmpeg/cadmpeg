@@ -5,6 +5,7 @@
 //! ...), which take an absolute offset: a range past the end compares unequal
 //! rather than failing, while an index past the end fails.
 
+use super::references::WRAPPER_SUFFIX;
 use super::surface_words::CLOSED_CLASSES;
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
@@ -734,7 +735,10 @@ pub(crate) enum WalkedEntity {
         slot: Option<u16>,
         held: Option<[f64; 3]>,
     },
-    Sketch(u32),
+    /// The sketch or the curve whose feature has this number.
+    Curve(u32),
+    /// The members of an entity group.
+    Group(Vec<WalkedEntity>),
 }
 
 impl WalkedEntity {
@@ -855,12 +859,19 @@ const HELD_LINE_REACH: usize = 64;
 const REFERENCE_CLASSES: &[&str] = &["moFaceRef_c", "moEdgeRef_c", "moVertexRef_c"];
 const CONTACT_CLASSES: &[&str] = &[
     "moCompEdge_c",
-    PROFILE_CLASS,
+    "moCompProfile_c",
     "moCompRefCurve_c",
     "moCompReferenceCurve_c",
 ];
 const BODY_CLASSES: &[&str] = &["moCompSolidBody_c", "moCompSurfaceBody_c"];
-const PROFILE_CLASS: &str = "moCompProfile_c";
+/// The classes of a component that names a sketch or another curve feature.
+const CURVE_CLASSES: &[&str] = &[
+    "moCompProfile_c",
+    "moCompRefCurve_c",
+    "moCompReferenceCurve_c",
+];
+/// The class of a component that names a group of entities.
+const GROUP_CLASS: &str = "moCompEntGroup_c";
 const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1013,8 +1024,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) favflag: Option<usize>,
     pub(crate) open: Vec<(Arc<str>, usize)>,
     pub(crate) checkpoints: Vec<Checkpoint>,
-    /// Where each profile-family object and each object of [`CLOSED_CLASSES`] ends, by its tag
-    /// position.
+    /// Where each profile-family object and each object of [`CLOSED_CLASSES`], each
+    /// component and each wrapper of a component ends, by its tag position.
     pub(crate) ends: LayeredMap<usize, usize>,
     pub(crate) profile_bodies: Vec<ProfileBody>,
     pub(crate) sketch_planes: Vec<SketchPlanePointer>,
@@ -2462,6 +2473,9 @@ impl<'b> Reader<'b> {
         if PROFILE_FAMILY.contains(&&*class)
             || CLOSED_CLASSES.contains(&&*class)
             || &*class == SPLIT_PROJECTION_CLASS
+            || ENTITY_CLASSES.contains(&&*class)
+            || CURVE_CLASSES.contains(&&*class)
+            || class.ends_with(WRAPPER_SUFFIX)
         {
             self.ends.insert(at, self.p);
         }
@@ -2493,10 +2507,14 @@ impl<'b> Reader<'b> {
         if REFERENCE_CLASSES.contains(&&*class) {
             self.references.insert(at, self.p);
         }
-        if &*class == PROFILE_CLASS {
+        if CURVE_CLASSES.contains(&&*class) {
             let feature = value.get("fid").as_int();
             let feature = feature.and_then(|feature| u32::try_from(feature).ok());
-            self.entities.insert(at, feature.map(WalkedEntity::Sketch));
+            self.entities.insert(at, feature.map(WalkedEntity::Curve));
+        }
+        if &*class == GROUP_CLASS {
+            let group = self.group(at);
+            self.entities.insert(at, group);
         }
         let retained = retained_value_bytes(&value)?;
         self.ctx
@@ -2594,6 +2612,25 @@ impl<'b> Reader<'b> {
             curve,
             condition,
         });
+    }
+
+    /// The members of the entity group whose tag stands at `at`: what each component in it names
+    /// that stands in no other one.
+    fn group(&self, at: usize) -> Option<WalkedEntity> {
+        let first = self.trace.partition_point(|object| object.at <= at);
+        let mut members = Vec::new();
+        let mut inside = at;
+        for object in self.trace.get(first..)? {
+            let class = &&*object.class;
+            if object.at < inside
+                || !(ENTITY_CLASSES.contains(class) || CURVE_CLASSES.contains(class))
+            {
+                continue;
+            }
+            inside = *self.ends.get(&object.at)?;
+            members.push(self.component(object.at)?);
+        }
+        (!members.is_empty()).then_some(WalkedEntity::Group(members))
     }
 
     pub(super) fn component(&self, at: usize) -> Option<WalkedEntity> {

@@ -6,6 +6,7 @@ use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ops::body::{Heal, Kept, SplitMode, SplitTool, TransformStep};
 use cadmpeg_ir::design::ops::dressup::OffsetResult;
 use cadmpeg_ir::design::ops::surface::Knit;
+use cadmpeg_ir::design::ops::swept::SectionForm;
 use cadmpeg_ir::design::options::Solidify;
 use cadmpeg_ir::design::selection::{Members, PickDomain, Picks};
 
@@ -365,6 +366,35 @@ fn a_face_move_offsets_or_translates_its_faces() {
                 assert_eq!(matches!(along, Some(Dimension::Negated(_))), bound);
                 assert_eq!(matches!(along, Some(Dimension::Literal(_))), !bound);
                 assert_eq!(unread.contains("a dimension that no operand holds"), !bound);
+            },
+        );
+    }
+}
+
+#[test]
+fn a_loft_takes_the_sections_that_its_object_lists() {
+    let group = WalkedEntity::Group(vec![body(5), body(7)]);
+    for (sections, read) in [
+        (vec![group.clone(), body(7)], true),
+        (vec![group], false),
+        (vec![body(7), body(8)], false),
+    ] {
+        surface(
+            "moBlend_c",
+            vec![sections],
+            None,
+            &[],
+            |operation, _, unread| {
+                let Operation::Loft(loft) = operation else {
+                    panic!("expected loft")
+                };
+                let picks = loft.sections.iter().map(|section| match &section.form {
+                    SectionForm::Profile(profile) => count(&profile.picks),
+                    SectionForm::Placed { .. } => panic!("expected a profile"),
+                });
+                let picks: Vec<_> = picks.collect();
+                assert_eq!(picks, if read { [2, 1] } else { [0, 0] });
+                assert_eq!(unread.contains("the sections of a loft"), !read);
             },
         );
     }

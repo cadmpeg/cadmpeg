@@ -251,7 +251,7 @@ fn projected_curve(mut reader: Reader<'_>, name: NonBlankString) -> FeatureOpera
     let read = reader.context.read;
     let sketches = read.children(reader.record);
     let picks = sketches.iter().map(|sketch| {
-        let sketch = WalkedEntity::Sketch(sketch.source_value()?);
+        let sketch = WalkedEntity::Curve(sketch.source_value()?);
         reader.entity(&sketch)
     });
     let picks = picks.collect::<Option<Vec<_>>>().unwrap_or_default();
