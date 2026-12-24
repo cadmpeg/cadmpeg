@@ -22,6 +22,47 @@ Parsed by:
 | 8 | 4 | `index` | `u32` | little | spec | \| 8 \| `u32` set index \| \| |
 | 12 | 4 | `count` | `u32` | little | spec | \| 12 \| `u32` record count `N` \| \| |
 
+## `material_set_header`
+
+Spec §2.3 · layout: byte offsets · size: 48 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/material.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `byte_order` | `u16` | little | spec | \| 0 \| `u16` byte-order mark `0xFFFE` \| · value `65534` |
+| 28 | 16 | `format_identifier` | `bytes[16]` | little | spec | \| 28 \| GUID format identifier of the first section \| · value `[202, 79, 2, 204, 181, 110, 206, 17, 138, 162, 8, 0, 54, 1, 233, 136]` |
+| 44 | 4 | `section_offset` | `u32` | little | spec | \| 44 \| `u32` offset of the first section in the stream \| |
+
+Unstated regions:
+
+- `2..28` (26 B): Version, system identifier, class identifier and section count of the property-set stream.
+
+## `material_section_header`
+
+Spec §2.3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/material.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `size` | `u32` | little | spec | its `u32` byte length and a `u32` |
+| 4 | 4 | `count` | `u32` | little | spec | property count |
+
+## `material_property_entry`
+
+Spec §2.3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/material.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `id` | `u32` | little | spec | the `u32` property identifier |
+| 4 | 4 | `value_offset` | `u32` | little | spec | the `u32` offset of its value |
+
 ## `space_map_header`
 
 Spec §3.1 · layout: byte offsets · size: 12 B
@@ -1579,7 +1620,7 @@ Unstated regions:
 
 ## `drawing_curve_table`
 
-Spec §14.6 · layout: byte offsets · size: 206 B
+Spec §14.6 · layout: byte offsets · size: 90 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/drawing.rs`
@@ -1595,12 +1636,67 @@ Parsed by:
 | 52 | 8 | `x_direction_x` | `f64` | little | spec | The view curve table |
 | 60 | 8 | `x_direction_y` | `f64` | little | spec | The view curve table |
 | 68 | 8 | `x_direction_z` | `f64` | little | spec | The view curve table |
-| 202 | 4 | `count` | `u32` | little | spec | The view curve table |
+| 86 | 4 | `entry_count` | `u32` | little | spec | the `u32` count of prefix entries |
 
 Unstated regions:
 
 - `0..4` (4 B): Unresolved prefix.
-- `76..202` (126 B): Unresolved fields.
+- `76..86` (10 B): Unresolved fields.
+
+## `drawing_curve_table_entry`
+
+Spec §14.6 · layout: byte offsets · size: 33 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 33 | `content` | `bytes[33]` | little | spec | Each prefix entry has 33 bytes |
+
+## `drawing_curve_group_list`
+
+Spec §14.6 · layout: byte offsets · size: 5 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 1 | 4 | `group_count` | `u32` | little | spec | The curve group list follows the prefix entries |
+
+Unstated regions:
+
+- `0..1` (1 B): Unresolved byte.
+
+## `drawing_curve_group`
+
+Spec §14.6 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 4 | `marker` | `u32` | little | spec | A curve group starts with · value `4294967295` |
+| 8 | 4 | `count` | `u32` | little | spec | A curve group starts with |
+
+Unstated regions:
+
+- `0..4` (4 B): Unresolved group reference.
+
+## `drawing_curve_group_tail`
+
+Spec §14.6 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first` | `u32` | little | spec | Two zero words and a pair count follow |
+| 4 | 4 | `second` | `u32` | little | spec | Two zero words and a pair count follow |
+| 8 | 4 | `pair_count` | `u32` | little | spec | Two zero words and a pair count follow |
 
 ## `drawing_curve_line`
 
@@ -3329,6 +3425,23 @@ Parsed by:
 Unstated regions:
 
 - `4..68` (64 B): The bytes after the count are not read.
+
+## `sheet_cutout_slots`
+
+Spec §6.1 · layout: byte offsets · size: 356 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents/sheet_cut.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 352 | 4 | `cut_option` | `u32` | little | spec | names the cut option, a `Double Value Object`. |
+
+Unstated regions:
+
+- `0..352` (352 B): Cutout slots and other feature fields.
 
 ## `reference_engine`
 

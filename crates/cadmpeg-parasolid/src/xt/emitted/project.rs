@@ -85,6 +85,17 @@ pub enum ApproximationEvent {
     ),
 }
 
+/// A degree-one intersection chart copied onto a trim whose parameters leave
+/// its knot domain, with what a refinement reads from the construction of the
+/// chart.
+#[derive(Debug, Clone)]
+pub struct BoundedChart {
+    /// The two support surfaces of the intersection.
+    pub supports: [SurfaceId; 2],
+    /// The fit tolerance the intersection construction states, millimetres.
+    pub fit_tolerance: f64,
+}
+
 /// The IR arenas and neutral facts one projected B-rep stages.
 ///
 /// The shared chain writes the arenas and records every issue it meets. The
@@ -126,6 +137,8 @@ pub struct ProjectedBrep {
     pub unknowns: Vec<UnknownRecord>,
     /// Approximate carriers the chain counted, for the host's loss vocabulary.
     pub approximations: Vec<ApproximationEvent>,
+    /// The curves of [`Self::curves`] that copy an intersection chart.
+    pub bounded_charts: std::collections::BTreeMap<CurveId, BoundedChart>,
 }
 
 /// Mint one identity at `site` from the candidate record the projection staged.

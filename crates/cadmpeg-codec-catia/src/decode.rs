@@ -2659,7 +2659,7 @@ fn finish_decode(
         native.store_owned(ctx, ir.native.own_mut(token))?;
         None
     } else {
-        let referenced = referenced_native_records(&ir);
+        let referenced = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
         let (stored, held) = native.store_referenced(ctx, ir.native.own_mut(token), &referenced)?;
         Some(format!(
             "a geometry-depth decode stores {stored} of the {held} `native.catia` records it \
@@ -2687,53 +2687,6 @@ fn finish_decode(
     )?;
     decoded.body.notes.extend(omitted);
     Ok(decoded)
-}
-
-/// The native records that a `native_ref` of the model names.
-fn referenced_native_records(ir: &CadIr) -> std::collections::HashSet<String> {
-    let model = &ir.model;
-    model
-        .appearance_bindings
-        .iter()
-        .filter_map(|binding| binding.native_ref.as_ref())
-        .chain(
-            model
-                .pmi
-                .iter()
-                .filter_map(|annotation| annotation.native_ref.as_ref()),
-        )
-        .chain(
-            model
-                .presentation_layers
-                .iter()
-                .filter_map(|layer| layer.native_ref.as_ref()),
-        )
-        .chain(
-            model
-                .product_definitions
-                .iter()
-                .filter_map(|definition| definition.native_ref.as_ref()),
-        )
-        .chain(
-            model
-                .occurrences
-                .iter()
-                .filter_map(|occurrence| occurrence.native_ref.as_ref()),
-        )
-        .chain(
-            model
-                .declared_measures
-                .iter()
-                .filter_map(|measure| measure.native_ref.as_ref()),
-        )
-        .chain(
-            model
-                .assets
-                .iter()
-                .filter_map(|asset| asset.native_ref.as_ref()),
-        )
-        .map(|identity| identity.as_str().to_owned())
-        .collect()
 }
 
 /// The losses of the parameter sets, the design tables, and the relations

@@ -708,8 +708,7 @@ type Header = (i64, i64, i64, i64);
 /// order: each header and its boards.
 fn history_boards(archive: &[u8]) -> Vec<(Header, Vec<Board>)> {
     use cadmpeg_asm::history::{
-        delta_state_offsets, read_delta_state_header, walk_bulletin_boards, BulletinBoardItem,
-        DeltaStateHeaderRead, EntityChange,
+        delta_state_offsets, read_delta_state, BulletinBoardItem, EntityChange,
     };
     use cadmpeg_asm::kernel_header::RefWidth;
     use std::io::Read;
@@ -728,17 +727,9 @@ fn history_boards(archive: &[u8]) -> Vec<(Header, Vec<Board>)> {
     delta_state_offsets(&stream)
         .into_iter()
         .map(|offset| {
-            let DeltaStateHeaderRead::Framed(header) =
-                read_delta_state_header(&stream, offset, RefWidth::Eight)
-            else {
-                panic!("a framed delta_state at {offset}");
-            };
             let mut boards = Vec::<Board>::new();
-            walk_bulletin_boards(
-                &stream,
-                header.body_start,
-                RefWidth::Eight,
-                |item| match item {
+            let (header, _) =
+                read_delta_state(&stream, offset, RefWidth::Eight, |item| match item {
                     BulletinBoardItem::Board {
                         owner_ref, number, ..
                     } => boards.push((owner_ref, number, Some(Vec::new()))),
@@ -749,9 +740,9 @@ fn history_boards(archive: &[u8]) -> Vec<(Header, Vec<Board>)> {
                             _ => board.2 = None,
                         }
                     }
-                },
-            )
-            .expect("the bulletin boards walk");
+                })
+                .expect("the delta_state reads")
+                .expect("the delta_state states a state");
             (
                 (
                     header.state_id,
