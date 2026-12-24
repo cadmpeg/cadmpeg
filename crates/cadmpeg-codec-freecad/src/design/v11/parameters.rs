@@ -906,13 +906,18 @@ fn expression(
     if let Some(literal) = literal(text, parameter.value.as_ref(), carrier) {
         return Expression::Neutral(Neutral(literal));
     }
-    // A neutral number is a double, which does not hold each integer.
-    let inexact = matches!(
-        &parameter.value,
-        Some(StoredValue::Integer(integer)) if f64_from_i64(*integer).is_none()
-    );
-    let Some(node) = (!inexact).then(|| formula::parse(text).ok()).flatten() else {
-        return Expression::source(ExpressionDialect::FreeCad, text, [], []);
+    let node = match formula::parse(text) {
+        Ok(node) => node,
+        Err(unparsed) => {
+            if unparsed == Unparsed::Limit {
+                losses.push(FreecadLossCode::ParameterDependencyDropped.note(format!(
+                    "FCStd parameter {} has a formula larger than the reader parses; its \
+                     dependencies are not stated",
+                    parameter.id.as_str()
+                )));
+            }
+            return Expression::source(ExpressionDialect::FreeCad, text, [], []);
+        }
     };
     let mut lookup = Lookup {
         catalog: context.catalog,
@@ -924,8 +929,13 @@ fn expression(
     if stated != Kind::Unknown && lookup.assumed {
         integer_assumed(parameter, losses);
     }
+    // A neutral number is a double, which does not hold each integer.
+    let inexact = matches!(
+        &parameter.value,
+        Some(StoredValue::Integer(integer)) if f64_from_i64(*integer).is_none()
+    );
     // A parameter that states no kind has no neutral expression (§5.12).
-    if kind.is_none() {
+    if kind.is_none() || inexact {
         stated = Kind::Unknown;
     }
     translated(parameter, text, &node, context, stated, kind, losses)

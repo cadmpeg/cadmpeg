@@ -359,10 +359,11 @@ impl Parameters {
             flattened,
         ));
         let mut broken = Vec::new();
+        // A cycle can be cut only at a parameter that has a stored value.
         let closing = closing_edges(
             entries.len(),
             |index| entries[index].inputs.iter().copied(),
-            |index| index,
+            |index| (entries[index].stored.is_none(), index),
         );
         for index in closing
             .into_iter()

@@ -1487,8 +1487,9 @@ fn owner_key(parameter: &DesignParameter) -> Option<&str> {
 }
 
 /// The candidates in the topological order of their references, ties by arena
-/// order. A candidate that closes a cycle is written as its cached value (the
-/// indices in the second set). A candidate that only depends on a cycle is not.
+/// order. A candidate that closes a cycle, one with a cached value first, is
+/// written as that value (the indices in the second set). A candidate that only
+/// depends on a cycle is not.
 fn dependency_order(candidates: &[(&DesignParameter, Form)]) -> (Vec<usize>, BTreeSet<usize>) {
     let index = candidates
         .iter()
@@ -1502,10 +1503,12 @@ fn dependency_order(candidates: &[(&DesignParameter, Form)]) -> (Vec<usize>, BTr
             .filter(|needed| *needed != position)
             .collect::<Vec<_>>()
     };
-    let forced = graph::closing_edges(candidates.len(), needed, |position| position)
-        .into_iter()
-        .map(|(position, _)| position)
-        .collect::<BTreeSet<_>>();
+    let forced = graph::closing_edges(candidates.len(), needed, |position| {
+        (cached(candidates[position].0).is_none(), position)
+    })
+    .into_iter()
+    .map(|(position, _)| position)
+    .collect::<BTreeSet<_>>();
     let written = |position: usize| {
         if forced.contains(&position) {
             Vec::new()

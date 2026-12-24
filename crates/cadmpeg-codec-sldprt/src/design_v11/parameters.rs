@@ -725,7 +725,7 @@ fn reads_display(value: &crate::design_read::parameters::ParameterValue, display
 
 /// The cache of the decoder's `value` for a parameter of `kind`, or `None`
 /// where the value is not of that kind.
-pub(super) fn typed_cache(
+pub(crate) fn typed_cache(
     kind: &ValueKind,
     value: crate::design_read::parameters::ParameterValue,
 ) -> Option<ParameterValue> {

@@ -724,13 +724,7 @@ pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut
             }
             Expression::Source { tokens, .. } => {
                 check_tokens(entity, tokens, findings);
-                tokens
-                    .iter()
-                    .filter_map(|token| match token {
-                        ExpressionToken::Reference(reference) => Some(reference),
-                        ExpressionToken::Text(_) => None,
-                    })
-                    .collect()
+                expression.references()
             }
         };
         for reference in refs {

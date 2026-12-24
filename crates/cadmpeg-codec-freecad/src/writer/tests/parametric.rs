@@ -811,8 +811,9 @@ fn arithmetic_rejects_domain_errors_and_incompatible_quantities_despite_caches()
     }
 }
 
-/// A spreadsheet cannot hold a cycle. The parameter that closes it is written
-/// as its stored value, and one with no stored value refuses the history.
+/// A spreadsheet cannot hold a cycle. The first parameter of it that has a
+/// stored value is written as that value, and a cycle with no stored value
+/// refuses the history.
 #[test]
 fn a_parameter_that_closes_a_cycle_is_written_as_its_stored_value() {
     let mut ir = authored_design(false);
@@ -826,6 +827,22 @@ fn a_parameter_that_closes_a_cycle_is_written_as_its_stored_value() {
     let first = ids.iter().min().unwrap();
     assert!(
         matches!(broken.as_slice(), [message] if message.contains(first.as_str())),
+        "{broken:?}"
+    );
+    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+    check_native_redecode(&encoded(&ir));
+    for parameter in &mut ir.design.parameters {
+        if parameter.id == *first {
+            parameter.value = None;
+        }
+    }
+    let plan = FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .expect("parametric FCStd plan");
+    let broken = losses_of(plan.report(), "dependency.cycle-broken");
+    let other = ids.iter().max().unwrap();
+    assert!(
+        matches!(broken.as_slice(), [message] if message.contains(other.as_str())),
         "{broken:?}"
     );
     assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());

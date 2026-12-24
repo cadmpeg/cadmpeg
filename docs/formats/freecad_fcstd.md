@@ -675,9 +675,13 @@ or by label. A path whose component is a link property goes on at the linked obj
 of a quantity in the unit in which FreeCAD stores it: `mm`, `kg`, `deg`, `s`, and their powers.
 
 A property takes a number without a unit in the stored unit of its quantity. An integer property
-takes the result rounded to an integer. CADIR decision: the neutral expression states each of these
-conversions (`$0 * 1[mm]`, `$0 / 1[mm]`, `round($0 / 3[mm])`). A formula whose neutral form does not
-agree with the kind of its parameter or of one of its operands stays the source's text.
+takes the result rounded to an integer, and a Boolean property is true where that integer is not 0.
+CADIR decision: the neutral expression states each of these conversions (`$0 * 1[mm]`, `$0 / 1[mm]`,
+`round($0 / 3[mm])`, `round($0) != 0`). A formula whose neutral form does not agree with the kind of
+its parameter or of one of its operands stays the source's text, and so does a formula of an integer
+property whose stored value no double holds. CADIR decision: the reader parses a formula of at most
+1024 tokens and 64 nesting levels. A longer or deeper formula of a property stays the source's text
+without references, and its parameter emits `parameter.dependency-dropped`.
 
 Spreadsheet sheets are equation-tree nodes. Every persisted used cell becomes an ordered design
 parameter whose identity includes its sheet and address. Address and alias remain separate;
