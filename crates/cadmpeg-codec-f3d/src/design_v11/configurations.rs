@@ -730,6 +730,21 @@ fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<
         ) == record.overrides
 }
 
+/// `record` and the configurations of its scope that it inherits from, nearest
+/// first. A parent of another scope ends the chain.
+pub(crate) fn chain<'a>(
+    record: &'a DesignConfiguration,
+    records: &BTreeMap<&ConfigurationId, &'a DesignConfiguration>,
+) -> Vec<&'a DesignConfiguration> {
+    let mut levels = record.chain(|id| records.get(id).copied()).levels;
+    let own = levels
+        .iter()
+        .take_while(|level| level.scope == record.scope)
+        .count();
+    levels.truncate(own);
+    levels
+}
+
 /// The overrides that the first configuration of `chain` resolves: each
 /// value its own where it states one, else the nearest of the others'
 /// (cadir-v11.md §5.11, Resolution).
@@ -809,12 +824,7 @@ fn overlay(
         None,
         &mut Omitted::default(),
     );
-    let chain = record
-        .chain(|id| input.records.get(id).copied())
-        .levels
-        .into_iter()
-        .take_while(|level| level.scope == record.scope)
-        .collect::<Vec<_>>();
+    let chain = chain(record, input.records);
     let resolved = resolved(&chain);
     let path = |field: &str| format!("design.configurations[{}].{field}", record.id);
     if stored.name.clone().and_then(NonBlankString::new) != record.name {

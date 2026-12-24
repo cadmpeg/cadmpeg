@@ -1193,7 +1193,7 @@ pub(super) fn check_occurrence_creators(index: &DesignRecords<'_>, findings: &mu
         for (at, &(first, first_place)) in placements.iter().enumerate() {
             for &(second, second_place) in &placements[at + 1..] {
                 if (!first_place || !second_place)
-                    && order_between(index, first, second) == Some(None)
+                    && order_between(index, first, second) == CommonOrder::Unordered
                 {
                     error(
                         findings,
@@ -1214,8 +1214,11 @@ pub(super) fn check_occurrence_creators(index: &DesignRecords<'_>, findings: &mu
             let shared = namers.iter().any(|(other, namer, _)| {
                 other != combine
                     && (*namer != Namer::Placement
-                        || order_between(index, combine, other)
-                            .is_some_and(|order| order != Some(Ordering::Less)))
+                        || matches!(
+                            order_between(index, combine, other),
+                            CommonOrder::Unordered
+                                | CommonOrder::Ordered(Ordering::Equal | Ordering::Greater)
+                        ))
             });
             if shared {
                 error(
@@ -1299,13 +1302,24 @@ fn container_chain<'a>(index: &DesignRecords<'a>, feature: &str) -> Option<Vec<(
     None
 }
 
-/// The order of `first` and `second` in their innermost common container
-/// (§5.3): `Some(None)` where they have none and where it is unordered.
-/// `None` where the chain of either is not known, and where that container
-/// states no order.
-fn order_between(index: &DesignRecords<'_>, first: &str, second: &str) -> Option<Option<Ordering>> {
-    let first = container_chain(index, first)?;
-    let second = container_chain(index, second)?;
+/// What the innermost common container of two features states about their
+/// order (§5.3).
+#[derive(PartialEq, Eq)]
+enum CommonOrder {
+    /// It is ordered.
+    Ordered(Ordering),
+    /// It is unordered, or the features have none.
+    Unordered,
+    /// It states no order, or the containers above a feature are not known.
+    Unknown,
+}
+
+/// The order of `first` and `second`.
+fn order_between(index: &DesignRecords<'_>, first: &str, second: &str) -> CommonOrder {
+    let chains = container_chain(index, first).zip(container_chain(index, second));
+    let Some((first, second)) = chains else {
+        return CommonOrder::Unknown;
+    };
     let common = first.iter().find_map(|(container, at)| {
         second
             .iter()
@@ -1313,12 +1327,12 @@ fn order_between(index: &DesignRecords<'_>, first: &str, second: &str) -> Option
             .map(|(_, other_at)| (*container, at.cmp(other_at)))
     });
     let Some((container, order)) = common else {
-        return Some(None);
+        return CommonOrder::Unordered;
     };
-    match index.containers.get(container)? {
-        Container::Ordered { .. } => Some(Some(order)),
-        Container::Unordered { .. } => Some(None),
-        Container::Unstated { .. } => None,
+    match index.containers.get(container) {
+        Some(Container::Ordered { .. }) => CommonOrder::Ordered(order),
+        Some(Container::Unordered { .. }) => CommonOrder::Unordered,
+        Some(Container::Unstated { .. }) | None => CommonOrder::Unknown,
     }
 }
 

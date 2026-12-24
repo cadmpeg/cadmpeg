@@ -15,7 +15,7 @@ use cadmpeg_ir::design::evaluation::{Evaluation, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
-use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::design::refs::{Evaluated, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
@@ -704,6 +704,7 @@ mod tests {
         Neutral, Node,
     };
     use cadmpeg_ir::design::ids::{ArrangementId, ContainerId, EvaluationId};
+    use cadmpeg_ir::design::refs::Member;
     use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor};
     use cadmpeg_ir::report::Severity;
     use cadmpeg_ir::scalar::FiniteReal;

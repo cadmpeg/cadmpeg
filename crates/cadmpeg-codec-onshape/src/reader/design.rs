@@ -11,8 +11,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::json;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
@@ -21,7 +19,7 @@ use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::options::{BodyForm, NativeOption, NativeOptions};
-use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
@@ -1097,15 +1095,6 @@ fn install_scope(
         ..DesignScope::new(definition.clone())
     });
     Ok(built)
-}
-
-/// Adds the record that `row` states.
-fn push<T: serde::de::DeserializeOwned>(arena: &mut Vec<T>, row: Value) -> Result<(), String> {
-    arena.push(
-        json::from_value(row)
-            .map_err(|e| format!("the resolved construction is not supported yet ({e})"))?,
-    );
-    Ok(())
 }
 
 /// The Part Studio's root definition, stated where the STEP export states

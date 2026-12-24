@@ -17,7 +17,7 @@ use cadmpeg_ir::CadIr;
 use super::columns::Columns;
 use super::{Destinations, Written};
 use crate::design::configurations::{root_document, CellValue, Configuration};
-use crate::design_v11::configurations::agree;
+use crate::design_v11::configurations::{agree, chain};
 use crate::design_v11::parameters::formula::Vocabulary;
 use crate::ids::{neutral_configuration_id, neutral_parameter_id_parts};
 use crate::loss::F3dLossCode;
@@ -554,11 +554,8 @@ impl<'a> Destination<'a> {
             if (active.get(&actual.scope) == Some(&&actual.id)) != expected.active {
                 missing.push(format!("{path}: expected active state {}", expected.active));
             }
-            let description = authored_row
-                .chain(|id| authored.get(id).copied())
-                .levels
+            let description = chain(authored_row, &authored)
                 .iter()
-                .take_while(|level| level.scope == authored_row.scope)
                 .filter_map(|level| level.overrides.definitions.get(&authored_row.scope))
                 .any(|fields| fields.description.is_some());
             if !expected.active {

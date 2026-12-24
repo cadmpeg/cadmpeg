@@ -233,7 +233,7 @@ impl BaseChain {
         Self {
             base,
             limit,
-            room: limit.checked_sub(length).unwrap_or_default(),
+            room: limit - length.min(limit),
         }
     }
 

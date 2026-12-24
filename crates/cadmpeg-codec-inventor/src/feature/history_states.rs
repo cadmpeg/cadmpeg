@@ -9,6 +9,7 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::ControlFlow;
 
 use cadmpeg_asm::history::{
     archived_active_record_count, decode_record_archive_with_frames,
@@ -926,8 +927,7 @@ impl<'a> Closed<'a> {
     ) -> Result<Walked, CodecError> {
         let mut ordinals = (0..self.views.len()).rev();
         let mut cut = Ok(());
-        // discarded-value: the state index of the chain shows that the walk closes.
-        let _ = walk_entity_versions_until(
+        let end = walk_entity_versions_until(
             &self.views,
             self.active_count,
             &self.archived_ids,
@@ -943,6 +943,11 @@ impl<'a> Closed<'a> {
                 });
                 cut.is_ok() && ordinal > oldest
             },
+        );
+        debug_assert_ne!(
+            end,
+            ControlFlow::Continue(false),
+            "the state index shows that the walk closes"
         );
         match cut {
             Ok(()) => Ok(Walked::All),
