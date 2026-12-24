@@ -603,16 +603,26 @@ fn a_swift_tolerance_without_a_read_magnitude_keeps_the_rest() {
     }
 }
 
-/// The applied datum of the first datum collection of the position of `root`.
-fn applied_datum(root: &mut Entity) -> &mut Entity {
+/// The datum feature of `root`.
+fn datum_feature(root: &mut Entity) -> &mut Entity {
+    root.annotations.entities.first_mut().expect("datum")
+}
+
+/// The datum collections of the position of `root`.
+fn collections(root: &mut Entity) -> &mut Vec<super::RelatedObject> {
     let position = root.annotations.entities.get_mut(1).expect("position");
-    let collection = position.related.first_mut().expect("collection");
-    &mut collection
-        .entity
-        .related
-        .first_mut()
-        .expect("applied datum")
-        .entity
+    &mut position.related
+}
+
+/// The applied datum of `collection`.
+fn applied_datum(collection: &mut super::RelatedObject) -> &mut Entity {
+    let applied = collection.entity.related.first_mut();
+    &mut applied.expect("applied datum").entity
+}
+
+/// Makes the first reference of `section` name `id`.
+fn retarget(section: &mut ObjectSection, id: &str) {
+    section.references.first_mut().expect("reference").id = id.into();
 }
 
 #[test]
@@ -620,37 +630,37 @@ fn a_swift_tolerance_with_an_unread_datum_transfers_without_a_datum_system() {
     type Change = fn(&mut Entity);
     let changes: [(&str, Change); 6] = [
         ("the datum has no target", |root| {
-            root.annotations.entities[0].features.references[0].id = " ".into();
+            retarget(&mut datum_feature(root).features, " ");
         }),
         ("the datum is suppressed", |root| {
-            root.annotations.entities[0]
+            datum_feature(root)
                 .integers
                 .insert("IsSuppressed".into(), 1);
         }),
         ("no datum has the identity", |root| {
-            applied_datum(root).annotations.references[0].id = "A99".into();
+            let primary = collections(root).first_mut().expect("collection");
+            retarget(&mut applied_datum(primary).annotations, "A99");
         }),
         ("one member of a common datum", |root| {
-            let mut second = applied_datum(root).clone();
-            second.annotations.references[0].id = "A99".into();
-            root.annotations.entities[1].related[0]
-                .entity
-                .related
-                .push(super::RelatedObject {
-                    name: "SubAnnotation1".into(),
-                    class: "PrizMetrik.GdtAnalysis.GdtAppliedDatum".into(),
-                    entity: second,
-                });
+            let primary = collections(root).first_mut().expect("collection");
+            let mut second = applied_datum(primary).clone();
+            retarget(&mut second.annotations, "A99");
+            primary.entity.related.push(super::RelatedObject {
+                name: "SubAnnotation1".into(),
+                class: "PrizMetrik.GdtAnalysis.GdtAppliedDatum".into(),
+                entity: second,
+            });
         }),
         ("two primary collections", |root| {
-            let second = root.annotations.entities[1].related[0].clone();
-            root.annotations.entities[1].related.push(second);
+            let collections = collections(root);
+            collections.extend_from_within(..1);
         }),
         ("the secondary datum", |root| {
-            let mut secondary = root.annotations.entities[1].related[0].clone();
+            let collections = collections(root);
+            collections.extend_from_within(..1);
+            let secondary = collections.last_mut().expect("collection");
             secondary.name = "SecondaryDatums".into();
-            secondary.entity.related[0].entity.annotations.references[0].id = "A99".into();
-            root.annotations.entities[1].related.push(secondary);
+            retarget(&mut applied_datum(secondary).annotations, "A99");
         }),
     ];
     for (name, change) in changes {
