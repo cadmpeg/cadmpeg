@@ -55,26 +55,6 @@ pub(crate) fn picked_sketch(selection: &OrderedSelection) -> PickTarget {
     pick.target.clone()
 }
 
-/// Serializes a `PSMclustertable` stream assigning `cids` to `PSMcluster0`.
-pub(crate) fn cluster_table(cids: &[u32]) -> Vec<u8> {
-    let mut out = b"clst".to_vec();
-    out.extend_from_slice(&1_u32.to_le_bytes());
-    out.extend_from_slice(&16_u32.to_le_bytes());
-    let mut name: Vec<u16> = "PSMcluster0".encode_utf16().collect();
-    name.push(0);
-    out.extend_from_slice(&u32::try_from(name.len() * 2).unwrap().to_le_bytes());
-    out.push(1);
-    out.extend_from_slice(&0_u16.to_le_bytes());
-    out.extend_from_slice(&u32::try_from(cids.len()).unwrap().to_le_bytes());
-    for &cid in cids {
-        out.extend_from_slice(&cid.to_le_bytes());
-    }
-    for unit in name {
-        out.extend_from_slice(&unit.to_le_bytes());
-    }
-    out
-}
-
 /// Decodes the Solid Edge document `bytes`.
 pub(crate) fn decode(bytes: Vec<u8>) -> DecodeResult {
     SolidEdgeCodec
@@ -1694,8 +1674,8 @@ pub(crate) use spline_edge::spline_edge_record;
 mod container;
 use container::name;
 pub(crate) use container::{
-    compound, compound_with, property_set, property_set_of_form, with_cluster, RecordValue,
-    ASSEMBLY, FAMILY, OTHER, PART, SHEET_METAL,
+    cluster_table, compound, compound_with, property_set, property_set_of_form, with_cluster,
+    RecordValue, ASSEMBLY, FAMILY, OTHER, PART, SHEET_METAL,
 };
 
 mod navigator;

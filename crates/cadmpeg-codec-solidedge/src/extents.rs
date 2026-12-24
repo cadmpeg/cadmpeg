@@ -445,7 +445,7 @@ fn end_pick(
     end_operand: &Object<'_>,
     keys: &BTreeMap<u32, BodyId>,
 ) -> (Picked, Option<LossNote>) {
-    let (name, witness, resolved, note) = if let Some(key) =
+    let (native, witness, resolved, note) = if let Some(key) =
         crate::proxy::picked_body(end_operand.bytes)
     {
         let body = keys.get(&key);
@@ -461,7 +461,7 @@ fn end_pick(
                 ))
         };
         (
-            key,
+            cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(key)]),
             None,
             body.map(|body| vec![EntityRef::Body(body.clone())]),
             Some(note),
@@ -479,14 +479,26 @@ fn end_pick(
             SolidEdgeLossCode::FeatureSelectionUnread
                 .note(format!("feature object {:#x}: {reason}", object.id))
         });
-        (end_operand.id, witness, None, note)
+        let value = crate::proxy::single_face_moniker(end_operand.bytes).map_or_else(
+            || {
+                cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(
+                    end_operand.id,
+                )])
+            },
+            |raw| {
+                cadmpeg_ir::design::names::NativeNameValue::Bytes(
+                    cadmpeg_ir::design::names::Base64Bytes(raw.to_vec()),
+                )
+            },
+        );
+        (value, witness, None, note)
     };
     let pick = Picked {
         target: PickTarget::Native { within: None },
         context: None,
         native: Some(cadmpeg_ir::design::names::NativeName {
             codec: cadmpeg_ir::codec_id!("solidedge"),
-            value: cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(name)]),
+            value: native,
         }),
         domain: None,
         witness,

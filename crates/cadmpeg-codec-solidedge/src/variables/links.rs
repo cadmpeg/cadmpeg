@@ -31,7 +31,7 @@ use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{extrusion_profiles, LOFT_SECTION_STRIDE};
 
-const EPS_LINK: f64 = 1e-9;
+pub(super) const EPS_LINK: f64 = 1e-9;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FeatureClassKind {

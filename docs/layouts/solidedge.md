@@ -399,6 +399,206 @@ Unstated regions:
 
 - `0..10` (10 B): §5.2 states no field before the centre x.
 
+## `keypoint_2d`
+
+Spec §5.5 · layout: byte offsets · size: 46 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `first` | `u32` | little | spec | \| 8 \| `u32` identifier of the first curve \| |
+| 12 | 4 | `second` | `u32` | little | spec | \| 12 \| `u32` identifier of the second curve \| |
+| 34 | 4 | `first_selector` | `u32` | little | spec | \| 34 \| `u32` keypoint selector on the first curve \| |
+| 42 | 4 | `second_selector` | `u32` | little | spec | \| 42 \| `u32` keypoint selector on the second curve \| |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `16..34` (18 B): Sub-indices and flags before the first keypoint selector.
+- `38..42` (4 B): Sub-index between the two keypoint selectors.
+
+## `point_on_2d`
+
+Spec §5.5 · layout: byte offsets · size: 34 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `point_owner` | `u32` | little | spec | \| 8 \| `u32` identifier of the curve whose keypoint lies on the other curve \| |
+| 12 | 4 | `curve` | `u32` | little | spec | \| 12 \| `u32` identifier of the host curve \| |
+| 30 | 4 | `point_selector` | `u32` | little | spec | \| 30 \| `u32` keypoint selector on the curve at offset 8 \| |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `16..30` (14 B): Sub-index and flags before the keypoint selector.
+
+## `align_2d`
+
+Spec §5.5 · layout: byte offsets · size: 74 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `ref_word` | `u32` | little | spec | \| 8 \| `u32` `0` \| · value `0` |
+| 12 | 4 | `first` | `u32` | little | spec | \| 12 \| `u32` identifier of the first curve \| |
+| 16 | 4 | `second` | `u32` | little | spec | \| 16 \| `u32` identifier of the second curve \| |
+| 46 | 4 | `first_selector` | `u32` | little | spec | \| 46 \| `u32` keypoint selector on the first curve \| |
+| 54 | 4 | `second_selector` | `u32` | little | spec | \| 54 \| `u32` keypoint selector on the second curve \| |
+| 58 | 8 | `dir_x` | `f64` | little | spec | \| 58 \| `f64` reference direction x \| |
+| 66 | 8 | `dir_y` | `f64` | little | spec | \| 66 \| `f64` reference direction y \| |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `20..46` (26 B): Sub-indices and flags before the first keypoint selector.
+- `50..54` (4 B): Sub-index between the two keypoint selectors.
+
+## `intersect_2d`
+
+Spec §5.5 · layout: byte offsets · size: 38 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `target` | `u32` | little | spec | \| 8 \| `u32` identifier of the curve that holds the keypoint \| |
+| 12 | 4 | `first_curve` | `u32` | little | spec | \| 12 \| `u32` identifier of the first intersecting curve \| |
+| 16 | 4 | `second_curve` | `u32` | little | spec | \| 16 \| `u32` identifier of the second intersecting curve \| |
+| 34 | 4 | `target_selector` | `u32` | little | spec | \| 34 \| `u32` keypoint selector on the curve at offset 8 \| |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `20..34` (14 B): Sub-indices and flags before the keypoint selector.
+
+## `orientation_2d`
+
+Spec §5.5 · layout: byte offsets · size: 38 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `entity` | `u32` | little | spec | \| 8 \| `u32` identifier of the line \| |
+| 12 | 4 | `ref_entity` | `u32` | little | spec | \| 12 \| `u32` reference entity identifier (`0` for the sketch axes) \| |
+| 22 | 8 | `dir_x` | `f64` | little | spec | \| 22 \| `f64` reference direction x \| |
+| 30 | 8 | `dir_y` | `f64` | little | spec | \| 30 \| `f64` reference direction y \| |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `16..22` (6 B): Flags before the reference direction vector.
+
+## `pair_relation_2d`
+
+Spec §5.5 · layout: byte offsets · size: 22 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `first` | `u32` | little | spec | \| 8 \| `u32` identifier of the first curve \| |
+| 12 | 4 | `second` | `u32` | little | spec | \| 12 \| `u32` identifier of the second curve \| |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `16..22` (6 B): Flags after the two curve identifiers.
+
+## `fix_2d`
+
+Spec §5.5 · layout: byte offsets · size: 30 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `entity` | `u32` | little | spec | \| 8 \| `u32` identifier of the fixed curve \| |
+| 12 | 18 | `tail` | `bytes[18]` | little | spec | \| 12 \| 18-byte whole-entity selector \| |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+
+## `fillet_cns_2d`
+
+Spec §5.5 · layout: byte offsets · size: 62 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `first` | `u32` | little | spec | \| 8 \| `u32` identifier of the first curve \| |
+| 12 | 4 | `arc` | `u32` | little | spec | \| 12 \| `u32` identifier of the fillet arc \| |
+| 16 | 4 | `second` | `u32` | little | spec | \| 16 \| `u32` identifier of the second curve \| |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `20..62` (42 B): Flags and endpoint selectors after the three curve identifiers.
+
+## `offset_cns_2d`
+
+Spec §5.5 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `count` | `u32` | little | spec | where `N` is the pair |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+
+## `sketch_dim_header`
+
+Spec §5.5 · layout: byte offsets · size: 13 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 1 | `kind` | `u8` | little | spec | \| 8 \| `u8` dimension kind \| |
+| 11 | 1 | `orientation` | `u8` | little | spec | \| 11 \| `u8` linear orientation flags |
+| 12 | 1 | `radial_flag` | `u8` | little | spec | \| 12 \| `u8` radial-difference flag |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `9..11` (2 B): Header bytes between the kind byte and the linear orientation flags.
+
+## `sketch_dim_operand`
+
+Spec §5.5 · layout: byte offsets · size: 38 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `entity` | `u32` | little | spec | \| 0 \| `u32` identifier of the referenced curve \| |
+| 26 | 4 | `selector` | `u32` | little | spec | \| 26 \| `u32` keypoint selector on the curve |
+
+Unstated regions:
+
+- `4..26` (22 B): Type code, curve parameter and sub-indices before the selector.
+- `30..38` (8 B): Trailing words in the operand entry.
+
 ## `double_value`
 
 Spec §6.1 · layout: byte offsets · size: 16 B
@@ -633,36 +833,77 @@ Unstated regions:
 - `0..92` (92 B): §8.2 states no field before the seed count.
 - `100..329` (229 B): Offsets after the seed list move with the seed count c. §8.2 states the copy list identifier at 106 + 4·c and the mirror plane identifier at 325 + 4·c. §8.3 states the function name length at 232 + 4·c.
 
+## `dummy_fast_pattern_slots`
+
+Spec §8.1 · layout: byte offsets · size: 72 B
+
+Offsets start after the counted function name JMGroupDummyFastPatternFunction including its zero byte.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 32 | 4 | `carrier_tag` | `u32` | little | spec | \| 32 \| `u32` `0x10` \| · value `16` |
+| 36 | 4 | `carrier_mark` | `u32` | little | spec | \| 36 \| `u32` `0x80000000` \| · value `2147483648` |
+| 40 | 4 | `carrier` | `u32` | little | spec | \| 40 \| `u32` identifier of the carrier `CLSID_JMPart` |
+| 60 | 4 | `seed_tag` | `u32` | little | spec | \| 60 \| `u32` `0x10` \| · value `16` |
+| 64 | 4 | `seed_mark` | `u32` | little | spec | \| 64 \| `u32` `0x80000000` \| · value `2147483648` |
+| 68 | 4 | `seed` | `u32` | little | spec | \| 68 \| `u32` identifier of the seed feature \| |
+
+Unstated regions:
+
+- `0..32` (32 B): Self reference triple and GUID.
+- `44..60` (16 B): Carrier reference GUID.
+
 ## `smart_pattern_group`
 
 Spec §8.3 · layout: byte offsets · size: 56 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/features/unlisted.rs`
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 40 | 4 | `occurrence_count` | `u32` | little | spec | \| 40 \| `u32` occurrence count `n` \| |
+| 40 | 4 | `occurrence_count` | `u32` | little | spec | \| 40 \| `u32` occurrence count `n` (`n >= 2`) \| |
+| 44 | 12 | `header` | `u32[3]` | little | spec | \| 44 \| three `u32` header words: `1`, `0`, `1` \| |
 
 Unstated regions:
 
 - `0..40` (40 B): §8.3 states no field before the occurrence count.
-- `44..56` (12 B): §8.3 states no field between the occurrence count and the first occurrence entry.
 
-## `pattern_result_group`
+## `smart_pattern_driver`
 
-Spec §8.3 · layout: byte offsets · size: 60 B
+Spec §8.3 · layout: byte offsets · size: 72 B
+
+Offsets start after the counted function name JMSmartPatternFunction including its zero byte.
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/features/unlisted.rs`
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 56 | 4 | `name_length` | `u32` | little | spec | \| 56 \| `u32` byte count `L` of the name of the result group, with its zero byte \| |
+| 68 | 4 | `driver` | `u32` | little | spec | \| 68 \| `u32` identifier of the pattern driver |
 
 Unstated regions:
 
-- `0..56` (56 B): §8.3 states no field before the name of the result group.
+- `0..68` (68 B): Other slots after the function name are not read.
+
+## `pattern_result_group`
+
+Spec §8.3 · layout: byte offsets · size: 56 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 40 | 4 | `entry_count` | `u32` | little | spec | \| 40 \| `u32` entry count `m` \| |
+| 44 | 12 | `header` | `u32[3]` | little | spec | \| 44 \| three `u32` header words: `1`, `1`, `1` \| |
+
+Unstated regions:
+
+- `0..40` (40 B): §8.3 states no field before the entry count.
 
 ## `reference_plane`
 
@@ -3153,6 +3394,25 @@ Unstated regions:
 
 - `0..12` (12 B): Object frame and flag word.
 - `34..44` (10 B): The zero byte of the name, then bytes that §4.1 does not state.
+
+## `procedure_owner`
+
+Spec §4.1 · layout: byte offsets · size: 63 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features/unlisted.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 12 | 4 | `name_length` | `u32` | little | spec | \| 12 \| `u32` `10`, the byte count of the name with its zero byte \| · value `10` |
+| 16 | 9 | `name` | `bytes[9]` | little | spec | \| 16 \| ASCII `PROCEDURE` and one zero byte \| · value `"PROCEDURE"` |
+| 58 | 1 | `form` | `u8` | little | spec | \| 58 \| `u8` `3` \| · value `3` |
+| 59 | 4 | `entry_count` | `u32` | little | spec | \| 59 \| `u32` count `N` of procedural entries \| |
+
+Unstated regions:
+
+- `0..12` (12 B): Object frame and flag word.
+- `25..58` (33 B): The zero byte of the name, then bytes that §4.1 does not state.
 
 ## `part_owner_rollback`
 

@@ -12,11 +12,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     AddOp, Expression, ExpressionDialect, ExpressionToken, MulOp, Neutral, Node, UnaryOp,
 };
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ops::sketch::SketchRelation;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
@@ -38,6 +39,7 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{self, Cluster, TypeTable};
+use crate::sketches::{constraint_id, sketch_profile_id};
 
 const NAME_MANAGER_CLASSES: [&str; 2] = ["Name Manager object", "CLSID_JNameMgr"];
 const ASSOC_RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
@@ -253,6 +255,7 @@ fn project_from_cluster(
     let Some(dialect) = NonBlankString::new("solidedge").map(ExpressionDialect::Native) else {
         return Ok(());
     };
+    let mut dim_links = BTreeMap::new();
     let mut emitted = false;
     for item in kept {
         ctx.charge_entities(1, "project Solid Edge parameter")?;
@@ -274,6 +277,19 @@ fn project_from_cluster(
             }
             None => build_literal_expression(item.read.as_ref(), def_units.as_ref(), &dialect),
         };
+        if let Some(read) = &item.read {
+            let is_jdim = cluster
+                .object(item.entry.object_id)
+                .and_then(|object| types.class_name(object.form, object.flags))
+                .is_some_and(|class| DIMENSION_CLASSES.contains(&class));
+            if is_jdim {
+                if let Some(ValueKind::Quantity(qty @ (Quantity::LENGTH | Quantity::ANGLE))) =
+                    read.kind
+                {
+                    dim_links.insert(item.entry.object_id, (item.id.clone(), qty, read.value));
+                }
+            }
+        }
         ir.design.parameters.push(DesignParameter {
             id: item.id,
             scope: definition.clone(),
@@ -298,6 +314,7 @@ fn project_from_cluster(
         ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
         ensure_scope(ir, definition);
         links::link_feature_inputs(cluster, types, &existing_features, &by_oid, ir, losses);
+        link_sketch_dimensions(&existing_features, &dim_links, ir);
     }
     Ok(())
 }
@@ -507,7 +524,10 @@ fn read_dimension_value(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<ReadVal
     let kind_byte = *bytes.get(jdim_kind_header::KIND)?;
     let primary = crate::dimension::value(bytes);
     let tail = parse_jdim_tail(ctx, bytes);
-    let raw = primary.or_else(|| tail.as_ref().map(|(value, _)| *value))?;
+    let raw = match kind_byte {
+        4 | 5 => tail.as_ref().map(|(value, _)| *value).or(primary)?,
+        _ => primary.or_else(|| tail.as_ref().map(|(value, _)| *value))?,
+    };
     if !raw.is_finite() {
         return None;
     }
@@ -527,7 +547,10 @@ fn read_dimension_value(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<ReadVal
 
 /// Reads the trailing `(f64 value, 0x01 0x00 <kind> <flags>, optional UTF-16LE
 /// strings, zero tail)` block of a `CLSID_JDim` object.
-fn parse_jdim_tail(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<(f64, Option<String>)> {
+pub(crate) fn parse_jdim_tail(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+) -> Option<(f64, Option<String>)> {
     let len = bytes.len();
     if len >= 12 {
         let mpos = len - 4;
@@ -1266,6 +1289,87 @@ impl Parser<'_> {
 }
 
 mod links;
+
+/// Binds each sketch dimension constraint whose member object identifier
+/// matches a named `CLSID_JDim` parameter in the same scope when its literal
+/// quantity and value agree.
+fn link_sketch_dimensions(
+    scope_features: &BTreeSet<FeatureId>,
+    links: &BTreeMap<u32, (ParameterId, Quantity, f64)>,
+    ir: &mut CadIr,
+) {
+    if links.is_empty() {
+        return;
+    }
+    let scope_sketches: BTreeMap<_, u32> = ir
+        .design
+        .sketches
+        .iter()
+        .filter(|sketch| scope_features.contains(&sketch.owner))
+        .filter_map(|sketch| sketch_profile_id(&sketch.id).map(|oid| (sketch.id.clone(), oid)))
+        .collect();
+    if scope_sketches.is_empty() {
+        return;
+    }
+    for constraint in &mut ir.design.sketch_constraints {
+        if constraint.name.is_some() {
+            continue;
+        }
+        let Some(&profile) = scope_sketches.get(&constraint.sketch) else {
+            continue;
+        };
+        let Some((_, key)) = constraint.id.as_str().rsplit_once('#') else {
+            continue;
+        };
+        let Some((profile_s, member_s)) = key.split_once('-') else {
+            continue;
+        };
+        let (Ok(id_profile), Ok(member)) = (profile_s.parse::<u32>(), member_s.parse::<u32>())
+        else {
+            continue;
+        };
+        if id_profile != profile || constraint.id != constraint_id(profile, member) {
+            continue;
+        }
+        let Some((param_id, qty, param_val)) = links.get(&member) else {
+            continue;
+        };
+        let tol = links::EPS_LINK * param_val.abs().max(1.0);
+        match (&mut constraint.relation, *qty) {
+            (
+                SketchRelation::Distance {
+                    value: value @ Dimension::Literal(_),
+                    ..
+                }
+                | SketchRelation::Radial {
+                    value: value @ Dimension::Literal(_),
+                    ..
+                },
+                Quantity::LENGTH,
+            ) => {
+                if let Dimension::Literal(len) = *value {
+                    if (len.get() - param_val).abs() <= tol {
+                        *value = Dimension::Parameter(param_id.clone());
+                    }
+                }
+            }
+            (
+                SketchRelation::Angle {
+                    value: value @ Dimension::Literal(_),
+                    ..
+                },
+                Quantity::ANGLE,
+            ) => {
+                if let Dimension::Literal(ang) = *value {
+                    if (ang.get() - param_val).abs() <= tol {
+                        *value = Dimension::Parameter(param_id.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests;

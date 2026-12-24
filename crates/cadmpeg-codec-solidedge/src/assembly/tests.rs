@@ -1290,6 +1290,7 @@ fn non_assembly_cluster_with_sites_and_no_collection_adds_no_occurrence_warning(
     let result = decode(document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", types),
         (
             "JSite10/\u{1}Ole",
@@ -1319,6 +1320,7 @@ fn non_assembly_cluster_with_sites_and_no_collection_adds_no_occurrence_warning(
     let with_ref = decode(document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", types),
         (
             "JSite10/\u{1}Ole",
