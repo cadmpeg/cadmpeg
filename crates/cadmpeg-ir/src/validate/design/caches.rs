@@ -14,13 +14,13 @@ pub(super) mod constructions;
 mod placements;
 mod sketches;
 
-use super::dimensions::{from_cache, Bound};
+use super::dimensions::from_cache;
 use super::parameters::cache_in;
 use super::parameters::references;
 use super::records::DesignRecords;
 use super::Held;
 use crate::design::configuration::DesignConfiguration;
-use crate::design::dimension::{Dimension, ParameterRef, RefTarget};
+use crate::design::dimension::{Bound, Dimension, ParameterRef, RefTarget};
 use crate::design::edit::{cache_value, evaluate, Value};
 use crate::design::expr::{Expression, Node};
 use crate::design::feature::FeatureOperation;

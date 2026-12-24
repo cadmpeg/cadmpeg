@@ -52,6 +52,20 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
             else {
                 panic!("body order")
             };
+            // The Body lists the primitive before what it is attached to, and
+            // builds it after.
+            let expected_members = match variant {
+                'b' if version == "0.21.2" => &["Sketch", "SketchDatumPoint", "AdditiveBox"][..],
+                'b' => &["Sketch", "AdditiveBox"][..],
+                'd' if version == "0.21.2" => &[
+                    "DatumPlane",
+                    "Sketch",
+                    "SketchDatumPoint",
+                    "AdditiveCylinder",
+                ][..],
+                'd' => &["DatumPlane", "Sketch", "AdditiveCylinder"][..],
+                _ => &["AdditiveBox"][..],
+            };
             let expected_group = match variant {
                 'a' | 'c' => &["AdditiveBox"][..],
                 'b' if version == "0.21.2" => &["AdditiveBox", "Sketch", "SketchDatumPoint"][..],
@@ -65,7 +79,7 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
                 'd' => &["DatumPlane", "Sketch", "AdditiveCylinder"][..],
                 _ => panic!("unexpected branch"),
             };
-            let actual_group = members
+            let actual_members = members
                 .iter()
                 .map(|member| {
                     let member = cadmpeg_core::serde_erase::json::to_value(member).unwrap();
@@ -79,27 +93,15 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
                 })
                 .collect::<Vec<_>>();
             assert_eq!(
-                actual_group, expected_group,
-                "{version} F14{variant}: Body.Group"
+                actual_members, expected_members,
+                "{version} F14{variant}: Body members"
             );
-            let tip_index = expected_group
-                .iter()
-                .position(|name| *name == expected_tip)
-                .unwrap();
-            if tip_index + 1 == expected_group.len() {
-                assert!(
-                    rollback.is_none()
-                        || cadmpeg_core::serde_erase::json::to_value(rollback).unwrap()["kind"]
-                            == "end"
-                );
-            } else {
-                let rollback = cadmpeg_core::serde_erase::json::to_value(rollback).unwrap();
-                assert_eq!(rollback["kind"], "before");
-                assert_eq!(
-                    rollback["value"]["value"],
-                    format!("fcstd:design:feature#{}", expected_group[tip_index + 1])
-                );
-            }
+            assert_eq!(expected_members.last(), Some(&expected_tip));
+            assert!(
+                rollback.is_none()
+                    || cadmpeg_core::serde_erase::json::to_value(rollback).unwrap()["kind"]
+                        == "end"
+            );
             let native_properties = decoded
                 .ir()
                 .native

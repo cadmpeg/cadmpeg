@@ -24,7 +24,9 @@ use cadmpeg_ir::scalar::{
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
-use crate::records::node_type::{CIRCLE, CONE, CYLINDER, ELLIPSE, LINE, PLANE, SPHERE, TORUS};
+use crate::records::node_type::{
+    CIRCLE, CONE, CYLINDER, ELLIPSE, LINE, OFFSET_SURF, PLANE, SPHERE, SPUN_SURF, SWEPT_SURF, TORUS,
+};
 
 /// Largest departure of a cone's stored `sin² + cos²` from one.
 const EPS_CONE_HALF_ANGLE_IDENTITY: f64 = 1.0e-9;
@@ -36,14 +38,10 @@ const MILLIMETRES_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
 pub enum Analytic {
     /// A LINE, CIRCLE, or ELLIPSE.
     Curve(CurveGeometry),
-    /// A PLANE, CYLINDER, CONE, SPHERE, or TORUS.
-    Surface {
-        /// The surface, with a torus at the magnitude of its major radius.
-        geometry: SurfaceGeometry,
-        /// Whether a torus stores a negative major radius, which reverses
-        /// its parameter frame.
-        negative_major: bool,
-    },
+    /// A PLANE, CYLINDER, CONE, SPHERE, or TORUS. A TORUS that stores a
+    /// negative major radius is the torus at the magnitude of that radius
+    /// with its parameter frame reversed.
+    Surface(SurfaceGeometry),
 }
 
 /// The number of value fields of an analytic node type after `sense`.
@@ -130,12 +128,7 @@ fn analytic_fields(kind: u16, v: &[f64], half_angle: Angle) -> Option<Analytic> 
     };
     let length = |value: f64| value * MILLIMETRES_PER_METRE;
     let curve = |geometry| Some(Analytic::Curve(CurveGeometry::Solved(geometry)));
-    let surface = |geometry, negative_major| {
-        Some(Analytic::Surface {
-            geometry: SurfaceGeometry::Solved(geometry),
-            negative_major,
-        })
-    };
+    let surface = |geometry| Some(Analytic::Surface(SurfaceGeometry::Solved(geometry)));
     match kind {
         LINE => curve(SolvedCurveGeometry::Line(LineCurve::new(
             point()?,
@@ -154,49 +147,58 @@ fn analytic_fields(kind: u16, v: &[f64], half_angle: Angle) -> Option<Analytic> 
                 PositiveReal::new(MILLIMETRES_PER_METRE)?,
             )?,
         )),
-        PLANE => surface(
-            SolvedSurfaceGeometry::Plane(PlaneSurface::new(point()?, frame(&v[3..6], &v[6..9])?)),
-            false,
-        ),
-        CYLINDER => surface(
-            SolvedSurfaceGeometry::Cylinder(CylinderSurface::new(
+        PLANE => surface(SolvedSurfaceGeometry::Plane(PlaneSurface::new(
+            point()?,
+            frame(&v[3..6], &v[6..9])?,
+        ))),
+        CYLINDER => surface(SolvedSurfaceGeometry::Cylinder(CylinderSurface::new(
+            point()?,
+            frame(&v[3..6], &v[7..10])?,
+            PositiveLength::new(length(v[6]))?,
+        ))),
+        CONE => surface(SolvedSurfaceGeometry::Cone(ConeSurface::new(
+            point()?,
+            frame(&v[3..6], &v[9..12])?,
+            NonNegativeLength::new(length(v[6]))?,
+            PositiveReal::ONE,
+            half_angle,
+        ))),
+        SPHERE => surface(SolvedSurfaceGeometry::Sphere(SphereSurface::new(
+            point()?,
+            frame(&v[4..7], &v[7..10])?,
+            NonZeroLength::from(PositiveLength::new(length(v[3]))?),
+        ))),
+        TORUS => surface(SolvedSurfaceGeometry::Torus(
+            TorusSurface::with_parameter_frame_reversed(
                 point()?,
-                frame(&v[3..6], &v[7..10])?,
-                PositiveLength::new(length(v[6]))?,
-            )),
-            false,
-        ),
-        CONE => surface(
-            SolvedSurfaceGeometry::Cone(ConeSurface::new(
-                point()?,
-                frame(&v[3..6], &v[9..12])?,
-                NonNegativeLength::new(length(v[6]))?,
-                PositiveReal::ONE,
-                half_angle,
-            )),
-            false,
-        ),
-        SPHERE => surface(
-            SolvedSurfaceGeometry::Sphere(SphereSurface::new(
-                point()?,
-                frame(&v[4..7], &v[7..10])?,
-                NonZeroLength::from(PositiveLength::new(length(v[3]))?),
-            )),
-            false,
-        ),
-        TORUS => {
-            let negative_major = v[6].is_sign_negative();
-            surface(
-                SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
-                    point()?,
-                    frame(&v[3..6], &v[8..11])?,
-                    PositiveLength::new(length(v[6].abs()))?,
-                    NonZeroLength::from(PositiveLength::new(length(v[7]))?),
-                    negative_major,
-                )),
-                negative_major,
-            )
-        }
+                frame(&v[3..6], &v[8..11])?,
+                PositiveLength::new(length(v[6].abs()))?,
+                NonZeroLength::from(PositiveLength::new(length(v[7]))?),
+                v[6].is_sign_negative(),
+            ),
+        )),
+        _ => None,
+    }
+}
+
+/// Whether the neutral normal `∂u × ∂v` of a surface record of type `kind`
+/// is opposite the normal that the record states with its header sense.
+/// `spun_support` says whether the support chain of an `OFFSET_SURF` ends at a
+/// `SPUN_SURF`. Returns `None` for a type whose neutral surface does not take
+/// the header sense by this rule.
+///
+/// The neutral parameters of a `SPUN_SURF` transpose its stored parameters,
+/// and an offset takes the parameters of its support. The reversed parameter
+/// frame of a TORUS with a negative major radius states the stored normal.
+pub fn model_normal_reversed(
+    kind: u16,
+    header_reversed: bool,
+    spun_support: impl FnOnce() -> bool,
+) -> Option<bool> {
+    match kind {
+        PLANE | CYLINDER | CONE | SPHERE | TORUS | SWEPT_SURF => Some(header_reversed),
+        SPUN_SURF => Some(!header_reversed),
+        OFFSET_SURF => Some(header_reversed != spun_support()),
         _ => None,
     }
 }

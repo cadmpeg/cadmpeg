@@ -8,27 +8,26 @@ use super::extrusion_start::WalkedStartTags;
 use super::feature_sources::FeatureIndex;
 use super::is_class_token;
 use super::parameters::value_only_scalar_offset;
-use super::scalars::FeatureObjectNames;
+use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::selections::{
-    compact_child_prefix_at, compact_general_curve_ref_at, compact_heterogeneous_component_path,
-    compact_mixed_component_at, compact_mixed_component_path, compact_profile_general_curve_ref_at,
-    component_profile_source_at, component_reference_curve_path_at,
-    declared_general_curve_profile_prefix, identified_section_prefix_at,
-    is_component_vector_selector, is_component_vector_selector_for_role, section_profile_source_at,
-    sweep_section_source_at, COMPACT_EDGE_VECTOR_MARKER,
+    compact_heterogeneous_component_path, compact_mixed_component_at, compact_mixed_component_path,
+    component_profile_source_at, component_reference_curve_path_at, is_component_vector_selector,
+    is_component_vector_selector_for_role, COMPACT_EDGE_VECTOR_MARKER,
 };
+use super::sweeps::section;
 use crate::carchive::reader::{
     ForeignEntity, ForeignVertex, WalkedEndSpec, WalkedEndTarget, WalkedEntity,
 };
 use crate::carchive::rules::endspec::{up_to_vertex_handle_tail, POINT_BYTES};
 use crate::classification::{native_object_class, NativeClassKind};
-use crate::layout::extrusion_end_spec_header as end_spec;
+use crate::layout::{extrusion_end_spec_header as end_spec, mfc_new_class_header};
 use crate::loss::SldprtLossCode;
-use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
-use crate::sole::sole;
+use crate::records::{indexed_features, FeatureInputComponentPathEntry, FeatureInputLane};
+use crate::sole::{sole, unanimous};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 const EPS_TERMINATIONS_ENRICH_HISTORY_EXTRUSION_TERMINATIONS_E9: f64 = 1.0e-9;
 /// The largest departure from `1` of the length of a stored unit travel and
@@ -422,11 +421,10 @@ pub(crate) fn extrusion_end_specs(
                 )
             });
             let reversed = anchors.get(&record).filter(|_| sided).and_then(|anchors| {
-                let mut words = anchors
+                let words = anchors
                     .iter()
                     .map(|anchor| anchor.map(|anchor| anchor.reversed));
-                let first = words.next()??;
-                words.all(|word| word == Some(first)).then_some(first)
+                unanimous(words).flatten()
             });
             let outside = anchors.get(&record).is_some_and(|anchors| {
                 anchors
@@ -448,8 +446,12 @@ pub(crate) fn extrusion_end_specs(
                 .remove(&record)
                 .filter(|_| start == Some(super::extrusion_start::StartCondition::Offset))
                 .and_then(|offsets| common_start_offset(&offsets));
-            let start_face = start_faces.remove(&record).and_then(common);
-            let start_entity = start_entities.remove(&record).and_then(common);
+            let start_face = start_faces
+                .remove(&record)
+                .and_then(|faces| unanimous(faces).flatten());
+            let start_entity = start_entities
+                .remove(&record)
+                .and_then(|entities| unanimous(entities).flatten());
             let spec = EndSpec {
                 start,
                 termination,
@@ -474,11 +476,6 @@ fn end_specs(
     lanes: &[FeatureInputLane],
     walked: &WalkedStartTags,
 ) -> Result<EndSpecs, cadmpeg_core::CodecError> {
-    let mut features_by_id = HashMap::<&str, &crate::records::Feature>::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        // Preserve the first feature selected by the history-order lookup.
-        features_by_id.entry(feature.id.as_str()).or_insert(feature);
-    }
     let mut terminations = HashMap::<String, Vec<Option<Termination>>>::new();
     let mut anchors = HashMap::<String, Vec<Option<EndSpecAnchor>>>::new();
     let mut travels = HashMap::<String, Vec<Option<[f64; 3]>>>::new();
@@ -549,21 +546,16 @@ fn end_specs(
             };
             *grouped_blind.entry(owner.id.clone()).or_insert(0_usize) += 1;
         }
-        let objects = history_object_offsets(histories, lane);
+        let objects = FeatureObjects::new(histories, lane);
         let start_tokens =
             super::extrusion_start::start_tokens(&lane.native_payload, walked.lane(&lane.id));
-        for (index, (start, feature_id)) in objects.iter().enumerate() {
-            let Some(&feature) = features_by_id.get(feature_id.as_str()) else {
-                continue;
-            };
+        for feature in histories.iter().flat_map(|history| &history.features) {
             if !is_extrusion_end_spec_owner(feature) {
                 continue;
             }
+            let feature_id = &feature.id;
             let has_depth =
                 feature.parameters.contains_key("Depth") || feature.parameters.contains_key("D1");
-            let Ok(start) = usize::try_from(*start) else {
-                continue;
-            };
             // Cosmetic-thread children may be serialized between an extrusion
             // object and its end spec, and the dissected profile child that
             // immediately follows an extrusion holds its end spec. So may the
@@ -571,53 +563,22 @@ fn end_specs(
             // no end spec stands before it. Other following objects still
             // delimit the scan so a later feature cannot supply the
             // termination.
-            let bound = |past_profiles: bool| {
-                let mut dissected_child = true;
-                for (offset, next_id) in &objects[index + 1..] {
-                    if next_id == feature_id {
-                        continue;
-                    }
-                    let child = features_by_id
-                        .get(next_id.as_str())
-                        .is_some_and(|candidate| {
-                            native_object_class(
-                                candidate.input_class.as_deref().unwrap_or_default(),
-                            ) == NativeClassKind::CosmeticThread
-                                || (is_profile_feature_object(candidate)
-                                    && (past_profiles
-                                        || dissected_child
-                                            && is_dissected_profile_feature(candidate)))
-                        });
-                    dissected_child = false;
-                    if !child {
-                        return usize::try_from(*offset).unwrap_or(lane.native_payload.len());
-                    }
-                }
-                lane.native_payload.len()
+            let thread = |candidate: &crate::records::Feature| {
+                native_object_class(candidate.input_class.as_deref().unwrap_or_default())
+                    == NativeClassKind::CosmeticThread
             };
-            let bounds = [bound(false), bound(true)];
-            let mut end_index = index + 1;
-            while let Some((_, next_id)) = objects.get(end_index) {
-                if next_id == feature_id {
-                    end_index += 1;
-                    continue;
-                }
-                let skip = if let Some(candidate) = features_by_id.get(next_id.as_str()) {
-                    is_profile_feature_object(candidate)
-                        || native_object_class(candidate.input_class.as_deref().unwrap_or_default())
-                            == NativeClassKind::CosmeticThread
-                } else {
-                    false
-                };
-                if !skip {
-                    break;
-                }
-                end_index += 1;
-            }
-            let end = objects
-                .get(end_index)
-                .and_then(|object| usize::try_from(object.0).ok())
-                .unwrap_or(lane.native_payload.len());
+            let mut nearest = true;
+            let near = objects.span_until(feature, |next| {
+                let dissected_child =
+                    std::mem::take(&mut nearest) && is_dissected_profile_feature(next);
+                !(thread(next) || dissected_child && is_profile_feature_object(next))
+            });
+            let past_profiles = objects.span_until(feature, |next| {
+                !(thread(next) || is_profile_feature_object(next))
+            });
+            let (Some(near), Some(Range { start, end })) = (near, past_profiles) else {
+                continue;
+            };
             if let Some(condition) = super::extrusion_start::object_condition(
                 &lane.native_payload,
                 start..end,
@@ -672,13 +633,10 @@ fn end_specs(
                         span,
                     });
             }
-            let lane_key = lane
-                .id
-                .rsplit_once('#')
-                .map_or(lane.id.as_str(), |(_, key)| key);
+            let lane_key = lane.key();
             let mut candidates = Vec::new();
             let mut scanned = start;
-            for end_spec_end in bounds {
+            for end_spec_end in [near.end, end] {
                 if !candidates.is_empty() {
                     break;
                 }
@@ -921,15 +879,6 @@ fn common_second(seconds: &[Option<SecondEnd>]) -> Option<SecondEnd> {
     } else {
         Some(SecondEnd::Unread)
     }
-}
-
-/// The value that every one of `values` states.
-fn common<T: PartialEq>(values: Vec<Option<T>>) -> Option<T> {
-    let mut values = values.into_iter();
-    let first = values.next()??;
-    values
-        .all(|value| value.as_ref() == Some(&first))
-        .then_some(first)
 }
 
 /// The plane or the vertex that the start object of the lane `lane` whose type word stands at
@@ -1336,27 +1285,16 @@ pub(crate) fn combine_selections(
     let mut ambiguous_features = HashSet::new();
     let mut selections = HashMap::<String, Vec<Option<CombineSelection>>>::new();
     for lane in lanes {
-        let objects = history_object_offsets(histories, lane);
-        for (index, (start, feature_id)) in objects.iter().enumerate() {
-            let Some(feature) = histories
-                .iter()
-                .flat_map(|history| &history.features)
-                .find(|feature| feature.id == *feature_id)
-            else {
-                continue;
-            };
+        let objects = FeatureObjects::new(histories, lane);
+        for feature in histories.iter().flat_map(|history| &history.features) {
             if native_object_class(feature.input_class.as_deref().unwrap_or_default())
                 != NativeClassKind::Combine
             {
                 continue;
             }
-            let Ok(start) = usize::try_from(*start) else {
+            let Some(Range { start, end }) = objects.span(feature) else {
                 continue;
             };
-            let end = objects
-                .get(index + 1)
-                .and_then(|object| usize::try_from(object.0).ok())
-                .unwrap_or(lane.native_payload.len());
             let mut first = None;
             let mut last = None;
             let mut ambiguous = false;
@@ -1374,7 +1312,7 @@ pub(crate) fn combine_selections(
                         }
                         Some(CompactBodyPath::Ambiguous) => {
                             ambiguous = true;
-                            ambiguous_features.insert(feature_id.clone());
+                            ambiguous_features.insert(feature.id.as_str());
                         }
                         None => {}
                     }
@@ -1382,10 +1320,7 @@ pub(crate) fn combine_selections(
             }
             let selection = match (first, last) {
                 (Some(target), Some(tools)) if target != tools && !ambiguous => {
-                    let lane_key = lane
-                        .id
-                        .rsplit_once('#')
-                        .map_or(lane.id.as_str(), |(_, key)| key);
+                    let lane_key = lane.key();
                     Some(CombineSelection {
                         target: format!("sldprt:feature-input:body-path:{lane_key}:{target}"),
                         tools: format!("sldprt:feature-input:body-path:{lane_key}:{tools}"),
@@ -1394,327 +1329,113 @@ pub(crate) fn combine_selections(
                 _ => None,
             };
             selections
-                .entry(feature_id.clone())
+                .entry(feature.id.clone())
                 .or_default()
                 .push(selection);
         }
     }
     let selections = selections
         .into_iter()
-        .filter_map(|(feature, votes)| {
-            let first = votes.first()?.clone()?;
-            votes
-                .iter()
-                .all(|vote| vote.as_ref() == Some(&first))
-                .then_some((feature, first))
-        })
+        .filter_map(|(feature, votes)| Some((feature, unanimous(votes).flatten()?)))
         .collect();
     (selections, ambiguous_features.len())
 }
 
-/// Add compact general-curve reference identities carried by solid sweeps,
-/// and name the ones a feature-identifier reference word places.
+/// Whether `feature` is a sweep whose object can reference a cross-section and
+/// a path curve.
+fn is_sweep(feature: &crate::records::Feature) -> bool {
+    matches!(
+        native_object_class(feature.input_class.as_deref().unwrap_or_default()),
+        NativeClassKind::Sweep | NativeClassKind::SweepCut | NativeClassKind::SweepReferenceSurface
+    )
+}
+
+/// Add the cross-section that every lane which holds a sweep states for it:
+/// the feature that its source record names, or the reference itself where the
+/// record names none. A reference stands in one lane, so it states the
+/// cross-section of a sweep that only that lane holds.
 pub(crate) fn enrich_history_sweep_profiles(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let mut profiles = HashMap::<String, Vec<Option<String>>>::new();
-    let mut identified = HashSet::<String>::new();
-    let mut preferring = HashSet::<String>::new();
-    for lane in lanes {
-        let objects = history_object_offsets(histories, lane);
-        for &(start, ref feature_id) in &objects {
-            let mut feature = None;
-            for candidate in histories.iter().flat_map(|history| &history.features) {
-                if candidate.id == *feature_id {
-                    feature = Some(candidate);
-                    break;
-                }
-            }
-            let Some(feature) = feature else {
-                continue;
-            };
-            if !matches!(
-                native_object_class(feature.input_class.as_deref().unwrap_or_default()),
-                NativeClassKind::Sweep
-                    | NativeClassKind::SweepCut
-                    | NativeClassKind::SweepReferenceSurface
-            ) || feature.properties.contains_key("Profile")
-            {
-                continue;
-            }
-            let Ok(start) = usize::try_from(start) else {
-                continue;
-            };
-            let Some(end) = sweep_object_end(lane, start, feature) else {
-                continue;
-            };
-            let end = lane
-                .classes
-                .iter()
-                .filter(|class| class.name == "moWireContact_c")
-                .filter_map(|class| usize::try_from(class.offset).ok())
-                .filter(|offset| (start..end).contains(offset))
-                .min()
-                .unwrap_or(end);
-            let mut stated = Vec::new();
-            for class in &lane.classes {
-                if class.name != "moGeneralCurveRef_w"
-                    || class.offset < u64_from_index(start)
-                    || class.offset >= u64_from_index(end)
-                {
-                    continue;
-                }
-                let Ok(offset) = usize::try_from(class.offset) else {
-                    continue;
-                };
-                let prefix =
-                    declared_general_curve_profile_prefix(&lane.native_payload[..end], offset);
-                stated.push((offset, prefix));
-            }
-            let declared = stated
-                .iter()
-                .filter_map(|(_, prefix)| *prefix)
-                .filter(|prefix| {
-                    section_profile_source_at(&lane.native_payload[..end], *prefix).is_some()
-                })
-                .collect::<Vec<_>>();
-            let mut profile_offset = None;
-            let mut ambiguous_offset = false;
-            let mut source = None;
-            let mut ambiguous_source = false;
-            let mut observe_offset = |offset| {
-                if profile_offset.is_some_and(|existing| existing != offset) {
-                    ambiguous_offset = true;
-                } else if profile_offset.is_none() {
-                    profile_offset = Some(offset);
-                }
-            };
-            let mut observe_source = |value| {
-                if source.is_some_and(|existing| existing != value) {
-                    ambiguous_source = true;
-                } else if source.is_none() {
-                    source = Some(value);
-                }
-            };
-            for (offset, prefix) in stated {
-                // The child prefix is the subject of the retained identity, in
-                // the declared form and the classless form alike.
-                observe_offset(prefix.unwrap_or(offset));
-                if let Some((value, identifier)) = prefix
-                    .and_then(|prefix| sweep_section_source_at(&lane.native_payload[..end], prefix))
-                {
-                    observe_source(value);
-                    if identifier {
-                        identified.insert(feature_id.clone());
-                    }
-                }
-            }
-            // A declared class states the section of its object. The forms that
-            // state no class are read only where no declaration states a
-            // prefix, so a second candidate cannot withdraw a stated section: a
-            // candidate whose record states a source at another offset charges
-            // that choice.
-            let candidates = classless_section_candidates(&lane.native_payload[..end], start, end);
-            let mut preferred = false;
-            for candidate in &candidates {
-                if declared.is_empty() {
-                    observe_offset(candidate.offset);
-                    if let Some((value, identifier)) = candidate.source {
-                        observe_source(value);
-                        if identifier {
-                            identified.insert(feature_id.clone());
-                        }
-                    }
-                } else if candidate.source.is_some() && !declared.contains(&candidate.section) {
-                    preferred = true;
-                }
-            }
-            if preferred {
-                preferring.insert(feature_id.clone());
-            }
-            let retained = || {
-                profile_offset.map(|offset| {
-                    let lane_key = lane
-                        .id
-                        .rsplit_once('#')
-                        .map_or(lane.id.as_str(), |(_, key)| key);
-                    format!("sldprt:feature-input:general-curve-ref:{lane_key}:{offset}")
-                })
-            };
-            let profile = if ambiguous_source || ambiguous_offset {
-                None
-            } else if let Some(source) = source {
-                sweep_source_feature(source, feature, histories, |_| true)
-                    .map(|target| target.id.clone())
-                    .or_else(retained)
-            } else {
-                retained()
-            };
-            profiles
-                .entry(feature_id.clone())
-                .or_default()
-                .push(profile);
+    let named = lanes
+        .iter()
+        .map(|lane| (lane, FeatureObjectNames::new(&lane.names)))
+        .collect::<Vec<_>>();
+    let mut profiles = Vec::new();
+    for (key, feature) in indexed_features(histories) {
+        if !is_sweep(feature) || feature.properties.contains_key("Profile") {
+            continue;
+        }
+        let mut identified = false;
+        let mut preferred = false;
+        let votes = named
+            .iter()
+            .filter(|(_, names)| names.has_candidate(feature))
+            .map(|(lane, names)| {
+                let section =
+                    section::section(lane, section::reference_span(feature, lane, names)?)?;
+                preferred |= section.preferred;
+                identified |= section.source.is_some_and(|source| source.identified);
+                let producer = section
+                    .source
+                    .and_then(|source| sweep_source_feature(source.feature, feature, histories));
+                Some(producer.map_or_else(
+                    || {
+                        let lane_key = lane.key();
+                        let offset = section.offset;
+                        format!("sldprt:feature-input:general-curve-ref:{lane_key}:{offset}")
+                    },
+                    |producer| producer.id.clone(),
+                ))
+            });
+        if let Some(profile) = unanimous(votes).flatten() {
+            profiles.push((key, profile, identified, preferred));
         }
     }
     let mut notes = Vec::new();
-    for feature in histories
-        .iter_mut()
-        .flat_map(|history| &mut history.features)
-    {
-        if feature.properties.contains_key("Profile") {
-            continue;
+    for ((history, feature), profile, identified, preferred) in profiles {
+        let feature = &mut histories[history].features[feature];
+        feature
+            .properties
+            .insert(cadmpeg_core::nonblank_literal!("Profile"), profile);
+        if identified {
+            notes.push(
+                SldprtLossCode::FeatureSweepSectionSourceAssumed.note(format!(
+                    "{} reads its cross-section from a component source record whose reference word holds a feature identifier.",
+                    feature.id
+                )),
+            );
         }
-        let Some(votes) = profiles.get(&feature.id) else {
-            continue;
-        };
-        if votes.len() != lanes.len() {
-            continue;
-        }
-        let Some(Some(first)) = votes.first() else {
-            continue;
-        };
-        let mut agreement = true;
-        for vote in votes {
-            if vote.as_ref() != Some(first) {
-                agreement = false;
-                break;
-            }
-        }
-        if agreement {
-            let profile = first.to_owned();
-            feature
-                .properties
-                .insert(cadmpeg_core::nonblank_literal!("Profile"), profile);
-            if identified.contains(&feature.id) {
-                notes.push(
-                    SldprtLossCode::FeatureSweepSectionSourceAssumed.note(format!(
-                        "{} reads its cross-section from a component source record whose reference word holds a feature identifier.",
-                        feature.id
-                    )),
-                );
-            }
-            if preferring.contains(&feature.id) {
-                notes.push(
-                    SldprtLossCode::FeatureSweepSectionDeclarationPreferred.note(format!(
-                        "{} reads its cross-section from the reference its object declares where a \
-                         section candidate that states no class stands at another offset.",
-                        feature.id
-                    )),
-                );
-            }
+        if preferred {
+            notes.push(
+                SldprtLossCode::FeatureSweepSectionDeclarationPreferred.note(format!(
+                    "{} reads its cross-section from the reference its object declares where a \
+                     section candidate that states no class stands at another offset.",
+                    feature.id
+                )),
+            );
         }
     }
     notes
 }
 
-/// A pre-contact cross-section candidate of a sweep object that states no
-/// class for it.
-struct SectionCandidate {
-    /// The offset of the candidate record.
-    offset: usize,
-    /// The offset of its ten-byte child prefix.
-    section: usize,
-    /// The source ID the record states, and whether its reference word holds a
-    /// feature identifier; `None` where the form states no source.
-    source: Option<(u32, bool)>,
-}
-
-/// The pre-contact cross-section candidates of a sweep object that state no
-/// class, in byte order: the compact forms, and the bare child prefix of the
-/// feature-identifier form before the wire contact body. Only the bare prefix
-/// and a compact form whose record reads state a source.
-fn classless_section_candidates(payload: &[u8], start: usize, end: usize) -> Vec<SectionCandidate> {
-    let mut candidates = Vec::new();
-    if let Some(scan_end) = end.checked_sub(16) {
-        for offset in start..scan_end {
-            if compact_general_curve_ref_at(payload, offset) {
-                candidates.push(SectionCandidate {
-                    offset,
-                    section: offset + 6,
-                    source: None,
-                });
-            }
-            if compact_profile_general_curve_ref_at(payload, offset) {
-                candidates.push(SectionCandidate {
-                    offset,
-                    section: offset + 6,
-                    source: sweep_section_source_at(payload, offset + 6),
-                });
-            }
-        }
-    }
-    let section_end =
-        super::sweeps::read::first_wire_contact_body(payload, start, end).unwrap_or(end);
-    for offset in start..section_end {
-        if compact_child_prefix_at(payload, offset) {
-            continue;
-        }
-        if identified_section_prefix_at(payload, offset) {
-            candidates.push(SectionCandidate {
-                offset,
-                section: offset,
-                source: sweep_section_source_at(payload, offset),
-            });
-        }
-    }
-    candidates
-}
-
-fn sweep_object_end(
-    lane: &FeatureInputLane,
-    start: usize,
-    feature: &crate::records::Feature,
-) -> Option<usize> {
-    let end = lane
-        .names
-        .iter()
-        .filter(|name| name.offset > u64_from_index(start))
-        .filter(|name| {
-            feature.source_value().is_none()
-                || name
-                    .object_id
-                    .and_then(super::super::records::ObjectId::value)
-                    != feature.source_value()
-        })
-        .filter_map(|name| usize::try_from(name.offset).ok())
-        .min()
-        .unwrap_or(lane.native_payload.len());
-    (start < end && end <= lane.native_payload.len()).then_some(end)
-}
-
-/// The one feature that `source` names among those `admits` allows, when it
-/// precedes `consumer` in its component.
+/// The one feature of the history of `consumer` that `source` names, when it
+/// precedes `consumer`.
 pub(super) fn sweep_source_feature<'a>(
     source: u32,
     consumer: &crate::records::Feature,
     histories: &'a [crate::records::FeatureHistory],
-    admits: impl Fn(&crate::records::Feature) -> bool,
 ) -> Option<&'a crate::records::Feature> {
     sole(
         histories
             .iter()
             .flat_map(|history| &history.features)
-            .filter(|feature| feature.source_value() == Some(source) && admits(feature)),
+            .filter(|feature| {
+                feature.source_value() == Some(source) && feature.parent == consumer.parent
+            }),
     )
     .filter(|&producer| component_feature_precedes(producer.into(), consumer.into()))
-}
-
-fn history_object_offsets(
-    histories: &[crate::records::FeatureHistory],
-    lane: &FeatureInputLane,
-) -> Vec<(u64, String)> {
-    let names = FeatureObjectNames::new(&lane.names);
-    let mut objects = Vec::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        let Some(name) = names.of(feature) else {
-            continue;
-        };
-        let id = feature.id.clone();
-        objects.push((name.offset, id));
-    }
-    objects.sort_unstable_by_key(|left| left.0);
-    objects
 }
 
 fn component_local_ids(components: &[FeatureInputComponentPathEntry]) -> String {
@@ -1755,12 +1476,7 @@ pub(crate) fn combine_path(
     let (prefix, offset) = path.rsplit_once(':')?;
     let offset = offset.parse::<usize>().ok()?;
     let (_, lane_key) = prefix.rsplit_once(':')?;
-    let lane = lanes.iter().find(|lane| {
-        lane.id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key)
-            == lane_key
-    })?;
+    let lane = lanes.iter().find(|lane| lane.key() == lane_key)?;
     let components = compact_body_component_path_at(&lane.native_payload, offset)?;
     let producer = component_path_terminal_feature(&components, features)?;
     let precedes = |native: &str| {
@@ -1791,7 +1507,6 @@ pub(crate) fn combine_path(
     })
 }
 
-/// Retain component-reference sweep paths without flattening their instances.
 /// The path that the reference-curve component of a sweep names.
 #[derive(Clone, PartialEq)]
 pub(crate) struct SweepReferencePath {
@@ -1799,10 +1514,42 @@ pub(crate) struct SweepReferencePath {
     pub(crate) native: String,
     /// The records of the features that the component's path names.
     pub(crate) records: Vec<String>,
+    /// The source feature and the identity of each curve that the component
+    /// lists, and the local identifier of a curve that states one.
+    curves: Vec<([u8; 8], Option<u32>)>,
 }
 
-/// The reference path of each sweep that every lane states alike, by the
-/// sweep's record.
+/// The one `moCompReferenceCurve_c` declaration of a lane.
+struct ReferenceCurveClass {
+    offset: usize,
+    /// The child prefix of the component that the declaration opens.
+    body: usize,
+    /// The class token that repeats the declaration's wrapper.
+    wrapper: [u8; 2],
+}
+
+impl ReferenceCurveClass {
+    fn of(lane: &FeatureInputLane) -> Option<Self> {
+        let class = sole(
+            lane.classes
+                .iter()
+                .filter(|class| class.name == "moCompReferenceCurve_c"),
+        )?;
+        let offset = usize::try_from(class.offset).ok()?;
+        let wrapper = offset.checked_sub(2)?;
+        Some(Self {
+            offset,
+            body: offset.checked_add(mfc_new_class_header::LEN + class.name.len())?,
+            wrapper: lane.native_payload.get(wrapper..offset)?.try_into().ok()?,
+        })
+    }
+}
+
+/// The reference path of each sweep that every lane which holds it states
+/// alike, by the sweep's record.
+///
+/// A component that names no feature has only its key, which one lane gives, so
+/// it states the path of a sweep that only that lane holds.
 pub(crate) fn sweep_reference_paths(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -1812,142 +1559,108 @@ pub(crate) fn sweep_reference_paths(
         .flat_map(|history| &history.features)
         .collect::<Vec<_>>();
     let features = FeatureIndex::new(history_features.iter().copied());
-    let mut votes = HashMap::<String, Vec<Option<SweepReferencePath>>>::new();
-    for lane in lanes {
-        let mut classes = lane
-            .classes
-            .iter()
-            .filter(|class| class.name == "moCompReferenceCurve_c");
-        let Some(class) = classes.next() else {
-            continue;
-        };
-        if classes.next().is_some() {
+    let read = lanes
+        .iter()
+        .map(|lane| {
+            let names = FeatureObjectNames::new(&lane.names);
+            (lane, names, ReferenceCurveClass::of(lane))
+        })
+        .collect::<Vec<_>>();
+    let mut paths = HashMap::new();
+    for feature in history_features {
+        if !is_sweep(feature) {
             continue;
         }
-        let Ok(class_offset) = usize::try_from(class.offset) else {
+        let mut votes = read
+            .iter()
+            .filter(|(_, names, _)| names.has_candidate(feature))
+            .map(|(lane, names, class)| {
+                let object = section::reference_span(feature, lane, names)?;
+                reference_path(lane, object, class.as_ref()?, feature, histories, &features)
+            });
+        let Some(Some(first)) = votes.next() else {
             continue;
         };
-        let Some(wrapper_token) = class_offset
-            .checked_sub(2)
-            .and_then(|offset| lane.native_payload.get(offset..offset + 2))
-        else {
-            continue;
-        };
-        let declared_prefix = class_offset.checked_add(6 + class.name.len());
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
-        let names = FeatureObjectNames::new(&lane.names);
-        for feature in &history_features {
-            if !matches!(
-                native_object_class(feature.input_class.as_deref().unwrap_or_default()),
-                NativeClassKind::Sweep
-                    | NativeClassKind::SweepCut
-                    | NativeClassKind::SweepReferenceSurface
-            ) {
-                continue;
-            }
-            let Some(name) = names.of(feature) else {
-                continue;
-            };
-            let Ok(start) = usize::try_from(name.offset) else {
-                continue;
-            };
-            let Some(end) = sweep_object_end(lane, start, feature) else {
-                continue;
-            };
-            let payload = &lane.native_payload[..end];
-            let observed = (|| {
-                let mut generated = Vec::new();
-                if let Some(scan_end) = end.checked_sub(9) {
-                    for wrapper in start..scan_end {
-                        if payload.get(wrapper..wrapper + 2) != Some(wrapper_token)
-                            || payload.get(wrapper + 4..wrapper + 9)
-                                != Some(&[0x2b, 0x80, 0x02, 0, 0])
-                            || wrapper
-                                .checked_sub(2)
-                                .is_some_and(|prefix| payload.get(prefix..wrapper) == Some(&[1, 0]))
-                        {
-                            continue;
-                        }
-                        let mut candidates = Vec::new();
-                        if let Some(marker_end) = end.checked_sub(16) {
-                            for marker in wrapper + 4..marker_end {
-                                if payload.get(marker..marker + 16)
-                                    == Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
-                                {
-                                    candidates
-                                        .push(component_reference_curve_path_at(payload, marker));
-                                }
-                            }
-                        }
-                        if candidates.len() != 1 {
-                            return None;
-                        }
-                        let Some(Some(components)) = candidates.pop() else {
-                            return None;
-                        };
-                        let precedes = |id: &String| {
-                            features.first_by_id(id).is_some_and(|source| {
-                                component_feature_precedes(source, (*feature).into())
-                            })
-                        };
-                        let records = component_path_terminal_feature(&components, &features)
-                            .filter(precedes)
-                            .map(|_| component_path_features(&components, &features))
-                            .unwrap_or_default()
-                            .into_iter()
-                            .filter(precedes)
-                            .collect();
-                        let native = format!(
-                            "sldprt:feature-input:component-reference-curve:{lane_key}:{wrapper}"
-                        );
-                        generated.push(SweepReferencePath { native, records });
-                    }
-                }
-                let direct = declared_prefix.filter(|prefix| (start..end).contains(prefix));
-                if let Some(prefix) = direct {
-                    if !generated.is_empty() {
-                        return None;
-                    }
-                    if let Some(source) = component_profile_source_at(payload, prefix) {
-                        if let Some(producer) =
-                            sweep_source_feature(source, feature, histories, |_| true)
-                        {
-                            let records = vec![producer.id.clone()];
-                            let native = format!(
-                                "sldprt:feature-input:component-reference-curve:{lane_key}:{class_offset}"
-                            );
-                            return Some(SweepReferencePath { native, records });
-                        }
-                    }
-                    let native = format!(
-                        "sldprt:feature-input:component-reference-curve:{lane_key}:{class_offset}"
-                    );
-                    return Some(SweepReferencePath {
-                        native,
-                        records: Vec::new(),
-                    });
-                }
-                if generated.len() == 1 {
-                    generated.pop()
-                } else {
-                    None
-                }
-            })();
-            votes.entry(feature.id.clone()).or_default().push(observed);
+        if votes.all(|other| {
+            other.is_some_and(|other| {
+                !first.records.is_empty()
+                    && other.records == first.records
+                    && other.curves == first.curves
+            })
+        }) {
+            paths.insert(feature.id.clone(), first);
         }
     }
-    votes
-        .into_iter()
-        .filter_map(|(sweep, choices)| {
-            let first = choices.first()?.clone()?;
-            (choices.len() == lanes.len()
-                && choices.iter().all(|choice| choice.as_ref() == Some(&first)))
-            .then_some((sweep, first))
-        })
-        .collect()
+    paths
+}
+
+/// The reference path that the bytes `object` of `lane` state for `sweep`.
+fn reference_path(
+    lane: &FeatureInputLane,
+    object: Range<usize>,
+    class: &ReferenceCurveClass,
+    sweep: &crate::records::Feature,
+    histories: &[crate::records::FeatureHistory],
+    features: &FeatureIndex<'_>,
+) -> Option<SweepReferencePath> {
+    let payload = &lane.native_payload[..object.end];
+    let lane_key = lane.key();
+    let native =
+        |at: usize| format!("sldprt:feature-input:component-reference-curve:{lane_key}:{at}");
+    let mut generated = Vec::new();
+    for wrapper in object.clone() {
+        if payload.get(wrapper..wrapper + 2) != Some(class.wrapper.as_slice())
+            || payload.get(wrapper + 4..wrapper + 9) != Some(&[0x2b, 0x80, 0x02, 0, 0])
+            || wrapper
+                .checked_sub(2)
+                .is_some_and(|prefix| payload.get(prefix..wrapper) == Some(&[1, 0]))
+        {
+            continue;
+        }
+        let markers = (wrapper + 4..object.end).filter(|&marker| {
+            payload.get(marker..marker + 16) == Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
+        });
+        let components = component_reference_curve_path_at(payload, sole(markers)?)?;
+        let precedes = |id: &String| {
+            features
+                .first_by_id(id)
+                .is_some_and(|source| component_feature_precedes(source, sweep.into()))
+        };
+        let records = component_path_terminal_feature(&components, features)
+            .filter(precedes)
+            .map(|_| component_path_features(&components, features))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(precedes)
+            .collect();
+        let curves = components
+            .iter()
+            .filter_map(|curve| {
+                Some((*curve.type_signature.as_ref().last_chunk()?, curve.local_id))
+            })
+            .collect();
+        generated.push(SweepReferencePath {
+            native: native(wrapper),
+            records,
+            curves,
+        });
+    }
+    if !object.contains(&class.body) {
+        return sole(generated);
+    }
+    if !generated.is_empty() {
+        return None;
+    }
+    let producer = component_profile_source_at(payload, class.body)
+        .and_then(|source| sweep_source_feature(source, sweep, histories));
+    Some(SweepReferencePath {
+        native: native(class.offset),
+        records: producer
+            .map(|producer| producer.id.clone())
+            .into_iter()
+            .collect(),
+        curves: Vec::new(),
+    })
 }
 
 #[cfg(test)]

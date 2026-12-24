@@ -2,27 +2,15 @@
 
 use cadmpeg_ir::design::ops::sheet_metal::{BendLineFace, BendZone, LineSide, RadiusSide};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::units::UnitVector3;
 
 use super::is_open_chain;
 use super::shown::{Cylinder, Flat, Fold, Sheet, Wall, WallPlace};
 
-const UP: Vector3 = Vector3 {
-    x: 0.0,
-    y: 0.0,
-    z: 1.0,
-};
-const DOWN: Vector3 = Vector3 {
-    x: 0.0,
-    y: 0.0,
-    z: -1.0,
-};
-const X: Vector3 = Vector3 {
-    x: 1.0,
-    y: 0.0,
-    z: 0.0,
-};
+const UP: UnitVector3 = UnitVector3::Z_AXIS;
+const X: UnitVector3 = UnitVector3::X_AXIS;
 
-fn flat(origin: [f64; 3], normal: Vector3, vertices: &[[f64; 3]]) -> Flat {
+fn flat(origin: [f64; 3], normal: UnitVector3, vertices: &[[f64; 3]]) -> Flat {
     Flat {
         origin: origin.into(),
         normal,
@@ -47,7 +35,7 @@ fn wall() -> Wall {
 /// The sheet of a wall whose faces along x lie at `sides`, from `extent[0]` to
 /// `extent[1]`, with a bend cylinder of radius 1 about y = `axis`.
 fn wall_sheet(sides: [f64; 2], extent: [f64; 2], axis: f64) -> Sheet {
-    let away = Vector3::new(0.0, 1.0, 0.0);
+    let away = UnitVector3::Y_AXIS;
     Sheet {
         flats: sides
             .iter()
@@ -123,7 +111,7 @@ fn a_wall_that_its_body_contradicts_is_not_shown() {
     let mut sheet = wall_sheet([0.0, 2.0], [0.0, 40.0], 3.0);
     sheet
         .flats
-        .push(flat([0.0, -2.0, 0.0], Vector3::new(0.0, 1.0, 0.0), &[]));
+        .push(flat([0.0, -2.0, 0.0], UnitVector3::Y_AXIS, &[]));
     assert!(sheet.wall(&wall()).is_err());
 }
 
@@ -158,14 +146,18 @@ fn fold_sheet(angle: f64, face: BendLineFace, setback: f64) -> Sheet {
     Sheet {
         flats: vec![
             flat([0.0, 0.0, 2.0], UP, &[[0.0, 0.0, 2.0], [100.0, y, 2.0]]),
-            flat([0.0, 0.0, 0.0], DOWN, &[[0.0, 0.0, 0.0], [100.0, y, 0.0]]),
+            flat(
+                [0.0, 0.0, 0.0],
+                UP.negated(),
+                &[[0.0, 0.0, 0.0], [100.0, y, 0.0]],
+            ),
             flat(
                 [
                     0.0,
                     normal.y.mul_add(reach, y),
                     normal.z.mul_add(reach, axis),
                 ],
-                normal,
+                UnitVector3::new(normal).expect("a unit normal"),
                 &[],
             ),
         ],

@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Bounded lines and circular arcs in a plane, and distances to them.
+
+use super::{
+    line_circle_intersections, line_projection_parameter, orientation, point_segment_distance,
+};
+use crate::math::portable::Portable;
+use crate::math::{interpolate, Point2};
+use crate::scalar::PositiveLength;
+use crate::units::FinitePoint2;
+use std::cmp::Ordering;
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+/// Angle in radians below a full turn at which an arc still bounds as its
+/// whole circle.
+const EPS_FULL_TURN: f64 = 1.0e-9;
+
+/// Relative distance from the segment and from the circle within which a
+/// computed crossing of a line and an arc lies on both.
+const EPS_CROSSING: f64 = 128.0 * f64::EPSILON;
+
+/// A bounded line, or a circular arc from one angle to another. An arc whose
+/// end angle is below its start angle runs clockwise.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PlanarSegment {
+    /// A line between two points.
+    Line {
+        /// The first end.
+        start: Point2,
+        /// The last end.
+        end: Point2,
+    },
+    /// An arc of a circle.
+    Arc {
+        /// The center of the circle.
+        center: Point2,
+        /// The radius of the circle.
+        radius: PositiveLength,
+        /// The angle of the first end, in radians.
+        start_angle: f64,
+        /// The angle of the last end, in radians.
+        end_angle: f64,
+    },
+}
+
+impl PlanarSegment {
+    /// The first and the last end.
+    pub fn ends(&self) -> (Point2, Point2) {
+        match self {
+            Self::Line { start, end } => (*start, *end),
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => (
+                on_circle(*center, radius.get(), *start_angle),
+                on_circle(*center, radius.get(), *end_angle),
+            ),
+        }
+    }
+
+    /// The low and the high corner of a box that holds the segment.
+    pub fn bounds(&self) -> [Point2; 2] {
+        let (first, last) = self.ends();
+        let mut low = Point2::new(first.u.min(last.u), first.v.min(last.v));
+        let mut high = Point2::new(first.u.max(last.u), first.v.max(last.v));
+        if let Self::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } = self
+        {
+            let radius = radius.get();
+            if (end_angle - start_angle).abs() >= TAU - EPS_FULL_TURN {
+                return [
+                    Point2::new(center.u - radius, center.v - radius),
+                    Point2::new(center.u + radius, center.v + radius),
+                ];
+            }
+            for angle in [0.0, FRAC_PI_2, PI, -FRAC_PI_2] {
+                if directed_angle_parameter(angle, *start_angle, *end_angle).is_some() {
+                    let point = on_circle(*center, radius, angle);
+                    low = Point2::new(low.u.min(point.u), low.v.min(point.v));
+                    high = Point2::new(high.u.max(point.u), high.v.max(point.v));
+                }
+            }
+        }
+        [low, high]
+    }
+
+    /// The distance from `point` to the segment.
+    pub fn distance(&self, point: Point2) -> f64 {
+        match self {
+            Self::Line { start, end } => point_chord_distance(point, (*start, *end)),
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => {
+                let (first, last) = self.ends();
+                let to_end = gap(point, first).min(gap(point, last));
+                let angle = (point.v - center.v).portable_atan2(point.u - center.u);
+                if directed_angle_parameter(angle, *start_angle, *end_angle).is_some() {
+                    to_end.min((gap(point, *center) - radius.get()).abs())
+                } else {
+                    to_end
+                }
+            }
+        }
+    }
+
+    /// The distance from the line between the two points of `chord` to the
+    /// segment.
+    ///
+    /// A chord that does not meet the arc is nearest to it at an end of either
+    /// curve, or at the arc point nearest the chord's supporting line: an
+    /// interior pair is a local minimum only where the joining segment is
+    /// normal to both curves, which puts the arc point on the line's
+    /// perpendicular through the center, on the side toward the line.
+    pub fn chord_distance(&self, chord: (Point2, Point2)) -> f64 {
+        let Self::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } = *self
+        else {
+            return chord_distance(chord, self.ends());
+        };
+        // A chord wholly outside or wholly inside the circle cannot meet the
+        // arc; only a chord across it needs the exact intersection test.
+        let farthest = gap(center, chord.0).max(gap(center, chord.1));
+        if point_chord_distance(center, chord) <= radius.get()
+            && radius.get() <= farthest
+            && self
+                .chord_crossings(chord)
+                .is_some_and(|points| points.iter().any(Option::is_some))
+        {
+            return 0.0;
+        }
+        let (first, last) = self.ends();
+        let mut distance = [
+            self.distance(chord.0),
+            self.distance(chord.1),
+            point_chord_distance(first, chord),
+            point_chord_distance(last, chord),
+        ]
+        .into_iter()
+        .fold(f64::INFINITY, f64::min);
+        let foot = line_projection_parameter(chord.0, chord.1, center).and_then(|parameter| {
+            Some(Point2::new(
+                interpolate(chord.0.u, chord.1.u, parameter.get())?.get(),
+                interpolate(chord.0.v, chord.1.v, parameter.get())?.get(),
+            ))
+        });
+        if let Some(foot) = foot {
+            let angle = (foot.v - center.v).portable_atan2(foot.u - center.u);
+            if directed_angle_parameter(angle, start_angle, end_angle).is_some() {
+                let nearest = on_circle(center, radius.get(), angle);
+                distance = distance.min(point_chord_distance(nearest, chord));
+            }
+        }
+        distance
+    }
+
+    /// The points where the line between the two points of `chord` meets an
+    /// arc. `None` for a segment that is a line.
+    pub fn chord_crossings(&self, (start, end): (Point2, Point2)) -> Option<[Option<Point2>; 2]> {
+        let Self::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } = self
+        else {
+            return None;
+        };
+        let radius = radius.get();
+        let on_arc = |point: Point2| {
+            let angle = (point.v - center.v).portable_atan2(point.u - center.u);
+            directed_angle_parameter(angle, *start_angle, *end_angle).is_some()
+        };
+        if start == end {
+            let meets = gap(start, *center) == radius && on_arc(start);
+            return Some([meets.then_some(start), None]);
+        }
+        let mut points = [None; 2];
+        let mut count = 0;
+        let Some(crossings) = line_circle_intersections(start, end, *center, radius) else {
+            return Some(points);
+        };
+        // A chord end that is not finite has no distance to measure.
+        let chord = FinitePoint2::new(start).zip(FinitePoint2::new(end));
+        for (_, crossing) in crossings {
+            let point = crossing.get();
+            if chord.is_some_and(|(start, end)| {
+                point_segment_distance(crossing, start, end) <= EPS_CROSSING * radius
+            }) && (gap(point, *center) - radius).abs() <= EPS_CROSSING * radius
+                && on_arc(point)
+                && !points.contains(&Some(point))
+            {
+                points[count] = Some(point);
+                count += 1;
+            }
+        }
+        Some(points)
+    }
+}
+
+fn gap(a: Point2, b: Point2) -> f64 {
+    (a.u - b.u).portable_hypot(a.v - b.v)
+}
+
+/// The point of a circle at an angle.
+pub(crate) fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
+    let (sin, cos) = angle.portable_sin_cos();
+    Point2::new(center.u + radius * cos, center.v + radius * sin)
+}
+
+/// The place of `angle` on the arc from `start` to `end`, as a fraction of its
+/// sweep. `None` off the arc, and for a sweep that is zero or above a turn.
+pub fn directed_angle_parameter(angle: f64, start: f64, end: f64) -> Option<f64> {
+    let sweep = end - start;
+    if sweep == 0.0 || sweep.abs() > TAU {
+        return None;
+    }
+    let displacement = if sweep > 0.0 {
+        (angle - start).rem_euclid(TAU)
+    } else {
+        -(start - angle).rem_euclid(TAU)
+    };
+    (displacement.abs() <= sweep.abs()).then_some(displacement / sweep)
+}
+
+/// The distance from `point` to the line between two points, by binary64
+/// products alone at ordinary scales. [`point_segment_distance`] keeps the
+/// digits that cancel here, at several times the cost.
+///
+/// The line carries the parameter interval `[0, 1]`, so restricting the
+/// projection parameter to that interval is the line's own definition rather
+/// than a correction. A projection outside the interval is not an error: it
+/// states that the point projects beyond an end, and the nearest point of the
+/// line is then that end.
+pub fn point_chord_distance(point: Point2, (start, end): (Point2, Point2)) -> f64 {
+    const SAFE_BOUND: f64 = 1.0e100;
+    const SAFE_MIN_LEN_SQ: f64 = 1.0e-100;
+    let dx = end.u - start.u;
+    let dy = end.v - start.v;
+    let px = point.u - start.u;
+    let py = point.v - start.v;
+    if dx.abs() < SAFE_BOUND
+        && dy.abs() < SAFE_BOUND
+        && px.abs() < SAFE_BOUND
+        && py.abs() < SAFE_BOUND
+    {
+        let len_sq = dx * dx + dy * dy;
+        if len_sq > SAFE_MIN_LEN_SQ {
+            let t = ((px * dx + py * dy) / len_sq).clamp(0.0, 1.0);
+            let rx = px - t * dx;
+            let ry = py - t * dy;
+            let dist_sq = rx * rx + ry * ry;
+            if dist_sq == 0.0 {
+                return 0.0;
+            }
+            if dist_sq > SAFE_MIN_LEN_SQ && dist_sq.is_finite() {
+                return dist_sq.sqrt();
+            }
+        }
+    }
+    let Some(parameter) = line_projection_parameter(start, end, point) else {
+        return gap(point, start).min(gap(point, end));
+    };
+    let parameter = parameter.get().clamp(0.0, 1.0);
+    let (Some(u), Some(v)) = (
+        interpolate(start.u, end.u, parameter),
+        interpolate(start.v, end.v, parameter),
+    ) else {
+        return f64::INFINITY;
+    };
+    gap(point, Point2::new(u.get(), v.get()))
+}
+
+/// The distance between two lines, each between two points.
+pub fn chord_distance(left: (Point2, Point2), right: (Point2, Point2)) -> f64 {
+    if chords_meet(left, right) {
+        0.0
+    } else {
+        [
+            point_chord_distance(left.0, right),
+            point_chord_distance(left.1, right),
+            point_chord_distance(right.0, left),
+            point_chord_distance(right.1, left),
+        ]
+        .into_iter()
+        .fold(f64::INFINITY, f64::min)
+    }
+}
+
+/// Whether two lines, each between two points, share a point. The answer is
+/// exact, without a tolerance.
+pub fn chords_meet(left: (Point2, Point2), right: (Point2, Point2)) -> bool {
+    let overlaps = |a: f64, b: f64, c: f64, d: f64| a.min(b) <= c.max(d) && c.min(d) <= a.max(b);
+    if !overlaps(left.0.u, left.1.u, right.0.u, right.1.u)
+        || !overlaps(left.0.v, left.1.v, right.0.v, right.1.v)
+    {
+        return false;
+    }
+    let [Some(a), Some(b), Some(c), Some(d)] = [
+        orientation(left.0, left.1, right.0),
+        orientation(left.0, left.1, right.1),
+        orientation(right.0, right.1, left.0),
+        orientation(right.0, right.1, left.1),
+    ] else {
+        return false;
+    };
+    let across = |first: Ordering, second: Ordering| {
+        first == Ordering::Equal || second == Ordering::Equal || first != second
+    };
+    across(a, b) && across(c, d)
+}
+
+#[cfg(test)]
+mod tests;

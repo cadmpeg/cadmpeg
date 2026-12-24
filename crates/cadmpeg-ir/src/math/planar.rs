@@ -10,6 +10,9 @@ use crate::scalar::FiniteReal;
 use crate::units::FinitePoint2;
 use std::cmp::Ordering;
 
+/// Bounded lines and circular arcs.
+pub mod segment;
+
 /// Orientation of three finite points. Returns `None` for nonfinite input.
 /// The exact-product fallback preserves the sign at extreme scales and at cancellation.
 pub fn orientation(a: Point2, b: Point2, p: Point2) -> Option<Ordering> {

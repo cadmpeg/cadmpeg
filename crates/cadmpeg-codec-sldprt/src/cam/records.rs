@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::carchive::declaration::declarations;
 use crate::layout::cam_box_geometry as box_layout;
-use crate::layout::cam_class_declaration as declaration;
 use crate::layout::cam_machine_label as machine_label_layout;
 use crate::layout::cam_tool_crib_prefix as crib_prefix;
 use cadmpeg_core::decode::View;
@@ -10,33 +10,6 @@ use cadmpeg_core::decode::View;
 pub(super) struct Declared<'a> {
     pub(super) schema: u16,
     pub(super) body: &'a [u8],
-}
-
-/// The class a declaration at `at` states: its schema and its name.
-///
-/// A mask word pair is the tag word and the schema word both `0xffff`, so a
-/// record body that holds one holds no declaration. A class name holds one or
-/// more letters, digits, and underscores, so a word pair inside a record body
-/// that a text run follows is no declaration either.
-fn declaration_at(bytes: &[u8], at: usize) -> Option<(u16, &str)> {
-    if View::u16_le_at(bytes, at + declaration::TAG)? != u16::MAX {
-        return None;
-    }
-    let schema = View::u16_le_at(bytes, at + declaration::SCHEMA)?;
-    if schema == u16::MAX {
-        return None;
-    }
-    let name_length = usize::from(View::u16_le_at(bytes, at + declaration::NAME_LENGTH)?);
-    let start = at + declaration::LEN;
-    let name = bytes.get(start..start.checked_add(name_length)?)?;
-    if name.is_empty()
-        || !name
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-    {
-        return None;
-    }
-    std::str::from_utf8(name).ok().map(|name| (schema, name))
 }
 
 /// One declaration of a member: the class it names, the schema it stores, and
@@ -60,25 +33,15 @@ pub(super) struct Declarations<'a> {
 impl<'a> Declarations<'a> {
     /// The declarations of `bytes`, in stream order.
     pub(super) fn of(bytes: &'a [u8]) -> Self {
-        let finder = memchr::memmem::Finder::new(&[0xff, 0xff]);
-        let mut entries = Vec::new();
-        let mut at = 0;
-        while let Some(found) = finder.find(bytes.get(at..).unwrap_or_default()) {
-            let candidate = at + found;
-            at = candidate + 1;
-            let Some((schema, name)) = declaration_at(bytes, candidate) else {
-                continue;
-            };
-            let body_start = candidate + declaration::LEN + name.len();
-            entries.push(Entry {
-                schema,
-                name,
-                start: candidate,
-                body_start,
-                body_end: body_start,
-            });
-            at = body_start;
-        }
+        let mut entries = declarations(bytes)
+            .map(|declaration| Entry {
+                schema: declaration.schema,
+                name: declaration.name,
+                start: declaration.offset,
+                body_start: declaration.body(),
+                body_end: bytes.len(),
+            })
+            .collect::<Vec<_>>();
         let mut end = bytes.len();
         for entry in entries.iter_mut().rev() {
             entry.body_end = end;
