@@ -263,6 +263,15 @@ impl RevolvedForm {
         }
     }
 
+    /// The line that an ellipse about the axis follows, with the parameters of
+    /// [`Self::image`]. On a circular cylinder, where the image of a tilted
+    /// ellipse is a polar harmonic, it serves a caller with a tolerance above
+    /// the tilt.
+    #[must_use]
+    pub fn ellipse_parallel(&self, ellipse: &EllipseCurve, at: f64) -> Option<CurveImage> {
+        self.parallel(&Conic::of_ellipse(ellipse), at)
+    }
+
     /// The image of a spline on a cylinder or a cone, as a spline in the
     /// Cartesian coordinates that the angle comes from. `None` on a sphere and
     /// a torus. The image follows the poles only: the caller proves that the

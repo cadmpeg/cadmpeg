@@ -270,32 +270,21 @@ pub(super) fn v_periodic(form: &RevolvedForm) -> bool {
     matches!(form.profile, RevolvedProfile::Circular { offset, .. } if offset != 0.0)
 }
 
-/// The sign of `S_u × S_v` along the outward normal. It is the sign of `ρ`:
-/// on the near nappe of a cone, between the poles of a sphere, and at the
-/// center of the profile of a torus.
-fn orientation(form: &RevolvedForm) -> f64 {
-    match form.profile {
-        RevolvedProfile::Ruled { .. } => 1.0,
-        RevolvedProfile::Circular {
-            offset: 0.0,
-            radius,
-        } => radius.signum(),
-        RevolvedProfile::Circular { offset, .. } => offset.signum(),
-    }
-}
-
 /// The face side of each loop in `loops` that winds once around the
 /// support, as the whole periods each loop moves by so that the upper
 /// loop on a periodic parameter lies above the lower one, and the
 /// parameter values the domain must reach past the loops: a pole or apex
 /// that bounds the face, or one period past a lone loop on a periodic
 /// parameter. None where the loops do not bound one face on the support.
+///
+/// The sense of a face is against `S_u × S_v`, so in the parameter plane of
+/// each support a forward face lies to the left of its loops.
 pub(super) fn face_sides(
     form: &RevolvedForm,
     sense: Sense,
     loops: &[LoopSpan],
 ) -> Option<(Vec<Point2>, [Vec<f64>; 2])> {
-    let orientation = orientation(form) * if sense == Sense::Reversed { -1.0 } else { 1.0 };
+    let orientation = if sense == Sense::Reversed { -1.0 } else { 1.0 };
     let mut sides: [(Vec<usize>, Vec<usize>); 2] = Default::default();
     for (position, span) in loops.iter().enumerate() {
         let (axis, side) = match span.winding {

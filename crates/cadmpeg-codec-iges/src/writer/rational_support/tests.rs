@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::Sense;
 
-use super::{rational_line, Slope, UnitArc};
+use super::{face_sides, rational_line, LoopSpan, Slope, UnitArc};
 
 /// Bound on the distance of an image angle from the parameter line.
 const ON_LINE: f64 = 1.0e-9;
@@ -110,8 +112,6 @@ fn the_image_of_a_parameter_line_meets_the_line_parameter_at_its_knots_and_piece
 fn a_reversed_torus_form_reads_the_stated_parameters_of_its_points() {
     use cadmpeg_ir::eval::decode::surface_point_solved;
     use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
-    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-    use cadmpeg_ir::geometry::revolved::RevolvedForm;
     use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 
     let standard = TorusSurface::try_new(
@@ -130,7 +130,6 @@ fn a_reversed_torus_form_reads_the_stated_parameters_of_its_points() {
         true,
     ));
     let form = RevolvedForm::of(&reversed).expect("a revolved form");
-    assert!(super::orientation(&form) < 0.0);
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
         .expect("an evaluation context");
@@ -162,19 +161,58 @@ fn a_reversed_torus_form_reads_the_stated_parameters_of_its_points() {
     }
 }
 
-#[test]
-fn a_sphere_with_a_negative_radius_faces_inward_between_its_poles() {
-    use cadmpeg_ir::geometry::analytic::SphereSurface;
+/// The form of a sphere with the offset zero or of a torus.
+fn circular_form(offset: f64, radius: f64) -> RevolvedForm {
+    RevolvedForm {
+        origin: Point3::new(1.0, -2.0, 0.5),
+        x: Vector3::new(1.0, 0.0, 0.0),
+        y: Vector3::new(0.0, 1.0, 0.0),
+        z: Vector3::new(0.0, 0.0, 1.0),
+        profile: RevolvedProfile::Circular { offset, radius },
+    }
+}
 
-    let sphere = |radius: f64| {
-        SphereSurface::try_new(
-            Point3::new(1.0, -2.0, 0.5),
-            Vector3::new(0.0, 0.6, 0.8),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .expect("a sphere")
-    };
-    assert_eq!(super::orientation(&(&sphere(5.0)).into()), 1.0);
-    assert_eq!(super::orientation(&(&sphere(-5.0)).into()), -1.0);
+/// The loop that winds once by `turn` about the axis at the latitude `v`.
+fn parallel_loop(turn: i32, v: f64) -> LoopSpan {
+    LoopSpan {
+        winding: [turn, 0],
+        extent: [[0.0, TAU], [v, v]],
+    }
+}
+
+#[test]
+fn a_cap_reaches_the_pole_that_the_sense_of_its_face_states() {
+    for radius in [5.0, -5.0] {
+        let form = circular_form(0.0, radius);
+        for (sense, turn, pole) in [
+            (Sense::Forward, 1, FRAC_PI_2),
+            (Sense::Forward, -1, -FRAC_PI_2),
+            (Sense::Reversed, 1, -FRAC_PI_2),
+            (Sense::Reversed, -1, FRAC_PI_2),
+        ] {
+            let (_, reach) =
+                face_sides(&form, sense, &[parallel_loop(turn, 0.3)]).expect("one cap");
+            assert_eq!(
+                reach,
+                [vec![], vec![pole]],
+                "radius {radius}, {sense:?}, turn {turn}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_band_on_a_torus_lies_between_its_loops_for_either_parameter_frame() {
+    for offset in [20.0, -20.0] {
+        let form = circular_form(offset, 5.0);
+        let loops = [parallel_loop(1, 0.5), parallel_loop(-1, 1.5)];
+        let (shifts, _) = face_sides(&form, Sense::Forward, &loops).expect("one band");
+        assert_eq!(shifts, [Point2::new(0.0, 0.0); 2], "offset {offset}");
+        let (shifts, _) = face_sides(&form, Sense::Reversed, &loops).expect("one band");
+        assert_eq!(
+            shifts,
+            [Point2::new(0.0, TAU), Point2::new(0.0, 0.0)],
+            "offset {offset}"
+        );
+    }
 }

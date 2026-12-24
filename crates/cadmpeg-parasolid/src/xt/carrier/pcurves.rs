@@ -3141,17 +3141,22 @@ fn exact_analytic_isocurve_pcurve(
 ) -> Option<PcurveGeometry> {
     let curve = index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex)?;
     let curve = curve.geometry.solved()?;
-    let extent = match curve {
-        SolvedCurveGeometry::Circle(circle) => circle.radius().get(),
-        SolvedCurveGeometry::Ellipse(ellipse) => ellipse
-            .major_radius()
-            .get()
-            .max(ellipse.minor_radius().get()),
-        _ => return None,
-    };
     let surface = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)?;
     let surface = surface.geometry.solved()?;
-    let image = RevolvedForm::of(surface)?.image(curve, range[0])?;
+    let form = RevolvedForm::of(surface)?;
+    let (image, extent) = match curve {
+        SolvedCurveGeometry::Circle(circle) => {
+            (form.image(curve, range[0])?, circle.radius().get())
+        }
+        SolvedCurveGeometry::Ellipse(ellipse) => (
+            form.ellipse_parallel(ellipse, range[0])?,
+            ellipse
+                .major_radius()
+                .get()
+                .max(ellipse.minor_radius().get()),
+        ),
+        _ => return None,
+    };
     let PcurveGeometry::Line(line) = &image.pcurve else {
         return None;
     };
