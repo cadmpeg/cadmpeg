@@ -91,12 +91,14 @@ impl NativeOption {
         })
     }
 
-    /// The literal text `text`, blank or not.
+    /// The literal option of `text`, a blank text where it holds white space
+    /// only.
     #[must_use]
-    pub fn stored_text(text: &str) -> Self {
-        match NonBlankString::new(text) {
+    pub fn text(text: impl Into<String>) -> Self {
+        let text = text.into();
+        match NonBlankString::new(text.as_str()) {
             Some(text) => Self::Text(Dimension::Literal(text)),
-            None => Self::Blank(BlankText(text.to_owned())),
+            None => Self::Blank(BlankText(text)),
         }
     }
 
@@ -106,7 +108,7 @@ impl NativeOption {
     pub fn unsigned(value: u64) -> Self {
         match i64::try_from(value) {
             Ok(value) => Self::Integer(Dimension::Literal(value)),
-            Err(_) => Self::stored_text(&value.to_string()),
+            Err(_) => Self::text(value.to_string()),
         }
     }
 

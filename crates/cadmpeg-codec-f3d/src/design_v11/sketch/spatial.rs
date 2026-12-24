@@ -146,7 +146,7 @@ pub(super) fn restate(
         });
         let typed = id
             .as_ref()
-            .and_then(|_| stated.typed(&mut places, value.as_ref()));
+            .and_then(|_| stated.typed(&mut places, value.as_ref(), false));
         if typed.is_none() {
             losses.push(F3dLossCode::DesignSketchRelationNative.note(format!(
                 "spatial sketch relation {} has no typed relation of its operands and value; it states its native kind",
@@ -351,11 +351,10 @@ fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Spatial>) {
         Kind::ParallelLineDistance { first, second, .. } => {
             ("parallel_line_distance", distance(first, second))
         }
-        Kind::LineLength { entity, .. } => ("line_length", Stated::Length(vec![entity])),
-        Kind::RepeatedLineLength { entities, .. } => (
-            "repeated_line_length",
-            Stated::Length(entities.iter().collect()),
-        ),
+        Kind::LineLength { entity, .. } => ("line_length", Stated::Length(entity)),
+        Kind::RepeatedLineLength { entities, .. } => {
+            ("repeated_line_length", other(entities.iter().collect()))
+        }
         Kind::Radial {
             entity, measure, ..
         } => (

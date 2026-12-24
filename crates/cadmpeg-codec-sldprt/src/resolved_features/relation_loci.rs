@@ -340,6 +340,24 @@ impl<'a> DimensionRecord<'a, '_> {
             let pair = self.dynamic_points(&known, fits, fits_exactly)?;
             return Ok(pair.map(|pair| point_dimension(pair, axis, parameter)));
         }
+        let owner = match (&known, axis) {
+            ([Some(_), None], None) => Some((0, 1)),
+            ([None, Some(_)], None) => Some((1, 0)),
+            _ => None,
+        };
+        let ends = owner.and_then(|operands| {
+            doubled_profile_distance_loci(
+                self.relation,
+                operands,
+                self.profile.sketch,
+                parameter,
+                self.profile.sketch_entities,
+                self.markers_by_id,
+            )
+        });
+        if let Some((start, end)) = ends {
+            return Ok(Some(point_dimension([start, end], axis, parameter)));
+        }
         let Some(points) = known_operands(&known, |locus| self.profile.point(locus.place())) else {
             return Ok(None);
         };
@@ -351,28 +369,8 @@ impl<'a> DimensionRecord<'a, '_> {
             let pair = (first != second).then(|| [first, second].map(SketchLocus::from));
             return Ok(pair.map(|pair| point_dimension(pair, axis, parameter)));
         }
-        let doubled = match (&known, axis) {
-            ([Some(_), None], None) => Some((0, 1)),
-            ([None, Some(_)], None) => Some((1, 0)),
-            _ => None,
-        };
-        let pair = doubled
-            .and_then(|operands| {
-                doubled_profile_distance_loci(
-                    self.relation,
-                    operands,
-                    self.profile.sketch,
-                    parameter,
-                    self.profile.sketch_entities,
-                    self.markers_by_id,
-                )
-            })
-            .map(|(first, second)| [first, second])
-            .or_else(|| {
-                let pair = only_operands(points, || self.profile.points(), fits_exactly)?;
-                Some(pair.map(SketchLocus::from))
-            });
-        Ok(pair.map(|pair| point_dimension(pair, axis, parameter)))
+        let pair = only_operands(points, || self.profile.points(), fits_exactly);
+        Ok(pair.map(|pair| point_dimension(pair.map(SketchLocus::from), axis, parameter)))
     }
 
     /// The axis along which the operands of a projected distance are

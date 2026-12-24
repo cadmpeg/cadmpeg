@@ -201,7 +201,7 @@ pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
             ),
         ),
         Kind::RepeatedLength { entities: ids, .. } => {
-            ("repeated_length", Stated::Length(ids.iter().collect()))
+            ("repeated_length", Stated::Other(entities(ids)))
         }
         Kind::ParallelLineSetDistance { first, second, .. } => (
             "parallel_line_set_distance",
@@ -623,7 +623,7 @@ pub(super) fn native_options(kind: &Kind) -> NativeOptions {
     } = kind
     {
         for (name, value) in native_properties {
-            insert(&mut options, name, Some(NativeOption::stored_text(value)));
+            insert(&mut options, name, Some(NativeOption::text(value)));
         }
         stored_options(*native_state, operands, &mut options);
     }

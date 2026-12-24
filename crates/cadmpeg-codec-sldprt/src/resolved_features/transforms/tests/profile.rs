@@ -3,6 +3,7 @@
 use super::marker;
 use crate::design_read::nodes::{Node, Plane, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
     SketchPlacement,
@@ -25,7 +26,9 @@ use crate::resolved_features::profiles::{
     project_marker_backed_sketches, HeldMarkerGeometry, MarkerSketchEntities,
 };
 use crate::resolved_features::relation_loci::doubled_profile_distance_loci;
+use crate::resolved_features::relation_loci::profile_loci_by_marker;
 use crate::resolved_features::relation_loci::relation_operand_marker;
+use crate::resolved_features::relation_loci::typed_relation_definition;
 use crate::resolved_features::selections::input_owned_edge_selections;
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
 use crate::resolved_features::LEGACY_SKETCH_MARKER;
@@ -309,6 +312,36 @@ fn doubled_point_distance_constrains_the_owned_profile_line() {
             SketchLocus::Start(line_id.clone()),
             SketchLocus::End(line_id.clone()),
         ))
+    );
+
+    let lane = FeatureInputLane {
+        sketch_entities: [&corner, &center, &distance_handle]
+            .map(Clone::clone)
+            .into(),
+        ..bare_lane("lane")
+    };
+    let context = cadmpeg_core::decode::test_support::service_decode_context();
+    let node = super::sketch_node(Some(sketch.clone()), "feature-native");
+    let loci = profile_loci_by_marker(&context, &[node], &[], &entities, &[lane])
+        .expect("find the profile loci for each marker");
+    assert_eq!(loci["corner"], [SketchLocus::Entity(line_id.clone())]);
+    assert_eq!(loci.get("center"), None);
+    assert_eq!(
+        typed_relation_definition(
+            &context,
+            &relation,
+            Some(&parameter),
+            &sketch,
+            &entities,
+            &markers,
+            &loci,
+        )
+        .expect("the session admits the search"),
+        Some(SketchConstraintDefinitionInput::DistanceLoci {
+            first: SketchLocus::Start(line_id.clone()),
+            second: SketchLocus::End(line_id.clone()),
+            parameter: parameter.id.clone(),
+        })
     );
 
     let markers_without_handle = [&corner, &center]

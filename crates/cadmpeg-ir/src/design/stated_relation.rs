@@ -222,9 +222,10 @@ pub enum StatedRelation<'a, S: SketchSpace> {
         /// The value is twice the distance.
         doubled: bool,
     },
-    /// The length that each of the curves has.
-    Length(Vec<&'a S::Entity>),
-    /// The radius or the diameter that each of the curves has.
+    /// The length of the line.
+    Length(&'a S::Entity),
+    /// The radius or the diameter that each of the curves has. The neutral
+    /// form is the dimension of the first and the equality of the curves.
     Radial {
         /// The curves.
         of: Vec<&'a S::Entity>,
@@ -347,18 +348,21 @@ where
             } => vec![*first, *second, *about],
             Self::EqualDistance(pairs) => pairs.concat(),
             Self::Fixed(place) | Self::AngleToAxis(place, _) => vec![*place],
-            Self::Sweep(of) => vec![(*of, None)],
-            Self::Length(of) | Self::Radial { of, .. } => of.iter().map(|of| (*of, None)).collect(),
+            Self::Length(of) | Self::Sweep(of) => vec![(*of, None)],
+            Self::Radial { of, .. } => of.iter().map(|of| (*of, None)).collect(),
         }
     }
 
     /// The typed relations that state the relation with `value`, `None` where
     /// a place has no operand, an operand is not of the class that the
-    /// relation takes, or a dimension has no value of its quantity.
+    /// relation takes, or a dimension has no value of its quantity. A `driven`
+    /// dimension only measures: on several curves it has no typed relations,
+    /// because their equality would constrain the curves.
     pub fn typed(
         &self,
         places: &mut impl SketchPlaces<S>,
         value: Option<&ScalarDimension>,
+        driven: bool,
     ) -> Option<Statement<S>> {
         let relation = match self {
             Self::Coincident(members) => return coincident(members, places),
@@ -374,20 +378,26 @@ where
                 if !of.iter().all(|of| places.class(of).is_none_or(takes)) {
                     return None;
                 }
-                let value = length(value)?;
-                return each(of, places, |of| SketchRelation::Radial {
-                    of,
+                let radial = SketchRelation::Radial {
+                    of: S::Entity::clone(of.first()?),
                     measure: *measure,
-                    value,
-                });
+                    value: length(value)?,
+                };
+                let mut further = Vec::new();
+                if of.len() > 1 {
+                    if driven {
+                        return None;
+                    }
+                    equal(of, places)?;
+                    let members = of.iter().map(|of| places.entity(of)).collect();
+                    further.push(("/equal".to_owned(), SketchRelation::Equal { members }));
+                }
+                return Some(Statement::Relations(radial, further));
             }
-            Self::Length(of) => {
-                let value = length(value)?;
-                return each(of, places, |of| SketchRelation::Length {
-                    of: vec![of],
-                    value,
-                });
-            }
+            Self::Length(of) => SketchRelation::Length {
+                of: vec![S::Entity::clone(of)],
+                value: length(value)?,
+            },
             Self::Concentric(pair) => {
                 let [a, b] = classed(*pair, places, |class| {
                     matches!(class, EntityClass::Circle | EntityClass::Ellipse)
@@ -631,23 +641,6 @@ fn equal<S: SketchSpace>(entities: &[&S::Entity], places: &impl SketchPlaces<S>)
             .all(|entity| places.class(entity).is_none_or(|class| class == wanted))
     };
     (all(EntityClass::Line) || all(EntityClass::Circle)).then_some(())
-}
-
-/// One value on several curves is the dimension of the first, and the curves
-/// are equal.
-fn each<S: SketchSpace>(
-    of: &[&S::Entity],
-    places: &impl SketchPlaces<S>,
-    dimension: impl FnOnce(S::Entity) -> SketchRelation<S>,
-) -> Option<Statement<S>> {
-    let first = S::Entity::clone(of.first()?);
-    let mut further = Vec::new();
-    if of.len() > 1 {
-        equal(of, places)?;
-        let members = of.iter().map(|of| places.entity(of)).collect();
-        further.push(("/equal".to_owned(), SketchRelation::Equal { members }));
-    }
-    Some(Statement::Relations(dimension(first), further))
 }
 
 /// A group of points forms a chain. In a group with curves the first point
