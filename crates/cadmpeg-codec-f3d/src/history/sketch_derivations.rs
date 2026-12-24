@@ -7,9 +7,8 @@ mod projection;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use cadmpeg_core::collections::unique_values;
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{unique_index, BudgetExhausted, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::Point3;
@@ -978,7 +977,7 @@ struct ResultRecords<'a> {
 impl<'a> ResultRecords<'a> {
     fn new(inputs: &SourceResolutionInputs<'a>) -> Self {
         Self {
-            placements: unique_values(inputs.sketch_placements.iter().filter_map(|placement| {
+            placements: unique_index(inputs.sketch_placements.iter().filter_map(|placement| {
                 Some((
                     (native_stream(&placement.id)?, placement.scope_record_index?),
                     placement,
@@ -986,7 +985,7 @@ impl<'a> ResultRecords<'a> {
             })),
             foot_origin: inputs.foot_origins,
             linear_tolerance: inputs.linear_tolerance,
-            points: unique_values(inputs.sketch_points.iter().filter_map(|point| {
+            points: unique_index(inputs.sketch_points.iter().filter_map(|point| {
                 Some((
                     (native_stream(&point.id)?, point.record_index),
                     point.owner_reference,
@@ -995,7 +994,7 @@ impl<'a> ResultRecords<'a> {
             .into_iter()
             .map(|(key, owner)| (key, owner.flatten()))
             .collect(),
-            curves: unique_values(inputs.sketch_curves.iter().filter_map(|curve| {
+            curves: unique_index(inputs.sketch_curves.iter().filter_map(|curve| {
                 Some(((native_stream(&curve.id)?, curve.record_index), curve))
             })),
         }

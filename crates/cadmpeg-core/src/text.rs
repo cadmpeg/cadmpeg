@@ -47,9 +47,9 @@ pub fn percent_decoded(text: &str) -> Option<String> {
     let mut rest = text.as_bytes();
     while let Some((&byte, tail)) = rest.split_first() {
         if byte == b'%' {
-            let hex = std::str::from_utf8(tail.get(..2)?).ok()?;
-            bytes.push(u8::from_str_radix(hex, 16).ok()?);
-            rest = &tail[2..];
+            let (&[high, low], after) = tail.split_first_chunk()?;
+            bytes.push((hex_value(high)? << 4) | hex_value(low)?);
+            rest = after;
         } else {
             bytes.push(byte);
             rest = tail;
@@ -626,8 +626,8 @@ fn ends_halfway(lowest_bit: i32, text: &str) -> bool {
 mod tests {
 
     use super::{
-        attribute_text_checked, named_entries, named_entries_reporting, NamedEntryError,
-        NonBlankString, NonWhitespaceChar,
+        attribute_text_checked, named_entries, named_entries_reporting, percent_decoded,
+        NamedEntryError, NonBlankString, NonWhitespaceChar,
     };
 
     #[test]
@@ -798,5 +798,14 @@ mod tests {
             named_entries("f", [(" ".to_owned(), 1)]).map_err(crate::CodecError::from),
             Err(crate::CodecError::Malformed(_))
         ));
+    }
+
+    #[test]
+    fn percent_escapes_are_two_hexadecimal_digits() {
+        assert_eq!(percent_decoded("a%20b%2Fc").as_deref(), Some("a b/c"));
+        assert_eq!(percent_decoded("%c3%A9").as_deref(), Some("\u{e9}"));
+        for malformed in ["%+f", "a%+5b", "%2", "%", "%g0", "%ff"] {
+            assert_eq!(percent_decoded(malformed), None, "{malformed}");
+        }
     }
 }

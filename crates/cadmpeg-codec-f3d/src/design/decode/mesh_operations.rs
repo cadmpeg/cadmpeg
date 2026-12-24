@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::mesh;
-use super::meta::{dynamic_type, record_header_class_tag};
+use super::meta::CachedDesignPrimaryFrame;
 use crate::bytes::take_reference;
 use crate::container::ContainerScan;
 use crate::layout::indexed_design_record_header as header;
@@ -90,7 +90,14 @@ pub(crate) fn read(
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                     Err(_) => None,
                 };
-                entry.insert(meta.map(|meta| MeshOperationRecords::index(bytes, meta)))
+                // A stream whose record index does not read has no record that
+                // an operation can name.
+                let frames = match super::meta::scan_cached_primary_frames(scan, entry.key()) {
+                    Ok(frames) => frames.unwrap_or_default(),
+                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(_) => std::sync::Arc::default(),
+                };
+                entry.insert(meta.map(|meta| MeshOperationRecords::index(bytes, meta, frames)))
             }
         };
         let Some(records) = indexed.as_ref() else {
@@ -824,48 +831,44 @@ pub(crate) fn read_scope(
     })
 }
 
+/// The records of one Design stream that a mesh operation can name.
 pub(crate) struct MeshOperationRecords<'a> {
     bytes: View<'a>,
     meta: std::sync::Arc<crate::metastream::MetaStream>,
-    primary: std::collections::HashMap<u64, Option<usize>>,
-    secondary: std::collections::HashMap<u64, Option<usize>>,
-    registrations: std::collections::HashMap<u64, Option<usize>>,
+    frames: std::sync::Arc<Vec<CachedDesignPrimaryFrame>>,
+    /// The place in `frames` of the frame of each entity.
+    frame_of_entity: HashMap<u64, usize>,
+    /// The row that registers each entity, or `None` where two do.
+    registrations: HashMap<u64, Option<usize>>,
 }
 
 impl<'a> MeshOperationRecords<'a> {
+    /// `frames` are the primary frames of the stream, each with a header that
+    /// selects a row that registers its entity.
     pub(crate) fn index(
         bytes: View<'a>,
         meta: std::sync::Arc<crate::metastream::MetaStream>,
+        frames: std::sync::Arc<Vec<CachedDesignPrimaryFrame>>,
     ) -> Self {
-        fn insert(
-            index: &mut std::collections::HashMap<u64, Option<usize>>,
-            entity: u64,
-            ordinal: usize,
-        ) {
-            index
-                .entry(entity)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(ordinal));
-        }
-        let mut primary = std::collections::HashMap::new();
-        let mut secondary = std::collections::HashMap::new();
-        let mut registrations = std::collections::HashMap::new();
-        for (ordinal, record) in meta.records.iter().enumerate() {
-            insert(&mut primary, record.entity_id, ordinal);
-        }
-        for (ordinal, record) in meta.secondary_records.iter().enumerate() {
-            insert(&mut secondary, record.entity_id, ordinal);
-        }
+        let frame_of_entity = frames
+            .iter()
+            .enumerate()
+            .map(|(place, frame)| (frame.entity_id, place))
+            .collect();
+        let mut registrations = HashMap::new();
         for (ordinal, row) in meta.types.iter().enumerate() {
             for &entity in row.entities.values() {
-                insert(&mut registrations, entity, ordinal);
+                registrations
+                    .entry(entity)
+                    .and_modify(|entry| *entry = None)
+                    .or_insert(Some(ordinal));
             }
         }
         Self {
             bytes,
             meta,
-            primary,
-            secondary,
+            frames,
+            frame_of_entity,
             registrations,
         }
     }
@@ -914,36 +917,9 @@ impl<'a> MeshOperationRecords<'a> {
             return Err(error);
         }
         let entity = u64::from(record_index);
-        let ordinal = self.primary.get(&entity).copied().flatten().ok_or(error)?;
-        let indexed = &self.meta.records[ordinal];
-        let start = usize::try_from(indexed.bulk_offset).map_err(|_| error)?;
-        let end = match self.meta.records.get(ordinal + 1) {
-            Some(next) => usize::try_from(next.bulk_offset).map_err(|_| error)?,
-            None => self.bytes.window().len(),
-        };
-        if start >= end
-            || end > self.bytes.window().len()
-            || ordinal.checked_sub(1).is_some_and(|previous| {
-                self.meta.records[previous].bulk_offset >= indexed.bulk_offset
-            })
-        {
-            return Err(error);
-        }
-        let member_end = if let Some(nested_index) = self.secondary.get(&entity) {
-            let nested = &self.meta.secondary_records[nested_index.ok_or(error)?];
-            let at = usize::try_from(nested.bulk_offset).map_err(|_| error)?;
-            if at <= start || at >= end {
-                return Err(error);
-            }
-            let tag = record_header_class_tag(self.bytes.window(), at, end, entity).ok_or(error)?;
-            dynamic_type(&self.meta, &tag).ok_or(error)?;
-            at
-        } else {
-            end
-        };
-        let tag =
-            record_header_class_tag(self.bytes.window(), start, member_end, entity).ok_or(error)?;
-        let (ordinal, kind) = dynamic_type(&self.meta, &tag).ok_or(error)?;
+        let place = *self.frame_of_entity.get(&entity).ok_or(error)?;
+        let frame = self.frames.get(place).ok_or(error)?;
+        let kind = self.meta.types.get(frame.type_ordinal).ok_or(error)?;
         if !kind.type_guid.as_str().eq_ignore_ascii_case(guid)
             || !kind
                 .base_type_guid
@@ -951,14 +927,17 @@ impl<'a> MeshOperationRecords<'a> {
                 .is_some_and(|value| value.as_str().eq_ignore_ascii_case(base))
             || version.is_some_and(|version| kind.version != version)
             || kind.module != module
-            || self.registrations.get(&entity).copied().flatten() != Some(ordinal)
+            || self.registrations.get(&entity).copied().flatten() != Some(frame.type_ordinal)
         {
             return Err(error);
         }
-        let start = self.bytes.start().checked_add(start).ok_or(error)?;
-        let end = self.bytes.start().checked_add(member_end).ok_or(error)?;
-        let record = self.bytes.child(start, end).ok_or(error)?;
-        Ok(record)
+        let start = self.bytes.start().checked_add(frame.start).ok_or(error)?;
+        let end = self
+            .bytes
+            .start()
+            .checked_add(frame.member_end)
+            .ok_or(error)?;
+        self.bytes.child(start, end).ok_or(error)
     }
 
     fn source_record(

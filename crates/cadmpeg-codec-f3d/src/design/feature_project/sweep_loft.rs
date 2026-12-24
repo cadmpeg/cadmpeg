@@ -97,7 +97,8 @@ pub(crate) fn loft_groups<'a>(
         .iter()
         .filter(|group| !named.contains(&group.record_index))
         .collect::<Vec<_>>();
-    if bodies.len() != usize::from(construction.operation != DesignExtrudeOperation::NewBody)
+    // A Boolean operation on a state with no body has no body to name.
+    if bodies.len() > usize::from(construction.operation != DesignExtrudeOperation::NewBody)
         || bodies.iter().any(|group| {
             !matches!(
                 group.role(),
