@@ -547,16 +547,7 @@ fn ground_connector(
     frame: Transform,
     occurrence: Option<OccurrenceId>,
 ) -> Result<JointConnector, CodecError> {
-    let [r0, r1, r2] = frame.affine_rows();
-    let column = |c: usize| UnitVector3::normalized(Vector3::new(r0[c], r1[c], r2[c]));
-    let resolved = (|| {
-        Some(FrameValue {
-            origin: FinitePoint3::new(Point3::new(r0[3], r1[3], r2[3]))?,
-            x_axis: column(0)?,
-            y_axis: column(1)?,
-            z_axis: column(2)?,
-        })
-    })();
+    let resolved = FrameValue::from_transform(&frame);
     let mut inputs = Vec::new();
     if let Some(occurrence) = occurrence {
         inputs.push(ConstructionInput {

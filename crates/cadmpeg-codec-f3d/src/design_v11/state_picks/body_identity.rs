@@ -326,7 +326,12 @@ fn source_suffixes(scope: &DesignParameterScope) -> BTreeSet<u64> {
         .base_feature_construction()
         .into_iter()
         .flat_map(DesignBaseFeatureConstruction::copy_source_suffixes);
-    relation.chain(owned).collect()
+    let moved = scope
+        .base_feature_construction()
+        .into_iter()
+        .flat_map(DesignBaseFeatureConstruction::moved_bodies)
+        .map(|body| body.source.value);
+    relation.chain(owned).chain(moved).collect()
 }
 
 /// The current model bodies, and the bodies that a later item consumes, by the

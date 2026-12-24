@@ -17,12 +17,13 @@
 //! evaluating the model, so its joint stays in the retained document. A
 //! grounded occurrence is grounded in the design scope.
 
-use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::{Construction, ConstructionInput, FrameAxis, PostStep};
+use cadmpeg_ir::design::construction::{
+    Construction, ConstructionInput, FrameAxis, FrameValue, PostStep,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::{
@@ -33,16 +34,19 @@ use cadmpeg_ir::design::selection::{
     Anchor, OccurrencePath, PathStep, PickContext, PickTarget, StepRef,
 };
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::products::{
     ExternalDocument, NestedOverride, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::reference::ReferenceRule;
+use cadmpeg_ir::units::UnitVector3;
 use serde_json::{Map, Value};
 
 use super::make;
 use super::malformed;
-use super::sketch::{self, dot, V3};
+use super::sketch::{self, V3};
 use crate::loss::SolidcraftLossCode;
 
 /// How far from zero a frame axis may be and still be absent.
@@ -127,40 +131,26 @@ fn rows(matrix: &Value) -> Option<[[f64; 4]; 3]> {
     Some([0, 1, 2].map(|row| [x[row], y[row], z[row], t[row]]))
 }
 
-fn unit(v: V3) -> Option<V3> {
-    let norm = dot(v, v).sqrt();
-    (norm.is_finite() && norm > AXIS_EPSILON).then(|| v.map(|c| c / norm))
+fn unit(v: Vector3) -> Option<UnitVector3> {
+    (v.norm() > AXIS_EPSILON)
+        .then(|| UnitVector3::normalized(v))
+        .flatten()
 }
 
-/// A connector frame: its origin, x axis, and z axis.
-struct Snap {
-    origin: V3,
-    x: V3,
-    z: V3,
-}
-
-/// The frame at `origin` whose z axis is `z` and whose x axis is `x` laid
-/// square to z, or any axis square to z.
-fn frame(origin: V3, z: V3, x: Option<V3>) -> Option<Snap> {
-    let z = unit(z)?;
-    let helper = x.filter(|x| unit(*x).is_some()).unwrap_or_else(|| {
-        if z[0].abs() < 0.9 {
-            [1.0, 0.0, 0.0]
-        } else {
-            [0.0, 1.0, 0.0]
-        }
-    });
-    let along = dot(helper, z);
-    let x = unit([
-        helper[0] - z[0] * along,
-        helper[1] - z[1] * along,
-        helper[2] - z[2] * along,
-    ])?;
-    Some(Snap { origin, x, z })
+/// The connector frame at `origin` whose z axis is `z` and whose x axis is
+/// `x` laid square to z, or the axis of [`ReferenceRule::SOLIDCRAFT_AXIS`].
+fn frame(origin: V3, z: V3, x: Option<V3>) -> Option<FrameValue> {
+    let vector = |[x, y, z]: V3| Vector3::new(x, y, z);
+    let z = unit(vector(z))?;
+    let x = match x.map(vector).filter(|x| unit(*x).is_some()) {
+        Some(x) => unit(z.perpendicular_part(x))?,
+        None => ReferenceRule::SOLIDCRAFT_AXIS.direction(z),
+    };
+    FrameValue::from_axes(make::point3(origin)?, z, x)
 }
 
 /// The frame a joint origin's snap names, in component coordinates.
-fn snap_frame(origin: &Value) -> Option<Snap> {
+fn snap_frame(origin: &Value) -> Option<FrameValue> {
     let snap = origin.get("snap")?;
     match snap.get("type")?.as_str()? {
         "frame" => frame(
@@ -178,21 +168,27 @@ fn snap_frame(origin: &Value) -> Option<Snap> {
 }
 
 /// The connector at `snap` in the component at the end of `path`.
-fn connector(snap: &Snap, path: OccurrencePath) -> Option<JointConnector> {
+fn connector(snap: FrameValue, path: OccurrencePath) -> Option<JointConnector> {
     let mut component = make::picked(PickTarget::Component);
     component.context = Some(PickContext::Occurrence(path));
     let mut reference = make::selection(vec![component])?;
     reference.at = Anchor::Current;
-    let resolved = make::frame_of(snap.origin, snap.x, snap.z)?;
-    let y = cross(snap.z, snap.x);
-    let placed = Transform::affine(
-        [0, 1, 2].map(|row| [snap.x[row], y[row], snap.z[row], snap.origin[row]]),
-    )?;
+    let (x, y, z) = (
+        snap.x_axis.as_raw(),
+        snap.y_axis.as_raw(),
+        snap.z_axis.as_raw(),
+    );
+    let origin = snap.origin.get();
+    let placed = Transform::affine([
+        [x.x, y.x, z.x, origin.x],
+        [x.y, y.y, z.y, origin.y],
+        [x.z, y.z, z.z, origin.z],
+    ])?;
     let input: ConstructionInput = ConstructionInput::coincident(reference);
     Some(JointConnector::Frame(Construction {
         inputs: vec![input],
         after: vec![PostStep::Fixed(placed)],
-        resolved: Some(resolved),
+        resolved: Some(snap),
         ..Construction::default()
     }))
 }
@@ -570,7 +566,7 @@ impl super::Walk<'_, '_> {
         }
         let operand = |origin: &Value| -> Option<JointConnector> {
             let occurrence = origin.get("occurrence")?.as_u64()?;
-            connector(&snap_frame(origin)?, path_to(&parents, placed, occurrence)?)
+            connector(snap_frame(origin)?, path_to(&parents, placed, occurrence)?)
         };
         let mut unresolved = 0_usize;
         let mut unnamed_kind = BTreeSet::new();

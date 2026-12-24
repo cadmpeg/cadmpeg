@@ -295,9 +295,7 @@ pub(super) fn project(
                 }
             }
             if !controls.is_empty() {
-                if let Some(options) =
-                    super::feature_options::options_mut(&mut definition.operation)
-                {
+                if let Some(options) = definition.operation.native_options_mut() {
                     ctx.charge_entities(
                         cadmpeg_core::decode::u64_from_index(controls.len()),
                         "state Inventor operation controls",

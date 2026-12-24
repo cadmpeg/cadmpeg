@@ -16,7 +16,8 @@ use cadmpeg_ir::ids::{
     BodyId, CurveId, EdgeId, PointId, ProceduralCurveId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{Body, BodyKind, Edge, Point, Region, Shell, Vertex};
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
+use cadmpeg_ir::topology::{Edge, Point, Vertex};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
@@ -106,14 +107,7 @@ fn closed_wire_loop_members<'a>(
             parameter_range,
         });
     }
-    members
-        .iter()
-        .enumerate()
-        .all(|(index, member)| {
-            let next_start = members[(index + 1) % member_count].endpoints[0];
-            member.endpoints[1].distance(next_start.get()) <= ZERO_ENTITY_WIRE_TOLERANCE.get()
-        })
-        .then_some(members)
+    Some(members)
 }
 
 fn append_oriented_wire_curve(
@@ -619,31 +613,21 @@ fn transfer_closed_wire_loops(
             if root_owns_support_runs {
                 owned_edge_ids.extend(edge_ids);
             } else {
-                admission.charge()?;
-                ir.geometry.bodies.push(Body {
-                    id: body_id.clone(),
-                    kind: BodyKind::Wire,
-                    transform: None,
-                    name: None,
-                    color: None,
-                    visible: None,
-                    unstated: None,
-                });
-                let shells = vec![shell_id.clone()];
-                admission.charge()?;
-                ir.geometry
-                    .regions
-                    .push(Region::new(region_id.clone(), body_id, shells));
-                admission.charge()?;
-                if edge_ids.is_empty() {
+                for _ in 0..3 {
+                    admission.charge()?;
+                }
+                let ids = WireBodyIds {
+                    body: body_id,
+                    region: region_id,
+                    shell: shell_id,
+                };
+                if ir
+                    .geometry
+                    .push_wire_body(ids, edge_ids, Vec::new())
+                    .is_none()
+                {
                     return Ok(counts);
                 }
-                ir.geometry.shells.push(Shell::with_members(
-                    shell_id,
-                    region_id,
-                    edge_ids,
-                    Vec::new(),
-                ));
                 counts.bodies += 1;
             }
             counts.loops += 1;
@@ -694,31 +678,21 @@ fn transfer_closed_wire_loops(
             "owned_wire_shell",
             Exactness::Derived,
         )?;
-        admission.charge()?;
-        ir.geometry.bodies.push(Body {
-            id: body_id.clone(),
-            kind: BodyKind::Wire,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
-        let shells = vec![shell_id.clone()];
-        admission.charge()?;
-        ir.geometry
-            .regions
-            .push(Region::new(region_id.clone(), body_id, shells));
-        admission.charge()?;
-        if owned_edge_ids.is_empty() {
+        for _ in 0..3 {
+            admission.charge()?;
+        }
+        let ids = WireBodyIds {
+            body: body_id,
+            region: region_id,
+            shell: shell_id,
+        };
+        if ir
+            .geometry
+            .push_wire_body(ids, owned_edge_ids, Vec::new())
+            .is_none()
+        {
             return Ok(counts);
         }
-        ir.geometry.shells.push(Shell::with_members(
-            shell_id,
-            region_id,
-            owned_edge_ids,
-            Vec::new(),
-        ));
         counts.bodies += 1;
         counts.owned_bodies += 1;
     }
