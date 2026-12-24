@@ -873,14 +873,23 @@ fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
     assert_eq!(read(&as_built, HashMap::from([(11, true)])), motion);
 }
 
-/// Registered motion record `index` of a suppressed timeline item: no parent,
-/// a rotation about z, a set lock, a light bulb that is off, and the base level
-/// that names `joint`.
-fn unparented(out: &mut Vec<u8>, index: u32, joint: u32) {
+/// Registered version-3 motion record `index`: `parent`, a rotation about z, a
+/// set lock, the light bulb, and the base level that names `joint`.
+fn registered_motion(
+    out: &mut Vec<u8>,
+    index: u32,
+    parent: Option<u32>,
+    joint: u32,
+    light_bulb: bool,
+) {
     header(out, *b"368", index);
     out.extend_from_slice(&[0; 8]);
     out.push(1);
-    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&u32::from(parent.is_some()).to_le_bytes());
+    if let Some(parent) = parent {
+        reference(out, parent);
+        out.extend_from_slice(&[0; 4]);
+    }
     out.extend_from_slice(&[0; 9]);
     out.extend_from_slice(&[0; 8]);
     out.extend_from_slice(&1_u32.to_le_bytes());
@@ -890,7 +899,7 @@ fn unparented(out: &mut Vec<u8>, index: u32, joint: u32) {
     out.extend_from_slice(&2_u32.to_le_bytes());
     out.extend_from_slice(&[0; 8]);
     out.extend_from_slice(&[0; 12]);
-    out.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
+    out.extend_from_slice(&[0, 1, 0, 0, 0, u8::from(light_bulb)]);
     out.extend_from_slice(&[0, 0, 0, 0, 3, 0, 0, 0, 0]);
     out.extend_from_slice(&[1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0]);
     reference(out, 3);
@@ -900,16 +909,17 @@ fn unparented(out: &mut Vec<u8>, index: u32, joint: u32) {
 
 #[test]
 fn a_motion_record_without_parents_gives_its_state_to_the_joint_of_its_base_level() {
-    let decode = |copies: &[u32], named: u32, compact: bool| {
+    // Each copy is a record's index, its parent, and its light bulb.
+    let decode = |copies: &[(u32, Option<u32>, bool)], named: u32, compact: bool| {
         let mut bytes = Vec::new();
         joint(&mut bytes, 10, None);
         scope(&mut bytes, 11, 10);
-        for index in copies {
-            unparented(&mut bytes, *index, named);
+        for (index, parent, light_bulb) in copies {
+            registered_motion(&mut bytes, *index, *parent, named, *light_bulb);
         }
         header(&mut bytes, *b"350", 40);
         let mut types = HashMap::from([(10, (JOINT_TYPE_GUID, 5))]);
-        for index in copies {
+        for (index, ..) in copies {
             types.insert(u64::from(*index), (MOTION_TYPE_GUID, 3));
         }
         let as_built = AsBuiltJoints {
@@ -926,7 +936,7 @@ fn a_motion_record_without_parents_gives_its_state_to_the_joint_of_its_base_leve
         )
     };
     for compact in [false, true] {
-        let decoded = decode(&[20], 10, compact);
+        let decoded = decode(&[(20, None, false)], 10, compact);
         assert!(decoded.unnamed.is_empty() && decoded.unbound.is_empty());
         let [motion] = decoded.motions.as_slice() else {
             panic!("one motion: {:?}", decoded.motions)
@@ -941,12 +951,28 @@ fn a_motion_record_without_parents_gives_its_state_to_the_joint_of_its_base_leve
         assert!(state.locked.expect("a lock byte").value);
         assert!(!state.suppressed.value && !state.light_bulb.value);
     }
-    // Two records name one joint, and a base level names no joint.
-    for (copies, named) in [(&[20, 21][..], 10), (&[20][..], 11)] {
-        let decoded = decode(copies, named, false);
-        assert!(decoded.motions.is_empty());
-        assert_eq!(decoded.unnamed, copies);
-    }
+    // Two records of one joint that agree give their values.
+    let decoded = decode(&[(20, None, false), (21, None, false)], 10, false);
+    assert!(decoded.unnamed.is_empty());
+    let [motion] = decoded.motions.as_slice() else {
+        panic!("one motion: {:?}", decoded.motions)
+    };
+    assert!(!motion.activation.expect("a state").light_bulb.value);
+    // A record with a joint parent stands for one without.
+    let decoded = decode(&[(20, None, false), (21, Some(10), true)], 10, false);
+    assert!(decoded.unnamed.is_empty());
+    let [motion] = decoded.motions.as_slice() else {
+        panic!("one motion: {:?}", decoded.motions)
+    };
+    assert_eq!(motion.motion_record_index, 21);
+    assert!(motion.activation.expect("a state").light_bulb.value);
+    // Two records that differ, and a base level that names no joint.
+    let decoded = decode(&[(20, None, false), (21, None, true)], 10, false);
+    assert!(decoded.motions.is_empty());
+    assert_eq!(decoded.unnamed, [20, 21]);
+    let decoded = decode(&[(20, None, false)], 11, false);
+    assert!(decoded.motions.is_empty());
+    assert_eq!(decoded.unnamed, [20]);
 
     let skipped = [super::SkippedMotion {
         stream: "f3d:Design/BulkStream.dat".to_owned(),

@@ -95,7 +95,7 @@ pub(super) struct ProductPrereqs {
     pub(super) design_unbound_motions: Vec<crate::design::decode::joint_motion::SkippedMotion>,
     pub(super) design_ungrammatical_motions:
         Vec<crate::design::decode::joint_motion::SkippedMotion>,
-    /// Motion records that name no joint of their own.
+    /// Motion records that bind no joint and that no other record replaces.
     pub(super) design_unnamed_motions: Vec<crate::design::decode::joint_motion::SkippedMotion>,
     /// Occurrences that hidden-occurrence records name.
     pub(super) design_hidden_occurrences:

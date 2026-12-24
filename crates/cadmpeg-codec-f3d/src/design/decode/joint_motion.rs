@@ -133,7 +133,8 @@ pub(crate) struct JointMotions {
     pub(crate) unbound: Vec<SkippedMotion>,
     /// The registered motion records that do not follow the member grammar.
     pub(crate) ungrammatical: Vec<SkippedMotion>,
-    /// The registered motion records that name no joint of their own.
+    /// The registered motion records that bind no joint and that no other
+    /// record replaces.
     pub(crate) unnamed: Vec<SkippedMotion>,
 }
 
@@ -235,11 +236,12 @@ pub(crate) fn motion_record_loss(ungrammatical: &[SkippedMotion]) -> Option<Loss
 }
 
 /// The loss of the registered motion records without a joint among their
-/// parents whose base level names no joint that is theirs alone.
+/// parents whose base level names no joint, or one for which they store
+/// different values.
 pub(crate) fn unnamed_motion_loss(unnamed: &[SkippedMotion]) -> Option<LossNote> {
     (!unnamed.is_empty()).then(|| {
         F3dLossCode::AssemblyJointMotionRecordUnbound.note(format!(
-            "{} joint motion record(s) have no joint among their parents, and their base level names no joint or one that another motion record names; their freedoms, suppression, lock, and light bulb are not read: {}",
+            "{} joint motion record(s) have no joint among their parents, and their base level names no joint, or one for which such records store different freedoms or states; their freedoms, suppression, lock, and light bulb are not read: {}",
             unnamed.len(),
             unnamed
                 .iter()
@@ -322,8 +324,8 @@ struct StreamMotions {
     unbound: Vec<u32>,
     /// The index of each registered motion record outside the member grammar.
     ungrammatical: Vec<u32>,
-    /// The index of each registered motion record that names no joint of its
-    /// own.
+    /// The index of each registered motion record that binds no joint and that
+    /// no other record replaces.
     unnamed: Vec<u32>,
 }
 
@@ -588,31 +590,63 @@ fn decode_stream(
     }
 }
 
-/// Take the joint from each registered record that finds it in its base level
-/// alone where another registered record names the same joint. Give the index of
-/// each record without a joint among its parents that is left without one.
+/// The freedom codes and the state that a motion record stores.
+type StoredValues = (Vec<u32>, Option<(Option<bool>, bool, bool)>);
+
+/// The lock, the suppression, and the light bulb of `activation`.
+fn state_values(activation: Option<DesignJointActivation>) -> Option<(Option<bool>, bool, bool)> {
+    activation.map(|activation| {
+        (
+            activation.locked.map(|lock| lock.value),
+            activation.suppressed.value,
+            activation.light_bulb.value,
+        )
+    })
+}
+
+/// Settle the joint of each registered record without a joint among its
+/// parents. Such a record binds no joint where a record with a joint parent
+/// names the same one, or where the records without one store different codes or
+/// states for it. Give the index of each record that is left without a joint
+/// and has no record with a joint parent in its place.
 fn take_unnamed(records: &mut [EntryRecord]) -> Vec<u32> {
-    let mut named: HashMap<u32, usize> = HashMap::new();
+    let mut parented: HashSet<u32> = HashSet::new();
+    let mut copies: HashMap<u32, (StoredValues, bool)> = HashMap::new();
     for record in records.iter() {
-        if let EntrySource::Grammar {
-            joint: Some(joint), ..
+        let EntrySource::Grammar {
+            joint: Some(joint),
+            unparented,
+            activation,
         } = record.source
-        {
-            *named.entry(joint).or_default() += 1;
+        else {
+            continue;
+        };
+        if !unparented {
+            parented.insert(joint);
+            continue;
         }
+        let codes = record.entries.iter().map(|entry| entry.code.value);
+        let values: StoredValues = (codes.collect(), state_values(activation));
+        copies
+            .entry(joint)
+            .and_modify(|(first, agree)| *agree &= *first == values)
+            .or_insert((values, true));
     }
     let mut unnamed = Vec::new();
     for record in records {
-        if let EntrySource::Grammar {
+        let EntrySource::Grammar {
             joint,
             unparented: true,
             ..
         } = &mut record.source
-        {
-            *joint = joint.filter(|joint| named.get(joint) == Some(&1));
-            if joint.is_none() {
-                unnamed.push(record.index);
-            }
+        else {
+            continue;
+        };
+        let replaced = joint.is_some_and(|named| parented.contains(&named));
+        *joint =
+            joint.filter(|named| !replaced && copies.get(named).is_some_and(|(_, agree)| *agree));
+        if joint.is_none() && !replaced {
+            unnamed.push(record.index);
         }
     }
     unnamed
@@ -631,15 +665,7 @@ fn merge_instances(motions: &mut Vec<DesignJointMotion>) {
             .map(|code| code.value)
             .collect::<Vec<_>>()
     };
-    let state = |motion: &DesignJointMotion| {
-        motion.activation.map(|activation| {
-            (
-                activation.locked.map(|lock| lock.value),
-                activation.suppressed.value,
-                activation.light_bulb.value,
-            )
-        })
-    };
+    let state = |motion: &DesignJointMotion| state_values(motion.activation);
     let mut by_joint: HashMap<u32, Vec<usize>> = HashMap::new();
     for (index, motion) in motions.iter().enumerate() {
         by_joint

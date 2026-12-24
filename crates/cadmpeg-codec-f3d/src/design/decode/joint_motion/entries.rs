@@ -21,16 +21,15 @@ const REFERENCE_PROPERTY: &str = "StrongRefMetaType";
 /// and byte `0`.
 const CONTEXT_REFERENCE_LEN: usize = 60;
 
-/// The bytes of the base level before its counted u32 run: u32 `0` and `3`.
-const BASE_LEVEL_PREFIX: [u8; 5] = [0, 0, 0, 0, 3];
+/// The kind bytes of the base level of a version-3 record.
+const BASE_LEVEL_KINDS: [u8; 2] = [2, 3];
 
 /// A motion record's joint, freedom entries, and state.
 pub(super) struct RegisteredMotion {
     /// The one parent of the joint type in the record's own segment, or the
     /// joint of the base level where no parent is a joint.
     pub(super) joint: Option<u32>,
-    /// Whether no parent is a joint, as in the record of a suppressed timeline
-    /// item.
+    /// Whether no parent is a joint.
     pub(super) unparented: bool,
     pub(super) entries: Vec<FreedomEntry>,
     /// The state of a version-3 record.
@@ -91,7 +90,7 @@ pub(super) fn registered_motion<'t>(
     }
     let joint = match joints.as_slice() {
         [joint] => Some(*joint),
-        [] if version == 3 => base_level_joint(record, view, &types),
+        [] => base_level_joint(record, view, version, &types),
         _ => None,
     };
     let activation = (version == 3)
@@ -105,21 +104,34 @@ pub(super) fn registered_motion<'t>(
     })
 }
 
-/// The joint that the base level of a version-3 record names. `view` stands at
-/// the state after the slots, and the base level ends the record.
+/// The joint that the base level of a record names. `view` stands after the
+/// slots, and the base level ends the record.
 fn base_level_joint<'t>(
     record: &[u8],
     mut view: View<'_>,
+    version: u32,
     types: &impl Fn(u64) -> Option<&'t str>,
 ) -> Option<u32> {
-    view.skip(suffix::LEN)?;
-    if view.take(BASE_LEVEL_PREFIX.len())? != BASE_LEVEL_PREFIX.as_slice() {
+    if !matches!(version, 2 | 3) {
         return None;
     }
-    let values = usize::try_from(view.u32_le()?).ok()?;
-    view.skip(values.checked_mul(4)?)?;
-    // The references to the document's record and to the component.
-    skip_reference(record, &mut view)?;
+    if version == 3 {
+        view.skip(suffix::LEN)?;
+    }
+    // The occurrences of the path of the joint.
+    for _ in 0..view.u32_le()? {
+        skip_reference(record, &mut view)?;
+    }
+    if version == 3 {
+        if !BASE_LEVEL_KINDS.contains(&view.u8()?) {
+            return None;
+        }
+        let values = usize::try_from(view.u32_le()?).ok()?;
+        view.skip(values.checked_mul(4)?)?;
+        // The cross-segment reference.
+        skip_reference(record, &mut view)?;
+    }
+    // The component.
     skip_reference(record, &mut view)?;
     let joint = skip_reference(record, &mut view)?.local.filter(|target| {
         types(*target).is_some_and(|guid| guid.eq_ignore_ascii_case(JOINT_TYPE_GUID))

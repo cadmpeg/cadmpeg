@@ -397,8 +397,8 @@ pub(crate) enum F3dLossCode {
     /// Their freedom entries are found by their bytes.
     AssemblyJointMotionRecordAssumed,
     /// Joint motion records without a joint among their parents whose base level
-    /// names no joint that is theirs alone. Their freedoms and state are not
-    /// read.
+    /// names no joint, or one for which they store different freedoms or states.
+    /// Their freedoms and state are not read.
     AssemblyJointMotionRecordUnbound,
     /// Projected Design assembly joints whose operand paths carry occurrence
     /// identity pairs of unknown effect on the joint, retained natively.
