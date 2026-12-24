@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body records of `CLSID_JMPartOwner` (`docs/formats/solidedge.md` §12.3).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 
@@ -81,6 +81,70 @@ fn feature_list(bytes: &[u8], at: usize) -> Option<(BTreeSet<u32>, usize)> {
         .map(|index| View::u32_le_at(bytes, list + index * 4))
         .collect::<Option<_>>()?;
     Some((features, list.checked_add(count.checked_mul(4)?)?))
+}
+
+/// Offset of `body_id` (`u32`, little-endian) in `part_owner_body_tail` (§12.3).
+const TAIL_BODY_ID: usize = 0;
+/// Offset of `style` (`u32`, little-endian) in `part_owner_body_tail` (§12.3).
+const TAIL_STYLE: usize = 4;
+
+/// Explicit body styles (`body_id -> style_key`) from all `CLSID_JMPartOwner`
+/// records in `cluster` where `style != 0`.
+pub(crate) fn body_styles(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeMap<u32, u32> {
+    let mut styles = BTreeMap::new();
+    for object in cluster
+        .objects()
+        .filter(|object| types.class_name(object.form, object.flags) == Some(OWNER_CLASS))
+    {
+        if let Some(found) = record_styles(object.bytes) {
+            for (body_id, style) in found {
+                styles.entry(body_id).or_insert(style);
+            }
+        }
+    }
+    styles
+}
+
+/// The `(body_id, style)` pairs of one owner object where `style != 0`.
+fn record_styles(bytes: &[u8]) -> Option<Vec<(u32, u32)>> {
+    let count_at = table_end(bytes)?.checked_add(record_count::RECORD_COUNT)?;
+    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
+    let mut at = count_at.checked_add(4)?;
+    if count == 0 || count > bytes.len().checked_sub(at)? / (record::LEN + tail::LEN) {
+        return None;
+    }
+    let mut found = Vec::new();
+    for _ in 0..count {
+        let (body_id, style, next) = record_style_at(bytes, at)?;
+        if style != 0 {
+            found.push((body_id, style));
+        }
+        at = next;
+    }
+    (View::u32_le_at(bytes, at)? == END).then_some(found)
+}
+
+/// The `(body_id, style)` and next offset of the record at `at`.
+fn record_style_at(bytes: &[u8], at: usize) -> Option<(u32, u32, usize)> {
+    let head = bytes.get(at..at.checked_add(record::LEN)?)?;
+    if head.get(record::MARKER) != Some(&record::MARKER_VALUE) {
+        return None;
+    }
+    let form = View::u32_le_at(head, record::FORM)?;
+    let skip = if form & LONG_FORM == 0 { 0 } else { zeros::LEN };
+    let start = at.checked_add(record::LEN)?.checked_add(skip)?;
+    if bytes.get(start.checked_add(tail::ONE)?) != Some(&tail::ONE_VALUE) {
+        return None;
+    }
+    let body_id = View::u32_le_at(bytes, start.checked_add(TAIL_BODY_ID)?)?;
+    let style = View::u32_le_at(bytes, start.checked_add(TAIL_STYLE)?)?;
+    let (_, end) = feature_list(bytes, start.checked_add(tail::FEATURE_COUNT)?)?;
+    let value = usize::try_from(View::u32_le_at(bytes, end)?).ok()?;
+    let mut next = end.checked_add(4)?;
+    if form & NAMED != 0 {
+        next = next.checked_add(value.checked_mul(2)?)?.checked_add(4)?;
+    }
+    Some((body_id, style, next))
 }
 
 /// The design body records of one owner object. The record count follows the

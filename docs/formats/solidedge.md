@@ -3701,3 +3701,122 @@ as native options. Each one that does not read adds
 `sheet-metal.corner-field-unread`.
 
 Lengths are metres.
+
+## 16. Display streams
+
+### 16.1 Packed streams
+
+Packed display streams store repeated blocks followed by a closing trailer.
+Each block has a little-endian `u32` uncompressed byte count (at most
+`0x10000`), a little-endian `u32` compressed byte count, and a zlib member of
+that compressed length. Two zero `u32` words and four `0xED` bytes close the
+stream. When extra bytes follow those four `0xED` bytes, the decoder ignores
+them and adds `display.packed-trailer-extra`.
+
+### 16.2 Style library and default styles
+
+`Display/Styles/Library<n>` is a packed stream (§16.1) of sequential style
+records. Each record starts with `07 00 vv bb` (`bb` is `1` or `2`), `u32 5`,
+`u32 kind`, `u32 key`, and a little-endian `u32` UTF-16 code-unit count
+followed by that many UTF-16LE code units. Next follow 16 opaque bytes, five
+RGBA colours as four `f32` values each (ambient, diffuse, specular, secondary,
+and emission), four `f32` scalars (shininess, transparency where `0.0` is
+opaque, reflectivity, and refraction), and one `u32` word.
+
+When `bb` is `2`, four texture slots follow: tag `24` plus 24 bytes, tag `0`
+(only when `vv` is `0`), or tag `1` or `2` plus 72 bytes, a `u32` UTF-16
+code-unit count, that path in UTF-16LE, and 4 bytes. When `vv` is `0`, the
+fourth slot can be absent before a counted block of length `16` or `20`.
+Counted blocks (`u32` length plus that many bytes) follow until the common
+header `(u32 a, u32 b, f32 1.0, f32 1.0, u16 1, u16 0xf0f0)`; some records
+omit `a` before `b`. When `bb` is `1`, zero or one texture slot precedes the
+common header.
+
+Face and body styles (`kind` `5`, `6`, or `10`) hold 96 bytes from the start
+of the common header, then zero or more counted blocks, then closing byte
+`0xED`. View styles (`kind` `3`) hold 80 bytes from the start of the common
+header, then either a 36-byte colour block (`u32 1`, `f32 1.0`, ...) or a
+background texture slot, an optional `u32 0`, and (when `vv >= 2`) an optional
+environment-map slot (`u32 1`, 8 bytes, 72 bytes, a `u32` UTF-16 code-unit
+count, that path in UTF-16LE, and 56 bytes), then zero or more counted blocks,
+then closing byte `0xED`.
+
+The decoder emits each face or body style as a neutral appearance with its
+name, its diffuse RGB colour and opacity `1.0 - transparency`, and the four
+scalar properties (`shininess`, `transparency`, `reflectivity`, `refraction`).
+View styles are not emitted as surface appearances.
+
+`Display/Styles/DefaultStyles` is 12 bytes: little-endian `u32 1`, `u32` model
+style key, and `u32` construction style key. When a body record of
+`CLSID_JMPartOwner` (§12.3) carries a non-zero style key that resolves in the
+library, the decoder binds that appearance to the body. Otherwise it binds the
+model or construction style from `DefaultStyles` and adds
+`display.body-style-assumed`.
+
+`Display/DFAColors` holds 20 bytes (five 4-byte colour words). Its meaning is
+not established and the decoder does not read it.
+
+### 16.3 Display caches and triangle strips
+
+`Display/Cache<n>` is either a nested compound file stream (whose last regular
+sector can be cut short) or a compound storage. When a nested compound stream
+ends mid-sector, the decoder pads the final sector with zero bytes in memory
+before opening it so mini-stream reads do not cross the shortened sector edge.
+
+An `Info` stream inside a cache is a packed stream (§16.1): `05 00 vv bb`
+(`bb` is `1` or `2`), `u32 size` (`81` or `85`), six `f64` bounding-box
+coordinates in metres (`min_x`, `min_y`, `min_z`, `max_x`, `max_y`, `max_z`),
+two `f64` values, two `f64` values, an optional `u32` when `size` is `85`, and
+closing byte `0xED`.
+
+Level streams are named `L<k>-T1` (packed; the smallest `k` is the finest
+level). `L<k>-T0` streams are not decoded. A level starts with `04 00 vv bb`
+(`bb` is `1` or `2`), holds repeated face records, and ends with `0xED`.
+
+Each face record starts with `03 00 vv bb` and a little-endian `u32 hdr_size`
+(`57`, `61`, `65`, or `69`). The `hdr_size - 1` header bytes hold `u32 0x46`,
+`u32 face_num`, and then:
+
+| `hdr_size` | Fields after `face_num` |
+| ---: | --- |
+| `57` | six `f64` box coordinates (metres) |
+| `61` | `u32 owner_id`, six `f64` box coordinates |
+| `65` | `u32 style_word`, `u32 owner_id`, six `f64` box coordinates |
+| `69` | `u32` extra word, `u32 style_word`, `u32 owner_id`, six `f64` box coordinates |
+
+A mesh record follows immediately with no separating `0xED`: `02 00 mv bb`,
+`u32 mesh_size`, `u32 vertex_count`, `u32 strip_ends`, four flag bytes
+`[f0, f1, f2, f3]`, per-vertex lanes, an optional tail, closing byte `0xED`
+for the mesh, and closing byte `0xED` for the face.
+
+- When `f0` is `0x52`, each vertex stores three `f64` position coordinates
+  (metres), three `f32` normal components, two `f32` texture coordinates, and
+  one flag byte (`45` bytes).
+- When `f0` is `0x92`, each vertex stores three `f64` position coordinates
+  (metres), three `f32` normal components, one unread `u32` colour word, and
+  one flag byte (`41` bytes). The decoder adds
+  `display.mesh-vertex-color-unread`.
+- When `mv` is `3` and `(f1 & 0x02) != 0`, an extra `u32` lane of length
+  `vertex_count` follows.
+- The tail is `51` bytes when `mv` is `3` and `0` bytes when `mv` is `0` or
+  `1`.
+- When `mv` is `1` and `(f1 & 0x02) != 0`, `mesh_size` can exceed the stored
+  mesh record length by `4 * vertex_count`. The decoder accepts that record
+  and adds `display.mesh-size-overstated`.
+
+A vertex whose `x` coordinate equals `f64::MAX` ends a triangle strip. Strips
+with at least three vertices alternate winding starting counter-clockwise from
+outside. Positions are scaled from metres to millimetres.
+
+When every face of a cache states one `owner_id` that matches a decoded body
+identifier from `MONIKER/BODY_ID_ATTRIB` (§12.1), the cache is emitted as a
+body tessellation (`Meshed::Body`). Inside that body, each `face_num` binds to
+the transferred face whose Parasolid `FACE.node_id` equals `face_num`.
+Otherwise the cache is emitted as a display tessellation (`Meshed::Display`)
+and the decoder adds `display.mesh-face-unbound`. A document without a
+transferred B-rep body still emits its stored caches as display tessellations.
+
+A non-zero `style_word` with top byte `0x80` selects a library style key and
+binds to the face (or to the triangle group when the face is unbound). A
+`style_word` with upper half `0x4006` is decoded with an assumed 4-bit OBGR
+colour and opacity nibble, and the decoder adds `display.face-style-assumed`.

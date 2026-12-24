@@ -206,6 +206,13 @@ pub(crate) enum SolidEdgeLossCode {
     BodyNameAssumed,
     BodyDisplayAssumed,
     FeatureRoundRadiusAssumed,
+    DisplayStreamUnread,
+    DisplayPackedTrailerExtra,
+    DisplayBodyStyleAssumed,
+    DisplayFaceStyleAssumed,
+    DisplayMeshVertexColorUnread,
+    DisplayMeshFaceUnbound,
+    DisplayMeshSizeOverstated,
 }
 }
 
@@ -856,6 +863,34 @@ impl SolidEdgeLossCode {
             Self::BodiesPending => ("body.decode-pending", LossTaxonomy::MissingGeometryStream),
             Self::FeatureRoundRadiusAssumed => (
                 "feature.round-radius-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DisplayStreamUnread => (
+                "display.stream-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DisplayPackedTrailerExtra => (
+                "display.packed-trailer-extra",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DisplayBodyStyleAssumed => (
+                "display.body-style-assumed",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DisplayFaceStyleAssumed => (
+                "display.face-style-assumed",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DisplayMeshVertexColorUnread => (
+                "display.mesh-vertex-color-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DisplayMeshFaceUnbound => (
+                "display.mesh-face-unbound",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DisplayMeshSizeOverstated => (
+                "display.mesh-size-overstated",
                 LossTaxonomy::DecodeDiagnostic,
             ),
         };

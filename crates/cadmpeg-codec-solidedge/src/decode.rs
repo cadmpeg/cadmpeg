@@ -41,6 +41,10 @@ pub(crate) fn decode(
         }),
     );
     let mut stored_bodies = brep::StoredBodies::default();
+    let mut face_node_ids: std::collections::BTreeMap<
+        BodyId,
+        std::collections::BTreeMap<u32, cadmpeg_ir::ids::FaceId>,
+    > = std::collections::BTreeMap::new();
     let mut design_bodies = Vec::new();
     let mut stored_resolutions = std::collections::BTreeMap::new();
     let drawing = crate::drawing::is_drawing(ctx, &snapshot)?;
@@ -152,6 +156,7 @@ pub(crate) fn decode(
                     primary_bodies += admitted.bodies.len();
                     primary_regions += admitted.regions;
                     stored_bodies.keys.extend(admitted.keys);
+                    face_node_ids.extend(admitted.face_node_ids);
                     stored_bodies.design += admitted.design;
                     all_design_bodies_read &= admitted.terminated && admitted.construction == 0;
                     design_bodies.extend(admitted.design_bodies);
@@ -161,6 +166,7 @@ pub(crate) fn decode(
                     for (key, body) in admitted.keys {
                         stored_bodies.keys.entry(key).or_insert(body);
                     }
+                    face_node_ids.extend(admitted.face_node_ids);
                     stored_resolutions.extend(admitted.resolutions);
                 }
                 None => all_design_bodies_read &= !primary,
@@ -258,11 +264,24 @@ pub(crate) fn decode(
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
         features::part_copy::resolve_bodies(&design_bodies, &mut ir, &mut body.losses);
         features::state_current_bodies(&mut ir);
+        let display_summary = crate::display::attach(
+            ctx,
+            &member,
+            cluster.ok(),
+            &stored_bodies.keys,
+            &face_node_ids,
+            &design_bodies,
+            &root_definition(),
+            &mut ir,
+            &mut body.losses,
+        )?;
         for part in given_up {
             body.losses.push(part.commit(ctx, &mut ir, &mut fidelity)?);
         }
-        body.losses
-            .push(SolidEdgeLossCode::AttributesPending.note("body colours remain undecoded"));
+        if !display_summary.styles_present {
+            body.losses
+                .push(SolidEdgeLossCode::AttributesPending.note("body colours remain undecoded"));
+        }
     }
     let mut precisions = Vec::new();
     for held in &ir.geometry.bodies {
@@ -333,6 +352,10 @@ struct Source<'s, 'a> {
 struct Admitted {
     /// The bodies by body identifier.
     keys: std::collections::BTreeMap<u32, BodyId>,
+    face_node_ids: std::collections::BTreeMap<
+        BodyId,
+        std::collections::BTreeMap<u32, cadmpeg_ir::ids::FaceId>,
+    >,
     /// Every body of the partition.
     bodies: Vec<BodyId>,
     /// The number of regions of the partition.
@@ -500,6 +523,7 @@ impl Partitions {
             }
             Ok::<_, CodecError>(Admitted {
                 keys: brep::body_keys(&records, stream),
+                face_node_ids: brep::body_face_node_ids(&records, stream),
                 bodies,
                 regions,
                 design_bodies: brep::design_bodies(&records, stream, displays),
