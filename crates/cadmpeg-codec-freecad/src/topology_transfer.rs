@@ -37,7 +37,7 @@ use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, Tessellatio
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
-    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
     ShellMember, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
@@ -108,6 +108,7 @@ impl IndexedPolygon {
         })
     }
 }
+/// A pcurve and the interval of the edge on it, in the direction of the edge.
 type FacePcurve = (PcurveId, Option<[FiniteReal; 2]>);
 
 /// One parameter curve of an edge representation: the 1-based index of the
@@ -1206,18 +1207,21 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     use_curve: None,
                     pcurves: pcurve
                         .into_iter()
-                        .map(|(pcurve, parameter_range)| {
-                            Ok(cadmpeg_ir::topology::PcurveUse {
+                        .map(|(pcurve, edge_interval)| match edge_interval {
+                            Some(interval) => PcurveUse::over(
+                                pcurve,
+                                interval.map(FiniteReal::get),
+                                use_sense == Sense::Reversed,
+                            )
+                            .map_err(CodecError::malformed),
+                            None => Ok(PcurveUse {
                                 pcurve,
                                 isoparametric: None,
-                                parameter_range: (parameter_range)
-                                    .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::from_finite_endpoints)
-                                    .transpose()
-                                    .map_err(CodecError::malformed)?,
-                            })
+                                parameter_range: None,
+                            }),
                         })
                         .collect::<Result<Vec<_>, CodecError>>()?,
-                    });
+                });
                 placed_uses.push((edge, use_sense));
             }
             let ends = placed_uses
