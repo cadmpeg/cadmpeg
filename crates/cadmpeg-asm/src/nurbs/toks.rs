@@ -1,16 +1,72 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Token-space cursor and subtype walkers over framed [`Token`] payloads.
 //!
-//! These walkers mirror the byte readers in [`crate::nurbs::reader`] and the
-//! subtype walkers in [`crate::nurbs::subtypes`]. The framer resolves integer
-//! width and retains payload identifiers, so the walkers use token names and
-//! positions. Token positions identify fields within a record payload without
-//! depending on serialized byte offsets.
+//! The framer resolves the integer width and retains payload identifiers, so
+//! the walkers use token names and positions. Token positions identify fields
+//! within a record payload without depending on serialized byte offsets. A
+//! writer that edits stored bytes takes the offsets from [`LexedPayload`].
 
-#[cfg(any(test, feature = "test-support"))]
 use crate::kernel_header::RefWidth;
-use crate::nurbs::reader::{checked_knot_layout, BsplineMarker, Nullable};
-use crate::sab::Token;
+use crate::nurbs::reader::{checked_knot_layout, BsplineMarker, KnotLayout, Nullable};
+use crate::sab::{lex_payload, Token};
+use std::ops::Range;
+
+/// The tokens of a stored payload, with the byte offset of each token.
+pub(super) struct LexedPayload {
+    tokens: Vec<Token>,
+    offsets: Vec<usize>,
+}
+
+impl LexedPayload {
+    /// Lex `bytes` at the stream's known integer width.
+    pub(super) fn new(bytes: &[u8], int_width: RefWidth) -> Self {
+        let (tokens, offsets) = lex_payload(bytes, 0, int_width);
+        Self { tokens, offsets }
+    }
+
+    pub(super) fn tokens(&self) -> &[Token] {
+        &self.tokens
+    }
+
+    /// The byte offset of the tag of the token at `position`.
+    pub(super) fn offset(&self, position: usize) -> Option<usize> {
+        self.offsets.get(position).copied()
+    }
+
+    /// The byte offset of the value of the tagged token at `position`.
+    pub(super) fn value_offset(&self, position: usize) -> Option<usize> {
+        self.offset(position)?.checked_add(1)
+    }
+
+    /// The knot values of the `pairs` of a scope that starts at `scope_start`.
+    pub(super) fn knot_layout(
+        &self,
+        scope_start: usize,
+        pairs: &Range<usize>,
+    ) -> Option<KnotLayout> {
+        let value_offsets = pairs
+            .clone()
+            .step_by(2)
+            .map(|value| self.value_offset(scope_start + value))
+            .collect::<Option<Vec<_>>>()?;
+        Some(KnotLayout { value_offsets })
+    }
+}
+
+/// Read one field of a stored payload at the byte `position` with the token
+/// grammar `read`, and move `position` past it.
+pub(super) fn read_payload<T>(
+    bytes: &[u8],
+    position: &mut usize,
+    int_width: RefWidth,
+    read: impl FnOnce(&mut Cur<'_>) -> Option<T>,
+) -> Option<T> {
+    let (tokens, offsets) = lex_payload(bytes, *position, int_width);
+    let mut cur = Cur::at(&tokens, 0);
+    let value = read(&mut cur)?;
+    *position = *offsets.get(cur.pos())?;
+    Some(value)
+}
 
 /// A cursor over one record's payload tokens.
 ///
@@ -472,16 +528,20 @@ pub fn owned_construction_subtype(toks: &[Token]) -> Option<String> {
 /// A malformed token stream is refused, not worked around: `owned_subtype_defs`
 /// answers `None` rather than passing over the scope that stated it.
 pub(super) fn cache_scope(toks: &[Token]) -> Option<&[Token]> {
-    let owned = OwnedDefs::collect(toks)?;
-    cache_scope_from_owned(toks, &owned)
+    located_cache_scope(toks).map(|(_, scope)| scope)
+}
+
+/// [`cache_scope`], with the token index of its first token.
+pub(super) fn located_cache_scope(toks: &[Token]) -> Option<(usize, &[Token])> {
+    cache_scope_from_owned(toks, &OwnedDefs::collect(toks)?)
 }
 
 pub(super) fn cache_scope_from_owned<'t>(
     toks: &'t [Token],
     owned: &OwnedDefs<'_>,
-) -> Option<&'t [Token]> {
+) -> Option<(usize, &'t [Token])> {
     let mut constructions = 0usize;
-    let mut cache_bearing: Option<&'t [Token]> = None;
+    let mut cache_bearing = None;
     for &(start, name) in owned.as_slice() {
         if name == "ref" {
             continue;
@@ -494,12 +554,12 @@ pub(super) fn cache_scope_from_owned<'t>(
             if cache_bearing.is_some() {
                 return None;
             }
-            cache_bearing = Some(scope.tokens());
+            cache_bearing = Some((start, scope.tokens()));
         }
     }
     match (cache_bearing, constructions) {
         (Some(scope), _) => Some(scope),
-        (None, 0) => Some(toks),
+        (None, 0) => Some((0, toks)),
         (None, _) => None,
     }
 }

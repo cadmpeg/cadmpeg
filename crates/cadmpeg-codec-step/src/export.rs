@@ -7,6 +7,7 @@ use std::ops::Deref;
 
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::write::approximation;
+use cadmpeg_ir::codec::write::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
 use cadmpeg_ir::codec::write::taken_names::TakenNames;
 #[cfg(test)]
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
@@ -313,6 +314,19 @@ fn write_step_outcome_inner(
     let cageless = cadmpeg_ir::codec::write::without_cage_bodies(ir);
     let ir = cageless.as_ref().unwrap_or(ir);
     let (ir, dangling) = without_dangling_occurrences(ir);
+    let mut redrawn = redrawn_pcurves(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Write(context),
+        &ir,
+        |_, definition| !will_emit_procedural_surface(None, definition, &FastMap::default()),
+    )?;
+    let undrawn = undrawn_message("STEP", &redrawn.undrawn);
+    let ir = if undrawn.is_some() {
+        let mut owned = ir.into_owned();
+        std::mem::take(&mut redrawn).apply(&mut owned);
+        std::borrow::Cow::Owned(owned)
+    } else {
+        ir
+    };
     let mut b = Builder::new_with_overlay(
         &ir,
         schema,
@@ -322,6 +336,9 @@ fn write_step_outcome_inner(
         overlay.extra_curves_doc,
         context,
     )?;
+    b.tables
+        .pcurves
+        .replace(&redrawn.curves, |pcurve| pcurve.id.as_str());
     #[cfg(test)]
     if let Some(poles) = run.pole_budget {
         b.approximations = b.approximations.with_pole_budget(poles);
@@ -330,9 +347,9 @@ fn write_step_outcome_inner(
     b.preserve_source_product_ids = opts.preserve_source_product_ids;
     b.region_shells = &opts.region_shells;
     b.cage_bodies = cage_bodies;
-    if let Some(note) = dangling {
-        b.losses.push(note);
-    }
+    b.losses.extend(dangling);
+    b.losses
+        .extend(undrawn.map(|message| StepLossCode::PcurveCarrierUnwritable.note(message)));
     b.build_with_workers(run.workers);
     if let Some(error) = b.precompute_error.take() {
         return Err(error);

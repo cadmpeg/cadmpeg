@@ -31,6 +31,7 @@ mod reported_writes;
 mod ring_bands;
 mod schedule;
 mod seam_periods;
+mod swept;
 mod targets;
 
 /// A document with one quadratic NURBS curve of three poles over `knots`.

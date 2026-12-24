@@ -1055,10 +1055,57 @@ fn a_position_without_ordered_references_does_not_end_an_interval() {
     use crate::records::identity::ReferenceRun;
 
     let (companion, _, _) = scope_member_fixture();
-    for (kind, members, interval, after) in [
-        ("Position", Vec::new(), (58, 400), None),
-        ("Position", vec![55], (58, 80), Some((1, 80))),
-        ("Extrude", vec![55], (58, 80), Some((1, 80))),
+    // The payload runs on past the scope only to a typed dimension frame.
+    let frame_after = [("f3d:native:dimension-frame#30", 300)];
+    let frame_before = [("f3d:native:dimension-frame#30", 70)];
+    let frame_elsewhere = [("f3d:other:dimension-frame#30", 300)];
+    for (kind, members, interval, after, frames, payload, charged) in [
+        ("Position", vec![], (58, 400), None, &[][..], (58, 22), 0),
+        (
+            "Position",
+            vec![],
+            (58, 400),
+            None,
+            &frame_after,
+            (58, 342),
+            1,
+        ),
+        (
+            "Position",
+            vec![],
+            (58, 400),
+            None,
+            &frame_before,
+            (58, 22),
+            0,
+        ),
+        (
+            "Position",
+            vec![],
+            (58, 400),
+            None,
+            &frame_elsewhere,
+            (58, 22),
+            0,
+        ),
+        (
+            "Position",
+            vec![55],
+            (58, 80),
+            Some((1, 80)),
+            &[],
+            (58, 22),
+            0,
+        ),
+        (
+            "Extrude",
+            vec![55],
+            (58, 80),
+            Some((1, 80)),
+            &[],
+            (58, 22),
+            0,
+        ),
     ] {
         let mut scope = DesignParameterScope::empty(
             "f3d:native:parameter-scope#12",
@@ -1092,12 +1139,15 @@ fn a_position_without_ordered_references_does_not_end_an_interval() {
             vec![companion.clone()],
             &inputs,
         );
-        let passed = crate::design::decode::parameters::companions_past_a_position(&bound, &inputs);
-        assert_eq!(
-            passed.values().sum::<usize>(),
-            usize::from(after.is_none()),
-            "{kind}"
+        let bound = crate::design::decode::parameters::end_payloads_at_a_position(
+            bound,
+            &bounds,
+            frames.iter().copied(),
         );
+        let held = bound[0].payload().unwrap();
+        assert_eq!((held.byte_offset(), held.byte_length()), payload, "{kind}");
+        let passed = crate::design::decode::parameters::companions_past_a_position(&bound, &bounds);
+        assert_eq!(passed.values().sum::<usize>(), charged, "{kind}");
     }
 }
 

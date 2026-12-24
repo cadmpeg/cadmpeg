@@ -171,13 +171,12 @@ impl<'ir> Carrier<'ir> {
                 let mut chain = Vec::new();
                 let mut placement = Placement::identity();
                 let mut depth = 0;
-                let mut current = geometry;
-                while let SolvedSurfaceGeometry::Transformed(placed) = current {
+                for transform in geometry.placements() {
                     chain.push("transformed".to_owned());
-                    placement = Placement::of(*placed.transform())?.then(placement)?;
+                    placement = Placement::of(*transform)?.then(placement)?;
                     depth += 1;
-                    current = placed.basis();
                 }
+                let current = geometry.unplaced();
                 let (kind, name) = leaf_kind(current);
                 chain.push(name.to_owned());
                 let placement = placement.then(body)?;

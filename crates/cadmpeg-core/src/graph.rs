@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Walks of directed graphs of records, without recursion.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, BinaryHeap, HashMap};
 use std::hash::{BuildHasher, Hash};
 use std::ops::ControlFlow;
 
@@ -163,6 +164,113 @@ pub fn keyed_cycles<K: Copy + Ord, T: IntoIterator<Item = K>>(
         sets: found.sets.into_iter().map(keyed).collect(),
         dependents: keyed(found.dependents),
     }
+}
+
+/// The nodes below `count` in an order that puts each node after the nodes that
+/// its edges lead to. Of the nodes that can come next, the one of the lowest
+/// `place` does. `targets` and `place` run once for each node. An edge to a
+/// node at or past `count` leads nowhere.
+///
+/// A node that lies on a cycle or leads to one is not in the order, so the
+/// order is shorter than `count` exactly where the graph has a cycle.
+pub fn dependency_order<T: IntoIterator<Item = usize>, P: Ord>(
+    count: usize,
+    mut targets: impl FnMut(usize) -> T,
+    mut place: impl FnMut(usize) -> P,
+) -> Vec<usize> {
+    let mut readers: Vec<Vec<usize>> = Vec::new();
+    readers.resize_with(count, Vec::new);
+    let mut waiting = Vec::new();
+    let mut ready = BinaryHeap::new();
+    for node in 0..count {
+        let mut edges = 0_usize;
+        for target in targets(node) {
+            if let Some(readers) = readers.get_mut(target) {
+                readers.push(node);
+                edges += 1;
+            }
+        }
+        let place = place(node);
+        if edges == 0 {
+            ready.push(Reverse((place, node)));
+            waiting.push((0, None));
+        } else {
+            waiting.push((edges, Some(place)));
+        }
+    }
+    let mut order = Vec::new();
+    while let Some(Reverse((_, node))) = ready.pop() {
+        order.push(node);
+        for reader in std::mem::take(&mut readers[node]) {
+            let (edges, place) = &mut waiting[reader];
+            *edges -= 1;
+            if *edges == 0 {
+                ready.extend(place.take().map(|place| Reverse((place, reader))));
+            }
+        }
+    }
+    order
+}
+
+/// Edges, each as a node and its target, without which the graph of the nodes
+/// below `count` has no cycle.
+///
+/// In each set of nodes that reach each other, the node of the lowest `place`
+/// loses its edges into the set. A cycle that the rest of the set still holds
+/// loses the edge that leads back to a node of the path that reaches it, on a
+/// walk of the set from that lowest node against the edges, lowest `place`
+/// first. The work is linear in the edges.
+pub fn closing_edges<T: IntoIterator<Item = usize>, P: Ord>(
+    count: usize,
+    targets: impl Fn(usize) -> T,
+    place: impl Fn(usize) -> P,
+) -> BTreeSet<(usize, usize)> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Walked {
+        OnPath,
+        Left,
+    }
+    let mut closing = BTreeSet::new();
+    let mut walked = HashMap::new();
+    for mut set in cycles(count, &targets).sets {
+        let mut readers = set
+            .iter()
+            .map(|&node| (node, Vec::new()))
+            .collect::<HashMap<_, _>>();
+        set.sort_by_key(|&node| Reverse(place(node)));
+        for &node in &set {
+            for target in targets(node) {
+                if let Some(readers) = readers.get_mut(&target) {
+                    readers.push(node);
+                }
+            }
+        }
+        let mut path = Vec::new();
+        let mut next = set.last().copied();
+        loop {
+            if let Some(node) = next.take() {
+                walked.insert(node, Walked::OnPath);
+                path.push(node);
+            }
+            let Some(&node) = path.last() else {
+                break;
+            };
+            match readers.get_mut(&node).and_then(Vec::pop) {
+                Some(reader) => match walked.get(&reader) {
+                    None => next = Some(reader),
+                    Some(Walked::OnPath) => {
+                        closing.insert((reader, node));
+                    }
+                    Some(Walked::Left) => {}
+                },
+                None => {
+                    walked.insert(node, Walked::Left);
+                    path.pop();
+                }
+            }
+        }
+    }
+    closing
 }
 
 /// The answer that the chain of single links from `start` ends in. `step`
