@@ -157,9 +157,10 @@ fn a_tighter_tolerance_takes_more_segments() {
 /// radius that grows along the path does not loosen it to a useless value.
 #[test]
 fn the_stated_error_bounds_the_deviation_closely() {
-    let mut elliptic = thread();
-    elliptic.minor = Vector3::new(3.0, -4.0, 1.0);
-    for helix in [thread(), cone(), elliptic] {
+    // Axes of one length that are not perpendicular give an elliptical path.
+    let mut oblique = thread();
+    oblique.minor = Vector3::new(6.0, -8.0, 0.0);
+    for helix in [thread(), cone(), oblique] {
         let fit = helix_nurbs(&helix.construction(), tolerance(1.0e-4)).expect("fitted helix");
         let deviation = max_deviation(&helix, &fit.curve);
         assert!(fit.error.get() <= 1.0e-4 * (1.0 + 1.0e-12));

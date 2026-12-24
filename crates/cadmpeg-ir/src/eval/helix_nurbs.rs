@@ -121,23 +121,19 @@ pub fn helix_nurbs(
 /// The path is `center + s·ρ + q·pitch`, with the turn count `q = t/2π`, the
 /// scale `s = 1 + apex·q` and `ρ = major·cos t + minor·sin t`. Its fourth
 /// derivative is `s·ρ + 4s′·ρ‴`. `ρ` and `ρ‴` are images of unit vectors under
-/// `[major minor]`, so the largest singular value of that matrix bounds both.
+/// `[major minor]`. The largest singular value of that matrix bounds both. For
+/// two axes of the length `r` at the angle `φ` it is `r·√(1 + |cos φ|)`.
 fn fourth_derivative_bound(helix: &HelixCurveConstruction) -> f64 {
     let (major, minor) = (helix.major().get(), helix.minor().get());
-    let size = major.norm().max(minor.norm());
-    if size == 0.0 {
-        return 0.0;
-    }
-    let (major, minor) = (major.scale(1.0 / size), minor.scale(1.0 / size));
-    let (a, b, c) = (major.dot(major), major.dot(minor), minor.dot(minor));
-    let half_difference = (a - c) / 2.0;
-    let stretch = (f64::midpoint(a, c) + (half_difference * half_difference + b * b).sqrt()).sqrt();
+    let radius = major.norm().max(minor.norm());
+    let cosine = major.scale(1.0 / radius).dot(minor.scale(1.0 / radius));
+    let stretch = (1.0 + cosine.abs()).sqrt();
     let scale_rate = helix.apex_factor().get() / std::f64::consts::TAU;
     let scale = helix
         .angle_range()
         .get()
         .map(|angle| (1.0 + scale_rate * angle).abs());
-    size * stretch * (scale[0].max(scale[1]) + 4.0 * scale_rate.abs())
+    radius * stretch * (scale[0].max(scale[1]) + 4.0 * scale_rate.abs())
 }
 
 /// A B-spline surface that stays within `tolerance` of the swept surface of

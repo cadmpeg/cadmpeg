@@ -538,22 +538,22 @@ fn an_offset_support_stays_while_its_offset_is_written() {
 
     let mut ir = cube();
     let offset_over = |ir: &mut CadIr, ordinal: usize| {
+        // The writer omits an unreferenced sweep by a vector of this length.
+        let sweep = ProceduralSurfaceId::mint(format!("test:model:sweep#{ordinal}"))
+            .expect("identity grammar");
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            sweep.clone(),
+            linear_sweep(ir, [0.0, 0.0, 2.0]),
+            None,
+        ));
         let support =
             SurfaceId::mint(format!("test:model:support#{ordinal}")).expect("identity grammar");
         ir.geometry.surfaces.push(Surface {
             id: support.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(
-                cadmpeg_ir::geometry::sampled::PolygonalSurface::new(
-                    vec![
-                        Point3::new(0.0, 0.0, 0.0),
-                        Point3::new(1.0, 0.0, 0.0),
-                        Point3::new(0.0, 1.0, 0.0),
-                    ],
-                    vec![[0, 1, 2]],
-                    0.0,
-                )
-                .expect("an admitted mesh"),
-            )),
+            geometry: SurfaceGeometry::Procedural {
+                construction: sweep,
+                cache: None,
+            },
             source_object: None,
         });
         let construction = ProceduralSurfaceId::mint(format!("test:model:offset#{ordinal}"))
