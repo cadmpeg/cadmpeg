@@ -1203,7 +1203,7 @@ fn face_surface_reference(stream: &[u8]) -> ShellFace {
     // A loop names its next loop at 3 and its first coedge at 4; a coedge
     // names the next coedge of its ring at 3.
     let mut loops_and_coedges = Vec::new();
-    let mut next_loop = normalized[index].ref_at(4);
+    let mut next_loop = face.ref_at(4);
     while let Some(lp) = next_loop {
         loops_and_coedges.push(id(lp));
         let first = record(lp).ref_at(4).expect("a loop names a coedge");
@@ -1222,7 +1222,7 @@ fn face_surface_reference(stream: &[u8]) -> ShellFace {
         surface_reference: at[0],
         offset: face.offset,
         loops_and_coedges,
-        shell: id(normalized[index].ref_at(5).expect("a face on a shell")),
+        shell: id(face.ref_at(5).expect("a face on a shell")),
     }
 }
 

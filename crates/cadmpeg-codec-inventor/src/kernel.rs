@@ -569,6 +569,7 @@ fn read_i32(bytes: &[u8], offset: usize, name: &str) -> Result<i32, CodecError> 
 
 #[cfg(test)]
 mod tests {
+    use cadmpeg_container::compound::ledger::StreamLedger;
     use cadmpeg_container::compound::CompoundSnapshot;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
@@ -605,12 +606,8 @@ mod tests {
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
                 .expect("carrier fixture context");
         let snapshot = CompoundSnapshot::new(&setup_ctx, root).expect("compound fixture");
-        let inventory = RseInventory::build(
-            &setup_ctx,
-            &snapshot,
-            &mut crate::container::streams::Streams::default(),
-        )
-        .expect("RSe fixture");
+        let inventory = RseInventory::build(&setup_ctx, &snapshot, &mut StreamLedger::default())
+            .expect("RSe fixture");
         assert!(matches!(
             select_active_carrier(&inventory.segments, &DocumentKind::Part),
             ActiveCarrierState::Selected(_)

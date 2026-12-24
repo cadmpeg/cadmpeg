@@ -443,7 +443,7 @@ fn decoded_text_brep_facts_keep_text_dialects_and_exclude_binary_routes() {
         assert!(crate::decode::try_decode_brep(&ctx, &scan, &facts, None)
             .unwrap()
             .0
-            .is_none());
+            .is_err_and(|failure| matches!(failure, crate::decode::BrepFailure::Text)));
         scan.breps.push(facts);
         assert_eq!(crate::container::history_breps(&scan).count(), 0);
     }
