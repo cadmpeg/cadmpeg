@@ -12,22 +12,37 @@ const OTHER_SCOPE: u64 = 52;
 const OTHER_ITEM: u64 = 60;
 const RESULTS: u64 = 70;
 const REMOVAL: u64 = 71;
+const COMPANION: u64 = 72;
+const TIMESTAMPS: u64 = 73;
 const BASE_FEATURE: &str = "D7015B81-AB4D-4C89-BED7-AA4411E1964A";
 const REMOVE_BODY: &str = "4A782808-FBDD-4351-A10A-F7AE5693D330";
 
 /// The type GUID of each record of the stream.
-const TYPES: [(u64, &str); 6] = [
+const TYPES: [(u64, &str); 8] = [
     (ITEM, PASTE_BODIES_TYPE_GUID),
     (OTHER_ITEM, PASTE_BODIES_TYPE_GUID),
     (SCOPE, BASE_FEATURE),
     (OTHER_SCOPE, BASE_FEATURE),
     (RESULTS, RESULTS_TYPE_GUID),
     (REMOVAL, REMOVE_BODY),
+    (COMPANION, COMPANION_TYPE_GUID),
+    (TIMESTAMPS, TIMESTAMPS_TYPE_GUID),
 ];
 
-/// The record of the paste object `item` from its history-state identity to
-/// the epochs of its tail, whose associated references are `associated`.
+/// The record of the paste object `item`, whose associated references are
+/// `associated` and whose tail states a current result.
 fn record(item: u64, typed: bool, label: &str, associated: &[u64]) -> Vec<u8> {
+    record_with((item, typed, label, associated), [0; 3], 0)
+}
+
+/// As [`record`], with the state bytes `state` and the no-result flag
+/// `no_result`. The plain tail stores a null slot after its results and a one
+/// before its flags; the typed tail stores neither.
+fn record_with(
+    (item, typed, label, associated): (u64, bool, &str, &[u64]),
+    state: [u8; 3],
+    no_result: u8,
+) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"300", u32::try_from(item).expect("a u32"));
     bytes.extend_from_slice(&[0; 10]);
@@ -41,22 +56,31 @@ fn record(item: u64, typed: bool, label: &str, associated: &[u64]) -> Vec<u8> {
             .expect("a u32")
             .to_le_bytes(),
     );
-    let mut reference = |target: u64| {
+    let reference = |bytes: &mut Vec<u8>, target: u64| {
         let guid = TYPES
             .iter()
             .find(|(record, _)| *record == target)
             .map(|(_, guid)| *guid);
-        optional_reference(&mut bytes, target, guid.filter(|_| typed));
+        optional_reference(bytes, target, guid.filter(|_| typed));
     };
     for &target in associated {
-        reference(target);
+        reference(&mut bytes, target);
     }
-    bytes.extend_from_slice(&[0; 3]);
-    let mut results = Vec::new();
-    optional_reference(&mut results, RESULTS, typed.then_some(RESULTS_TYPE_GUID));
-    bytes.extend(results);
+    bytes.extend_from_slice(&state);
+    reference(&mut bytes, RESULTS);
+    if !typed {
+        bytes.push(0);
+    }
     bytes.extend_from_slice(&u32::MAX.to_le_bytes());
     bytes.extend_from_slice(&[0; 16]);
+    reference(&mut bytes, COMPANION);
+    if !typed {
+        bytes.push(1);
+    }
+    bytes.extend_from_slice(&[no_result, 0]);
+    reference(&mut bytes, TIMESTAMPS);
+    reference(&mut bytes, item);
+    bytes.push(0);
     bytes
 }
 
@@ -128,16 +152,22 @@ fn a_tail_that_links_no_one_base_feature_gives_no_link() {
 }
 
 #[test]
-fn a_paste_object_with_a_set_state_byte_gives_no_link() {
+fn a_paste_object_without_a_current_result_gives_no_link() {
     for typed in [false, true] {
-        let clear = record(ITEM, typed, "", &[ITEM, SCOPE]);
-        let mut results = Vec::new();
-        optional_reference(&mut results, RESULTS, typed.then_some(RESULTS_TYPE_GUID));
-        let state = clear.len() - 20 - results.len() - 3;
-        for byte in 0..3 {
-            let mut set = clear.clone();
-            set[state + byte] = 1;
-            assert_eq!(link(set), None, "{typed} {byte}");
+        for (state, no_result, linked) in [
+            ([0; 3], 0, Some(SCOPE)),
+            ([0; 3], 1, None),
+            ([1, 0, 0], 1, None),
+            ([0, 1, 0], 1, None),
+            ([0, 0, 1], 1, None),
+            ([1, 0, 0], 0, None),
+        ] {
+            let object = (ITEM, typed, "", &[ITEM, SCOPE][..]);
+            assert_eq!(
+                link(record_with(object, state, no_result)),
+                linked,
+                "{typed} {state:?} {no_result}"
+            );
         }
     }
 }

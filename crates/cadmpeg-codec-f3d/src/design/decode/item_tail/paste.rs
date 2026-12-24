@@ -6,7 +6,10 @@ use std::collections::HashSet;
 
 use cadmpeg_core::decode::{bounded_len, View};
 
-use super::{ItemTails, KIND_UNITS, LOCAL_REFERENCE_LEN, RESULTS_TYPE_GUID, STATE_LEN};
+use super::{
+    ItemTails, ResultsForm, COMPANION_TYPE_GUID, KIND_UNITS, LOCAL_REFERENCE_LEN, OWNER_GUID,
+    RESULTS_FORMS, RESULTS_TYPE_GUID, STATE_LEN, TIMESTAMPS_TYPE_GUID,
+};
 use crate::bytes::{lp_utf16_bounded_view_no_control, take_reference};
 use crate::design::decode::scopes::base_feature::PASTE_BODIES_TYPE_GUID;
 use crate::design::decode::scopes::parameter_scope::{family, tail_label};
@@ -62,8 +65,8 @@ impl ItemTails<'_> {
 
     /// The associated references of the tail that follows the LP-UTF16 kind
     /// at `kind_at` in `record`: a counted run before the three state bytes
-    /// and the tracked-results reference. A tail with a nonzero state byte
-    /// states no current result, and gives none.
+    /// and the tracked-results reference. A tail with a nonzero state byte or a
+    /// set no-result flag states no current result, and gives none.
     fn associated(&self, record: &[u8], kind_at: usize) -> Option<Vec<u64>> {
         let (_, kind_end) = lp_utf16_bounded_view_no_control(record, kind_at, 1..=KIND_UNITS)?;
         let label_at = kind_end.checked_add(tail::LABEL_LENGTH)?;
@@ -88,9 +91,50 @@ impl ItemTails<'_> {
         cursor = cursor.checked_add(tail::FIRST_REFERENCE - tail::STATE_BYTES)?;
         (record.get(state..cursor)? == [0; tail::FIRST_REFERENCE - tail::STATE_BYTES])
             .then_some(())?;
-        let results = self.local(record, &mut cursor)?;
-        self.registers(results, RESULTS_TYPE_GUID)
-            .then_some(associated)
+        self.refers(record, &mut cursor, RESULTS_TYPE_GUID)?;
+        let mut flags = RESULTS_FORMS.iter().flat_map(|form| {
+            [true, false]
+                .into_iter()
+                .filter_map(move |one| self.no_result(record, cursor, *form, one))
+        });
+        (flags.next() == Some(false) && flags.next().is_none()).then_some(associated)
+    }
+
+    /// The no-result flag of a tail of `form` whose tracked-results reference
+    /// ends at `at`, where a one precedes the flag if `one` holds.
+    fn no_result(
+        &self,
+        record: &[u8],
+        mut at: usize,
+        form: ResultsForm,
+        one: bool,
+    ) -> Option<bool> {
+        match form.slot {
+            0 => {}
+            1 => {
+                (record.get(at) == Some(&0)).then_some(())?;
+                at += 1;
+            }
+            _ => self.refers(record, &mut at, OWNER_GUID)?,
+        }
+        at = at.checked_add(form.preceding_to_companion)?;
+        self.refers(record, &mut at, COMPANION_TYPE_GUID)?;
+        if one {
+            (record.get(at) == Some(&1)).then_some(())?;
+            at += 1;
+        }
+        let no_result = *record.get(at).filter(|flag| **flag <= 1)?;
+        record.get(at + 1).filter(|flag| **flag <= 1)?;
+        at += 2;
+        self.refers(record, &mut at, TIMESTAMPS_TYPE_GUID)?;
+        Some(no_result == 1)
+    }
+
+    /// Whether the same-segment reference at `at` names a record of type
+    /// `type_guid`.
+    fn refers(&self, record: &[u8], at: &mut usize, type_guid: &str) -> Option<()> {
+        let target = self.local(record, at)?;
+        self.registers(target, type_guid).then_some(())
     }
 
     /// The target of the same-segment reference at `at`, whose registered
