@@ -96,11 +96,11 @@ pub(crate) fn fast_map_with_capacity<K, V>(capacity: usize) -> FastMap<K, V> {
         cadmpeg_ir::index::FastBuildHasher::default(),
     )
 }
-pub use declared::declared_findings;
+pub use declared::{declared_findings, declared_findings_with_index};
 pub use select::{FaceFilter, RadiusRange, Selection, SurfaceKind};
 pub use session::{
-    body_boxes, check_findings, findings, Density, MeasureError, MeasureInput, MeasureOptions,
-    Measurer,
+    body_boxes, check_findings, check_findings_with_index, findings, Density, MeasureError,
+    MeasureInput, MeasureOptions, Measurer,
 };
 pub use state::{state_body_boxes, state_document};
 

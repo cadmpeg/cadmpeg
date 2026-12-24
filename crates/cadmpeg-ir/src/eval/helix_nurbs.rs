@@ -10,11 +10,12 @@ use super::{finite_or_refusal, helix_differential, ModelCurveDifferential};
 use crate::geometry::helix::{
     HelixCurveConstruction, HelixFrame, HelixSurfaceConstruction, HelixSurfaceProfile,
 };
+use crate::geometry::nurbs::arc::{ArcPole, RationalArc};
 use crate::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3,
 };
 use crate::math::{Point3, Vector3};
-use crate::scalar::{NonZeroReal, PositiveLength};
+use crate::scalar::PositiveLength;
 use crate::units::{FinitePoint3, FiniteVector3};
 
 /// Largest angle one cubic segment spans before its deviation is measured.
@@ -27,9 +28,6 @@ const MAX_REFINEMENTS: u32 = 16;
 
 /// Segment fractions at which a cubic segment is compared with the helix.
 const DEVIATION_SAMPLES: [f64; 7] = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875];
-
-/// Quarter-circle arcs that make up the swept circle of a circular profile.
-const PROFILE_CIRCLE_ARCS: usize = 4;
 
 /// Why a helix has no fitted B-spline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,31 +138,37 @@ pub fn helix_surface_nurbs(
         }
         HelixSurfaceProfile::Circle(circle) => {
             let radius = circle.radius().get().abs();
-            let (profile_poles, profile_knots) = circle_arcs()?;
+            let turn = RationalArc::circular([0.0, std::f64::consts::TAU], [0.0, 4.0])
+                .ok_or(HelixNurbsError::NotFinite)?;
+            let profile_poles = turn.poles().collect::<Vec<_>>();
             let rows = profile_poles
                 .iter()
-                .map(|&ProfilePole { cosine, sine, .. }| {
-                    move |parameter: f64| {
-                        let sample = helix_sample(&path, parameter)?;
-                        let (radial, tangential) = path_frame(&path, parameter);
-                        let length = radial.norm();
-                        if length == 0.0 {
-                            return Err(HelixNurbsError::NotFinite);
+                .map(
+                    |&ArcPole {
+                         x: cosine, y: sine, ..
+                     }| {
+                        move |parameter: f64| {
+                            let sample = helix_sample(&path, parameter)?;
+                            let (radial, tangential) = path_frame(&path, parameter);
+                            let length = radial.norm();
+                            if length == 0.0 {
+                                return Err(HelixNurbsError::NotFinite);
+                            }
+                            let outward = radial.scale(1.0 / length);
+                            let along = radial.dot(tangential) / length;
+                            let outward_turn =
+                                sum(&[(1.0 / length, tangential), (-along / length, outward)]);
+                            Ok(TrackSample {
+                                point: sample.point
+                                    + sum(&[(-cosine, outward), (sine, axis)]).scale(radius),
+                                tangent: sum(&[
+                                    (1.0, sample.tangent),
+                                    (-cosine * radius, outward_turn),
+                                ]),
+                            })
                         }
-                        let outward = radial.scale(1.0 / length);
-                        let along = radial.dot(tangential) / length;
-                        let outward_turn =
-                            sum(&[(1.0 / length, tangential), (-along / length, outward)]);
-                        Ok(TrackSample {
-                            point: sample.point
-                                + sum(&[(-cosine, outward), (sine, axis)]).scale(radius),
-                            tangent: sum(&[
-                                (1.0, sample.tangent),
-                                (-cosine * radius, outward_turn),
-                            ]),
-                        })
-                    }
-                })
+                    },
+                )
                 .collect::<Vec<_>>();
             let tracks = rows
                 .iter()
@@ -177,8 +181,7 @@ pub fn helix_surface_nurbs(
             let rows = rows
                 .into_iter()
                 .zip(&profile_poles)
-                .map(|(row, &ProfilePole { weight, .. })| {
-                    let weight = NonZeroReal::new(weight).ok_or(HelixNurbsError::NotFinite)?;
+                .map(|(row, &ArcPole { weight, .. })| {
                     row.into_iter()
                         .map(|pole| {
                             Ok(WeightedPole3 {
@@ -190,7 +193,7 @@ pub fn helix_surface_nurbs(
                 })
                 .collect::<Result<Vec<Vec<_>>, HelixNurbsError>>()?;
             NurbsSurface::new(
-                NurbsSurfaceAxis::new(2, profile_knots, false),
+                NurbsSurfaceAxis::new(2, turn.knots(), false),
                 NurbsSurfaceAxis::new(3, hermite_knots(&breaks)?, false),
                 NurbsPoleGrid::Rational { rows },
                 false,
@@ -228,48 +231,6 @@ fn path_frame(path: &HelixCurveConstruction, parameter: f64) -> (Vector3, Vector
         sum(&[(cosine, major), (sine, minor)]),
         sum(&[(-sine, major), (cosine, minor)]),
     )
-}
-
-/// One pole of the unit profile circle and its rational weight.
-#[derive(Debug, Clone, Copy)]
-struct ProfilePole {
-    cosine: f64,
-    sine: f64,
-    weight: f64,
-}
-
-/// The poles of the unit circle as four rational quadratic arcs, with the
-/// knot vector of the arcs over `[0, 4]`.
-fn circle_arcs() -> Result<(Vec<ProfilePole>, Vec<f64>), HelixNurbsError> {
-    let half = std::f64::consts::FRAC_PI_4;
-    let mut poles = Vec::with_capacity(2 * PROFILE_CIRCLE_ARCS + 1);
-    let mut knots = vec![0.0; 3];
-    for arc in 0..PROFILE_CIRCLE_ARCS {
-        let index = f64_from_index(arc).ok_or(HelixNurbsError::NotFinite)?;
-        let from = index * std::f64::consts::FRAC_PI_2;
-        if poles.is_empty() {
-            poles.push(ProfilePole {
-                cosine: from.portable_cos(),
-                sine: from.portable_sin(),
-                weight: 1.0,
-            });
-        }
-        let middle = from + half;
-        poles.push(ProfilePole {
-            cosine: middle.portable_cos() / half.portable_cos(),
-            sine: middle.portable_sin() / half.portable_cos(),
-            weight: half.portable_cos(),
-        });
-        let to = from + std::f64::consts::FRAC_PI_2;
-        poles.push(ProfilePole {
-            cosine: to.portable_cos(),
-            sine: to.portable_sin(),
-            weight: 1.0,
-        });
-        knots.extend([index + 1.0; 2]);
-    }
-    knots.push(f64_from_index(PROFILE_CIRCLE_ARCS).ok_or(HelixNurbsError::NotFinite)?);
-    Ok((poles, knots))
 }
 
 fn helix_sample(

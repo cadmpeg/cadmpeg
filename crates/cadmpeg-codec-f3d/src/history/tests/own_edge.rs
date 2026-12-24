@@ -30,7 +30,7 @@ fn sheet(named: &[i64]) -> AsmHistoricalTopology {
         token: token.into(),
         token_integer: 0,
         discriminator: 0,
-        design_references: vec![50],
+        design_references: vec![50].into(),
         ordinal: 0,
     };
     for ((face, free), token) in FACES.into_iter().zip(FREE).zip(["first", "second"]) {
@@ -110,14 +110,14 @@ fn sheet_with_second_names(reference: i64) -> AsmHistoricalTopology {
     let second = topology
         .persistent_subentity_tags
         .iter()
-        .filter(|tag| tag.token != "second")
+        .filter(|tag| tag.token.as_ref() != "second")
         .cloned()
         .map(|mut tag| {
             tag.entity_ref = match tag.entity_kind {
                 AsmHistoricalEntityKind::Face => FACES[1],
                 _ => FREE[1],
             };
-            tag.design_references = vec![reference];
+            tag.design_references = vec![reference].into();
             tag
         })
         .collect::<Vec<_>>();

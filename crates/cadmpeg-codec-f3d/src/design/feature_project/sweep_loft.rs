@@ -37,30 +37,52 @@ pub(crate) struct LoftGroups<'a> {
     pub(crate) centerline: Option<&'a DesignConstructionOperandGroup>,
 }
 
+/// The groups that the section list, the rail list and the centerline
+/// reference of a Loft name. Each list entry names one group, and the groups
+/// that no entry names are the existing-body group of a Boolean operation. A
+/// record of `unclosed` is a group of the scope whose frame does not close. It
+/// can stand for any group, and the result omits it.
 pub(crate) fn loft_groups<'a>(
     construction: &crate::records::feature::path_features::DesignLoftConstruction,
     groups: &[&'a DesignConstructionOperandGroup],
+    unclosed: &[u32],
 ) -> Result<LoftGroups<'a>, &'static str> {
-    let group = |record_index: u32| {
-        unique_feature_match(
+    let no_section = "a section-list entry names no construction-operand group of the scope";
+    let mut named = FastSet::default();
+    let mut entries = 0usize;
+    let mut group = |record_index: u32,
+                     roles: &[DesignOperandRole],
+                     missing: &'static str,
+                     other_role: &'static str|
+     -> Result<Option<&'a DesignConstructionOperandGroup>, &'static str> {
+        entries += 1;
+        named.insert(record_index);
+        if unclosed.contains(&record_index) {
+            return Ok(None);
+        }
+        let group = unique_feature_match(
             groups
                 .iter()
                 .copied()
                 .filter(|group| group.record_index == record_index),
         )
+        .ok_or(missing)?;
+        if roles.contains(&group.role()) {
+            Ok(Some(group))
+        } else {
+            Err(other_role)
+        }
     };
     let mut sections = Vec::new();
     for record in &construction.section_records {
-        let section = record
-            .checked_add(1)
-            .and_then(group)
-            .ok_or("a section-list entry names no construction-operand group of the scope")?;
-        if !LOFT_SECTION_ROLES.contains(&section.role()) {
-            return Err("a section group has a role outside the section roles");
-        }
-        sections.push(section);
+        sections.extend(group(
+            record.checked_add(1).ok_or(no_section)?,
+            &LOFT_SECTION_ROLES,
+            no_section,
+            "a section group has a role outside the section roles",
+        )?);
     }
-    if sections.len() < 2 {
+    if construction.section_records.len() < 2 {
         return Err("the section list names fewer than two sections");
     }
     let centerline = construction
@@ -68,29 +90,20 @@ pub(crate) fn loft_groups<'a>(
         .map(u32::try_from)
         .transpose()
         .map_err(|_| "the offset-33 reference target is not a record index")?;
-    let guide = |record: u32| {
-        let guide = group(record)
-            .ok_or("a rail or centerline names no construction-operand group of the scope")?;
-        if LOFT_RAIL_ROLES.contains(&guide.role()) {
-            Ok(guide)
-        } else {
-            Err("a rail or centerline group has a role outside the rail roles")
-        }
+    let mut guide = |record: u32| {
+        group(
+            record,
+            &LOFT_RAIL_ROLES,
+            "a rail or centerline names no construction-operand group of the scope",
+            "a rail or centerline group has a role outside the rail roles",
+        )
     };
-    let rails = construction
-        .rail_groups
-        .iter()
-        .copied()
-        .map(guide)
-        .collect::<Result<Vec<_>, _>>()?;
-    let centerline = centerline.map(guide).transpose()?;
-    let named = sections
-        .iter()
-        .chain(&rails)
-        .chain(&centerline)
-        .map(|group| group.record_index)
-        .collect::<FastSet<_>>();
-    if named.len() != sections.len() + rails.len() + usize::from(centerline.is_some()) {
+    let mut rails = Vec::new();
+    for record in &construction.rail_groups {
+        rails.extend(guide(*record)?);
+    }
+    let centerline = centerline.map(guide).transpose()?.flatten();
+    if named.len() != entries {
         return Err("two list entries name one group");
     }
     let bodies = groups

@@ -40,6 +40,39 @@ struct Compared {
 }
 
 impl Compared {
+    /// The rules on `region`: builds only the state topology first and
+    /// materializes the base topology only if the state reports findings.
+    fn of_region(
+        ctx: &DecodeContext<'_>,
+        document: NativeView<'_>,
+        region: &RegionRecords<'_>,
+        caches: bool,
+        schedule: Option<cadmpeg_core::parallelism::Schedule>,
+    ) -> Result<Self, CodecError> {
+        let rules = nested::NestRules::All { caches };
+        let found = nested::check_with_schedule(
+            ctx,
+            document,
+            region.state_topology(),
+            None,
+            rules,
+            schedule,
+        )?;
+        let inherited = if found.is_empty() {
+            Vec::new()
+        } else {
+            nested::check_with_schedule(
+                ctx,
+                document,
+                region.base_topology(),
+                None,
+                rules,
+                schedule,
+            )?
+        };
+        Ok(Self { inherited, found })
+    }
+
     /// The rules on `base` and on `now`. With `caches`, the state's status
     /// is `Current` and its procedural curves are compared with their solved
     /// carriers (Caches, K2).
@@ -101,7 +134,7 @@ struct Done {
 fn run_job(
     checkpoint: &cadmpeg_core::decode::DecodeCheckpoint,
     document: NativeView<'_>,
-    job: Job<'_>,
+    job: &Job<'_>,
 ) -> Done {
     let arena = DecodeArena::new();
     let ctx = checkpoint.resume(&arena);
@@ -110,10 +143,10 @@ fn run_job(
         ..cadmpeg_core::parallelism::Schedule::default()
     };
     let compared = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        Compared::of(
+        Compared::of_region(
             &ctx,
             document,
-            job.region.topologies(),
+            &job.region,
             job.caches,
             Some(serial_schedule),
         )
@@ -229,7 +262,7 @@ impl<'a> Checks<'_, '_, '_, 'a> {
     pub(super) fn check(
         &mut self,
         at: usize,
-        state: &State<'a>,
+        state: &mut State<'a>,
         applied: &Applied,
         holder: &'a str,
         caches: bool,
@@ -244,10 +277,10 @@ impl<'a> Checks<'_, '_, '_, 'a> {
                 workers: 1,
                 ..cadmpeg_core::parallelism::Schedule::default()
             };
-            let mut compared = Compared::of(
+            let mut compared = Compared::of_region(
                 rules.ctx,
                 rules.document,
-                region.topologies(),
+                &region,
                 caches,
                 Some(serial_schedule),
             )?;
@@ -269,7 +302,7 @@ impl<'a> Checks<'_, '_, '_, 'a> {
         if let Some(job) = worker_queue.shared.try_push(job) {
             worker_queue
                 .inline_done
-                .push(run_job(worker_queue.checkpoint, rules.document, job));
+                .push(run_job(worker_queue.checkpoint, rules.document, &job));
         }
         Ok(())
     }
@@ -328,7 +361,7 @@ impl<'c, 'd> StateRules<'c, 'd> {
             let _restore_cap = crate::validate::EvaluationCapGuard::install(cap);
             let mut done = Vec::new();
             while let Some(job) = shared.pop() {
-                done.push(run_job(&checkpoint, document, job));
+                done.push(run_job(&checkpoint, document, &job));
             }
             if !done.is_empty() {
                 all_done

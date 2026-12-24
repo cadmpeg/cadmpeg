@@ -8,9 +8,7 @@
 //! it, named by its local id.
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, InputReference, InputRole, Relation, Subject,
-};
+use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, InputReference};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, Continuity, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
@@ -212,22 +210,8 @@ fn plane_target(source: &Source<'_>, key: &str) -> Reading<Option<PickTarget>> {
 
 /// The plane coincident with `target`.
 fn coincident_plane(target: PickTarget) -> Reading<Construction<kinds::Plane>> {
-    Ok(Construction {
-        inputs: vec![ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Coincident,
-            }),
-            reference: Some(InputReference::Picks(selection(vec![pick(target)])?)),
-            value: None,
-            reversed: None,
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: std::collections::BTreeMap::new(),
-    })
+    let input = ConstructionInput::coincident(selection(vec![pick(target)])?);
+    Ok(Construction::new(vec![input], None))
 }
 
 /// The plane of the construction-plane feature that the one query under `key` names.

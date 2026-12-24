@@ -250,69 +250,27 @@ fn dialect_loss(matched: &DialectMatch) -> Option<LossNote> {
     Some(F3dLossCode::SourceDialectUnverified.note(message))
 }
 
-struct KernelRecovery<'a> {
-    matched: &'a DialectMatch,
-    carrier: &'a str,
-}
-
-impl fmt::Display for KernelRecovery<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let matched = self.matched;
-        write!(formatter, "the kernel carrier {} declares ", self.carrier)?;
-        match (
-            matched
-                .declared()
-                .get(cadmpeg_asm::dialect::DECLARED_SAVE_FORMAT_MAJOR),
-            matched
-                .declared()
-                .get(cadmpeg_asm::dialect::DECLARED_SAVE_FORMAT_MINOR),
-        ) {
-            (Some(major), Some(minor)) => write!(formatter, "save format {major}.{minor}")?,
-            (Some(major), None) => write!(formatter, "save format major {major}")?,
-            (None, _) => formatter.write_str("no save format")?,
-        }
-        match matched.admission() {
-            Admission::Unverified { using } => write!(
-                formatter,
-                ", which no verified Spatial ACIS band declares; its records were read with the grammar `{}:{}` declares, and what they decoded is reported as it decoded",
-                matched.format(),
-                using.as_str(),
-            ),
-            Admission::Residual => formatter.write_str(
-                "; its recovery names no declared save-band grammar as a substitute"
-            ),
-            Admission::Admitted | Admission::Refused => Err(fmt::Error),
-        }
-    }
-}
-
 /// The recovery loss a kernel layer charges, if it recovered.
 fn kernel_dialect_loss(matched: &DialectMatch) -> Option<LossNote> {
-    match matched.admission() {
-        Admission::Refused => {
-            let carrier = matched
-                .declared()
-                .get(cadmpeg_asm::dialect::DECLARED_CARRIER)
-                .map_or("an unnamed carrier", String::as_str);
-            let message = archive_loss_text(matched, format_args!(
-                    "kernel carrier {carrier} could not be framed for dialect inspection; its retained \
-                     source bytes remain available"
-                ));
-            return Some(F3dLossCode::KernelCarrierUnparseable.note(message));
-        }
-        Admission::Admitted | Admission::Unverified { .. } | Admission::Residual => {}
-    }
-    if matched.format() != cadmpeg_asm::dialect::registry_ids::FORMAT
-        || matches!(matched.admission(), Admission::Admitted)
-    {
-        return None;
-    }
     let carrier = matched
         .declared()
         .get(cadmpeg_asm::dialect::DECLARED_CARRIER)
         .map_or("an unnamed carrier", String::as_str);
-    let message = archive_loss_text(matched, KernelRecovery { matched, carrier });
-    Some(F3dLossCode::KernelDialectUnverified.note(message))
+    if matches!(matched.admission(), Admission::Refused) {
+        let message = archive_loss_text(
+            matched,
+            format_args!(
+                "kernel carrier {carrier} could not be framed for dialect inspection; its retained \
+                 source bytes remain available"
+            ),
+        );
+        return Some(F3dLossCode::KernelCarrierUnparseable.note(message));
+    }
+    let message = cadmpeg_asm::dialect::unverified_message(
+        &format!("the kernel carrier {carrier}"),
+        matched,
+    )?;
+    Some(F3dLossCode::KernelDialectUnverified.note(archive_loss_text(matched, message)))
 }
 
 #[cfg(test)]

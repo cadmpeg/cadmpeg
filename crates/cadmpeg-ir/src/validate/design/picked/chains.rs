@@ -23,6 +23,7 @@ use crate::design::options::{
     BodyForm, CornerRound, SectionCondition, SolidOutput, Support, Thickness, WallSide,
 };
 use crate::design::refs::EntityRef;
+use crate::design::regions::chains;
 use crate::design::selection::{MemberOrder, PickTarget, Picked, Selection, SetSelection};
 use crate::geometry::SolvedCurveGeometry;
 use crate::math::Point3;
@@ -152,33 +153,19 @@ fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
             }
         }
     }
-    let mut pieces = parent.clone();
-    let mut degree = vec![0; points.len()];
-    for &[start, end] in curves {
-        let (start, end) = (
-            disjoint_set::root(&mut parent, start),
-            disjoint_set::root(&mut parent, end),
-        );
-        degree[start] += 1;
-        degree[end] += 1;
-        disjoint_set::union(&mut pieces, end, start);
-    }
     let node: Vec<usize> = (0..points.len())
         .map(|at| disjoint_set::root(&mut parent, at))
         .collect();
-    let nodes: BTreeSet<usize> = node.iter().copied().collect();
-    let components: BTreeSet<usize> = nodes
-        .iter()
-        .map(|&at| disjoint_set::root(&mut pieces, at))
-        .collect();
-    let shape = if components.len() > 1 {
-        Shape::Disconnected
-    } else if nodes.iter().any(|&at| degree[at] > 2) {
-        Shape::Branched
-    } else if nodes.iter().all(|&at| degree[at] == 2) {
-        Shape::Closed
-    } else {
-        Shape::Open
+    let ends: Vec<[usize; 2]> = curves.iter().map(|ends| ends.map(|at| node[at])).collect();
+    let mut degree = vec![0; points.len()];
+    for &at in ends.iter().flatten() {
+        degree[at] += 1;
+    }
+    let shape = match chains::chains(&ends).as_slice() {
+        [] | [chains::Chain::Closed(_)] => Shape::Closed,
+        [chains::Chain::Open(_)] => Shape::Open,
+        [chains::Chain::Branched(_)] => Shape::Branched,
+        _ => Shape::Disconnected,
     };
     Linked {
         shape,

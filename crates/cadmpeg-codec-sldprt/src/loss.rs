@@ -122,6 +122,10 @@ pub(crate) enum SldprtLossCode {
     PmiSwiftImplicitNominalUnresolved,
     /// A SWIFT geometric tolerance has no magnitude of at least 0.
     PmiSwiftToleranceMagnitudeUnread,
+    /// A SWIFT geometric tolerance names a datum that does not transfer.
+    PmiSwiftDatumSystemUnresolved,
+    /// A SWIFT dimension stores a lower deviation above its upper deviation; the two are exchanged.
+    PmiSwiftReversedDeviationsAssumed,
     /// A SWIFT position retains a source `ShapeAspect` when its target is unresolved.
     PmiSwiftPositionTargetUnresolved,
     /// Counted spherical-diameter text selects a second sphere by equal radius.
@@ -894,8 +898,8 @@ pub(crate) enum SldprtLossCode {
     /// whose name is neither `Depth` nor `D1`.
     DesignExtrudeDepthAssumed,
     /// Extrudes whose Boolean operation is the subtraction that form code 1
-    /// of their `moICE_c` object states on most objects; objects that add
-    /// material also store that code.
+    /// or 5 of their `moICE_c` object states on most objects; objects that
+    /// add material can also store those codes.
     DesignExtrudeOperationAssumed,
     /// Extrudes that start on their profile plane where no start object of
     /// their feature-input object has its written form.
@@ -1147,6 +1151,8 @@ pub(crate) enum SldprtLossCode {
     /// direction their record stores, reversed where their record's reverse
     /// byte is `1`.
     DesignRevolveSenseAssumed,
+    /// Revolves with a second angle and no end condition that are taken to turn both ways.
+    DesignRevolveSecondAngleAssumed,
     /// Typed reference planes whose frame comes from their mid-plane
     /// constraint: their origin and x axis are a frame the decoder
     /// constructs on the plane.
@@ -1204,6 +1210,8 @@ impl SldprtLossCode {
             Self::PmiSwiftFeatureWalkCapped => "pmi.swift-feature-walk-capped",
             Self::PmiSwiftImplicitNominalUnresolved => "pmi.swift-implicit-nominal-unresolved",
             Self::PmiSwiftToleranceMagnitudeUnread => "pmi.swift-tolerance-magnitude-unread",
+            Self::PmiSwiftDatumSystemUnresolved => "pmi.swift-datum-system-unresolved",
+            Self::PmiSwiftReversedDeviationsAssumed => "pmi.swift-reversed-deviations-assumed",
             Self::PmiSwiftPositionTargetUnresolved => "pmi.swift-position-target-unresolved",
             Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed => {
                 "pmi.swift-spherical-diameter-count-text-equal-radius-assumed"
@@ -1579,6 +1587,7 @@ impl SldprtLossCode {
             Self::DesignRevolveProfileDiffers => "design.revolve-profile-differs",
             Self::DesignRevolveProfileUnchecked => "design.revolve-profile-unchecked",
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
+            Self::DesignRevolveSecondAngleAssumed => "design.revolve-second-angle-assumed",
             Self::DesignDatumPlaneAxisConstructed => "design.datum-plane-axis-constructed",
             Self::DesignDatumPlaneAxisAngled => "design.datum-plane-axis-angled",
             Self::DesignDatumSupportAssumed => "design.datum-support-assumed",
@@ -1688,6 +1697,8 @@ impl SldprtLossCode {
             | Self::PmiSwiftFeatureWalkCapped
             | Self::PmiSwiftImplicitNominalUnresolved
             | Self::PmiSwiftToleranceMagnitudeUnread
+            | Self::PmiSwiftDatumSystemUnresolved
+            | Self::PmiSwiftReversedDeviationsAssumed
             | Self::PmiSwiftPositionTargetUnresolved
             | Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed
             | Self::PmiSwiftSphericalDiameterTargetUnresolved
@@ -1966,6 +1977,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveSenseAssumed
+            | Self::DesignRevolveSecondAngleAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
             | Self::DesignDatumSupportAssumed
@@ -2192,6 +2204,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
             | Self::DesignRevolveSenseAssumed
+            | Self::DesignRevolveSecondAngleAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
             | Self::DesignDatumSupportAssumed
@@ -2254,6 +2267,8 @@ impl SldprtLossCode {
             Self::MaterialMetadataNotTransferred => LossTaxonomy::MaterialNotTransferred,
             Self::PmiSwiftImplicitNominalUnresolved
             | Self::PmiSwiftToleranceMagnitudeUnread
+            | Self::PmiSwiftDatumSystemUnresolved
+            | Self::PmiSwiftReversedDeviationsAssumed
             | Self::PmiSwiftPositionTargetUnresolved
             | Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed
             | Self::PmiSwiftSphericalDiameterTargetUnresolved
@@ -2591,6 +2606,8 @@ mod tests {
                 "pmi.swift-feature-walk-capped",
                 "pmi.swift-implicit-nominal-unresolved",
                 "pmi.swift-tolerance-magnitude-unread",
+                "pmi.swift-datum-system-unresolved",
+                "pmi.swift-reversed-deviations-assumed",
                 "pmi.swift-position-target-unresolved",
                 "pmi.swift-spherical-diameter-count-text-equal-radius-assumed",
                 "pmi.swift-spherical-diameter-target-unresolved",
@@ -2935,6 +2952,7 @@ mod tests {
                 "design.revolve-profile-differs",
                 "design.revolve-profile-unchecked",
                 "design.revolve-sense-assumed",
+                "design.revolve-second-angle-assumed",
                 "design.datum-plane-axis-constructed",
                 "design.datum-plane-axis-angled",
                 "design.datum-support-assumed",

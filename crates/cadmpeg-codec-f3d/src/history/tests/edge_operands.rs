@@ -265,7 +265,7 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
                         token: token.into(),
                         token_integer: 0,
                         discriminator: 0,
-                        design_references: vec![50],
+                        design_references: vec![50].into(),
                         ordinal: 0,
                     })
                     .collect(),
@@ -503,7 +503,7 @@ fn first_side_faces_share_the_operand_edge(
                     token: token.into(),
                     token_integer: 0,
                     discriminator: word(token),
-                    design_references: vec![23, 50],
+                    design_references: vec![23, 50].into(),
                     ordinal: 0,
                 });
         }
@@ -875,10 +875,10 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
         entity_ref,
         entity_kind: AsmHistoricalEntityKind::Face,
         selector: 1,
-        token: token.to_owned(),
+        token: token.into(),
         token_integer: 0,
         discriminator: 0,
-        design_references: vec![303],
+        design_references: vec![303].into(),
         ordinal: 0,
     };
     let sibling_topology = || AsmHistoricalTopology {
