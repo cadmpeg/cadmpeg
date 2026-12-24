@@ -24,7 +24,7 @@ use crate::families::a5a8::records::{
     a5_rolling_curve_on_construction_radius,
 };
 use crate::families::b2::records::{
-    b2_circles_from_records, b2_spheres_from_records, owned_cone_charts, owned_edge_nodes,
+    b2_circles_from_records, b2_cone_charts, b2_spheres_from_records, owned_edge_nodes,
     owned_torus_charts,
 };
 use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
@@ -218,7 +218,7 @@ where
                     }
                     (Family::B, 0x29) => {
                         let (cone, reversed) =
-                            owned_cone_charts(self.bytes, std::slice::from_ref(target)).next()?;
+                            b2_cone_charts(self.bytes, std::slice::from_ref(target)).next()?;
                         Some(Carrier::Cone(cone, reversed))
                     }
                     (Family::B, 0x2c) => {
@@ -317,7 +317,7 @@ where
             (Family::B, 0x28) => Some(Carrier::Cylinder(SpatialCylinder::read(bytes)?)),
             (Family::B, 0x29) => {
                 let (cone, reversed) =
-                    owned_cone_charts(self.bytes, std::slice::from_ref(record)).next()?;
+                    b2_cone_charts(self.bytes, std::slice::from_ref(record)).next()?;
                 Some(Carrier::Cone(cone, reversed))
             }
             (Family::B, 0x2a) => Some(Carrier::Sphere(
@@ -1170,7 +1170,7 @@ where
             )?)),
             0x29 => {
                 let (cone, reversed) =
-                    owned_cone_charts(self.bytes, std::slice::from_ref(record)).next()?;
+                    b2_cone_charts(self.bytes, std::slice::from_ref(record)).next()?;
                 Some(Carrier::Cone(cone, reversed))
             }
             _ => None,

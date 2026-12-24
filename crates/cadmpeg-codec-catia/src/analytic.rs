@@ -13,7 +13,7 @@
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{
-    NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
+    Angle, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
@@ -51,6 +51,32 @@ pub(crate) fn periodic_angular_range_is_valid(range: [f64; 2], domain: [f64; 2])
         && range[1] - range[0] <= std::f64::consts::TAU + TOLERANCE
         && ((domain[1] - domain[0]) - std::f64::consts::TAU).abs() <= TOLERANCE
         && (range_midpoint - domain_midpoint).abs() <= TOLERANCE
+}
+
+/// Whether `range` is an increasing angular interval inside the full-turn
+/// `domain`.
+pub(crate) fn angular_range_is_in_turn(range: [f64; 2], domain: [f64; 2]) -> bool {
+    periodic_angular_range_is_valid(range, domain)
+        || periodic_angular_range_is_valid(domain, domain)
+            && domain[0] <= range[0]
+            && range[0] < range[1]
+            && range[1] <= domain[1]
+}
+
+/// The radius of a cone at the slant coordinate `slant` from the circle of
+/// `reference_radius`, on rulings at `radial_angle` from the radial plane.
+/// `None` beyond the apex.
+pub(crate) fn cone_radius_at(
+    reference_radius: f64,
+    radial_angle: Angle,
+    slant: f64,
+) -> Option<NonNegativeLength> {
+    const TOLERANCE: f64 = 1.0e-12;
+    let radius = slant.mul_add(radial_angle.get().cos(), reference_radius);
+    if radius.abs() <= TOLERANCE * reference_radius.abs().max(1.0) {
+        return Some(NonNegativeLength::ZERO);
+    }
+    NonNegativeLength::new(radius)
 }
 
 /// Validate an active tube-angle interval of a torus and its chart domain. A

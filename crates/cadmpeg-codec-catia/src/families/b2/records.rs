@@ -24,7 +24,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::mem::size_of;
 
 use crate::analytic::{
-    azimuth_sense, periodic_angular_range_is_valid, sphere_angular_ranges_are_valid,
+    angular_range_is_in_turn, azimuth_sense, cone_radius_at, periodic_angular_range_is_valid,
+    sphere_angular_ranges_are_valid,
 };
 use crate::checked::{
     ExactDeviation, ExactHypotUnitVector3, ExactNormUnitVector3, ExactUnitVector3, HypotLength,
@@ -2098,13 +2099,13 @@ pub(in crate::families) fn b2_cone_point(cone: &B2Cone, uv: [f64; 2]) -> Option<
         phi.cos() * t1[1] + phi.sin() * t2[1],
         phi.cos() * t1[2] + phi.sin() * t2[2],
     ];
-    let axial = cone.half_angle.get().cos();
-    let transverse = cone.half_angle.get().sin();
-    let apex = cone.apex.get();
+    let height = uv[1] * cone.radial_angle.get().sin();
+    let radius = uv[1].mul_add(cone.radial_angle.get().cos(), cone.reference_radius.get());
+    let origin = cone.origin.get();
     Some(Point3::new(
-        apex.x + uv[1] * (axial * axis[0] + transverse * radial[0]),
-        apex.y + uv[1] * (axial * axis[1] + transverse * radial[1]),
-        apex.z + uv[1] * (axial * axis[2] + transverse * radial[2]),
+        origin.x + height * axis[0] + radius * radial[0],
+        origin.y + height * axis[1] + radius * radial[1],
+        origin.z + height * axis[2] + radius * radial[2],
     ))
 }
 
@@ -2292,15 +2293,15 @@ impl B2Cylinder {
 pub(crate) struct B2Cone {
     /// Record byte offset.
     pub(crate) pos: usize,
-    /// Cone apex.
-    pub(crate) apex: FinitePoint3,
+    /// The axis point at the reference radius, where the slant coordinate is zero.
+    pub(crate) origin: FinitePoint3,
     /// Cone-axis unit direction and the first transverse unit direction.
     pub(crate) frame: UnitFrame3<RelaxedDeviation, SquaredLength>,
     /// Second transverse unit direction.
     pub(crate) t2: RelaxedUnitVector3,
-    /// Cone half-angle in radians.
-    pub(crate) half_angle: Angle,
-    /// Reference radius of the conical surface, independent of the active chart ranges.
+    /// The angle of a ruling from the radial plane in radians.
+    pub(crate) radial_angle: Angle,
+    /// The radius of the cross-section at the origin.
     pub(crate) reference_radius: FiniteReal,
     /// Active azimuth interval.
     pub(crate) angular_range: IncreasingParameterInterval,
@@ -2323,7 +2324,23 @@ impl B2Cone {
 
     /// The height along the axis for each unit of the slant coordinate.
     pub(in crate::families) fn axial_per_slant(&self) -> f64 {
-        self.surface.half_angle().get().cos()
+        self.radial_angle.get().sin()
+    }
+
+    /// The surface with its origin at the apex.
+    pub(in crate::families) fn surface_from_apex(&self) -> Option<ConeSurface> {
+        let height = self.reference_radius.get() * self.radial_angle.get().tan();
+        let apex = self
+            .origin
+            .get()
+            .translated(Vector3::from(self.frame.axis().get()), -height);
+        Some(ConeSurface::new(
+            FinitePoint3::new(apex)?,
+            self.frame.into(),
+            NonNegativeLength::ZERO,
+            PositiveReal::ONE,
+            self.surface.half_angle(),
+        ))
     }
 }
 
@@ -2449,20 +2466,13 @@ pub(crate) fn b2_cones_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = B2Cone> + 'a {
-    cone_charts(data, records, false).map(|(cone, _)| cone)
+    b2_cone_charts(data, records).map(|(cone, _)| cone)
 }
 
-pub(in crate::families) fn owned_cone_charts<'a>(
+/// The cone charts, each with whether its azimuth runs clockwise about the axis.
+pub(in crate::families) fn b2_cone_charts<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
-) -> impl Iterator<Item = (B2Cone, bool)> + 'a {
-    cone_charts(data, records, true)
-}
-
-fn cone_charts<'a>(
-    data: &'a [u8],
-    records: &'a [ConsolidatedRecord],
-    owned: bool,
 ) -> impl Iterator<Item = (B2Cone, bool)> + 'a {
     let mut frames = family_frames_from_records(records, ConsolidatedFamily::B, 0x29);
     std::iter::from_fn(move || loop {
@@ -2475,8 +2485,8 @@ fn cone_charts<'a>(
         let Some(stored) = read_f64_array::<23>(data, p) else {
             continue;
         };
-        let apex = FinitePoint3::from_coordinates(stored[0], stored[1], stored[2]);
-        let half_angle = Angle::from_assigned_real(stored[12]);
+        let origin = FinitePoint3::from_coordinates(stored[0], stored[1], stored[2]);
+        let radial_angle = Angle::from_assigned_real(stored[12]);
         let reference_radius = stored[13];
         let values = stored.map(FiniteReal::get);
         let t1: [f64; 3] = [values[3], values[4], values[5]];
@@ -2499,26 +2509,12 @@ fn cone_charts<'a>(
         ) else {
             continue;
         };
-        let frame = UnitFrame3::right_handed(axis, t1, t2)
-            .map(|f| (f, false))
-            .or_else(|| {
-                if !owned {
-                    return None;
-                }
-                let flipped = unit(t2.get().map(|value| -value))?;
-                Some((UnitFrame3::right_handed(axis, t1, flipped)?, true))
-            });
-        let Some((frame, reversed)) = frame else {
+        let Some((frame, reversed)) = UnitFrame3::either_handed(axis, t1, t2) else {
             continue;
         };
-        if !(0.0 < half_angle.get()
-            && half_angle.get() < std::f64::consts::FRAC_PI_2
-            && (periodic_angular_range_is_valid(angular_range, angular_domain)
-                || owned
-                    && periodic_angular_range_is_valid(angular_domain, angular_domain)
-                    && angular_domain[0] <= angular_range[0]
-                    && angular_range[0] < angular_range[1]
-                    && angular_range[1] <= angular_domain[1])
+        if !(0.0 < radial_angle.get()
+            && radial_angle.get() < std::f64::consts::FRAC_PI_2
+            && angular_range_is_in_turn(angular_range, angular_domain)
             && values[19] == 1.0
             && values[20] == 0.0)
         {
@@ -2532,50 +2528,37 @@ fn cone_charts<'a>(
         ) else {
             continue;
         };
-        let (axial, radius, axis_angle) = if owned {
-            let angle = Angle::new(std::f64::consts::FRAC_PI_2 - half_angle.get())?;
-            let slant_start = slant_range.lower();
-            let axial = slant_start * half_angle.get().sin();
-            let radius = NonNegativeLength::new(
-                slant_start.mul_add(half_angle.get().cos(), reference_radius.get()),
-            )?;
-            (axial, radius, angle)
-        } else {
-            let Some(slant_start) = NonNegativeLength::new(slant_range.lower()) else {
-                continue;
-            };
-            (
-                slant_start.get() * half_angle.get().cos(),
-                slant_start.scaled_by_sine(half_angle),
-                half_angle,
-            )
+        let (Some(half_angle), Some(radius)) = (
+            Angle::new(std::f64::consts::FRAC_PI_2 - radial_angle.get()),
+            cone_radius_at(reference_radius.get(), radial_angle, slant_range.lower()),
+        ) else {
+            continue;
         };
-        let (apex_point, axis) = (apex.get(), axis.get());
-        let Some(origin) = FinitePoint3::new(Point3::new(
-            apex_point.x + axial * axis[0],
-            apex_point.y + axial * axis[1],
-            apex_point.z + axial * axis[2],
-        )) else {
+        let start = origin.get().translated(
+            Vector3::from(axis.get()),
+            slant_range.lower() * radial_angle.get().sin(),
+        );
+        let Some(start) = FinitePoint3::new(start) else {
             continue;
         };
         return Some((
             B2Cone {
                 pos,
-                apex,
+                origin,
                 frame,
                 t2,
-                half_angle,
+                radial_angle,
                 reference_radius,
                 angular_range,
                 slant_range,
                 angular_scale,
                 angular_domain,
                 surface: ConeSurface::new(
-                    origin,
+                    start,
                     frame.into(),
                     radius,
                     PositiveReal::ONE,
-                    axis_angle,
+                    half_angle,
                 ),
             },
             reversed,
@@ -2800,15 +2783,8 @@ fn torus_charts<'a>(
         let direction_x = ExactUnitVector3::new(direction_x)?;
         let direction_y = ExactUnitVector3::new(direction_y)?;
         let axis = ExactUnitVector3::new(axis)?;
-        let (axis_frame, reversed) = UnitFrame3::right_handed(axis, direction_x, direction_y)
-            .map(|frame| (frame, false))
-            .or_else(|| {
-                if !allow_reversed {
-                    return None;
-                }
-                let flipped = ExactUnitVector3::new(direction_y.get().map(|value| -value))?;
-                Some((UnitFrame3::right_handed(axis, direction_x, flipped)?, true))
-            })?;
+        let (axis_frame, reversed) = UnitFrame3::either_handed(axis, direction_x, direction_y)
+            .filter(|(_, reversed)| allow_reversed || !reversed)?;
         let major_radius = PositiveLength::new(major_radius)?;
         let minor_radius = PositiveLength::new(minor_radius)?;
         let major_scale = PositiveReal::new(major_scale)?;

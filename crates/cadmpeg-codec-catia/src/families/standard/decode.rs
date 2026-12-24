@@ -873,10 +873,11 @@ fn refine_consolidated_analytic_surfaces(
     let cones = unique_by_key(
         crate::families::b2::records::b2_cones_from_records(bytes, records),
         |cone| {
+            let surface = cone.surface_from_apex()?;
             Some((
-                quantized_point(cone.apex.get().into())?,
+                quantized_point(surface.origin().get().into())?,
                 quantized_axis(cone.frame.axis().get())?,
-                quantized(cone.half_angle.get())?,
+                quantized(surface.half_angle().get())?,
             ))
         },
     );
@@ -924,20 +925,14 @@ fn refine_consolidated_analytic_surfaces(
                     bits(*cone_surface.frame().axis().as_raw()),
                     cone_surface.half_angle().get().to_bits(),
                 );
-                exactly_one(&cones, &key).map(|cone| {
-                    (
-                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-                            cadmpeg_ir::geometry::analytic::ConeSurface::new(
-                                cone.apex,
-                                cone.frame.into(),
-                                cadmpeg_ir::scalar::NonNegativeLength::ZERO,
-                                cadmpeg_ir::scalar::PositiveReal::ONE,
-                                cone.half_angle,
-                            ),
-                        )),
-                        cone.pos,
-                    )
-                })
+                exactly_one(&cones, &key)
+                    .and_then(|cone| Some((cone.surface_from_apex()?, cone.pos)))
+                    .map(|(cone, pos)| {
+                        (
+                            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)),
+                            pos,
+                        )
+                    })
             }
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))) => {
                 let key = (
@@ -1098,6 +1093,13 @@ mod consolidated_analytic_refinement_tests {
     fn cylinder_and_cone_refinement_use_their_complete_exact_frames() {
         let mut bytes = crate::test_support::test_b2::b2_cylinder_stream();
         bytes.extend_from_slice(&crate::test_support::test_b2::b2_cone_stream());
+        // The record has the radius 4 at (1, 2, 3) and its rulings 0.25 above the
+        // radial plane.
+        let half_angle = std::f64::consts::FRAC_PI_2 - 0.25;
+        let apex_height = 3.0 - 4.0 * 0.25_f64.tan();
+        let coarse = |value: f64| {
+            f64::from(cadmpeg_core::convert::f32_from_f64(value).expect("fixture value fits f32"))
+        };
         let mut surfaces = vec![
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
@@ -1110,12 +1112,12 @@ mod consolidated_analytic_refinement_tests {
             ))),
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
                 cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                    Point3::new(1.0, 2.0, 3.0),
+                    Point3::new(1.0, 2.0, coarse(apex_height)),
                     Vector3::new(0.0, 0.0, 1.0),
                     Vector3::new(1.0, 0.0, 0.0),
                     0.0,
                     1.0,
-                    f64::from(0.25_f32),
+                    coarse(half_angle),
                 )
                 .expect("valid ConeSurface fixture"),
             ))),
@@ -1137,7 +1139,11 @@ mod consolidated_analytic_refinement_tests {
             })
         );
         assert!(
-            matches!(surfaces[1], Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface))) if { cone_surface.half_angle().get() == 0.25 })
+            matches!(surfaces[1], Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)))
+            if {
+                cone_surface.half_angle().get() == half_angle
+                    && cone_surface.origin().get() == Point3::new(1.0, 2.0, apex_height)
+            })
         );
     }
 

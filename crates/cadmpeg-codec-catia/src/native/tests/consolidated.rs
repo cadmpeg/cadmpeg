@@ -593,13 +593,13 @@ fn native_namespace_retains_exact_consolidated_cone_charts() {
         panic!("one consolidated cone")
     };
     assert_eq!(
-        cone.apex,
+        cone.origin,
         crate::test_support::test_b5::finite_vector([1.0, 2.0, 3.0])
     );
     assert_eq!(cone.direction_x.get(), [1.0, 0.0, 0.0]);
     assert_eq!(cone.direction_y.get(), [0.0, 1.0, 0.0]);
     assert_eq!(cone.axis.get(), [0.0, 0.0, 1.0]);
-    assert_eq!(cone.half_angle.get(), 0.25);
+    assert_eq!(cone.radial_angle.get(), 0.25);
     assert_eq!(
         cone.reference_radius,
         crate::test_support::test_b5::finite(4.0)
