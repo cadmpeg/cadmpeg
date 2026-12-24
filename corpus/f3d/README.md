@@ -382,6 +382,8 @@ Built through the Fusion API in Fusion `2706.1.17`. Each file pastes `10 × 10 m
 | `copy_paste_two_components.f3d` | One box from each of two components | 4 | `2600` | 24 |
 | `copy_paste_three_bodies.f3d` | Three boxes from one component | 6 | `3600` | 36 |
 
+`cut_paste_body_into_component.f3d` moves the `20 × 20 × 10 mm` box `P2` of the root into the component `K` with one `Cut/Paste Bodies`. The occurrence `K:1` is at `y = +40 mm`. `P2` keeps its place in the root and is a body of `K` after the paste; the box `P1` stays in the root.
+
 ### Surface revolves
 
 Built through the Fusion API in Fusion `2706.1.17`. A `Sketch` on the `XZ` origin plane is revolved about the `Z` origin axis as a new surface body (`isSolid = false`) with an angle extent of `90°` and `Symmetric` on.
