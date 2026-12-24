@@ -14,6 +14,7 @@ use super::{
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
 use cadmpeg_core::parallelism::{Ordered, Schedule};
+use cadmpeg_ir::geometry::nurbs::arc::{parabola_poles, RationalArc};
 use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::reflected_knots;
@@ -21,9 +22,9 @@ use cadmpeg_ir::math::reflected_knots;
 mod sphere_cap;
 mod torus_band;
 
-/// The largest angle one rational quadratic arc segment spans.
-// resource-cap: MAX_ARC_SEGMENT = N
-const MAX_ARC_SEGMENT: f64 = std::f64::consts::FRAC_PI_2;
+/// The most rational quadratic spans of one arc.
+// resource-cap: MAX_ARC_SPANS = N
+pub(super) const MAX_ARC_SPANS: u32 = 1 << 16;
 /// Relative slack of a parameter box over the parameters it holds.
 const BOX_MARGIN: f64 = 1e-6;
 /// Relative difference within which an arc sweep is a full turn.
@@ -68,15 +69,12 @@ fn finite<const N: usize>(point: [f64; N]) -> bool {
 
 /// The parameter map of one surface direction from a record parameter to
 /// the NURBS parameter.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum ParamMap {
     /// The NURBS parameter is the record parameter.
     Identity,
-    /// An elliptic arc: segments `[knots[k], knots[k + 1]]` of equal sweep,
-    /// each a rational quadratic arc.
-    Angle { knots: Vec<f64> },
-    /// A hyperbolic arc on one segment `[t0, t1]`.
-    Hyperbolic { start: f64, end: f64 },
+    /// The record parameter states an elliptic or hyperbolic arc.
+    Arc(RationalArc),
 }
 
 impl ParamMap {
@@ -84,77 +82,54 @@ impl ParamMap {
     pub(crate) fn apply(&self, t: f64) -> f64 {
         match self {
             Self::Identity => t,
-            Self::Angle { knots } => {
-                let Some(segment) = knots
-                    .windows(2)
-                    .position(|pair| t <= pair[1])
-                    .or_else(|| knots.len().checked_sub(2))
-                else {
-                    return t;
-                };
-                let (start, end) = (knots[segment], knots[segment + 1]);
-                if t == start || t == end {
-                    return t;
-                }
-                let half = (end - start) / 2.0;
-                let tau = ((t - start) / 2.0).portable_tan();
-                let local = tau / (half.portable_sin() + tau * (1.0 - half.portable_cos()));
-                within(start + (end - start) * local, start, end, t)
-            }
-            Self::Hyperbolic { start, end } => {
-                if t == *start || t == *end {
-                    return t;
-                }
-                let half = (end - start) / 2.0;
-                let tau = ((t - start) / 2.0).portable_tanh();
-                let local = tau / (half.portable_sinh() - tau * (half.portable_cosh() - 1.0));
-                within(start + (end - start) * local, *start, *end, t)
-            }
+            Self::Arc(arc) => arc.parameter(t),
         }
     }
 }
 
-/// `value` clamped to the segment `[start, end]` when the record parameter
-/// `t` lies in it.
-fn within(value: f64, start: f64, end: f64, t: f64) -> f64 {
-    if (start..=end).contains(&t) {
-        value.clamp(start, end)
+/// `arc`, on at most [`MAX_ARC_SPANS`] spans.
+fn bounded(arc: Option<RationalArc>, [start, end]: [f64; 2]) -> Result<RationalArc, String> {
+    arc.filter(|arc| arc.spans() <= MAX_ARC_SPANS)
+        .ok_or_else(|| format!("the range [{start}, {end}] states no arc"))
+}
+
+/// The arc over the angles `[start, end]`, on knots that are angles.
+fn turn(start: f64, end: f64) -> Result<RationalArc, String> {
+    let range = [start, end];
+    bounded(RationalArc::circular(range, range), range)
+}
+
+/// Whether `[start, end]` is one turn within [`FULL_TURN`] turns.
+fn turn_form(start: f64, end: f64) -> Form {
+    if is_full_turn([start, end]) {
+        Form::Closed
     } else {
-        value
+        Form::Open
     }
 }
 
-/// The knots of an arc over `[start, end]`: equal segments of at most
-/// [`MAX_ARC_SEGMENT`].
-fn arc_knots(start: f64, end: f64) -> Vec<f64> {
-    let sweep = end - start;
-    let count = (sweep / MAX_ARC_SEGMENT).ceil().max(1.0);
-    let segments = cadmpeg_core::convert::truncate_f64_to_usize(count).unwrap_or(1);
-    let step = sweep / count;
-    (0..=segments)
-        .map(|index| {
-            if index == segments {
-                end
-            } else {
-                start + step * cadmpeg_core::convert::f64_from_index(index).unwrap_or(0.0)
-            }
-        })
-        .collect()
-}
-
-/// The clamped knot vector of a quadratic B-spline whose segments end at
-/// `breaks`.
-fn quadratic_knots(breaks: &[f64]) -> Vec<f64> {
-    let mut knots = Vec::new();
-    for (index, value) in breaks.iter().enumerate() {
-        let multiplicity = if index == 0 || index + 1 == breaks.len() {
-            3
-        } else {
-            2
-        };
-        knots.extend(std::iter::repeat_n(*value, multiplicity));
-    }
-    knots
+/// The record of the curve `center + x·ex + y·ey` over `arc`.
+fn arc_record<const N: usize>(
+    arc: RationalArc,
+    center: [f64; N],
+    ex: [f64; N],
+    ey: [f64; N],
+    form: Form,
+) -> (NurbsCurveRecord<N>, ParamMap) {
+    let (points, weights) = arc
+        .poles()
+        .map(|pole| (pole.on(center, ex, ey), pole.weight.get()))
+        .unzip();
+    (
+        NurbsCurveRecord {
+            order: 3,
+            points,
+            weights,
+            knots: arc.knots(),
+            form,
+        },
+        ParamMap::Arc(arc),
+    )
 }
 
 /// The rational quadratic arc `c + cos θ·ex + sin θ·ey` for `θ` over
@@ -165,45 +140,9 @@ fn elliptic_arc<const N: usize>(
     ey: [f64; N],
     start: f64,
     end: f64,
-) -> (NurbsCurveRecord<N>, ParamMap) {
-    let breaks = arc_knots(start, end);
-    let at = |theta: f64, factor: f64| -> [f64; N] {
-        std::array::from_fn(|axis| {
-            center[axis]
-                + factor * (theta.portable_cos() * ex[axis] + theta.portable_sin() * ey[axis])
-        })
-    };
-    let mut points = vec![at(start, 1.0)];
-    let mut weights = vec![1.0];
-    for pair in breaks.windows(2) {
-        let half = (pair[1] - pair[0]) / 2.0;
-        points.push(at(pair[0] + half, 1.0 / half.portable_cos()));
-        weights.push(half.portable_cos());
-        points.push(at(pair[1], 1.0));
-        weights.push(1.0);
-    }
-    if (end - start - std::f64::consts::TAU).abs() <= ONE_TURN_FIT * std::f64::consts::TAU {
-        if let Some(first) = points.first().copied() {
-            if let Some(last) = points.last_mut() {
-                *last = first;
-            }
-        }
-    }
-    let form = if (end - start - std::f64::consts::TAU).abs() <= FULL_TURN * std::f64::consts::TAU {
-        Form::Closed
-    } else {
-        Form::Open
-    };
-    (
-        NurbsCurveRecord {
-            order: 3,
-            points,
-            weights,
-            knots: quadratic_knots(&breaks),
-            form,
-        },
-        ParamMap::Angle { knots: breaks },
-    )
+) -> Result<(NurbsCurveRecord<N>, ParamMap), String> {
+    let arc = turn(start, end)?;
+    Ok(arc_record(arc, center, ex, ey, turn_form(start, end)))
 }
 
 /// The rational quadratic arc `c + cosh t·ex + sinh t·ey` over `[start, end]`.
@@ -213,31 +152,10 @@ fn hyperbolic_arc(
     ey: V3,
     start: f64,
     end: f64,
-) -> (NurbsCurveRecord<3>, ParamMap) {
-    let at = |t: f64, factor: f64| {
-        add(
-            center,
-            scaled(
-                add(scaled(ex, t.portable_cosh()), scaled(ey, t.portable_sinh())),
-                factor,
-            ),
-        )
-    };
-    let half = (end - start) / 2.0;
-    (
-        NurbsCurveRecord {
-            order: 3,
-            points: vec![
-                at(start, 1.0),
-                at(start + half, 1.0 / half.portable_cosh()),
-                at(end, 1.0),
-            ],
-            weights: vec![1.0, half.portable_cosh(), 1.0],
-            knots: vec![start, start, start, end, end, end],
-            form: Form::Open,
-        },
-        ParamMap::Hyperbolic { start, end },
-    )
+) -> Result<(NurbsCurveRecord<3>, ParamMap), String> {
+    let range = [start, end];
+    let arc = bounded(RationalArc::hyperbolic(range, range), range)?;
+    Ok(arc_record(arc, center, ex, ey, Form::Open))
 }
 
 /// The degree-1 curve from `a` to `b` on `[start, end]`.
@@ -291,7 +209,7 @@ pub(crate) fn analytic_curve(
                 scaled(y_axis, radius),
                 start,
                 end,
-            )
+            )?
         }
         CurveKind::Ellipse => elliptic_arc(
             origin,
@@ -299,27 +217,19 @@ pub(crate) fn analytic_curve(
             scaled(y_axis, param(1)?),
             start,
             end,
-        ),
+        )?,
         CurveKind::Parabola => {
             let focal = param(0)?;
-            let at = |t: f64| {
-                add(
-                    origin,
-                    add(
-                        scaled(x_axis, focal * t * t),
-                        scaled(y_axis, 2.0 * focal * t),
-                    ),
-                )
-            };
-            let tangent = add(
-                scaled(x_axis, 2.0 * focal * start),
-                scaled(y_axis, 2.0 * focal),
+            let poles = parabola_poles(
+                origin,
+                scaled(x_axis, focal),
+                scaled(y_axis, focal),
+                [start, end],
             );
-            let middle = add(at(start), scaled(tangent, (end - start) / 2.0));
             (
                 NurbsCurveRecord {
                     order: 3,
-                    points: vec![at(start), middle, at(end)],
+                    points: poles.to_vec(),
                     weights: vec![1.0, 1.0, 1.0],
                     knots: vec![start, start, start, end, end, end],
                     form: Form::Open,
@@ -333,7 +243,7 @@ pub(crate) fn analytic_curve(
             scaled(y_axis, param(1)?),
             start,
             end,
-        ),
+        )?,
     })
 }
 
@@ -844,9 +754,9 @@ fn analytic_pcurve(record: &AnalyticPcurve) -> Result<(NurbsCurveRecord<2>, Para
     let ex = [x[0] * a, x[1] * a];
     let ey = [y[0] * b, y[1] * b];
     if t1 >= t0 {
-        Ok(elliptic_arc(record.position, ex, ey, t0, t1))
+        elliptic_arc(record.position, ex, ey, t0, t1)
     } else {
-        let (curve, map) = elliptic_arc(record.position, ex, ey, t1, t0);
+        let (curve, map) = elliptic_arc(record.position, ex, ey, t1, t0)?;
         Ok((reversed(&curve), map))
     }
 }
@@ -865,58 +775,45 @@ fn revolved(
     axis: V3,
     start: f64,
     end: f64,
-) -> (NurbsSurfaceRecord, ParamMap) {
-    let breaks = arc_knots(start, end);
-    let mut angles = vec![(start, 1.0)];
-    for pair in breaks.windows(2) {
-        let half = (pair[1] - pair[0]) / 2.0;
-        angles.push((pair[0] + half, half.portable_cos()));
-        angles.push((pair[1], 1.0));
-    }
-    let mut points = Vec::new();
-    let mut weights = Vec::new();
-    for (angle, arc_weight) in &angles {
-        let factor = 1.0 / arc_weight;
-        for (point, weight) in profile.points.iter().zip(&profile.weights) {
+) -> Result<(NurbsSurfaceRecord, ParamMap), String> {
+    let arc = turn(start, end)?;
+    let frames: Vec<[V3; 3]> = profile
+        .points
+        .iter()
+        .map(|point| {
             let offset = sub(*point, origin);
-            let height = dot(offset, axis);
-            let radial = sub(offset, scaled(axis, height));
-            let normal = cross(axis, radial);
-            let rotated = add(
-                scaled(radial, angle.portable_cos()),
-                scaled(normal, angle.portable_sin()),
-            );
-            points.push(add(
-                add(origin, scaled(axis, height)),
-                scaled(rotated, factor),
-            ));
-            weights.push(arc_weight * weight);
-        }
-    }
-    let v_count = profile.points.len();
-    let u_count = angles.len();
-    if (end - start - std::f64::consts::TAU).abs() <= ONE_TURN_FIT * std::f64::consts::TAU
-        && u_count > 1
-    {
-        let tail = (u_count - 1) * v_count;
-        points.copy_within(0..v_count, tail);
-    }
-    let closed = (end - start - std::f64::consts::TAU).abs() <= FULL_TURN * std::f64::consts::TAU;
-    (
+            let along = scaled(axis, dot(offset, axis));
+            let radial = sub(offset, along);
+            [add(origin, along), radial, cross(axis, radial)]
+        })
+        .collect();
+    let (points, weights) = arc
+        .poles()
+        .flat_map(|pole| {
+            frames
+                .iter()
+                .zip(&profile.weights)
+                .map(move |(&[center, x, y], weight)| {
+                    (pole.on(center, x, y), pole.weight.get() * weight)
+                })
+        })
+        .unzip();
+    let u_knots = arc.knots();
+    Ok((
         NurbsSurfaceRecord {
             u_order: 3,
             v_order: profile.order,
-            u_count,
-            v_count,
-            u_form: if closed { Form::Closed } else { Form::Open },
+            u_count: u_knots.len() - 3,
+            v_count: profile.points.len(),
+            u_form: turn_form(start, end),
             v_form: profile.form,
             points,
             weights,
-            u_knots: quadratic_knots(&breaks),
+            u_knots,
             v_knots: profile.knots.clone(),
         },
-        ParamMap::Angle { knots: breaks },
-    )
+        ParamMap::Arc(arc),
+    ))
 }
 
 /// The surface that translates `profile` along `direction` over `[start, end]`.
@@ -1196,7 +1093,7 @@ fn analytic_surface(
                 )
             };
             let profile = line(at(v_range[0]), at(v_range[1]), v_range[0], v_range[1]);
-            let (record, map) = revolved(&profile, origin, z_axis, u_range[0], u_range[1]);
+            let (record, map) = revolved(&profile, origin, z_axis, u_range[0], u_range[1])?;
             Surface {
                 record,
                 maps: [map, ParamMap::Identity],
@@ -1210,8 +1107,8 @@ fn analytic_surface(
                 scaled(z_axis, radius),
                 v_range[0],
                 v_range[1],
-            );
-            let (record, map) = revolved(&profile, origin, z_axis, u_range[0], u_range[1]);
+            )?;
+            let (record, map) = revolved(&profile, origin, z_axis, u_range[0], u_range[1])?;
             Surface {
                 record,
                 maps: [map, profile_map],
@@ -1225,8 +1122,8 @@ fn analytic_surface(
                 scaled(z_axis, minor),
                 v_range[0],
                 v_range[1],
-            );
-            let (record, map) = revolved(&profile, origin, z_axis, u_range[0], u_range[1]);
+            )?;
+            let (record, map) = revolved(&profile, origin, z_axis, u_range[0], u_range[1])?;
             Surface {
                 record,
                 maps: [map, profile_map],
@@ -1241,7 +1138,7 @@ fn analytic_surface(
         }
         SurfaceKind::Revolution => {
             let (profile, profile_map) = profile_curve(v_range)?;
-            let (record, map) = revolved(&profile, origin, z_axis, u_range[0], u_range[1]);
+            let (record, map) = revolved(&profile, origin, z_axis, u_range[0], u_range[1])?;
             Surface {
                 record,
                 maps: [map, profile_map],

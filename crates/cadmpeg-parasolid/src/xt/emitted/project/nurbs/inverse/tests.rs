@@ -170,8 +170,8 @@ fn assert_clamped_curve_is_isocurve(
     surface: &NurbsSurface,
     curve: &NurbsCurve,
 ) {
-    let clamped = super::super::clamp_nurbs_curve_to_domain(curve, [0.0, 1.0])
-        .expect("the clamped lanes are a curve")
+    let clamped = curve
+        .restricted([0.0, 1.0], RANGE_ROUNDING)
         .expect("clamped segment");
     let expected = cadmpeg_ir::eval::nurbs_surface_isocurve(
         ctx,

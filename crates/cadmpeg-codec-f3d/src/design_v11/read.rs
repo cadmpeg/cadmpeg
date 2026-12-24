@@ -152,7 +152,7 @@ pub(super) struct FeatureOrder {
     /// `(container_index, member_index)` for each feature placed in a container.
     features: HashMap<FeatureId, (usize, usize)>,
     /// `(parent_container_index, member_index)` for each child container.
-    containers: HashMap<usize, (usize, usize)>,
+    containers: crate::history_records::fast_map::FastMap<usize, (usize, usize)>,
     /// Ordering kind and rollback cutoff for each container index.
     kinds: Vec<ContainerOrder>,
 }
@@ -171,7 +171,7 @@ impl FeatureOrder {
             .map(|(index, container)| (container.id(), index))
             .collect();
         let mut features = HashMap::new();
-        let mut container_places = HashMap::new();
+        let mut container_places = crate::history_records::fast_map::FastMap::default();
         let mut kinds = Vec::with_capacity(containers.len());
         for (index, container) in containers.iter().enumerate() {
             let mut register = |member_index: usize, member: &Member| match member {
@@ -3031,7 +3031,7 @@ mod tests {
         let places = crate::design_v11::joint::Places::new(
             &[],
             &[],
-            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+            &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
         );
         let index = Index::new(
             &document.records,
@@ -3219,7 +3219,7 @@ mod tests {
         let places = crate::design_v11::joint::Places::new(
             &[],
             &[],
-            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+            &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
         );
         let mut index = Index::new(
             &document.records,

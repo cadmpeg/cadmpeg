@@ -2,7 +2,6 @@ use crate::design::decode::scopes::position::TYPE_GUID;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::ReferenceRun;
 use cadmpeg_core::decode::u64_from_index;
-use std::collections::HashMap;
 
 pub(crate) const OCCURRENCE_KEY: &str = "11111111-2222-4333-8444-555555555555";
 
@@ -11,7 +10,7 @@ pub(crate) fn fixture(
 ) -> (
     Vec<u8>,
     DesignParameterScope,
-    HashMap<u64, (&'static str, u32)>,
+    crate::design::decode::meta::StreamTypes<'static>,
 ) {
     let mut bytes = Vec::new();
     super::indexed_header(&mut bytes, *b"257", 500);
@@ -58,12 +57,16 @@ pub(crate) fn fixture(
         })
         .unwrap();
     scope.source_kind = Some("Posición".into());
-    (bytes, scope, HashMap::from([(500, (TYPE_GUID, 6))]))
+    (
+        bytes,
+        scope,
+        crate::design::decode::meta::StreamTypes::from_iter([(500, (TYPE_GUID, 6))]),
+    )
 }
 
 pub(crate) fn append_locator(
     bytes: &mut Vec<u8>,
-    types: &mut HashMap<u64, (&'static str, u32)>,
+    types: &mut crate::design::decode::meta::StreamTypes<'static>,
     backlink: u32,
 ) {
     append_locator_path(bytes, types, backlink, &[OCCURRENCE_KEY], &[]);
@@ -71,7 +74,7 @@ pub(crate) fn append_locator(
 
 pub(crate) fn append_locator_path(
     bytes: &mut Vec<u8>,
-    types: &mut HashMap<u64, (&'static str, u32)>,
+    types: &mut crate::design::decode::meta::StreamTypes<'static>,
     backlink: u32,
     keys: &[&str],
     lists: &[&[&str]],

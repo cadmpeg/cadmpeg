@@ -129,7 +129,8 @@ fn referenced_removed_face(scan: &ContainerScan, feature_id: u32) -> Option<u32>
     Some(removed)
 }
 
-/// Infer the wall side from oriented source-unit carriers and the wall dimension.
+/// Infer the wall side from the offset plane walls, whose source-unit carriers
+/// are oriented, and the wall dimension.
 pub(super) fn wall_side(
     scan: &ContainerScan,
     feature_id: u32,
@@ -160,8 +161,9 @@ pub(super) fn wall_side(
             {
                 return None;
             }
-            planes.insert(source_id, oriented_plane(ir, carriers, source_id)?);
-            planes.insert(output_id, oriented_plane(ir, carriers, output_id)?);
+            for id in [source_id, output_id] {
+                planes.extend(oriented_plane(ir, carriers, id).map(|plane| (id, plane)));
+            }
             transitions.push((source_id, output_id));
         }
     }

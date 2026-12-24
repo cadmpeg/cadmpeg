@@ -688,6 +688,17 @@ impl EllipseAxes {
             range: self.range.map(|range| range.map(|end| end - quarter)),
         }
     }
+
+    /// The direction of the larger radius when `first` is the direction of
+    /// the first axis.
+    #[must_use]
+    pub fn major_direction(self, first: UnitVector2) -> UnitVector2 {
+        if self.is_minor_first() {
+            first.quarter_turn()
+        } else {
+            first
+        }
+    }
 }
 
 /// A carrier in the coordinates of a spatial sketch's definition.
