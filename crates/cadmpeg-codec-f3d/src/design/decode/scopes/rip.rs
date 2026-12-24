@@ -4,7 +4,8 @@
 use super::fold::{scope_prefix, SELECTION_GUID};
 use super::point_data::{exact_point_data_construction, POINT_DATA_TYPE_GUID};
 use super::shared_frames::zeros;
-use super::sheet_metal_rule::{local, typed, Types};
+use super::sheet_metal_rule::{local, typed};
+use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::geometric_relationship::OWNER_TYPE;
 use crate::records::feature::scope::{
@@ -35,7 +36,7 @@ pub(super) struct Slot(pub(super) Option<Located<u32>>);
 pub(super) fn slot(
     view: &mut View<'_>,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     guid: &str,
 ) -> Option<Slot> {
     if view.unread().first() == Some(&0) {
@@ -66,7 +67,7 @@ pub(super) fn closes(mut view: View<'_>) -> Option<bool> {
 fn point(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     record: Located<u32>,
     offset_owner: Option<Located<u32>>,
 ) -> Option<DesignRipPoint> {
@@ -89,7 +90,7 @@ fn operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
 ) -> Option<DesignRipOperation> {
     let mut view = scope_prefix(bytes, scope, scope.reference_count_offset())?;
     let mut next = |guid| slot(&mut view, scope, types, guid);
@@ -134,7 +135,7 @@ fn operation(
 pub(super) fn bind(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     scopes: &mut [DesignParameterScope],
 ) {
     for scope in scopes.iter_mut().filter(|scope| {
