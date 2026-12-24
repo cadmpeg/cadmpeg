@@ -43,6 +43,7 @@ mod body_reference_wire;
 pub(super) mod body_scalar_triple;
 mod body_write_wire;
 mod borrowed_wires;
+mod branch_reference;
 mod common_frame_wire;
 mod datum_plane_wire;
 pub(super) mod object_frame;
