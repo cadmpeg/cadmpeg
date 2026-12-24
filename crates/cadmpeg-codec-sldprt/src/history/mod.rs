@@ -13,6 +13,7 @@ pub(crate) mod write;
 
 use self::classify::classless_builtin_node;
 
+use crate::classification::are_variants;
 use crate::container::{ContainerScan, Section};
 use crate::records::FeatureSource;
 use crate::records::{
@@ -737,18 +738,6 @@ pub(crate) fn histories(
         })
 }
 
-/// The classes of an extrusion, with a wall or without one.
-const EXTRUSION_CLASSES: &[&str] = &[
-    "moExtrusion_c",
-    "moICE_c",
-    "moCut_c",
-    "moBossThin_c",
-    "moCutThin_c",
-];
-
-/// The classes of a sketch, planar or spatial.
-const SKETCH_CLASSES: &[&str] = &["moProfileFeature_c", "mo3DProfileFeature_c"];
-
 /// The classes that streams other than the feature-input index give history records, by source
 /// object identifier.
 #[derive(Debug, Clone, Default)]
@@ -800,10 +789,7 @@ impl DesignClasses {
                 .source_value()
                 .and_then(|source| self.walked.get(&source));
             if let (Some(bound), Some(walked)) = (feature.input_class.as_deref(), walked) {
-                let other = [EXTRUSION_CLASSES, SKETCH_CLASSES]
-                    .iter()
-                    .any(|classes| classes.contains(&bound) && classes.contains(&walked.as_str()));
-                if other {
+                if are_variants(bound, walked) {
                     feature.input_class = Some(walked.clone());
                 }
             }

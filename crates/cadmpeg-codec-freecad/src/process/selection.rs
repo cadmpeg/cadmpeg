@@ -20,16 +20,11 @@ use crate::native::ObjectRecord;
 
 fn pick(target: PickTarget, native: Option<NonBlankString>) -> Picked {
     Picked {
-        target,
-        context: None,
         native: native.map(|name| NativeName {
             codec: codec_id!("fcstd"),
             value: NativeNameValue::Text(name),
         }),
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(target)
     }
 }
 

@@ -210,7 +210,7 @@ impl Reach<'_> {
             .sketches
             .get(sketch)
             .and_then(|feature| self.anchor(feature, true))
-            .map(|at| named(at, vec![picked(target)]))
+            .map(|at| named(at, vec![Picked::new(target)]))
             .transpose()
     }
 
@@ -363,7 +363,7 @@ impl Reach<'_> {
             .iter()
             .filter_map(|pick| match pick {
                 Pick::Record(_) => records.next(),
-                Pick::Principal(entity) => Some(picked(principal(*entity))),
+                Pick::Principal(entity) => Some(Picked::new(principal(*entity))),
             })
             .collect();
         named(at, picks)
@@ -420,18 +420,6 @@ pub(super) fn named<O: MemberOrder>(
     Selection::named(at, picks).map_err(CodecError::malformed)
 }
 
-pub(super) const fn picked(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
-}
-
 /// A pick that carries the source record's name.
 pub(super) fn picked_record(target: PickTarget, record: &str) -> Result<Picked, CodecError> {
     let value = NonBlankString::new(record)
@@ -441,7 +429,7 @@ pub(super) fn picked_record(target: PickTarget, record: &str) -> Result<Picked, 
             codec: cadmpeg_ir::codec_id!("catia"),
             value: NativeNameValue::Text(value),
         }),
-        ..picked(target)
+        ..Picked::new(target)
     })
 }
 
@@ -450,7 +438,7 @@ pub(super) fn own_body<O: MemberOrder>(place: Place<'_>) -> Result<Selection<O>,
     match place {
         Place::Body { container, .. } => named(
             Anchor::Input,
-            vec![picked(PickTarget::ContainerResult(container.clone()))],
+            vec![Picked::new(PickTarget::ContainerResult(container.clone()))],
         ),
         Place::Unordered { .. } => Ok(unread(Anchor::Current)),
     }
@@ -491,7 +479,7 @@ pub(super) fn parents<'a>(
                 .any(|member| matches!(member, Member::Feature(id) if id == feature)),
         };
         if ordered {
-            return Ok(Some(picked(PickTarget::Feature(feature.clone()))));
+            return Ok(Some(Picked::new(PickTarget::Feature(feature.clone()))));
         }
         lookup(feature)
             .map(|record| picked_record(PickTarget::Native { within: None }, &record.native_ref))

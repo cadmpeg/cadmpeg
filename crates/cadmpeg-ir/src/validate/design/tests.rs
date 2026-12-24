@@ -977,15 +977,7 @@ fn instance_names_and_hole_roles_name_the_features_that_make_them() {
 }
 
 fn current_pick(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
+    Picked::new(target)
 }
 
 /// Adds one current-state pick to the second datum's source options.
