@@ -89,15 +89,46 @@ pub(crate) fn decode(
         if design {
             sheet_metal::project_rule(ctx, &member, &definition, &mut ir, &mut body.losses)?;
         }
+        let psm_loaded = if let Ok(cluster_view) = cluster {
+            match psm::open_document_maps(
+                |path| member.stream(path),
+                |entry| member.open(ctx, entry),
+            )? {
+                Ok(doc) => Ok((doc, cluster_view)),
+                Err(error) => Err(error),
+            }
+        } else {
+            Err(psm::ClusterMapError::Invalid(String::new()))
+        };
+        let psm_parsed = match &psm_loaded {
+            Ok((doc, cluster_view)) => {
+                match psm::Cluster::parse_many(cluster_view.window(), &doc.maps) {
+                    Some(parsed) => Ok((parsed, &doc.types)),
+                    None => Err(psm::ClusterMapError::Invalid(
+                        "the PSM cluster does not match its space map".to_owned(),
+                    )),
+                }
+            }
+            Err(psm::ClusterMapError::Read(reason)) => {
+                Err(psm::ClusterMapError::Read(reason.clone()))
+            }
+            Err(psm::ClusterMapError::Invalid(reason)) => {
+                Err(psm::ClusterMapError::Invalid(reason.clone()))
+            }
+        };
         if let Err(reason) = &cluster {
             assembly::cluster_unread(&member, reason, &mut body.losses);
         }
-        if let Ok(cluster) = cluster {
+        if cluster.is_ok() {
+            let psm_ref = match &psm_parsed {
+                Ok((parsed, types)) => Ok((parsed, *types)),
+                Err(error) => Err(error),
+            };
             assembly::project(
                 ctx,
                 token,
                 &member,
-                cluster,
+                psm_ref,
                 &definition,
                 &mut ir,
                 &mut body.losses,
@@ -231,26 +262,6 @@ pub(crate) fn decode(
                 )));
         }
         let mut producer_links = face_names::ProducerLinks::default();
-        let psm_loaded = if let Ok(cluster_view) = cluster {
-            match psm::open_document_maps(
-                |path| member.stream(path),
-                |entry| member.open(ctx, entry),
-            )? {
-                Ok(doc) => Ok((doc, cluster_view)),
-                Err(reason) => Err(reason),
-            }
-        } else {
-            Err(String::new())
-        };
-        let psm_parsed = match &psm_loaded {
-            Ok((doc, cluster_view)) => {
-                match psm::Cluster::parse_many(cluster_view.window(), &doc.maps) {
-                    Some(parsed) => Ok((parsed, &doc.types)),
-                    None => Err("the PSM cluster does not match its space map".to_owned()),
-                }
-            }
-            Err(reason) => Err(reason.clone()),
-        };
         if design && cluster.is_ok() {
             match &psm_parsed {
                 Ok((parsed, types)) => {
@@ -267,11 +278,12 @@ pub(crate) fn decode(
                     )?;
                     variables::project(ctx, parsed, types, &definition, &mut ir, &mut body.losses)?;
                 }
-                Err(reason) => {
-                    body.losses.push(
-                        SolidEdgeLossCode::FeatureStorageUnread
-                            .note(format!("{reason}; the feature order is not transferred")),
-                    );
+                Err(error) => {
+                    body.losses
+                        .push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
+                            "{}; the feature order is not transferred",
+                            error.message()
+                        )));
                 }
             }
         }

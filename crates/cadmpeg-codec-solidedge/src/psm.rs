@@ -149,27 +149,29 @@ pub(crate) struct DocumentMaps {
 pub(crate) fn open_document_maps<'a, 's>(
     lookup: impl Fn(&str) -> Option<&'s CompoundStreamEntry>,
     open: impl Fn(&'s CompoundStreamEntry) -> Result<View<'a>, CodecError>,
-) -> Result<Result<DocumentMaps, String>, CodecError> {
-    let Some(types_entry) = lookup(TYPE_TABLE_STREAM) else {
-        return Ok(Err("the PSM space map or type table is absent".to_owned()));
-    };
+) -> Result<Result<DocumentMaps, ClusterMapError>, CodecError> {
     let maps = match open_cluster_maps(&lookup, &open)? {
         Ok(maps) => maps,
-        Err(error) => return Ok(Err(error.message().to_owned())),
+        Err(error) => return Ok(Err(error)),
+    };
+    let Some(types_entry) = lookup(TYPE_TABLE_STREAM) else {
+        return Ok(Err(ClusterMapError::Invalid(
+            "the PSM space map or type table is absent".to_owned(),
+        )));
     };
     let types = match open(types_entry) {
         Ok(types) => types,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(error) => {
-            return Ok(Err(format!(
+            return Ok(Err(ClusterMapError::Read(format!(
                 "the PSM space map or type table could not be read: {error}"
-            )));
+            ))));
         }
     };
     let Some(types) = TypeTable::parse(types.window()) else {
-        return Ok(Err(
-            "the PSM space map or type table does not parse".to_owned()
-        ));
+        return Ok(Err(ClusterMapError::Invalid(
+            "the PSM space map or type table does not parse".to_owned(),
+        )));
     };
     Ok(Ok(DocumentMaps { maps, types }))
 }

@@ -53,7 +53,7 @@ use crate::layout::{
     occurrence_structure_node, occurrence_structure_property,
 };
 use crate::loss::SolidEdgeLossCode;
-use crate::psm::{open_cluster_maps, Cluster, ClusterMapError, TypeTable, TYPE_TABLE_STREAM};
+use crate::psm::{Cluster, ClusterMapError, TypeTable};
 
 mod relations;
 
@@ -548,11 +548,11 @@ pub(crate) fn cluster_unread(
 }
 
 /// State the occurrences of an assembly on the root definition.
-pub(crate) fn project<'a>(
-    ctx: &DecodeContext<'a>,
+pub(crate) fn project(
+    ctx: &DecodeContext<'_>,
     token: NativeToken,
-    snapshot: &DocStreams<'_, 'a>,
-    cluster: View<'a>,
+    snapshot: &DocStreams<'_, '_>,
+    psm: Result<(&Cluster<'_>, &TypeTable), &ClusterMapError>,
     root: &ProductDefinitionId,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
@@ -560,11 +560,8 @@ pub(crate) fn project<'a>(
     let storage_sites = snapshot.site_storages();
     let unread =
         |losses: &mut Vec<LossNote>, reason: &str| cluster_unread(snapshot, reason, losses);
-    let maps = match open_cluster_maps(
-        |path| snapshot.stream(path),
-        |entry| snapshot.open(ctx, entry),
-    )? {
-        Ok(maps) => maps,
+    let (cluster, types) = match psm {
+        Ok(psm) => psm,
         Err(ClusterMapError::Read(reason)) => {
             losses.push(
                 SolidEdgeLossCode::AssemblyStorageUnread
@@ -573,31 +570,9 @@ pub(crate) fn project<'a>(
             return Ok(());
         }
         Err(ClusterMapError::Invalid(reason)) => {
-            unread(losses, &reason);
+            unread(losses, reason);
             return Ok(());
         }
-    };
-    let Some(types) = snapshot.stream(TYPE_TABLE_STREAM) else {
-        unread(losses, "the type table stream is absent");
-        return Ok(());
-    };
-    let types = match snapshot.open(ctx, types) {
-        Ok(types) => types,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            losses.push(SolidEdgeLossCode::AssemblyStorageUnread.note(format!(
-                "the PSM space map or type table could not be read: {error}; occurrences are not transferred"
-            )));
-            return Ok(());
-        }
-    };
-    let Some(types) = TypeTable::parse(types.window()) else {
-        unread(losses, "the type table does not parse");
-        return Ok(());
-    };
-    let Some(cluster) = Cluster::parse_many(cluster.window(), &maps) else {
-        unread(losses, "the cluster does not parse");
-        return Ok(());
     };
     let sites = cluster
         .objects()
@@ -607,12 +582,14 @@ pub(crate) fn project<'a>(
                 .is_some_and(|name| SITE_CLASSES.contains(&name))
         })
         .count();
-    let has_reference_objects = cluster.objects().any(|object| {
-        types
-            .class_name(object.form, object.flags)
-            .is_some_and(|name| REFERENCE_CLASSES.contains(&name))
-    });
-    let listing = listing(&cluster, &types);
+    let listing = listing(cluster, types);
+    let has_reference_objects = (sites > 0 || storage_sites > 0)
+        && listing.is_none()
+        && cluster.objects().any(|object| {
+            types
+                .class_name(object.form, object.flags)
+                .is_some_and(|name| REFERENCE_CLASSES.contains(&name))
+        });
     if (sites > 0 || storage_sites > 0)
         && (listing.is_some() || has_reference_objects)
         && listing.as_ref().is_none_or(|listing| listing.declared == 0)
@@ -668,7 +645,7 @@ pub(crate) fn project<'a>(
     let mut placed = BTreeSet::new();
     let mut new_definitions = Vec::new();
     let mut occurrences = Vec::new();
-    let stale = pattern::stale_references(&cluster, &types);
+    let stale = pattern::stale_references(cluster, types);
     let mut attachments: Option<attachments::Attachments> = None;
     let mut attachments_loaded = false;
     let mut placements = relations::Placements::new();
@@ -687,7 +664,7 @@ pub(crate) fn project<'a>(
             )));
             continue;
         }
-        let stored = match read_occurrence(&cluster, &types, id) {
+        let stored = match read_occurrence(cluster, types, id) {
             Ok(stored) => stored,
             Err(reason) => {
                 losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
@@ -862,16 +839,8 @@ pub(crate) fn project<'a>(
     }
     ir.model.product_definitions.extend(new_definitions);
     ir.model.occurrences.extend(occurrences);
-    pattern::project(&cluster, &types, &stated, root, ir, losses);
-    relations::project(
-        ctx,
-        token,
-        (&cluster, &types),
-        &placements,
-        root,
-        ir,
-        losses,
-    )
+    pattern::project(cluster, types, &stated, root, ir, losses);
+    relations::project(ctx, token, (cluster, types), &placements, root, ir, losses)
 }
 
 #[cfg(test)]
