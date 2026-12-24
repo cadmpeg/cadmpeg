@@ -304,7 +304,7 @@ fn cylinder_spanning_two_periods(offset: f64) -> CadIr {
 }
 
 /// A face whose stated trims span more than a written patch is written once
-/// its moved trims close in one period and lie on their edges.
+/// its moved trims close in one period.
 #[test]
 fn a_face_written_after_the_moves_has_its_trims_on_its_edges() {
     let ir = cylinder_spanning_two_periods(0.0);
@@ -317,21 +317,19 @@ fn a_face_written_after_the_moves_has_its_trims_on_its_edges() {
     assert_loops_meet("two periods", &decoded);
 }
 
-/// A face whose stated trims span more than a written patch, and whose moved
-/// trims close but run off their edges, is not written.
+/// A move by whole periods keeps the image of a trim. A face whose trims run off
+/// their edges is written with its moved trims, and the writer reports each
+/// trim that misses its edge.
 #[test]
-fn a_face_whose_moved_trims_miss_their_edges_stays_refused() {
+fn a_face_whose_moved_trims_miss_their_edges_is_written() {
     let ir = cylinder_spanning_two_periods(0.01);
     let (decoded, losses) = written(&ir);
-    assert_eq!(decoded.geometry.faces.len(), 2, "{losses:#?}");
+    assert_eq!(decoded.geometry.faces.len(), 3, "{losses:#?}");
+    assert_loops_meet("off the edges", &decoded);
     assert!(
         losses
             .iter()
-            .any(|loss| loss.contains("test:model:face#side") && loss.contains("is not written")),
-        "{losses:#?}"
-    );
-    assert!(
-        !losses.iter().any(|loss| loss.contains("misses")),
+            .any(|loss| loss.contains("test:model:pcurve#side-seam-up") && loss.contains("misses")),
         "{losses:#?}"
     );
 }
