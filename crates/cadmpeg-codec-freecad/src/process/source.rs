@@ -95,6 +95,12 @@ impl<'a> Graph<'a> {
                 NativeOwner::Feature(feature.id.clone()),
             );
         }
+        for (object, unfold) in crate::design::v11::unfolds::derived(&ir.design.features) {
+            graph.design.insert(
+                id_key(object).to_owned(),
+                NativeOwner::Feature(unfold.clone()),
+            );
+        }
         graph
     }
 

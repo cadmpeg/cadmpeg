@@ -4,7 +4,8 @@
 //! The properties state the sizes. They do not state on which side of the
 //! profile the sheet lies, which radius of the bend `Radius` is, or which side
 //! of the fold line stays put: the stored result does (`shown`). An object
-//! whose result does not show them keeps its native kind.
+//! whose result does not show them keeps its native kind. A fold on the bend of
+//! an unfolded wall is a refold where its result shows that bend folded back.
 
 mod shown;
 
@@ -12,7 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendAllowance, BendSpec, RadiusSide, SheetMetal, SheetMetalKind,
+    BendAllowance, BendSet, BendSpec, RadiusSide, SheetMetal, SheetMetalKind,
 };
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
@@ -28,7 +29,8 @@ use crate::design::v11::sketches::StoredSketch;
 use self::shown::{Fold, Sheet, Wall, WallPlace};
 use super::{
     pick, picked, Anchor, Angle, FeatureOperation, FrameValue, FreecadLossCode, Length, Limit,
-    LossNote, Members, PickTarget, Picks, Selection, Span, Stating, SymmetricMeasure, Transform,
+    LossNote, Members, NativeOption, PickTarget, Picks, Selection, Span, Stating, SymmetricMeasure,
+    Transform,
 };
 
 /// The distance in millimetres below which two ends of profile curves are one
@@ -60,14 +62,19 @@ pub(super) fn base_wall(
     }
 }
 
-/// The bend of `read`, and whether a stored operand is not in it. `None`, with
+/// The bend or the refold of `read`, and whether a stored operand is not in it. `None`, with
 /// a loss that names the cause, where the fold stays native.
 pub(super) fn fold(
     read: &ReadFold,
     stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Option<(FeatureOperation, bool)> {
-    match bend(read, stating) {
+    let stated = match read.refold {
+        Some(Ok(())) => refold(read, stating, losses),
+        Some(Err(cause)) => Err(cause),
+        None => bend(read, stating),
+    };
+    match stated {
         Ok(operation) => Some((operation, false)),
         Err(cause) => {
             refuse(stating, cause, losses);
@@ -211,6 +218,61 @@ fn bend(read: &ReadFold, stating: &Stating<'_>) -> Result<FeatureOperation, &'st
         read.neutral_factor.get(),
     ));
     Ok(sheet_metal(kind, Some(allowance)))
+}
+
+/// The refold of `read`. The wall holds the sizes of the bend, so those of the
+/// fold, which are equal to them, are native options.
+fn refold(
+    read: &ReadFold,
+    stating: &Stating<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<FeatureOperation, &'static str> {
+    let (sketch, _) = placed_sketch(&read.line, stating)?;
+    let curves = profile_curves(sketch)?;
+    let [(line, PlanarCurve::Line { .. })] = curves.as_slice() else {
+        return Err("its bend line sketch does not hold exactly one line");
+    };
+    let line = Members::new(vec![pick(PickTarget::SketchEntity(line.id.clone()), None)])
+        .map_err(|_| "its bend line is not selected")?;
+    stating.note(&["bend line", "bend angle", "bend radius"], losses);
+    let allowance = BendAllowance::KFactor(stating.dimension(
+        NEUTRAL_FACTOR,
+        read.neutral_factor,
+        read.neutral_factor.get(),
+    ));
+    Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
+        kind: SheetMetalKind::Refold {
+            bends: Some(BendSet::All),
+        },
+        allowance: Some(allowance),
+        native_options: BTreeMap::from([
+            (
+                cadmpeg_ir::codec_name!("fcstd:BendLine"),
+                NativeOption::Selection(Selection {
+                    at: stating.anchor.clone(),
+                    picks: Picks::Named(line),
+                    native: None,
+                }),
+            ),
+            (
+                cadmpeg_ir::codec_name!("fcstd:angle"),
+                NativeOption::Angle(stating.dimension(
+                    "angle",
+                    Angle::from(read.angle),
+                    read.angle.get(),
+                )),
+            ),
+            (
+                cadmpeg_ir::codec_name!("fcstd:radius"),
+                NativeOption::Length(stating.dimension(
+                    "radius",
+                    Length::from(read.radius),
+                    read.radius.get(),
+                )),
+            ),
+        ]),
+        source_settings: BTreeMap::new(),
+    })))
 }
 
 fn sheet_metal(kind: SheetMetalKind, allowance: Option<BendAllowance>) -> FeatureOperation {
