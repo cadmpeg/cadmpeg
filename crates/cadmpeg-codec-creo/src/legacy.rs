@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Structural grammar for legacy ASCII persistence records.
 
-use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::decode::{extend_unique, unique_index};
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -47,17 +47,17 @@ pub(crate) fn value_index<'a, K: LegacyCode>(
 
 /// Objects of one persistence graph by offset and by parent and name.
 pub(crate) struct ObjectTree<'a> {
-    by_offset: BTreeMap<usize, Option<&'a ObjectRecord>>,
+    by_offset: HashMap<usize, Option<&'a ObjectRecord>>,
     children: BTreeMap<(Option<usize>, &'a str), Vec<&'a ObjectRecord>>,
 }
 
 impl<'a> ObjectTree<'a> {
     /// Indexes `objects`. An offset that two objects share names neither.
     pub(crate) fn new(objects: impl IntoIterator<Item = &'a ObjectRecord>) -> Self {
-        let mut by_offset = BTreeMap::new();
+        let mut by_offset = HashMap::new();
         let mut children = BTreeMap::<_, Vec<_>>::new();
         for object in objects {
-            crate::insert_unique(&mut by_offset, object.offset, object);
+            extend_unique(&mut by_offset, [(object.offset, object)]);
             children
                 .entry((object.parent, object.name.as_str()))
                 .or_default()

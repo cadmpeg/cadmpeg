@@ -185,7 +185,7 @@ fn scope_inner(
     token: NativeToken,
     ir: &mut CadIr,
     member: &str,
-    losses: &mut Vec<LossNote>,
+    losses: &mut [LossNote],
 ) -> Result<(), CodecError> {
     let mut cam = retained_for_decode(ctx, token, ir)?;
     if cam.is_empty() {

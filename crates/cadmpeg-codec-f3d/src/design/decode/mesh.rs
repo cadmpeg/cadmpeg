@@ -187,7 +187,7 @@ fn mesh_body_transform(payload: &[u8], layout: MeshBodyLayout) -> Option<MeshAff
 /// Result of decoding and joining one `.paramesh` entry.
 pub(crate) enum MeshContainerOutcome {
     /// Geometry and its Design body record were decoded and joined.
-    Joined(MeshBody),
+    Joined(Box<MeshBody>),
     /// The container decoded, but no complete Design join named it.
     Unjoined {
         /// Native archive entry name.
@@ -3195,7 +3195,7 @@ pub(crate) fn decode_mesh_bodies(
                 .body_at_mut(body_ordinal)
                 .ok_or_else(|| CodecError::malformed("F3D joined mesh body index is invalid"))?
                 .tessellation_id = Some(projected.tessellation.id.as_str().to_owned());
-            outcomes.push(MeshContainerOutcome::Joined(projected));
+            outcomes.push(MeshContainerOutcome::Joined(Box::new(projected)));
         }
     }
     for body in design_records
