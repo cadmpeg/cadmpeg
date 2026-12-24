@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve edge-selection operands to stable edge identities.
 
-use crate::history::reference_edge::common_edges;
 use crate::ids::{self, native_stream};
 use crate::records::{
     feature::{scope::DesignParameterScope, work_geometry::DesignEdgeTreatmentVertexOperand},
@@ -15,8 +14,10 @@ use cadmpeg_core::CodecError;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(crate) mod group_edges;
+pub(crate) mod shared_edge;
 mod surface_patch;
 use group_edges::GroupEdges;
+use shared_edge::common_edges;
 use surface_patch::{surface_patch_grouped_recipe_edges, SurfacePatchRecipeEdges};
 
 const EPS_EDGE_RESOLVE_RADIUS_EDGE_GROUP_CANDIDATES_E9: f64 = 1.0e-9;
@@ -3157,7 +3158,7 @@ fn primary_terminal_reference_shared_edge(operand: &DesignEdgeOperand) -> Option
     if !operand.recipe_reference_contexts.is_empty() {
         return None;
     }
-    crate::history::reference_edge::primary_side_shared_edge(
+    shared_edge::primary_side_shared_edge(
         operand.recipe_structure.as_ref(),
         |ordinal| operand.terminal_reference_edge_slots.get(ordinal),
         &operand.terminal_boundary_edge_slots,

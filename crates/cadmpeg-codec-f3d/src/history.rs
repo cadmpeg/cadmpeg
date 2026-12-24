@@ -37,7 +37,6 @@ pub(crate) mod edge_operand_history;
 pub(crate) mod face_boundaries;
 pub(crate) mod face_motion;
 pub(crate) mod face_operand_history;
-pub(crate) mod face_points;
 pub(crate) mod face_resolution;
 pub(crate) mod face_selections;
 pub(crate) mod feature_outputs;

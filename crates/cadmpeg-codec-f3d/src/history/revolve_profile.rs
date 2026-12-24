@@ -10,11 +10,11 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::face_points::FacePoints;
-use super::topology_rows::KeyedRows;
 use crate::design::feature_project::revolve::runs_against_plane;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::revolutions::Revolution;
+use crate::history_records::face_points::FacePoints;
+use crate::history_records::keyed_rows::KeyedRows;
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 
 /// Two outward normals that differ by less than this agree.
