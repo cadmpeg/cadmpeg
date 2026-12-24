@@ -705,8 +705,25 @@ fn empty_combined_profile_side_keeps_the_stored_depth() {
         panic!("expected finite extent");
     };
     assert!((mm(end) - 7.0).abs() < EPS_VALUE);
-    assert!(codes(&result).contains(&"feature.profile-side-assumed".to_owned()));
+    assert!(!codes(&result).contains(&"feature.profile-side-assumed".to_owned()));
     assert!(design_errors(&result).is_empty());
+
+    let xy = || ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let open = decode(crate::test_support::profile_run_document(
+        EXTRUDE,
+        &[
+            (xy(), vec![Member2d::Line([0.0, 0.0, 0.01, 0.0])]),
+            (xy(), vec![Member2d::Line([0.0, 0.005, 0.01, 0.005])]),
+        ],
+        false,
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(codes(&open).contains(&"feature.profile-side-assumed".to_owned()));
 }
 
 #[test]

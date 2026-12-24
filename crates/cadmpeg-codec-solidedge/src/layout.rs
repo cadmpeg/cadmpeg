@@ -198,6 +198,16 @@ pub(crate) mod folder_object {
 /// A navigator profile uses the same frame and member-list fields as a consumed profile; trailing bytes are not interpreted.
 /// ```
 pub(crate) mod profile {
+    /// Offset of `kind` (`u8`). Spec §5.1.
+    pub(crate) const KIND: usize = 12;
+    /// Stated value of `kind` (`u8`). Spec §5.1.
+    pub(crate) const KIND_VALUE: u8 = 0;
+    /// Offset of `kind_marker` (`u8`). Spec §5.1.
+    pub(crate) const KIND_MARKER: usize = 13;
+    /// Stated value of `kind_marker` (`u8`). Spec §5.1.
+    pub(crate) const KIND_MARKER_VALUE: u8 = 1;
+    /// Offset of `curve_count` (`u16`, little-endian). Spec §5.1.
+    pub(crate) const CURVE_COUNT: usize = 14;
     /// Offset of `origin` (`f64[3]`, little-endian). Spec §5.1.
     pub(crate) const ORIGIN: usize = 26;
     /// Offset of `normal` (`f64[3]`, little-endian). Spec §5.1.

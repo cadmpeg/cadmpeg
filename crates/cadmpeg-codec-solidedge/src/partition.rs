@@ -154,12 +154,80 @@ pub(crate) fn content(path: &str) -> Option<Content> {
     classify(path).map(|stream| stream.content)
 }
 
+/// Role classification of a non-primary partition or transmit stream under
+/// `PARASOLID/` (§10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OtherKind {
+    /// `SKETCH.P_B`: wire or general-body cache of sketch curves.
+    SketchCache,
+    /// `DESIGNREGIONS.P_B`: sheet-body cache of planar sketch and face regions.
+    DesignRegionsCache,
+    /// `STREAM<n>S<m>.P_B`: simplified body state.
+    Simplified,
+    /// `STREAM<n>FLAT<m>.P_B`: flat-pattern body state.
+    FlatPattern,
+    /// `REFERENCE.P_B`: reference body partition.
+    Reference,
+    /// `SVSKETCH.P_B`: section-view sketch wire body.
+    SectionViewSketch,
+    /// Any other non-primary `.P_B` or `.X_B` stream.
+    Other,
+}
+
+fn has_stream_subindex(stem: &str, marker: char) -> bool {
+    let Some(rest) = stem.strip_prefix("STREAM") else {
+        return false;
+    };
+    let Some((first, second)) = rest.split_once(marker) else {
+        return false;
+    };
+    !first.is_empty()
+        && first.bytes().all(|byte| byte.is_ascii_digit())
+        && !second.is_empty()
+        && second.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn has_stream_flat(stem: &str) -> bool {
+    let Some(rest) = stem.strip_prefix("STREAM") else {
+        return false;
+    };
+    let Some((first, second)) = rest.split_once("FLAT") else {
+        return false;
+    };
+    !first.is_empty()
+        && first.bytes().all(|byte| byte.is_ascii_digit())
+        && !second.is_empty()
+        && second.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Classify a non-primary partition or transmit stream under `PARASOLID/`.
+pub(crate) fn classify_other(path: &str) -> Option<OtherKind> {
+    let upper = path.to_ascii_uppercase();
+    let rest = upper.strip_prefix("PARASOLID/")?;
+    if !(rest.ends_with(".P_B") || rest.ends_with(".X_B")) || content(&upper).is_some() {
+        return None;
+    }
+    if rest.contains('/') {
+        return Some(OtherKind::Other);
+    }
+    let Some(stem) = rest.strip_suffix(".P_B") else {
+        return Some(OtherKind::Other);
+    };
+    Some(match stem {
+        "SKETCH" => OtherKind::SketchCache,
+        "DESIGNREGIONS" => OtherKind::DesignRegionsCache,
+        "REFERENCE" => OtherKind::Reference,
+        "SVSKETCH" => OtherKind::SectionViewSketch,
+        _ if has_stream_subindex(stem, 'S') => OtherKind::Simplified,
+        _ if has_stream_flat(stem) => OtherKind::FlatPattern,
+        _ => OtherKind::Other,
+    })
+}
+
 /// Whether `path` names a partition or transmit stream of another role than [`Content`].
+#[cfg(test)]
 pub(crate) fn is_other(path: &str) -> bool {
-    let path = path.to_ascii_uppercase();
-    path.starts_with("PARASOLID/")
-        && (path.ends_with(".P_B") || path.ends_with(".X_B"))
-        && content(&path).is_none()
+    classify_other(path).is_some()
 }
 
 #[cfg(test)]
@@ -192,6 +260,47 @@ mod tests {
                 .value(),
             "SCH_999_13006"
         );
+    }
+
+    #[test]
+    fn other_partitions_are_classified_by_role() {
+        assert_eq!(
+            classify_other("PARASOLID/SKETCH.P_B"),
+            Some(OtherKind::SketchCache)
+        );
+        assert_eq!(
+            classify_other("parasolid/designregions.p_b"),
+            Some(OtherKind::DesignRegionsCache)
+        );
+        assert_eq!(
+            classify_other("parasolid/stream0s2.p_b"),
+            Some(OtherKind::Simplified)
+        );
+        assert_eq!(
+            classify_other("parasolid/stream0flat1.p_b"),
+            Some(OtherKind::FlatPattern)
+        );
+        assert_eq!(
+            classify_other("PARASOLID/REFERENCE.P_B"),
+            Some(OtherKind::Reference)
+        );
+        assert_eq!(
+            classify_other("PARASOLID/SVSKETCH.P_B"),
+            Some(OtherKind::SectionViewSketch)
+        );
+        assert_eq!(
+            classify_other("PARASOLID/SKETCH.X_B"),
+            Some(OtherKind::Other)
+        );
+        assert_eq!(
+            classify_other("PARASOLID/CNSTRCT0.X_B"),
+            Some(OtherKind::Other)
+        );
+        assert_eq!(
+            classify_other("PARASOLID/sub/SKETCH.P_B"),
+            Some(OtherKind::Other)
+        );
+        assert_eq!(classify_other("PARASOLID/STREAM0.P_B"), None);
     }
 
     #[test]
