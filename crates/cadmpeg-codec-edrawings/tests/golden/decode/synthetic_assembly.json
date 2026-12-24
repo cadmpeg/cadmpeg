@@ -2125,8 +2125,56 @@
     },
     "ir_version": "11",
     "model": {
-      "appearance_bindings": [],
-      "appearances": [],
+      "appearance_bindings": [
+        {
+          "appearance": "edrawings:model:appearance#0",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#0",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "edrawings:model:body#body0"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#1",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#1",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "edrawings:model:body#body1"
+            }
+          }
+        }
+      ],
+      "appearances": [
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 0.0,
+            "g": 0.0,
+            "r": 1.0
+          },
+          "id": "edrawings:model:appearance#0",
+          "properties": {},
+          "schema": "eDrawings material",
+          "textures": []
+        },
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 1.0,
+            "g": 0.0,
+            "r": 0.0
+          },
+          "id": "edrawings:model:appearance#1",
+          "properties": {},
+          "schema": "eDrawings material",
+          "textures": []
+        }
+      ],
       "articulations": [],
       "assets": [],
       "attributes": [],

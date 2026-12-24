@@ -18,7 +18,7 @@ A package is a ZIP archive with the framing in [`zip.md`](zip.md). The first loc
 | `preview.jpg` | part, assembly | JPEG preview image. |
 | `OLE` | part, assembly | 12 bytes: `38 4a 00 00` and eight zero bytes. |
 | `scene.xml` | part, assembly | XML `SceneData` root with environment and lighting. |
-| `materials.xml` | assembly | XML material table. |
+| `materials.xml` | assembly | XML material table (§3.11). |
 | `FileProperties.xml` | assembly | XML document properties. |
 
 The codec compares member names byte for byte and requires only `eModel`. The order of the members has no meaning to the codec.
@@ -207,9 +207,25 @@ A user option is a list of `key=value` fields separated by commas. A value that 
 
 The reader refuses a stream that exceeds these limits: segment depth 256; 100000 tree nodes; 100000 library bodies; 8000000 object slots; 8000000 objects; 200000 display components; 2^24 vertices in a shell, grid, curve, or primitive; 65536 colour map entries; 16777216 image pixels; 1000000 user-index or poly-polyline items; 64 terminal trailer bitmaps. The B-rep builder limits the mesh of one body to 5000000 triangles and 15000000 points. The decoder charges the entities and the retained mesh bytes to the session.
 
-### 3.11 Scene rules for `edrawings:hsf-18-00` and `edrawings:hsf-19-00`
+### 3.11 Appearance, materials, textures, and `materials.xml`
 
-Record framing follows the general version-driven rules of §3.1–§3.9 for every stream version. In scene collection, `edrawings:hsf-18-00` and `edrawings:hsf-19-00` additionally take body, sub-segment, and part colours from `"` diffuse material text, honour `defaultvisibility=off` and `defaultcolor=`, and fall back to the `default=` display state when `current=` is absent.
+Record framing follows the general version-driven rules of §3.1–§3.9 for every stream version. Appearance resolution uses one precedence order from highest to lowest:
+
+1. Textures (`t` and `i` records, with `$` texture matrices and shell vertex UV coordinates from attribute opcode `3`, `27`, or `28`) apply over the diffuse colour, which remains as `base_color`.
+2. Active display-state override (`color` and `transmission` on components of the active `displaystates` entry; `current=` or `current_linked=`, else `default=` or `default_linked=`).
+3. Node appearance (`~`, `"`, `defaultcolor`, `defaulttransmission`, indexed colour, or `materials.xml` node entry). When `R` sets the face colour-lock bit (`locks & locked & 0x04` and `cm & cv & 0x01`), the occurrence binding takes `Outer` precedence; otherwise it takes `Nearest`.
+4. Sub-segment appearance (`bodyNsubM` colour, material, indexed colour, or `materials.xml` entry).
+5. Library body appearance (`bodyN` colour, material, indexed colour, or `materials.xml` entry).
+
+In `"` material records, channel bits `0..=6` select diffuse, specular, mirror, transmission, emission, gloss, and index of refraction. Transmission and `materials.xml` `Transparency` use `0` for opaque and `1` for transparent; CADIR `Color.a` stores opacity (`1 - transmission`).
+
+`materials.xml` holds `<Materials>` with `<Entity name="...">/<Material>` entries containing `<MaterialProps>`, `<RVAppearanceProps>`, and optional `<TextureProps>`. `<MaterialColor1>` and `<MaterialColor2>` store RGB floats on `0..=255`; the reader normalizes them to `0..=1` and prefers `<MaterialColor2>` over `<MaterialColor1>`. Directory prefixes of texture file names are stripped to their basename.
+
+Image records (`i`) use a 1-byte format word before version `19.00` (including `18.00`) and a 4-byte format word from `19.00` onward. JPEG payloads (`compression = 2`) are stored as embedded `image/jpeg` assets.
+
+Shell vertex texture coordinates come from attribute opcode `3` (quantized parameters within minimum/maximum float bounds; sequential bytes for 8-bit width-2 entries, MSB-first 32-bit packed words otherwise) or opcodes `27` and `28` (raw `f32` values).
+
+In scene collection, `edrawings:hsf-18-00` and `edrawings:hsf-19-00` additionally honour `defaultvisibility=off` and fall back to the `default=` display state when `current=` is absent.
 
 ## 4. Mapping to CADIR
 
@@ -220,7 +236,7 @@ The stream holds display meshes and no exact surfaces. The decoder builds a face
 3. A file with one instance and no sub-assembly is a plain part. It has one part definition that holds the body, and no occurrence. The matrix of the instance moves the points of the body. A matrix with a negative determinant reverses the triangles.
 4. Any other file is an assembly. Each distinct list of bodies (body set) of an instance has one part definition that holds one CADIR body for each body of the list, and all instances with that list use the definition. A body that more than one body set lists has one CADIR body for each such set, built from the same shells, with the same name and colour, so that each CADIR body has one owning definition. The assembly has one group definition, and each sub-assembly has one group definition. A sub-assembly occurrence has the transform of its matrix when it holds one (§3.8), and the identity transform otherwise. An instance occurrence has its absolute matrix with the translation in millimetres. The CADIR transform has the column-vector form, so row i of its linear part holds the i-th element of each row of R.
 5. The names of the occurrences are the display names. An occurrence that the current display state hides has `visible` set to false. In `edrawings:hsf-18-00` and `edrawings:hsf-19-00` the `visible` value of an unlisted part follows the reading of EDR-14.
-6. In `edrawings:hsf-18-00` the colour of a body is its body material. The colours of sub-segments that differ from it, the colour and transparency overrides of parts, and those of display states are reported and not transferred.
+6. Appearance resolution follows §3.11 for every stream version. Body colours and material channels map to CADIR `Appearance` records bound to each body. Sub-segment colours that differ from their body map to face bindings when every coloured triangle matches a unique planar face without conflict, otherwise to per-triangle colours on a display mesh (`Tessellation`), and otherwise charge `edrawings/appearance.face-colour-reduced`. Occurrence colour or transparency overrides that differ from their body bind to `Occurrence` without copying body geometry. Embedded textures attach as `Asset` records with UV coordinates and texture assignments on the display mesh when present; unmapped texture metadata, non-embedded external images, separate alpha planes, raw pixel buffers, or non-planar texture matrices charge `edrawings/appearance.texture-reduced`. Non-current display-state colour and transparency overrides emit as `Arrangement` records of kind `Display` under the active configuration scope; overrides that cannot be mapped (including inactive-configuration entries and `texscaleu`/`texscalev` overrides) charge `edrawings/appearance.override-dropped`.
 
 Body ids come from the scope `body<k>`, with k the order of first use. An occurrence id comes from the index of its tree node in stream order, so an instance that has no occurrence keeps the id that it would have.
 
@@ -271,8 +287,9 @@ Detection reads the byte prefix only. A prefix that starts with the ZIP local he
 | `edrawings/geometry.body-reversed` | Closed components whose signed volume had the wrong sign for their nesting had their triangles reversed. |
 | `edrawings/geometry.degenerate-triangles` | Degenerate triangles were dropped, and closed components without a usable volume (zero-volume pieces and cavities thinner than the plane tolerance) were dropped. Open slivers below the part size and closed shells of fewer than four faces were dropped, and faces without an area were removed with their neighbours joined. The message counts each kind and the triangles of the dropped components. |
 | `edrawings/structure.placement-invalid` | An instance matrix has a value that is not finite. The identity replaced it. |
-| `edrawings/appearance.face-colour-reduced` | The materials of sub-segments differ from the material of their body. The body colour replaced them (`edrawings:hsf-18-00`, `edrawings:hsf-19-00`). |
-| `edrawings/appearance.override-dropped` | Part-level colour overrides and the colour or transparency overrides of display states were not transferred (`edrawings:hsf-18-00`, `edrawings:hsf-19-00`). |
+| `edrawings/appearance.face-colour-reduced` | Sub-segment colours differ from the body colour and could not be assigned to faces or a display mesh. |
+| `edrawings/appearance.override-dropped` | Display-state colour, transparency, or texture-scale overrides could not be transferred into arrangements. |
+| `edrawings/appearance.texture-reduced` | Texture, bump, matrix, or image metadata could not be represented completely in the neutral model. |
 | `edrawings/structure.visibility-inferred` | Occurrences take their visibility from `defaultvisibility=off` or from a listed ancestor, or keep their own listing against a listed ancestor with the other value (EDR-14). |
 | `edrawings/annotation.not-transferred` | Geometry and image records inside reopened segments (§3.9) were read and not transferred. The message counts them. |
 | `edrawings/structure.subassembly-placement-assumed` | A sub-assembly holds a matrix, and the decoder took it as the transform of the sub-assembly occurrence (§3.8, EDR-09). |

@@ -8,6 +8,7 @@
 //! product definitions, and occurrences ([`emit`]). The stream stores display
 //! meshes only, so every body is a faceted B-rep.
 
+mod appearance;
 mod emit;
 mod shape;
 mod structure;
@@ -64,6 +65,7 @@ fn give_up_span(
 pub(crate) fn decode_body(
     ctx: &DecodeContext<'_>,
     body: View<'_>,
+    materials_xml: Option<View<'_>>,
     grammar: Grammar,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
@@ -133,7 +135,7 @@ pub(crate) fn decode_body(
              transferred (EDR-18)"
         )));
     }
-    let transferred = emit::emit(ctx, &tree, &structure, ir, losses, given_up)?;
+    let transferred = emit::emit(ctx, &tree, &structure, materials_xml, ir, losses, given_up)?;
     ir.finalize();
     Ok(Ok(transferred))
 }

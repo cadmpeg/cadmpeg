@@ -26,9 +26,9 @@
         {
           "color": {
             "a": 1.0,
-            "b": 0.9333333333333333,
-            "g": 0.8196078431372549,
-            "r": 0.792156862745098
+            "b": 0.933333,
+            "g": 0.819608,
+            "r": 0.792157
           },
           "id": "edrawings:model:body#body0",
           "kind": "solid",
@@ -37,9 +37,9 @@
         {
           "color": {
             "a": 1.0,
-            "b": 0.9333333333333333,
-            "g": 0.8196078431372549,
-            "r": 0.792156862745098
+            "b": 0.933333,
+            "g": 0.819608,
+            "r": 0.792157
           },
           "id": "edrawings:model:body#body0-2",
           "kind": "solid",
@@ -3029,9 +3029,9 @@
         {
           "color": {
             "a": 1.0,
-            "b": 0.9333333333333333,
-            "g": 0.8196078431372549,
-            "r": 0.792156862745098
+            "b": 0.0,
+            "g": 0.0,
+            "r": 1.0
           },
           "id": "edrawings:model:face#body0-2:0",
           "loops": {
@@ -3046,9 +3046,9 @@
         {
           "color": {
             "a": 1.0,
-            "b": 0.9333333333333333,
-            "g": 0.8196078431372549,
-            "r": 0.792156862745098
+            "b": 0.0,
+            "g": 0.0,
+            "r": 1.0
           },
           "id": "edrawings:model:face#body0-2:1",
           "loops": {
@@ -3063,9 +3063,9 @@
         {
           "color": {
             "a": 1.0,
-            "b": 0.9333333333333333,
-            "g": 0.8196078431372549,
-            "r": 0.792156862745098
+            "b": 0.0,
+            "g": 0.0,
+            "r": 1.0
           },
           "id": "edrawings:model:face#body0-2:2",
           "loops": {
@@ -3080,9 +3080,9 @@
         {
           "color": {
             "a": 1.0,
-            "b": 0.9333333333333333,
-            "g": 0.8196078431372549,
-            "r": 0.792156862745098
+            "b": 0.0,
+            "g": 0.0,
+            "r": 1.0
           },
           "id": "edrawings:model:face#body0-2:3",
           "loops": {
@@ -3097,9 +3097,9 @@
         {
           "color": {
             "a": 1.0,
-            "b": 0.9333333333333333,
-            "g": 0.8196078431372549,
-            "r": 0.792156862745098
+            "b": 0.0,
+            "g": 0.0,
+            "r": 1.0
           },
           "id": "edrawings:model:face#body0-2:4",
           "loops": {
@@ -3114,9 +3114,9 @@
         {
           "color": {
             "a": 1.0,
-            "b": 0.9333333333333333,
-            "g": 0.8196078431372549,
-            "r": 0.792156862745098
+            "b": 0.0,
+            "g": 0.0,
+            "r": 1.0
           },
           "id": "edrawings:model:face#body0-2:5",
           "loops": {
@@ -3131,9 +3131,9 @@
         {
           "color": {
             "a": 1.0,
-            "b": 0.9333333333333333,
-            "g": 0.8196078431372549,
-            "r": 0.792156862745098
+            "b": 0.0,
+            "g": 0.0,
+            "r": 1.0
           },
           "id": "edrawings:model:face#body0:0",
           "loops": {
@@ -3148,9 +3148,9 @@
         {
           "color": {
             "a": 1.0,
-            "b": 0.9333333333333333,
-            "g": 0.8196078431372549,
-            "r": 0.792156862745098
+            "b": 0.0,
+            "g": 0.0,
+            "r": 1.0
           },
           "id": "edrawings:model:face#body0:1",
           "loops": {
@@ -3165,9 +3165,9 @@
         {
           "color": {
             "a": 1.0,
-            "b": 0.9333333333333333,
-            "g": 0.8196078431372549,
-            "r": 0.792156862745098
+            "b": 0.0,
+            "g": 0.0,
+            "r": 1.0
           },
           "id": "edrawings:model:face#body0:2",
           "loops": {
@@ -3182,9 +3182,9 @@
         {
           "color": {
             "a": 1.0,
-            "b": 0.9333333333333333,
-            "g": 0.8196078431372549,
-            "r": 0.792156862745098
+            "b": 0.0,
+            "g": 0.0,
+            "r": 1.0
           },
           "id": "edrawings:model:face#body0:3",
           "loops": {
@@ -3199,9 +3199,9 @@
         {
           "color": {
             "a": 1.0,
-            "b": 0.9333333333333333,
-            "g": 0.8196078431372549,
-            "r": 0.792156862745098
+            "b": 0.0,
+            "g": 0.0,
+            "r": 1.0
           },
           "id": "edrawings:model:face#body0:4",
           "loops": {
@@ -3216,9 +3216,9 @@
         {
           "color": {
             "a": 1.0,
-            "b": 0.9333333333333333,
-            "g": 0.8196078431372549,
-            "r": 0.792156862745098
+            "b": 0.0,
+            "g": 0.0,
+            "r": 1.0
           },
           "id": "edrawings:model:face#body0:5",
           "loops": {
@@ -5236,8 +5236,258 @@
     },
     "ir_version": "11",
     "model": {
-      "appearance_bindings": [],
-      "appearances": [],
+      "appearance_bindings": [
+        {
+          "appearance": "edrawings:model:appearance#0",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#0",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "edrawings:model:body#body0"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#1",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#1",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "edrawings:model:face#body0:0"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#1",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#10",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "edrawings:model:face#body0-2:0"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#1",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#11",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "edrawings:model:face#body0-2:1"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#1",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#12",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "edrawings:model:face#body0-2:2"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#1",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#13",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "edrawings:model:face#body0-2:3"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#1",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#14",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "edrawings:model:face#body0-2:4"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#1",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#15",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "edrawings:model:face#body0-2:5"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#3",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#16",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "edrawings:model:body#body2-3"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#1",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#17",
+          "precedence": "outer",
+          "source_entity_id": "assempart1",
+          "target": {
+            "entity": {
+              "kind": "occurrence",
+              "value": "edrawings:model:occurrence#0"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#1",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#2",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "edrawings:model:face#body0:1"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#1",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#3",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "edrawings:model:face#body0:2"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#1",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#4",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "edrawings:model:face#body0:3"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#1",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#5",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "edrawings:model:face#body0:4"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#1",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#6",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "edrawings:model:face#body0:5"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#2",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#7",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "edrawings:model:body#body1"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#3",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#8",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "edrawings:model:body#body2"
+            }
+          }
+        },
+        {
+          "appearance": "edrawings:model:appearance#0",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#9",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "edrawings:model:body#body0-2"
+            }
+          }
+        }
+      ],
+      "appearances": [
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 0.933333,
+            "g": 0.819608,
+            "r": 0.792157
+          },
+          "id": "edrawings:model:appearance#0",
+          "properties": {},
+          "schema": "eDrawings material",
+          "textures": []
+        },
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 0.0,
+            "g": 0.0,
+            "r": 1.0
+          },
+          "id": "edrawings:model:appearance#1",
+          "properties": {},
+          "schema": "eDrawings material",
+          "textures": []
+        },
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 1.0,
+            "g": 0.0,
+            "r": 0.0
+          },
+          "id": "edrawings:model:appearance#2",
+          "properties": {},
+          "schema": "eDrawings material",
+          "textures": []
+        },
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 0.0,
+            "g": 1.0,
+            "r": 0.0
+          },
+          "id": "edrawings:model:appearance#3",
+          "properties": {},
+          "schema": "eDrawings material",
+          "textures": []
+        }
+      ],
       "articulations": [],
       "assets": [],
       "attributes": [],
@@ -5699,30 +5949,6 @@
           }
         },
         "message": "5 bodies were rebuilt from display meshes (60 triangles) as 30 planar faces with straight edges; the source stores no analytic surfaces or curves",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "appearance.face-colour-reduced",
-            "kind": "appearance_reduced",
-            "namespace": "edrawings"
-          }
-        },
-        "message": "1 face group colours in 1 bodies were reduced to the colour of their body",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "appearance.override-dropped",
-            "kind": "material_not_transferred",
-            "namespace": "edrawings"
-          }
-        },
-        "message": "1 part colour overrides and 0 display state colour or transparency overrides were not transferred",
         "severity": "warning"
       },
       {

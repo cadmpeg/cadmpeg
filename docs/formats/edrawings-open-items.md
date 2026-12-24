@@ -59,11 +59,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### EDR-06. Auxiliary members
 
-**Question.** What are the grammars of `scene.xml`, `materials.xml`, `FileProperties.xml`, and `OLE`, and how do they relate to the model stream?
+**Question.** What are the grammars of `scene.xml`, `FileProperties.xml`, and `OLE`, and how do they relate to the model stream?
 
-**Known.** `edrawings.md` §1.2 names the members. The codec lists them and does not read them. Both samples use the DEFLATE method for every member. The member order of both samples is `eModel`, `preview.jpg`, `OLE`, `materials.xml` (assembly), `scene.xml`, `FileProperties.xml` (assembly), so a part has four members and an assembly has six. The `OLE` member holds `38 4a 00 00` and eight zero bytes.
+**Known.** `edrawings.md` §1.2 names the members, and §3.11 gives the `materials.xml` fields that the codec reads. The codec lists `scene.xml`, `FileProperties.xml`, and `OLE` and does not read them. Both samples use the DEFLATE method for every member. The member order of both samples is `eModel`, `preview.jpg`, `OLE`, `materials.xml` (assembly), `scene.xml`, `FileProperties.xml` (assembly), so a part has four members and an assembly has six. The `OLE` member holds `38 4a 00 00` and eight zero bytes.
 
-**Need.** We must know them to transfer materials, document properties, and lighting.
+**Need.** We must know them to transfer document properties and lighting.
 
 ## 2. Model stream
 ### EDR-08. Exact geometry and annotations
@@ -93,13 +93,6 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Known.** `edrawings.md` §3.4 gives the exact field walk and conditional accounting: `1` byte short with a non-empty include path (`0` at revision `17`), `2` bytes short with an empty include path, and `3` bytes shorter still in some streams with `flag0 = 1` and a non-empty include path. The trailer carries `be` and the same 32-bit revision integer, with either a zero tail or DIB bitmaps.
 
 **Need.** We must know the origin of the deficit to verify whether another flag combination can produce a different difference.
-
-### EDR-13. Colour precedence and face colours
-**Question.** Which colour wins when a part, a sub-segment, and a body each hold a material? Which faces does a sub-segment colour cover?
-
-**Known.** `edrawings.md` §3.11 gives the three levels. The decoder uses the body material. It reports the sub-segment colours that differ as `edrawings/appearance.face-colour-reduced` and the part-level and display-state overrides as `edrawings/appearance.override-dropped`.
-
-**Need.** We must give the faces and the occurrences their colours.
 
 ### EDR-14. Visibility inheritance
 **Question.** Does a part below a sub-assembly with `vis=off` stay hidden when a state lists the part with `vis=on`? Does a sub-assembly with `vis=on` show a part with `defaultvisibility=off` that no state lists?
@@ -131,8 +124,8 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### EDR-4065. Unmapped node user options and `configname` text slot
 
-**Question.** What do the `mbd_comp_name`, `showbits0`, `componentdescription`, and `defaulttransmission` user-option fields and the `configname` text slot of an instance node control?
+**Question.** What do the `mbd_comp_name`, `showbits0`, and `componentdescription` user-option fields and the `configname` text slot of an instance node control?
 
-**Known.** `edrawings.md` §3.9.1 and §3.11 document these fields on tree nodes in `edrawings:hsf-18-00` and `edrawings:hsf-19-00`. The scene builder reads only `name`, `defaultvisibility`, and `defaultcolor` from node user options and ignores all other keys and the `configname` slot.
+**Known.** `edrawings.md` §3.9.1 and §3.11 document these fields on tree nodes. The decoder reads `name`, `defaultvisibility`, `defaultcolor`, and `defaulttransmission` from node user options and ignores all other keys and the `configname` slot.
 
-**Need.** Save assemblies with a changed component description, a changed transparency/transmission, a non-default configuration name, and changed `showbits0` or MBD component-name settings, one change per save. Compare the node user-option records and `configname` text slots.
+**Need.** Save assemblies with a changed component description, a non-default configuration name, and changed `showbits0` or MBD component-name settings, one change per save. Compare the node user-option records and `configname` text slots.

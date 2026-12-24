@@ -152,17 +152,37 @@ pub(super) fn strip_triangles(strip: &[u32], out: &mut Vec<[u32; 3]>) {
     }
 }
 
-/// Resolves object `id` to its source shell and the affine to apply.
-fn resolve<'a>(
-    tree: &SegmentTree<'a>,
-    id: u32,
-) -> Result<(Shell<'a>, Option<[f32; 12]>), ShellError> {
+/// A decoded shell mesh paired with its raw attribute bytes.
+pub(super) struct ShellMesh<'a> {
+    /// Positions in millimetres.
+    pub(super) positions: Vec<[f64; 3]>,
+    /// Counter-clockwise triangles.
+    pub(super) triangles: Vec<[u32; 3]>,
+    /// Raw shell attribute section bytes (`StoredShell::attributes`).
+    pub(super) attributes: &'a [u8],
+}
+
+/// Resolved source shell, its attribute bytes, and optional instance affine.
+struct ResolvedShell<'a> {
+    shell: Shell<'a>,
+    attributes: &'a [u8],
+    affine: Option<[f32; 12]>,
+}
+
+/// Resolves object `id` to its source shell, attribute bytes, and affine.
+fn resolve<'a>(tree: &SegmentTree<'a>, id: u32) -> Result<ResolvedShell<'a>, ShellError> {
     let mut current = id;
     let mut affine: Option<[f32; 12]> = None;
     for _ in 0..MAX_INSTANCE_CHAIN {
         match tree.objects.get(&current).map(|stored| stored.object) {
             None => return Err(ShellError::Missing),
-            Some(Object::Shell(stored)) => return Ok((stored.shell, affine)),
+            Some(Object::Shell(stored)) => {
+                return Ok(ResolvedShell {
+                    shell: stored.shell,
+                    attributes: stored.attributes,
+                    affine,
+                });
+            }
             Some(Object::Instance(instance)) => {
                 if affine.is_some() {
                     // A chained instance would need a composed affine; the
@@ -177,6 +197,62 @@ fn resolve<'a>(
     Err(ShellError::NotShell)
 }
 
+/// Decodes one shell (resolving a single repeat-object instance) into
+/// millimetre positions, triangles, and its raw attribute bytes.
+pub(super) fn decode_shell_with_attrs<'a>(
+    tree: &SegmentTree<'a>,
+    id: u32,
+    world: Option<&[f32; 12]>,
+    limits: (usize, usize),
+) -> Result<ShellMesh<'a>, ShellError> {
+    let ResolvedShell {
+        shell,
+        attributes,
+        affine,
+    } = resolve(tree, id)?;
+    let strips = strips(&shell)?;
+    let points = vertices(&shell)?;
+    let mut triangles = Vec::new();
+    for strip in &strips {
+        strip_triangles(strip, &mut triangles);
+    }
+    if triangles
+        .iter()
+        .flatten()
+        .any(|&index| usize::try_from(index).map_or(true, |i| i >= points.len()))
+    {
+        return Err(ShellError::Index);
+    }
+    let (max_positions, max_triangles) = limits;
+    if points.len() > max_positions || triangles.len() > max_triangles {
+        return Err(ShellError::TooLarge);
+    }
+    let flip = world.is_some_and(|matrix| determinant(matrix) < 0.0);
+    let positions = points
+        .into_iter()
+        .map(|point| {
+            let local = match &affine {
+                Some(matrix) => apply(matrix, point),
+                None => point,
+            };
+            let placed = match world {
+                Some(matrix) => apply(matrix, local),
+                None => local,
+            };
+            placed.map(|v| v * MILLIMETRES_PER_METRE)
+        })
+        .collect();
+    let triangles = triangles
+        .into_iter()
+        .map(|[a, b, c]| if flip { [a, c, b] } else { [a, b, c] })
+        .collect();
+    Ok(ShellMesh {
+        positions,
+        triangles,
+        attributes,
+    })
+}
+
 /// Appends the shell of object `id` to `mesh`. `world` is applied after the
 /// instance affine. Triangles flip when `world` mirrors.
 pub(super) fn append_shell(
@@ -186,7 +262,7 @@ pub(super) fn append_shell(
     limits: (usize, usize),
     mesh: &mut MeshData,
 ) -> Result<(), ShellError> {
-    let (shell, affine) = resolve(tree, id)?;
+    let ResolvedShell { shell, affine, .. } = resolve(tree, id)?;
     let strips = strips(&shell)?;
     let points = vertices(&shell)?;
     let mut triangles = Vec::new();
