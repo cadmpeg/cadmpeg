@@ -204,13 +204,11 @@ fn square_with_unproven_edge(bulge: Option<f64>) -> AsmHistoricalTopology {
     straight_carriers(&mut topology);
     topology.curve_axes.remove(2);
     if let Some(bulge) = bulge {
-        topology.edge_samples.push(AsmHistoricalEdgeSample {
-            bounds: None,
-            edge: 402,
-            interior: Point3::new(0.5, 1.0 + bulge, 2.0),
-            tangent: None,
-            carrier: None,
-        });
+        topology.edge_samples.push(AsmHistoricalEdgeSample::compact(
+            402,
+            Point3::new(0.5, 1.0 + bulge, 2.0),
+            None,
+        ));
     }
     topology
 }
@@ -284,13 +282,11 @@ fn rows_that_contradict_an_edge_reading_read_no_cap() {
     // A curve axis along the chord with a sample off it.
     let mut topology = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 0)]);
     straight_carriers(&mut topology);
-    topology.edge_samples.push(AsmHistoricalEdgeSample {
-        bounds: None,
-        edge: 402,
-        interior: Point3::new(0.5, 1.25, 2.0),
-        tangent: None,
-        carrier: None,
-    });
+    topology.edge_samples.push(AsmHistoricalEdgeSample::compact(
+        402,
+        Point3::new(0.5, 1.25, 2.0),
+        None,
+    ));
     assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
 
     // A curve axis in the cap plane with a sample off the chord is not a
@@ -357,13 +353,11 @@ fn circle_topology(center: (f64, f64), radius: f64, axis: Vector3) -> AsmHistori
         axis,
         radius,
     });
-    topology.edge_samples.push(AsmHistoricalEdgeSample {
-        bounds: None,
-        edge: 400,
-        interior: Point3::new(center.0 - radius, center.1, 2.0),
-        tangent: None,
-        carrier: None,
-    });
+    topology.edge_samples.push(AsmHistoricalEdgeSample::compact(
+        400,
+        Point3::new(center.0 - radius, center.1, 2.0),
+        None,
+    ));
     topology
 }
 
@@ -825,13 +819,11 @@ fn a_curve_that_is_not_a_line_or_arc_agrees_with_its_cap_at_samples() {
     straight_carriers(&mut topology);
     topology.curve_axes.remove(0);
     topology.edge_curves.remove(0);
-    topology.edge_samples.push(AsmHistoricalEdgeSample {
-        bounds: None,
-        edge: 400,
-        interior: Point3::new(0.0, 1.0, 2.0),
-        tangent: None,
-        carrier: None,
-    });
+    topology.edge_samples.push(AsmHistoricalEdgeSample::compact(
+        400,
+        Point3::new(0.0, 1.0, 2.0),
+        None,
+    ));
     let cap = face_cap_reading(&xy_frame(), &topology, CAP, TOLERANCE).unwrap();
     assert!(cap.assumed());
 

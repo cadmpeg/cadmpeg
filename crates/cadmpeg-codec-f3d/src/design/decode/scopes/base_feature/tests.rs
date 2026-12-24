@@ -11,7 +11,7 @@ use super::{
 };
 use crate::design::test_support::{base_feature_result_body_frame, base_feature_scope};
 use crate::loss::F3dLossCode;
-use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
+use crate::records::feature::base_feature::{DesignBaseFeatureConstruction, DesignPasteSource};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::ReferenceRun;
 use crate::records::references::DesignClassTag;
@@ -494,6 +494,7 @@ fn source_nodes() -> PasteNodes {
             (SOURCE_B.to_owned(), Some(42)),
         ]),
         copies: HashMap::from([(71, PARAMETER_A.to_owned()), (72, PARAMETER_B.to_owned())]),
+        groups: HashMap::new(),
     }
 }
 
@@ -1554,6 +1555,104 @@ fn the_one_pair_of_a_one_body_paste_belongs_to_its_body() {
             [42]
         );
         assert_eq!(losses, []);
+    }
+}
+
+/// `source_nodes`, with the body groups 71 and 72 that `owned_frames_with`
+/// counts in the object, which select bodies 43 and 44.
+fn grouped_nodes() -> PasteNodes {
+    let source = |entity_suffix| DesignPasteSource {
+        entity_suffix,
+        node_guid_offset: 0,
+    };
+    PasteNodes {
+        groups: HashMap::from([(71, source(43)), (72, source(44))]),
+        ..source_nodes()
+    }
+}
+
+#[test]
+fn a_paste_without_source_pairs_takes_the_sources_of_its_body_groups() {
+    let mut owner_tail = removal_key(29, NULL_KEY);
+    owner_tail.extend(owner_paired_header());
+    let unknown_source = source_pairs(2, &[(SOURCE_A, PARAMETER_A), (NULL_KEY, PARAMETER_B)]);
+    let mut partial = grouped_nodes();
+    partial.groups.remove(&72);
+    for (trailer, nodes, sources, losses) in [
+        // The pairs decide where they read.
+        (two_source_pairs(), grouped_nodes(), vec![41, 42], vec![]),
+        (
+            Vec::new(),
+            grouped_nodes(),
+            vec![43, 44],
+            vec![F3dLossCode::FeatureOwnedBodyPairingAssumed.kind()],
+        ),
+        (
+            unknown_source,
+            grouped_nodes(),
+            vec![43, 44],
+            vec![F3dLossCode::FeatureOwnedBodyPairingAssumed.kind()],
+        ),
+        // One group without a source leaves every source unread.
+        (
+            Vec::new(),
+            partial,
+            Vec::new(),
+            vec![F3dLossCode::FeaturePasteSourcesUnresolved.kind()],
+        ),
+    ] {
+        let (construction, read_losses) =
+            owned_construction(PASTE_OBJECT, &owner_tail, &trailer, &nodes);
+        assert_eq!(
+            construction
+                .expect("owned two-body scope")
+                .copy_source_suffixes()
+                .collect::<Vec<u64>>(),
+            sources
+        );
+        assert_eq!(read_losses, losses);
+    }
+}
+
+#[test]
+fn the_one_body_group_of_a_one_body_paste_needs_no_pairing() {
+    let mut owner_tail = removal_key(29, NULL_KEY);
+    owner_tail.extend(owner_paired_header());
+    let (bytes, scope) = owned_frames_with(&[(71, 61)], 2, &[0; 10], &owner_tail, &[]);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
+    let types = owner_types(PASTE_OBJECT);
+    let owners = timeline_body_owners(&bytes, &records, types.iter());
+    let (construction, losses) = owned_with_losses(&bytes, &scope, &owners[&51], &grouped_nodes());
+    assert_eq!(
+        construction
+            .expect("owned one-body scope")
+            .copy_source_suffixes()
+            .collect::<Vec<_>>(),
+        [43]
+    );
+    assert_eq!(losses, []);
+}
+
+#[test]
+fn a_paste_that_stores_a_removal_key_takes_no_source_from_its_groups() {
+    let cut = removal_key(29, "eeeeeeee-0000-4000-8000-00000000000e");
+    assert!(copy_sources(&cut, &[], &grouped_nodes()).is_empty());
+}
+
+#[test]
+fn only_the_object_of_a_paste_that_keeps_its_sources_is_a_copy_paste() {
+    for (key, copies) in [
+        (NULL_KEY, true),
+        ("eeeeeeee-0000-4000-8000-00000000000e", false),
+    ] {
+        let mut owner_tail = removal_key(29, key);
+        owner_tail.extend(owner_paired_header());
+        let (bytes, _) = owned_frames_with(&[(71, 61)], 2, &[0; 10], &owner_tail, &[]);
+        let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
+        let types = owner_types(PASTE_OBJECT);
+        let owners = timeline_body_owners(&bytes, &records, types.iter());
+        assert_eq!(owners[&51][0].is_copy_paste(50), copies, "{key}");
+        assert!(!owners[&51][0].is_copy_paste(51), "{key}");
     }
 }
 

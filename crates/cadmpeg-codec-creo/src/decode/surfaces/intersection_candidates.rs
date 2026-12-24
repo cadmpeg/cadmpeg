@@ -471,17 +471,15 @@ pub(in super::super) fn coaxial_cones_section_candidates(
                     "coaxial_cones_circle",
                 )?
             } else {
+                let (ellipse, _) = cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_semiaxes(
+                    Point3::from(center),
+                    Vector3::from(first_axis),
+                    Vector3::from(reference),
+                    [radius, radius * first.ratio()],
+                )
+                .ok()?;
                 (
-                    CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-                        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                            Point3::from(center),
-                            Vector3::from(first_axis),
-                            Vector3::from(reference),
-                            radius,
-                            radius * first.ratio(),
-                        )
-                        .ok()?,
-                    )),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)),
                     "coaxial_cones_ellipse",
                 )
             };

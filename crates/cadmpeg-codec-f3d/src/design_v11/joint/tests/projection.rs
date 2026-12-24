@@ -61,7 +61,7 @@ fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() 
         let inputs = Inputs::new(
             &joints,
             HashMap::new(),
-            Places::new(&definitions, &occurrences, OperandKeys::new(&[], &[], &[])),
+            Places::new(&definitions, &occurrences, &OperandKeys::new(&[], &[], &[])),
         );
         let mut losses = Vec::new();
         let components = features
@@ -275,7 +275,7 @@ fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_ke
         Places::new(
             &model.definitions,
             &model.occurrences,
-            OperandKeys::new(&carriers, &[], &scopes),
+            &OperandKeys::new(&carriers, &[], &scopes),
         ),
     );
     let mut losses = Vec::new();
@@ -343,7 +343,7 @@ fn owned_group(
                 ..Source::default()
             },
         )]),
-        Places::new(definitions, occurrences, OperandKeys::new(&[], &[], &[])),
+        Places::new(definitions, occurrences, &OperandKeys::new(&[], &[], &[])),
     );
     let mut losses = Vec::new();
     project(&mut features, owner, &inputs, &mut losses);
@@ -491,7 +491,7 @@ fn a_joint_owned_by_a_component_of_a_linked_design_picks_in_that_component() {
                     ..Source::default()
                 },
             )]),
-            Places::new(&definitions, &occurrences, OperandKeys::new(&[], &[], &[])),
+            Places::new(&definitions, &occurrences, &OperandKeys::new(&[], &[], &[])),
         );
         let mut losses = Vec::new();
         project(&mut features, &definition("linked"), &inputs, &mut losses);
@@ -622,7 +622,7 @@ fn decoded_origin_group(
         Places::new(
             &ir.model.product_definitions,
             &ir.model.occurrences,
-            OperandKeys::new(&[], &[], &[]),
+            &OperandKeys::new(&[], &[], &[]),
         ),
     );
     project(&mut features, &definition("root"), &inputs, &mut losses);
@@ -833,7 +833,7 @@ fn a_group_inside_a_component_of_a_linked_design_keeps_the_component() {
                 ..Source::default()
             },
         )]),
-        Places::new(&definitions, &occurrences, OperandKeys::new(&[], &[], &[])),
+        Places::new(&definitions, &occurrences, &OperandKeys::new(&[], &[], &[])),
     );
     let mut losses = Vec::new();
     project(&mut features, &definition("linked"), &inputs, &mut losses);

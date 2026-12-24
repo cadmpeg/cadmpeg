@@ -43,7 +43,7 @@ impl Ages {
             }
             let rows = &state.transition.as_ref()?.rows.persistent_subentity_tags;
             for tag in rows.set.iter().flat_map(|row| &row.tags) {
-                for reference in &tag.design_references {
+                for reference in tag.design_references.as_ref() {
                     out.identities
                         .entry(reference.unsigned_abs())
                         .or_insert(age);

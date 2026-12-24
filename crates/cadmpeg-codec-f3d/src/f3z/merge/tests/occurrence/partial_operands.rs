@@ -2,6 +2,7 @@ use super::standalone_joint_model;
 use crate::decode::joint_descent::{rebind_joints, JointRebind, JointRows};
 use crate::f3z::merge::OccurrenceScope;
 use crate::records::feature::scope_joint::Operand;
+use crate::tree::operand_keys::KeyedChildren;
 use cadmpeg_ir::schema::rewrite::typed::TextReplacements;
 
 #[test]
@@ -16,7 +17,7 @@ fn partial_connector_operands_survive_standalone_and_archive_rebinding() {
             );
         }
         let decoded = joints.clone();
-        let children = std::collections::BTreeMap::new();
+        let children = KeyedChildren::new();
         let mut losses = Vec::new();
         rebind_joints(
             &mut JointRows {
@@ -44,7 +45,7 @@ fn native_connectors_of_a_complete_scope_keep_their_joint() {
                 Operand::native_connector("f3d:scope#standalone".to_owned(), record);
         }
         let decoded = joints.clone();
-        let children = std::collections::BTreeMap::new();
+        let children = KeyedChildren::new();
         let mut losses = Vec::new();
         rebind_joints(
             &mut JointRows {

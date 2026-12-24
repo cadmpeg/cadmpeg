@@ -14,7 +14,7 @@ use std::f64::consts::PI;
 
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{AddOp, BinaryOp, Constant, Function, MulOp, Node, UnaryOp};
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::NonNegativeReal;
 
@@ -55,13 +55,6 @@ pub(super) fn symbol(name: &str) -> Option<UnitSymbol> {
         "rad" => UnitSymbol::Rad,
         _ => return None,
     })
-}
-
-pub(super) fn single_unit(symbol: UnitSymbol) -> Option<Unit> {
-    Some(Unit(vec![UnitFactor {
-        symbol,
-        power: std::num::NonZeroI8::new(1)?,
-    }]))
 }
 
 /// The dimension and size of a unit name.
@@ -169,7 +162,7 @@ impl Parsed {
 }
 
 fn with_unit(mut node: Node<ParameterRef>, symbol: UnitSymbol) -> Option<Node<ParameterRef>> {
-    let unit = single_unit(symbol)?;
+    let unit = Unit::from(symbol);
     if let Node::Number { unit: literal, .. } = &mut node {
         *literal = unit;
         return Some(node);
@@ -659,7 +652,7 @@ impl Parser<'_> {
                                 node: symbol(&name).filter(|_| self.project).and_then(|symbol| {
                                     Some(Box::new(Node::Number {
                                         value: NonNegativeReal::new(1.0)?,
-                                        unit: single_unit(symbol)?,
+                                        unit: Unit::from(symbol),
                                     }))
                                 }),
                             })

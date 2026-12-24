@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput};
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::geometry::{parallel, SurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
@@ -334,10 +335,7 @@ impl<'a> Reader<'a> {
             if end.is_none() {
                 self.unread("the angle of a revolve");
             }
-            return Some(Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(end.map_or(Limit::Unread, Limit::Amount)),
-            });
+            return Some(Span::one_side(end.map_or(Limit::Unread, Limit::Amount)));
         };
         if !full_turn(angle) {
             if !sensed {
@@ -349,10 +347,7 @@ impl<'a> Reader<'a> {
             self.inferred("definition.operation.value.span");
         }
         let end = self.bind(name, &ANGLE, angle.map(Angle::from));
-        Some(Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(end.map_or(Limit::Unread, Limit::Amount)),
-        })
+        Some(Span::one_side(end.map_or(Limit::Unread, Limit::Amount)))
     }
 
     /// The dimension of an angle of zero. A configuration can set the angle of
@@ -768,43 +763,26 @@ impl Frame {
     }
 
     /// Whether every curve of `entities` lies on one side of `line` or on it;
-    /// a circle or arc counts with its whole circle, and a point entity bounds
-    /// nothing. `None` where an entity is a curve this does not bound or the
-    /// frame is degenerate.
+    /// a point entity bounds nothing. `None` where a curve has no
+    /// [`LinearForm::side`] or the frame is degenerate.
     fn one_side(&self, entities: &[&SketchEntity<Planar>], line: &Line) -> Option<bool> {
         let (u, normal) = (self.u?, self.normal?);
-        let v = normal.cross(u);
-        let place = |point: cadmpeg_ir::units::FinitePoint2| {
-            let point = point.get();
-            self.origin + u.scale(point.u) + v.scale(point.v)
+        let rate = |offset: Vector3| line.direction.cross(offset).dot(normal);
+        let distance = LinearForm {
+            constant: rate(self.origin - line.origin),
+            slope: [rate(u), rate(normal.cross(u))],
         };
-        let side = |point: Vector3| line.direction.cross(point - line.origin).dot(normal);
-        let (mut positive, mut negative) = (false, false);
-        let mut note = |value: f64| {
-            positive |= value > LINEAR_RESOLUTION_MM;
-            negative |= value < -LINEAR_RESOLUTION_MM;
-        };
+        let mut profile = Side::On;
         for entity in entities {
             let curve = match &entity.definition {
                 EntityDefinition::Free(curve) => curve,
                 EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
             };
-            match curve {
-                PlanarCurve::Point(_) => {}
-                PlanarCurve::Line { start, end } => {
-                    note(side(place(*start)));
-                    note(side(place(*end)));
-                }
-                PlanarCurve::Circle { center, radius }
-                | PlanarCurve::Arc { center, radius, .. } => {
-                    let center = side(place(*center));
-                    note(center + radius.get());
-                    note(center - radius.get());
-                }
-                _ => return None,
+            if !matches!(curve, PlanarCurve::Point(_)) {
+                profile = profile.and(distance.side(curve, LINEAR_RESOLUTION_MM)?);
             }
         }
-        Some(!(positive && negative))
+        Some(profile != Side::Both)
     }
 
     /// Whether the sketch line `entity` lies on `line`, both its ends within
