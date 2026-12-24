@@ -4968,10 +4968,10 @@ fn oriented_pcurve_entity(
 
 /// `nurbs` where its knot domain holds `range`, and its clamped part over
 /// `range` where the range crosses the seam of a periodic curve.
-fn nurbs_over<'a>(
-    nurbs: &'a NurbsCurve,
+fn nurbs_over(
+    nurbs: &NurbsCurve,
     range: FiniteVector<2>,
-) -> Result<Cow<'a, NurbsCurve>, CodecError> {
+) -> Result<Cow<'_, NurbsCurve>, CodecError> {
     let [start, end] = nurbs_domain(nurbs)?;
     let [range_start, range_end] = range.finite_components();
     if start <= range_start && range_start <= range_end && range_end <= end {

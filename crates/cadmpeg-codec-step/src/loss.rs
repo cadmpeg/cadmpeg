@@ -1272,6 +1272,7 @@ mod tests {
                 "topology.face-omitted-inner-loop",
                 "topology.face-omitted-unclassified-loop",
                 "topology.face-no-writable-bounds",
+                "topology.face-normal-not-written",
                 "topology.face-incomplete-bounds",
                 "topology.face-zero-area-omitted",
                 "topology.face-implicit-outer-bound-unwritable",
