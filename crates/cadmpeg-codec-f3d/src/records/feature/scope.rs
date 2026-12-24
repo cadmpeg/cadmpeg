@@ -29,8 +29,8 @@ use super::emboss::DesignEmbossConstruction;
 use super::extrude::limit_face::DesignExtrudeLimitFace;
 use super::extrude::profile_places::DesignProfilePlaces;
 use super::extrude::{
-    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
-    DesignExtrudeStart, DesignExtrudeTargetWords, DesignExtrudeWalls,
+    DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
+    DesignExtrudeTargetWords, DesignExtrudeWalls,
 };
 use super::fixed_parameters::{
     DesignFixedChamferParameters, DesignFixedExtrudeParameters, DesignFixedFilletParameters,
@@ -5193,35 +5193,6 @@ impl DesignParameterScope {
             .map_or(&[], |extrude| extrude.extrude_profile_places.as_slice())
     }
 
-    pub(crate) fn is_legacy_class_330_symmetric_distance(&self) -> bool {
-        use crate::layout::legacy_class_330_symmetric_extrude_frame as layout;
-
-        let Some(DesignExtrudePrologue::LegacyShifted {
-            operation_prefix_marker_offset: None,
-            operation: DesignExtrudeOperation::NewBody,
-            direction_face_extend_values: [3, 2],
-            side_extent_discriminators: [1, 0],
-            side_extent_discriminator_offsets,
-            extent: Some(DesignExtrudeExtent::SymmetricDistance),
-            direction_reversed: false,
-            solid_operation: true,
-            start: DesignExtrudeStart::ProfilePlane,
-            ..
-        }) = self.extrude_prologue()
-        else {
-            return false;
-        };
-        self.class_tag.as_str() == "330"
-            && self.paired_class_tag.as_str() == "262"
-            && self.frame_length == u64_from_index(layout::LEN)
-            && self.reference_count_offset.checked_sub(self.byte_offset)
-                == Some(u64_from_index(layout::REFERENCE_COUNT))
-            && self.reference_members.len() == index_from_u32(layout::REFERENCE_COUNT_VALUE)
-            && side_extent_discriminator_offsets.map(|offset| offset.checked_sub(self.byte_offset))
-                == [layout::FIRST_SIDE_EXTENT, layout::SECOND_SIDE_EXTENT]
-                    .map(|offset| Some(u64_from_index(offset)))
-    }
-
     pub(crate) fn assumes_symmetric_distance_each_side(&self, indexed_along: bool) -> bool {
         !indexed_along
             && self
@@ -5260,16 +5231,6 @@ impl DesignParameterScope {
         }
         let closing = members.next()?;
         (operand_record.checked_add(3) == Some(closing)).then_some(closing)
-    }
-
-    pub(crate) fn legacy_class_330_profile_member_ordinal(&self) -> Option<u32> {
-        if self.is_legacy_class_330_symmetric_distance() {
-            Some(1)
-        } else if self.is_legacy_class_330_blind_cut() {
-            Some(3)
-        } else {
-            None
-        }
     }
 
     #[cfg(test)]
