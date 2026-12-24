@@ -19,7 +19,8 @@ pub(super) const POSE_ROTATION: f64 = 1.0e-9;
 /// State in `target`, the pick of the member of `group`, the component of the
 /// face and the face in the frame of that component. Where the present
 /// placement of the component is not the stored one, the stored one is a
-/// native option of `side`.
+/// native option of `side`. The stored one is relative to the stored component
+/// of the Extrude, so it is no option of an Extrude of another component.
 pub(super) fn state(
     group: &Group,
     side: usize,
@@ -30,7 +31,11 @@ pub(super) fn state(
     let Some(limit) = Read::limit_face(source.scope, group) else {
         return;
     };
-    let Some(LimitReach { context, placement }) = source.read.limit_reach(limit, source.component)
+    let Some(LimitReach {
+        context,
+        placement,
+        own_confirmed,
+    }) = source.read.limit_reach(limit, source.component)
     else {
         return;
     };
@@ -62,7 +67,7 @@ pub(super) fn state(
     };
     let stands = placement
         .is_some_and(|placement| placement.agrees_with(picked, POSE_TRANSLATION_MM, POSE_ROTATION));
-    if stands {
+    if stands && own_confirmed {
         return;
     }
     let key = [
@@ -70,7 +75,8 @@ pub(super) fn state(
         cadmpeg_ir::codec_name!("f3d:Side2TargetPlacement"),
     ][side]
         .clone();
-    let frame = picked.is_proper_rigid().then(|| frame(picked)).flatten();
+    let stated = own_confirmed && picked.is_proper_rigid();
+    let frame = stated.then(|| frame(picked)).flatten();
     if let Some(frame) = frame {
         native_options.insert(key, NativeOption::Frame(frame));
     }

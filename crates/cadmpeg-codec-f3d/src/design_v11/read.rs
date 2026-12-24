@@ -305,6 +305,8 @@ pub(super) struct LimitReach {
     /// The current placement of the component in the one that the Extrude
     /// works in, in millimetres, where it is finite.
     pub(super) placement: Option<Transform>,
+    /// Whether the stored component of the Extrude is the one that it states.
+    pub(super) own_confirmed: bool,
 }
 
 /// How an Extrude reaches the other component that holds its profile.
@@ -1659,10 +1661,11 @@ impl<'a> Read<'a> {
             .zip(target.placement)
             .and_then(|(own, target)| own.try_inverse_affine().ok()?.compose(target).ok());
         let home = component.unwrap_or(definition);
+        let own_confirmed = own.definition == home;
         let context = if target.definition == home {
             None
         } else {
-            let own = if own.definition == home {
+            let own = if own_confirmed {
                 Some(own.path)
             } else if home == definition {
                 Some(OccurrencePath(Vec::new()))
@@ -1671,7 +1674,11 @@ impl<'a> Read<'a> {
             };
             Some(self.context_between(own, target.path))
         };
-        Some(LimitReach { context, placement })
+        Some(LimitReach {
+            context,
+            placement,
+            own_confirmed,
+        })
     }
 
     /// The context of a pick from the component at `own` in the component at

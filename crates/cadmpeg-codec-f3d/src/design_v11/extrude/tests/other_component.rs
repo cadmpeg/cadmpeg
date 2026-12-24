@@ -11,6 +11,7 @@ use crate::records::feature::extrude::limit_face::{DesignExtrudeLimitFace, Desig
 use crate::records::sketch_placement::SketchPlacementMatrix;
 
 const PLACEMENT: &str = "f3d:Side1TargetPlacement";
+const STORED: &str = "the stored placement of the component of a target of the extent";
 
 fn place(key: &str, z: f64) -> DesignOccurrencePlace {
     let mut rows = SketchPlacementMatrix::IDENTITY.rows();
@@ -19,6 +20,22 @@ fn place(key: &str, z: f64) -> DesignOccurrencePlace {
         keys: vec![key.to_owned().try_into().unwrap()],
         placement: rows.try_into().unwrap(),
     }
+}
+
+fn step(key: &str) -> PathStep {
+    PathStep {
+        occurrence: StepRef::Occurrence(occurrence(key)),
+        configuration: None,
+    }
+}
+
+/// The stored placement of the target that `stated` keeps.
+fn kept(stated: &Stated) -> Option<&NativeOption> {
+    extrude(stated)
+        .native_options
+        .iter()
+        .find(|(name, _)| name.as_str() == PLACEMENT)
+        .map(|(_, option)| option)
 }
 
 /// An Extrude in occurrence 1, 10 mm above the root, to a face of occurrence
@@ -40,6 +57,7 @@ fn to_other_component(z: f64) -> Document {
             [0.0, 0.0, 1.0, z],
         ]);
     }
+    document.component = Some(document.occurrences[0].prototype.clone());
     document.records.design_face_operands[0]
         .resolved_face_slots
         .clear();
@@ -65,38 +83,55 @@ fn a_target_in_another_component_states_its_occurrence_and_its_plane() {
     let [pick] = picks(target(limits(&stated).1).0) else {
         panic!("one pick")
     };
-    let Some(PickContext::Occurrence(path)) = &pick.context else {
-        panic!("a path from the root: {pick:?}")
+    let Some(PickContext::InContext {
+        own: Some(own),
+        target: Some(path),
+        ..
+    }) = &pick.context
+    else {
+        panic!("two paths from the root: {pick:?}")
     };
-    let step = PathStep {
-        occurrence: StepRef::Occurrence(occurrence("2")),
-        configuration: None,
-    };
-    assert_eq!(path.0, [step]);
+    assert_eq!(own.0, [step("1")]);
+    assert_eq!(path.0, [step("2")]);
     let Some(InlineSurface::Plane(plane)) = pick.witness.as_ref().and_then(|w| w.surface.as_ref())
     else {
         panic!("a plane witness: {pick:?}")
     };
     // The plane is in the frame of its component.
     assert_eq!(plane.origin().get(), Point3::new(0.0, 0.0, 8.0));
-    assert!(extrude(&stated)
-        .native_options
-        .keys()
-        .all(|name| name.as_str() != PLACEMENT));
+    assert_eq!(kept(&stated), None);
 }
 
 #[test]
 fn a_target_component_that_moved_since_the_pick_keeps_its_placement_at_the_pick() {
     let stated = to_other_component(30.0).stated();
-    assert!(stated.lost("the stored placement of the component of a target of the extent"));
-    let kept = extrude(&stated)
-        .native_options
-        .iter()
-        .find(|(name, _)| name.as_str() == PLACEMENT);
-    let Some((_, NativeOption::Frame(frame))) = kept else {
-        panic!("the placement at the pick: {kept:?}")
+    assert!(stated.lost(STORED));
+    let Some(NativeOption::Frame(frame)) = kept(&stated) else {
+        panic!("the placement at the pick: {:?}", kept(&stated))
     };
     assert_eq!(frame.origin.get(), Point3::new(0.0, 0.0, 7.0));
+}
+
+#[test]
+fn a_target_of_an_extrude_whose_component_the_design_does_not_confirm_keeps_no_placement() {
+    let other = ProductDefinitionId::mint("f3d:model:component#other").unwrap();
+    for component in [None, Some(other)] {
+        for z in [17.0, 30.0] {
+            let mut document = to_other_component(z);
+            document.component.clone_from(&component);
+            let stated = document.stated();
+            let [pick] = picks(target(limits(&stated).1).0) else {
+                panic!("one pick")
+            };
+            assert!(pick.context.is_some() && pick.witness.is_some(), "{pick:?}");
+            assert_eq!(kept(&stated), None, "{component:?} {z}");
+            assert!(
+                stated.lost(STORED),
+                "{component:?} {z}: {:?}",
+                stated.losses
+            );
+        }
+    }
 }
 
 #[test]
