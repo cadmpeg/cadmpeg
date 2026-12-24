@@ -592,6 +592,9 @@ pub(crate) enum F3dLossCode {
     FeaturePatternFeatureSeedSubstituted,
     /// A Revolve plane target is read from the `WorkPlane` scope at the record after its selection identity.
     FeatureRevolvePlaneWorkPlaneAssumed,
+    /// The profile of a partial Revolve shows no side of the axis, so the
+    /// direction of the axis is assumed.
+    FeatureRevolveAxisSenseAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
     /// A circular pattern assumes equal spacing and, on a partial turn or a
     /// suppressed full turn with a 130-byte axis record, a separator byte that
@@ -759,6 +762,12 @@ pub(crate) enum F3dLossCode {
     EmbossScalarOwnerAssumed,
     /// A source member of a mesh operation reads as its whole mesh body.
     MeshSourceWholeBodyAssumed,
+    /// The kept side of a mesh trim follows the normal of a cutting plane that
+    /// is no work plane.
+    MeshCutSideAssumed,
+    /// The operation and the kept tools of a version-1 mesh combine read as
+    /// those of version 2.
+    MeshCombineVersionAssumed,
     /// A duplicate scope envelope that differs from the kept envelope in
     /// payload or history state was superseded by the primary-indexed
     /// envelope, or by the later envelope when the two differ only in their
@@ -2097,6 +2106,7 @@ impl F3dLossCode {
             }
             Self::FeatureMirrorPlaneWorkPlaneAssumed => "feature.mirror-plane-work-plane-assumed",
             Self::FeatureRevolvePlaneWorkPlaneAssumed => "feature.revolve-plane-work-plane-assumed",
+            Self::FeatureRevolveAxisSenseAssumed => "feature.revolve-axis-sense-assumed",
             Self::FeatureCircularPatternControlsAssumed => {
                 "feature.circular-pattern-controls-assumed"
             }
@@ -2188,6 +2198,8 @@ impl F3dLossCode {
             Self::EmbossDepthSignAssumed => "feature.emboss-depth-sign-assumed",
             Self::EmbossScalarOwnerAssumed => "feature.emboss-scalar-owner-assumed",
             Self::MeshSourceWholeBodyAssumed => "feature.mesh-source-whole-body-assumed",
+            Self::MeshCutSideAssumed => "feature.mesh-cut-side-assumed",
+            Self::MeshCombineVersionAssumed => "feature.mesh-combine-version-assumed",
             Self::AlignOperandsUnresolved => "feature.align-operands-unresolved",
             Self::AlignEnvelopeUnparsed => "feature.align-envelope-unparsed",
             Self::AlignConstructionUnparsed => "feature.align-construction-unparsed",
@@ -3196,6 +3208,7 @@ impl F3dLossCode {
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
+            | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
@@ -3265,6 +3278,8 @@ impl F3dLossCode {
             | Self::EmbossDepthSignAssumed
             | Self::EmbossScalarOwnerAssumed
             | Self::MeshSourceWholeBodyAssumed
+            | Self::MeshCutSideAssumed
+            | Self::MeshCombineVersionAssumed
             | Self::AlignOperandsUnresolved
             | Self::AlignEnvelopeUnparsed
             | Self::AlignConstructionUnparsed
@@ -3913,6 +3928,7 @@ impl F3dLossCode {
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
+            | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
@@ -3999,6 +4015,8 @@ impl F3dLossCode {
             | Self::EmbossDepthSignAssumed
             | Self::EmbossScalarOwnerAssumed
             | Self::MeshSourceWholeBodyAssumed
+            | Self::MeshCutSideAssumed
+            | Self::MeshCombineVersionAssumed
             | Self::AlignOperandsUnresolved
             | Self::AlignEnvelopeUnparsed
             | Self::AlignConstructionUnparsed
@@ -4840,6 +4858,7 @@ mod tests {
                 "feature.timeline-owner-unpaired",
                 "feature.pattern-feature-seed-substituted",
                 "feature.revolve-plane-work-plane-assumed",
+                "feature.revolve-axis-sense-assumed",
                 "feature.mirror-plane-work-plane-assumed",
                 "feature.circular-pattern-controls-assumed",
                 "feature.pattern-payload-seed-unconfirmed",
@@ -4917,6 +4936,8 @@ mod tests {
                 "feature.emboss-depth-sign-assumed",
                 "feature.emboss-scalar-owner-assumed",
                 "feature.mesh-source-whole-body-assumed",
+                "feature.mesh-cut-side-assumed",
+                "feature.mesh-combine-version-assumed",
                 "feature.scope-envelope-superseded",
                 "parameter.unprojected",
                 "parameter.trailer-flag-uninterpreted",
