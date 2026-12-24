@@ -23,7 +23,7 @@ use crate::native::{
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
@@ -1655,21 +1655,30 @@ pub(crate) fn localize_definition_bodies(
     occurrences: &[Occurrence],
     bodies: &mut [Body],
 ) {
-    let used = occurrences
-        .iter()
-        .map(|occurrence| &occurrence.prototype)
-        .collect::<HashSet<_>>();
-    let localized = definitions
-        .iter()
-        .filter(|definition| used.contains(&definition.id))
-        .flat_map(|definition| definition.bodies.iter())
-        .collect::<HashSet<_>>();
+    let localized = localized_bodies(definitions, occurrences);
     for body in bodies
         .iter_mut()
         .filter(|body| localized.contains(&body.id))
     {
         body.transform = None;
     }
+}
+
+/// The bodies of each product definition that an occurrence uses, whose
+/// placement the occurrences carry.
+pub(crate) fn localized_bodies<'a>(
+    definitions: &'a [ProductDefinition],
+    occurrences: &[Occurrence],
+) -> HashSet<&'a BodyId> {
+    let used = occurrences
+        .iter()
+        .map(|occurrence| &occurrence.prototype)
+        .collect::<HashSet<_>>();
+    definitions
+        .iter()
+        .filter(|definition| used.contains(&definition.id))
+        .flat_map(|definition| definition.bodies.iter())
+        .collect()
 }
 
 /// The placements of the objects of a document, and the objects whose

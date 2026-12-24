@@ -807,6 +807,10 @@ pub(crate) struct AsmHistoricalPersistentSubentityTag {
     pub(crate) token: String,
     #[serde(default, skip_serializing_if = "is_default")]
     pub(crate) token_integer: u32,
+    /// The word after the Design references, which separates groups with one
+    /// token and the same references. Envelope version 2 stores none.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub(crate) discriminator: u32,
     pub(crate) design_references: Vec<i64>,
     pub(crate) ordinal: u32,
 }
