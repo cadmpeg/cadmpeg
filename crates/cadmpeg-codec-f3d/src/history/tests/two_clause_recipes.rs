@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Edges that the two endpoint clauses of a `Fillet` or `Chamfer` recipe bind.
+//! Edges that the two endpoint clauses of a `Fillet`, `Chamfer`, `EdgeFlange` or
+//! `Hem` recipe bind.
 
-use super::one_side_recipes::{bind_recipe, Names};
+use super::one_side_recipes::{bind_recipe, bind_recipe_updating, Names};
 use crate::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
     AsmHistoricalRelation, AsmHistoricalTopology,
@@ -56,8 +57,17 @@ fn sides(vertices: &[i64]) -> impl Iterator<Item = (i64, i64)> + '_ {
 /// The block without the edges `deleted`. `names` gives the token and the
 /// Design references of each named face.
 fn block(names: &[(i64, &str, &[i64])], deleted: &[i64]) -> AsmHistoricalTopology {
+    solid(&BLOCK, names, deleted)
+}
+
+/// The solid of the face loops `faces` without the edges `deleted`.
+fn solid(
+    faces: &[(i64, &[i64])],
+    names: &[(i64, &str, &[i64])],
+    deleted: &[i64],
+) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology::default();
-    for (face, vertices) in BLOCK {
+    for &(face, vertices) in faces {
         topology.faces.push(face);
         let loop_ = 30 + face;
         topology.loops.push(loop_);
@@ -73,7 +83,7 @@ fn block(names: &[(i64, &str, &[i64])], deleted: &[i64]) -> AsmHistoricalTopolog
         for (ordinal, &(slot, start, end)) in edges.iter().enumerate() {
             let next = edges[(ordinal + 1) % edges.len()].0;
             let previous = edges[(ordinal + edges.len() - 1) % edges.len()].0;
-            let other = BLOCK
+            let other = faces
                 .iter()
                 .find(|(_, vertices)| sides(vertices).any(|side| side == (end, start)))
                 .unwrap()
@@ -329,4 +339,113 @@ fn the_faces_of_any_name_of_a_reference_apply_last() {
         ),
         selects(LEFT)
     );
+}
+
+/// The faces of a plate with one bend along its side.
+const PLATE_TOP: i64 = 41;
+const PLATE_SIDE: i64 = 42;
+const PLATE_END: i64 = 43;
+const PLATE_BOTTOM: i64 = 44;
+const BEND_INSIDE: i64 = 45;
+const BEND_OUTSIDE: i64 = 46;
+const BEND_END: i64 = 47;
+
+/// The loops of the bent plate. The end face of the bend continues the side
+/// face of the plate, so four faces meet at vertex 5.
+const BENT_PLATE: [(i64, &[i64]); 9] = [
+    (PLATE_TOP, &[16, 15, 5, 6]),
+    (PLATE_SIDE, &[1, 6, 5, 2]),
+    (PLATE_END, &[6, 1, 11, 16]),
+    (PLATE_BOTTOM, &[1, 2, 12, 11]),
+    (BEND_INSIDE, &[4, 5, 15, 14]),
+    (BEND_OUTSIDE, &[2, 3, 13, 12]),
+    (BEND_END, &[2, 5, 4, 3]),
+    (48, &[3, 4, 14, 13]),
+    (49, &[11, 12, 13, 14, 15, 16]),
+];
+const BENT_PLATE_NAMES: [(i64, &str, &[i64]); 7] = [
+    (PLATE_TOP, "2", &[301]),
+    (PLATE_SIDE, "6", &[301]),
+    (PLATE_END, "3", &[301]),
+    (PLATE_BOTTOM, "1", &[301]),
+    (BEND_INSIDE, "1", &[304, 306]),
+    (BEND_OUTSIDE, "2", &[304, 306]),
+    (BEND_END, "11", &[304, 306]),
+];
+/// The edge between the top face and the side face of the plate.
+const TOP_SIDE: i64 = edge(5, 6);
+/// The edge between the top face of the plate and the bend.
+const TOP_BEND: i64 = edge(5, 15);
+
+/// The clause edges, the selected edge and the notes of an `EdgeFlange` or `Hem`
+/// recipe across a transition that keeps every edge and updates `updated`.
+fn read_sheet_metal(
+    kind: DesignFeatureKind,
+    program: &[i32],
+    references: &[Names<'_>],
+    topology: &AsmHistoricalTopology,
+    updated: &[i64],
+) -> (Vec<i64>, Option<i64>, Vec<String>) {
+    let (operand, notes) = bind_recipe_updating(
+        kind,
+        program,
+        references,
+        topology.clone(),
+        topology.clone(),
+        updated,
+    );
+    assert_eq!(operand.recipe_structure.unwrap().sides.len(), 2);
+    assert_eq!(operand.transition_deleted_edge_slots, Vec::<i64>::new());
+    (operand.clause_edge_slots, operand.resolved_edge_slot, notes)
+}
+
+#[test]
+fn a_flange_or_hem_beside_a_flange_takes_the_updated_edge_that_its_clauses_bind() {
+    // The first clause names four faces around one end, and one topology entry
+    // follows it.
+    let program = [
+        -1, -1, 2, 0, -1, 1, -1, 2, -1, 4, 3, -1, 0, -1, 1, -1, 2, -1, 0, 1, 3, 4, 2, 1, 2, 1, 0,
+        1, -1, 3, 0, -1, 4, -1, 1, -1, 0, 0, -1,
+    ];
+    let references: [Names<'_>; 5] = [
+        &[("6", &[301])],
+        &[("2", &[301])],
+        &[("1", &[304, 306])],
+        &[("11", &[304, 306])],
+        &[("3", &[301])],
+    ];
+    let plate = solid(&BENT_PLATE, &BENT_PLATE_NAMES, &[]);
+    for kind in [DesignFeatureKind::EdgeFlange, DesignFeatureKind::Hem] {
+        let read = |updated: &[i64]| {
+            read_sheet_metal(kind.clone(), &program, &references, &plate, updated)
+        };
+        assert_eq!(read(&plate.edges), selects(TOP_SIDE), "{kind:?}");
+        assert_eq!(
+            read(&[TOP_BEND]),
+            (Vec::new(), None, Vec::new()),
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn a_flange_or_hem_whose_clauses_bind_two_edges_takes_none_of_them() {
+    let names = NAMES.map(|(face, token, references)| match token {
+        "end" | "wall" => (face, "side", references),
+        _ => (face, token, references),
+    });
+    let references: [Names<'_>; 3] = [&[("top", &[50])], &[("front", &[50])], &[("side", &[50])]];
+    for kind in [DesignFeatureKind::EdgeFlange, DesignFeatureKind::Hem] {
+        assert_eq!(
+            read_sheet_metal(
+                kind.clone(),
+                &program(&PLAIN, [&[0, 2, 1], &[1, 2, 0]]),
+                &references,
+                &block(&names, &[]),
+                &[LEFT, RIGHT],
+            ),
+            (Vec::new(), None, Vec::new()),
+            "{kind:?}"
+        );
+    }
 }

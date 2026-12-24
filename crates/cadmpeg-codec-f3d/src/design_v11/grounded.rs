@@ -41,9 +41,10 @@ struct Pins {
 
 /// State in each design scope whether its occurrences are grounded, and in
 /// each pin feature the occurrence it fixes. An occurrence is grounded by its
-/// own record or by a pin that is in force. In a document with a pin whose
-/// occurrence is not known, an occurrence that neither grounds has no stated
-/// grounding. The arenas hold the records of every merged document.
+/// own record, the placement record of a linked design included, or by a pin
+/// that is in force. In a document with a pin whose occurrence is not known, an
+/// occurrence that neither grounds has no stated grounding. The arenas hold the
+/// records of every merged document.
 pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) {
     let pins = pins(ir, records, losses);
     let fixed = ir
@@ -55,20 +56,25 @@ pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote
         .map(cadmpeg_ir::ids::Identity::as_str)
         .collect::<BTreeSet<_>>();
     let mut unstated = BTreeMap::<&str, usize>::new();
-    let stored = records
+    let local = records
         .design_component_occurrences
         .iter()
-        .filter_map(|carrier| {
-            let to_parent = carrier.grounded_to_parent()?;
-            let document = document_prefix(&carrier.id);
-            if !to_parent
-                && !fixed.contains(carrier.id.as_str())
-                && pins.unread.contains_key(document)
-            {
+        .filter_map(|carrier| Some((carrier.id.as_str(), carrier.grounded_to_parent()?)));
+    let linked = records.xref_references.iter().filter_map(|reference| {
+        Some((
+            reference.id.as_str(),
+            crate::xref::grounded_to_parent(reference)?,
+        ))
+    });
+    let stored = local
+        .chain(linked)
+        .filter_map(|(id, to_parent)| {
+            let document = document_prefix(id);
+            if !to_parent && !fixed.contains(id) && pins.unread.contains_key(document) {
                 *unstated.entry(document).or_default() += 1;
                 return None;
             }
-            Some((carrier.id.as_str(), to_parent))
+            Some((id, to_parent))
         })
         .collect::<HashMap<_, _>>();
     for (document, unread) in &pins.unread {

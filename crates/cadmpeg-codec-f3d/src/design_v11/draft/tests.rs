@@ -9,6 +9,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, SlopeAngle};
 
+use crate::design_v11::body::tests::unclosed_groups::with_unclosed;
 use crate::design_v11::body::tests::{
     entity, face_at, face_operand, group, names, noted_with, picks, reference, scope, Document,
     Stated,
@@ -183,6 +184,41 @@ fn two_anchor_groups_of_which_one_is_a_plane_part_the_faces() {
     assert_eq!(names(draft.parting.as_ref().unwrap()), [121]);
     let pull = draft.pull.as_ref().unwrap();
     assert_eq!(names(reference(&pull.inputs[0])), [101]);
+}
+
+/// One of the two anchor groups of the legacy layout does not close. A read
+/// prologue of the neutral-plane form names one anchor.
+#[test]
+fn an_anchor_beside_an_unclosed_group_is_the_neutral_plane_only_with_a_read_prologue() {
+    let flags = DesignDraftFlags {
+        flipped: false,
+        tangent_chain: false,
+        two_sided: None,
+        parting: None,
+    };
+    for (flags, unclosed, read) in [
+        (None, true, false),
+        (None, false, true),
+        (Some(flags), true, true),
+    ] {
+        let mut document = document(Some(stored(flags)));
+        let scope = &mut document.records.design_parameter_scopes[0];
+        *scope = with_unclosed(
+            scope.clone(),
+            &[100, 101, 110, 111, 112, 120],
+            if unclosed { &[120] } else { &[] },
+        );
+        let stated = document.stated();
+        let draft = draft(&stated);
+        assert_eq!(draft.parting, None);
+        assert_eq!(draft.neutral.as_ref().unwrap().resolved.is_some(), read);
+        assert_eq!(draft.pull.as_ref().unwrap().resolved.is_some(), read);
+        assert_eq!(stated.lost("the neutral plane"), !read);
+        assert_eq!(
+            stated.lost("each construction group that does not close, at the records {120}"),
+            unclosed
+        );
+    }
 }
 
 #[test]

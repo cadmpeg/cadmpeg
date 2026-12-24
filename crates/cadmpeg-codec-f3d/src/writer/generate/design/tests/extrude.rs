@@ -923,6 +923,34 @@ fn the_records_follow_fusions_sketch_and_extrude_design() {
     assert_eq!(u64_at(context, at), 2);
 }
 
+/// f3d.md §3.1, "Start record" and "Profile group": the record after each is
+/// its record-timestamp table, and the record after that is its item-tail
+/// companion. The group closes, and the decoded Extrude states every operand.
+#[test]
+fn the_profile_group_and_the_start_record_have_their_own_records_after_them() {
+    let (_, decoded, bytes) = write_bytes(&sketch_and_extrude(blind(), false));
+    let design = segment(&bytes, "FusionDesignSegmentType1");
+    for guid in [
+        "2CA5A1CD-C99B-4C9B-91AF-57989148E841",
+        "0897AF07-EF1B-42E5-BDD9-1C746A085CBC",
+    ] {
+        let [(record, _)] = design.records_of(guid)[..] else {
+            panic!("one record of type {guid}");
+        };
+        let table = design.type_of(record + 1).0;
+        assert_eq!(table, "6CCF41D5-40BE-48ED-A834-18F3EAED6C57", "{guid}");
+        let companion = design.type_of(record + 2).0;
+        assert_eq!(companion, "5FBE538E-139B-46D4-BCAF-CC796D1E1F78", "{guid}");
+    }
+    let native = super::f3d_native(&decoded);
+    assert_eq!(native.design_construction_operand_groups.len(), 1);
+    assert!(native
+        .design_parameter_scopes
+        .iter()
+        .all(|scope| scope.unclosed_construction_operand_groups.is_empty()));
+    assert_eq!(decoded_extrude(&decoded).unstated, None);
+}
+
 #[test]
 fn a_symmetric_extrude_is_written_in_the_base_feature() {
     let span = Span::Symmetric {

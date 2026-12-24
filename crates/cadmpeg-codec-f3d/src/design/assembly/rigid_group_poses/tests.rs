@@ -515,7 +515,9 @@ fn stated(by: Stated) -> (XrefReference, BTreeMap<String, OperationPose>) {
                     path_record_indices: path.to_vec(),
                     path_ordinal: None,
                     table_version: Some(1),
+                    record: None,
                     overruled: false,
+                    container_unconfirmed: false,
                 },
             );
         }
@@ -710,7 +712,9 @@ fn recorded_outer_owner(
             path_record_indices: path.to_vec(),
             path_ordinal: None,
             table_version: Some(1),
+            record: None,
             overruled: false,
+            container_unconfirmed: false,
         };
         ((STREAM.to_owned(), path.to_vec()), Some(pose))
     };
@@ -1143,20 +1147,28 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
         .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(&ctx, "design_component_occurrences", &[carrier])
         .unwrap();
-    let poses = BTreeMap::from([(
-        key,
-        OperationPose {
-            matrix: translate(50.0, 0.0, 0.0).rows(),
-            frame: Vec::new(),
-            carrier: 20,
-            source_root_record_index: 3,
-            outer_record_index: None,
-            path_record_indices: vec![10],
-            path_ordinal: None,
-            table_version: Some(1),
-            overruled: false,
-        },
-    )]);
+    let overruling = crate::xref::operation_pose::PathRecord {
+        pose: placed,
+        overrules: true,
+    };
+    let poses = [(50.0, None), (70.0, Some(overruling))].map(|(table, record)| {
+        BTreeMap::from([(
+            key.clone(),
+            OperationPose {
+                matrix: translate(table, 0.0, 0.0).rows(),
+                frame: Vec::new(),
+                carrier: 20,
+                source_root_record_index: 3,
+                outer_record_index: None,
+                path_record_indices: vec![10],
+                path_ordinal: None,
+                table_version: Some(1),
+                record,
+                overruled: false,
+                container_unconfirmed: false,
+            },
+        )])
+    });
     let joints = group(
         &scope_id,
         &member("a", translate(20.0, 0.0, 0.0)),
@@ -1165,7 +1177,10 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
             member("holder", Transform::identity()),
         ],
     );
-    for in_members in [false, true] {
+    for (in_members, poses) in [false, true]
+        .into_iter()
+        .flat_map(|in_members| poses.iter().map(move |poses| (in_members, poses)))
+    {
         let mut ir = ir.clone();
         let mut losses = Vec::new();
         let protected = if in_members {
@@ -1173,7 +1188,7 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
                 &ctx,
                 cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
                 &mut ir,
-                (&poses, &BTreeMap::new()),
+                (poses, &BTreeMap::new()),
                 &BTreeSet::new(),
                 &mut losses,
                 &BTreeMap::new(),
@@ -1185,7 +1200,7 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
                 &ctx,
                 cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
                 &mut ir,
-                &poses,
+                poses,
                 &BTreeSet::new(),
                 &mut losses,
             )

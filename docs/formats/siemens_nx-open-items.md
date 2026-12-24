@@ -860,7 +860,7 @@ A part can hold one partition solid and ten plain-stream sheets; the partition s
 
 **Question.** What is the field grammar and semantics of `/Root/FastLoad/Structure`?
 
-**Known.** `siemens_nx.md` §2.3 "`/Root/FastLoad/Structure` begins with the twelve-byte envelope" and `siemens_nx.md` §7.1 "UG_PART begins with a 12-byte row table" define the big-endian bounded OM envelope and typed class and member declarations. The typed component roster defines two exact candidate anchors, ordered named prototypes and a one-based prototype index for each distinct occurrence. A second counted table stores UUID identities, and a parallel one-based index associates every occurrence with one UUID. The other payload fields have no assigned role. A roster can have an identity table that holds persistent NX identifiers, a metadata table that holds more than one value, or an occurrence-state lane longer than two bytes; the specification gives no grammar for these forms.
+**Known.** `siemens_nx.md` §2.3 "`/Root/FastLoad/Structure` begins with the twelve-byte envelope" and `siemens_nx.md` §7.1 "UG_PART begins with a 12-byte row table" define the big-endian bounded OM envelope and typed class and member declarations. The typed component roster defines three candidate anchors, ordered named prototypes and a one-based prototype index for each distinct occurrence. A second counted table stores UUID identities, and a parallel one-based index associates every occurrence with one UUID. The lane-state flags, the reference lane, and the other payload fields have no assigned role. A roster can have a two-byte occurrence count `80..fe, low` in each of its three occurrence lanes, the occurrence marker `01`, and the prototype and UUID index `00` for each occurrence with that marker; the specification gives no grammar for this form.
 
 **Need.** Save an assembly of two components. Save it again after each of these changes: add a component, add a subassembly, move a component, and suppress a component. Compare the `/Root/FastLoad/Structure` payloads to locate the hierarchy, placement, and state fields.
 
@@ -905,7 +905,7 @@ Numeric expressions declare their own unit. OM length values of drafting prefere
 
 **Need.** Save an assembly that holds a subassembly, and compare the placement records of the subassembly components with those of the top-level components. Save one assembly in inches and again in millimetres with no other change, also with no length expression, and compare the two files to locate the unit selector. Save an assembly that has `O` children without placements, then place one of them and save again; compare the part references and the object table that they index.
 
-**Conflict.** Positional pairing of the OM object-UUID values of a FastLoad object group with the occurrences of that group disagrees with the part-reference child selection of `siemens_nx.md` §2.3 for a UUID group that covers several child parts.
+**Conflict.** Positional pairing of the OM object-UUID values of a FastLoad object group with the occurrences of that group disagrees with the part-reference child selection of `siemens_nx.md` §2.3 for a UUID group that covers several child parts. The part-reference order can also name another child part than the FastLoad prototype of the same placement; no known field shows which ranks of such an order are right.
 
 ### AM-06. Assembly pattern dimensions
 

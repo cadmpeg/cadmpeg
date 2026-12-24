@@ -408,6 +408,11 @@ impl Serialize for DesignParameterScope {
             emit!("derived_base_owner", derived_base_owner);
         }
         emit_opt!("derived_base_source", self.derived_base_source.as_ref());
+        emit_opt!("derived_base_run", self.derived_base_run.as_ref());
+        emit_opt!("component_item", self.component_item.as_ref());
+        if self.component_unread {
+            emit!("component_unread", self.component_unread);
+        }
         emit_opt!("hole_construction", self.hole_construction());
         emit_opt!("hole_extent", self.hole_extent());
         if let Some(sketch) = self.sketch_entity() {
