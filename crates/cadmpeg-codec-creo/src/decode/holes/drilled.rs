@@ -521,19 +521,12 @@ fn placement_towards_cone(
     depth: f64,
     (position, _): (Point3, Vector3),
 ) -> Option<(Point3, Vector3)> {
-    cones
-        .iter()
-        .flatten()
-        .flatten()
-        .all(|v| v.is_finite())
-        .then_some(())?;
     let layout = DrilledHoleEnvelopeLayout::new(cylinders, diameter, depth)?;
-    layout.shared(layout.axis).then_some(())?;
+    let cones = PatchRanges::of_corners(&cones, |left, right| layout.close(left, right))?;
     let index = layout.axis.index();
-    let [lower, upper] = layout.intervals()[0][index];
+    let [lower, upper] = layout.along(layout.axis).patches[0];
     let mut entry_and_sign = None;
-    for bounds in envelope_intervals(cones) {
-        let [cone_lower, cone_upper] = bounds[index];
+    for [cone_lower, cone_upper] in cones[index].patches {
         let candidate = if layout.close(cone_upper, lower)
             && cone_lower < lower
             && !layout.close(cone_lower, lower)
