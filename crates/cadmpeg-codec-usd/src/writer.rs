@@ -47,6 +47,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
@@ -302,7 +303,11 @@ fn state_edge_ranges<'ir>(
     ir: &'ir CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<Cow<'ir, CadIr>, CodecError> {
-    let Some(plan) = unstated_edge_ranges(ctx, ir, |_| false)? else {
+    let Some(plan) =
+        unstated_edge_ranges(ctx, &ModelIndex::new_model_only(ir), &ir.geometry, |_| {
+            false
+        })?
+    else {
         return Ok(Cow::Borrowed(ir));
     };
     losses.extend(plan.widened_texts(" mm").map(|(vertex, text)| {
@@ -636,7 +641,7 @@ struct Writer<'ir, 'spool> {
     /// The display tessellation limits of each body, once computed.
     mesh_options: BTreeMap<BodyId, cadmpeg_tessellate::Options>,
     /// The identity index of the model.
-    index: cadmpeg_ir::index::ModelIndex<'ir>,
+    index: ModelIndex<'ir>,
     /// The edges that one coedge uses, counted at the first apex loop.
     /// The arena position of each region, shell, face, and edge.
     positions: FastMap<&'ir str, u32>,
@@ -837,7 +842,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 let mut pos_slot = None;
                 std::thread::scope(|scope| {
                     scope.spawn(|| {
-                        let idx = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                        let idx = ModelIndex::new_model_only(ir);
                         idx.warm_geometry();
                         index_slot = Some(idx);
                     });
@@ -847,14 +852,14 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 });
                 (
                     index_slot.unwrap_or_else(|| {
-                        let idx = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                        let idx = ModelIndex::new_model_only(ir);
                         idx.warm_geometry();
                         idx
                     }),
                     pos_slot.unwrap_or_else(|| positions(ir)),
                 )
             } else {
-                let idx = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                let idx = ModelIndex::new_model_only(ir);
                 idx.warm_geometry();
                 (idx, positions(ir))
             }
@@ -2240,7 +2245,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
 }
 
 pub(super) fn whole_domain_of(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    index: &ModelIndex<'_>,
     face: &cadmpeg_ir::topology::Face,
     nurbs: &NurbsSurface,
 ) -> bool {
@@ -2303,7 +2308,7 @@ pub(super) fn whole_domain_of(
 }
 
 pub(super) fn body_faces_of<'ir>(
-    index: &cadmpeg_ir::index::ModelIndex<'ir>,
+    index: &ModelIndex<'ir>,
     positions: &FastMap<&'ir str, u32>,
     body: &Body,
 ) -> Vec<(

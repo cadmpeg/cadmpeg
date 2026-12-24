@@ -36,6 +36,10 @@ pub const ARC_SWEEPS: [f64; 5] = [
     3.2,
 ];
 
+/// The angle in radians on the source circle at which the trim of
+/// [`ArcCurve::Trimmed`] starts.
+const TRIM_START: f64 = 1.0;
+
 /// How a model states the curve of an [`Arc`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArcCurve {
@@ -199,11 +203,12 @@ impl Arc {
                 range = Some([0.0, self.sweep]);
             }
             ArcCurve::Trimmed => {
-                let source = circle(up());
+                let source =
+                    circle_from(up(), Vector3::new(TRIM_START.cos(), -TRIM_START.sin(), 0.0));
                 let source_id: CurveId = id(CurveId::mint, "curve", "source");
                 let subset = SubsetCurveConstruction::try_new(
                     source_id.clone(),
-                    [0.0, self.sweep],
+                    [TRIM_START, TRIM_START + self.sweep],
                     !self.clockwise,
                     None,
                 )
@@ -249,6 +254,17 @@ impl Arc {
     }
 }
 
+/// `ir` with no solved form of each curve that a construction defines.
+#[must_use]
+pub fn without_solved_forms(mut ir: CadIr) -> CadIr {
+    for curve in &mut ir.geometry.curves {
+        if let CurveGeometry::Procedural { cache, .. } = &mut curve.geometry {
+            *cache = None;
+        }
+    }
+    ir
+}
+
 fn origin() -> Point3 {
     Point3::new(0.0, 0.0, 0.0)
 }
@@ -262,8 +278,13 @@ fn along_x() -> Vector3 {
 }
 
 fn circle(axis: Vector3) -> SolvedCurveGeometry {
+    circle_from(axis, along_x())
+}
+
+/// The circle whose angle 0 lies along `reference`.
+fn circle_from(axis: Vector3, reference: Vector3) -> SolvedCurveGeometry {
     SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(origin(), axis, along_x(), ARC_RADIUS).expect("a circle"),
+        CircleCurve::try_new(origin(), axis, reference, ARC_RADIUS).expect("a circle"),
     )
 }
 

@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::edge_ranges::{unstated_edge_ranges, vertex_positions};
-use cadmpeg_ir::codec::write::subset_lowering::UnloweredSubset;
+use cadmpeg_ir::codec::write::subset_lowering::{lower_subset_curves, SubsetLowering};
 use cadmpeg_ir::codec::write::{
     leave_out, output_empty, partial_topology_omitted, record_invalid, MissingStateForm,
     NativeDisposition, NativeDispositions,
@@ -40,6 +40,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{EdgeId, Identity, IdentityKeyTail, PointId, ShellId, VertexId};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
@@ -355,6 +356,9 @@ pub(super) struct Reduction<'a> {
     native: NativeDispositions,
     design_dropped: bool,
     neutral_dropped: bool,
+    /// Whether each trimmed curve is restated on the curve it trims
+    /// ([`Self::lower_trims`]).
+    trims_lowered: bool,
     /// The keys of the dropped records that other records name: no written
     /// record names them (W1).
     dropped: DroppedRecords,
@@ -394,6 +398,7 @@ impl<'a> Reduction<'a> {
             native,
             design_dropped: false,
             neutral_dropped: false,
+            trims_lowered: false,
             dropped: DroppedRecords::default(),
             fallback: super::design::Fallback::default(),
             opened: BTreeMap::new(),
@@ -555,7 +560,10 @@ impl<'a> Reduction<'a> {
         self.complete_vertex_free_edges()?;
         self.drop_pole_loops();
         self.write_point_edges_curveless();
-        self.state_edge_ranges()?;
+        if !self.trims_lowered {
+            self.state_edge_ranges()?;
+            self.lower_trims();
+        }
         self.write_attributes_in_their_native_form();
         self.reduce_procedural_carriers();
         self.open_shells_over_unwritable_carriers()?;
@@ -915,9 +923,12 @@ impl<'a> Reduction<'a> {
     /// `export:record.invalid` naming the edge (cadir-v11.md §3.4).
     fn state_edge_ranges(&mut self) -> Result<(), CodecError> {
         let named = std::cell::LazyCell::new(|| self.named_edge_uses());
-        let Some(plan) = unstated_edge_ranges(self.ctx, &self.ir, |edge| {
-            named.contains(&edge.id.to_string())
-        })?
+        let Some(plan) = unstated_edge_ranges(
+            self.ctx,
+            &ModelIndex::new_model_only(&self.ir),
+            &self.ir.geometry,
+            |edge| named.contains(&edge.id.to_string()),
+        )?
         else {
             return Ok(());
         };
@@ -1177,10 +1188,16 @@ impl<'a> Reduction<'a> {
         Ok(())
     }
 
-    /// A subset curve that cannot be restated on the parameter of the curve
-    /// it trims is written as the solved geometry its cache holds, and the
-    /// construction is dropped.
-    pub(super) fn reduce_unlowered_subsets(&mut self, unlowered: Vec<UnloweredSubset>) {
+    /// Restate each trimmed curve on the curve it trims: `subset_int_cur`
+    /// states its interval and cache on that curve's parameter. The edges and
+    /// uses on it follow. A trimmed curve that cannot be restated is written as
+    /// the solved geometry its cache holds, and the construction is dropped.
+    fn lower_trims(&mut self) {
+        self.trims_lowered = true;
+        let SubsetLowering { ir, unlowered } = lower_subset_curves(&self.ir, |_| true);
+        if let Cow::Owned(lowered) = ir {
+            self.ir = Cow::Owned(lowered);
+        }
         if unlowered.is_empty() {
             return;
         }

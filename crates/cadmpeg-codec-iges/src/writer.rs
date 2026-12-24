@@ -35,6 +35,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, FaceId, PointId, ShellId, SurfaceId, VertexId};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{
@@ -717,26 +718,27 @@ fn synthesize(
         None => (None, Vec::new()),
     };
     let ir = complete.as_ref().unwrap_or(ir);
-    let lowering = cadmpeg_ir::codec::write::subset_lowering::lower_subset_curves(ir, |curve| {
-        curve
-            .geometry
-            .solved()
-            .is_none_or(|solved| flatten_curve(solved).is_err())
-    });
+    let mut range_losses = Vec::new();
+    let ranged = state_edge_ranges(ctx, ir, &mut range_losses)?;
+    let lowering =
+        cadmpeg_ir::codec::write::subset_lowering::lower_subset_curves(ranged.as_ref(), |curve| {
+            curve
+                .geometry
+                .solved()
+                .is_none_or(|solved| flatten_curve(solved).is_err())
+        });
     if let Some(subset) = lowering.unlowered.into_iter().next() {
         return Err(naming(subset.curve.as_str())(subset.error));
     }
     let subset_bounded = subset_carriers::bound_subset_carriers(lowering.ir.as_ref());
     let resolved = placement::resolve_placed_surfaces(subset_bounded.as_ref());
-    let mut range_losses = Vec::new();
-    let ranged = state_edge_ranges(ctx, resolved.as_ref(), &mut range_losses)?;
-    let ranged = covered_uses::covered_pcurve_uses(ranged.as_ref());
-    let brep = has_brep_topology(ranged.as_ref());
-    let dissimilar = placement::dissimilar_supports(ranged.as_ref());
-    let reversed = reversed_torus_supports(ranged.as_ref());
+    let covered = covered_uses::covered_pcurve_uses(resolved.as_ref());
+    let brep = has_brep_topology(covered.as_ref());
+    let dissimilar = placement::dissimilar_supports(covered.as_ref());
+    let reversed = reversed_torus_supports(covered.as_ref());
     let admitted =
         |surface: &str| !brep || dissimilar.contains(surface) || reversed.contains(surface);
-    let stated = exact::state_pcurves(ctx, ranged.as_ref(), admitted)?;
+    let stated = exact::state_pcurves(ctx, covered.as_ref(), admitted)?;
     let (restated, omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
     let (bounded, unbounded_losses) = if brep {
@@ -997,7 +999,11 @@ fn state_edge_ranges<'ir>(
     losses: &mut Vec<LossNote>,
 ) -> Result<Cow<'ir, CadIr>, CodecError> {
     let directed = edges_with_directed_uses(&ir.geometry);
-    let Some(plan) = unstated_edge_ranges(ctx, ir, |edge| directed.contains(&edge.id))? else {
+    let Some(plan) =
+        unstated_edge_ranges(ctx, &ModelIndex::new_model_only(ir), &ir.geometry, |edge| {
+            directed.contains(&edge.id)
+        })?
+    else {
         return Ok(Cow::Borrowed(ir));
     };
     losses.extend(

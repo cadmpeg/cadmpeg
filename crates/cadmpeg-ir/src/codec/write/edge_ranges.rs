@@ -22,7 +22,7 @@ use crate::eval::EvaluationFailure;
 use crate::geometry::legacy_cache::FitTolerance;
 use crate::geometry::SolvedCurveGeometry;
 use crate::ids::{EdgeId, VertexId};
-use crate::index::StandardIndex;
+use crate::index::{ModelIndex, StandardIndex};
 use crate::math::Point3;
 use crate::report::loss::LossNote;
 use crate::scalar::PositiveLength;
@@ -188,8 +188,13 @@ pub fn vertex_positions(geometry: &Topology) -> HashMap<&str, (Point3, Option<f6
         .collect()
 }
 
-/// The ranges of the edges of `ir` that state none, or `None` where the
+/// The ranges of the edges of `geometry` that state none, or `None` where the
 /// vertices of no such edge fix one.
+///
+/// `index` is the model whose curves the edges lie on. `geometry` is the
+/// topology of that model or a part of it, which can leave out the
+/// constructions of its curves: a trimmed curve is known by its construction.
+/// A writer that restates a trimmed curve plans the ranges first.
 ///
 /// A closed edge is the [whole](whole_range) of a curve whose two ends lie
 /// within the edge's allowance of the vertex. On a circle or an ellipse that
@@ -223,11 +228,11 @@ pub fn vertex_positions(geometry: &Topology) -> HashMap<&str, (Point3, Option<f6
 /// of the session `ctx`.
 pub fn unstated_edge_ranges(
     ctx: &DecodeContext<'_>,
-    ir: &CadIr,
+    index: &ModelIndex<'_>,
+    geometry: &Topology,
     names_edge_uses: impl Fn(&Edge) -> bool,
 ) -> Result<Option<EdgeRangePlan>, CodecError> {
-    let linear = ir.tolerances.linear;
-    let geometry = &ir.geometry;
+    let linear = index.ir().tolerances.linear;
     let unstated = geometry
         .edges
         .iter()
@@ -240,13 +245,7 @@ pub fn unstated_edge_ranges(
     if unstated.is_empty() {
         return Ok(None);
     }
-    let index = crate::index::ModelIndex::new_model_only(ir);
     let mut vertices = vertex_positions(geometry);
-    let curves = geometry
-        .curves
-        .iter()
-        .map(|curve| (curve.id.as_str(), curve))
-        .collect::<HashMap<_, _>>();
     let mut tolerant = HashMap::<&VertexId, f64>::new();
     // Raising a vertex tolerance can change an edge's allowance, but never
     // its carrier or endpoint positions. Bound each cache to four probes.
@@ -265,7 +264,7 @@ pub fn unstated_edge_ranges(
             let (Some(&(start, start_tolerance)), Some(&(end, end_tolerance)), Some(carrier)) = (
                 vertices.get(ends.start.as_str()),
                 vertices.get(ends.end.as_str()),
-                curves.get(curve.as_str()),
+                index.curves(curve.as_str(), StandardIndex),
             ) else {
                 continue;
             };
@@ -284,7 +283,7 @@ pub fn unstated_edge_ranges(
             // and the end from its end, the ends validation checks an
             // unranged edge at: on a curve shorter than the allowance, or
             // closed, the end would otherwise invert to the start's parameter.
-            let domain = seed_domain(&index, carrier);
+            let domain = seed_domain(index, carrier);
             let mut invert =
                 |point: Point3, seed: f64, tolerance: f64| -> Result<Option<f64>, CodecError> {
                     let key = (
@@ -297,7 +296,7 @@ pub fn unstated_edge_ranges(
                     }
                     let value =
                         crate::eval::model_curve_parameter_near_point_in_index_with_tolerance(
-                            ctx, &index, curve, point, seed, tolerance,
+                            ctx, index, curve, point, seed, tolerance,
                         )?
                         .map(crate::scalar::FiniteReal::get);
                     if cache.len() == 4 {
@@ -319,7 +318,7 @@ pub fn unstated_edge_ranges(
             let point_at = |parameter| -> Result<Option<Point3>, CodecError> {
                 match crate::eval::model_curve_point_by_id(
                     EvaluationAdmission::Write(ctx),
-                    &index,
+                    index,
                     curve,
                     parameter,
                 ) {
@@ -338,7 +337,7 @@ pub fn unstated_edge_ranges(
                 Ok(point_at(parameter)?.map(|foot| foot.distance(point)))
             };
             let mut solved = carrier.geometry.solved();
-            let period = model_curve_period(&index, curve);
+            let period = model_curve_period(index, curve);
             // A curve with neither a solved form nor a domain can repeat unseen.
             let one_way = period.is_none() && (solved.is_some() || domain.is_some());
             while let Some(SolvedCurveGeometry::Transformed(placed)) = solved {
@@ -368,7 +367,7 @@ pub fn unstated_edge_ranges(
                 let whole = if single_point || (turns && domain.is_none()) {
                     None
                 } else {
-                    whole_range(&index, carrier)
+                    whole_range(index, carrier)
                 };
                 let range = match whole {
                     Some([low, high]) if near(start, low)? && near(start, high)? => whole,
@@ -492,7 +491,7 @@ pub fn unstated_edge_ranges(
                 }
                 range = [last, first];
                 // Across the closure the curve runs from the start to the end.
-                if let (None, Some(whole)) = (&assumed, whole_range(&index, carrier)) {
+                if let (None, Some(whole)) = (&assumed, whole_range(index, carrier)) {
                     if closes(whole)? {
                         assumed = Some((edge.id.clone(), [first, last]));
                     }

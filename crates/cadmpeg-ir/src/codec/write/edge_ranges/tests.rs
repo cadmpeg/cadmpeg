@@ -8,6 +8,7 @@ use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::{Curve, CurveGeometry, PlacedCurve, ProceduralCurve, SolvedCurveGeometry};
 use crate::ids::{CurveId, EdgeId, PointId, ProceduralCurveId, VertexId};
+use crate::index::ModelIndex;
 use crate::math::{Point3, Vector3};
 use crate::topology::{Edge, EdgeCarrier, EdgeEnds, IncreasingParameterInterval, Point, Vertex};
 use crate::transform::Transform;
@@ -86,7 +87,8 @@ fn unranged_on_trim(
 fn plan(ir: &CadIr, directed: bool) -> Option<EdgeRangePlan> {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    unstated_edge_ranges(&ctx, ir, |_| directed).expect("no resource limit")
+    let index = ModelIndex::new_model_only(ir);
+    unstated_edge_ranges(&ctx, &index, &ir.geometry, |_| directed).expect("no resource limit")
 }
 
 /// The range that the plan states for the edge of `ir`, and whether the plan

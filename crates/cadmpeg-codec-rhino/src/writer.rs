@@ -30,6 +30,7 @@ use cadmpeg_ir::codec::write::{record_invalid, value_unwritable};
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::reversal::reverse_uses;
@@ -619,13 +620,15 @@ fn brep_scope(
     }
 }
 
-/// `ir` with each edge that states no parameter range, other than those
-/// of `held`, ranged over the range its vertices fix on its curve, and the
-/// plan that states the ranges ([`unstated_edge_ranges`]): a 3DM edge stores the
-/// domain of its curve that it runs over (§15.2). A trim or a use curve of the
-/// edge fixes its direction.
+/// `source` with each edge that states no parameter range, other than those
+/// of `held`, ranged over the range its vertices fix on its curve in `model`,
+/// the document that `source` is a scope of, and the plan that states the
+/// ranges ([`unstated_edge_ranges`]): a 3DM edge stores the domain of its curve
+/// that it runs over (§15.2). A trim or a use curve of the edge fixes its
+/// direction.
 fn range_edges<'ir>(
     ctx: &DecodeContext<'_>,
+    model: &ModelIndex<'_>,
     source: &'ir CadIr,
     held: &BTreeSet<String>,
 ) -> Result<(Cow<'ir, CadIr>, EdgeRangePlan), CodecError> {
@@ -645,7 +648,9 @@ fn range_edges<'ir>(
     };
 
     let directed = edges_with_directed_uses(&ir.geometry);
-    let Some(mut plan) = unstated_edge_ranges(ctx, ir, |edge| directed.contains(&edge.id))? else {
+    let Some(mut plan) =
+        unstated_edge_ranges(ctx, model, &ir.geometry, |edge| directed.contains(&edge.id))?
+    else {
         return Ok((Cow::Borrowed(source), EdgeRangePlan::default()));
     };
     let mut ranged = source.clone();
@@ -683,7 +688,7 @@ fn widen_to_edge_ends(
         .map(|(edge, _)| edge.as_str())
         .collect::<BTreeSet<_>>();
     let positions = cadmpeg_ir::codec::write::edge_ranges::vertex_positions(&ranged.geometry);
-    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ranged);
+    let index = ModelIndex::new_model_only(ranged);
     let mut raised = BTreeMap::<String, f64>::new();
     for edge in &ranged.geometry.edges {
         if !unranged.contains(edge.id.as_str()) || off_curve.contains(edge.id.as_str()) {
@@ -935,13 +940,14 @@ struct ScopeWrite {
 /// ranged keeps its range.
 fn scope_write(
     ctx: &DecodeContext<'_>,
+    model: &ModelIndex<'_>,
     compounds: &convert::CompoundIndex<'_>,
     scope: &BrepScope,
     archive_version: RhinoArchiveVersion,
     style: materials::ObjectStyle,
     face_styles: &HashMap<String, materials::FaceStyle>,
 ) -> Result<ScopeWrite, CodecError> {
-    let (first, first_ranges) = range_edges(ctx, &scope.ir, &BTreeSet::new())?;
+    let (first, first_ranges) = range_edges(ctx, model, &scope.ir, &BTreeSet::new())?;
     let ranging = faces_on_ranged_edges(&scope.ir, &first);
     let first_ranged = ranged_edges(&first);
     let mut refused = BTreeMap::<String, String>::new();
@@ -951,7 +957,7 @@ fn scope_write(
             (&*first, first_ranges.clone())
         } else {
             let held = edges_only_of(&scope.ir, &refused.keys().cloned().collect());
-            let (ranged, ranges) = range_edges(ctx, &scope.ir, &held)?;
+            let (ranged, ranges) = range_edges(ctx, model, &scope.ir, &held)?;
             let kept = ranged_edges(&ranged);
             if first_ranged
                 .iter()
@@ -1475,12 +1481,21 @@ fn prepare_write(
         brep_styles.push((style, face_styles));
     }
     let brep_inputs = breps.iter().zip(&brep_styles).collect::<Vec<_>>();
+    let model = ModelIndex::new_model_only(ir);
     let scope_writes = ordered::map_until_error(
         schedule,
         ctx,
         &brep_inputs,
         |ctx, (scope, (style, face_styles))| {
-            scope_write(ctx, &compounds, scope, archive_version, *style, face_styles)
+            scope_write(
+                ctx,
+                &model,
+                &compounds,
+                scope,
+                archive_version,
+                *style,
+                face_styles,
+            )
         },
     );
     for (scope, write) in breps.iter().zip(scope_writes) {

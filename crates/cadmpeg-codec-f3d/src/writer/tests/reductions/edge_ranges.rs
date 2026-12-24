@@ -115,8 +115,13 @@ fn record_invalid_names(report: &cadmpeg_ir::report::export::ExportReport, edge:
 
 #[test]
 fn a_face_edge_on_an_arc_keeps_its_arc() {
-    for arc in cadmpeg_test_support::arcs::Arc::all() {
-        let (report, decoded) = write(&arc.segment());
+    use cadmpeg_test_support::arcs::{without_solved_forms, Arc, ArcCurve};
+
+    let unsolved = Arc::all()
+        .filter(|arc| arc.curve == ArcCurve::Trimmed)
+        .map(|arc| (arc, without_solved_forms(arc.segment())));
+    for (arc, ir) in Arc::all().map(|arc| (arc, arc.segment())).chain(unsolved) {
+        let (report, decoded) = write(&ir);
         cadmpeg_measure::test_support::round_trip::measures_agree(
             &format!("{arc:?}"),
             &arc.ranged().segment(),
