@@ -2546,8 +2546,11 @@ pub(super) fn prepare_edge_identity_history<'a>(
             .filter(|_| multi_history)
             .and_then(|history_index| identities_by_history.get(&history_index))
             .unwrap_or(&history_identities);
-        let nested_recipe_index =
-            u64::from(operands[position].record_index()).checked_add(3) == Some(local_id);
+        // The nested recipe record follows the tail marker, or takes its index
+        // when the marker is a separate record.
+        let nested_recipe_index = local_id
+            .checked_sub(u64::from(operands[position].record_index()))
+            .is_some_and(|delta| matches!(delta, 2 | 3));
         if !nested_recipe_index && !lineage_scopes.contains(&scope.id) {
             if let Some((kind, entity_ref, states)) =
                 scoped_identities.selection_identity_kind(local_id)

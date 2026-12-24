@@ -3820,7 +3820,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 27 | 4 | `role` | `u32` | little | spec | stores the u32 profile role `0x41` at offset 27 · value `65` |
 | 57 | 11 | `empty_record_reference` | `bytes[11]` | little | spec | The first tail reference at offset 57 |
-| 68 | 2 | `zero_flags` | `bytes[2]` | little | spec | Two zero flag bytes start at offset 68 |
+| 68 | 2 | `flags` | `bytes[2]` | little | spec | Two flag bytes, each `0` or `1`, start at offset 68 |
 
 Unstated regions:
 
@@ -6389,9 +6389,6 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 420 B
 
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/records/feature/scope.rs`
-
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 106 | 4 | `first_side_extent` | `u32` | little | spec | The two extent words are `[1, 0]` at offsets 106 and 110 |
@@ -7699,17 +7696,18 @@ Spec §3.1 · layout: byte offsets · size: 51 B
 | 36 | 4 | `body_count` | `u32` | little | spec | `N` is at offset 36 |
 | 40 | 11 | `first_body_group` | `bytes[11]` | little | spec | the `N` marked group references start at offset 40 |
 
-## `legacy_extrude_group_tail_marker`
+## `operand_status_record_prefix`
 
-Spec §3.1 · layout: byte offsets · size: 29 B
+Spec §3.1 · layout: byte offsets · size: 21 B
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/operands.rs`
+- `crates/cadmpeg-codec-f3d/src/design/decode/operands/tail_marker.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The empty group-tail record is its indexed header and eighteen zero bytes |
-| 11 | 18 | `zero_payload` | `bytes[18]` | little | spec | The empty group-tail record is its indexed header and eighteen zero bytes |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | It starts with its indexed header, nine zero bytes |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | nine zero bytes, and a property presence byte |
+| 20 | 1 | `property_block` | `u8` | little | spec | a property presence byte at offset 20 |
 
 ## `legacy_body_group_frame_123`
 

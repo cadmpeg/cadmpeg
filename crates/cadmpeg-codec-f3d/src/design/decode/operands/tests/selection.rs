@@ -154,24 +154,22 @@ fn sketch_profile_frame_resolves_its_decimal_entity_suffix() {
     legacy_bytes.extend_from_slice(&[0; 18]);
     indexed_header(&mut legacy_bytes, *b"256", 181);
 
-    let parse_legacy = |bytes: &[u8], owner| {
-        super::super::sketch_profiles::parse_sketch_profile_frame(
+    let parse_legacy = |bytes: &[u8]| {
+        parse_sketch_profile(
             bytes,
             "f3d:Design/BulkStream.dat",
             1,
             &legacy_header,
             std::slice::from_ref(&entity),
-            Some((owner, &std::cell::OnceCell::new())),
         )
     };
-    let legacy = parse_legacy(&legacy_bytes, 777).expect("legacy Sketch-profile operand");
+    let legacy = parse_legacy(&legacy_bytes).expect("legacy Sketch-profile operand");
     assert_eq!(legacy.entity_id, entity.entity_id);
     let selection = legacy.region_selection.expect("nested selected region");
     assert_eq!(selection.record_index, 102);
     assert_eq!(selection.regions[0].members[0].curve_primary_id.get(), 81);
-    assert!(parse_legacy(&legacy_bytes, 778).is_none());
     legacy_bytes[marker_payload] = 1;
-    assert!(parse_legacy(&legacy_bytes, 777).is_none());
+    assert!(parse_legacy(&legacy_bytes).is_none());
 
     bytes.truncate(tail_at);
     let mut omitted_ordinal_tail = vec![0; 89];

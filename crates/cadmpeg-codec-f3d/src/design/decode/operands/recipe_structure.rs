@@ -687,18 +687,18 @@ pub(super) fn edge_recipe_topology_triplet(
 
 /// Find the indexed header that terminates a face-recipe member.
 ///
-/// The ordinary envelope terminates at `N+4`. One serialized generation
-/// omits that header and terminates at `N+5`. When neither expected index is
-/// present within the enclosing boundary, the first following valid indexed
-/// header terminates the envelope; its record index has no fixed delta from
-/// `N`. Select an expected continuation before applying that fallback.
+/// The ordinary envelope terminates at the record after recipe record `R`. One
+/// serialized generation omits that header and terminates at `R+2`. When neither
+/// expected index is present within the enclosing boundary, the first following
+/// valid indexed header terminates the envelope; its record index has no fixed
+/// delta from `R`. Select an expected continuation before applying that fallback.
 /// Without an enclosing boundary and a following header, the stream end
 /// terminates the envelope and the returned record index is `0`.
 pub(super) fn face_recipe_next_boundary_in(
     bytes_len: usize,
     records: &crate::metastream::IndexedRecordOffsets,
     position: usize,
-    record_index: u32,
+    recipe_record_index: u32,
     limit: Option<u64>,
 ) -> Option<(usize, u32)> {
     let within_limit = |offset: usize| {
@@ -708,22 +708,23 @@ pub(super) fn face_recipe_next_boundary_in(
                 .is_some_and(|limit| offset <= limit)
         })
     };
-    [record_index.checked_add(4)?, record_index.checked_add(5)?]
-        .into_iter()
-        .filter_map(|expected_index| {
-            records
-                .first_at_or_after(position, expected_index)
-                .map(|offset| (expected_index, offset))
-        })
-        .filter(|(_, offset)| within_limit(*offset))
-        .min_by_key(|(_, offset)| *offset)
-        .or_else(|| match records.next_header(position) {
-            Some(header) => {
-                within_limit(header.offset).then_some((header.record_index, header.offset))
-            }
-            None => limit.is_none().then_some((0, bytes_len)),
-        })
-        .map(|(record_index, offset)| (offset, record_index))
+    [
+        recipe_record_index.checked_add(1)?,
+        recipe_record_index.checked_add(2)?,
+    ]
+    .into_iter()
+    .filter_map(|expected_index| {
+        records
+            .first_at_or_after(position, expected_index)
+            .map(|offset| (expected_index, offset))
+    })
+    .filter(|(_, offset)| within_limit(*offset))
+    .min_by_key(|(_, offset)| *offset)
+    .or_else(|| match records.next_header(position) {
+        Some(header) => within_limit(header.offset).then_some((header.record_index, header.offset)),
+        None => limit.is_none().then_some((0, bytes_len)),
+    })
+    .map(|(record_index, offset)| (offset, record_index))
 }
 
 #[cfg(test)]
@@ -734,5 +735,11 @@ pub(super) fn face_recipe_next_boundary(
     limit: Option<u64>,
 ) -> Option<(usize, u32)> {
     let records = crate::metastream::IndexedRecordOffsets::build(bytes);
-    face_recipe_next_boundary_in(bytes.len(), &records, position, record_index, limit)
+    face_recipe_next_boundary_in(
+        bytes.len(),
+        &records,
+        position,
+        record_index.checked_add(3)?,
+        limit,
+    )
 }

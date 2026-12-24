@@ -11477,7 +11477,7 @@ name = "legacy_extrude_sketch_profile_tail"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/operands.rs"
 kind = "byte"
 section = "3.1"
-anchor = "Its 93-byte compact tail stores the u32 profile role"
+anchor = "A 93-byte compact tail stores the u32 profile role"
 size = 93
 
 [[record.gap]]
@@ -11506,11 +11506,11 @@ source = "spec"
 anchor = "The first tail reference at offset 57"
 
 [[record.field]]
-name = "zero_flags"
+name = "flags"
 offset = 68
 type = "bytes[2]"
 source = "spec"
-anchor = "Two zero flag bytes start at offset 68"
+anchor = "Two flag bytes, each `0` or `1`, start at offset 68"
 
 [[record.gap]]
 offset = 70
@@ -21220,7 +21220,6 @@ anchor = "`+292`"
 
 [[record]]
 name = "legacy_class_330_symmetric_extrude_frame"
-parsed_by = "crates/cadmpeg-codec-f3d/src/records/feature/scope.rs"
 kind = "byte"
 section = "3.1"
 anchor = "The legacy class-330/262 symmetric distance Extrude has a 420-byte primary frame"
@@ -25724,26 +25723,33 @@ source = "spec"
 anchor = "the `N` marked group references start at offset 40"
 
 [[record]]
-name = "legacy_extrude_group_tail_marker"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/operands.rs"
+name = "operand_status_record_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/operands/tail_marker.rs"
 kind = "byte"
 section = "3.1"
-anchor = "The empty group-tail record is its indexed header and eighteen zero bytes"
-size = 29
+anchor = "It starts with its indexed header, nine zero bytes, and a property presence byte at offset 20"
+size = 21
 
 [[record.field]]
 name = "indexed_header"
 offset = 0
 type = "bytes[11]"
 source = "spec"
-anchor = "The empty group-tail record is its indexed header and eighteen zero bytes"
+anchor = "It starts with its indexed header, nine zero bytes"
 
 [[record.field]]
-name = "zero_payload"
+name = "zero_run_9"
 offset = 11
-type = "bytes[18]"
+type = "bytes[9]"
 source = "spec"
-anchor = "The empty group-tail record is its indexed header and eighteen zero bytes"
+anchor = "nine zero bytes, and a property presence byte"
+
+[[record.field]]
+name = "property_block"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "a property presence byte at offset 20"
 
 [[record]]
 name = "legacy_body_group_frame_123"

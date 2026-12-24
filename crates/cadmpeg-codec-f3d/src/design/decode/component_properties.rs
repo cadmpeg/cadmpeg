@@ -82,7 +82,7 @@ fn after_head(frame: &[u8], version: u32) -> Option<usize> {
 }
 
 /// Move past one property of the property block.
-fn skip_block_property(frame: &[u8], at: &mut usize) -> Option<()> {
+pub(super) fn skip_block_property(frame: &[u8], at: &mut usize) -> Option<()> {
     let (_, after_name) = lp_ascii_filtered_view(frame, *at, 0..=256, u8::is_ascii_graphic)?;
     let (kind, value) = lp_ascii_filtered_view(frame, after_name, 1..=256, u8::is_ascii_graphic)?;
     *at = value;

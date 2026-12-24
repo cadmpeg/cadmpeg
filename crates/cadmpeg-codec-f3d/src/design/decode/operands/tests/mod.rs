@@ -16,6 +16,7 @@ mod recipes;
 mod registered_split_face_bounds;
 mod selection;
 mod split_groups;
+mod tail_marker;
 mod typed_profile;
 mod work_plane_references;
 mod work_plane_selections;
