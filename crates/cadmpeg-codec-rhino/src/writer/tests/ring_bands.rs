@@ -8,7 +8,9 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, TorusSurface};
-use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::pcurve::{
+    LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
+};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{LoopId, PcurveId};
@@ -84,6 +86,56 @@ fn with_ring_lines(mut ir: CadIr, origins: [Point2; 2], uses: [Option<[f64; 2]>;
         }];
         ir.geometry.pcurves.push(pcurve);
     }
+    listed_in_arena_order(ir)
+}
+
+/// `ir` with the line pcurve of its ring `key`, over a turn from its origin,
+/// stated as two splines of half a turn each. Their uses state no interval, and
+/// neither reaches the whole edge, so the direction of the ring is not decided.
+fn with_ring_halves(mut ir: CadIr, key: &str) -> CadIr {
+    let line = PcurveId::mint(format!("test:band:pcurve#{key}")).expect("identity grammar");
+    let position = ir
+        .geometry
+        .pcurves
+        .iter()
+        .position(|pcurve| pcurve.id == line)
+        .expect("the ring pcurve");
+    let record = ir.geometry.pcurves.remove(position);
+    let PcurveGeometry::Line(line) = &record.geometry else {
+        panic!("a line pcurve");
+    };
+    let origin = line.origin().as_raw();
+    let mut uses = Vec::new();
+    for (half, [from, to]) in [("first", [0.0, PI]), ("second", [PI, TAU])] {
+        let id =
+            PcurveId::mint(format!("test:band:pcurve#{key}-{half}")).expect("identity grammar");
+        let at = |turned: f64| Point2::new(origin.u + turned, origin.v);
+        let nurbs = PcurveNurbs::from_lanes(
+            1,
+            vec![from, from, to, to],
+            vec![at(from), at(to)],
+            None,
+            false,
+        )
+        .expect("half a ring");
+        uses.push(PcurveUse {
+            pcurve: id.clone(),
+            isoparametric: None,
+            parameter_range: None,
+        });
+        ir.geometry.pcurves.push(Pcurve {
+            id,
+            geometry: PcurveGeometry::Nurbs { nurbs },
+            metadata: record.metadata.clone(),
+        });
+    }
+    let coedge = ir
+        .geometry
+        .coedges
+        .iter_mut()
+        .find(|coedge| coedge.id.as_str() == format!("test:band:coedge#{key}"))
+        .expect("the ring coedge");
+    coedge.pcurves = uses;
     listed_in_arena_order(ir)
 }
 
@@ -204,8 +256,7 @@ fn a_band_whose_ring_uses_state_intervals_is_written_on_its_band() {
 }
 
 /// Rings whose uses state intervals run those intervals' way, also where
-/// their pcurves start an eighth of a turn before their vertices, so that
-/// the images of their pcurves leave their directions open: no band is
+/// their pcurves start an eighth of a turn before their vertices: no band is
 /// assumed.
 #[test]
 fn a_ring_use_interval_decides_the_ring_direction() {
@@ -249,8 +300,8 @@ fn a_band_whose_rings_run_the_same_way_is_not_written() {
     assert_band_undecided("same way", &ir, SAME_SIDE);
 }
 
-/// A band whose ring pcurves start an eighth of a turn before their
-/// vertices run no decided way along their coedges: it is written on the
+/// A band whose rings are each two pcurves without an interval run no
+/// decided way along their coedges: it is written on the
 /// band between the stated latitudes of its rings, with a warning that
 /// names the face and both rings.
 #[test]
@@ -270,18 +321,10 @@ fn a_band_whose_ring_direction_is_not_decided_is_written_on_its_stated_band() {
     );
 }
 
-/// The test band whose ring pcurves start an eighth of a turn before their
-/// vertices, so that their directions are not decided.
+/// The test band whose ring directions are not decided.
 fn undecided_band() -> CadIr {
-    let ir = band_between(torus(), ring(0.0), ring(FRAC_PI_2), false);
-    with_ring_lines(
-        ir,
-        [
-            Point2::new(-PI / 4.0, 0.0),
-            Point2::new(-PI / 4.0, FRAC_PI_2),
-        ],
-        [None, None],
-    )
+    let ir = stated_band(0.0, FRAC_PI_2, [0.0, FRAC_PI_2], false);
+    with_ring_halves(with_ring_halves(ir, "low"), "high")
 }
 
 /// `ir` with a copy of each face, loop, coedge, edge, vertex, point, curve,
@@ -414,10 +457,11 @@ fn one_decided_ring_decides_the_band() {
         ir,
         [
             Point2::new(-PI / 4.0, 0.0),
-            Point2::new(-PI / 4.0, FRAC_PI_2 - TAU),
+            Point2::new(0.0, FRAC_PI_2 - TAU),
         ],
         [Some([0.0, TAU]), None],
     );
+    let ir = with_ring_halves(ir, "high");
     let (decoded, losses) = written(&ir);
     let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
     assert!(
@@ -451,12 +495,8 @@ fn a_reversed_face_on_the_same_rings_is_written_on_the_other_band() {
 /// the whole tube, and no band is assumed.
 #[test]
 fn two_undecided_rings_at_one_latitude_bound_the_whole_tube() {
-    let ir = band_between(torus(), ring(0.0), ring(0.0), false);
-    let ir = with_ring_lines(
-        ir,
-        [Point2::new(-PI / 4.0, 0.0), Point2::new(-PI / 4.0, 0.0)],
-        [None, None],
-    );
+    let ir = stated_band(0.0, 0.0, [0.0, 0.0], false);
+    let ir = with_ring_halves(with_ring_halves(ir, "low"), "high");
     let (decoded, losses) = written(&ir);
     let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
     assert!(

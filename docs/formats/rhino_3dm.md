@@ -4028,14 +4028,13 @@ The semantic writer runs each trim the way of its coedge, so that the trims of
 a loop meet end to start. Where the uses of a coedge state an interval, the
 trim runs as the interval does. A pcurve whose uses state no interval runs from
 its coedge's start, whatever interval its record states: such a use takes that
-interval in either direction. On an edge whose ends are two different vertices,
-it takes the direction in which the sum of the distances from the end images to
-the coedge's start and end vertices is less than half the sum in the other
-direction. On another edge, it takes the direction in which the image of the
-point an eighth of the pcurve's domain from its start lies at less than half
-the distance from the edge curve point an eighth of the edge's range from the
-end that the coedge leaves as from the point an eighth from the other end.
-Where neither direction is so decided, the trim runs as the pcurve does. A
+interval in either direction. A use whose record states none either takes the
+interval over which its image reaches the ends of the edge. On an edge whose
+ends are two different vertices, the use takes the direction in which the end
+images lie nearer the coedge's start and end vertices. On another edge, it takes
+the direction in which its image turns as the coedge does. Where neither
+direction is so decided, as for a use of one of several pcurves that reaches
+only a part of its edge, the trim runs as the pcurves do. A
 pcurve on a plane that runs against its coedge gives way to the projection of
 its edge.
 
