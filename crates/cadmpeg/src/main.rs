@@ -9,6 +9,7 @@ mod application;
 mod commands;
 mod design_diff;
 mod design_projection;
+mod digits;
 mod edit;
 mod input_format;
 mod inspect;

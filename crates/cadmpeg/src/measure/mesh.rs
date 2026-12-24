@@ -11,8 +11,8 @@ use cadmpeg_measure::Selection;
 use cadmpeg_tessellate::{FaceMesh, Options, Refusal, Tessellator};
 use serde::Serialize;
 
-use super::render::number;
 use super::surface_diff::{exhaustion_reason, faces_by_body};
+use crate::digits::number;
 
 /// `meshed`, `exhausted`, or `refused`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

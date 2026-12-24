@@ -16,6 +16,7 @@ mod dependents;
 mod document;
 mod features;
 mod fidelity;
+mod field_path;
 mod graph;
 mod group;
 mod history;
