@@ -264,14 +264,18 @@ pub(crate) fn decode(
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
         features::part_copy::resolve_bodies(&design_bodies, &mut ir, &mut body.losses);
         features::state_current_bodies(&mut ir);
+        let root_id = root_definition();
+        let display_targets = crate::display::Targets {
+            body_keys: &stored_bodies.keys,
+            face_node_ids: &face_node_ids,
+            design_bodies: &design_bodies,
+            root_definition: &root_id,
+        };
         let display_summary = crate::display::attach(
             ctx,
             &member,
             cluster.ok(),
-            &stored_bodies.keys,
-            &face_node_ids,
-            &design_bodies,
-            &root_definition(),
+            &display_targets,
             &mut ir,
             &mut body.losses,
         )?;

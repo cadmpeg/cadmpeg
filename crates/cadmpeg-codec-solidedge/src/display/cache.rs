@@ -368,12 +368,7 @@ fn read_f32(bytes: &[u8], at: usize) -> Result<f32, String> {
 }
 
 fn read_f64(bytes: &[u8], at: usize) -> Result<f64, String> {
-    let slice = bytes
-        .get(at..at.checked_add(8).ok_or("f64 offset overflow")?)
-        .ok_or_else(|| format!("truncated f64 at {at}"))?;
-    let mut buf = [0u8; 8];
-    buf.copy_from_slice(slice);
-    Ok(f64::from_le_bytes(buf))
+    View::f64_le_at(bytes, at).ok_or_else(|| format!("truncated f64 at {at}"))
 }
 
 #[cfg(test)]

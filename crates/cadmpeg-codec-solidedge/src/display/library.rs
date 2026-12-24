@@ -328,10 +328,13 @@ fn read_f32(bytes: &[u8], at: usize) -> Result<f32, String> {
 }
 
 fn decode_utf16le_trimmed(bytes: &[u8]) -> String {
-    let units = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
-    String::from_utf16_lossy(&units.collect::<Vec<_>>())
+    let mut units = Vec::with_capacity(bytes.len() / 2);
+    let mut at = 0usize;
+    while let Some(unit) = View::u16_le_at(bytes, at) {
+        units.push(unit);
+        at += 2;
+    }
+    String::from_utf16_lossy(&units)
         .trim_end_matches('\0')
         .trim()
         .to_owned()

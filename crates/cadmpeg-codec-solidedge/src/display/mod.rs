@@ -44,29 +44,41 @@ pub(crate) struct Summary {
     pub(crate) meshes_emitted: usize,
 }
 
+/// Decoded B-rep target maps passed into [`attach`].
+pub(crate) struct Targets<'a> {
+    pub(crate) body_keys: &'a BTreeMap<u32, BodyId>,
+    pub(crate) face_node_ids: &'a BTreeMap<BodyId, BTreeMap<u32, FaceId>>,
+    pub(crate) design_bodies: &'a [BodyId],
+    pub(crate) root_definition: &'a ProductDefinitionId,
+}
+
+struct StyleState {
+    style_map: BTreeMap<u32, AppearanceId>,
+    inline_styles: BTreeMap<u32, AppearanceId>,
+    bound_targets: BTreeSet<AppearanceTarget>,
+    assumed_inline_count: usize,
+    summary: Summary,
+}
+
 /// Transfer `Display/Styles/Library<n>`, `DefaultStyles`, `CLSID_JMPartOwner`
 /// body styles, and `Display/Cache<n>` stored display meshes into `ir`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn attach(
     ctx: &DecodeContext<'_>,
     member: &DocStreams<'_, '_>,
     cluster_view: Option<cadmpeg_core::decode::View<'_>>,
-    body_keys: &BTreeMap<u32, BodyId>,
-    face_node_ids: &BTreeMap<BodyId, BTreeMap<u32, FaceId>>,
-    design_bodies: &[BodyId],
-    root_definition: &ProductDefinitionId,
+    targets: &Targets<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<Summary, CodecError> {
     let mut summary = Summary::default();
-    let mut style_map = read_libraries(ctx, member, ir, losses, &mut summary)?;
+    let style_map = read_libraries(ctx, member, ir, losses, &mut summary)?;
     let default_styles = read_default_styles(ctx, member, losses)?;
     let explicit_styles = read_owner_styles(ctx, member, cluster_view)?.unwrap_or_default();
-    let design_set: BTreeSet<&BodyId> = design_bodies.iter().collect();
+    let design_set: BTreeSet<&BodyId> = targets.design_bodies.iter().collect();
     let mut bound_bodies: BTreeSet<BodyId> = BTreeSet::new();
 
     for (owner_id, style_key) in explicit_styles {
-        let Some(body_id) = body_keys.get(&owner_id) else {
+        let Some(body_id) = targets.body_keys.get(&owner_id) else {
             continue;
         };
         let Some(appearance_id) = style_map.get(&style_key) else {
@@ -120,36 +132,34 @@ pub(crate) fn attach(
         }
     }
 
-    let mut bound_targets: BTreeSet<AppearanceTarget> = BTreeSet::new();
-    let mut inline_styles: BTreeMap<u32, AppearanceId> = BTreeMap::new();
-    let mut assumed_inline_count = 0usize;
+    let mut state = StyleState {
+        style_map,
+        inline_styles: BTreeMap::new(),
+        bound_targets: BTreeSet::new(),
+        assumed_inline_count: 0,
+        summary,
+    };
     let caches = collect_caches(member);
     for (cache_name, source) in caches {
         attach_cache(
             ctx,
             member,
-            &cache_name,
-            source,
-            body_keys,
-            face_node_ids,
-            root_definition,
-            &mut style_map,
-            &mut inline_styles,
-            &mut bound_targets,
-            &mut assumed_inline_count,
-            &mut summary,
+            (&cache_name, source),
+            targets,
+            &mut state,
             ir,
             losses,
         )?;
     }
-    if assumed_inline_count > 0 {
+    if state.assumed_inline_count > 0 {
         losses.push(SolidEdgeLossCode::DisplayFaceStyleAssumed.note(format!(
-            "{assumed_inline_count} face style word(s) with prefix 0x4006 were decoded with \
-             assumed 4-bit OBGR channel order and opacity nibble"
+            "{} face style word(s) with prefix 0x4006 were decoded with assumed 4-bit OBGR \
+             channel order and opacity nibble",
+            state.assumed_inline_count
         )));
     }
 
-    Ok(summary)
+    Ok(state.summary)
 }
 
 fn read_libraries(
@@ -271,20 +281,12 @@ fn collect_caches<'s>(member: &DocStreams<'s, '_>) -> BTreeMap<String, CacheSour
     out
 }
 
-#[allow(clippy::too_many_arguments)]
 fn attach_cache(
     ctx: &DecodeContext<'_>,
     member: &DocStreams<'_, '_>,
-    cache_name: &str,
-    source: CacheSource<'_>,
-    body_keys: &BTreeMap<u32, BodyId>,
-    face_node_ids: &BTreeMap<BodyId, BTreeMap<u32, FaceId>>,
-    root_definition: &ProductDefinitionId,
-    style_map: &mut BTreeMap<u32, AppearanceId>,
-    inline_styles: &mut BTreeMap<u32, AppearanceId>,
-    bound_targets: &mut BTreeSet<AppearanceTarget>,
-    assumed_inline_count: &mut usize,
-    summary: &mut Summary,
+    (cache_name, source): (&str, CacheSource<'_>),
+    targets: &Targets<'_>,
+    state: &mut StyleState,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -534,7 +536,7 @@ fn attach_cache(
         owner_ids
             .iter()
             .next()
-            .and_then(|only| body_keys.get(only).cloned())
+            .and_then(|only| targets.body_keys.get(only).cloned())
     } else {
         None
     };
@@ -548,7 +550,7 @@ fn attach_cache(
         let mut group = TessellationTriangleGroup::new(Some(source_id.clone()), tris);
         let bound_face = matched_body
             .as_ref()
-            .and_then(|body| face_node_ids.get(body))
+            .and_then(|body| targets.face_node_ids.get(body))
             .and_then(|map| map.get(&face_num))
             .cloned();
         if let Some(face_id) = &bound_face {
@@ -567,7 +569,7 @@ fn attach_cache(
             faces: bound_faces.into_iter().collect(),
         },
         None => Meshed::Display {
-            definition: root_definition.clone(),
+            definition: targets.root_definition.clone(),
         },
     };
     if matched_body.is_none() {
@@ -618,22 +620,22 @@ fn attach_cache(
         }
     }
     ir.model.tessellations.push(tess);
-    summary.meshes_emitted += 1;
+    state.summary.meshes_emitted += 1;
 
     for (source_id, bound_face, style_word) in group_links {
         let Some(sw) = style_word else {
             continue;
         };
         let appearance_id = if (sw >> 24) == 0x80 {
-            style_map.get(&sw).cloned()
+            state.style_map.get(&sw).cloned()
         } else if (sw >> 16) == 0x4006 {
-            *assumed_inline_count += 1;
-            if let Some(existing) = inline_styles.get(&sw) {
+            state.assumed_inline_count += 1;
+            if let Some(existing) = state.inline_styles.get(&sw) {
                 Some(existing.clone())
             } else if let Some(app_id) = build_inline_appearance(sw, ir) {
-                inline_styles.insert(sw, app_id.clone());
-                style_map.entry(sw).or_insert_with(|| app_id.clone());
-                summary.styles_present = true;
+                state.inline_styles.insert(sw, app_id.clone());
+                state.style_map.entry(sw).or_insert_with(|| app_id.clone());
+                state.summary.styles_present = true;
                 Some(app_id)
             } else {
                 None
@@ -651,14 +653,14 @@ fn attach_cache(
                 group: source_id.clone(),
             },
         };
-        if bound_targets.insert(target.clone()) {
+        if state.bound_targets.insert(target.clone()) {
             push_binding(
                 ir,
                 face_binding_id(cache_name, &source_id),
                 target,
                 appearance_id,
             );
-            summary.styles_present = true;
+            state.summary.styles_present = true;
         }
     }
 
@@ -666,10 +668,7 @@ fn attach_cache(
 }
 
 fn pad_truncated_cfb(bytes: &[u8]) -> Option<Vec<u8>> {
-    if bytes.len() < 32 {
-        return None;
-    }
-    let shift = u16::from_le_bytes([bytes[30], bytes[31]]);
+    let shift = cadmpeg_core::decode::View::u16_le_at(bytes, 30)?;
     let sector_size = match shift {
         9 => 512usize,
         12 => 4096usize,
