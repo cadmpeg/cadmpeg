@@ -41,8 +41,8 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, Ordered, PickResolution, PickTarget, Picked, Picks, Selection,
-    SelectionRule, UnresolvedPick, UnresolvedPickReason, Witness,
+    Anchor, Keyed, MemberOrder, Members, Ordered, PickResolution, PickTarget, Picked, Picks,
+    Selection, SelectionRule, UnresolvedPick, UnresolvedPickReason, Witness,
 };
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::{
@@ -4775,6 +4775,7 @@ impl FeatureWalker<'_, '_> {
         let mut picks = members.as_slice().to_vec();
         let mut any = false;
         let mut new_marks = Vec::new();
+        let mut marked = Vec::new();
         for (index, pick) in picks.iter_mut().enumerate() {
             if stored.is_empty()
                 && expected == ExpectedKind::Body
@@ -4810,6 +4811,7 @@ impl FeatureWalker<'_, '_> {
                         field: format!("{path_prefix}.{index}.target"),
                         exactness,
                     });
+                    marked.push(index);
                     any = true;
                     continue;
                 }
@@ -4832,6 +4834,7 @@ impl FeatureWalker<'_, '_> {
                     field: format!("{path_prefix}.{index}.resolved"),
                     exactness,
                 });
+                marked.push(index);
                 continue;
             }
             if let Some(resolution) =
@@ -4874,6 +4877,12 @@ impl FeatureWalker<'_, '_> {
             }
         }
         if any {
+            let places = member_places::<O>(&picks);
+            for (mark, index) in new_marks.iter_mut().zip(marked) {
+                if let Some(name) = mark.field.strip_prefix(&format!("{path_prefix}.{index}.")) {
+                    mark.field = format!("{path_prefix}.{}.{name}", places[index]);
+                }
+            }
             if let Ok(rebuilt) = Members::new(picks) {
                 *members = rebuilt;
                 self.changed = true;
@@ -6637,6 +6646,19 @@ impl FeatureWalker<'_, '_> {
         }
         self.unresolved_reason(stored, record, ExpectedKind::Any)
     }
+}
+
+/// The position of each of `picks` in the member list that they make.
+fn member_places<O: MemberOrder>(picks: &[Picked]) -> Vec<usize> {
+    let mut order = (0..picks.len()).collect::<Vec<_>>();
+    if O::SORTED {
+        order.sort_by_key(|&index| picks[index].key());
+    }
+    let mut places = order.clone();
+    for (place, index) in order.into_iter().enumerate() {
+        places[index] = place;
+    }
+    places
 }
 
 /// The first vertex in pick order with more than two of the selected edges, and
