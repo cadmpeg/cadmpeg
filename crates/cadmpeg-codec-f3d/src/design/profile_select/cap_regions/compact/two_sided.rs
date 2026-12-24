@@ -35,14 +35,14 @@ fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Optio
     if matches!(sweep.start, TravelStart::Offset(_)) {
         return super::extent_interval(sweep).filter(on_planes);
     }
-    let TravelSides::Two(..) = &sweep.sides else {
+    let TravelSides::Two(first, second) = &sweep.sides else {
         return None;
     };
-    // From the plane of the profile the second side can run either way.
-    let [first, second] = sweep.heights()?;
-    if first == 0.0 || second == 0.0 {
+    if first.blind()? <= 0.0 || second.blind()? <= 0.0 {
         return None;
     }
+    // From the plane of the profile the second side can run either way.
+    let [first, second] = sweep.heights()?;
     let mut matching = [second, -second]
         .into_iter()
         .map(|second| (first.min(second), first.max(second)))
