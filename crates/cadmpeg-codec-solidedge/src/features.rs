@@ -1587,9 +1587,9 @@ fn expand_hole_groups(
             if last == entry.object {
                 last = *hole_ids.last().unwrap_or(&entry.object);
             }
-            if let (Some(limit), Some(current)) = (built_at_pass, built.as_mut()) {
+            if let (Some(limit), Some(current)) = (built_at_pass, built) {
                 if orig_idx < limit {
-                    *current = current.saturating_add(hole_ids.len());
+                    built = current.checked_add(hole_ids.len());
                 }
             }
             listed_ids.extend(hole_ids.iter().copied());
