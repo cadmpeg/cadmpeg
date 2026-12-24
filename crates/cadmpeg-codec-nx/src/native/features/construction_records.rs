@@ -35,25 +35,31 @@ use crate::container::Container;
 use crate::native::om::{ExpressionDeclaration, ParameterFormula};
 use crate::native::segments::SegmentBodyBinding;
 use crate::om::compact::LocatedCompactIndex;
-use crate::om::reference_index::PayloadIndexToken;
+use crate::om::reference_index::{PayloadIndexToken, ReferenceIndexToken};
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// One decoded entry of an ordered reference field: its index token, with any
-/// further value that the field states for it.
+/// One decoded entry of an ordered reference field: the index of its data
+/// block, with any further value that the field states for it.
 pub(super) trait ReferenceEntry: Copy {
-    fn index_token(self) -> PayloadIndexToken;
+    fn block_index(self) -> u32;
 }
 
 impl ReferenceEntry for PayloadIndexToken {
-    fn index_token(self) -> PayloadIndexToken {
-        self
+    fn block_index(self) -> u32 {
+        self.value()
     }
 }
 
 impl<T: Copy> ReferenceEntry for (PayloadIndexToken, T) {
-    fn index_token(self) -> PayloadIndexToken {
-        self.0
+    fn block_index(self) -> u32 {
+        self.0.value()
+    }
+}
+
+impl<T: Copy> ReferenceEntry for (ReferenceIndexToken, T) {
+    fn block_index(self) -> u32 {
+        self.0.value()
     }
 }
 
@@ -82,7 +88,7 @@ pub(super) fn resolved_feature_payload_references<E: ReferenceEntry>(
                 return Ok(());
             };
             for (ordinal, (token, source_offset)) in decoded.into_iter().enumerate() {
-                let data_block = unique_offset_data_block_id(&indexed, token.index_token().value());
+                let data_block = unique_offset_data_block_id(&indexed, token.block_index());
                 let section_key = section_key.to_owned();
 
                 references.push(ResolvedFeaturePayloadReference {

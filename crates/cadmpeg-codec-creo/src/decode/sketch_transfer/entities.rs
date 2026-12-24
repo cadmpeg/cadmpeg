@@ -26,7 +26,8 @@ use crate::decode::sketch_transfer::profiles::{
 };
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{Curve, CurveId};
+use cadmpeg_ir::geometry::Curve;
+use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 use std::collections::{BTreeMap, BTreeSet};
 
