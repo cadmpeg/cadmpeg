@@ -657,7 +657,11 @@ formula mean?
 **Known.** Section 17 of [solidedge.md](solidedge.md) describes the
 `Name Manager object` (owner tags `0` to `3`), `Double Value Object` units
 and flags, `CLSID_JDim` tail layout, and `Assoc subsystem Standard Relation
-implementation` (`0E` expressions and `0M` links). An older `Name Manager
+implementation` (`0E` expressions and `0M` links from `CLSID_JMembassy`
+objects). The payload layout and target resolution of `CLSID_JMembassy` objects
+referenced by `0M` relations remain unread; named variables driven by `0M`
+relations keep their cached literal value and emit
+`parameters.expression-unread`. An older `Name Manager
 object` form uses a different header/entry framing without the owner-tag
 word and emits `parameters.unread`. Further `CLSID_JDim` forms hold kind byte `9`, a non-zero `f64` inside the
 52-byte tail word-`2` block, a 28-byte zero tail, or an older body without

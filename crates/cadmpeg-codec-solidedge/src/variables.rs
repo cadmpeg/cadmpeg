@@ -7,6 +7,7 @@
 //! and `CLSID_JDim` (`JDim Object`), and equations in `Assoc subsystem
 //! Standard Relation implementation`.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -181,7 +182,7 @@ pub(crate) fn project(
             return Ok(());
         }
     };
-    let formulas = collect_formulas(ctx, cluster, types, losses);
+    let (formulas, external_links) = collect_formulas(ctx, cluster, types, losses);
     let kept = filter_entries(ctx, cluster, types, entries, losses);
     if kept.is_empty() {
         return Ok(());
@@ -238,6 +239,13 @@ pub(crate) fn project(
             Some(ValueKind::Quantity(q)) => Some(*q),
             _ => None,
         };
+        if let Some(&rel_id) = external_links.get(&item.entry.object_id) {
+            losses.push(SolidEdgeLossCode::ParameterExpressionUnread.note(format!(
+                "variable object {:#x} is driven by relation object {:#x} with a 0M external link; \
+                 the link is not transferred",
+                item.entry.object_id, rel_id
+            )));
+        }
         let expression = match formulas.get(&item.entry.object_id) {
             Some(formula) => {
                 build_formula_expression(formula, &by_oid, target_quantity, &dialect, losses)
@@ -386,14 +394,26 @@ fn filter_entries(
             }
         }
         let Some(object) = cluster.object(entry.object_id) else {
+            losses.push(SolidEdgeLossCode::ParametersUnread.note(format!(
+                "variable object {:#x} is missing from cluster 0; it is not transferred",
+                entry.object_id
+            )));
             continue;
         };
         let Some(class) = types.class_name(object.form, object.flags) else {
+            losses.push(SolidEdgeLossCode::ParametersUnread.note(format!(
+                "variable object {:#x} has no class in the type table; it is not transferred",
+                entry.object_id
+            )));
             continue;
         };
         let is_double = DOUBLE_CLASSES.contains(&class);
         let is_dim = DIMENSION_CLASSES.contains(&class);
         if !is_double && !is_dim {
+            losses.push(SolidEdgeLossCode::ParametersUnread.note(format!(
+                "variable object {:#x} has unsupported class {class}; it is not transferred",
+                entry.object_id
+            )));
             continue;
         }
         let trimmed = entry.name.trim();
@@ -414,6 +434,12 @@ fn filter_entries(
                         entry,
                         read: None,
                     });
+                } else {
+                    losses.push(SolidEdgeLossCode::ParametersUnread.note(format!(
+                        "variable object {:#x} duplicates an earlier variable name; it is not \
+                         transferred",
+                        entry.object_id
+                    )));
                 }
                 continue;
             }
@@ -435,6 +461,10 @@ fn filter_entries(
             }
         }
         if !seen_names.insert(trimmed.to_owned()) {
+            losses.push(SolidEdgeLossCode::ParametersUnread.note(format!(
+                "variable object {:#x} duplicates an earlier variable name; it is not transferred",
+                entry.object_id
+            )));
             continue;
         }
         let read = if is_double {
@@ -769,17 +799,40 @@ fn collect_formulas(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     losses: &mut Vec<LossNote>,
-) -> BTreeMap<u32, RelationFormula> {
+) -> (BTreeMap<u32, RelationFormula>, BTreeMap<u32, u32>) {
     let mut out = BTreeMap::new();
+    let mut external_links = BTreeMap::new();
     for object in cluster.objects() {
         if types.class_name(object.form, object.flags) != Some(ASSOC_RELATION_CLASS) {
             continue;
         }
         match parse_assoc_relation(ctx, object.bytes) {
-            Ok(Some(formula)) => {
-                out.entry(formula.output).or_insert(formula);
+            Ok(formula) if formula.text.starts_with("0M") => {
+                match external_links.entry(formula.output) {
+                    Entry::Vacant(slot) => {
+                        slot.insert(object.id);
+                    }
+                    Entry::Occupied(_) => {
+                        losses.push(SolidEdgeLossCode::ParameterExpressionUnread.note(format!(
+                            "relation object {:#x} duplicates an earlier 0M external link for \
+                         variable object {:#x}; it is not transferred",
+                            object.id, formula.output
+                        )));
+                    }
+                }
             }
-            Ok(None) => {}
+            Ok(formula) => match out.entry(formula.output) {
+                Entry::Vacant(slot) => {
+                    slot.insert(formula);
+                }
+                Entry::Occupied(_) => {
+                    losses.push(SolidEdgeLossCode::ParameterExpressionUnread.note(format!(
+                        "relation object {:#x} duplicates an earlier formula for variable object \
+                         {:#x}; it is not transferred",
+                        object.id, formula.output
+                    )));
+                }
+            },
             Err(()) => {
                 losses.push(SolidEdgeLossCode::ParameterExpressionUnread.note(format!(
                     "the relation object {:#x} does not read",
@@ -788,13 +841,10 @@ fn collect_formulas(
             }
         }
     }
-    out
+    (out, external_links)
 }
 
-fn parse_assoc_relation(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-) -> Result<Option<RelationFormula>, ()> {
+fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<RelationFormula, ()> {
     let sig_len = View::u32_le_at(bytes, assoc_relation_header::SIG_LEN)
         .and_then(|v| usize::try_from(v).ok())
         .ok_or(())?;
@@ -867,17 +917,14 @@ fn parse_assoc_relation(
     let text = ctx
         .utf16le_text(text_bytes, units, false, "Solid Edge relation formula")
         .map_err(|_| ())?;
-    if text.starts_with("0M") {
-        return Ok(None);
-    }
-    if !text.starts_with("0E") && !text.starts_with("1E") {
+    if !text.starts_with("0E") && !text.starts_with("1E") && !text.starts_with("0M") {
         return Err(());
     }
-    Ok(Some(RelationFormula {
+    Ok(RelationFormula {
         output: output.ok_or(())?,
         inputs,
         text,
-    }))
+    })
 }
 
 fn significant(value: f64) -> Option<f64> {

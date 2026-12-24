@@ -31,6 +31,8 @@ use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, SpaceMap, TypeTable};
 use crate::test_support::{decode, profile_run_document, square, ProfileFrame, Slot};
 
+mod loss_reporting;
+
 const EPS_VAL: f64 = 1e-9;
 
 fn push_utf16(out: &mut Vec<u8>, text: &str) {
@@ -321,9 +323,21 @@ fn filters_system_groups_shadows_and_enums_and_emits_neutral_formulas() {
         (3, 42, assoc_payload(&[(0x4000, 21), (0x8000, 20)], "0M$1")),
     ];
     let (ir, losses) = run_cluster_project(&classes, &objects);
-    assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|l| l.code == SolidEdgeLossCode::ParameterExpressionUnread.note("").code)
+            .count(),
+        1,
+        "unexpected losses: {losses:?}"
+    );
     assert_eq!(ir.design.parameters.len(), 6);
     assert_eq!(neutral_errors(&ir), Vec::<String>::new());
+
+    let width_param = param_named(&ir, "width");
+    let (width_text, width_refs) = printed_neutral(width_param);
+    assert_eq!(width_text, "0.05[m]");
+    assert!(width_refs.is_empty());
 
     let sm = param_named(&ir, "SmThickness");
     assert_eq!(sm.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
