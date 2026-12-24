@@ -1648,8 +1648,12 @@ carrier itself when the placed carrier keeps the parameterization of the
 replica: an analytic curve or surface under a proper rigid motion, and a NURBS
 carrier, a polyline or a point under any placement the writer admits. In
 parameter space, a line or NURBS pcurve is placed under any affine map and a
-conic pcurve under a proper rigid motion. Every other similarity is written
-as a `CURVE_REPLICA` or `SURFACE_REPLICA` over the written basis. The half-turn
+conic pcurve under a proper rigid motion. A circle or ellipse pcurve under
+another placement, and a pcurve `C + A cos t + B sin t` that is neither, are
+written as the exact rational quadratic `B_SPLINE_CURVE_WITH_KNOTS` over the
+parameter range of the use, with at most a quarter turn in a span. Every other
+similarity is written as a `CURVE_REPLICA` or `SURFACE_REPLICA` over the
+written basis. The half-turn
 of a reversed cone chart is a proper rigid motion and follows the same rule.
 `CARTESIAN_TRANSFORMATION_OPERATOR_3D` states a similarity only. A procedural
 replica under another transform is written as its solved carrier, charged
@@ -2276,9 +2280,17 @@ same-direction invariants. CADIR does not claim global pcurve fidelity for
 these relations.
 Strict decode does not refuse this warning, because the relation transfers the
 source data with its verification status. A finite sample set can miss a
-divergent interval or a lower-residual basin. A stale
-finite trim therefore keeps a recovered interval only on the coedge use, and an
-unbounded candidate uses the same witness rule.
+divergent interval or a lower-residual basin. A stale finite trim therefore
+keeps a recovered interval only on the coedge use, and an unbounded candidate
+uses the same witness rule. The coedge use also states the recovered interval
+of an untrimmed carrier when the ends of the carrier's knot domain, in the
+`curve_3d` direction, miss the vertices by more than that bound. A stated
+interval ends at the parameters nearest to the two vertices. It runs in the
+direction of the coedge use, from the start of the use to its end, so a use
+against `curve_3d` states the interval of the edge from its second value to its
+first. When both ends of the domain have one model point, an endpoint there
+takes the end of the domain for which the interval passes the middle of the
+edge. An edge that runs across that point states no interval.
 
 Endpoint search failure or an endpoint residual outside the bound omits the
 optional relation and reports `topology.pcurve-endpoints-discontinuous`.
@@ -2346,11 +2358,11 @@ as a void, and reports
 `topology.region-shell-order-assumed`.
 
 CADIR export decision: a face whose every loop is one edge used forward and
-reversed, where the two coedges carry equal pcurves on one parameter range,
-encloses no (u, v) area. An `ADVANCED_FACE` with that bound is not a valid
-face, so the writer omits the face with `topology.face-zero-area-omitted`, and a
-shell whose every face is such a face with it. Neither counts as lost shell or
-region topology.
+reversed, where the two coedges carry equal pcurves over one parameter interval,
+each in its own direction, encloses no (u, v) area. An `ADVANCED_FACE` with that
+bound is not a valid face, so the writer omits the face with
+`topology.face-zero-area-omitted`, and a shell whose every face is such a face
+with it. Neither counts as lost shell or region topology.
 The face stays in the IR. A seam loop whose two pcurves differ, such as a
 full turn of a cylinder, keeps its face.
 

@@ -6065,7 +6065,7 @@ fn point_on_nurbs_surface(
         return Ok(false);
     }
     let distance = surface_membership::nurbs_surface_witness_distance(ctx, surface, point)?;
-    Ok(distance.is_some_and(|distance| distance <= NURBS_SURFACE_MEMBERSHIP_TOLERANCE))
+    Ok(distance.is_some_and(|distance| distance <= surface_membership::membership_reach(point)))
 }
 
 fn invariant_face_carrier_bindings(

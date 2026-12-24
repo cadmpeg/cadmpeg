@@ -84,7 +84,10 @@ mod bezier;
 pub(crate) mod composition_bounds;
 mod contact_track;
 mod depth;
+pub mod end_order;
 mod fast_nurbs;
+/// Nearest-point search on a curve or surface from a seed.
+pub mod foot;
 mod model_surface_point;
 mod near_point;
 pub mod nurbs_projection;
@@ -125,7 +128,6 @@ const DEFAULT_NURBS_SURFACE_INVERSION_WORK: usize = 1_000_000;
 
 const EPS_EVAL_SPATIAL_POINTS_ARE_REFLECTIONS_E12: f64 = 1.0e-12;
 const EPS_EVAL_SPATIAL_POINTS_ARE_REFLECTIONS_E9: f64 = 1.0e-9;
-const EPS_EVAL_REFINE_NURBS_SURFACE_PARAMETERS_E12: f64 = 1.0e-12;
 const EPS_EVAL_MODEL_CURVE_PARAMETER_NEAR_POINT_WITH_TOLERANCE_E12: f64 = 1.0e-12;
 const EPS_EVAL_SWEEP_PROFILE_FRAME_ALIGNMENT_E9: f64 = 1.0e-9;
 
@@ -3086,6 +3088,18 @@ impl SurfacePartials<FinitePoint3, FiniteVector3> {
             du: self.du.get(),
             dv: self.dv.get(),
         }
+    }
+
+    /// The derivative of the point as the parameters move along `direction`:
+    /// the tangent of a pcurve lifted through the surface. A derivative past
+    /// the finite range has no value.
+    #[must_use]
+    pub fn along(self, direction: FinitePoint2) -> Option<FiniteVector3> {
+        FiniteVector3::new(Vector3::new(
+            self.du.x * direction.u + self.dv.x * direction.v,
+            self.du.y * direction.u + self.dv.y * direction.v,
+            self.du.z * direction.u + self.dv.z * direction.v,
+        ))
     }
 }
 

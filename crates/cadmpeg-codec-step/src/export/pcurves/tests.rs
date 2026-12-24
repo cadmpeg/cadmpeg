@@ -577,9 +577,91 @@ fn spline_pcurve_uses_the_active_edge_interval_at_a_tolerant_vertex() {
     }
 }
 
+/// A use of a closed edge is directed by a point inside its interval: a pcurve
+/// that runs around its circle against the edge curve takes the opposite
+/// interval, whichever way the use states it.
 #[test]
-fn a_closed_edge_directs_only_an_increasing_use_interval() {
+fn a_closed_edge_directs_a_use_interval_by_a_point_inside_it() {
+    use cadmpeg_ir::geometry::pcurve::CirclePcurve;
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    let (mut ir, _, surface, mut edge) = cube_edge_with_pcurve(0.0, 1.0);
+    let frame = match ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|carrier| carrier.id.as_str() == surface)
+        .and_then(|carrier| carrier.geometry.solved())
+    {
+        Some(SolvedSurfaceGeometry::Plane(plane)) => *plane,
+        other => panic!("the face lies on a plane, not on {other:?}"),
+    };
+    let radius = 2.0;
+    let circle = CircleCurve::new(
+        frame.origin(),
+        *frame.frame(),
+        cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap(),
+    );
+    let ends = edge.ends.as_mut().unwrap();
+    ends.end = ends.start.clone();
+    let start = ends.start.clone();
+    edge.set_param_range(Some(ParameterInterval::new([0.0, TAU]).unwrap()));
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|curve| Some(&curve.id) == edge.curve())
+        .unwrap()
+        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle));
+    let point = ir
+        .geometry
+        .vertices
+        .iter()
+        .find(|vertex| vertex.id == start)
+        .unwrap()
+        .point
+        .clone();
+    let on_circle = frame.point(Point2::new(radius, 0.0));
+    ir.geometry
+        .points
+        .iter_mut()
+        .find(|stored| stored.id == point)
+        .unwrap()
+        .set_position(cadmpeg_ir::units::FinitePoint3::new(on_circle).unwrap());
+    ir.geometry.edges[0] = edge.clone();
+    let builder = super::super::Builder::new(
+        &ir,
+        crate::StepSchema::Ap214,
+        HashSet::new(),
+        crate::test_support::write_context(),
+    )
+    .unwrap();
+    for (v_axis, expected) in [(1.0, [0.0, TAU]), (-1.0, [TAU, 0.0])] {
+        let pcurve = PcurveGeometry::Circle(
+            CirclePcurve::try_new(
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(0.0, v_axis),
+                radius,
+            )
+            .unwrap(),
+        );
+        for stored in [[0.0, TAU], [TAU, 0.0]] {
+            let directed = builder
+                .directed_use_range(
+                    &pcurve,
+                    Some(DirectedParameterRange::new(stored).unwrap()),
+                    &surface,
+                    &edge,
+                )
+                .unwrap();
+            assert_eq!(directed, Some(expected), "v axis {v_axis}, use {stored:?}");
+        }
+    }
+}
+
+#[test]
+fn a_closed_edge_without_an_interval_directs_only_an_increasing_use_interval() {
     let (mut ir, pcurve, surface, mut edge) = cube_edge_with_pcurve(0.0, 0.0);
+    edge.set_param_range(None);
     edge.ends.as_mut().unwrap().end = edge.ends.as_ref().unwrap().start.clone();
     ir.geometry.edges[0] = edge.clone();
     let builder = super::super::Builder::new(
@@ -769,6 +851,42 @@ fn reflected_conics_lower_to_exact_rational_splines() {
         super::lower_placed_conic(&turned, None),
         Cow::Borrowed(_)
     ));
+}
+
+/// STEP has no record for `center + a cos t + b sin t` with skew axes.
+#[test]
+fn a_harmonic_pcurve_lowers_to_its_rational_spline() {
+    use cadmpeg_ir::geometry::pcurve::HarmonicPcurve;
+    use std::f64::consts::FRAC_PI_2;
+
+    let harmonic = PcurveGeometry::Harmonic(
+        HarmonicPcurve::try_new(
+            Point2::new(1.0, 2.0),
+            Point2::new(3.0, 1.0),
+            Point2::new(0.5, 2.0),
+        )
+        .unwrap(),
+    );
+    let lowered = super::lower_placed_conic(
+        &harmonic,
+        Some(DirectedParameterRange::new([3.0 * FRAC_PI_2, FRAC_PI_2]).unwrap()),
+    );
+    let PcurveGeometry::Nurbs { nurbs } = lowered.as_ref() else {
+        panic!("a harmonic pcurve lowers to a spline");
+    };
+    assert_eq!(nurbs.pole_rows().count(), 5);
+    for angle in [FRAC_PI_2, 2.0 * FRAC_PI_2, 3.0 * FRAC_PI_2] {
+        let [expected, actual] = [&harmonic, lowered.as_ref()].map(|geometry| {
+            cadmpeg_ir::eval::decode::pcurve_uv(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                geometry,
+                angle,
+            )
+            .unwrap()
+        });
+        assert!((expected.u - actual.u).abs() < EPS_KNOT);
+        assert!((expected.v - actual.v).abs() < EPS_KNOT);
+    }
 }
 
 #[test]

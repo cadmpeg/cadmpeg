@@ -5,8 +5,10 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{work_units, WorkBudget};
+use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::geometry::periods::{joint, LoopWalk};
-use cadmpeg_ir::math::planar;
+use cadmpeg_ir::math::{planar, Point3};
+use cadmpeg_ir::topology::Sense;
 
 use super::eval::{bspline_surface_point, curve_ends, curve_interval, curve_point, distance};
 use super::model::{CurveGeometry, ExactModel, Face, SurfaceGeometry, Vec2, Vec3};
@@ -28,15 +30,6 @@ pub(crate) enum PcurveSlot {
     Native,
     /// Secondary pcurve in the domain of the embedded B-spline.
     Secondary,
-}
-
-/// Coedge sense relative to its edge curve (§8.17).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Sense {
-    /// The pcurve start maps to the edge start.
-    Forward,
-    /// The pcurve start maps to the edge end.
-    Reversed,
 }
 
 /// Geometry of one coedge, resolved against its face.
@@ -159,27 +152,21 @@ fn sense_from_ends(
     probe: Option<Vec3>,
     edge: &CurveGeometry<3>,
 ) -> (Sense, f64) {
-    let [start, end] = ends;
-    let [edge_start, edge_end] = edge_ends;
-    let forward = distance(start, edge_start).max(distance(end, edge_end));
-    let reversed = distance(start, edge_end).max(distance(end, edge_start));
-    if forward <= ENDPOINT_TOLERANCE && reversed <= ENDPOINT_TOLERANCE {
-        let interior = probe
+    let misses = EndMisses::new(ends.map(Point3::from), edge_ends.map(Point3::from));
+    let sense = if misses.within(ENDPOINT_TOLERANCE) == Some(EndOrder::Either) {
+        probe
             .zip(curve_interval(edge))
             .and_then(|(probe, [low, high])| {
                 let early = curve_point(edge, low + (high - low) * CLOSED_EDGE_PROBE)?;
                 let late = curve_point(edge, high - (high - low) * CLOSED_EDGE_PROBE)?;
-                Some(distance(probe, early) <= distance(probe, late))
-            });
-        return match interior {
-            Some(false) => (Sense::Reversed, reversed),
-            _ => (Sense::Forward, forward),
-        };
-    }
-    if forward <= reversed {
-        (Sense::Forward, forward)
+                sense_from_inside(probe.into(), [early.into(), late.into()])
+            })
     } else {
-        (Sense::Reversed, reversed)
+        misses.nearer()
+    };
+    match sense {
+        Some(Sense::Reversed) => (Sense::Reversed, misses.against),
+        Some(Sense::Forward) | None => (Sense::Forward, misses.along),
     }
 }
 

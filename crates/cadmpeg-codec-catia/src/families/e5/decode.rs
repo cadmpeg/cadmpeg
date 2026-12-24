@@ -14,6 +14,7 @@ type E5CurvePlans<'a> = (
 
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
@@ -1176,9 +1177,10 @@ fn e5_face_meets_vertices(
         else {
             return Ok(false);
         };
-        let forward = endpoints[0].distance(start).max(endpoints[1].distance(end));
-        let reverse = endpoints[0].distance(end).max(endpoints[1].distance(start));
-        if forward.min(reverse) > site.tolerance {
+        if EndMisses::new(endpoints, site.ends)
+            .within(site.tolerance)
+            .is_none()
+        {
             return Ok(false);
         }
     }
@@ -3302,10 +3304,10 @@ fn e5_occurrence_range(
         else {
             return Ok(None);
         };
-        let [start, end] = site.ends;
-        let forward = endpoints[0].distance(start).max(endpoints[1].distance(end));
-        let reverse = endpoints[0].distance(end).max(endpoints[1].distance(start));
-        if forward.min(reverse) <= site.tolerance {
+        if EndMisses::new(endpoints, site.ends)
+            .within(site.tolerance)
+            .is_some()
+        {
             return Ok(Some(native));
         }
     }

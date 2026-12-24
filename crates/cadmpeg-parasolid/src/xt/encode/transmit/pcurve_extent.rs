@@ -20,6 +20,7 @@ use std::f64::consts::TAU;
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::{Curve, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -27,7 +28,6 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, LoopId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, IncreasingParameterInterval, Sense, Vertex};
 
-use super::harmonic_pcurve_axes;
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 /// The model records a use interval reads.
@@ -127,10 +127,9 @@ impl<'a> ExtentModel<'a> {
             ) else {
                 return Ok(false);
             };
-            Ok((Point3::distance(first, start) <= allowance
-                && Point3::distance(second, end) <= allowance)
-                || (Point3::distance(first, end) <= allowance
-                    && Point3::distance(second, start) <= allowance))
+            Ok(EndMisses::new([first, second], [start, end])
+                .within(allowance)
+                .is_some())
         };
         if let EdgeCarrier::Bounded(_, interval) = &edge.carrier {
             if let Some(interval) = ascending(interval.endpoints()) {
@@ -393,11 +392,11 @@ fn vertex_parameter(
             }
             nearest.map(|(parameter, _)| parameter)
         }
-        harmonic => harmonic_pcurve_axes(harmonic).map(|(center, [cosine, sine])| {
-            let offset = [uv.u - center[0], uv.v - center[1]];
-            let determinant = cosine[0] * sine[1] - sine[0] * cosine[1];
-            let cos = (offset[0] * sine[1] - sine[0] * offset[1]) / determinant;
-            let sin = (cosine[0] * offset[1] - offset[0] * cosine[1]) / determinant;
+        harmonic => harmonic.harmonic_axes().map(|[center, cosine, sine]| {
+            let offset = [uv.u - center.u, uv.v - center.v];
+            let determinant = cosine.u * sine.v - sine.u * cosine.v;
+            let cos = (offset[0] * sine.v - sine.u * offset[1]) / determinant;
+            let sin = (cosine.u * offset[1] - offset[0] * cosine.v) / determinant;
             sin.atan2(cos)
         }),
     };

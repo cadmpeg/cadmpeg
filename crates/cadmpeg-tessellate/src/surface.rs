@@ -11,6 +11,7 @@ use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::compare::floats_agree;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::model_curve_interval;
+use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::{
     analytic_surface_parameters_solved, finite_or_refusal, model_curve_point_by_id,
     nurbs_domain_knots, nurbs_surface_isocurve, nurbs_surface_parameter_near_point,
@@ -24,6 +25,8 @@ use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use crate::face::Refusal;
 use crate::plane::{angle, cross, distance, dot, length, scaled, sub, Uv};
@@ -44,8 +47,8 @@ const SEEDED_MISS_RATIO: f64 = 1e-3;
 const DENSE_GRID: u16 = 64;
 /// Gauss-Newton steps of one point projection.
 const PROJECTION_STEPS: usize = 32;
-/// Relative step size at which a projection stops.
-const PROJECTION_CONVERGED: f64 = 1e-13;
+/// Trials of one step of a point projection: the full step and its halvings.
+const PROJECTION_TRIALS: usize = 8;
 /// Grid steps per parameter of the search that seeds a projection.
 const SEED_GRID: u8 = 16;
 /// Share of a face's parameter span across which finite-difference curvature
@@ -101,6 +104,17 @@ pub(crate) struct Carrier<'t, 'ir> {
     points: RefCell<HashMap<[u64; 2], Option<Point3>, FastBuildHasher>>,
     /// Surface partials already evaluated, by the bits of their parameters.
     partials: RefCell<HashMap<[u64; 2], Option<SurfacePartials>, FastBuildHasher>>,
+}
+
+/// `partials` for a point projection, absent where a lane is not finite.
+fn foot_jet(partials: SurfacePartials) -> Option<FootJet<2>> {
+    Some(FootJet {
+        point: FinitePoint3::new(partials.point)?,
+        partials: Some([
+            FiniteVector3::new(partials.du)?,
+            FiniteVector3::new(partials.dv)?,
+        ]),
+    })
 }
 
 /// The cache key of the parameters `uv`.
@@ -746,48 +760,35 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         Ok(best.map(|(_, uv)| uv))
     }
 
-    /// The parameters of the surface point nearest `point` by Gauss-Newton
-    /// steps from `seed`.
+    /// The parameters of the surface point nearest `point` that a search from
+    /// `seed` finds.
     pub(crate) fn project(&self, point: Point3, seed: Uv) -> Result<Option<Uv>, Refusal> {
-        let mut uv = seed;
-        for _ in 0..PROJECTION_STEPS {
-            let Some(partials) = self.partials(uv)? else {
-                return Ok(None);
-            };
-            let residual = sub(point, partials.point);
-            let (a, b, c) = (
-                dot(partials.du, partials.du),
-                dot(partials.du, partials.dv),
-                dot(partials.dv, partials.dv),
-            );
-            let (r1, r2) = (dot(partials.du, residual), dot(partials.dv, residual));
-            let determinant = a * c - b * b;
-            if !(determinant.is_finite() && determinant > 0.0) {
-                return Ok(Some(uv));
-            }
-            let step = [
-                (c * r1 - b * r2) / determinant,
-                (a * r2 - b * r1) / determinant,
-            ];
-            uv = [uv[0] + step[0], uv[1] + step[1]];
-            if let Some(domain) = self.domain {
-                for axis in 0..2 {
-                    if self.periods[axis].is_none() {
-                        uv[axis] = uv[axis].clamp(domain[axis][0], domain[axis][1]);
-                    }
-                }
-            } else if let Some(sweep) = self.sweep {
-                let axis = sweep.directrix_axis();
-                if self.periods[axis].is_none() {
-                    uv[axis] = uv[axis].clamp(sweep.domain[0], sweep.domain[1]);
-                }
-            }
-            let scale = uv[0].abs().max(uv[1].abs()).max(1.0);
-            if step[0].abs().max(step[1].abs()) <= PROJECTION_CONVERGED * scale {
-                break;
-            }
+        let [Some(u), Some(v)] = seed.map(FiniteReal::new) else {
+            return Ok(None);
+        };
+        let search = FootSearch {
+            axes: [self.foot_axis(0), self.foot_axis(1)],
+            steps: PROJECTION_STEPS,
+            trials: PROJECTION_TRIALS,
+            reach: 0.0,
+        };
+        let foot = surface_foot(&search, point, [u, v], |[u, v]| {
+            Ok::<_, Refusal>(self.partials([u.get(), v.get()])?.and_then(foot_jet))
+        })?;
+        Ok(foot.map(|foot| foot.parameters.map(FiniteReal::get)))
+    }
+
+    /// The bounds of a projection along parameter `axis`.
+    fn foot_axis(&self, axis: usize) -> FootAxis {
+        if self.periods[axis].is_some() {
+            return FootAxis::Free;
         }
-        Ok(Some(uv))
+        let bounds = match (self.domain, self.sweep) {
+            (Some(domain), _) => Some(domain[axis]),
+            (None, Some(sweep)) if sweep.directrix_axis() == axis => Some(sweep.domain),
+            _ => None,
+        };
+        bounds.map_or(FootAxis::Free, FootAxis::between)
     }
 
     /// The distance from `point` to the surface, measured from a projection

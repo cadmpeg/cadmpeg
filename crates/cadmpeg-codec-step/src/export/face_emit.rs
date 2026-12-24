@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses};
 use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, SphereSurface};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -23,6 +24,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId};
 use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::{
     Body, ChildLists, Coedge, Edge, Face, Loop, LoopBoundary, LoopBoundaryRole, Point, Sense,
@@ -47,6 +49,9 @@ use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 
 /// The least clearance gain that moves an elliptical cone net's section start.
 const START_CLEARANCE_GAIN: f64 = 1.0e-12;
+/// Fraction of a closed edge at which a point of a pcurve use is compared with
+/// the edge curve to tell the direction of the use.
+const CLOSED_EDGE_PROBE: f64 = 1.0 / 64.0;
 
 /// The height within which a face's end states the apex of an elliptical cone.
 const APEX_HEIGHT_ROUNDING: f64 = 1.0e-9;
@@ -429,15 +434,50 @@ impl<'a> ModelTables<'a> {
         let (Some(at_first), Some(at_second)) = (lift(first)?, lift(second)?) else {
             return Ok(None);
         };
-        let forward = at_first.distance(start).max(at_second.distance(end));
-        let backward = at_first.distance(end).max(at_second.distance(start));
-        Ok(if forward < backward {
-            Some([first, second])
-        } else if backward < forward {
-            Some([second, first])
-        } else {
-            (first <= second).then_some([first, second])
+        let along_edge = match EndMisses::new([at_first, at_second], [start, end]).nearer() {
+            Some(sense) => Some(sense),
+            None => {
+                let inside = lift(first + (second - first) * CLOSED_EDGE_PROBE)?;
+                match (inside, self.edge_probes(context, edge)?) {
+                    (Some(inside), Some(probes)) => sense_from_inside(inside, probes),
+                    _ => None,
+                }
+            }
+        };
+        Ok(match along_edge {
+            Some(Sense::Forward) => Some([first, second]),
+            Some(Sense::Reversed) => Some([second, first]),
+            None => (first <= second).then_some([first, second]),
         })
+    }
+
+    /// The points of the edge curve [`CLOSED_EDGE_PROBE`] of the edge interval
+    /// from its start and from its end.
+    fn edge_probes(
+        &self,
+        context: &DecodeContext<'_>,
+        edge: &Edge,
+    ) -> Result<Option<[Point3; 2]>, ResourceLimit> {
+        let (Some(curve), Some(range)) = (
+            edge.curve()
+                .and_then(|curve| self.curves.get(curve.as_str())),
+            edge.param_range(),
+        ) else {
+            return Ok(None);
+        };
+        let [start, end] = range.get();
+        let at = |parameter: f64| {
+            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(context),
+                &curve.geometry,
+                parameter,
+            ))
+            .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
+        };
+        let step = (end - start) * CLOSED_EDGE_PROBE;
+        Ok(at(start + step)?
+            .zip(at(end - step)?)
+            .map(<[Point3; 2]>::from))
     }
 
     pub(super) fn precompute_directed_ranges_with(
@@ -1433,7 +1473,12 @@ fn encloses_no_area(tables: &ModelTables<'_>, face: &Face) -> bool {
         else {
             return false;
         };
-        if first_use.parameter_range != second_use.parameter_range {
+        // Each use states the interval in its own direction.
+        if first_use.parameter_range
+            != second_use
+                .parameter_range
+                .map(DirectedParameterRange::reversed)
+        {
             return false;
         }
         let (Some(first_curve), Some(second_curve)) = (

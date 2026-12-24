@@ -266,7 +266,7 @@ pub(super) fn infer_edge_parameter_ranges(
         // degeneracy where no angle exists.
         let start_offset = conic_irreducible_offset(solved, start, tolerance);
         let end_offset = conic_irreducible_offset(solved, end, tolerance);
-        let Some(parameters) = vertex_parameters(
+        let Some(range) = directed_curve_range(
             ctx,
             &model_index,
             curve,
@@ -274,13 +274,9 @@ pub(super) fn infer_edge_parameter_ranges(
                 (start, tolerance + start_offset.unwrap_or(0.0)),
                 (end, tolerance + end_offset.unwrap_or(0.0)),
             ],
+            ends.start == ends.end,
         )?
         else {
-            continue;
-        };
-        let closed = ends.start == ends.end;
-        let period = model_curve_period(&model_index, curve);
-        let Some(range) = edge_parameter_range(period, parameters, closed) else {
             continue;
         };
         // Report only what the document's own accuracy does not already cover:
@@ -382,6 +378,26 @@ fn conic_irreducible_offset(
     }
     let offset = (in_plane - radius).hypot(along_axis);
     offset.is_finite().then_some(offset)
+}
+
+/// The interval on `curve` that runs along its parameter from the first to the
+/// second of `ends`, each a point met within the distance next to it. `closed`
+/// where both ends are one vertex.
+pub(super) fn directed_curve_range(
+    ctx: &DecodeContext<'_>,
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    curve: &CurveId,
+    ends: [(Point3, f64); 2],
+    closed: bool,
+) -> Result<Option<[f64; 2]>, CodecError> {
+    let Some(parameters) = vertex_parameters(ctx, index, curve, ends)? else {
+        return Ok(None);
+    };
+    Ok(edge_parameter_range(
+        model_curve_period(index, curve),
+        parameters,
+        closed,
+    ))
 }
 
 /// The range of an edge between the `parameters` of its start and its end on a

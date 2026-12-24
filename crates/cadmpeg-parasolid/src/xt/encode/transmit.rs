@@ -14,6 +14,7 @@
 //! family. A model shape with no transmit record returns
 //! [`CodecError::NotImplemented`].
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::construction::{NoConeRecord, NoRecord, SurfaceCurveRecord, SurfaceRecord};
@@ -28,8 +29,9 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::nurbs::arc::{parabola_poles, RationalArc};
-use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
+use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::geometry::surface_payloads::{
     AxisRevolutionSurfaceConstruction, LinearSweepSurfaceConstruction, OffsetSurfaceConstruction,
 };
@@ -196,8 +198,8 @@ struct PcurveCarrier {
 enum PcurveParameters {
     /// The B-spline keeps the neutral parameter.
     Same,
-    /// A circle, ellipse, or harmonic curve written on [`quarter_arcs`].
-    QuarterArcs(RationalArc),
+    /// The B-spline is this arc.
+    Arc(RationalArc),
 }
 
 impl PcurveParameters {
@@ -205,61 +207,33 @@ impl PcurveParameters {
     fn written(self, value: f64) -> f64 {
         match self {
             Self::Same => value,
-            Self::QuarterArcs(arcs) => {
-                let [start, end] = arcs.range();
-                arcs.parameter(value.clamp(start, end))
+            Self::Arc(arc) => {
+                let [start, end] = arc.range();
+                arc.parameter(value.clamp(start, end))
             }
         }
     }
 }
 
 /// The quarter arcs of one turn of a written harmonic curve.
-const HARMONIC_TURN_ARCS: u8 = 4;
+const HARMONIC_TURN_ARCS: u32 = 4;
 
-/// The most quarter arcs of a written harmonic curve: two turns, so a closed
-/// use that starts between two quarter angles fits after the quarter below it.
-const HARMONIC_MAXIMUM_ARCS: u8 = 8;
+/// The most arcs of a written conic. For a harmonic curve they are two turns,
+/// so a closed use that starts between two quarter angles fits after the
+/// quarter below it.
+const CONIC_MAXIMUM_ARCS: u32 = 8;
 
-/// `arcs` rational quadratic quarter arcs from the angle `start`, on knots
-/// that are the quarter angles.
-fn quarter_arcs(start: f64, arcs: u8) -> Option<RationalArc> {
-    let range = [start, start + std::f64::consts::FRAC_PI_2 * f64::from(arcs)];
-    RationalArc::circular(range, range)
-}
-
-/// The center and the cosine and sine axes of a parameter-space curve
-/// `center + cos t cosine + sin t sine`: a circle, an ellipse, or a general
-/// first-order harmonic curve.
-fn harmonic_pcurve_axes(geometry: &PcurveGeometry) -> Option<([f64; 2], [[f64; 2]; 2])> {
-    let scaled = |axis: &cadmpeg_ir::units::FinitePoint2, scale: f64| {
-        let axis = axis.as_raw();
-        [axis.u * scale, axis.v * scale]
-    };
-    let raw = |point: &cadmpeg_ir::units::FinitePoint2| scaled(point, 1.0);
-    match geometry {
-        PcurveGeometry::Circle(circle) => {
-            let radius = circle.radius().get();
-            Some((
-                raw(circle.center()),
-                [
-                    scaled(circle.x_axis(), radius),
-                    scaled(circle.y_axis(), radius),
-                ],
-            ))
-        }
-        PcurveGeometry::Ellipse(ellipse) => Some((
-            raw(ellipse.center()),
-            [
-                scaled(ellipse.x_axis(), ellipse.major_radius().get()),
-                scaled(ellipse.y_axis(), ellipse.minor_radius().get()),
-            ],
-        )),
-        PcurveGeometry::Harmonic(harmonic) => Some((
-            raw(harmonic.center()),
-            [raw(harmonic.cosine()), raw(harmonic.sine())],
-        )),
-        _ => None,
-    }
+/// The range from the quarter angle at or below the start of `extent` that
+/// holds `extent`: one turn, or up to two turns in quarter arcs. `None` where
+/// two turns do not hold it.
+fn quarter_range([low, high]: [f64; 2]) -> Option<[f64; 2]> {
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let start = (low / quarter).floor() * quarter;
+    let span = ((high - start) / quarter).ceil();
+    let arcs = (HARMONIC_TURN_ARCS..=CONIC_MAXIMUM_ARCS)
+        .map(f64::from)
+        .find(|arcs| span <= *arcs)?;
+    Some([start, start + quarter * arcs])
 }
 
 impl PcurveCarrier {
@@ -1415,15 +1389,47 @@ fn surface_curve_plan(
     }))
 }
 
-/// One admitted serialized parameter-space curve.
-struct SerializedPcurve {
-    degree: u32,
-    rational: bool,
-    periodic: bool,
-    poles: Vec<f64>,
-    multiplicities: Vec<u16>,
-    knots: Vec<f64>,
-    unit_class: PcurveUnits,
+/// The B-spline that states `geometry` over `extent`, and the map to its
+/// parameter.
+fn reference_spline<'a>(
+    geometry: &'a PcurveGeometry,
+    id: &dyn std::fmt::Display,
+    extent: [f64; 2],
+    profile: &EmitterProfile<'_>,
+) -> Result<(Cow<'a, PcurveNurbs>, PcurveParameters), CodecError> {
+    if let PcurveGeometry::Nurbs { nurbs } = geometry {
+        return Ok((Cow::Borrowed(nurbs), PcurveParameters::Same));
+    }
+    let refused = |kind: &str, reason: &str| {
+        CodecError::NotImplemented(format!(
+            "{} cannot write the {kind} parameter-space curve {id} {reason}",
+            profile.product_label
+        ))
+    };
+    let range = if geometry.harmonic_axes().is_some() {
+        quarter_range(extent).ok_or_else(|| refused("harmonic", "over more than two turns"))?
+    } else {
+        extent
+    };
+    let nurbs = geometry
+        .to_nurbs(range, CONIC_MAXIMUM_ARCS)
+        .map_err(|error| match error {
+            SplineFormError::EmptyRange { .. } => {
+                refused(describe::pcurve_kind(geometry), "over an empty interval")
+            }
+            SplineFormError::Kind | SplineFormError::Arcs { .. } => {
+                refused("analytic", "as a reference B-spline")
+            }
+            SplineFormError::Restriction(_)
+            | SplineFormError::Nurbs(_)
+            | SplineFormError::Placement => {
+                CodecError::malformed("XT transmit pcurve has no finite B-spline")
+            }
+        })?;
+    let parameters = geometry
+        .rational_arc(range)
+        .map_or(PcurveParameters::Same, PcurveParameters::Arc);
+    Ok((Cow::Owned(nurbs), parameters))
 }
 
 /// Build one serialized parameter-space curve record set.
@@ -1434,193 +1440,52 @@ fn build_pcurve_carrier(
     extent: [f64; 2],
     sources: &mut Sources<'_>,
 ) -> Result<PcurveCarrier, CodecError> {
-    let mut parameters = PcurveParameters::Same;
-    let serialized = match geometry {
-        PcurveGeometry::Line(line) => {
-            let origin = line.origin().as_raw();
-            let direction = line.direction().as_raw();
-            if extent[0] >= extent[1] {
-                return Err(CodecError::NotImplemented(format!(
-                    "{} cannot write the line parameter-space curve {} over an empty interval",
-                    sources.profile.product_label, id
-                )));
+    let (nurbs, parameters) = reference_spline(geometry, id, extent, sources.profile)?;
+    let mut poles = Vec::new();
+    let rational = match nurbs.pole_rows() {
+        PcurveNurbsPoles::Polynomial { points } => {
+            for point in points {
+                let uv = [point.u, point.v];
+                poles.extend(serialized_pcurve_uv(unit_class, sources.profile, uv));
             }
-            let at = |parameter: f64| {
-                [
-                    origin.u + direction.u * parameter,
-                    origin.v + direction.v * parameter,
-                ]
-            };
-            let serialized_origin =
-                serialized_pcurve_uv(unit_class, sources.profile, at(extent[0]));
-            let serialized_end = serialized_pcurve_uv(unit_class, sources.profile, at(extent[1]));
-            SerializedPcurve {
-                degree: 1,
-                rational: false,
-                periodic: false,
-                poles: vec![
-                    serialized_origin[0],
-                    serialized_origin[1],
-                    serialized_end[0],
-                    serialized_end[1],
-                ],
-                multiplicities: vec![2, 2],
-                knots: extent.to_vec(),
-                unit_class,
-            }
+            false
         }
-        PcurveGeometry::Nurbs { nurbs } => {
-            let rational = nurbs.weights().is_some();
-            let mut poles = Vec::new();
-            for (index, point) in nurbs.pole_rows().points().into_iter().enumerate() {
-                let raw = point.get();
-                if rational {
-                    let weight = nurbs
-                        .weights()
-                        .and_then(|weights| weights.get(index).copied())
-                        .map(cadmpeg_ir::scalar::NonZeroReal::get)
-                        .ok_or_else(|| {
-                            CodecError::malformed("XT transmit pcurve weight lane is short")
-                        })?;
-                    poles.extend(serialized_pcurve_pole(
-                        unit_class,
-                        sources.profile,
-                        [raw.u, raw.v],
-                        weight,
-                    ));
-                    poles.push(weight);
-                } else {
-                    poles.extend(serialized_pcurve_uv(
-                        unit_class,
-                        sources.profile,
-                        [raw.u, raw.v],
-                    ));
-                }
-            }
-            let unique = unique_knots(nurbs.knots().as_slice())?;
-            SerializedPcurve {
-                degree: nurbs.degree(),
-                rational,
-                periodic: nurbs.periodic(),
-                poles,
-                multiplicities: unique
-                    .iter()
-                    .map(|(_, multiplicity)| *multiplicity)
-                    .collect(),
-                knots: unique.iter().map(|(knot, _)| *knot).collect(),
-                unit_class,
-            }
-        }
-        PcurveGeometry::Parabola(parabola) => {
-            if extent[0] >= extent[1] {
-                return Err(CodecError::NotImplemented(format!(
-                    "{} cannot write the parabola parameter-space curve {} over an empty interval",
-                    sources.profile.product_label, id
-                )));
-            }
-            let vertex = parabola.vertex().as_raw();
-            let x_axis = parabola.x_axis().as_raw();
-            let y_axis = parabola.y_axis().as_raw();
-            let along = 0.25 / parabola.focal_distance().get();
-            let mut poles = Vec::with_capacity(6);
-            for ir_point in parabola_poles(
-                [vertex.u, vertex.v],
-                [along * x_axis.u, along * x_axis.v],
-                [0.5 * y_axis.u, 0.5 * y_axis.v],
-                extent,
-            ) {
-                poles.extend(serialized_pcurve_uv(unit_class, sources.profile, ir_point));
-            }
-            SerializedPcurve {
-                degree: 2,
-                rational: false,
-                periodic: false,
-                poles,
-                multiplicities: vec![3, 3],
-                knots: extent.to_vec(),
-                unit_class,
-            }
-        }
-        harmonic @ (PcurveGeometry::Circle(_)
-        | PcurveGeometry::Ellipse(_)
-        | PcurveGeometry::Harmonic(_)) => {
-            let (center, axes) = harmonic_pcurve_axes(harmonic)
-                .ok_or_else(|| CodecError::malformed("XT transmit harmonic pcurve has no axes"))?;
-            let quarter = std::f64::consts::FRAC_PI_2;
-            let start = (extent[0] / quarter).floor() * quarter;
-            let span = ((extent[1] - start) / quarter).ceil();
-            let arcs = (HARMONIC_TURN_ARCS..=HARMONIC_MAXIMUM_ARCS)
-                .find(|arcs| span <= f64::from(*arcs))
-                .ok_or_else(|| {
-                    CodecError::NotImplemented(format!(
-                        "{} cannot write the harmonic parameter-space curve {} over more than \
-                         two turns",
-                        sources.profile.product_label, id
-                    ))
-                })?;
-            let arcs = quarter_arcs(start, arcs).ok_or_else(|| {
-                CodecError::malformed("XT transmit harmonic pcurve has no finite angle range")
-            })?;
-            parameters = PcurveParameters::QuarterArcs(arcs);
-            let mut poles = Vec::new();
-            for pole in arcs.poles() {
-                let weight = pole.weight.get();
+        PcurveNurbsPoles::Rational { points } => {
+            for pole in points {
+                let (uv, weight) = ([pole.point.u, pole.point.v], pole.weight.get());
                 poles.extend(serialized_pcurve_pole(
                     unit_class,
                     sources.profile,
-                    pole.on(center, axes[0], axes[1]),
+                    uv,
                     weight,
                 ));
                 poles.push(weight);
             }
-            let knots: Vec<f64> = arcs.joints().collect();
-            let multiplicities = (0..=arcs.spans())
-                .map(|joint| {
-                    if joint == 0 || joint == arcs.spans() {
-                        3_u16
-                    } else {
-                        2
-                    }
-                })
-                .collect();
-            SerializedPcurve {
-                degree: 2,
-                rational: true,
-                periodic: false,
-                poles,
-                multiplicities,
-                knots,
-                unit_class,
-            }
-        }
-        _ => {
-            return Err(CodecError::NotImplemented(format!(
-                "{} cannot write the analytic parameter-space curve {} as a reference B-spline",
-                sources.profile.product_label, id
-            )));
+            true
         }
     };
+    let (knots, multiplicities) = unique_knots(nurbs.knots().as_slice())?.into_iter().unzip();
     let main = sources.take()?;
     let descriptor = sources.take()?;
     let data = sources.take()?;
     let vertices = sources.take()?;
     let mult = sources.take()?;
-    let knots = sources.take()?;
+    let knot_values = sources.take()?;
     Ok(PcurveCarrier {
         main,
         ids: NurbsIds {
             descriptor,
             data,
             vertices,
-            arrays: [mult, knots, 0, 0],
+            arrays: [mult, knot_values, 0, 0],
         },
-        degree: serialized.degree,
-        rational: serialized.rational,
-        periodic: serialized.periodic,
-        poles: serialized.poles,
-        multiplicities: serialized.multiplicities,
-        knots: serialized.knots,
-        unit_class: serialized.unit_class,
+        degree: nurbs.degree(),
+        rational,
+        periodic: nurbs.periodic(),
+        poles,
+        multiplicities,
+        knots,
+        unit_class,
         parameters,
     })
 }

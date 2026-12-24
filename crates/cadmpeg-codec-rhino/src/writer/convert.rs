@@ -30,6 +30,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 
 use super::exact::{self, ParameterMap};
+use super::trims::{pcurve_knots, refine_closest, span_samples};
 use super::EPS_WRITE_DEGENERATE;
 use ring_band::RingBand;
 
@@ -858,7 +859,6 @@ enum PcurveRule {
 /// The pcurve of `coedge` on `face`, `None` where the trim is the projection
 /// of the edge onto the face's plane.
 fn coedge_pcurve(
-    ctx: &DecodeContext<'_>,
     coedge: &Coedge,
     surface: &str,
     edge_range: Option<[f64; 2]>,
@@ -891,7 +891,7 @@ fn coedge_pcurve(
     let mut joined: Option<HomogeneousSpline> = None;
     for (use_, pcurve) in &uses {
         let spline = use_interval(use_, pcurve, edge_range)
-            .and_then(|interval| exact::pcurve_spline(ctx, &pcurve.geometry, interval))
+            .and_then(|interval| exact::pcurve_spline(&pcurve.geometry, interval))
             .map_err(|reason| format!("pcurve {}: {reason}", pcurve.id.as_str()))?;
         joined = Some(match joined {
             None => spline,
@@ -1592,14 +1592,11 @@ fn trim_cuts(
             } else {
                 [interval[1], interval[0]]
             };
-            let knots = match &pcurve.geometry {
-                PcurveGeometry::Nurbs { nurbs } => nurbs.knots().to_vec(),
-                _ => Vec::new(),
-            };
             let mut cut = vec![along[0]];
             for (number, gap) in cuts.gaps.iter().enumerate() {
                 let from = cut[cut.len() - 1];
-                let samples = super::span_samples(increasing([from, along[1]]), knots.clone());
+                let samples =
+                    span_samples(increasing([from, along[1]]), pcurve_knots(&pcurve.geometry));
                 let distance = |parameter: f64| {
                     image_distance(
                         ctx,
@@ -1614,7 +1611,7 @@ fn trim_cuts(
                     .map(|parameter| distance(*parameter))
                     .collect::<Result<Vec<_>, _>>()?;
                 let Some((parameter, distance)) =
-                    super::refine_closest(&samples, &distances, f64::NEG_INFINITY, distance)?
+                    refine_closest(&samples, &distances, f64::NEG_INFINITY, distance)?
                 else {
                     return Ok(None);
                 };
@@ -2088,7 +2085,7 @@ pub(super) fn convert_scope(
                         id: id.as_str().to_owned(),
                         form: PcurveForm::Patch(spline.clone()),
                     }),
-                    None => coedge_pcurve(ctx, coedge, origin, edge_range, &pcurves, rule)?,
+                    None => coedge_pcurve(coedge, origin, edge_range, &pcurves, rule)?,
                 };
                 if singular && pcurve.is_none() {
                     return Err(format!(
