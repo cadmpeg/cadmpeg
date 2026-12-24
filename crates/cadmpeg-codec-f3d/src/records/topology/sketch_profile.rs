@@ -395,6 +395,24 @@ impl DesignSketchProfileRegionSelection {
         Some(rings)
     }
 
+    /// The exterior loops of each selected region that has atomic regions and
+    /// states more than one exterior loop.
+    pub(crate) fn exteriors_beside_atomic_regions(&self) -> Vec<&DesignSketchProfileRegion> {
+        self.selected_regions()
+            .into_iter()
+            .filter(|selected| !selected.atomic.is_empty())
+            .map(|selected| {
+                selected
+                    .own
+                    .into_iter()
+                    .filter(|ring| !ring.hole)
+                    .collect::<Vec<_>>()
+            })
+            .filter(|exteriors| exteriors.len() > 1)
+            .flatten()
+            .collect()
+    }
+
     /// Whether a member names a curve with a nonzero secondary identity.
     pub(crate) fn has_secondary_identity(&self) -> bool {
         self.regions

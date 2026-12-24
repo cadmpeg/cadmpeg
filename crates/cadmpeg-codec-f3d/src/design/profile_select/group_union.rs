@@ -119,5 +119,23 @@ pub(super) fn further_loop_regions_compose_first(
     summed == expected
 }
 
+/// Whether two trimmed regions have the same curve intervals on their exterior
+/// boundary, in any order and direction.
+pub(super) fn same_exterior(left: &SketchProfileRegion, right: &SketchProfileRegion) -> bool {
+    let intervals = |region: &SketchProfileRegion| match region {
+        SketchProfileRegion::Trimmed { outer_boundary, .. } => Some(
+            outer_boundary
+                .iter()
+                .map(|use_| {
+                    let (entity, range) = use_.interval_key();
+                    (entity.clone(), range)
+                })
+                .collect::<HashSet<_>>(),
+        ),
+        SketchProfileRegion::Loops { .. } => None,
+    };
+    left == right || intervals(left).is_some_and(|own| intervals(right) == Some(own))
+}
+
 #[cfg(test)]
 mod tests;

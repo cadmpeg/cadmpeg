@@ -457,3 +457,119 @@ fn a_later_match_refused_by_the_assumption_gate_charges_no_later_curve_loss() {
         Ok(())
     });
 }
+
+type StoredMember = (u32, u32, [u32; 2]);
+
+/// A selection of one selected region with the loops `own`, each with whether
+/// it is a hole, made up of `atomics`. Each atomic region is an exterior loop
+/// and an optional hole loop.
+fn atomic_operand_of_loops(
+    own: &[(&[StoredMember], bool)],
+    atomics: &[(&[StoredMember], Option<&[StoredMember]>)],
+) -> DesignSketchProfileOperand {
+    let ring = |members: &[StoredMember], hole: bool| {
+        let members = members
+            .iter()
+            .map(|(primary, flag, [piece, count])| cadmpeg_core::json!({"kind_offset":0,"curve_primary_id":primary,"curve_primary_id_offset":0,"incidence_words_offset":0,"incidence_words":[0,0,0,flag,piece,count,0,0],"kind":3}))
+            .collect::<Vec<_>>();
+        cadmpeg_core::json!({"member_count_offset":0,"members":members,"hole":hole})
+    };
+    let own = own
+        .iter()
+        .map(|(members, hole)| ring(members, *hole))
+        .collect::<Vec<_>>();
+    let atomics = atomics
+        .iter()
+        .map(|(outer, hole)| {
+            let loops = std::iter::once(ring(outer, false))
+                .chain(hole.iter().map(|hole| ring(hole, true)))
+                .collect::<Vec<_>>();
+            cadmpeg_core::json!({"region_ordinal":0,"loop_count_offset":0,"loops":loops})
+        })
+        .collect::<Vec<_>>();
+    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+        "scope_reference_ordinal":0,"record_index":1,"byte_offset":0,"class_tag":"411","asset_id":"00000000-0000-0000-0000-000000000001","asset_id_offset":1,"entity_id":"1_42","entity_suffix":42,"entity_reference_offset":2,"paired_class_tag":"262","paired_byte_offset":3,
+        "region_selection":{"record_index":4,"byte_offset":0,"class_tag":"382","region_count_offset":0,"regions":own,"atomic_regions":atomics,"companion_class_tag":"291","companion_byte_offset":0}
+    })).unwrap()
+}
+
+/// A plate of curves 1 to 4 with a square island of curves 5 to 8.
+fn plate_with_island() -> Vec<SketchEntity> {
+    let id = rounded_id();
+    vec![
+        line(&id, 1, (0., 0.), (10., 0.)),
+        line(&id, 2, (10., 0.), (10., 8.)),
+        line(&id, 3, (10., 8.), (0., 8.)),
+        line(&id, 4, (0., 8.), (0., 0.)),
+        line(&id, 5, (3., 3.), (5., 3.)),
+        line(&id, 6, (5., 3.), (5., 5.)),
+        line(&id, 7, (5., 5.), (3., 5.)),
+        line(&id, 8, (3., 5.), (3., 3.)),
+    ]
+}
+
+fn island(flag: u32, primaries: std::ops::RangeInclusive<u32>) -> Vec<StoredMember> {
+    primaries.map(|primary| (primary, flag, [1, 1])).collect()
+}
+
+/// The exterior curves of each region selected on [`plate_with_island`].
+fn selected_exteriors(profile: &DesignSketchProfileOperand) -> Vec<Vec<u32>> {
+    let entities = plate_with_island();
+    let curves = (1u32..=8)
+        .map(|primary| curve_identity(primary, None))
+        .collect::<Vec<_>>();
+    let sketch = sketch_of(rounded_id());
+    let selected = with_resolution(&entities, |work, resolution| {
+        let selected = resolve(
+            "stream", profile, &sketch, &curves, &entities, resolution, false,
+        )?;
+        work.finish_selection();
+        assert!(work.losses().is_empty());
+        Ok(selected)
+    });
+    let Some(PlanarProfileRef::SketchRegions { regions, .. }) = selected else {
+        panic!("selected regions");
+    };
+    regions
+        .iter()
+        .map(|region| {
+            let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
+                panic!("a trimmed region");
+            };
+            let mut curves = outer_boundary
+                .iter()
+                .map(|use_| {
+                    (1u32..)
+                        .zip(&entities)
+                        .find(|(_, entity)| *entity.id() == use_.entity)
+                        .unwrap()
+                        .0
+                })
+                .collect::<Vec<_>>();
+            curves.sort_unstable();
+            curves.dedup();
+            curves
+        })
+        .collect()
+}
+
+#[test]
+fn a_second_exterior_loop_that_the_atomic_regions_leave_open_is_selected() {
+    let (hole, inner) = (island(1, 5..=8), island(0, 5..=8));
+    let plate_loop = island(0, 1..=4);
+    let plate = (plate_loop.as_slice(), Some(hole.as_slice()));
+    let both = [(plate_loop.as_slice(), false), (inner.as_slice(), false)];
+    let profile = atomic_operand_of_loops(&both, &[plate]);
+    let filled = selected_exteriors(&profile);
+    assert_eq!(filled.len(), 2, "{filled:?}");
+    assert_eq!(filled[1], [5, 6, 7, 8]);
+    // Atomic regions that hold the face inside the loop gain no copy of it.
+    let profile = atomic_operand_of_loops(&both, &[plate, (inner.as_slice(), None)]);
+    assert_eq!(selected_exteriors(&profile), filled);
+    // The same loop as a hole stays open.
+    let profile = atomic_operand_of_loops(
+        &[(plate_loop.as_slice(), false), (hole.as_slice(), true)],
+        &[plate],
+    );
+    assert_eq!(selected_exteriors(&profile), filled[..1]);
+}

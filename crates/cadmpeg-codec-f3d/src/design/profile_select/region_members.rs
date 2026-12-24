@@ -7,8 +7,11 @@ use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
+use crate::records::topology::sketch_profile::{
+    DesignSketchProfileOperand, DesignSketchProfileRegionSelection,
+};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
 
@@ -226,7 +229,17 @@ fn resolve_with_bridge(
     if !allow_assumptions && !RingAssumptions::PIECE_PARTITION.holds(assumed) {
         return Ok(None);
     }
-    let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), selected.regions).ok();
+    let mut regions = selected.regions;
+    if !has_bridge {
+        add_unlisted_exteriors(
+            (stream, owner, selection),
+            (sketch, curves),
+            resolution,
+            &unnamed,
+            &mut regions,
+        )?;
+    }
+    let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok();
     if profile.is_some() {
         if later_retry {
             resolution.profile_work.note_later_curve_boundary_assumed();
@@ -236,10 +249,76 @@ fn resolve_with_bridge(
     Ok(profile)
 }
 
+/// Add the face inside each exterior loop that a selected region states beside
+/// another exterior loop, when its atomic regions leave that face out.
+///
+/// The atomic regions of such a region can list the loop only as a hole: every
+/// curve of the loop then bounds one of them, and the face inside it is stated
+/// by the loop alone. A loop that is not the boundary of exactly one face, or
+/// that needs an assumption to be one, adds nothing.
+fn add_unlisted_exteriors(
+    (stream, owner, selection): (&str, u32, &DesignSketchProfileRegionSelection),
+    (sketch, curves): (&Sketch, &[SketchCurveIdentity]),
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    unnamed: &std::collections::HashSet<SketchEntityId>,
+    regions: &mut Vec<SketchProfileRegion>,
+) -> Result<(), CodecError> {
+    let entities = resolution.entities;
+    for ring in selection.exteriors_beside_atomic_regions() {
+        let members = ring
+            .members
+            .iter()
+            .map(|member| {
+                let entity =
+                    sketch_profile_member_entity(stream, owner, member, sketch, curves, entities)?;
+                Some((
+                    SketchEntityUse {
+                        entity: entity.clone(),
+                        reversed: member.incidence_flag,
+                    },
+                    member.incidence_values.map(u32::from),
+                ))
+            })
+            .collect::<Option<Vec<_>>>();
+        let Some(members) = members else {
+            continue;
+        };
+        let Some(selected) = crate::design::geometry::arrangement_regions_matching_counted_rings(
+            sketch,
+            entities,
+            &[members],
+            (unnamed, &std::collections::HashSet::new()),
+            resolution.linear_tolerance,
+            resolution.profile_work,
+            resolution.ctx,
+        )?
+        else {
+            continue;
+        };
+        if selected.assumptions.coincident_direction
+            || selected.assumptions.island_absence
+            || selected.assumptions.coincident_circle_piece
+            || selected.crossing_runs_assumed()
+        {
+            continue;
+        }
+        let [face] = selected.regions.as_slice() else {
+            continue;
+        };
+        if !regions
+            .iter()
+            .any(|region| super::group_union::same_exterior(region, face))
+        {
+            regions.push(face.clone());
+        }
+    }
+    Ok(())
+}
+
 fn resolve_atomic_regions(
     stream: &str,
     owner: u32,
-    selection: &crate::records::topology::sketch_profile::DesignSketchProfileRegionSelection,
+    selection: &DesignSketchProfileRegionSelection,
     sketch: &Sketch,
     curves: &[SketchCurveIdentity],
     resolution: ScopedExtrudeProfileResolution<'_>,
@@ -344,6 +423,13 @@ fn resolve_atomic_regions(
             }
         }
     }
+    add_unlisted_exteriors(
+        (stream, owner, selection),
+        (sketch, curves),
+        resolution,
+        &unnamed,
+        &mut all_regions,
+    )?;
     let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), all_regions).ok();
     if profile.is_some() {
         all_assumed.charge(resolution.profile_work);
