@@ -171,8 +171,8 @@
                   "kind": "coincident",
                   "value": {
                     "offset": {
-                      "kind": "literal",
-                      "value": 20.0
+                      "kind": "parameter",
+                      "value": "alibre:design:parameter#133"
                     }
                   }
                 },
@@ -714,7 +714,42 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "10[mm]"
+                "text": "0.78740157480315[in]"
+              }
+            }
+          },
+          "id": "alibre:design:parameter#133",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Mate",
+          "native_options": {},
+          "owner": {
+            "kind": "feature",
+            "value": "alibre:design:feature#110"
+          },
+          "scope": "alibre:model:product-definition#root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 20.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "0.393700787401575[in]"
               }
             }
           },
@@ -804,12 +839,6 @@
               }
             }
           },
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 10.0
@@ -4222,6 +4251,10 @@
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "angle": "deg",
+            "length": "in"
           }
         },
         {
@@ -4274,6 +4307,7 @@
             }
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -4641,6 +4675,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "history.presentation-unmapped",
+            "kind": "feature_history_retained",
+            "namespace": "alibre"
+          }
+        },
+        "message": "document profile pairs other than Default Units and the primary length and angle units, measurement format controls, font, hatch, and version records of the assembly are not mapped",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "source.streams-undecoded",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
@@ -4658,7 +4704,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P01a: state Extrude2: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "component P01a: state Extrude2: parameter and placement retained; the two feet lie the value of the parameter apart along the dimension axis, and the third point lies over the middle of the feet; text place, annotation style, and measurement format remain unmapped",
         "severity": "warning"
       },
       {
@@ -4670,7 +4716,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P01a: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "component P01a: document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -5445,7 +5491,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "b2862c906a8b946f5df869043f903dca69a2ebf8e9688f54b44ae2b7e110e4c9",
+    "content_digest": "915a54e7da9f6e30188665d8c771122739b3c6b65b3482a6cb444ae91e04195e",
     "decode_digest": "79cb6f6d63223fb86d2152f222840474c6316082d8419aef02d6048a426d764a",
     "file_digests": {
       "alibre:xref:product-definition#m0": "c29e5781a594201b8ed4eec4768f6a99489d66891d4c02eb6428476c020f6f73"

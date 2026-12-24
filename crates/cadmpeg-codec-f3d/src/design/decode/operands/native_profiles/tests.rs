@@ -1,10 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{charge_native_profiles, charge_unheld_profiles, members, MemberRecords, Members};
+use super::{
+    charge_native_profiles, charge_unheld_profiles, members, unstated_sweep_profile_losses,
+    MemberRecords, Members, SketchOperands,
+};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::records::feature::path_features::DesignSweepConstruction;
+use crate::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignSweepScope,
+};
+use crate::records::topology::body_recipe::{
+    DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
+    DesignOperandOwner,
+};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
 };
@@ -88,6 +100,8 @@ fn records<'a>(
     MemberRecords {
         groups,
         faces,
+        edges: &[],
+        bodies: &[],
         curves: &[],
         entities,
         placements: &[],
@@ -140,6 +154,8 @@ fn each_member_without_a_face_has_a_cause() {
             open: vec![111, 114],
             curves: Vec::new(),
             entities: vec![115],
+            edges: Vec::new(),
+            bodies: Vec::new(),
             unread: vec![113],
         }
     );
@@ -223,6 +239,191 @@ fn a_stated_reason_has_no_second_one() {
     let longer = F3dLossCode::FeatureExtrudeProfileFaceSetDisputed
         .note(format!("Extrude profile group {id}1 stays native."));
     assert_eq!(charged(id, &records, vec![other, longer]).len(), 3);
+}
+
+fn body(record: u32, face: Option<i64>) -> DesignBodyRecipeOperand {
+    DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
+        id: format!("{STREAM}:design-body-recipe-operand#{record}"),
+        scope_record_index: 42,
+        owner: DesignOperandOwner::ScopeReference {
+            scope_reference_ordinal: 0,
+        },
+        record_index: record,
+        byte_offset: 0,
+        class_tag: "312".to_owned().try_into().unwrap(),
+        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: 56,
+        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        context_id_offset: 132,
+        selector_tail: None,
+        references: vec![DesignBodyRecipeReference {
+            design_reference: 301,
+            design_reference_offset: 25,
+            form: 33,
+            form_offset: 33,
+            candidate_faces: Vec::new(),
+            preceding_candidate_faces: Vec::new(),
+            preceding_body_slots: Vec::new(),
+        }],
+        nested_record_index: u64::from(record + 3),
+        nested_record_index_offset: 38,
+        recipe_id: format!("{STREAM}:recipe#{record}"),
+        resolved_face_slot: face,
+        resolved_body_state_id: None,
+        resolved_body_slot: None,
+        resolved_body_face_slots: Vec::new(),
+        next_record_index: record + 4,
+        next_byte_offset: 300,
+    })
+    .unwrap()
+}
+
+fn edge(record: u32) -> DesignEdgeOperand {
+    json::from_value(cadmpeg_core::json!({
+        "id": format!("{STREAM}:edge-operand#{record}"),
+        "scope_record_index": 42,
+        "scope_reference_ordinal": 1,
+        "record_index": record,
+        "byte_offset": 0,
+        "class_tag": "376",
+        "paired_byte_offset": 16,
+        "paired_class_tag": "260",
+        "recipe_record_index": record + 3,
+        "recipe_record_byte_offset": 32,
+        "recipe_id": format!("{STREAM}:recipe#{record}"),
+        "recipe_prefix_offset": 43,
+        "recipe_prefix_bytes": "",
+        "recipe_references": [],
+        "recipe_program_offset": 0,
+        "recipe_program": [-1, -1, 2],
+        "next_record_index": record + 4,
+        "next_byte_offset": 160
+    }))
+    .unwrap()
+}
+
+/// A Sweep scope of `stream`, with a readable construction where `construction`.
+fn sweep(stream: &str, construction: bool) -> DesignParameterScope {
+    DesignParameterScope::empty(
+        &format!("{stream}:design-parameter-scope#42"),
+        DesignScopePayload::Sweep(Some(DesignSweepScope {
+            construction: construction.then(|| DesignSweepConstruction {
+                operation: DesignExtrudeOperation::NewBody,
+                operation_offset: 0,
+                values: crate::test_support::reals([1.0, 0.0]).to_vec(),
+                record_indexes: vec![30, 31],
+                value_offsets: Vec::new(),
+                orientation: None,
+                profile_scaling: None,
+                solid_flag: None,
+            }),
+            sweep_profile: None,
+        })),
+        42,
+    )
+}
+
+/// The profile group of a Sweep of `stream` with one member.
+fn section(stream: &str, member: u32) -> DesignConstructionOperandGroup {
+    let id = format!("{stream}:design-construction-operand-group#90");
+    let mut wire = operand_group_wire(&id, 42, &[member]);
+    wire["record_index"] = 90.into();
+    wire["role"] = 279_172_874_240_u64.into();
+    json::from_value(wire).unwrap()
+}
+
+#[test]
+fn a_native_sweep_section_names_its_feature_and_a_stated_one_has_no_note() {
+    let (archive, ..) = crate::test_support::multiple_profiles::fixture(1);
+    let notes = |construction: bool, member: u32| {
+        let groups = [section(STREAM, member)];
+        let faces = [face(110, 0, &[7], true), face(111, 0, &[], true)];
+        let bodies = [body(112, None), body(116, Some(8))];
+        let edges = [edge(114)];
+        let entities = [entity(115)];
+        let records = MemberRecords {
+            bodies: &bodies,
+            edges: &edges,
+            ..records(&groups, &faces, &entities)
+        };
+        let scope = sweep(STREAM, construction);
+        let losses = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let operands = SketchOperands {
+                scan,
+                headers: &[],
+                entities: &[],
+            };
+            unstated_sweep_profile_losses(std::slice::from_ref(&scope), &records, &operands)
+                .unwrap()
+        });
+        losses
+            .into_iter()
+            .map(|loss| {
+                assert_eq!(loss.code.local_code(), "feature.profile-region-unresolved");
+                loss.message
+            })
+            .collect::<Vec<_>>()
+    };
+    let feature = crate::record_ids::neutral_feature_id(&sweep(STREAM, true));
+    for (member, cause) in [
+        (111, "the recipes of its members [111] name preceding faces"),
+        (112, "its members [112] select whole bodies"),
+        (
+            113,
+            "no profile is read from the selections of its members [113]",
+        ),
+        (114, "its members [114] select edges"),
+    ] {
+        let losses = notes(true, member);
+        let [message] = losses.as_slice() else {
+            panic!("one note for {member}: {losses:?}")
+        };
+        let start = format!("Feature {feature} keeps its profile as a native pick: {cause}");
+        assert!(message.starts_with(&start), "{message}");
+    }
+    for member in [110, 115, 116] {
+        assert!(notes(true, member).is_empty(), "{member}");
+    }
+    assert!(notes(false, 111).is_empty(), "a Sweep without construction");
+}
+
+#[test]
+fn a_sketch_operand_that_a_sweep_does_not_keep_has_its_own_cause() {
+    let stream = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
+    let (archive, _, headers, entities) = crate::test_support::multiple_profiles::fixture(2);
+    let groups = [section(stream, 100)];
+    let scope = sweep(stream, true);
+    // The operand 100 names the Sketch of the first entity header.
+    for (entities, cause) in [
+        (
+            &entities[1..],
+            "name a Sketch that the Design stream does not register",
+        ),
+        (
+            &entities[..],
+            "are Sketch operands of a feature with several",
+        ),
+    ] {
+        let losses = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let operands = SketchOperands {
+                scan,
+                headers: &headers,
+                entities,
+            };
+            let records = records(&groups, &[], &[]);
+            unstated_sweep_profile_losses(std::slice::from_ref(&scope), &records, &operands)
+                .unwrap()
+        });
+        assert_eq!(losses.len(), 1);
+        let cause = format!("its members [100] {cause}.");
+        assert!(losses[0].message.ends_with(&cause), "{}", losses[0].message);
+    }
 }
 
 #[test]

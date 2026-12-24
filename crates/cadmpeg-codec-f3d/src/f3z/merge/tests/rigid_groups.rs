@@ -164,7 +164,7 @@ fn state(
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         ir,
         joints,
-        &BTreeSet::new(),
+        (&BTreeSet::new(), &BTreeSet::new()),
         scopes,
         losses,
     )

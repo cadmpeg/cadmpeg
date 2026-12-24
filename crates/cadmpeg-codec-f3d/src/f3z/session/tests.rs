@@ -23,6 +23,27 @@ fn assert_cube_document(ir: &cadmpeg_ir::CadIr) {
 }
 
 #[test]
+fn the_poses_of_a_merged_member_take_the_scope_of_its_placement() {
+    const CARRIER: &str = "Design1/BulkStream.dat:design-component-occurrence#10";
+    let scopes = [
+        "role-a/reference-0/occurrence-0",
+        "role-a/reference-0/occurrence-1",
+    ];
+    let mut poses = super::MemberPoses::default();
+    for scope in scopes {
+        let member = super::MemberPoses {
+            superseded: [format!("f3d:{CARRIER}")].into(),
+            ..Default::default()
+        };
+        poses.merge(member, "part.f3d", scope).unwrap();
+    }
+    assert_eq!(
+        poses.superseded,
+        scopes.map(|scope| format!("f3d:{scope}@{CARRIER}")).into()
+    );
+}
+
+#[test]
 fn independent_archive_members_state_one_document_root() {
     let bytes = f3z_archive(
         "Alpha.f3d",

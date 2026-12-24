@@ -1729,6 +1729,8 @@ struct F3dDecodeSession<'a> {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The local occurrence carriers whose two-element component path gives no pose.
+    superseded_poses: std::collections::BTreeSet<String>,
     /// The compact legacy placements whose instances the pose passes can place.
     insertion_frames: InsertionFrames,
     sketches: crate::design::sketches::Sketches,
@@ -1878,6 +1880,7 @@ impl<'a> F3dDecodeSession<'a> {
                 scope_histories: std::collections::HashMap::new(),
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
+                superseded_poses: std::collections::BTreeSet::new(),
                 insertion_frames: InsertionFrames::default(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
@@ -1954,6 +1957,7 @@ impl<'a> F3dDecodeSession<'a> {
                 scope_histories: std::collections::HashMap::new(),
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
+                superseded_poses: std::collections::BTreeSet::new(),
                 insertion_frames: InsertionFrames::default(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
@@ -2534,6 +2538,11 @@ impl<'a> F3dDecodeSession<'a> {
             &local_sources,
             &prereqs.design_types,
         )?;
+        self.superseded_poses = crate::design::components::paths::superseded_poses(
+            &prereqs.design_component_paths,
+            &prereqs.design_component_occurrences,
+            &local_components,
+        );
         self.history_owners = crate::design::components::history_pair_owners(
             &prereqs.design_body_bindings,
             &local_components,
@@ -2719,6 +2728,7 @@ impl<'a> F3dDecodeSession<'a> {
             &component_inserts,
             &prereqs.design_joint_motions,
             &occurrence_paths,
+            &prereqs.design_component_naming_spaces,
         );
         self.report
             .losses
@@ -3039,6 +3049,7 @@ impl<'a> F3dDecodeSession<'a> {
                 scope_histories: self.scope_histories,
                 parameters: self.parameters,
                 history_owners: self.history_owners,
+                superseded_poses: self.superseded_poses,
                 insertion_frames: self.insertion_frames,
                 sketches: self.sketches,
                 tail_nodes: self.tail_nodes,
@@ -3202,7 +3213,7 @@ fn standalone(
         token,
         &mut decoded.ir,
         &mut decoded.joints,
-        operations,
+        (operations, &decoded.superseded_poses),
         &mut decoded.body.losses,
     )?;
     decoded.insertion_frames.charge(
@@ -3460,6 +3471,7 @@ fn decode_scanned_document<'a>(
                 scope_histories: std::collections::HashMap::new(),
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
+                superseded_poses: std::collections::BTreeSet::new(),
                 insertion_frames: InsertionFrames::default(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
@@ -4566,6 +4578,8 @@ pub(crate) struct AuthoredDecoded {
     /// body-map pair, by pair id.
     pub(crate) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The local occurrence carriers whose two-element component path gives no pose.
+    pub(crate) superseded_poses: std::collections::BTreeSet<String>,
     pub(crate) sketches: crate::design::sketches::Sketches,
     pub(crate) tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     /// The stored records that the design reads.
@@ -4619,6 +4633,8 @@ struct RetainedArtifacts {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The local occurrence carriers whose two-element component path gives no pose.
+    superseded_poses: std::collections::BTreeSet<String>,
     /// The compact legacy placements whose instances the pose passes can place.
     insertion_frames: InsertionFrames,
     sketches: crate::design::sketches::Sketches,
@@ -4714,6 +4730,7 @@ fn decode_result(
         scope_histories: retained.scope_histories,
         parameters: retained.parameters,
         history_owners: retained.history_owners,
+        superseded_poses: retained.superseded_poses,
         insertion_frames: retained.insertion_frames,
         sketches: retained.sketches,
         tail_nodes: retained.tail_nodes,
