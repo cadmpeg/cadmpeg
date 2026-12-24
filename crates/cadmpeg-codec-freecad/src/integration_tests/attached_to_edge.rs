@@ -17,7 +17,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks};
+use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
@@ -195,6 +195,26 @@ impl Decoded {
         assert!(self.refused.is_empty(), "{:?}", self.refused);
     }
 
+    /// Asserts that `input` picks the element `name` of the feature `owner`.
+    #[track_caller]
+    fn assert_element(&self, input: &ConstructionInput, owner: &str, name: &str) {
+        let [picked] = picks(input) else {
+            panic!("one element")
+        };
+        let PickTarget::Native {
+            within: Some(NativeOwner::Feature(feature)),
+        } = &picked.target
+        else {
+            panic!("an element of a feature: {:?}", picked.target)
+        };
+        assert_eq!(feature, &feature_of(&self.ir, owner).id);
+        let Some(NativeNameValue::Text(stored)) = picked.native.as_ref().map(|name| &name.value)
+        else {
+            panic!("native name")
+        };
+        assert_eq!(stored.as_str(), name);
+    }
+
     /// Asserts that the plane has no role, for `reason`.
     #[track_caller]
     fn assert_unproven(&self, reason: &str) {
@@ -237,10 +257,7 @@ fn a_plane_normal_to_an_edge_states_its_place_and_direction() {
         let plane = decoded.plane();
         assert!(plane.after.is_empty());
         for input in &plane.inputs {
-            assert!(
-                !matches!(picks(input), [one] if matches!(one.target, PickTarget::Native { .. })),
-                "{version}"
-            );
+            decoded.assert_element(input, "Pad", "Edge5");
         }
     }
 }
@@ -357,11 +374,10 @@ fn a_plane_normal_to_a_circle_is_at_its_fraction_of_the_turn() {
 
 #[test]
 fn a_tangent_plane_states_its_face_and_its_vertex() {
-    for (version, vertex) in VERSIONS.into_iter().zip([
-        "SketchDatumPoint.Vertex1",
-        "Sketch001.Vertex1",
-        "Sketch001.Vertex1",
-    ]) {
+    for (version, owner) in VERSIONS
+        .into_iter()
+        .zip(["SketchDatumPoint", "Sketch001", "Sketch001"])
+    {
         let decoded = Decoded::of(recipe(&format!("{version}-F16f")));
         assert_eq!(
             decoded.roles(),
@@ -373,21 +389,12 @@ fn a_tangent_plane_states_its_face_and_its_vertex() {
             decoded.refused
         );
         decoded.assert_frame([0.0, -10.0, 0.0], [0.0, -1.0, 0.0]);
-        // The owner of the vertex comes after the plane in the Body.
-        let [picked] = picks(&decoded.plane().inputs[1]) else {
-            panic!("{version}: one vertex")
-        };
+        decoded.assert_element(&decoded.plane().inputs[0], "Pad", "Face1");
+        // The owner of the vertex comes after the plane in the Body. It has
+        // its own geometry, so the pick needs no state that holds it.
+        decoded.assert_element(&decoded.plane().inputs[1], owner, "Vertex1");
         assert!(
-            matches!(picked.target, PickTarget::Native { .. }),
-            "{version}"
-        );
-        let Some(NativeNameValue::Text(name)) = picked.native.as_ref().map(|name| &name.value)
-        else {
-            panic!("{version}: native name")
-        };
-        assert_eq!(name.as_str(), "Vertex1");
-        assert!(
-            matches!(&decoded.refused[..], [message] if message.contains(vertex)),
+            decoded.refused.is_empty(),
             "{version}: {:?}",
             decoded.refused
         );
