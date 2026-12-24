@@ -8,7 +8,7 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use serde_json::{Map, Value};
 
@@ -314,6 +314,23 @@ impl AssemblyPlan {
         })
     }
 
+    /// Whether the document has a component, an occurrence, or an omission of one.
+    pub(super) fn is_assembly(&self) -> bool {
+        !self.component_records.is_empty()
+            || !self.occurrence_records.is_empty()
+            || self.has_omissions()
+    }
+
+    /// Whether the design is one part: each definition but the root is an
+    /// external document that no occurrence places.
+    pub(super) fn is_part(&self, ir: &CadIr) -> bool {
+        ir.model.occurrences.is_empty()
+            && ir.model.product_definitions.iter().all(|product| {
+                matches!(product.storage, Storage::External(_))
+                    || self.components.get(&product.id) == Some(&0)
+            })
+    }
+
     pub(super) fn has_omissions(&self) -> bool {
         !self.omitted_occurrences.is_empty()
     }
@@ -534,6 +551,7 @@ pub(super) fn body_appearances(ir: &CadIr, bodies: &BTreeMap<BodyId, String>) ->
 mod tests {
     use super::*;
     use cadmpeg_ir::appearance::{Appearance, AppearanceBinding};
+    use cadmpeg_ir::products::ExternalDocument;
     use cadmpeg_ir::topology::Color;
 
     fn assembly_ir() -> CadIr {
@@ -579,6 +597,44 @@ mod tests {
         let plan = AssemblyPlan::build(&ir).unwrap();
         assert_eq!(plan.components[&root], 0);
         assert_ne!(plan.components[&component], 0);
+    }
+
+    /// Only external documents that no occurrence places leave a part one part.
+    #[test]
+    fn a_placed_or_an_embedded_definition_makes_a_part_an_assembly() {
+        let is_part = |ir: &CadIr| AssemblyPlan::build(ir).unwrap().is_part(ir);
+        let definition = |storage| {
+            ProductDefinition::new("test:model:definition#other".try_into().unwrap(), storage)
+        };
+        let assembly = assembly_ir();
+        assert!(!is_part(&assembly));
+        let mut part = assembly.clone();
+        part.model.occurrences.clear();
+        part.model
+            .product_definitions
+            .retain(ProductDefinition::is_root);
+        part.model.product_definitions[0].occurrences.clear();
+        assert!(is_part(&part));
+        let mut embedded = part.clone();
+        let mut external = part;
+        embedded
+            .model
+            .product_definitions
+            .push(definition(Storage::Embedded));
+        assert!(!is_part(&embedded));
+        let source = definition(Storage::External(ExternalDocument::default()));
+        let placed = Occurrence::new(
+            "test:model:occurrence#other".try_into().unwrap(),
+            source.id.clone(),
+            Some(cadmpeg_ir::transform::Transform::default()),
+        );
+        external.model.product_definitions.push(source);
+        assert!(is_part(&external));
+        external.model.product_definitions[0]
+            .occurrences
+            .push(placed.id.clone());
+        external.model.occurrences.push(placed);
+        assert!(!is_part(&external));
     }
 
     #[test]
