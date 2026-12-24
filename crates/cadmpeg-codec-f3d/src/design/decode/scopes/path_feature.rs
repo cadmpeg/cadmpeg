@@ -188,12 +188,13 @@ pub(super) fn referenced_revolve_reference_loss(
             )));
     }
     let length = parameter_scope_payload_length(scope)?;
+    let one_body_length = one_body_revolve_length(bytes, scope)?;
     construction.solid?;
     let operation = construction
         .operation_offset
         .checked_sub(scope.byte_offset())?;
     if matches!(
-        (length, scope.reference_members().len()),
+        (one_body_length, scope.reference_members().len()),
         (350, 6) | (372, 8)
     ) && construction.second_side.is_none()
         && construction.opposite_angle.is_none()
@@ -208,7 +209,7 @@ pub(super) fn referenced_revolve_reference_loss(
             scope.id
         )));
     }
-    let base_length = match (length, usize::try_from(operation).ok()?) {
+    let base_length = match (one_body_length, usize::try_from(operation).ok()?) {
         (361, referenced_revolve::OPERATION) => 351,
         (383, referenced_revolve::OPERATION) => 373,
         (379, unmarked_revolve::OPERATION) => 369,
@@ -219,6 +220,78 @@ pub(super) fn referenced_revolve_reference_loss(
         "Revolve scope {} stores a second tail reference with target {target} in its {length}-byte referenced-angle frame; the decoder reads the other fields at the {base_length}-byte offsets (DR-657).",
         scope.id
     )))
+}
+
+/// The number of UTF-16 code units of the null GUID in a scope frame.
+const NULL_GUID_UNITS: u32 = 36;
+
+/// The result-body node count of a new-body `Revolve` scope that has the
+/// referenced-angle prologue and six ordered references.
+fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Option<u32> {
+    if scope.reference_members().len() != 6 {
+        return None;
+    }
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    let end = usize::try_from(scope.reference_count_offset()).ok()?;
+    if View::u32_le_at(bytes, start.checked_add(referenced_revolve::OPERATION)?) != Some(4) {
+        return None;
+    }
+    let ordered = |at: usize| {
+        let target = marked_record_reference(bytes, at)?;
+        scope
+            .reference_members()
+            .values()
+            .any(|&member| member == target)
+            .then_some(())
+    };
+    let word = |at: usize, value: u32| (View::u32_le_at(bytes, at)? == value).then_some(());
+    let null_slot = |at: usize| (bytes.get(at)? == &0).then_some(());
+
+    let axis_group = start
+        .checked_add(referenced_revolve::ANGLE_REFERENCE_MARKER)?
+        .checked_add(MARKED_REFERENCE_LEN)?;
+    ordered(axis_group)?;
+    null_slot(axis_group + MARKED_REFERENCE_LEN)?;
+    let start_record = axis_group + MARKED_REFERENCE_LEN + 1;
+    ordered(start_record)?;
+    null_slot(start_record + MARKED_REFERENCE_LEN)?;
+    let profile_count = start_record + MARKED_REFERENCE_LEN + 1;
+    word(profile_count, 1)?;
+    ordered(profile_count + 4)?;
+    let zero_word = profile_count + 4 + MARKED_REFERENCE_LEN;
+    word(zero_word, 0)?;
+
+    let count = View::u32_le_at(bytes, zero_word + 4)?;
+    let nodes = zero_word + 8;
+    let nodes_end = usize::try_from(count)
+        .ok()?
+        .checked_mul(MARKED_REFERENCE_LEN)?
+        .checked_add(nodes)?;
+    // A zero u32, the body-operand group count, the null GUID, and three zero
+    // bytes stand between the node list and the ordered-reference count.
+    let guid_text = nodes_end.checked_add(12)?;
+    let guid_end = guid_text.checked_add(usize::try_from(NULL_GUID_UNITS).ok()? * 2)?;
+    if guid_end.checked_add(3)? != end {
+        return None;
+    }
+    word(nodes_end, 0)?;
+    word(nodes_end + 4, 0)?;
+    word(nodes_end + 8, NULL_GUID_UNITS)?;
+    (nodes..nodes_end)
+        .step_by(MARKED_REFERENCE_LEN)
+        .all(|at| marked_record_reference(bytes, at).is_some())
+        .then_some(count)
+}
+
+/// The token-independent frame length that a `Revolve` scope has when its
+/// result-body node list names one body. Each further node adds one marked
+/// reference to the frame.
+fn one_body_revolve_length(bytes: &[u8], scope: &DesignParameterScope) -> Option<u64> {
+    let length = parameter_scope_payload_length(scope)?;
+    let further = revolve_result_body_nodes(bytes, scope)
+        .and_then(|count| count.checked_sub(1))
+        .map_or(0, u64::from);
+    length.checked_sub(further.checked_mul(u64::try_from(MARKED_REFERENCE_LEN).ok()?)?)
 }
 
 /// Whether a referenced-angle `Revolve` frame of `length` token-independent
@@ -240,7 +313,7 @@ fn referenced_angle_revolve_construction(
         return None;
     }
     let (operation, project_axis, solid, zero_flags, angle_reference) = match (
-        parameter_scope_payload_length(scope)?,
+        one_body_revolve_length(bytes, scope)?,
         scope.reference_members().len(),
     ) {
         (length, count)
@@ -543,7 +616,8 @@ pub(super) fn marker_one_revolve_assumed_length(
         design_feature_family(&scope.kind()),
         Some(DesignFeatureFamily::Revolve)
     ) && marker_one_revolve_prologue(bytes, scope, start)
-        && !matches!(length, 345 | 355 | 367 | 351)
+        && !matches!(length, 345 | 355 | 367)
+        && one_body_revolve_length(bytes, scope) != Some(351)
         && !referenced_boolean_revolve_frame(length, scope.reference_members().len())
     {
         Some(length)
@@ -779,7 +853,7 @@ pub(super) fn exact_path_feature_construction(
     match design_feature_family(&scope.kind())? {
         DesignFeatureFamily::Revolve
             if marker_one_revolve_prologue(bytes, scope, start)
-                && !matches!(parameter_scope_payload_length(scope), Some(351))
+                && one_body_revolve_length(bytes, scope) != Some(351)
                 && !parameter_scope_payload_length(scope).is_some_and(|length| {
                     referenced_boolean_revolve_frame(length, scope.reference_members().len())
                 }) =>
