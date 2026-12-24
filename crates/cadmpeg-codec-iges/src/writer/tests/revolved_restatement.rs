@@ -345,11 +345,6 @@ impl Stretch {
     }
 }
 
-const UNMOVED: Stretch = Stretch {
-    scale: [1.0; 3],
-    shift: [0.0; 3],
-};
-
 const STRETCH: Stretch = Stretch {
     scale: [2.0, 1.0, 1.5],
     shift: [1.0, -2.0, 0.5],

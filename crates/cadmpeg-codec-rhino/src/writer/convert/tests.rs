@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The closed trim loops of a face lie within one period of its other trims.
 
-use cadmpeg_ir::math::Point3;
-
 /// A stated spline from `from` to `to` in the surface parameters.
 fn segment(from: [f64; 2], to: [f64; 2]) -> super::CoedgePcurve {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};

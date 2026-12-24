@@ -728,7 +728,7 @@ fn synthesize(
     let (poles, pole_losses) = pole_edges::pole_edges_as_vertex_uses(resolved.as_ref());
     let brep = has_brep_topology(poles.as_ref());
     let (bounded, unbounded_losses) =
-        unbounded_uses::bound_or_omit_uses(ctx, poles.as_ref(), brep)?;
+        unbounded_uses::bound_or_omit_uses(ctx, poles.as_ref(), brep).map_err(CodecError::from)?;
     let covered = covered_uses::covered_pcurve_uses(bounded.as_ref());
     let (covered, undrawn) =
         with_redrawn_pcurves(EvaluationAdmission::Write(ctx), covered).map_err(CodecError::from)?;
