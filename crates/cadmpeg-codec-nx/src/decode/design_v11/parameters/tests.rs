@@ -172,7 +172,7 @@ fn a_literal_is_in_the_declared_unit_and_states_its_value() {
         projected[0].kind,
         Some(ValueKind::Quantity(Quantity::LENGTH))
     );
-    assert_eq!(projected[0].unit, unit_of(UnitSymbol::Mm));
+    assert_eq!(projected[0].unit, Some(UnitSymbol::Mm.into()));
     assert_eq!(definition_json(&projected[0]), neutral("10[mm]", &[]));
     assert_eq!(definition_json(&projected[1]), neutral("-30[deg]", &[]));
     assert_eq!(definition_json(&projected[2]), neutral("2.5[in]", &[]));
@@ -337,10 +337,15 @@ fn an_untranslated_construct_keeps_the_source_text() {
         projected[2].definition,
         ParameterDefinition::Expression(Expression::Source { .. })
     ));
-    assert!(matches!(
-        projected[3].definition,
-        ParameterDefinition::Expression(Expression::Source { .. })
-    ));
+    // A source expression holds text, so its one reference is unplaced.
+    assert_eq!(
+        definition_json(&projected[3]),
+        json!({"kind": "expression", "value": {"kind": "source", "value": {
+            "dialect": {"kind": "nx"},
+            "tokens": [{"kind": "text", "value": "p1"}],
+            "unplaced": [reference_json("1")],
+        }}})
+    );
     assert_eq!(definition_json(&projected[4]), neutral("$0 * $0", &["1"]));
 }
 

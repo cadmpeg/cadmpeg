@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::num::NonZeroI8;
-
 use cadmpeg_ir::design::edit::Literal;
-use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
+use cadmpeg_ir::design::units::{Unit, UnitSymbol};
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::*;
@@ -33,10 +31,7 @@ fn what_an_edited_dimension_derives_is_no_edit() {
             &fixture.width,
             Literal::Number {
                 value: FiniteReal::new(9.0).unwrap(),
-                unit: Unit(vec![UnitFactor {
-                    symbol: UnitSymbol::Mm,
-                    power: NonZeroI8::new(1).unwrap(),
-                }]),
+                unit: Unit::from(UnitSymbol::Mm),
             },
         )
         .unwrap();

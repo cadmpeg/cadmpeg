@@ -292,7 +292,7 @@ const PARALLEL_LINE_SIN_TOLERANCE: f64 = 1.0e-6;
 /// Counter-clockwise sweep from `start` to `end`, in radians. A stored end
 /// that comes before the start is the long turn. A sweep of one full turn is
 /// zero, the same rule the region arrangement uses.
-pub(super) fn ccw_sweep(start: f64, end: f64) -> f64 {
+fn ccw_sweep(start: f64, end: f64) -> f64 {
     let sweep = end - start;
     if sweep > 0.0 && sweep < std::f64::consts::TAU {
         sweep
@@ -1951,6 +1951,14 @@ mod tests {
     use cadmpeg_ir::design::ops::sketch::{Derivation, DerivationMode, SketchLoop};
     use cadmpeg_ir::design::selection::BoundaryUse;
     use cadmpeg_ir::units::FinitePoint2;
+    use std::f64::consts::{FRAC_PI_2, TAU};
+
+    #[test]
+    fn an_end_before_the_start_is_the_long_turn() {
+        assert!((ccw_sweep(FRAC_PI_2, 0.0) - 3.0 * FRAC_PI_2).abs() <= 1e-9);
+        assert_eq!(ccw_sweep(0.0, TAU), 0.0);
+        assert_eq!(ccw_sweep(0.0, FRAC_PI_2), FRAC_PI_2);
+    }
 
     #[test]
     fn shared_line_endpoints_use_one_point() {

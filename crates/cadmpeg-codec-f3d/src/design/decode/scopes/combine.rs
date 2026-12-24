@@ -5,11 +5,11 @@ use super::draft::contains_consecutive_guid_pair;
 use super::parameter_scope::parameter_scope_payload_length;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::bytes::lp_utf16_bounded;
+use crate::bytes::property_block::PropertyBlock;
 use crate::bytes::take_reference;
 use crate::bytes::Reference;
 use crate::design::decode::body_consumers::REMOVE_BODY_TYPE_GUID;
-use crate::design::decode::property_block::PropertyBlock;
-use crate::design::decode::text::fixed_guid_end;
+use crate::design::decode::text::{fixed_guid_end, unbraced_guid};
 use crate::metastream::IndexedRecordOffsets;
 
 use crate::design::design_feature_family;
@@ -34,6 +34,8 @@ use crate::records::feature::combine::DesignCombineForm;
 use crate::records::feature::combine::DesignCombineLegacyExternalBodyIdentity;
 use crate::records::feature::combine::DesignCombineOperation;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::identity::Located;
+use crate::records::mesh::DesignRelaxedGuidText;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -983,7 +985,7 @@ pub(super) struct ExternalReferenceIdentity {
     pub(super) target_offset: u64,
     pub(super) segment: u32,
     pub(super) segment_offset: u64,
-    pub(super) asset_id: crate::records::mesh::DesignRelaxedGuidText,
+    pub(super) asset_id: DesignRelaxedGuidText,
     pub(super) asset_id_offset: u64,
     pub(super) link_name: String,
     pub(super) link_name_offset: u64,
@@ -1007,7 +1009,7 @@ pub(super) fn take_external_reference_identity(
         let segment = View::u32_le_at(bytes, segment_at)?;
         let asset_at = segment_at.checked_add(4)?;
         let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, asset_at, 1..=256)?;
-        let asset_id = crate::records::mesh::DesignRelaxedGuidText::try_from(asset_id).ok()?;
+        let asset_id = DesignRelaxedGuidText::try_from(asset_id).ok()?;
         if bytes.get(after_asset_id) != Some(&0) {
             return None;
         }
@@ -1021,15 +1023,14 @@ pub(super) fn take_external_reference_identity(
                     lp_utf16_bounded(bytes, property_key_at, 1..=256)?;
                 let version_urn_at = after_property_key;
                 let (version_urn, end) = lp_utf16_bounded(bytes, version_urn_at, 1..=256)?;
-                let property_key =
-                    crate::records::mesh::DesignRelaxedGuidText::try_from(property_key).ok()?;
+                let property_key = DesignRelaxedGuidText::try_from(property_key).ok()?;
                 (
                     Some(combine::DesignExternalVersion {
-                        property_key: crate::records::identity::Located {
+                        property_key: Located {
                             value: property_key,
                             offset: u64::try_from(property_key_at.checked_add(4)?).ok()?,
                         },
-                        version_urn: crate::records::identity::Located {
+                        version_urn: Located {
                             value: version_urn,
                             offset: u64::try_from(version_urn_at.checked_add(4)?).ok()?,
                         },
@@ -1055,6 +1056,70 @@ pub(super) fn take_external_reference_identity(
     .transpose()
 }
 
+/// The part of an external selector record between its zero run and its
+/// cross-document reference.
+pub(super) struct ExternalSelectorHead {
+    pub(super) asset_id: Located<DesignRelaxedGuidText>,
+    pub(super) context_id: Located<DesignRelaxedGuidText>,
+    pub(super) occurrence: Located<u64>,
+}
+
+/// Read the head of an external selector whose nested reference names
+/// `nested_record_index`.
+pub(super) fn take_external_selector_head(
+    bytes: &[u8],
+    cursor: &mut usize,
+    nested_record_index: u32,
+) -> Option<ExternalSelectorHead> {
+    fn take_u32s<const N: usize>(bytes: &[u8], cursor: &mut usize) -> Option<[u32; N]> {
+        let mut values = [0; N];
+        for value in &mut values {
+            *value = View::u32_le_at(bytes, *cursor)?;
+            *cursor = cursor.checked_add(4)?;
+        }
+        Some(values)
+    }
+    fn take_guid(
+        bytes: &[u8],
+        cursor: &mut usize,
+        braces: bool,
+    ) -> Option<Located<DesignRelaxedGuidText>> {
+        let units_at = cursor.checked_add(4)?;
+        let (text, end) = lp_utf16_bounded(bytes, *cursor, 36..=if braces { 38 } else { 36 })?;
+        let (guid, at) = unbraced_guid(text, units_at)?;
+        if guid.len() != 36 {
+            return None;
+        }
+        *cursor = end;
+        Some(Located {
+            value: DesignRelaxedGuidText::try_from(guid).ok()?,
+            offset: u64::try_from(at).ok()?,
+        })
+    }
+    let (nested, _) = take_reference(bytes, cursor)?.local()?;
+    if nested != u64::from(nested_record_index) || take_u32s(bytes, cursor)? != [1] {
+        return None;
+    }
+    let asset_id = take_guid(bytes, cursor, false)?;
+    let context_id = take_guid(bytes, cursor, true)?;
+    if take_u32s(bytes, cursor)? != [2, 0, 1] {
+        return None;
+    }
+    let occurrence_at = cursor.checked_add(1)?;
+    let (occurrence, _) = take_reference(bytes, cursor)?.local()?;
+    if occurrence == 0 || take_u32s(bytes, cursor)? != [1] {
+        return None;
+    }
+    Some(ExternalSelectorHead {
+        asset_id,
+        context_id,
+        occurrence: Located {
+            value: occurrence,
+            offset: u64::try_from(occurrence_at).ok()?,
+        },
+    })
+}
+
 /// The external body identity of a cross-document `Combine` tool selector.
 #[derive(Debug)]
 pub(super) enum CombineExternalSelector {
@@ -1078,37 +1143,7 @@ pub(super) fn exact_combine_external_body_identity(
             return None;
         }
         let mut cursor = start.checked_add(combine_external::NESTED_REFERENCE_MARKER)?;
-        let nested = take_reference(bytes, &mut cursor)?;
-        if nested.local()?.0 != u64::from(record_index.checked_add(3)?)
-            || View::u32_le_at(bytes, cursor)? != 1
-        {
-            return None;
-        }
-        cursor = cursor.checked_add(4)?;
-        let selector_asset_at = cursor;
-        let (selector_asset_id, after_selector_asset_id) =
-            lp_utf16_bounded(bytes, selector_asset_at, 1..=256)?;
-        let selector_context_at = after_selector_asset_id;
-        let (selector_context_id, after_selector_context_id) =
-            lp_utf16_bounded(bytes, selector_context_at, 1..=256)?;
-        let selector_asset_id =
-            crate::records::mesh::DesignRelaxedGuidText::try_from(selector_asset_id).ok()?;
-        let selector_context_id =
-            crate::records::mesh::DesignRelaxedGuidText::try_from(selector_context_id).ok()?;
-        if View::u32_le_at(bytes, after_selector_context_id)? != 2
-            || View::u32_le_at(bytes, after_selector_context_id.checked_add(4)?)? != 0
-            || View::u32_le_at(bytes, after_selector_context_id.checked_add(8)?)? != 1
-        {
-            return None;
-        }
-        cursor = after_selector_context_id.checked_add(12)?;
-        let occurrence_reference_at = cursor.checked_add(1)?;
-        let occurrence = take_reference(bytes, &mut cursor)?;
-        let (occurrence_reference, _) = occurrence.local()?;
-        if occurrence_reference == 0 || View::u32_le_at(bytes, cursor)? != 1 {
-            return None;
-        }
-        cursor = cursor.checked_add(4)?;
+        let head = take_external_selector_head(bytes, &mut cursor, record_index.checked_add(3)?)?;
         if let Some((browser_node, source_occurrence, tail_values, tail_value_offsets)) =
             legacy_external_body_reference(
                 bytes,
@@ -1120,14 +1155,12 @@ pub(super) fn exact_combine_external_body_identity(
         {
             return Some(Ok(CombineExternalSelector::Legacy(
                 DesignCombineLegacyExternalBodyIdentity {
-                    selector_asset_id,
-                    selector_asset_id_offset: u64::try_from(selector_asset_at.checked_add(4)?)
-                        .ok()?,
-                    selector_context_id,
-                    selector_context_id_offset: u64::try_from(selector_context_at.checked_add(4)?)
-                        .ok()?,
-                    occurrence_reference,
-                    occurrence_reference_offset: u64::try_from(occurrence_reference_at).ok()?,
+                    selector_asset_id: head.asset_id.value,
+                    selector_asset_id_offset: head.asset_id.offset,
+                    selector_context_id: head.context_id.value,
+                    selector_context_id_offset: head.context_id.offset,
+                    occurrence_reference: head.occurrence.value,
+                    occurrence_reference_offset: head.occurrence.offset,
                     browser_node_entity: browser_node.0,
                     browser_node_entity_offset: browser_node.1,
                     source_occurrence_identity: source_occurrence.0,
@@ -1190,12 +1223,12 @@ pub(super) fn exact_combine_external_body_identity(
             None => (None, None, None, None),
         };
         DesignCombineExternalBodyIdentity::try_from(DesignCombineExternalBodyIdentityWire {
-            selector_asset_id,
-            selector_asset_id_offset: u64::try_from(selector_asset_at.checked_add(4)?).ok()?,
-            selector_context_id,
-            selector_context_id_offset: u64::try_from(selector_context_at.checked_add(4)?).ok()?,
-            occurrence_reference,
-            occurrence_reference_offset: u64::try_from(occurrence_reference_at).ok()?,
+            selector_asset_id: head.asset_id.value,
+            selector_asset_id_offset: head.asset_id.offset,
+            selector_context_id: head.context_id.value,
+            selector_context_id_offset: head.context_id.offset,
+            occurrence_reference: head.occurrence.value,
+            occurrence_reference_offset: head.occurrence.offset,
             external_body_reference: external.target,
             external_body_reference_offset: external.target_offset,
             external_segment: external.segment,

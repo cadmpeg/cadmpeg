@@ -3,8 +3,9 @@
 //! pcurves within one parameter period.
 
 use std::borrow::Cow;
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::TAU;
 
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, WeightedPole2,
 };
@@ -136,35 +137,14 @@ pub(super) fn lower_placed_conic(
         if !span.is_finite() || span <= 0.0 || span > TAU * (1.0 + EPS_CONIC_PERIOD) {
             return None;
         }
-        let spans = (1_u32..=4)
-            .find(|spans| span <= FRAC_PI_2 * f64::from(*spans) * (1.0 + EPS_CONIC_PERIOD))?;
-        let step = span / f64::from(spans);
-        let weight = (step / 2.0).cos();
-        let at = |angle: f64, reach: f64| {
-            transform.apply_point(Point2::new(
-                center.u + reach * (angle.cos() * x.u + angle.sin() * y.u),
-                center.v + reach * (angle.cos() * x.v + angle.sin() * y.v),
-            ))
-        };
-        let mut points = vec![at(start, 1.0)];
-        let mut weights = vec![1.0];
-        let mut knots = vec![start, start, start];
-        let mut angle = start;
-        for index in 1..=spans {
-            let last = index == spans;
-            let next = if last {
-                end
-            } else {
-                start + step * f64::from(index)
-            };
-            points.push(at(angle + step / 2.0, 1.0 / weight));
-            points.push(at(next, 1.0));
-            weights.extend([weight, 1.0]);
-            knots.extend(std::iter::repeat_n(next, if last { 3 } else { 2 }));
-            angle = next;
-        }
-        let poles = PcurveNurbsPoles::from_lanes(points, Some(weights)).ok()?;
-        let nurbs = PcurveNurbs::new(2, knots, poles, false).ok()?;
+        let mut nurbs = RationalArc::circular([start, end], [start, end])?
+            .pcurve(center, x, y)
+            .ok()?;
+        nurbs
+            .try_map_control_points_in_place(|pole| {
+                FinitePoint2::new(transform.apply_point(pole.get())).ok_or(())
+            })
+            .ok()?;
         Some(PcurveGeometry::Nurbs { nurbs })
     })();
     lowered.map_or_else(|| Cow::Borrowed(geometry), Cow::Owned)

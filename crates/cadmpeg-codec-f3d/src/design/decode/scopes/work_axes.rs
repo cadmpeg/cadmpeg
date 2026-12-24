@@ -1,6 +1,6 @@
 use super::point_data::{PointDataVersion, POINT_DATA_TYPE_GUID};
+use crate::bytes::property_block::PropertyType;
 use crate::bytes::reference_fields::{read_reference_fields, ReadField};
-use crate::design::decode::property_block::PropertyType;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_axes::{
