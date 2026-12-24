@@ -147,6 +147,7 @@ fn point_index(points: &[cadmpeg_ir::units::FinitePoint3]) -> HashMap<[i64; 3], 
 
 use super::super::merge_pcurve_candidate;
 use super::super::merge_surface_candidate;
+use super::super::SurfaceMerge;
 
 fn resolve_surface_aliases(
     records: &[B5Record],
@@ -597,26 +598,20 @@ fn surface_candidate_merge_refines_opaque_wrappers_and_rejects_exact_conflicts()
     };
     let mut surfaces = BTreeMap::from([(1, unknown)]);
     let mut conflicts = HashSet::new();
-    assert!(merge_surface_candidate(
-        &mut surfaces,
-        &mut conflicts,
-        1,
-        plane.clone(),
-    ));
+    assert_eq!(
+        merge_surface_candidate(&mut surfaces, &mut conflicts, 1, plane.clone()),
+        SurfaceMerge::Stored
+    );
     assert_eq!(surfaces.get(&1), Some(&plane));
 
-    assert!(!merge_surface_candidate(
-        &mut surfaces,
-        &mut conflicts,
-        1,
-        cylinder,
-    ));
-    assert!(!merge_surface_candidate(
-        &mut surfaces,
-        &mut conflicts,
-        1,
-        plane,
-    ));
+    assert_eq!(
+        merge_surface_candidate(&mut surfaces, &mut conflicts, 1, cylinder),
+        SurfaceMerge::Conflict
+    );
+    assert_eq!(
+        merge_surface_candidate(&mut surfaces, &mut conflicts, 1, plane),
+        SurfaceMerge::Conflict
+    );
     assert!(!surfaces.contains_key(&1));
     assert!(conflicts.contains(&1));
 }
@@ -1563,12 +1558,10 @@ fn surface_candidate_merge_admits_a_first_plane() {
         v_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
     };
 
-    assert!(super::super::merge_surface_candidate(
-        &mut BTreeMap::new(),
-        &mut HashSet::new(),
-        1,
-        plane
-    ));
+    assert_eq!(
+        merge_surface_candidate(&mut BTreeMap::new(), &mut HashSet::new(), 1, plane),
+        SurfaceMerge::Stored
+    );
 }
 
 #[test]
@@ -1657,4 +1650,54 @@ fn face_reference_slots_after_the_carrier_require_loops() {
     assert_eq!(face.loops, vec![20]);
     loops.get_mut(&20).expect("owned loop").surface = 11;
     assert!(parse_face(&record, &loops, &surfaces, &mut HashMap::new(), &aliases).is_none());
+}
+
+#[test]
+fn a_surface_with_a_refused_construction_still_reaches_an_earlier_record() {
+    // A plane chamfer over `carrier`. Its supports and pcurves are absent, so
+    // the construction is refused and only the surface is taken.
+    let chamfer = |object_id, carrier| {
+        let mut payload = vec![0x85];
+        for reference in [carrier, 6, 7, 8, 9] {
+            payload.extend_from_slice(&crate::test_support::test_b5::b5_object_ref(reference));
+        }
+        payload.extend_from_slice(&[0x09, 0x01, 0x01, 0x03, 0x05, 0x11]);
+        for value in [0.5, std::f64::consts::FRAC_PI_4] {
+            payload.extend_from_slice(&f64::to_le_bytes(value));
+        }
+        B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x3b,
+            object_id,
+            payload,
+        }
+    };
+    let records = [
+        chamfer(20, 10),
+        chamfer(10, 1),
+        B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x27,
+            object_id: 1,
+            payload: crate::test_support::test_b5::b5_plane_payload([0.0; 3]),
+        },
+    ];
+    let graph = crate::test_support::with_service_context(|ctx| {
+        super::super::parse_from_records(
+            ctx,
+            &[],
+            &records,
+            &[],
+            super::super::B5GraphScope::Carriers,
+            None,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("parse the records")
+    .expect("carrier graph");
+    assert!(graph.surfaces.contains_key(&1));
+    assert_eq!(graph.surfaces.get(&10), graph.surfaces.get(&1));
+    assert_eq!(graph.surfaces.get(&20), graph.surfaces.get(&1));
 }

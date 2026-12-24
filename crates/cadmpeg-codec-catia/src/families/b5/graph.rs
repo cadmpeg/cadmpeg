@@ -1443,23 +1443,27 @@ fn parse_from_records_with_class21(
                         payload: record.payload.clone(),
                     }
                 };
-                let surface_changed = surfaces.get(&record.object_id) != Some(&carrier);
-                if !merge_surface_candidate(
+                let stored_carrier = merge_surface_candidate(
                     &mut surfaces,
                     &mut conflicting_surfaces,
                     offset.carrier_surface,
                     copy_surface(&carrier)?,
-                ) || !merge_surface_candidate(
+                );
+                if stored_carrier == SurfaceMerge::Conflict {
+                    continue;
+                }
+                let stored = merge_surface_candidate(
                     &mut surfaces,
                     &mut conflicting_surfaces,
                     record.object_id,
                     carrier,
-                ) {
+                );
+                if stored == SurfaceMerge::Conflict {
                     continue;
                 }
                 let metadata_changed = offset_surfaces.get(&record.object_id) != Some(&offset);
                 offset_surfaces.insert(record.object_id, offset);
-                changed |= surface_changed || metadata_changed;
+                changed |= stored == SurfaceMerge::Stored || metadata_changed;
             }
             for record in records {
                 let Some(construction) = parse_supported_surface(record) else {
@@ -1472,13 +1476,19 @@ fn parse_from_records_with_class21(
                     continue;
                 }
                 let carrier = copy_surface(carrier)?;
-                let surface_changed = surfaces.get(&record.object_id) != Some(&carrier);
-                if merge_surface_candidate(
+                let stored = merge_surface_candidate(
                     &mut surfaces,
                     &mut conflicting_surfaces,
                     record.object_id,
                     carrier,
-                ) && supported_surface_pcurves_match(&construction, by_id, &a8_pcurve_supports)
+                );
+                if stored == SurfaceMerge::Conflict {
+                    continue;
+                }
+                // The surface serves other records even where the
+                // construction is refused.
+                changed |= stored == SurfaceMerge::Stored;
+                if supported_surface_pcurves_match(&construction, by_id, &a8_pcurve_supports)
                     && construction
                         .support_surfaces
                         .iter()
@@ -1487,7 +1497,7 @@ fn parse_from_records_with_class21(
                     let metadata_changed =
                         supported_surfaces.get(&record.object_id) != Some(&construction);
                     supported_surfaces.insert(record.object_id, construction);
-                    changed |= surface_changed || metadata_changed;
+                    changed |= metadata_changed;
                 }
             }
             changed |=
@@ -1813,30 +1823,42 @@ fn merge_pcurve_candidate(
     }
 }
 
+/// What one more statement of a surface does to the surface of an object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SurfaceMerge {
+    /// The object now has another surface.
+    Stored,
+    /// The statement adds nothing.
+    Kept,
+    /// Two statements differ; the object has no surface.
+    Conflict,
+}
+
 fn merge_surface_candidate(
     surfaces: &mut BTreeMap<u32, B5Surface>,
     conflicts: &mut HashSet<u32>,
     object_id: u32,
     candidate: B5Surface,
-) -> bool {
+) -> SurfaceMerge {
     if conflicts.contains(&object_id) {
-        return false;
+        return SurfaceMerge::Conflict;
     }
     match surfaces.get(&object_id) {
-        None => {
-            surfaces.insert(object_id, candidate);
+        Some(existing) if existing == &candidate => SurfaceMerge::Kept,
+        Some(existing) if !unresolved_surface_candidate(existing) => {
+            if unresolved_surface_candidate(&candidate) {
+                SurfaceMerge::Kept
+            } else {
+                surfaces.remove(&object_id);
+                conflicts.insert(object_id);
+                SurfaceMerge::Conflict
+            }
         }
-        Some(existing) if unresolved_surface_candidate(existing) => {
+        _ => {
             surfaces.insert(object_id, candidate);
-        }
-        Some(existing) if unresolved_surface_candidate(&candidate) || existing == &candidate => {}
-        Some(_) => {
-            surfaces.remove(&object_id);
-            conflicts.insert(object_id);
-            return false;
+            SurfaceMerge::Stored
         }
     }
-    true
 }
 
 fn unresolved_surface_candidate(surface: &B5Surface) -> bool {
@@ -1911,9 +1933,8 @@ fn resolve_surface_aliases(
             continue;
         }
         let candidate = copy_surface(surface)?;
-        if merge_surface_candidate(surfaces, conflicts, record.object_id, candidate) {
-            changed = true;
-        }
+        changed |= merge_surface_candidate(surfaces, conflicts, record.object_id, candidate)
+            == SurfaceMerge::Stored;
     }
     Ok(changed)
 }
