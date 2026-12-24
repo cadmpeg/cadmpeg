@@ -311,10 +311,7 @@ fn world_in(
             None => break,
         }
     }
-    chain.into_iter().rev().try_fold(
-        cadmpeg_ir::transform::Transform::identity(),
-        |world, local| world.compose(local).ok(),
-    )
+    crate::tree::world_pose(&chain).ok()
 }
 
 /// Whether a world pose is the identity within the placement tolerances: the
@@ -1642,9 +1639,7 @@ impl<'a> Projector<'a> {
             Some(parent) => self.world_of(parent.as_str()),
         };
         let pose = neutral_transform(rows)?;
-        Ok(parent_world
-            .and_then(|world| world.try_inverse_affine().ok())
-            .and_then(|inverse| inverse.compose(pose).ok()))
+        Ok(parent_world.and_then(|world| crate::tree::pose_below(world, pose).ok()))
     }
 
     /// Replace the placement of `key` by `local` and count the change.

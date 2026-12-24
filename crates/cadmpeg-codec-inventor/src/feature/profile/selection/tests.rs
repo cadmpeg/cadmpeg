@@ -43,6 +43,12 @@ fn edge(start: f64, end: f64) -> ProfileEdge {
     }
 }
 
+/// The free ends of an open path.
+fn path_endpoints(edges: &[ProfileEdge]) -> Option<[Point3; 2]> {
+    let run = open_run(edges)?;
+    Some([run.first()?[0], run.last()?[1]])
+}
+
 #[test]
 fn complete_open_path_retains_its_endpoints_with_reversed_edge_carriers() {
     let endpoints = path_endpoints(&[edge(1.0, 0.0), edge(1.0, 2.0), edge(3.0, 2.0)])
@@ -70,14 +76,17 @@ fn straight(start: [f64; 3], end: [f64; 3]) -> ProfileEdge {
     }
 }
 
+fn straight_wire(edges: &[ProfileEdge], names: &[i64]) -> Option<Vec<WireEdge>> {
+    straight_wire_edges(edges, names, &open_run(edges)?)
+}
+
 #[test]
 fn straight_wire_edges_run_from_the_first_end_of_the_path() {
     let edges = [
         straight([0.0, 0.0, 0.0], [4.0, 0.0, 0.0]),
         straight([4.0, 6.0, 0.0], [4.0, 0.0, 0.0]),
     ];
-    let first = Point3::new(0.0, 0.0, 0.0);
-    let wire = straight_wire_edges(&edges, &[9, 4], first).expect("straight wire");
+    let wire = straight_wire(&edges, &[9, 4]).expect("straight wire");
     assert_eq!(wire.len(), 2);
     assert_eq!(wire[0].name, 9);
     assert_eq!(wire[1].name, 4);
@@ -86,26 +95,23 @@ fn straight_wire_edges_run_from_the_first_end_of_the_path() {
     assert_eq!(*second.end.as_raw(), Point3::new(4.0, 6.0, 0.0));
     assert_eq!(*second.interior.as_raw(), Point3::new(4.0, 3.0, 0.0));
     assert_eq!(*second.tangent.as_raw(), Vector3::new(0.0, 1.0, 0.0));
-    // The first edge must touch the stated first end.
-    assert!(straight_wire_edges(&edges, &[9, 4], Point3::new(4.0, 6.0, 0.0)).is_none());
 }
 
 #[test]
 fn straight_wire_edges_refuse_an_edge_that_is_not_proved_straight() {
-    let first = Point3::new(0.0, 0.0, 0.0);
     let mut curved = straight([0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
     curved.middle = Some(Point3::new(2.0, 1.0, 0.0));
-    assert!(straight_wire_edges(&[curved], &[1], first).is_none());
+    assert!(straight_wire(&[curved], &[1]).is_none());
     let mut unsampled = straight([0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
     unsampled.middle = None;
-    assert!(straight_wire_edges(&[unsampled], &[1], first).is_none());
+    assert!(straight_wire(&[unsampled], &[1]).is_none());
     let closed = straight([0.0, 0.0, 0.0], [0.0, 0.0, 0.0]);
-    assert!(straight_wire_edges(&[closed], &[1], first).is_none());
+    assert!(straight_wire(&[closed], &[1]).is_none());
     let apart = [
         straight([0.0, 0.0, 0.0], [4.0, 0.0, 0.0]),
         straight([5.0, 0.0, 0.0], [9.0, 0.0, 0.0]),
     ];
-    assert!(straight_wire_edges(&apart, &[1, 2], first).is_none());
+    assert!(straight_wire(&apart, &[1, 2]).is_none());
 }
 
 #[test]

@@ -17,7 +17,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 use super::super::geometric_relationship::GeometricInputs;
 use super::super::{codec_name, project, Inputs, Places};
 use super::{carrier, definition, design, scope, Model, STREAM};
-use crate::design::assembly::operand_keys::OperandKeys;
 use crate::design::parameters::{Owner, Parameter, Value};
 use crate::design_v11::parameters::OwnerPlace;
 use crate::loss::F3dLossCode;
@@ -29,6 +28,7 @@ use crate::records::feature::geometric_relationship::{
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::ReferenceRun;
 use crate::test_support::component_occurrence;
+use crate::tree::operand_keys::OperandKeys;
 
 fn param_id(name: &str) -> ParameterId {
     ParameterId::mint(format!("f3d:design:parameter#{name}")).unwrap()
@@ -155,7 +155,7 @@ fn run_projection(
         Places::new(
             &geom_model.model.definitions,
             &geom_model.model.occurrences,
-            OperandKeys::new(&geom_model.carriers, &[], scopes),
+            &OperandKeys::new(&geom_model.carriers, &[], scopes),
         ),
     )
     .with_geometric_relationships(GeometricInputs::new(
@@ -615,8 +615,7 @@ fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native()
                 ..Default::default()
             },
             &mut Vec::new(),
-        )
-        .unwrap();
+        );
         let mut feature = geometric_feature("cylinder", 100);
         feature.id = crate::record_ids::neutral_feature_id(&relationship);
         let mut features = [feature];

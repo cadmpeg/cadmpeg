@@ -7,7 +7,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{AdmittedPrefix, Identity};
 use cadmpeg_ir::topology::Sense;
 
-use super::geometry::is_asm_stream_delimiter;
+use super::geometry::is_stream_delimiter;
 use super::FastMap;
 use crate::ids::IdFormat;
 use crate::sab::{Record, Token, TokenSlice};
@@ -224,7 +224,7 @@ impl RecordTableView {
                 flag |= FLAG_ENDS_WITH_ATTRIB;
                 attribs.push(pos);
             }
-            if is_asm_stream_delimiter(&record.name) {
+            if is_stream_delimiter(&record.name) {
                 flag |= FLAG_IS_DELIMITER;
             }
             if head.is_empty() {
@@ -463,6 +463,7 @@ impl ReachableBits {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn from_reachable(view: &RecordTableView, reach: &super::Reachable) -> Self {
         let mut out = Self::new(view, reach.neutral);
         let mark_set = |out: &mut Self, set: &super::FastSet<i64>, flag: u32| {
@@ -487,27 +488,22 @@ impl ReachableBits {
             .clone_from(&reach.cached_unknown_procedural_surfaces);
         out.approximated_procedural_curves
             .clone_from(&reach.approximated_procedural_curves);
-        #[cfg(test)]
-        {
-            out.extra_reach = Some(super::Reachable {
-                neutral: reach.neutral,
-                faces: reach.faces.clone(),
-                loops: reach.loops.clone(),
-                coedges: reach.coedges.clone(),
-                edges: reach.edges.clone(),
-                vertices: reach.vertices.clone(),
-                points: reach.points.clone(),
-                surfaces: reach.surfaces.clone(),
-                curves: reach.curves.clone(),
-                pcurves: reach.pcurves.clone(),
-                unknown_surface_records: reach.unknown_surface_records.clone(),
-                cached_unknown_procedural_surfaces: reach
-                    .cached_unknown_procedural_surfaces
-                    .clone(),
-                undecoded_carriers: reach.undecoded_carriers.clone(),
-                approximated_procedural_curves: reach.approximated_procedural_curves.clone(),
-            });
-        }
+        out.extra_reach = Some(super::Reachable {
+            neutral: reach.neutral,
+            faces: reach.faces.clone(),
+            loops: reach.loops.clone(),
+            coedges: reach.coedges.clone(),
+            edges: reach.edges.clone(),
+            vertices: reach.vertices.clone(),
+            points: reach.points.clone(),
+            surfaces: reach.surfaces.clone(),
+            curves: reach.curves.clone(),
+            pcurves: reach.pcurves.clone(),
+            unknown_surface_records: reach.unknown_surface_records.clone(),
+            cached_unknown_procedural_surfaces: reach.cached_unknown_procedural_surfaces.clone(),
+            undecoded_carriers: reach.undecoded_carriers.clone(),
+            approximated_procedural_curves: reach.approximated_procedural_curves.clone(),
+        });
         out
     }
 

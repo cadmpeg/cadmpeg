@@ -6217,12 +6217,15 @@ preceding surface, and the named surface is the only result surface without a
 link among the producers of the named and the linked surfaces. Otherwise the selection is unread (DE-45). The `geoms_affected` identifiers take
 precedence.
 
-When every such link joins unique planar surfaces with opposite face senses,
-the carrier frame and stored face sense define each preceding outward
-normal. The signed separation along these outward normals gives the wall
-side: negative selects inside and positive selects outside. All magnitudes
-agree with the wall dimension. A missing, conflicting, or nonplanar link
-leaves direction unread.
+When such a link joins two planar surfaces with opposite face senses, the
+carrier frame and stored face sense define the preceding outward normal. The
+signed separation along the outward normal gives the wall side: negative
+selects inside and positive selects outside. At least one link joins planar
+surfaces, and all planar links agree in sign and in magnitude with the wall
+dimension. A link to a curved surface, or to a surface without a placed
+carrier, gives no separation, and the planar links decide. A link without a
+unique preceding or result surface, or a conflict between planar links, leaves
+direction unread.
 
 ### Flat sheet wall form
 

@@ -35,10 +35,10 @@ use crate::decode::surfaces::prototypes::unique_surface_prototype_associations;
 use crate::lane_refusal::JoinedLaneRecords;
 use crate::loss::CreoLossCode;
 use crate::scalar;
-use crate::vecmath::normalize;
-use crate::vecmath::{dot, points_agree_within};
+use crate::vecmath::{dot, normalize, normalize_with_length, points_agree_within};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -366,105 +366,18 @@ pub(in super::super) fn revolved_nurbs_surface(
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Option<NurbsSurface> {
-    let axis_direction = normalize([axis.direction.x, axis.direction.y, axis.direction.z])?;
-    let axis_origin = [axis.origin.x, axis.origin.y, axis.origin.z];
-    let angular_poles = [
-        [1.0, 0.0],
-        [1.0, 1.0],
-        [0.0, 1.0],
-        [-1.0, 1.0],
-        [-1.0, 0.0],
-        [-1.0, -1.0],
-        [0.0, -1.0],
-        [1.0, -1.0],
-        [1.0, 0.0],
-    ];
-    let diagonal_weight = std::f64::consts::FRAC_1_SQRT_2;
-    let angular_weights = [
-        1.0,
-        diagonal_weight,
-        1.0,
-        diagonal_weight,
-        1.0,
-        diagonal_weight,
-        1.0,
-        diagonal_weight,
-        1.0,
-    ];
-    let mut control_points = Vec::new();
-    let mut weights = Vec::new();
-    for index in 0..directrix.pole_count() {
-        let point = directrix.pole_rows().point_at(index)?;
-        let relative = [
-            point.x - axis_origin[0],
-            point.y - axis_origin[1],
-            point.z - axis_origin[2],
-        ];
-        let axial_distance = dot(relative, axis_direction);
-        let center: [f64; 3] = std::array::from_fn(|component| {
-            axis_origin[component] + axial_distance * axis_direction[component]
-        });
-        let radial = [
-            point.x - center[0],
-            point.y - center[1],
-            point.z - center[2],
-        ];
-        let tangent = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(axis_direction)
-                .cross(cadmpeg_ir::math::Vector3::from(radial)),
-        );
-        let directrix_weight = directrix
-            .pole_rows()
-            .weight_at(index)
-            .map_or(1.0, |weight| weight);
-        let mut point_row = Vec::new();
-        let mut weight_row = Vec::new();
-        for ([radial_scale, tangent_scale], angular_weight) in
-            angular_poles.into_iter().zip(angular_weights)
-        {
-            point_row.push(Point3::new(
-                center[0] + radial_scale * radial[0] + tangent_scale * tangent[0],
-                center[1] + radial_scale * radial[1] + tangent_scale * tangent[1],
-                center[2] + radial_scale * radial[2] + tangent_scale * tangent[2],
-            ));
-            weight_row.push(directrix_weight * angular_weight);
-        }
-        control_points.push(point_row);
-        weights.push(weight_row);
-    }
-    let mut u_knots = Vec::new();
-    u_knots.extend_from_slice(directrix.knots().as_slice());
-    let angular_knots = [
-        0.0,
-        0.0,
-        0.0,
-        std::f64::consts::FRAC_PI_2,
-        std::f64::consts::FRAC_PI_2,
-        std::f64::consts::PI,
-        std::f64::consts::PI,
-        3.0 * std::f64::consts::FRAC_PI_2,
-        3.0 * std::f64::consts::FRAC_PI_2,
-        std::f64::consts::TAU,
-        std::f64::consts::TAU,
-        std::f64::consts::TAU,
-    ];
-    let mut v_knots = Vec::new();
-    v_knots.extend(angular_knots);
-    match NurbsSurface::from_lanes(
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(directrix.degree(), u_knots, false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(2, v_knots, false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(control_points, Some(weights)),
-        false,
-    ) {
-        Ok(surface) => Some(surface),
-        Err(error) => {
+    let (direction, _) =
+        normalize_with_length([axis.direction.x, axis.direction.y, axis.direction.z])?;
+    let turn = [0.0, std::f64::consts::TAU];
+    let turn = RationalArc::circular(turn, turn)?;
+    NurbsSurface::revolved(directrix, axis.origin.get(), direction, turn, false)
+        .map_err(|error| {
             refusal.note(
                 format_args!("creo revolved NURBS surface record for {record}"),
                 &error,
             );
-            None
-        }
-    }
+        })
+        .ok()
 }
 
 pub(in super::super) struct RevolvedSectionCircle {

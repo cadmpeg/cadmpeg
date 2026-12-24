@@ -360,7 +360,7 @@ pub(crate) fn project_with_states(
                     presentation_frames: &records.design_dimension_presentation_frames,
                 },
                 &mut Vec::new(),
-            )?;
+            );
             &merged_parameters
         }
     };
@@ -649,7 +649,7 @@ pub(crate) fn project_with_states(
     let component_places = joint::Places::new(
         &ir.model.product_definitions,
         &ir.model.occurrences,
-        crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+        &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
     );
     let mut index = read::Index::new(
         records,
@@ -1408,7 +1408,7 @@ fn joint_inputs<'a>(
         joint::Places::new(
             &model.product_definitions,
             &model.occurrences,
-            crate::design::assembly::operand_keys::OperandKeys::new(
+            &crate::tree::operand_keys::OperandKeys::new(
                 &records.design_component_occurrences,
                 &records.xref_references,
                 scopes,

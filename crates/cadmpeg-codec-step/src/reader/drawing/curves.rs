@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::drawings::{DrawingCurve, DrawingCurveGeometry};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
@@ -239,24 +240,22 @@ impl Conic {
             .then(|| atan2(across, along))
     }
 
-    /// The whole curve, or the piece between the parameters of `range`. An
-    /// ellipse whose longer radius is across the x axis has its major axis
-    /// there, a quarter turn on.
+    /// The whole curve, or the piece between the parameters of `range`.
     fn piece(&self, range: Option<[f64; 2]>) -> Option<DrawingCurveGeometry> {
-        let ([x, y], [along, across]) = (self.placement.x_axis, self.radii);
-        let (major, radii, quarter) = if along >= across {
-            ([x, y], [along, across], 0.0)
-        } else {
-            ([-y, x], [across, along], std::f64::consts::FRAC_PI_2)
+        let stored = EllipseAxes {
+            angle: 0.0,
+            radii: self.radii,
+            range,
         };
+        let axes = stored.major_first();
         DrawingCurveGeometry::conic_piece(
             FiniteVector::new(self.placement.origin)?,
-            UnitVector2::new(major)?,
+            stored.major_direction(UnitVector2::new(self.placement.x_axis)?),
             [
-                PositiveLength::new(radii[0])?,
-                PositiveLength::new(radii[1])?,
+                PositiveLength::new(axes.radii[0])?,
+                PositiveLength::new(axes.radii[1])?,
             ],
-            range.map(|range| range.map(|parameter| parameter - quarter)),
+            axes.range,
         )
     }
 }
