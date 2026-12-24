@@ -924,6 +924,27 @@ pub(crate) fn f3d_with_generated_sketch_annotation_and_tolerance(
     case: SketchAnnotationCase,
     resabs: f64,
 ) -> Vec<u8> {
+    f3d_with_sketch_annotation_records(case, resabs, &[AnnotationRecord::Frame])
+}
+
+/// A record between the first companion prefix and the owner of the dimension
+/// that the annotation frame governs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AnnotationRecord {
+    Frame,
+    /// A document parameter.
+    Parameter,
+    /// A Position scope without ordered references.
+    Position,
+}
+
+/// [`f3d_with_generated_sketch_annotation_and_tolerance`] with `order` in place
+/// of the annotation frame alone.
+pub(crate) fn f3d_with_sketch_annotation_records(
+    case: SketchAnnotationCase,
+    resabs: f64,
+    order: &[AnnotationRecord],
+) -> Vec<u8> {
     let (mut bulk, mut records) = generated_design_sketch_dimension_bulkstream();
     let offset = |index| {
         usize::try_from(
@@ -997,8 +1018,43 @@ pub(crate) fn f3d_with_generated_sketch_annotation_and_tolerance(
     frame.extend_from_slice(&[0; 8]);
     crate::test_support::push_marked_reference(&mut frame, 277);
     frame.resize(paired + 59, 0);
-    insert_frame_in_preceding_companion(&mut bulk, &mut records, &frame);
-    let meta = generated_design_sketch_dimension_metastream(&records);
+    let mut types = generated_design_types(GeneratedDesignMetastreamVariant::SketchDimension);
+    let start = offset(1202) + 58;
+    let mut inserted = Vec::new();
+    let mut position_at = None;
+    for record in order {
+        match record {
+            AnnotationRecord::Frame => inserted.extend_from_slice(&frame),
+            AnnotationRecord::Parameter => {
+                inserted.extend(crate::design::test_support::parameter_record(
+                    None,
+                    "1 mm",
+                    "User Parameter",
+                    Some("mm"),
+                    "width",
+                    0.1,
+                ));
+            }
+            AnnotationRecord::Position => {
+                position_at = Some(u64::try_from(start + inserted.len()).unwrap());
+                let class = (types.len() + 256).to_string();
+                inserted.extend(crate::test_support::position::without_references(
+                    class.as_bytes().try_into().unwrap(),
+                ));
+                types.push((
+                    crate::design::decode::scopes::position::TYPE_GUID,
+                    "",
+                    6,
+                    "Fusion",
+                    &[500],
+                ));
+            }
+        }
+    }
+    insert_frame_in_preceding_companion(&mut bulk, &mut records, &inserted);
+    records.extend(position_at.map(|at| (500, at)));
+    records.sort_by_key(|(_, offset)| *offset);
+    let meta = design_metastream_with_records(&types, &records);
     let mut smbh = synthetic_geometry_smbh();
     let stated = smbh
         .windows(8)
