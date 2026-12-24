@@ -7,7 +7,10 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::records::feature::extrude::DesignExtrudeTargetWords;
+use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::design_facts::{feature, operation, picks, scalar, wire};
+use crate::test_support::native_fixture::f3d_native;
 use crate::F3dCodec;
 
 fn decoded() -> serde_json::Value {
@@ -85,10 +88,20 @@ fn a_distance_and_a_face_target_end_the_two_sides() {
     assert_eq!(surface["kind"], "plane", "{face}");
     assert_eq!(surface["origin"]["z"], 0.0, "{face}");
     let word = crate::loss::F3dLossCode::FeatureExtrudeTargetWordAssumed.kind();
-    let losses = &result.report().losses;
-    assert!(!losses.iter().any(|loss| loss.code == word));
+    assert!(!result.report().losses.iter().any(|loss| loss.code == word));
     let far = &span["start"]["value"]["far"];
     assert_eq!(far["value"], false, "{extrude}");
+    let native = f3d_native(result.ir());
+    let words = native
+        .design_parameter_scopes
+        .iter()
+        .filter_map(DesignParameterScope::extrude_target_words)
+        .collect::<Vec<_>>();
+    let expected = DesignExtrudeTargetWords {
+        first: None,
+        second: Some(1),
+    };
+    assert_eq!(words, [expected]);
 }
 
 /// Draft and wall thickness are native options of a typed Extrude that does
