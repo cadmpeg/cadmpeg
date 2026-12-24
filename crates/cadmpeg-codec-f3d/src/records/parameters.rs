@@ -167,6 +167,9 @@ pub(crate) struct DesignParameterFlags {
     pub(crate) driven: bool,
     /// The user marks the parameter as a favorite.
     pub(crate) favorite: bool,
+    /// The trailer states that no record holds the parameter, and the
+    /// parameter names no owner or an owner that its stream does not hold.
+    pub(crate) detached: bool,
 }
 
 /// One indexed Design parameter or expression record.
@@ -394,8 +397,12 @@ impl DesignParameter {
         Ok(self)
     }
 
+    /// Record that no record of the stream holds the parameter.
+    pub(crate) fn mark_detached(&mut self) {
+        self.flags.detached = true;
+    }
+
     /// Expression-trailer flags.
-    #[cfg(test)]
     pub(crate) fn flags(&self) -> DesignParameterFlags {
         self.flags
     }
@@ -574,6 +581,8 @@ impl Serialize for DesignParameter {
             driven: bool,
             #[serde(skip_serializing_if = "std::ops::Not::not")]
             favorite: bool,
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            detached: bool,
             #[serde(skip_serializing_if = "Option::is_none")]
             text_value: Option<&'a str>,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -604,6 +613,7 @@ impl Serialize for DesignParameter {
             comment_offset: self.comment.as_ref().map(|field| field.offset),
             driven: self.flags.driven,
             favorite: self.flags.favorite,
+            detached: self.flags.detached,
             text_value: self.text_value(),
             text_value_offset: self.text_value.as_ref().map(|field| field.offset),
         }
@@ -681,6 +691,8 @@ struct DesignParameterSerde {
     driven: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     favorite: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    detached: bool,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -746,6 +758,7 @@ impl TryFrom<DesignParameterSerde> for DesignParameter {
         .with_flags(DesignParameterFlags {
             driven: wire.driven,
             favorite: wire.favorite,
+            detached: wire.detached,
         })?
         .with_text_value(RecordedValue::from_wire(
             wire.text_value,
@@ -795,6 +808,7 @@ impl From<DesignParameter> for DesignParameterSerde {
             comment: parameter.comment.map(|field| field.value.clone()),
             driven: parameter.flags.driven,
             favorite: parameter.flags.favorite,
+            detached: parameter.flags.detached,
             text_value_offset: parameter.text_value.as_ref().map(|field| field.offset),
             text_value: parameter.text_value.map(|field| field.value),
         }
@@ -1314,6 +1328,19 @@ impl DesignParameterCompanion {
         }
     }
 
+    /// The same companion with its owned payload ended at the stream offset
+    /// `end`, which lies in the payload. No recipe of the payload starts at or
+    /// after `end`.
+    #[must_use]
+    pub(crate) fn with_payload_end(mut self, end: u64) -> Self {
+        if let Some(payload) = &mut self.payload {
+            if let Some(length) = end.checked_sub(payload.byte_offset) {
+                payload.byte_length = length;
+            }
+        }
+        self
+    }
+
     /// Globally unique deterministic identifier for this native record.
     #[must_use]
     pub(crate) fn id(&self) -> &str {
@@ -1336,6 +1363,12 @@ impl DesignParameterCompanion {
     #[must_use]
     pub(crate) fn owner_record_index(&self) -> u32 {
         self.owner_record_index
+    }
+
+    /// The creation time of the owner, in microseconds of the Unix epoch.
+    #[must_use]
+    pub(crate) fn timestamp_micros(&self) -> NonZeroU64 {
+        self.timestamp_micros
     }
 
     /// Byte offset of `timestamp_micros`.
