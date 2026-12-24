@@ -516,6 +516,9 @@ pub(crate) enum F3dLossCode {
     /// The first construction-marker byte of a word-prefixed compact Thread or
     /// an external extended compact Thread is read as the full-length flag.
     ThreadFullLengthAssumed,
+    /// The second construction-marker byte of a Thread without the extended
+    /// prefix is read as the end of the face that its length starts from.
+    ThreadEndAssumed,
     /// A Thread scope without the extended prefix stores modeled flag `0`, which is read as a cosmetic thread.
     ThreadModeledFlagAssumed,
     /// An extended Thread prefix stores no face entries for a thread whose
@@ -680,6 +683,9 @@ pub(crate) enum F3dLossCode {
     /// as starting on the one plane face of its input state that holds its
     /// positions and faces against its drilling direction.
     HoleStartFaceAssumed,
+    /// The place of a hole on an edge is read as a fraction of the length of
+    /// the edge, from the end of the edge where the hole lies there.
+    HoleEdgeFractionAssumed,
     /// A tapped Hole without a thread minor diameter keeps its stored diameter.
     HoleTappedDiameterStored,
     /// A Hole with an absent stored diameter uses its Thread minor diameter as the bore.
@@ -2085,6 +2091,7 @@ impl F3dLossCode {
             Self::FeatureBoxSupportFlagsAssumed => "feature.box-support-flags-assumed",
             Self::FeatureDefinitionIncomplete => "feature.definition-incomplete",
             Self::ThreadFullLengthAssumed => "feature.thread-full-length-assumed",
+            Self::ThreadEndAssumed => "feature.thread-end-assumed",
             Self::ThreadModeledFlagAssumed => "feature.thread-modeled-flag-assumed",
             Self::ThreadModeledEntriesAbsent => "feature.thread-modeled-entries-absent",
             Self::ThreadDetailNative => "feature.thread-detail-native",
@@ -2133,6 +2140,7 @@ impl F3dLossCode {
             Self::HoleThroughAllAssumed => "feature.hole-through-all-assumed",
             Self::HoleTerminationUnresolved => "feature.hole-termination-unresolved",
             Self::HoleStartFaceAssumed => "feature.hole-start-face-assumed",
+            Self::HoleEdgeFractionAssumed => "feature.hole-edge-fraction-assumed",
             Self::HoleThreadMinorDiameterAssumed => "feature.hole-thread-minor-diameter-assumed",
             Self::HoleTappedDiameterStored => "feature.hole-tapped-diameter-stored",
             Self::HoleTaperTappedBoreCylindrical => "feature.hole-taper-tapped-bore-cylindrical",
@@ -3136,6 +3144,7 @@ impl F3dLossCode {
             | Self::HoleParticipantBodyUnverified
             | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
+            | Self::HoleEdgeFractionAssumed
             | Self::HoleTappedDiameterStored
             | Self::HoleThreadMinorDiameterAssumed
             | Self::HoleTaperTappedBoreCylindrical
@@ -3150,6 +3159,7 @@ impl F3dLossCode {
             | Self::FeatureFilletSetFlagAssumed
             | Self::FeatureFilletSetInputUnresolved
             | Self::ThreadFullLengthAssumed
+            | Self::ThreadEndAssumed
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
             | Self::ThreadDetailNative
@@ -3855,6 +3865,7 @@ impl F3dLossCode {
             | Self::HoleParticipantBodyUnverified
             | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
+            | Self::HoleEdgeFractionAssumed
             | Self::HoleTappedDiameterStored
             | Self::HoleThreadMinorDiameterAssumed
             | Self::HoleTaperTappedBoreCylindrical
@@ -3869,6 +3880,7 @@ impl F3dLossCode {
             | Self::FeatureFilletSetFlagAssumed
             | Self::FeatureFilletSetInputUnresolved
             | Self::ThreadFullLengthAssumed
+            | Self::ThreadEndAssumed
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
             | Self::ThreadDetailNative
@@ -4674,6 +4686,7 @@ mod tests {
                 "feature.edge-group-members-lost",
                 "feature.definition-incomplete",
                 "feature.thread-full-length-assumed",
+                "feature.thread-end-assumed",
                 "feature.thread-modeled-flag-assumed",
                 "feature.thread-modeled-entries-absent",
                 "feature.thread-detail-native",
@@ -4752,6 +4765,7 @@ mod tests {
                 "feature.hole-through-all-assumed",
                 "feature.hole-termination-unresolved",
                 "feature.hole-start-face-assumed",
+                "feature.hole-edge-fraction-assumed",
                 "feature.hole-tapped-diameter-stored",
                 "feature.hole-thread-minor-diameter-assumed",
                 "feature.hole-taper-tapped-bore-cylindrical",
