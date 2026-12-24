@@ -4,10 +4,12 @@
 use super::*;
 use crate::design::decode::operands::tracked_curves::TrackedCurve;
 use crate::design::extrusions::AbsentProfileCurves;
+use crate::design::profile_select::tests::after_state_picks::rectangle_cap;
 use crate::design::profile_select::{
     bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::history_records::AsmHistoricalTopology;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
@@ -104,6 +106,11 @@ struct Case<'a> {
     tracked: Vec<TrackedCurve>,
     /// The curves of the one Sketch loop. Empty when no loop is found.
     profile: &'a [u64],
+    /// The curves that are construction geometry.
+    construction: &'a [u64],
+    /// The ends along the X axis of a cap, 3 high, of the state after the
+    /// Extrude. The state before the Extrude is absent.
+    cap: Option<(f64, f64)>,
     /// Whether the scope has a selection group whose members name no curve.
     group: bool,
     /// Whether another curve of the Sketch has the primary identity of `LEFT`.
@@ -121,6 +128,8 @@ impl Default for Case<'_> {
             parts: &[],
             tracked: grown(),
             profile: &[BOTTOM, RIGHT, TOP, LEFT],
+            construction: &[],
+            cap: None,
             group: false,
             twin: false,
         }
@@ -199,6 +208,25 @@ impl Bound {
         assert!(message.contains(lost), "{message}");
     }
 
+    /// The profile is the outline of its picked parts. A second loss names the
+    /// curve `lost`.
+    fn assert_outline(&self, lost: Option<&str>) {
+        assert_eq!(self.outline(), self.curves(&WHOLE));
+        assert!(self.inferred);
+        let codes = self
+            .losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>();
+        let mut expected = vec![F3dLossCode::FeatureProfilePartsOutlineAssumed.kind()];
+        if let Some(lost) = lost {
+            expected.push(F3dLossCode::FeatureProfileRegionIdentitiesStale.kind());
+            let message = &self.losses.last().unwrap().message;
+            assert!(message.contains(lost), "{message}");
+        }
+        assert_eq!(codes, expected, "{:?}", self.losses);
+    }
+
     /// The region of the one loop of the Sketch.
     fn assert_whole_loop(&self) {
         let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &self.profile
@@ -241,12 +269,14 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
         .segments
         .iter()
         .map(|(id, start, end)| {
-            SketchEntity::new(
+            let mut entity = SketchEntity::new(
                 neutral_sketch_curve_id(&sketch_id, *id, secondary(*id)),
                 sketch_id.clone(),
                 SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
                     .unwrap(),
-            )
+            );
+            entity.construction = case.construction.contains(id);
+            entity
         })
         .collect::<Vec<_>>();
     if case.twin {
@@ -327,7 +357,7 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
         }
     }))
     .unwrap();
-    let scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::empty(
         "stream:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_profile: (case.form == Form::Nested).then_some(operand),
@@ -335,6 +365,29 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
         })),
         7,
     );
+    let mut histories = Vec::new();
+    if let Some((left, right)) = case.cap {
+        scope
+            .try_edit(|draft| {
+                draft.frame_length = 124;
+                draft.paired_byte_offset = 124;
+                draft.history_state_id = Some(2);
+                draft.previous_history_state_id = Some(1);
+                draft.previous_history_state_id_offset = Some(78);
+            })
+            .unwrap();
+        let mut topology = AsmHistoricalTopology::default();
+        rectangle_cap(&mut topology, 100, left, right);
+        let mut state = crate::test_support::history::linked_state(2, None);
+        state.1 = Some(topology);
+        histories.push(crate::test_support::history::history(
+            "stream:history".into(),
+            0,
+            None,
+            false,
+            vec![state],
+        ));
+    }
     let mut group = group();
     group
         .try_set_members(group.members()[..1].to_vec())
@@ -427,7 +480,7 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
                     entities: &entities,
                     spatial_sketches: &[],
                     spatial_entities: &[],
-                    histories: &[],
+                    histories: &histories,
                     scope_histories: &HashMap::new(),
                     linear_tolerance: 1.0e-7,
                     angular_tolerance: 1.0e-9,
@@ -964,8 +1017,45 @@ fn a_lost_curve_between_two_picked_parts_leaves_their_outline() {
             profile: &[],
             ..Case::default()
         });
+        bound.assert_outline(Some("{115}"));
+    }
+}
+
+/// The cap of the state after the Extrude shows the area of the two picked
+/// parts, so the outline adds no assumption.
+#[test]
+fn a_cap_of_the_picked_parts_comes_before_their_outline() {
+    let segments = [
+        (BOTTOM, (0.0, 0.0), (4.0, 0.0)),
+        (RIGHT, (4.0, 0.0), (4.0, 3.0)),
+        (TOP, (4.0, 3.0), (0.0, 3.0)),
+        (LEFT, (0.0, 3.0), (0.0, 0.0)),
+    ];
+    let right = right_part((DIVIDER, true, [1, 1]));
+    for (cap, by_cap) in [(Some((0.0, 4.0)), true), (None, false)] {
+        let bound = bind(Case {
+            segments: &segments,
+            loops: &[(true, &OUTLINE)],
+            parts: &[&LEFT_PART, &right],
+            tracked: Vec::new(),
+            profile: &[],
+            cap,
+            ..Case::default()
+        });
+        let holds = |code: F3dLossCode| bound.losses.iter().any(|loss| loss.code == code.kind());
         assert_eq!(bound.outline(), bound.curves(&WHOLE));
-        bound.assert_assumed("{115}", "{115}");
+        assert_eq!(
+            holds(F3dLossCode::FeatureProfileAfterStateCapAssumed),
+            by_cap,
+            "{:?}",
+            bound.losses
+        );
+        assert_eq!(
+            holds(F3dLossCode::FeatureProfilePartsOutlineAssumed),
+            !by_cap,
+            "{:?}",
+            bound.losses
+        );
     }
 }
 
@@ -986,8 +1076,28 @@ fn a_moved_curve_between_two_picked_parts_leaves_their_outline() {
             profile: &[],
             ..Case::default()
         });
-        assert_eq!(bound.outline(), bound.curves(&WHOLE));
-        bound.assert_settled();
+        bound.assert_outline(None);
+    }
+}
+
+/// The line between the two picked parts is construction geometry now.
+#[test]
+fn a_construction_curve_between_two_picked_parts_leaves_their_outline() {
+    let right = right_part((DIVIDER, true, [1, 1]));
+    let mut segments = RECTANGLE.to_vec();
+    segments.push((DIVIDER, (8.0, 0.0), (8.0, 10.0)));
+    for form in [Form::Nested, Form::CurveSelection] {
+        let bound = bind(Case {
+            form,
+            segments: &segments,
+            loops: &[(true, &OUTLINE)],
+            parts: &[&LEFT_PART, &right],
+            tracked: Vec::new(),
+            profile: &[],
+            construction: &[DIVIDER],
+            ..Case::default()
+        });
+        bound.assert_outline(None);
     }
 }
 

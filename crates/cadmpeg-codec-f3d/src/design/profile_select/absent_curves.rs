@@ -762,10 +762,10 @@ fn whole_curve(ring: &[SketchProfileBoundaryUse]) -> Option<Vec<SketchProfileBou
     }])
 }
 
-/// The profile of `scope` from the outlines of its region groups. The further
-/// regions of a group state its area when they close. When a curve between two
-/// of them is absent or changed, the first region, which is their outline,
-/// states it.
+/// The profile of `scope` with the outline of each region group whose further
+/// regions do not all close. The first region of a group is this outline. The
+/// further regions of every other group state its area. `None` when no group
+/// needs its outline.
 pub(super) fn from_outlines(
     scope: &DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'_>,
@@ -790,7 +790,9 @@ pub(super) fn from_outlines(
         None => Ok(None),
     };
     let mut areas = Vec::new();
+    let mut outlined = false;
     for region in &stored.regions {
+        let assumed = resolution.profile_work.assumed_flags();
         let mut parts = Vec::new();
         for loops in &region.further {
             match area(loops)? {
@@ -805,6 +807,10 @@ pub(super) fn from_outlines(
             return Ok(None);
         }
         if parts.is_empty() {
+            // The parts that closed are not used, so neither are their
+            // assumptions.
+            resolution.profile_work.set_assumed_flags(assumed);
+            outlined |= !region.further.is_empty();
             let outline = if region.leaves_out_inner_curves(&held) {
                 area(&region.first)?
             } else {
@@ -820,6 +826,9 @@ pub(super) fn from_outlines(
                 areas.push(part);
             }
         }
+    }
+    if !outlined {
+        return Ok(None);
     }
     Ok(PlanarProfileRef::sketch_regions(held.sketch.id.clone(), areas).ok())
 }
