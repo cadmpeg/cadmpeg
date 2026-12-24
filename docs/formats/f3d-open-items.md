@@ -5003,15 +5003,15 @@ A role-`0x4` group at the start of the ordered-reference table can thus hold bod
 
 **Note.** Endpoint splits retain their fragment multiplicities.
 
-### DR-895. Direction record of an inactive rectangular-pattern direction one
+### DR-895. Only direction record of a rectangular pattern without a payload assignment
 
-**Question.** Does a rectangular-pattern scope whose direction one has zero distance or count one, and whose pattern payload stores a V displacement, store a direction record for direction one, and does the payload's U-direction reference at offset 122 name that record?
+**Question.** Which direction owns the only direction record of a rectangular-pattern scope whose direction one is not active, when no pattern payload names the record as the direction-two record or carries a V displacement?
 
-**Known.** `f3d.md` §3.1 states that a direction with count greater than one and zero distance repeats the seed in place, that a scope can store both records when one direction has count one, and that the payload names the U-direction record at offset 122 and stores the V displacement at offset 63.
+**Known.** `f3d.md` §3.1 "A rectangular-pattern scope can store an indexed pattern payload" gives the owner of the record when one payload is linked to the scope: offset 122 names the direction-one record, the first reference of the distribution block names the direction-two record, and the V displacement gives direction two when no direction-two record is stored.
 
-**Need.** A save with a zero-distance direction one beside a pattern payload, with its direction records and instance positions.
+**Need.** A save with count one or zero distance in direction one, one direction record, and no linked payload or a payload with a zero V displacement, with its instance positions.
 
-**Note.** The decoder reads the record that the payload names as the direction-one record, takes direction two from the payload V displacement, and charges `feature.rectangular-pattern-direction-one-record-assumed`. A payload without a V displacement leaves the one record to direction two.
+**Note.** The decoder reads the record as that of direction two and charges `feature.rectangular-pattern-direction-two-record-assumed`.
 
 ### DR-892. Packed-direction split component flag `Z`
 

@@ -9130,6 +9130,20 @@ pub(crate) mod rectangular_pattern_older_payload_distribution {
     pub(crate) const DISTANCE_TYPE: usize = 12;
 }
 
+/// Byte offsets for the `rectangular_pattern_instance_record` record.
+///
+/// Spec §Assembly operands. Record length 36 B.
+pub(crate) mod rectangular_pattern_instance_record {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 36;
+    /// Offset of `zero_run` (`bytes[10]`). Spec §Assembly operands.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `key` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const KEY: usize = 21;
+    /// Offset of `payload` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const PAYLOAD: usize = 25;
+}
+
 /// Byte offsets for the `rectangular_pattern_payload_suffix` record.
 ///
 /// Spec §Assembly operands. Record length 37 B.
