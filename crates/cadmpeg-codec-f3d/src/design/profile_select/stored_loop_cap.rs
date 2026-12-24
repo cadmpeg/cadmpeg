@@ -180,7 +180,7 @@ pub(super) fn resolve_stale(
         return Ok(None);
     };
     if !initial.identity_unique
-        || initial.assumptions != RingAssumptions::default()
+        || initial.assumptions != RingAssumptions::NONE
         || work.assumed_flags().into_iter().any(|assumed| assumed)
         || !super::region_outline::rings_are_boundaries(&stored.region, &rings, &initial.regions)
     {

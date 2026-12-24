@@ -154,7 +154,7 @@
                 "z": 3.0
               },
               "kind": "circle",
-              "radius": 4.0,
+              "radius": 3.0,
               "ref_direction": {
                 "x": 1.0,
                 "y": 0.0,

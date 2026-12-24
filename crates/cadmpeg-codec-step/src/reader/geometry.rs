@@ -1624,16 +1624,16 @@ pub(super) fn decode(
                      of the file is spent"
                 )));
             }
-            let cache = match fit {
+            match fit {
+                // Attaching the construction makes a solved carrier its cache.
                 Some(OffsetFit { curve, error }) => {
                     definition.set_legacy_cache(LegacyCache::new(error))?;
-                    Some(SolvedCurveGeometry::Nurbs(curve))
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve))
                 }
-                None => None,
-            };
-            CurveGeometry::Procedural {
-                construction: construction.clone(),
-                cache,
+                None => CurveGeometry::Procedural {
+                    construction: construction.clone(),
+                    cache: None,
+                },
             }
         };
         let procedural = ProceduralCurve::new(construction, definition);
