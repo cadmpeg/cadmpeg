@@ -435,26 +435,28 @@ fn faces_that_state_one_arc_in_two_forms_are_sewn() {
 }
 
 /// The first piece of a joined spline takes most of the parameters for a very
-/// short part of the arc, and the second piece runs over the rest.
+/// short way back to the start of the arc, and the second piece runs over the
+/// arc. A search along the first piece leads away from the arc.
 #[test]
 fn an_arc_is_sewn_to_a_spline_whose_pieces_run_at_different_speeds() {
     let joint = 0.888;
-    let turn = 1.0e-3_f64;
-    let [first, second] =
-        [turn, std::f64::consts::FRAC_PI_2 - turn].map(|sweep| (0.5 * sweep).cos());
+    let back = 1.0e-5_f64;
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let [first, second] = [back, quarter].map(|sweep| (0.5 * sweep).cos());
     let at = |angle: f64, weight: f64| {
         let radius = 20.0 / weight;
         format!("{},{},0", radius * angle.cos(), radius * angle.sin())
     };
     let poles = [
-        at(0.5 * turn, first),
-        at(turn, 1.0),
-        at(0.5 * (turn + std::f64::consts::FRAC_PI_2), second),
+        at(back, 1.0),
+        at(0.5 * back, first),
+        at(0.0, 1.0),
+        at(0.5 * quarter, second),
+        at(quarter, 1.0),
     ]
     .join(",");
     check_arc_as_spline(&format!(
-        "126,4,2,1,0,0,0,0,0,0,{joint},{joint},1,1,1,1,{first},1,{second},1,\
-         20,0,0,{poles},0,20,0,0,1,0,0,1;"
+        "126,4,2,1,0,0,0,0,0,0,{joint},{joint},1,1,1,1,{first},1,{second},1,{poles},0,1,0,0,1;"
     ));
 }
 
