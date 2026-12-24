@@ -7,27 +7,22 @@ use cadmpeg_ir::design::scope::OccurrenceDesign;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
+use super::records::Records;
 use crate::ids::document_prefix;
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::SegmentType;
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
 
 /// The type of a timeline item that pins one occurrence in place.
 const PIN_TYPE_GUID: &str = "21E03EC1-0E53-406D-A852-6D088D4D1E95";
 
 /// State in each design scope whether its occurrences are grounded. An
-/// occurrence is grounded to its parent by its own record. A pin grounds an
-/// occurrence of its document too, so in a document that has one, an occurrence
-/// that is not grounded to its parent has no stated grounding. The arenas hold
-/// the records of every merged document.
-pub(super) fn state(
-    ir: &mut CadIr,
-    carriers: &[DesignComponentOccurrence],
-    types: &[SegmentType],
-    losses: &mut Vec<LossNote>,
-) {
+/// occurrence is grounded to its parent by its own record, the placement
+/// record of a linked design included. A pin grounds an occurrence of its
+/// document too, so in a document that has one, an occurrence that is not
+/// grounded to its parent has no stated grounding. The arenas hold the records
+/// of every merged document.
+pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) {
     let mut pins = BTreeMap::<&str, usize>::new();
-    for design_type in types {
+    for design_type in &records.design_types {
         let count = design_type.entities.values().count();
         if count > 0
             && design_type
@@ -39,16 +34,25 @@ pub(super) fn state(
         }
     }
     let mut unstated = BTreeMap::<&str, usize>::new();
-    let stated = carriers
+    let local = records
+        .design_component_occurrences
         .iter()
-        .filter_map(|carrier| {
-            let grounded = carrier.grounded_to_parent()?;
-            let document = document_prefix(&carrier.id);
+        .filter_map(|carrier| Some((carrier.id.as_str(), carrier.grounded_to_parent()?)));
+    let linked = records.xref_references.iter().filter_map(|reference| {
+        Some((
+            reference.id.as_str(),
+            crate::xref::grounded_to_parent(reference)?,
+        ))
+    });
+    let stated = local
+        .chain(linked)
+        .filter_map(|(id, grounded)| {
+            let document = document_prefix(id);
             if !grounded && pins.contains_key(document) {
                 *unstated.entry(document).or_default() += 1;
                 return None;
             }
-            Some((carrier.id.as_str(), grounded))
+            Some((id, grounded))
         })
         .collect::<HashMap<_, _>>();
     for (document, unstated) in unstated {

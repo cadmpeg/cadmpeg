@@ -1705,6 +1705,13 @@ pub(crate) fn legacy_placement_metadata_native(source: &XrefPlacementSource) -> 
     legacy_external_placement_details(&source.frame_bytes).is_some()
 }
 
+/// Whether the occurrence that `reference` places is grounded to its parent
+/// component. `None` where its placement record states no value.
+pub(crate) fn grounded_to_parent(reference: &XrefReference) -> Option<bool> {
+    let source = reference.placement_source.as_ref()?;
+    legacy_external_placement_details(&source.frame_bytes)?.grounded_to_parent
+}
+
 struct LegacyExternalPlacementDetails<'a> {
     carrier_record_index: u64,
     occurrence_guid: crate::records::mesh::DesignRelaxedGuidText,
@@ -1718,6 +1725,9 @@ struct LegacyExternalPlacementDetails<'a> {
     lead: usize,
     /// The byte before the ordinal of a compact placement that stores one.
     ordinal_prefix: Option<u8>,
+    /// Whether the occurrence is grounded to its parent component. A compact
+    /// placement states no value.
+    grounded_to_parent: Option<bool>,
     leading_null_discriminator_assumed: bool,
     leading_target_differs_assumed: bool,
 }
@@ -1891,6 +1901,7 @@ fn compact_legacy_members<'a>(
         transform_offset,
         lead: 0,
         ordinal_prefix,
+        grounded_to_parent: None,
         leading_null_discriminator_assumed: false,
         leading_target_differs_assumed: false,
     })
@@ -1963,6 +1974,7 @@ fn legacy_leading_path_placement_details(
         },
         lead,
         ordinal_prefix: None,
+        grounded_to_parent: details.grounded_to_parent,
         leading_null_discriminator_assumed,
         leading_target_differs_assumed,
     })
@@ -2126,6 +2138,7 @@ fn legacy_attributed_placement_generation(
         transform_offset: transform.map(|_| tail_start + legacy_matrix_tail::MATRIX),
         lead: 0,
         ordinal_prefix: None,
+        grounded_to_parent: Some(control == legacy_identity_control::CONTROL_VALUE),
         leading_null_discriminator_assumed: false,
         leading_target_differs_assumed: false,
     })
