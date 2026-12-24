@@ -2407,10 +2407,10 @@ pub(crate) fn companions_past_a_position<S: std::hash::BuildHasher>(
     companions_past(companions, inputs, CompanionBounds::passes_a_position)
 }
 
-fn companions_past<S: std::hash::BuildHasher>(
+fn companions_past<'a, S: std::hash::BuildHasher>(
     companions: &[DesignParameterCompanion],
-    inputs: &ParameterCompanionInputs<'_, S>,
-    passes: impl Fn(&CompanionBounds<'_>, &str, std::ops::Range<u64>) -> bool,
+    inputs: &ParameterCompanionInputs<'a, S>,
+    passes: impl Fn(&CompanionBounds<'a>, &str, std::ops::Range<u64>) -> bool,
 ) -> std::collections::BTreeMap<String, usize> {
     let bounds = CompanionBounds::new(
         inputs.parameters,
