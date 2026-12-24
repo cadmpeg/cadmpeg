@@ -1791,13 +1791,13 @@ The first closing reference run identifies a direct contained child by its local
 
 **Need.** A save of a joint whose lane stores flags that differ, with the state of its minimum and of its maximum. An `As-built` slider with a nonzero rest value.
 
-### DR-4242. Occurrence that a pin fixes
+### DR-4242. Pin on an occurrence of a linked design
 
-**Question.** Which occurrence does a timeline item of type `21E03EC1-0E53-406D-A852-6D088D4D1E95` fix, and which state of the item releases it?
+**Question.** Is an occurrence inside a linked design that a pin of the host design fixes also fixed in the linked design?
 
-**Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives `isGroundToParent` and names the pin type. The record after the pin record is a locator of type `2E3AC990-483D-4A55-8662-C064B976A957`, and the next record is an occurrence path of type `96CBEA21-17E0-4BCB-BA77-04EA87B47934`. In a document with a pin, the decoder states no grounding for an occurrence of that document whose `isGroundToParent` is `0`, and charges `assembly.occurrence-pin-native`.
+**Known.** `f3d.md` §3.1 "**Occurrence pins.**" gives the pin record and the occurrence it names. A pin whose path continues inside a linked design states its target on the pin feature and leaves the grounding that the linked design states, and `assembly.occurrence-pin-native` names the pin.
 
-**Need.** Saves of a pin on a root occurrence, on an occurrence inside another component, and on an occurrence of a linked design, each with the pin active, suppressed, and after the timeline marker, with the application's grounding of every occurrence.
+**Need.** A save of a host design with a pin on an occurrence of a linked design, with the application's grounding of every occurrence.
 
 ### DR-83. Attributed occurrence members
 

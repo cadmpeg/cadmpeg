@@ -37,6 +37,8 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `occurrence_ground_first_off.f3d` | `isGroundToParent` of `A:1` turned off; neither occurrence is grounded |
 | `occurrence_ground_second_on.f3d` | `isGroundToParent` of `B:1` turned on; both occurrences are grounded to their parent |
 | `occurrence_ground_pinned.f3d` | `isGrounded` of `A:1` turned on, which adds the timeline item `Pin1`; `isGroundToParent` as in `occurrence_ground_default.f3d` |
+| `occurrence_ground_pin_suppressed.f3d` | `isGroundToParent` of both occurrences turned off, `isGrounded` of `B:1` turned on, and its timeline item `Pin1` suppressed; the API reads `isGrounded` false |
+| `occurrence_ground_pin_nested.f3d` | `A:1`, and component `S` with `S:1` at `(0, 60, 0) mm` that holds `P:1` and `Q:1`. `A:1` and `P:1` are pinned, `Q:1` is grounded to its parent, and a rigid as-built joint connects `P:1` to `Q:1`. A rigid joint that needs `S:1` to move by `30 mm` fails with a conflict |
 
 ### Rigid as-built joint and rigid group
 

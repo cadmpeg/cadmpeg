@@ -8566,6 +8566,42 @@ Unstated regions:
 - `132..137` (5 B): Five zero bytes.
 - `146..148` (2 B): Two zero bytes close the frame.
 
+## `occurrence_pin_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 33 B
+
+Offsets are relative to the pin's indexed header, for extension byte zero. Extension byte one is followed by a zero u32, and each later field then stands four bytes later.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/item_tail/pin.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | Its record stores nine zero bytes after the indexed header |
+| 20 | 1 | `extension` | `u8` | little | spec | an extension byte at offset 20 |
+| 21 | 1 | `marker` | `u8` | little | spec | The marker `u8 1` is at offset 21 · value `1` |
+| 22 | 11 | `locator_reference` | `bytes[11]` | little | spec | a marked reference to a locator of type `2E3AC990-483D-4A55-8662-C064B976A957` starts at offset 22 |
+
+Unstated regions:
+
+- `0..11` (11 B): Indexed header.
+
+## `occurrence_pin_locator_tail`
+
+Spec §3.1 · layout: byte offsets · size: 28 B
+
+Offsets are relative to 28 bytes before the end of the locator.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/item_tail/pin.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `pin_backlink` | `bytes[11]` | little | spec | The last 28 bytes of the locator store a marked reference to the pin |
+| 11 | 11 | `wrapper_reference` | `bytes[11]` | little | spec | a marked reference to a wrapper, the u32 path count `1`, and two zero bytes |
+| 22 | 4 | `path_count` | `u32` | little | spec | a marked reference to a wrapper, the u32 path count `1`, and two zero bytes |
+| 26 | 2 | `zero_tail` | `bytes[2]` | little | spec | a marked reference to a wrapper, the u32 path count `1`, and two zero bytes |
+
 ## `local_component_occurrence_leading_flag_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 51 B
