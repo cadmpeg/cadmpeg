@@ -124,6 +124,7 @@ fn bound_among(
         &[],
         Default::default(),
         &histories,
+        &[],
         &mut losses,
     );
     let assumed = F3dLossCode::DerivedBaseHistoryAssumed.kind();

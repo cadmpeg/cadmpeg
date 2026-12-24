@@ -31,6 +31,17 @@ pub(crate) fn decode_input<'a>(
     token: NativeToken,
     root: cadmpeg_core::decode::View<'a>,
 ) -> Result<Decoded, CodecError> {
+    decode_input_with(ctx, token, root, false)
+}
+
+/// [`decode_input`]; `full_native` keeps every source-backed native arena
+/// that a decode retaining the source image would otherwise omit.
+pub(crate) fn decode_input_with<'a>(
+    ctx: &DecodeContext<'a>,
+    token: NativeToken,
+    root: cadmpeg_core::decode::View<'a>,
+    full_native: bool,
+) -> Result<Decoded, CodecError> {
     let design = cadmpeg_core::decode::DecodeArena::new();
     let scan_arena = cadmpeg_core::decode::DecodeArena::new();
     let mut buffers = crate::container::ProjectionBuffers {
@@ -47,13 +58,14 @@ pub(crate) fn decode_input<'a>(
         scan.kind,
         crate::container::F3dContainerKind::MultiDocument { .. }
     ) {
-        return decode(ctx, token, &scan);
+        return decode_with_compact(ctx, token, &scan, full_native);
     }
-    let prepared = crate::decode::start_standalone(ctx, token, &scan, &mut buffers)?;
+    let prepared = crate::decode::start_standalone(ctx, token, &scan, &mut buffers, full_native)?;
     drop(scan);
     drop(buffers);
     drop(design);
-    let decoded = crate::decode::finish_standalone(ctx, token, root.window(), prepared)?;
+    let decoded =
+        crate::decode::finish_standalone(ctx, token, root.window(), prepared, full_native)?;
     drop(scan_arena);
     Ok(decoded)
 }
@@ -109,6 +121,7 @@ pub(crate) fn inspect<'a>(
 }
 
 /// Decodes a scanned `.f3z` archive into one occurrence-scoped document.
+#[cfg(test)]
 pub(crate) fn decode<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,

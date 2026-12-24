@@ -489,7 +489,7 @@ fn project(
         Operation::Stored { bodies, .. } => stored(bodies),
     };
     let mut value = value;
-    if let (Operation::CornerSeam { edges }, FeatureOperation::SheetMetal(sheet)) =
+    if let (Operation::CornerSeam { edges, .. }, FeatureOperation::SheetMetal(sheet)) =
         (operation, &mut value)
     {
         if let Ok(selection) = selections::edges(edges) {

@@ -1017,14 +1017,8 @@ impl GivenUpPart {
         } = self;
         let codec = crate::native::namespace_codec(codec)?;
         let record = NativeRecord::from(&stub);
-        let taken = ir
-            .native
-            .0
-            .values()
-            .filter_map(|namespace| namespace.arenas().get("unknowns"))
-            .flatten()
-            .any(|existing| existing.id() == record.id());
-        if taken || fidelity.retained_record(stub.id.as_str()).is_some() {
+        if unknowns_contain(ir, record.id()) || fidelity.retained_record(stub.id.as_str()).is_some()
+        {
             return Err(CodecError::malformed(format_args!(
                 "given-up part {} is already present",
                 stub.id
@@ -1042,6 +1036,146 @@ impl GivenUpPart {
         arena.insert(at, record);
         Ok(loss)
     }
+
+    /// Commits every part, in order.
+    ///
+    /// Losses stay in input order. Stubs of one codec enter its `unknowns`
+    /// arena in one merge, in the id order committing each part would leave.
+    /// On failure `ir` and `fidelity` are unchanged.
+    ///
+    /// # Errors
+    ///
+    /// A resource refusal for a stub's text, or [`CodecError::Malformed`] when
+    /// a stub or a retained record already holds one of the stub ids, including
+    /// a repeated id in `parts`.
+    pub fn commit_all(
+        parts: Vec<Self>,
+        ctx: &DecodeContext<'_>,
+        ir: &mut CadIr,
+        fidelity: &mut SourceFidelity,
+    ) -> Result<Vec<LossNote>, CodecError> {
+        struct Ready {
+            codec: cadmpeg_core::text::CodecId,
+            record: NativeRecord,
+            id: crate::ids::UnknownId,
+            retained: RetainedSourceRecord,
+            loss: LossNote,
+        }
+        let mut ready = Vec::with_capacity(parts.len());
+        let mut seen = std::collections::BTreeSet::new();
+        for part in parts {
+            let GivenUpPart {
+                codec,
+                stub,
+                retained,
+                loss,
+                ..
+            } = part;
+            let codec = crate::native::namespace_codec(codec)?;
+            let record = NativeRecord::from(&stub);
+            if !seen.insert(record.id().to_owned())
+                || unknowns_contain(ir, record.id())
+                || fidelity.retained_record(stub.id.as_str()).is_some()
+            {
+                return Err(CodecError::malformed(format_args!(
+                    "given-up part {} is already present",
+                    stub.id
+                )));
+            }
+            ready.push(Ready {
+                codec,
+                record,
+                id: stub.id,
+                retained,
+                loss,
+            });
+        }
+        for part in &ready {
+            ctx.retain_bytes(u64_from_index(part.record.text_len()), "given-up part stub")?;
+        }
+        let mut losses = Vec::with_capacity(ready.len());
+        let mut inserted: Vec<String> = Vec::with_capacity(ready.len());
+        let mut by_codec: std::collections::BTreeMap<
+            cadmpeg_core::text::CodecId,
+            Vec<NativeRecord>,
+        > = std::collections::BTreeMap::new();
+        for part in ready {
+            let Ready {
+                codec,
+                record,
+                id,
+                retained,
+                loss,
+            } = part;
+            if let Err(error) = fidelity.insert_retained_record(id.clone(), retained) {
+                for inserted_id in &inserted {
+                    fidelity.remove_retained_record(inserted_id);
+                }
+                return Err(error.into());
+            }
+            inserted.push(id.as_str().to_owned());
+            losses.push(loss);
+            by_codec.entry(codec).or_default().push(record);
+        }
+        for (codec, incoming) in by_codec {
+            let arena = ir
+                .native
+                .namespace_any_mut(codec)
+                .arenas_mut()
+                .entry(cadmpeg_core::nonblank_literal!("unknowns"))
+                .or_default();
+            merge_sorted_records(arena, incoming);
+        }
+        Ok(losses)
+    }
+}
+
+fn unknowns_contain(ir: &CadIr, id: &str) -> bool {
+    ir.native.iter_any().any(|(_, namespace)| {
+        namespace.arenas().get("unknowns").is_some_and(|arena| {
+            let at = arena.partition_point(|existing| existing.id() < id);
+            arena.get(at).is_some_and(|existing| existing.id() == id)
+        })
+    })
+}
+
+fn merge_sorted_records(arena: &mut Vec<NativeRecord>, mut incoming: Vec<NativeRecord>) {
+    if incoming.is_empty() {
+        return;
+    }
+    incoming.sort_by(|left, right| left.id().cmp(right.id()));
+    if arena.is_empty() {
+        *arena = incoming;
+        return;
+    }
+    let existing = std::mem::take(arena);
+    let mut merged = Vec::with_capacity(existing.len() + incoming.len());
+    let mut left = existing.into_iter().peekable();
+    let mut right = incoming.into_iter().peekable();
+    loop {
+        match (left.peek(), right.peek()) {
+            (Some(left_record), Some(right_record)) if left_record.id() <= right_record.id() => {
+                if let Some(record) = left.next() {
+                    merged.push(record);
+                }
+            }
+            (Some(_), Some(_)) => {
+                if let Some(record) = right.next() {
+                    merged.push(record);
+                }
+            }
+            (Some(_), None) => {
+                merged.extend(left);
+                break;
+            }
+            (None, Some(_)) => {
+                merged.extend(right);
+                break;
+            }
+            (None, None) => break,
+        }
+    }
+    *arena = merged;
 }
 
 /// Restates the give-up loss of the part whose stub id changed

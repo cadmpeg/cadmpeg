@@ -465,6 +465,9 @@ fn precompute_touch_cache<'h>(
                 };
                 let revs = revisions.get_or_insert_with(|| Revisions::new(history));
                 if attribute_only(before, state, &local, revs) {
+                    for deleted in [false, true] {
+                        entries.push((state_index, deleted, CachedStateTouch::NoChange));
+                    }
                     continue;
                 }
                 let left_opt = match prev_topo.take() {
@@ -860,9 +863,6 @@ fn changed_after_with_store<'h>(
     work: &WorkBudget,
     (touch_store, revisions): (&mut TouchStore<'_, 'h>, &mut Option<Revisions<'h>>),
 ) -> bool {
-    if !work.charge_by(work_units(history.states().len())) {
-        return true;
-    }
     if current == previous
         || histories
             .iter()
@@ -879,6 +879,9 @@ fn changed_after_with_store<'h>(
     let mut chain = Vec::new();
     let mut cursor = current;
     while cursor != previous {
+        if !work.charge_by(1) {
+            return true;
+        }
         let Some(Some(state)) = states.get(&cursor) else {
             return true;
         };
@@ -913,10 +916,13 @@ fn changed_after_with_store<'h>(
         else {
             return true;
         };
-        let revs = revisions.get_or_insert_with(|| Revisions::new(history));
-        // Each body pays for the transition and advances the revision replay.
-        if attribute_only(before, state, work, revs) {
-            continue;
+        if touch_store.get_cached(state, false).is_none() {
+            let revs = revisions.get_or_insert_with(|| Revisions::new(history));
+            if attribute_only(before, state, work, revs) {
+                for deleted in [false, true] {
+                    touch_store.insert_cached(state, deleted, CachedStateTouch::NoChange);
+                }
+            }
         }
         for (target_state, deleted) in [(state, false), (before, true)] {
             if !work.charge_by(1) {
@@ -1025,17 +1031,23 @@ fn changed_bodies_with_topos(
     let Some(archive) = history.tail_records() else {
         return bodies;
     };
+    let Some(slots) = topology_slots(left)
+        .and_then(|left| topology_slots(right).and_then(|right| left.checked_add(right)))
+    else {
+        work.exhaust();
+        return bodies;
+    };
+    if !work.charge_by(work_units(slots)) {
+        return bodies;
+    }
     let mut pair = StatePair {
         before,
         after,
         archive,
-        cost: topology_slots(left)
-            .and_then(|left| topology_slots(right).and_then(|right| left.checked_add(right))),
         left,
         right,
         left_closures: BodyClosures::new(left),
         right_closures: BodyClosures::new(right),
-        max_row_charges: total_row_charges(left, right),
         field_sorted: [None; 22],
     };
     bodies
@@ -1068,94 +1080,8 @@ fn changed_bodies(
     )
 }
 
-fn total_row_charges(left: &AsmHistoricalTopology, right: &AsmHistoricalTopology) -> Option<usize> {
-    let lens = [
-        left.body_regions
-            .len()
-            .checked_add(right.body_regions.len())?,
-        left.region_shells
-            .len()
-            .checked_add(right.region_shells.len())?,
-        left.shell_faces
-            .len()
-            .checked_add(right.shell_faces.len())?,
-        left.shell_wire_edges
-            .len()
-            .checked_add(right.shell_wire_edges.len())?,
-        left.shell_free_vertices
-            .len()
-            .checked_add(right.shell_free_vertices.len())?,
-        left.face_loops.len().checked_add(right.face_loops.len())?,
-        left.loop_coedges
-            .len()
-            .checked_add(right.loop_coedges.len())?,
-        left.coedge_topology
-            .len()
-            .checked_add(right.coedge_topology.len())?,
-        left.edge_vertices
-            .len()
-            .checked_add(right.edge_vertices.len())?,
-        left.face_surfaces
-            .len()
-            .checked_add(right.face_surfaces.len())?,
-        left.face_senses
-            .len()
-            .checked_add(right.face_senses.len())?,
-        left.edge_curves
-            .len()
-            .checked_add(right.edge_curves.len())?,
-        left.coedge_pcurves
-            .len()
-            .checked_add(right.coedge_pcurves.len())?,
-        left.vertex_points
-            .len()
-            .checked_add(right.vertex_points.len())?,
-        left.point_positions
-            .len()
-            .checked_add(right.point_positions.len())?,
-        left.surface_radii
-            .len()
-            .checked_add(right.surface_radii.len())?,
-        left.surface_cylinders
-            .len()
-            .checked_add(right.surface_cylinders.len())?,
-        left.surface_planes
-            .len()
-            .checked_add(right.surface_planes.len())?,
-        left.surface_axes
-            .len()
-            .checked_add(right.surface_axes.len())?,
-        left.curve_axes.len().checked_add(right.curve_axes.len())?,
-        left.edge_samples
-            .len()
-            .checked_add(right.edge_samples.len())?,
-        left.face_samples
-            .len()
-            .checked_add(right.face_samples.len())?,
-    ];
-    lens.into_iter().try_fold(0usize, usize::checked_add)
-}
-
-fn next_match_pos<T>(
-    rows: &[T],
-    start: usize,
-    remaining_slots: &[i64],
-    key: impl Fn(&T) -> i64,
-) -> Option<usize> {
-    let mut cursor = start;
-    for &slot in remaining_slots {
-        if cursor >= rows.len() {
-            return None;
-        }
-        let pos = cursor + gallop_partition_point(&rows[cursor..], |row| key(row) < slot);
-        if pos < rows.len() && key(&rows[pos]) == slot {
-            return Some(pos + 1);
-        }
-        cursor = pos;
-    }
-    None
-}
-
+/// Whether two tables sorted by `key` hold equal rows for each of `slots`,
+/// which are sorted. False where `work` runs out.
 fn sorted_rows_equal<T: PartialEq>(
     left: &[T],
     right: &[T],
@@ -1165,37 +1091,18 @@ fn sorted_rows_equal<T: PartialEq>(
 ) -> bool {
     let mut l_cursor = 0usize;
     let mut r_cursor = 0usize;
-    for (slot_idx, &slot) in slots.iter().enumerate() {
+    for &slot in slots {
         let ls = l_cursor + gallop_partition_point(&left[l_cursor..], |row| key(row) < slot);
         let le = ls + gallop_partition_point(&left[ls..], |row| key(row) == slot);
         let rs = r_cursor + gallop_partition_point(&right[r_cursor..], |row| key(row) < slot);
         let re = rs + gallop_partition_point(&right[rs..], |row| key(row) == slot);
-        let l_slice = &left[ls..le];
-        let r_slice = &right[rs..re];
-        if l_slice.len() != r_slice.len() || l_slice != r_slice {
-            let common = l_slice
-                .iter()
-                .zip(r_slice)
-                .position(|(a, b)| a != b)
-                .unwrap_or_else(|| l_slice.len().min(r_slice.len()));
-            let l_used = if common < l_slice.len() {
-                ls + common + 1
-            } else {
-                next_match_pos(left, le, &slots[slot_idx + 1..], &key).unwrap_or(left.len())
-            };
-            let r_used = if common < r_slice.len() {
-                rs + common + 1
-            } else {
-                next_match_pos(right, re, &slots[slot_idx + 1..], &key).unwrap_or(right.len())
-            };
-            // discarded-value: caller checked work.remaining() > max_row_charges, and false ends same_body.
-            let _ = work.charge_by(l_used + r_used);
+        if le - ls != re - rs || !work.charge_by(le - ls) || left[ls..le] != right[rs..re] {
             return false;
         }
         l_cursor = le;
         r_cursor = re;
     }
-    work.charge_by(left.len() + right.len())
+    true
 }
 
 /// Two states of a history, with the closure indexes of their topologies.
@@ -1203,13 +1110,10 @@ struct StatePair<'s> {
     before: &'s AsmDeltaState,
     after: &'s AsmDeltaState,
     archive: &'s FastMap<i64, TailRecord>,
-    /// The slots of both topologies.
-    cost: Option<usize>,
     left: &'s AsmHistoricalTopology,
     right: &'s AsmHistoricalTopology,
     left_closures: BodyClosures<'s>,
     right_closures: BodyClosures<'s>,
-    max_row_charges: Option<usize>,
     field_sorted: [Option<bool>; 22],
 }
 
@@ -1223,19 +1127,10 @@ fn same_body(
         before,
         after,
         archive,
-        cost,
         left,
         right,
-        max_row_charges,
         ..
     } = *pair;
-    let Some(cost) = cost else {
-        work.exhaust();
-        return false;
-    };
-    if !work.charge_by(work_units(cost)) {
-        return false;
-    }
     let closure = |topology: &AsmHistoricalTopology, closures: &mut BodyClosures<'_>| {
         let mut slots = Vec::new();
         let bodies = if topology.bodies.contains(&body) {
@@ -1243,7 +1138,11 @@ fn same_body(
         } else {
             &[]
         };
-        closures.walk(bodies, |_, slot| slots.push(slot))?;
+        let walked = closures.walk(bodies, |_, slot| slots.push(slot));
+        if !work.charge_by(work_units(slots.len())) {
+            return None;
+        }
+        walked?;
         slots.sort_unstable();
         slots.dedup();
         Some(slots)
@@ -1257,33 +1156,20 @@ fn same_body(
     if left_slots != right_slots {
         return false;
     }
-    let can_probe = max_row_charges.is_some_and(|total| work.remaining() > total);
     macro_rules! rows {
         ($idx:expr, $field:ident, $key:ident) => {{
-            let equal = if can_probe {
-                let sorted = *pair.field_sorted[$idx].get_or_insert_with(|| {
-                    left.$field.is_sorted_by_key(|row| row.$key)
-                        && right.$field.is_sorted_by_key(|row| row.$key)
-                });
-                if sorted {
-                    sorted_rows_equal(
-                        &left.$field,
-                        &right.$field,
-                        &left_slots,
-                        |row| row.$key,
-                        work,
-                    )
-                } else {
-                    !left
-                        .$field
-                        .iter()
-                        .filter(|row| {
-                            work.charge_by(1) && left_slots.binary_search(&row.$key).is_ok()
-                        })
-                        .ne(right.$field.iter().filter(|row| {
-                            work.charge_by(1) && right_slots.binary_search(&row.$key).is_ok()
-                        }))
-                }
+            let sorted = *pair.field_sorted[$idx].get_or_insert_with(|| {
+                left.$field.is_sorted_by_key(|row| row.$key)
+                    && right.$field.is_sorted_by_key(|row| row.$key)
+            });
+            let equal = if sorted {
+                sorted_rows_equal(
+                    &left.$field,
+                    &right.$field,
+                    &left_slots,
+                    |row| row.$key,
+                    work,
+                )
             } else {
                 !left
                     .$field
