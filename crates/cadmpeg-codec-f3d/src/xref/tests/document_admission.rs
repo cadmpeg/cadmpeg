@@ -110,7 +110,7 @@ fn three_property_control_one_identity_requires_the_complete_registered_form() {
 }
 
 #[test]
-fn control_one_requires_the_three_property_envelope() {
+fn control_one_requires_a_property() {
     use crate::layout::legacy_attributed_external_placement_attributes as attributes;
     use crate::layout::legacy_attributed_external_placement_empty_attributes as empty;
     use crate::layout::legacy_attributed_external_placement_members as members;
@@ -138,6 +138,56 @@ fn control_one_requires_the_three_property_envelope() {
                 .is_some(),
             admitted
         );
+    }
+}
+
+#[test]
+fn an_attributed_placement_admits_either_value_of_each_gate() {
+    use crate::layout::legacy_attributed_external_placement_attributes as attributes;
+    use crate::layout::legacy_attributed_external_placement_prefix as prefix;
+
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    for local in [None, Some(crate::xref::IDENTITY_ROWS)] {
+        for (parent, own) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            let mut frame =
+                crate::test_support::legacy_attributed_external_placement(role, true, local);
+            frame[prefix::LEN + attributes::PARENT_VALUE] = parent;
+            frame[prefix::LEN + attributes::SELF_VALUE] = own;
+            assert_exact_placement(frame, local, role);
+        }
+    }
+}
+
+#[test]
+fn an_attributed_placement_reads_any_property_block() {
+    use crate::layout::legacy_attributed_external_placement_empty_attributes as empty;
+    use crate::layout::legacy_attributed_external_placement_members as members;
+    use crate::layout::legacy_attributed_external_placement_prefix as prefix;
+
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    let mut properties = vec![1];
+    properties.extend(2_u32.to_le_bytes());
+    crate::test_support::lp_ascii(&mut properties, "SelfGated");
+    crate::test_support::lp_ascii(&mut properties, "IntrinsicMetaTypebool");
+    properties.push(1);
+    crate::test_support::lp_ascii(&mut properties, "pt_tag");
+    crate::test_support::lp_ascii(&mut properties, "IntrinsicMetaTypeuint64");
+    properties.extend(9_u64.to_le_bytes());
+    for (local, control) in [
+        (None, 0_u16),
+        (None, 1),
+        (Some(crate::xref::IDENTITY_ROWS), 0),
+        (Some(crate::xref::IDENTITY_ROWS), 1),
+    ] {
+        let mut frame =
+            crate::test_support::legacy_attributed_external_placement(role, false, local);
+        frame[prefix::LEN + empty::LEN + members::CONTROL..][..2]
+            .copy_from_slice(&control.to_le_bytes());
+        frame.splice(
+            prefix::LEN..prefix::LEN + empty::LEN,
+            properties.iter().copied(),
+        );
+        assert_exact_placement(frame, local, role);
     }
 }
 
@@ -324,7 +374,7 @@ fn missing_metadata_does_not_infer_an_external_transform_from_record_shape() {
         }
         zip.start_file(
             name,
-            crate::zip_write::file_options(zip::CompressionMethod::Stored),
+            cadmpeg_container::member_options(zip::CompressionMethod::Stored),
         )
         .unwrap();
         let mut bytes = Vec::new();
@@ -612,5 +662,35 @@ fn leading_source_placement_admits_control_one_with_a_local_matrix() {
         let frame = leading_source_frame(role, true, source, local, control);
         assert_eq!(frame.len(), length);
         assert_exact_placement(frame, local, role);
+    }
+}
+
+/// The control word states the grounding in each attributed form, and the
+/// ordinal after it numbers the occurrence.
+#[test]
+fn attributed_placements_state_grounding_and_ordinal() {
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    let identity = super::super::IDENTITY_ROWS;
+    let mut frames = Vec::new();
+    for properties in [false, true] {
+        for local in [None, Some(identity)] {
+            frames.push((
+                crate::test_support::legacy_attributed_external_placement(role, properties, local),
+                false,
+            ));
+            for source in [None, Some(identity)] {
+                for control in [0_u16, 1] {
+                    frames.push((
+                        leading_source_frame(role, properties, source, local, control),
+                        control == 1,
+                    ));
+                }
+            }
+        }
+    }
+    for (frame, grounded) in frames {
+        let details = super::super::legacy_external_placement_details(&frame).unwrap();
+        assert_eq!(details.grounded_to_parent, Some(grounded));
+        assert_eq!(details.ordinal, 2);
     }
 }

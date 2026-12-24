@@ -170,9 +170,10 @@ pub fn findings(
 /// Both orientation findings ([`findings`]) and declared-measure findings
 /// ([`crate::declared_findings`]) in a single measurement pass over `ir`.
 ///
-/// Bodies referenced by `ir.model.declared_measures` are measured once with
-/// full body-row quantities and reused for orientation checks instead of
-/// running two separate passes.
+/// A body that `ir.model.declared_measures` references is measured once, for
+/// the comparison and for the orientation checks. The pass of the other bodies
+/// measures the edges and faces that its own pass did not finish, so that a
+/// declared measure never hides a check.
 pub fn check_findings(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -198,6 +199,7 @@ fn check_findings_inner<'ir>(
     index: Option<&cadmpeg_ir::index::ModelIndex<'ir>>,
     options: MeasureOptions,
 ) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
+    let resolved = crate::declared::resolve_declared(ir);
     let input = MeasureInput {
         ir,
         fidelity: None,
@@ -207,20 +209,6 @@ fn check_findings_inner<'ir>(
         Some(index) => MeasureSession::with_index(input, options, index),
         None => MeasureSession::new(input, options),
     };
-    if ir.model.declared_measures.is_empty() {
-        return measurer
-            .orientation_findings(ctx)
-            .map_err(CodecError::ResourceLimit);
-    }
-    let resolved = crate::declared::resolve_declared(ir);
-    if resolved.scope.is_empty() {
-        let mut all = measurer
-            .orientation_findings(ctx)
-            .map_err(CodecError::ResourceLimit)?;
-        let empty = std::collections::BTreeMap::new();
-        all.extend(crate::declared::findings_from_rows(ir, resolved, &empty));
-        return Ok(all);
-    }
     let (mut all, body_rows) = measurer
         .combined_findings_and_rows(ctx, &resolved.scope)
         .map_err(CodecError::ResourceLimit)?;
@@ -1938,16 +1926,7 @@ fn try_face_weight(owners: &Owners<'_, '_>, face: &Face) -> Option<u64> {
                         {
                             Some(SurfaceGeometry::Procedural { .. }) => true,
                             Some(SurfaceGeometry::Solved(solved)) => {
-                                let mut s = solved;
-                                let mut depth = 0_usize;
-                                while let SolvedSurfaceGeometry::Transformed(placed) = s {
-                                    depth += 1;
-                                    if depth > 64 {
-                                        break;
-                                    }
-                                    s = placed.basis();
-                                }
-                                matches!(s, SolvedSurfaceGeometry::Nurbs(_))
+                                matches!(solved.unplaced(), SolvedSurfaceGeometry::Nurbs(_))
                             }
                             None => false,
                         };
@@ -1965,34 +1944,23 @@ fn try_face_weight(owners: &Owners<'_, '_>, face: &Face) -> Option<u64> {
             };
             base.checked_add(loop_coedge_count)?.checked_mul(inv_factor)
         }
-        SurfaceGeometry::Solved(solved) => {
-            let mut solved: &SolvedSurfaceGeometry = solved;
-            let mut depth = 0_usize;
-            while let SolvedSurfaceGeometry::Transformed(placed) = solved {
-                depth += 1;
-                if depth > 64 {
-                    return Some(1);
-                }
-                solved = placed.basis();
+        SurfaceGeometry::Solved(solved) => match solved.unplaced() {
+            SolvedSurfaceGeometry::Nurbs(nurbs) => {
+                let poles = u64::try_from(nurbs.u_count())
+                    .ok()?
+                    .checked_mul(u64::try_from(nurbs.v_count()).ok()?)?;
+                let base = 10_000_u64
+                    .checked_add(poles)?
+                    .checked_add(loop_coedge_count)?;
+                let carrier = if matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. }) {
+                    base.checked_mul(8)?
+                } else {
+                    base
+                };
+                carrier.checked_mul(inv_factor)
             }
-            match solved {
-                SolvedSurfaceGeometry::Nurbs(nurbs) => {
-                    let poles = u64::try_from(nurbs.u_count())
-                        .ok()?
-                        .checked_mul(u64::try_from(nurbs.v_count()).ok()?)?;
-                    let base = 10_000_u64
-                        .checked_add(poles)?
-                        .checked_add(loop_coedge_count)?;
-                    let carrier = if matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. }) {
-                        base.checked_mul(8)?
-                    } else {
-                        base
-                    };
-                    carrier.checked_mul(inv_factor)
-                }
-                _ => Some(1),
-            }
-        }
+            _ => Some(1),
+        },
     }
 }
 

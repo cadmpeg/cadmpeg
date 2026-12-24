@@ -72,10 +72,10 @@ fn history(lanes: &[&[i64]], updated: &[i64]) -> AsmHistory {
                     entity_kind: AsmHistoricalEntityKind::Face,
                     entity_ref: *face,
                     selector: 1,
-                    token: token(faces),
+                    token: token(faces).into(),
                     token_integer: 0,
                     discriminator: 0,
-                    design_references: vec![300],
+                    design_references: vec![300].into(),
                     ordinal: 0,
                 });
         }

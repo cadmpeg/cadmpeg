@@ -328,6 +328,24 @@ fn compressed_ascii_replays_its_own_bytes_under_an_inherit_request() {
 }
 
 #[test]
+fn compressed_ascii_counts_every_start_card() {
+    let source = compressed_points_file();
+    // The flag, then the one Start card.
+    let after_start = 2 * 82;
+    let mut two_starts = source[..after_start].to_vec();
+    two_starts.extend_from_slice(format!("{:72}S      2\r\n", "second start card").as_bytes());
+    two_starts.extend_from_slice(&source[after_start..]);
+
+    let result = decode(two_starts);
+    assert_eq!(result.ir().geometry.points.len(), 2);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != IgesLossCode::CardFramingRecovered.kind()));
+}
+
+#[test]
 fn compressed_ascii_accepts_directory_specifiers_on_multiple_lines() {
     let fixed = source_lines(&point_file());
     let directory_start = fixed

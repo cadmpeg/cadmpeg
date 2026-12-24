@@ -25,7 +25,7 @@ pub fn package<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<(), CodecE
 /// model body seam.
 pub fn stream<'a>(ctx: &DecodeContext<'a>, member: View<'a>) -> Result<(), CodecError> {
     let wrapper = crate::stream::read_wrapper(member)?;
-    let grammar = crate::dialect::classify(Some(&wrapper.version)).grammar();
+    let grammar = crate::dialect::classify(Some(&wrapper.version)).grammar;
     let model = crate::stream::parse(ctx, member)?;
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut losses = Vec::new();

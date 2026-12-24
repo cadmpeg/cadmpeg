@@ -124,7 +124,7 @@ fn a_work_point_vertex_input_resolves_the_vertex_its_persistent_names_select() {
     let mut scopes = vec![extrude, work_point];
 
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(BULK, stored).unwrap();
     zip.write_all(&bytes).unwrap();

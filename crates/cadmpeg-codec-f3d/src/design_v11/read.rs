@@ -29,7 +29,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::geometry::{InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
@@ -67,7 +67,7 @@ use crate::records::parameters::DesignParameterOwner;
 use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
-use crate::records::sketch_placement::DesignSketchPlacement;
+use crate::records::sketch_placement::{DesignSketchPlacement, SketchPlacementMatrix};
 use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection, DesignMemberEvidence,
@@ -143,19 +143,19 @@ pub(super) struct Index<'a> {
     scope_histories: HashMap<String, String>,
 }
 
-/// Ordering of features across a scope's containers, matching the entering-state
-/// order rule used to validate feature-scoped pick targets.
+/// The order of the features in the containers of a design (cadir-v11.md
+/// §5.3).
 pub(super) struct FeatureOrder {
     /// `(container_index, member_index)` for each feature placed in a container.
     features: HashMap<FeatureId, (usize, usize)>,
     /// `(parent_container_index, member_index)` for each child container.
-    containers: HashMap<usize, (usize, usize)>,
+    containers: crate::history_records::fast_map::FastMap<usize, (usize, usize)>,
     /// Ordering kind and rollback cutoff for each container index.
     kinds: Vec<ContainerOrder>,
 }
 
 enum ContainerOrder {
-    Ordered { before_rollback: usize },
+    Ordered { before_rollback: Option<usize> },
     Unordered,
     Unstated,
 }
@@ -168,51 +168,29 @@ impl FeatureOrder {
             .map(|(index, container)| (container.id(), index))
             .collect();
         let mut features = HashMap::new();
-        let mut container_places = HashMap::new();
+        let mut container_places = crate::history_records::fast_map::FastMap::default();
         let mut kinds = Vec::with_capacity(containers.len());
         for (index, container) in containers.iter().enumerate() {
-            let mut register = |member_index: usize, member: &Member| match member {
-                Member::Feature(feature) => {
-                    features
-                        .entry(feature.clone())
-                        .or_insert((index, member_index));
-                }
-                Member::Container(child) => {
-                    if let Some(&child_index) = id_to_index.get(child) {
-                        container_places
-                            .entry(child_index)
-                            .or_insert((index, member_index));
+            for (member_index, member) in container.members().into_iter().enumerate() {
+                let place = (index, member_index);
+                match member {
+                    Member::Feature(feature) => {
+                        features.entry(feature.clone()).or_insert(place);
+                    }
+                    Member::Container(child) => {
+                        if let Some(&child_index) = id_to_index.get(child) {
+                            container_places.entry(child_index).or_insert(place);
+                        }
                     }
                 }
-            };
-            let kind = match container {
-                Container::Ordered {
-                    members, rollback, ..
-                } => {
-                    let before_rollback = rollback
-                        .as_ref()
-                        .and_then(|rollback| rollback.built(members))
-                        .unwrap_or(members)
-                        .len();
-                    for (member_index, member) in members.iter().enumerate() {
-                        register(member_index, member);
-                    }
-                    ContainerOrder::Ordered { before_rollback }
-                }
-                Container::Unordered { members, .. } => {
-                    for (member_index, member) in members.iter().enumerate() {
-                        register(member_index, member);
-                    }
-                    ContainerOrder::Unordered
-                }
-                Container::Unstated { members, .. } => {
-                    for (member_index, member) in members.iter().enumerate() {
-                        register(member_index, member);
-                    }
-                    ContainerOrder::Unstated
-                }
-            };
-            kinds.push(kind);
+            }
+            kinds.push(match container {
+                Container::Ordered { .. } => ContainerOrder::Ordered {
+                    before_rollback: container.built().map(<[Member]>::len),
+                },
+                Container::Unordered { .. } => ContainerOrder::Unordered,
+                Container::Unstated { .. } => ContainerOrder::Unstated,
+            });
         }
         Self {
             features,
@@ -221,16 +199,15 @@ impl FeatureOrder {
         }
     }
 
-    /// Whether `target` depend-orders before `holder`'s entering state, or
-    /// whether `holder` is unplaced or sits under an unstated container order.
-    pub(super) fn precedes(&self, target: &FeatureId, holder: &FeatureId) -> bool {
-        let Some(&(mut h_container, mut h_index)) = self.features.get(holder) else {
-            return true;
-        };
+    /// Whether the state that `holder` enters rests on `target`. `None` where
+    /// `holder` has no place, and where a container that decides states no
+    /// order.
+    pub(super) fn before(&self, target: &FeatureId, holder: &FeatureId) -> Option<bool> {
+        let &(mut h_container, mut h_index) = self.features.get(holder)?;
         let mut holder_chain = Vec::new();
         for _ in 0..=self.kinds.len() {
             if matches!(self.kinds[h_container], ContainerOrder::Unstated) {
-                return true;
+                return None;
             }
             holder_chain.push((h_container, h_index));
             let Some(&(parent, parent_index)) = self.containers.get(&h_container) else {
@@ -240,7 +217,7 @@ impl FeatureOrder {
             h_index = parent_index;
         }
         let Some(&(mut t_container, mut t_index)) = self.features.get(target) else {
-            return false;
+            return Some(false);
         };
         for _ in 0..=self.kinds.len() {
             if let Some(&(_, holder_index)) = holder_chain
@@ -248,28 +225,46 @@ impl FeatureOrder {
                 .find(|&&(container, _)| container == t_container)
             {
                 return match self.kinds[t_container] {
-                    ContainerOrder::Ordered { .. } => t_index < holder_index,
-                    ContainerOrder::Unordered => false,
-                    ContainerOrder::Unstated => true,
+                    ContainerOrder::Ordered { .. } => Some(t_index < holder_index),
+                    ContainerOrder::Unordered => Some(false),
+                    ContainerOrder::Unstated => None,
                 };
             }
             match self.kinds[t_container] {
                 ContainerOrder::Ordered { before_rollback } => {
-                    if t_index >= before_rollback {
-                        return false;
+                    if before_rollback.is_some_and(|bar| t_index >= bar) {
+                        return Some(false);
                     }
                 }
                 ContainerOrder::Unordered => {}
-                ContainerOrder::Unstated => return true,
+                ContainerOrder::Unstated => return None,
             }
             let Some(&(parent, parent_index)) = self.containers.get(&t_container) else {
-                return false;
+                return Some(false);
             };
             t_container = parent;
             t_index = parent_index;
         }
-        false
+        Some(false)
     }
+
+    /// Whether nothing states that `target` is not before `holder`.
+    pub(super) fn precedes(&self, target: &FeatureId, holder: &FeatureId) -> bool {
+        self.before(target, holder).unwrap_or(true)
+    }
+}
+
+/// How the frame of a profile sketch lies in the frame of the bodies that its
+/// extrusion works on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum ProfileFrame {
+    /// The sketch and the bodies have one frame.
+    Shared,
+    /// The placement of the sketch's component in the component of the bodies,
+    /// in centimetres, at the pick of the profile.
+    Placed(SketchPlacementMatrix),
+    /// The sketch belongs to another component, whose placement is not read.
+    Unknown,
 }
 
 /// The operands of one design scope.
@@ -931,13 +926,18 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The form of every body that the feature of `scope` produces.
+    /// The form of every body that the feature of `scope` produces. Where it has
+    /// no current output body, the bodies that its history transition inserts
+    /// give the form.
     pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
         let mut kinds = scope
             .output_bodies
             .iter()
             .map(|output| self.index.bodies.get(output).map(|body| body.kind));
-        let kind = kinds.next()??;
+        let kind = match kinds.next() {
+            Some(kind) => kind?,
+            None => scope.inserted_body_kind?,
+        };
         kinds.all(|other| other == Some(kind)).then_some(())?;
         match kind {
             BodyKind::Solid => Some(BodyForm::Solid),
@@ -1685,9 +1685,38 @@ impl<'a> Read<'a> {
         self.sketch_entity(&curve.id)
     }
 
+    /// The one unit normal of the stored planes of the spatial sketches that
+    /// hold the curves `picks`.
+    pub(super) fn spatial_curves_normal(&self, picks: &[Picked]) -> Option<UnitVector3> {
+        let mut normals = picks.iter().map(|pick| self.spatial_curve_normal(pick));
+        let normal = normals.next()??;
+        normals.all(|other| other == Some(normal)).then_some(normal)
+    }
+
+    /// The sketch curve whose own record is `identity`, when its owning sketch
+    /// strictly precedes `holder`.
+    pub(super) fn sketch_curve_record_target(
+        &self,
+        scope: &'a DesignParameterScope,
+        identity: u64,
+        holder: &FeatureId,
+    ) -> Option<PickTarget> {
+        let record = u32::try_from(identity).ok()?;
+        let curve = (*self
+            .index
+            .curves_by_record
+            .get(&(native_stream(&scope.id)?, record))?)?;
+        self.sketch_curve_target(
+            scope,
+            u64::from(curve.owner_reference?),
+            curve.primary_id.get(),
+            holder,
+        )
+    }
+
     /// The unit normal of the stored plane of the spatial sketch that holds the
     /// curve `pick`.
-    pub(super) fn spatial_curve_normal(&self, pick: &Picked) -> Option<UnitVector3> {
+    fn spatial_curve_normal(&self, pick: &Picked) -> Option<UnitVector3> {
         let PickTarget::SpatialSketchEntity(entity) = &pick.target else {
             return None;
         };
@@ -1855,7 +1884,7 @@ impl<'a> Read<'a> {
                     return None;
                 };
                 let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
-                FinitePoint3::new(in_frame(frame, pt2.get()))
+                FinitePoint3::new(frame.model_point(pt2.get()))
             }
             PickTarget::SpatialSketchEntity(entity_id) => {
                 let entity = self.spatial_entities_by_id.get(entity_id)?;
@@ -2076,11 +2105,13 @@ impl<'a> Read<'a> {
         ))
     }
 
+    /// The registered origin plane that the support selection of a coil names,
+    /// with its plane in the frame of the component.
     pub(super) fn coil_support(
         &self,
         scope: &'a DesignParameterScope,
         placement: &crate::records::feature::coil::DesignCoilPlacement,
-    ) -> Option<Picked> {
+    ) -> Option<(Picked, PlaneValue)> {
         use crate::records::feature::coil::DesignCoilSelection;
         let DesignCoilSelection::Persistent {
             primary_identity,
@@ -2094,10 +2125,13 @@ impl<'a> Read<'a> {
         if origins.len() != 6 {
             return None;
         }
-        let entity @ OriginEntity::Plane(_) = *origins.get(primary_identity)? else {
+        let entity @ OriginEntity::Plane(ordinal) = *origins.get(primary_identity)? else {
             return None;
         };
-        Some(origin_pick(placement.selection_record_index, entity))
+        Some((
+            origin_pick(placement.selection_record_index, entity),
+            principal_plane(ordinal)?,
+        ))
     }
 
     /// The work plane that the operand at `record` names.
@@ -2124,17 +2158,7 @@ impl<'a> Read<'a> {
         else {
             return None;
         };
-        let [x, y, z] = [
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        ];
-        let (normal, x_axis) = [(z, x), (y, z), (x, y)][ordinal];
-        Some(PlaneValue {
-            origin: FinitePoint3::ZERO,
-            normal: UnitVector3::normalized(normal)?,
-            x_axis: UnitVector3::normalized(x_axis)?,
-        })
+        principal_plane(ordinal)
     }
 
     /// The scalar owner of `scope` at `ordinal` of its local order.
@@ -2240,7 +2264,7 @@ impl<'a> Read<'a> {
     }
 
     /// The face slot that the face selection of the Hole `scope` at `record`
-    /// names in the state before the Hole, with whether its placement supplies it.
+    /// names in the state before the Hole, with whether the decoder assumes it.
     pub(super) fn hole_start_face(
         &self,
         scope: &DesignParameterScope,
@@ -2257,27 +2281,18 @@ impl<'a> Read<'a> {
                 &self.index.scope_histories,
             );
         }
-        let (selected, slot) =
+        let (selected, placed) =
             crate::history::input_states::direct_hole_start_face(scope, self.index.face_operands)?;
-        (selected == record).then_some((slot, true))
+        (selected == record).then_some((placed.slot, !placed.drilled))
     }
 
-    /// The outward normal of the one plane face that `group` selects.
-    pub(super) fn outward(
+    /// The plane of the one plane face that `group` selects in the state before
+    /// the feature, whose normal points out of the body.
+    pub(super) fn face_plane(
         &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
-    ) -> Option<Vector3> {
-        Some(self.plane_face(scope, group)?.1)
-    }
-
-    /// A point and the outward normal of the one plane face that `group`
-    /// selects.
-    pub(super) fn plane_face(
-        &self,
-        scope: &'a DesignParameterScope,
-        group: &DesignConstructionOperandGroup,
-    ) -> Option<(Point3, Vector3)> {
+    ) -> Option<PlaneValue> {
         let [member] = group.members() else {
             return None;
         };
@@ -2289,13 +2304,16 @@ impl<'a> Read<'a> {
         let Some(InlineSurface::Plane(plane)) = &face.witness.surface else {
             return None;
         };
-        let normal = Vector3::from(*plane.frame().axis());
-        let outward = if face.reversed {
-            normal.scale(-1.0)
-        } else {
-            normal
-        };
-        Some((plane.origin().get(), outward))
+        let normal = *plane.frame().axis();
+        Some(PlaneValue {
+            origin: plane.origin(),
+            normal: if face.reversed {
+                normal.negated()
+            } else {
+                normal
+            },
+            x_axis: *plane.frame().reference(),
+        })
     }
 
     /// The geometry of the entity `slot` of `state`.
@@ -2346,7 +2364,9 @@ impl<'a> Read<'a> {
             return self.profile(scope, group, scope.extrude_profile());
         }
         if let Some(profile) = scope.extrude_profile() {
-            return self.sketch_profile(scope, profile);
+            return self
+                .sketch_profile(scope, profile)
+                .or_else(|| self.within_spatial_sketch(scope, profile));
         }
         let picks = match scope.extrude_native_profiles() {
             Some(profiles) => profiles
@@ -2460,9 +2480,58 @@ impl<'a> Read<'a> {
             .collect()
     }
 
-    /// The unit normal of the sketch that holds the profile of `scope`.
-    pub(super) fn profile_normal(&self, scope: &'a DesignParameterScope) -> Option<Vector3> {
-        Some(self.profile_plane(scope)?.1)
+    /// How the component of the profile sketch of `scope` lies in the component
+    /// that `scope` works in.
+    pub(super) fn profile_frame(&self, scope: &'a DesignParameterScope) -> ProfileFrame {
+        let group = match scope.extrude_profile() {
+            Some(profile) => self
+                .groups(scope)
+                .iter()
+                .find(|group| {
+                    group.role() == DesignOperandRole::PROFILE
+                        && group
+                            .members()
+                            .iter()
+                            .any(|member| member.value == profile.record_index)
+                })
+                .copied(),
+            None => self.group(scope, DesignOperandRole::PROFILE),
+        };
+        let carrier = group.map(|group| &group.frame);
+        // The matrix relates the components that the two auxiliary records name.
+        let placed = carrier
+            .filter(|frame| frame.auxiliary_records.len() == 2)
+            .and_then(|frame| frame.trailing_transforms().first());
+        if let Some(carried) = placed {
+            return ProfileFrame::Placed(carried.transform);
+        }
+        let identity = carrier
+            .and_then(|frame| frame.trailing_flags().first())
+            .is_some_and(|flag| flag.value);
+        if identity || self.shares_profile_component(scope, scope) {
+            ProfileFrame::Shared
+        } else {
+            ProfileFrame::Unknown
+        }
+    }
+
+    /// The unit normal of the profile sketch of `scope` in the frame of the
+    /// bodies that `scope` works on. A placement that is not read is taken not to
+    /// turn the normal.
+    pub(super) fn profile_normal_at_bodies(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<Vector3> {
+        let (_, normal) = self.profile_plane(scope)?;
+        match self.profile_frame(scope) {
+            ProfileFrame::Shared | ProfileFrame::Unknown => Some(normal),
+            ProfileFrame::Placed(placement) => {
+                let [x, y, z, _] = placement
+                    .rows()
+                    .map(|[x, y, z, _]| Vector3::new(x, y, z).dot(normal));
+                Vector3::new(x, y, z).unit()
+            }
+        }
     }
 
     /// A point and the unit normal of the plane of the profile sketch.
@@ -2495,7 +2564,7 @@ impl<'a> Read<'a> {
             match entity.definition.solved_curve()? {
                 PlanarCurve::Point(_) => {}
                 PlanarCurve::Line { start, end } => {
-                    discs.extend([start, end].map(|end| (in_frame(frame, end.get()), 0.0)));
+                    discs.extend([start, end].map(|end| (frame.model_point(end.get()), 0.0)));
                 }
                 PlanarCurve::Circle { center, radius }
                 | PlanarCurve::Arc { center, radius, .. }
@@ -2503,7 +2572,7 @@ impl<'a> Read<'a> {
                     center,
                     radii: [radius, _],
                     ..
-                } => discs.push((in_frame(frame, center.get()), radius.get())),
+                } => discs.push((frame.model_point(center.get()), radius.get())),
                 _ => return None,
             }
         }
@@ -2591,9 +2660,35 @@ impl<'a> Read<'a> {
                         return Some(selection);
                     }
                 }
-                self.group_selection(scope, group)
+                scope
+                    .extrude_profile()
+                    .filter(|profile| {
+                        matches!(group.members(), [member] if member.value == profile.record_index)
+                    })
+                    .and_then(|profile| self.within_spatial_sketch(scope, profile))
+                    .or_else(|| self.group_selection(scope, group))
             }
         }
+    }
+
+    /// A native pick of the Extrude operand `profile`, where it selects a part
+    /// of a spatial sketch.
+    fn within_spatial_sketch<O: MemberOrder>(
+        &self,
+        scope: &'a DesignParameterScope,
+        profile: &DesignSketchProfileOperand,
+    ) -> Option<Selection<O>> {
+        let within = self
+            .within(native_stream(&scope.id)?, profile.entity_id.suffix())
+            .filter(|target| {
+                matches!(
+                    target,
+                    PickTarget::Native {
+                        within: Some(NativeOwner::SpatialSketch(_)),
+                    }
+                )
+            })?;
+        selections::selection(vec![named(within, profile.record_index)]).ok()
     }
 
     pub(super) fn sketch_profile<O: MemberOrder>(
@@ -2638,17 +2733,6 @@ pub(super) fn selects_together(selected: &DesignGroupSelection) -> bool {
     !selected.slots.is_empty() && own.collect::<BTreeSet<_>>() != together.collect()
 }
 
-/// The model-space place of `point` of the plane of `frame`.
-fn in_frame(frame: &FrameValue, point: Point2) -> Point3 {
-    let (x, y) = (frame.x_axis.as_raw(), frame.y_axis.as_raw());
-    let origin = frame.origin.get();
-    Point3::new(
-        origin.x + point.u * x.x + point.v * y.x,
-        origin.y + point.u * x.y + point.v * y.y,
-        origin.z + point.u * x.z + point.v * y.z,
-    )
-}
-
 /// The lowercased component UUID of `scope`'s owning component, if it names one.
 fn scope_component_uuid(scope: &DesignParameterScope) -> Option<String> {
     let crate::records::feature::owner::DesignScopeOwner::Component(id) =
@@ -2678,6 +2762,21 @@ fn principal(entity: OriginEntity) -> PickTarget {
         },
         container: None,
     }
+}
+
+/// The origin plane at `ordinal` of its component, in the frame of the component.
+fn principal_plane(ordinal: usize) -> Option<PlaneValue> {
+    let [x, y, z] = [
+        Vector3::new(1.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+    ];
+    let (normal, x_axis) = *[(z, x), (y, z), (x, y)].get(ordinal)?;
+    Some(PlaneValue {
+        origin: FinitePoint3::ZERO,
+        normal: UnitVector3::normalized(normal)?,
+        x_axis: UnitVector3::normalized(x_axis)?,
+    })
 }
 
 /// The pick of the operand at `record`, which names the origin `entity`.
@@ -2771,7 +2870,7 @@ mod tests {
         let places = crate::design_v11::joint::Places::new(
             &[],
             &[],
-            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+            &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
         );
         let index = Index::new(
             &document.records,
@@ -2959,7 +3058,7 @@ mod tests {
         let places = crate::design_v11::joint::Places::new(
             &[],
             &[],
-            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+            &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
         );
         let mut index = Index::new(
             &document.records,
@@ -3075,5 +3174,64 @@ mod tests {
         // Features in an earlier ordered container precede members of a later unordered one.
         assert!(order.precedes(&a, &u1));
         assert!(order.precedes(&u1, &d));
+    }
+
+    #[test]
+    fn feature_order_is_strict_across_nested_and_unordered_containers() {
+        use cadmpeg_ir::design::container::{OrderedKind, UnorderedKind};
+        use cadmpeg_ir::design::ids::ContainerId;
+
+        let fid = |name: &str| FeatureId::mint(format!("f3d:model:feature#{name}")).unwrap();
+        let cid = |name: &str| ContainerId::mint(format!("f3d:model:container#{name}")).unwrap();
+
+        let f_early = fid("early");
+        let f_nested_a = fid("nested_a");
+        let f_nested_b = fid("nested_b");
+        let f_late = fid("late");
+        let f_unordered = fid("unordered");
+
+        let containers = vec![
+            Container::Ordered {
+                id: cid("root"),
+                name: None,
+                kind: OrderedKind::Timeline,
+                members: vec![
+                    Member::Feature(f_early.clone()),
+                    Member::Container(cid("sub")),
+                    Member::Feature(f_late.clone()),
+                ],
+                folders: Vec::new(),
+                rollback: None,
+                placement: None,
+            },
+            Container::Ordered {
+                id: cid("sub"),
+                name: None,
+                kind: OrderedKind::Timeline,
+                members: vec![
+                    Member::Feature(f_nested_a.clone()),
+                    Member::Feature(f_nested_b.clone()),
+                ],
+                folders: Vec::new(),
+                rollback: None,
+                placement: None,
+            },
+            Container::Unordered {
+                id: cid("group"),
+                name: None,
+                kind: UnorderedKind::Group,
+                members: [Member::Feature(f_unordered.clone())].into_iter().collect(),
+            },
+        ];
+        let order = FeatureOrder::new(&containers);
+        let before = |target, holder| order.before(target, holder) == Some(true);
+        assert!(before(&f_early, &f_nested_a));
+        assert!(before(&f_nested_a, &f_nested_b));
+        assert!(before(&f_nested_b, &f_late));
+        assert!(!before(&f_early, &f_early));
+        assert!(!before(&f_late, &f_early));
+        assert!(!before(&f_nested_b, &f_nested_a));
+        assert!(!before(&f_unordered, &f_late));
+        assert!(!before(&f_early, &f_unordered));
     }
 }

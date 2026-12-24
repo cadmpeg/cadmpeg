@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{harmonic_arc, Nurbs};
+use super::Nurbs;
 
 /// Agreement of evaluated points with their closed form.
 const POINT_TOLERANCE: f64 = 1e-12;
@@ -21,33 +21,6 @@ fn cubic() -> Nurbs<2> {
         points: vec![[0.0, 0.0], [1.0, 2.0], [2.0, -1.0], [3.0, 1.0], [4.0, 0.5]],
         weights: vec![1.0, 2.0, 0.5, 1.5, 1.0],
     }
-}
-
-#[test]
-fn a_harmonic_arc_lies_on_its_ellipse() {
-    let (center, cosine, sine) = ([1.0, 2.0], [3.0, 0.0], [0.0, 1.5]);
-    let arc = harmonic_arc(center, cosine, sine, 0.25, 4.0).expect("arc");
-    let [low, high] = arc.domain().expect("domain");
-    for step in 0..=40 {
-        let t = low + (high - low) * f64::from(step) / 40.0;
-        let point = arc.point_at(t).expect("point");
-        let across = (point[0] - center[0]) / cosine[0];
-        let along = (point[1] - center[1]) / sine[1];
-        assert!(
-            (across * across + along * along - 1.0).abs() <= POINT_TOLERANCE,
-            "t = {t}"
-        );
-    }
-    let start = arc.point_at(low).expect("start");
-    let end = arc.point_at(high).expect("end");
-    assert!(close(
-        start,
-        [1.0 + 3.0 * 0.25_f64.cos(), 2.0 + 1.5 * 0.25_f64.sin()]
-    ));
-    assert!(close(
-        end,
-        [1.0 + 3.0 * 4.0_f64.cos(), 2.0 + 1.5 * 4.0_f64.sin()]
-    ));
 }
 
 #[test]

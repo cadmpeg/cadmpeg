@@ -10,10 +10,14 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::pcurve_uv;
-use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id, nurbs_curve_parameter_domain};
-use cadmpeg_ir::geometry::{PlacedCurve, SolvedCurveGeometry};
+use cadmpeg_ir::eval::edge_range::{
+    conic_angle, forward_range, model_curve_period, seam_allowance, whole_range,
+};
+use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id};
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
@@ -166,20 +170,6 @@ fn basis(geometry: &SolvedCurveGeometry) -> &SolvedCurveGeometry {
     }
 }
 
-/// The natural parameter domain of a curve and whether it is periodic.
-pub(crate) fn natural_domain(geometry: &SolvedCurveGeometry) -> Option<([f64; 2], bool)> {
-    match geometry {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            Some(([0.0, TAU], true))
-        }
-        SolvedCurveGeometry::Nurbs(nurbs) => {
-            nurbs_curve_parameter_domain(nurbs).map(|domain| (domain.endpoints(), nurbs.periodic()))
-        }
-        SolvedCurveGeometry::Transformed(placed) => natural_domain(PlacedCurve::basis(placed)),
-        _ => None,
-    }
-}
-
 /// The samples of `edge` to the `chord` and `angle` limits, under the
 /// edge's own work budget.
 pub(crate) fn samples<'t>(
@@ -265,17 +255,15 @@ impl Sampler<'_, '_> {
         if let Some(range) = edge.param_range() {
             return Ok(range.get());
         }
-        let geometry = self
-            .index
-            .curves(curve.as_str(), StandardIndex)
-            .and_then(|curve| curve.geometry.solved());
+        let carrier = self.index.curves(curve.as_str(), StandardIndex);
+        let geometry = carrier.and_then(|carrier| carrier.geometry.solved());
+        let whole = || {
+            carrier
+                .and_then(|carrier| whole_range(self.index, carrier))
+                .ok_or_else(|| Refusal::new(format!("the edge {} has no parameter range", edge.id)))
+        };
         let Some(ends) = &edge.ends else {
-            return geometry
-                .and_then(natural_domain)
-                .map(|(domain, _)| domain)
-                .ok_or_else(|| {
-                    Refusal::new(format!("the edge {} has no parameter range", edge.id))
-                });
+            return whole();
         };
         let start = self.vertex_point(&ends.start)?;
         let end = self.vertex_point(&ends.end)?;
@@ -285,26 +273,36 @@ impl Sampler<'_, '_> {
             let along = |point: Point3| dot(sub(point, origin), direction);
             return Ok([along(start), along(end)]);
         }
-        let (domain, periodic) = geometry
-            .and_then(natural_domain)
-            .ok_or_else(|| Refusal::new(format!("the edge {} has no parameter range", edge.id)))?;
-        let first = self
-            .nearest(curve, start, domain)?
-            .ok_or_else(|| Refusal::new(format!("the edge {} start is off its curve", edge.id)))?;
-        if ends.start == ends.end {
-            return Ok(if periodic {
-                [first, first + (domain[1] - domain[0])]
-            } else {
-                domain
-            });
+        let domain = whole()?;
+        let period = model_curve_period(self.index, curve);
+        let closed = ends.start == ends.end;
+        if closed && period.is_none() {
+            return Ok(domain);
         }
-        let mut last = self
-            .nearest(curve, end, domain)?
-            .ok_or_else(|| Refusal::new(format!("the edge {} end is off its curve", edge.id)))?;
-        if periodic && last <= first {
-            last += domain[1] - domain[0];
-        }
-        Ok([first, last])
+        // A construction has its own parameter, which the angle is not.
+        let conic = geometry.filter(|_| {
+            self.index
+                .procedural_curves_for_curve(curve.as_str(), StandardIndex)
+                .is_none()
+        });
+        let parameter = |point: Point3, place: &str| -> Result<f64, Refusal> {
+            let nearest = match conic.and_then(|conic| conic_angle(conic, point)) {
+                Some(angle) => Some(angle),
+                None => self.nearest(curve, point, domain)?,
+            };
+            nearest.ok_or_else(|| {
+                Refusal::new(format!("the edge {} {place} is off its curve", edge.id))
+            })
+        };
+        let first = parameter(start, "start")?;
+        let last = if closed {
+            first
+        } else {
+            parameter(end, "end")?
+        };
+        Ok(period
+            .and_then(|period| forward_range([first, last], period, seam_allowance(period)))
+            .unwrap_or([first, last]))
     }
 
     /// The samples of `edge`, from the cache or sampled to the chord and
@@ -375,17 +373,11 @@ impl Sampler<'_, '_> {
         edge: &Edge,
         vertex: &cadmpeg_ir::ids::VertexId,
     ) -> Result<bool, Refusal> {
-        let degenerate = matches!(
-            self.index
-                .curves(curve.as_str(), StandardIndex)
-                .and_then(|curve| curve.geometry.solved())
-                .map(basis),
-            Some(SolvedCurveGeometry::Degenerate(_))
-        );
-        if !degenerate {
-            return Ok(false);
-        }
-        let Some(point) = self.curve_point(curve, 0.0)? else {
+        let Some(point) = self
+            .index
+            .curves(curve.as_str(), StandardIndex)
+            .and_then(|curve| curve.geometry.solved()?.single_point())
+        else {
             return Ok(false);
         };
         let at = self.vertex_point(vertex)?;
@@ -696,6 +688,8 @@ pub(crate) fn trace<'ir>(
             closure = snapped;
         }
     }
+    // A move by whole periods parts the coedges that meet at a pole.
+    span_degenerate(carrier, &mut traced)?;
     Ok(TracedLoop {
         coedges: traced,
         closure,
@@ -766,7 +760,7 @@ fn junction_closure(
     let mut snapped = [0.0; 2];
     for axis in 0..2 {
         if let Some(period) = periods[axis] {
-            snapped[axis] = (closure[axis] / period).round() * period;
+            snapped[axis] = whole_periods(closure[axis], period);
         }
         let gap = closure[axis] - snapped[axis];
         if gap.abs() > JUNCTION_GAP_RATIO * extent[axis].max(extent[1 - axis]) {
@@ -903,14 +897,20 @@ fn open_at_pole(
         .iter()
         .flat_map(|coedge| coedge.uv.iter().copied())
         .collect();
+    if bounded_area(&polygon).is_some() {
+        return Ok(());
+    }
+    shift_at_pole(carrier, traced, left)
+}
+
+/// The signed area of `polygon`, `None` where it is zero to within rounding.
+fn bounded_area(polygon: &[Uv]) -> Option<f64> {
     let extent = polygon
         .iter()
         .flat_map(|uv| uv.iter().map(|value| value.abs()))
         .fold(1.0, f64::max);
-    if crate::plane::signed_area(&polygon).abs() > ZERO_AREA_RATIO * extent * extent {
-        return Ok(());
-    }
-    shift_at_pole(carrier, traced, left)
+    let area = crate::plane::signed_area(polygon);
+    (area.abs() > ZERO_AREA_RATIO * extent * extent).then_some(area)
 }
 
 /// Moves the coedges after the first pole junction of a periodic parameter
@@ -945,8 +945,7 @@ fn shift_at_pole(
                         })
                     })
                     .collect();
-                let area = crate::plane::signed_area(&shifted);
-                if (area > 0.0) == left && area != 0.0 {
+                if bounded_area(&shifted).is_some_and(|area| (area > 0.0) == left) {
                     for coedge in &mut traced[at..] {
                         for uv in &mut coedge.uv {
                             uv[axis] += sign * period;
@@ -1090,7 +1089,12 @@ fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Re
             }
         }
     }
-    // A degenerate coedge runs between the ends of its neighbours.
+    span_degenerate(carrier, traced)
+}
+
+/// Runs each degenerate coedge between the ends of its neighbours, along the
+/// side of the domain that is one point of the surface.
+fn span_degenerate(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Refusal> {
     let count = traced.len();
     for at in 0..count {
         if !traced[at].degenerate {
@@ -1100,11 +1104,15 @@ fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Re
         let after = traced[(at + 1) % count].uv.first().copied();
         let coedge = &mut traced[at];
         if let (Some(before), Some(after)) = (before, after) {
-            let start = coedge.uv.first().copied().unwrap_or(before);
-            coedge.uv = vec![
-                [before[0], carrier.nearest_branch(1, start[1], before[1])],
-                [after[0], carrier.nearest_branch(1, start[1], after[1])],
-            ];
+            let place = coedge.uv.first().copied().unwrap_or(before);
+            let along_v = carrier.singular(place, 1)? && !carrier.singular(place, 0)?;
+            let across = usize::from(!along_v);
+            coedge.uv = [before, after]
+                .map(|mut end| {
+                    end[across] = carrier.nearest_branch(across, place[across], end[across]);
+                    end
+                })
+                .to_vec();
             let point = coedge.points.first().copied();
             if let Some(point) = point {
                 coedge.points = vec![point, point];

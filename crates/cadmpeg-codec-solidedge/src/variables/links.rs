@@ -825,7 +825,6 @@ mod tests {
     use cadmpeg_ir::design::options::{SolidOutput, SymmetricMeasure, Thickness};
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
     use cadmpeg_ir::design::refs::Member;
-    use cadmpeg_ir::design::scope::DesignScope;
     use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
     use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
     use cadmpeg_ir::document::CadIr;
@@ -1201,6 +1200,7 @@ mod tests {
                     vertex_bends: Vec::new(),
                     rule: None,
                 },
+                allowance: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             })),
@@ -1249,6 +1249,7 @@ mod tests {
                     side: None,
                     rule: None,
                 },
+                allowance: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             })),
@@ -1263,6 +1264,7 @@ mod tests {
                     line_face: None,
                     fixed_side: None,
                 },
+                allowance: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             })),
@@ -1360,16 +1362,7 @@ mod tests {
             rollback: None,
             placement: None,
         });
-        ir.design.scopes.push(DesignScope {
-            definition: def,
-            roots: vec![container_id],
-            active_configuration: None,
-            active_arrangements: std::collections::BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: std::collections::BTreeSet::new(),
-            unstated: None,
-        });
+        ir.design.scope_entry(&def).roots.push(container_id);
 
         let mut editor = ir.edit(&Strictness::default()).unwrap();
         for &(oid, _, _, unit, _, updated) in specs {

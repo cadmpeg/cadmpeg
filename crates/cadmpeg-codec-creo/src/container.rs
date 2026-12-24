@@ -960,40 +960,46 @@ fn toc_sections<'a>(
             ) else {
                 continue;
             };
-            let Some(offset) = header_base.checked_add(relative_offset) else {
-                continue;
-            };
-            let Some(marker_len) = raw_name.len().checked_add(2) else {
-                continue;
-            };
-            let Some(marker_end) = offset.checked_add(marker_len) else {
-                continue;
-            };
-            let Some(end) = offset.checked_add(length) else {
-                continue;
-            };
-            let Some(marker) = data.get(offset..marker_end) else {
-                continue;
-            };
-            if length < marker_len
-                || marker.first() != Some(&b'#')
-                || marker.get(1..1 + raw_name.len()) != Some(raw_name.as_bytes())
-                || marker.last() != Some(&b'\n')
-            {
-                continue;
-            }
-            sections.extend(Section::scan(
-                raw_name,
-                offset,
-                end,
-                Some(expanded_length),
+            sections.extend(directory_row_section(
                 data,
+                raw_name,
+                header_base,
+                relative_offset,
+                length,
+                Some(expanded_length),
             ));
         }
     }
-    sections
-        .as_mut_slice()
-        .sort_by_key(|left| left.section.offset());
+    sorted_by_offset(sections)
+}
+
+/// The section a directory row names: `length` bytes at `base +
+/// relative_offset`, which start with the `#name` line of the row.
+fn directory_row_section(
+    data: &[u8],
+    raw_name: String,
+    base: usize,
+    relative_offset: usize,
+    length: usize,
+    expanded_length: Option<usize>,
+) -> Option<ScannedSection<'_>> {
+    let offset = base.checked_add(relative_offset)?;
+    let marker_len = raw_name.len().checked_add(2)?;
+    let marker = data.get(offset..offset.checked_add(marker_len)?)?;
+    let end = offset.checked_add(length)?;
+    if length < marker_len
+        || marker.first() != Some(&b'#')
+        || marker.get(1..1 + raw_name.len()) != Some(raw_name.as_bytes())
+        || marker.last() != Some(&b'\n')
+    {
+        return None;
+    }
+    Section::scan(raw_name, offset, end, expanded_length, data)
+}
+
+/// Sections in file order, one for each offset.
+fn sorted_by_offset(mut sections: Vec<ScannedSection<'_>>) -> Vec<ScannedSection<'_>> {
+    sections.sort_by_key(|left| left.section.offset());
     sections.dedup_by_key(|section| section.section.offset());
     sections
 }
@@ -1115,36 +1121,16 @@ fn legacy_toc_sections(data: &[u8], banner_offset: usize) -> Vec<ScannedSection<
         ) else {
             continue;
         };
-        let Some(offset) = banner_offset.checked_add(relative_offset) else {
-            continue;
-        };
-        let Some(marker_len) = raw_name.len().checked_add(2) else {
-            continue;
-        };
-        let Some(marker_end) = offset.checked_add(marker_len) else {
-            continue;
-        };
-        let Some(end) = offset.checked_add(length) else {
-            continue;
-        };
-        let Some(marker) = data.get(offset..marker_end) else {
-            continue;
-        };
-        if length < marker_len
-            || marker.first() != Some(&b'#')
-            || marker.get(1..1 + raw_name.len()) != Some(raw_name.as_bytes())
-            || marker.last() != Some(&b'\n')
-        {
-            continue;
-        }
-        let raw_name = raw_name.to_owned();
-        sections.extend(Section::scan(raw_name, offset, end, None, data));
+        sections.extend(directory_row_section(
+            data,
+            raw_name.to_owned(),
+            banner_offset,
+            relative_offset,
+            length,
+            None,
+        ));
     }
-    sections
-        .as_mut_slice()
-        .sort_by_key(|left| left.section.offset());
-    sections.dedup_by_key(|section| section.section.offset());
-    sections
+    sorted_by_offset(sections)
 }
 
 fn expanded_sections(
@@ -3153,8 +3139,22 @@ pub(crate) fn scan_bytes<'a>(
         .iter()
         .flat_map(|section| crate::surface::owners::quilt_geometry_roots(section.region))
         .collect();
+    // A quilt's next-surface chain can cross an active-datum row before returning to visible rows.
+    let active_datum_rows: Vec<SurfaceRow> = sections
+        .iter()
+        .filter(|section| section.section.name() == "ActDatums")
+        .flat_map(|section| {
+            let base = section.section.offset();
+            surface::rows(section.region)
+                .into_iter()
+                .map(move |mut row| {
+                    row.offset += base;
+                    row
+                })
+        })
+        .collect();
     let quilt_geometry_ids =
-        crate::surface::owners::quilt_geometry_ids(&quilt_roots, &surface_rows);
+        crate::surface::owners::quilt_geometry_ids(&quilt_roots, &surface_rows, &active_datum_rows);
     let (cross_rows_per_section, cross_section_surface_rows) =
         cross_section_surface_rows_per_section(sections, &mut local_work_cap_losses);
     let (_, nonvisible_surface_parameters) = surface_parameters_for_section_rows(

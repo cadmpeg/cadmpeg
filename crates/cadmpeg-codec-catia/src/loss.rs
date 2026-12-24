@@ -66,6 +66,8 @@ pub(crate) enum CatiaLossCode {
     SourceAnnotationCollision,
     /// The `7C02` catalog scan skipped candidates at its walk allowance.
     SourceCatalogScanBounded,
+    /// The `7C08` object-graph scan skipped candidates at its walk allowance.
+    SourceObjectGraphScanBounded,
     /// Governing sheet geometry uses an inferred allocation-reference reading.
     SourceAllocationReferenceReadingInferred,
     /// Verbatim vertex points and analytic surface carriers were decoded.
@@ -83,7 +85,7 @@ pub(crate) enum CatiaLossCode {
     GeometryRollingConstructionReadingInferred,
     /// Native rolling result rails select the offset sign at each support layer.
     GeometryRollingOffsetReadingInferred,
-    /// A padded single-span pcurve carries an unassigned terminal control.
+    /// A padded pcurve carries an unassigned terminal control.
     GeometryPcurveTerminalReadingInferred,
     /// A corroborated shared vertex replaces an indirect reflected-circle station.
     GeometrySphericalStationReadingInferred,
@@ -224,7 +226,8 @@ pub(crate) enum CatiaLossCode {
     GeometryE5ReferencedNurbs,
     /// Complete B5 topology transfers under an inferred face-orientation and body-kind gauge.
     TopologyB5GaugeSubstituted,
-    /// Object-stream graph exceeded the bounded work slice.
+    /// The selection of an object-stream population, or the resolution of its
+    /// surfaces, exceeded the bounded work slice.
     TopologyObjectStreamWorkSliceExhausted,
     /// Object-stream and NURBS carriers decoded, but the B5 graph did not close.
     TopologyB5GraphUnclosed,
@@ -358,9 +361,6 @@ pub(crate) enum CatiaLossCode {
     /// A legacy value whose role or type does not establish a physical
     /// quantity transfers as its stored real number without a unit.
     HistoryLegacyInlineQuantityUnread,
-    /// Parameters that hold an input parameter the decoder resolved as text,
-    /// or omit it, and state no dependency on that parameter.
-    DesignParameterReferenceAsText,
     /// Unread feature trees and omitted tree placements.
     DesignTreeRecordsUnstated,
     /// A stated container has an unread member list.
@@ -396,6 +396,10 @@ pub(crate) enum CatiaLossCode {
     /// A feature stores a `Profile` or `ExtendedProfile` field that gives no
     /// profile (DI-23).
     DesignProfileUnread,
+    /// The `ProfileList` of a feature's profile and the `_FtrList` of the body
+    /// that lists the feature state different persistent identities for one
+    /// sketch.
+    DesignProfileIdentityMismatch,
     /// A compact sketch still holds a ConstraintDYS record that did not transfer.
     DesignSketchConstraintsUnstated,
     /// A limit kind other than a length is read as the last material, as a
@@ -754,6 +758,7 @@ impl CatiaLossCode {
             Self::SourceRouteFellThrough => "source.route-fell-through",
             Self::SourceAnnotationCollision => "source.annotation-identity-collision",
             Self::SourceCatalogScanBounded => "source.catalog-scan-bounded",
+            Self::SourceObjectGraphScanBounded => "source.object-graph-scan-bounded",
             Self::SourceAllocationReferenceReadingInferred => {
                 "source.allocation-reference-reading-inferred"
             }
@@ -914,7 +919,6 @@ impl CatiaLossCode {
             Self::HistoryObjectListOpenerAssumed => "history.object-list-opener-assumed",
             Self::HistoryLegacyNamesUnresolved => "history.legacy-names-unresolved",
             Self::HistoryLegacyInlineQuantityUnread => "history.legacy-inline-quantity-unread",
-            Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignTreeRecordsUnstated => "design.tree-records-unstated",
             Self::DesignMemberListUnread => "design.member-list-unread",
             Self::DesignBooleanToolUnread => "design.boolean-tool-unread",
@@ -929,6 +933,7 @@ impl CatiaLossCode {
             Self::DesignSketchSplineConditionsUnread => "design.sketch-spline-conditions-unread",
             Self::DesignProfileContoursAssumed => "design.profile-contours-assumed",
             Self::DesignProfileUnread => "design.profile-unread",
+            Self::DesignProfileIdentityMismatch => "design.profile-identity-mismatch",
             Self::DesignSketchConstraintsUnstated => "design.sketch-constraints-unstated",
             Self::DesignLimitKindAssumed => "design.limit-kind-assumed",
             Self::DesignLimitUnread => "design.limit-unread",
@@ -1033,6 +1038,7 @@ impl CatiaLossCode {
             Self::SourceRouteFellThrough
             | Self::SourceAnnotationCollision
             | Self::SourceCatalogScanBounded
+            | Self::SourceObjectGraphScanBounded
             | Self::SourceNonPartDocumentKind
             | Self::SourceAllocationReferenceReadingInferred
             | Self::TopologySheetComponentsInferred
@@ -1212,7 +1218,6 @@ impl CatiaLossCode {
             | Self::AssemblyConnectorGeometryUnread
             | Self::AssemblyConnectorSenseAssumed
             | Self::AssemblyApplicationDataNotTransferred => LossTaxonomy::FeatureHistoryRetained,
-            Self::DesignParameterReferenceAsText => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignTreeRecordsUnstated
             | Self::DesignMemberListUnread
             | Self::DesignBooleanToolUnread
@@ -1229,6 +1234,7 @@ impl CatiaLossCode {
             | Self::DesignLimitKindAssumed
             | Self::DesignLimitUnread
             | Self::DesignProfileUnread
+            | Self::DesignProfileIdentityMismatch
             | Self::DesignBlendSizeUnread
             | Self::DesignOperandsUnread
             | Self::DesignOperandSenseAssumed
@@ -1286,6 +1292,7 @@ mod tests {
                 "source.route-fell-through",
                 "source.annotation-identity-collision",
                 "source.catalog-scan-bounded",
+                "source.object-graph-scan-bounded",
                 "source.allocation-reference-reading-inferred",
                 "geometry.carrier-summary",
                 "geometry.rolling-sheet-extended",
@@ -1410,7 +1417,6 @@ mod tests {
                 "history.object-list-opener-assumed",
                 "history.legacy-names-unresolved",
                 "history.legacy-inline-quantity-unread",
-                "design.parameter-reference-as-text",
                 "design.tree-records-unstated",
                 "design.member-list-unread",
                 "design.boolean-tool-unread",
@@ -1425,6 +1431,7 @@ mod tests {
                 "design.sketch-spline-conditions-unread",
                 "design.profile-contours-assumed",
                 "design.profile-unread",
+                "design.profile-identity-mismatch",
                 "design.sketch-constraints-unstated",
                 "design.limit-kind-assumed",
                 "design.limit-unread",

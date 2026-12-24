@@ -196,15 +196,13 @@ pub(super) fn circular(
                 seeds,
                 CircularLayout {
                     axis: Construction::new(vec![input(axis, None)], None),
-                    angular: PatternRun {
-                        spacing: Spacing::Span {
+                    angular: PatternRun::new(
+                        Spacing::Span {
                             count: None,
                             span: None,
                         },
-                        sides: None,
-                        seed: None,
-                        increments: Vec::new(),
-                    },
+                        None,
+                    ),
                     radial: None,
                     orientation: None,
                 },
@@ -659,27 +657,14 @@ fn picked_path(path: &PathRef, read: &read::Read<'_>) -> Option<PickedPath> {
     let mut length = 0.0;
     let mut ends = Vec::new();
     for curve in &curves {
-        match curve {
-            PlanarCurve::Line { start, end } => {
-                let (start, end) = (start.get(), end.get());
-                length += (end.u - start.u).hypot(end.v - start.v);
-                ends.extend([[start.u, start.v], [end.u, end.v]]);
-            }
+        length += match curve {
+            PlanarCurve::Line { start, end } => (end.u - start.u).hypot(end.v - start.v),
             PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            } => {
-                let (center, radius) = (center.get(), radius.get());
-                length += radius * (end.get() - start.get()).rem_euclid(std::f64::consts::TAU);
-                ends.extend([start, end].map(|angle| {
-                    let (sin, cos) = angle.get().sin_cos();
-                    [center.u + radius * cos, center.v + radius * sin]
-                }));
-            }
+                radius, start, end, ..
+            } => radius.get() * (end.get() - start.get()).rem_euclid(std::f64::consts::TAU),
             _ => return None,
-        }
+        };
+        ends.extend(curve.ends()?.map(|end| [end.u, end.v]));
     }
     let tolerance = read.tolerances.linear.get();
     let open = ends.iter().enumerate().any(|(at, end)| {
@@ -1006,12 +991,7 @@ pub(super) fn path(
     }
     let layout = PatternLayout::Path {
         path,
-        run: PatternRun {
-            spacing,
-            sides,
-            seed: None,
-            increments: Vec::new(),
-        },
+        run: PatternRun::new(spacing, sides),
         orientation,
     };
     // Whether a member of a role 0x4 group selects a feature here is assumed.

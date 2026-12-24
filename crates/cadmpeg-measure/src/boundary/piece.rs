@@ -6,6 +6,7 @@ use crate::{fast_map, FastMap};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Coedge;
 use cadmpeg_ir::units::FiniteVector3;
@@ -1368,12 +1369,7 @@ fn golden_minimum(
 
 /// `raw` lifted by whole periods to the value nearest `reference`.
 fn nearest(periods: [Option<f64>; 2], raw: [f64; 2], reference: [f64; 2]) -> [f64; 2] {
-    std::array::from_fn(|direction| match periods[direction] {
-        Some(period) => {
-            raw[direction] + ((reference[direction] - raw[direction]) / period).round() * period
-        }
-        None => raw[direction],
-    })
+    std::array::from_fn(|axis| nearest_lift(raw[axis], reference[axis], periods[axis]))
 }
 
 /// The parameter velocity at a singular point, where `S_u` vanishes: the

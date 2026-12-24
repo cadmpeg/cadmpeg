@@ -103,7 +103,7 @@ fn number(text: &str) -> Option<u32> {
 }
 
 /// The two face records of `{513,0,0[#<a>][#<b>]}`.
-fn edge(text: &str) -> Option<Target> {
+pub(crate) fn edge(text: &str) -> Option<Target> {
     let inner = text.strip_prefix('{')?.strip_suffix('}')?;
     let (head, faces) = inner.split_once('[')?;
     let mut head = head.split(',');
@@ -179,7 +179,7 @@ impl FaceRecord {
 
 /// The piece record of the text `512,0,<state>,0,1` and the text `#<w>` that
 /// follows its bracket.
-fn piece(head: &str, wall: &str) -> Option<PieceRecord> {
+pub(crate) fn piece(head: &str, wall: &str) -> Option<PieceRecord> {
     let mut fields = head.split(',');
     if fields.next()? != FACE_CLASS || fields.next()? != "0" {
         return None;
@@ -196,7 +196,7 @@ fn piece(head: &str, wall: &str) -> Option<PieceRecord> {
 
 /// The fillet-face record of the text `512,<i>,<state>,0,7,F` and the text
 /// `{513,0,0[#<a>][#<b>]}` that follows its bracket.
-fn fillet(head: &str, target: &str) -> Option<FilletRecord> {
+pub(crate) fn fillet(head: &str, target: &str) -> Option<FilletRecord> {
     let mut fields = head.split(',');
     if fields.next()? != FACE_CLASS || fields.next()?.parse::<u32>().is_err() {
         return None;

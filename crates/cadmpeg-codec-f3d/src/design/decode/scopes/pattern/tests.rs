@@ -39,7 +39,7 @@ fn tested_rectangular_pattern_construction(
         records,
         scope,
         parameter_owners,
-        &std::collections::HashMap::new(),
+        &crate::design::decode::meta::StreamTypes::default(),
     )
     .unwrap()
 }
@@ -1551,6 +1551,7 @@ mod compact_spacing;
 mod direction_records;
 mod entity_kinds;
 mod inactive_direction_one;
+mod instance_references;
 mod legacy_axis_seed_members;
 mod older_payload;
 mod rectangular_instance_caps;
@@ -1759,7 +1760,7 @@ fn rectangular_pattern_payload_distribution_reads_symmetric_and_distance_type() 
             &scope,
             &construction,
             &[direction],
-            &std::collections::HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
         )
     };
 
@@ -1806,7 +1807,7 @@ fn rectangular_pattern_payload_distribution_reads_symmetric_and_distance_type() 
         &scope,
         &construction,
         &[],
-        &std::collections::HashMap::new(),
+        &crate::design::decode::meta::StreamTypes::default(),
     )
     .is_some());
 }

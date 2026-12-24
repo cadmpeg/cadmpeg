@@ -59,7 +59,7 @@ pub(in crate::design_v11) fn settle(
         let earlier = features[..index]
             .iter()
             .rev()
-            .find(|earlier| !super::stateless(earlier));
+            .find(|earlier| !earlier.is_stateless());
         let Some(before) = earlier.and_then(|earlier| after.get(&earlier.id)) else {
             continue;
         };

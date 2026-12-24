@@ -64,6 +64,7 @@ mod move_transform;
 mod operand_group_carrier;
 mod parameter_owner;
 mod parameter_scope;
+mod primitive_target_roles;
 mod repro_fragments;
 mod revolve_target_roles;
 mod ruled_surface;
@@ -1786,6 +1787,7 @@ mod rigid_alignment;
 mod work_plane;
 
 mod loft_lists;
+mod past_subentity_tags;
 mod sketch_point_frames;
 mod two_clause_edge_recipe;
 mod unclosed_operand_group;

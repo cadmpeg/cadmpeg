@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::nurbs::{
-    circular_helix_cache, quintic_jet_bspline, reverse_curve_geometry, reverse_nurbs_curve,
-    reverse_pcurve_geometry, CurveGeometry, LaneRefusals, PcurveGeometry, PcurveNurbs,
-    SolvedCurveGeometry,
+    quintic_jet_bspline, reverse_curve_geometry, reverse_nurbs_curve, reverse_pcurve_geometry,
+    CurveGeometry, LaneRefusals, PcurveGeometry, PcurveNurbs, SolvedCurveGeometry,
 };
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3};
 
 const RELATIVE_ROUNDOFF: f64 = 32.0 * f64::EPSILON;
 
@@ -320,50 +318,6 @@ fn quintic_jet_handles_spans_whose_square_overflows_or_underflows() {
             assert!((control[0] / expected - 1.0).abs() < RELATIVE_ROUNDOFF);
             assert_eq!(control[1], 0.0);
         }
-    }
-}
-
-#[test]
-fn helix_cache_computes_finite_sagitta_without_doubling_radius() {
-    for (radius, sweep, tolerance) in [
-        (f64::MAX, 1.0, f64::MAX),
-        (1e308, 1e-155, 1e-4),
-        (1e308, 1e-165, 1e-4),
-    ] {
-        let definition = ProceduralCurveDefinition::Helix(
-            cadmpeg_ir::geometry::helix::HelixCurveConstruction::try_new(
-                [0.0, sweep],
-                cadmpeg_ir::geometry::helix::HelixFrame {
-                    center: Point3::new(0.0, 0.0, 0.0),
-                    major: Vector3::new(radius, 0.0, 0.0),
-                    minor: Vector3::new(0.0, radius, 0.0),
-                    pitch: Vector3::new(0.0, 0.0, 1.0),
-                    axis: Vector3::new(0.0, 0.0, 1.0),
-                },
-                0.0,
-                None,
-            )
-            .expect("circular helix"),
-        );
-        let cache = circular_helix_cache(
-            &definition,
-            cadmpeg_ir::scalar::PositiveReal::new(tolerance).expect("positive fixture tolerance"),
-            &mut LaneRefusals::new(),
-            "large helix",
-        )
-        .expect("finite cache and sagitta");
-        assert!(cache.fit_tolerance.get() > 0.0 && cache.fit_tolerance.get() <= tolerance);
-        let step = sweep
-            / cadmpeg_core::convert::f64_from_index(cache.curve.control_points().len() - 1)
-                .expect("fixture index is exactly representable");
-        // For a tiny angle, sagitta/r is step^2/8 to relative roundoff.
-        // Divide before comparing so the reference does not square the angle.
-        let expected = if step < 1e-100 {
-            (radius * step) * (step / 8.0)
-        } else {
-            radius * (1.0 - (step / 2.0).cos())
-        };
-        assert!((cache.fit_tolerance.get() / expected - 1.0).abs() < RELATIVE_ROUNDOFF);
     }
 }
 

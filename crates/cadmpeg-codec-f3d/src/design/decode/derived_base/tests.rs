@@ -6,7 +6,7 @@ use super::{
 };
 use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData, DESIGN_MODULE_FUSION};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
+use crate::records::identity::{Located, ReferenceRun};
 use crate::records::references::DesignClassTag;
 use cadmpeg_core::serde_erase::json;
 use std::collections::HashSet;
@@ -65,6 +65,115 @@ fn source_pair_preserves_wide_body_references_and_checks_location_arithmetic() {
     let mut source = super::derived_base_source(&bytes, 1000).unwrap();
     source.source_body.offset += 1;
     assert!(!source.frame_holds(1000, 1444));
+}
+
+/// A mirror-derived frame with the body run `bodies` and the owner 51.
+fn run_frame(bodies: &[u64], typed: bool) -> Vec<u8> {
+    let bodies = bodies.iter().map(|body| (*body, typed)).collect::<Vec<_>>();
+    mixed_frame(&bodies, typed)
+}
+
+/// As [`run_frame`], with the form of each body reference and of the owner
+/// reference.
+fn mixed_frame(bodies: &[(u64, bool)], typed_owner: bool) -> Vec<u8> {
+    let mut bytes = vec![0; 19];
+    bytes.push(1);
+    let count = u32::try_from(bodies.len()).unwrap();
+    bytes.extend_from_slice(&count.to_le_bytes());
+    let reference = |bytes: &mut Vec<u8>, target: u64, typed: bool| {
+        bytes.push(1);
+        bytes.extend_from_slice(&target.to_le_bytes());
+        if typed {
+            bytes.extend_from_slice(&36_u32.to_le_bytes());
+            bytes.extend_from_slice(super::MIRROR_COMPONENT.as_bytes());
+        }
+        bytes.extend_from_slice(&[0; 2]);
+    };
+    for (body, typed) in bodies {
+        reference(&mut bytes, *body, *typed);
+        bytes.extend_from_slice(&[0; 4]);
+    }
+    bytes.extend_from_slice(&[1, 0, 0, 0, 0]);
+    reference(&mut bytes, 51, typed_owner);
+    bytes
+}
+
+#[test]
+fn the_second_half_of_a_body_run_names_the_result_bodies() {
+    let located = |value, offset| Located { value, offset };
+    for (typed, element) in [(false, 15), (true, 55)] {
+        let run = super::derived_base_run(&run_frame(&[31, 41], typed), 1000).unwrap();
+        assert_eq!(run.results, [located(41, 1025 + element)]);
+        assert_eq!(run.owner, located(51, 1030 + 2 * element));
+        let run = super::derived_base_run(&run_frame(&[31, 32, 41, 42], typed), 1000).unwrap();
+        assert_eq!(
+            run.results,
+            [
+                located(41, 1025 + 2 * element),
+                located(42, 1025 + 3 * element)
+            ]
+        );
+        let owner = 1030 + 4 * element;
+        assert_eq!(run.owner, located(51, owner));
+        assert!(run.frame_holds(1000, owner + 1));
+        assert!(!run.frame_holds(1000, owner));
+        assert!(!run.frame_holds(1001, owner + 1));
+        let mut moved = run;
+        moved.results[1].offset += 1;
+        assert!(!moved.frame_holds(1000, owner + 1));
+    }
+}
+
+#[test]
+fn a_body_run_reads_plain_and_typed_references_together() {
+    let bodies = [(31, false), (32, true), (41, true), (42, false)];
+    let run = super::derived_base_run(&mixed_frame(&bodies, false), 1000).unwrap();
+    let located = |value, offset| Located { value, offset };
+    assert_eq!(run.results, [located(41, 1095), located(42, 1150)]);
+    assert_eq!(run.owner, located(51, 1170));
+    let mut moved = run;
+    moved.results[0].offset -= 40;
+    assert!(!moved.frame_holds(1000, 1171));
+}
+
+#[test]
+fn a_changing_scope_whose_frame_names_a_mirror_item_in_another_form_is_unread() {
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#6",
+        DesignFeatureKind::native("Derived Base Feature"),
+        6,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = Some(3);
+            draft.previous_history_state_id = Some(2);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let mut marked = |bytes: &[u8], mirror: u64| {
+        super::mark_run(&mut scope, bytes, 0, &HashSet::from([mirror]));
+        (scope.derived_base_run.is_some(), scope.component_unread)
+    };
+    let bytes = run_frame(&[31, 41], false);
+    let mut refused = bytes.clone();
+    refused[20] = 3;
+    assert_eq!(marked(&bytes, 51), (true, false));
+    assert_eq!(marked(&refused, 51), (false, true));
+    assert_eq!(marked(&refused, 52), (false, false));
+}
+
+#[test]
+fn a_body_run_with_other_bytes_names_no_result_body() {
+    let bytes = run_frame(&[31, 32, 41, 42], false);
+    assert!(super::derived_base_run(&bytes, 0).is_some());
+    for at in [11, 18, 19, 20, 24, 33, 35, 38, 39, 84, 85, 88, 89, 98] {
+        let mut other = bytes.clone();
+        other[at] ^= 3;
+        assert!(super::derived_base_run(&other, 0).is_none(), "byte {at}");
+    }
+    assert!(super::derived_base_run(&bytes[..99], 0).is_none());
+    assert!(super::derived_base_run(&run_frame(&[], false), 0).is_none());
+    assert!(super::derived_base_run(&run_frame(&[31, 41, 42], false), 0).is_none());
 }
 
 /// A derived base frame of `len` bytes that names `owner` at offset 59 and

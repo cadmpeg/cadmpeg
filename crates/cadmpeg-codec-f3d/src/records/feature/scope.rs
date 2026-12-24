@@ -27,8 +27,8 @@ use super::direct_face::{
 };
 use super::emboss::DesignEmbossConstruction;
 use super::extrude::{
-    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
-    DesignExtrudeStart, DesignExtrudeTargetWords, DesignExtrudeWalls,
+    DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
+    DesignExtrudeTargetWords, DesignExtrudeWalls,
 };
 use super::fixed_parameters::{
     DesignFixedChamferParameters, DesignFixedExtrudeParameters, DesignFixedFilletParameters,
@@ -109,6 +109,12 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_identity_history, String, "identity_history");
 
 cadmpeg_core::named_optional_field!(
+    deserialize_inserted_body_kind,
+    cadmpeg_ir::topology::BodyKind,
+    "inserted_body_kind"
+);
+
+cadmpeg_core::named_optional_field!(
     deserialize_decal_prefix,
     crate::records::decal::DesignDecalPrefix,
     "decal_prefix"
@@ -186,6 +192,16 @@ cadmpeg_core::named_optional_field!(
     deserialize_derived_base_source,
     super::derived_base::DesignDerivedBaseSource,
     "derived_base_source"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_derived_base_run,
+    super::derived_base::DesignDerivedBaseRun,
+    "derived_base_run"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_component_item,
+    super::component_item::DesignComponentItem,
+    "component_item"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_assembly_alignment,
@@ -715,10 +731,13 @@ impl DesignScopeTailFlags {
     }
 
     /// The loss notes of the assumptions under which the feature that
-    /// `subject` names is read from these flags.
+    /// `subject` names is read from these flags. `stateless` tells whether the
+    /// feature commits no history state (f3d.md §3.1, "In every form, the state
+    /// bytes").
     pub(crate) fn assumption_notes(
         &self,
         subject: &str,
+        stateless: bool,
     ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         use crate::loss::F3dLossCode;
         let wide = self.wide_state.map(|state| {
@@ -732,7 +751,7 @@ impl DesignScopeTailFlags {
                 "{subject} stores {bytes}; a state byte that is not zero is read as set (open item DR-1032)"
             ))
         });
-        let assumed = self.unevaluated || !self.rolled_back;
+        let assumed = self.unevaluated || !(self.rolled_back || stateless);
         let active = (self.no_result && assumed && !self.suppressed()).then(|| {
             let code = if self.unevaluated {
                 F3dLossCode::FeatureUnevaluatedStateAssumed
@@ -807,6 +826,11 @@ impl DesignNamedScopeReferences {
         )
     }
 
+    /// Whether the tail stores the middle reference and no other of these.
+    fn only_middle(&self) -> bool {
+        self.associated.is_empty() && self.middle.is_some() && self.closing.is_none()
+    }
+
     /// Bytes the associated references and a present middle reference add
     /// before the preceding history-state identity.
     fn bytes_before_previous_history_state_id(&self) -> Option<usize> {
@@ -852,7 +876,9 @@ impl DesignNamedScopeReferences {
                 }
                 cursor = cursor.checked_add(following)?;
             }
-            (cursor == paired_at).then_some(())
+            // A tail that omits the byte before its flags is one byte shorter.
+            let short = self.only_middle() && cursor.checked_sub(1) == Some(paired_at);
+            (cursor == paired_at || short).then_some(())
         })()
         .is_some()
     }
@@ -1295,6 +1321,10 @@ pub(crate) struct DesignParameterScope {
     /// The bodies that the feature makes or changes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
+    /// The one kind of the bodies with faces that the history transition of a
+    /// new-body `Loft` or `Sweep` without a stored form inserts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) inserted_body_kind: Option<cadmpeg_ir::topology::BodyKind>,
     /// The product definition that owns the feature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) product_owner: Option<super::owner::DesignScopeOwner>,
@@ -1337,6 +1367,17 @@ pub(crate) struct DesignParameterScope {
     pub(crate) derived_base_owner: Option<super::derived_base::DesignDerivedBaseOwner>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) derived_base_source: Option<super::derived_base::DesignDerivedBaseSource>,
+    /// The body run of a mirror-derived frame whose result bodies no other
+    /// field names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) derived_base_run: Option<super::derived_base::DesignDerivedBaseRun>,
+    /// The timeline item that creates the component of the scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) component_item: Option<super::component_item::DesignComponentItem>,
+    /// A PCB or component-mirror item can own the scope, and the record that
+    /// names the item does not read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) component_unread: bool,
     /// Per-file dynamic class tag of the paired header.
     pub(crate) paired_class_tag: DesignClassTag,
     /// Byte offset of the paired indexed record header.
@@ -1456,6 +1497,12 @@ struct DesignParameterScopeSerde {
     datum_inputs: Vec<super::datum_input::DesignDatumInput>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_inserted_body_kind"
+    )]
+    inserted_body_kind: Option<cadmpeg_ir::topology::BodyKind>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2001,6 +2048,23 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_derived_base_source"
     )]
     derived_base_source: Option<super::derived_base::DesignDerivedBaseSource>,
+    /// The body run of a mirror-derived frame.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_derived_base_run"
+    )]
+    derived_base_run: Option<super::derived_base::DesignDerivedBaseRun>,
+    /// The timeline item that creates the component of the scope.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_component_item"
+    )]
+    component_item: Option<super::component_item::DesignComponentItem>,
+    /// Whether the record that names the item of the component does not read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    component_unread: bool,
     /// Exact point-and-direction construction carried by a `Hole` scope.
     #[serde(
         default,
@@ -3268,6 +3332,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let input_states = std::mem::take(&mut wire.input_states);
         let datum_inputs = std::mem::take(&mut wire.datum_inputs);
         let output_bodies = std::mem::take(&mut wire.output_bodies);
+        let inserted_body_kind = wire.inserted_body_kind.take();
         let product_owner = wire.product_owner.take();
         let configured_suppression = wire.configured_suppression.take();
         let linked_scopes = std::mem::take(&mut wire.linked_scopes);
@@ -3498,6 +3563,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.input_states = input_states;
         admitted.datum_inputs = datum_inputs;
         admitted.output_bodies = output_bodies;
+        admitted.inserted_body_kind = inserted_body_kind;
         admitted.product_owner = product_owner;
         admitted.configured_suppression = configured_suppression;
         admitted.linked_scopes = linked_scopes;
@@ -3523,6 +3589,30 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             ));
         }
         admitted.derived_base_source = wire.derived_base_source;
+        if wire.derived_base_run.as_ref().is_some_and(|run| {
+            !super::derived_base::is_derived_base(&admitted)
+                || !run.frame_holds(admitted.byte_offset(), admitted.kind_offset)
+        }) {
+            return Err(DesignParameterScopePayloadError(
+                "derived_base_run disagrees with scope".into(),
+            ));
+        }
+        admitted.derived_base_run = wire.derived_base_run;
+        if wire
+            .component_item
+            .is_some_and(|item| !item.frame_holds(admitted.paired_byte_offset()))
+        {
+            return Err(DesignParameterScopePayloadError(
+                "component_item disagrees with scope".into(),
+            ));
+        }
+        if wire.component_unread && wire.component_item.is_some() {
+            return Err(DesignParameterScopePayloadError(
+                "component_unread with a component_item".into(),
+            ));
+        }
+        admitted.component_item = wire.component_item;
+        admitted.component_unread = wire.component_unread;
         Ok(admitted)
     }
 }
@@ -3548,6 +3638,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             input_states: scope.input_states,
             datum_inputs: scope.datum_inputs,
             output_bodies: scope.output_bodies,
+            inserted_body_kind: scope.inserted_body_kind,
             product_owner: scope.product_owner,
             configured_suppression: scope.configured_suppression,
             linked_scopes: scope.linked_scopes,
@@ -3644,6 +3735,9 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             deleted_members: scope.deleted_members,
             derived_base_owner: scope.derived_base_owner,
             derived_base_source: scope.derived_base_source,
+            derived_base_run: scope.derived_base_run,
+            component_item: scope.component_item,
+            component_unread: scope.component_unread,
             hole_construction: None,
             hole_extent: None,
             sketch_entity: None,
@@ -3992,25 +4086,27 @@ impl DesignParameterScope {
                         )
                     })
                     .and_then(|relative| relative.checked_add(label_bytes))
-                } else {
+                } else if let Some(references) = named_tail {
                     let plain_78 = named_scope_tail::LEN
                         .checked_add(label_bytes)
                         .and_then(|base| base.checked_add(extra_bytes));
-                    let plain_77 =
-                        (extra_bytes == 0).then_some(named_scope_tail::LEN - 1 + label_bytes);
+                    let plain_77 = plain_78
+                        .filter(|_| references.only_middle())
+                        .and_then(|length| length.checked_sub(1));
                     (plain_78 == Some(tail) || plain_77 == Some(tail))
-                        .then(|| {
-                            named_tail.map_or(
-                                Some(0),
-                                DesignNamedScopeReferences::bytes_before_previous_history_state_id,
-                            )
-                        })
+                        .then(|| references.bytes_before_previous_history_state_id())
                         .flatten()
                         .and_then(|extra| {
                             named_scope_tail::PREVIOUS_HISTORY_STATE_ID
                                 .checked_add(label_bytes)?
                                 .checked_add(extra)
                         })
+                } else {
+                    tail.checked_sub(label_bytes)
+                        .and_then(
+                            crate::records::feature::scope_layout::labeled_tail_previous_history_offset,
+                        )
+                        .and_then(|relative| relative.checked_add(label_bytes))
                 }
             });
             let expected_offset = labeled_previous_history.and_then(|relative| {
@@ -4231,6 +4327,7 @@ impl DesignParameterScope {
             input_states: Vec::new(),
             datum_inputs: Vec::new(),
             output_bodies: Vec::new(),
+            inserted_body_kind: None,
             product_owner: None,
             configured_suppression: None,
             linked_scopes: Vec::new(),
@@ -4243,6 +4340,9 @@ impl DesignParameterScope {
             deleted_members: draft.deleted_members,
             derived_base_owner: None,
             derived_base_source: None,
+            derived_base_run: None,
+            component_item: None,
+            component_unread: false,
             paired_class_tag: draft.paired_class_tag,
             paired_byte_offset: draft.paired_byte_offset,
         };
@@ -4375,6 +4475,15 @@ impl DesignParameterScope {
         })
     }
 
+    /// Whether the scope is a `Sketch` or a `Form` that names no history state.
+    pub(crate) fn commits_no_history_state(&self) -> bool {
+        matches!(
+            self.kind(),
+            DesignFeatureKind::Sketch | DesignFeatureKind::Form
+        ) && self.history_state_id.is_none()
+            && self.previous_history_state_id.is_none()
+    }
+
     /// The suppression that the scope tail stores. A Hole flag at the Thread
     /// member's position states no Hole suppression.
     pub(crate) fn stored_suppression(&self) -> Option<bool> {
@@ -4391,10 +4500,16 @@ impl DesignParameterScope {
     }
 
     /// The suppression that the scope tail states (f3d.md §3.1): the stored
-    /// suppression, where clear state bytes of an `Assemble` scope state none.
+    /// suppression, where clear state bytes of an `Assemble` or `As-built`
+    /// scope state none.
     pub(crate) fn stated_suppression(&self) -> Option<bool> {
-        self.stored_suppression()
-            .filter(|suppressed| *suppressed || self.kind() != DesignFeatureKind::Assemble)
+        self.stored_suppression().filter(|suppressed| {
+            *suppressed
+                || !matches!(
+                    self.kind(),
+                    DesignFeatureKind::Assemble | DesignFeatureKind::AsBuilt
+                )
+        })
     }
     pub(crate) fn previous_history_state_id(&self) -> Option<i64> {
         self.previous_history_state_id
@@ -4408,6 +4523,15 @@ impl DesignParameterScope {
     pub(crate) fn reference_members(&self) -> &ReferenceRun<u32> {
         &self.reference_members
     }
+
+    /// Whether the reference table names a construction-operand group whose
+    /// frame does not close before its reference at `ordinal`.
+    pub(crate) fn unclosed_group_precedes(&self, ordinal: u32) -> bool {
+        self.reference_members
+            .values()
+            .take(index_from_u32(ordinal))
+            .any(|record| self.unclosed_construction_operand_groups.contains(record))
+    }
     /// Whether the ordered reference table names `owner`, so that the
     /// parameter owner belongs to this scope.
     pub(crate) fn names_owner(
@@ -4419,6 +4543,29 @@ impl DesignParameterScope {
                 .reference_members
                 .values()
                 .any(|record_index| *record_index == owner.record_index())
+    }
+    /// The parameter owners of this scope that `owners` holds at record
+    /// `record_index`.
+    pub(crate) fn owners_at<'s, 'a: 's>(
+        &'s self,
+        record_index: u32,
+        owners: &'a [crate::records::parameters::DesignParameterOwner],
+    ) -> impl Iterator<Item = &'a crate::records::parameters::DesignParameterOwner> + 's {
+        let stream = crate::ids::native_stream(&self.id);
+        let scope_record_index = self.record_index;
+        owners.iter().filter(move |owner| {
+            owner.record_index() == record_index
+                && owner.scope_record_index() == scope_record_index
+                && crate::ids::native_stream(owner.id()) == stream
+        })
+    }
+    /// The one parameter owner of this scope at record `record_index`.
+    pub(crate) fn sole_owner_at<'a>(
+        &self,
+        record_index: u32,
+        owners: &'a [crate::records::parameters::DesignParameterOwner],
+    ) -> Option<&'a crate::records::parameters::DesignParameterOwner> {
+        super::scope_layout::sole(self.owners_at(record_index, owners))
     }
     pub(crate) fn payload(&self) -> &DesignScopePayload {
         &self.payload
@@ -5014,35 +5161,6 @@ impl DesignParameterScope {
             .and_then(|extrude| extrude.extrude_target_words)
     }
 
-    pub(crate) fn is_legacy_class_330_symmetric_distance(&self) -> bool {
-        use crate::layout::legacy_class_330_symmetric_extrude_frame as layout;
-
-        let Some(DesignExtrudePrologue::LegacyShifted {
-            operation_prefix_marker_offset: None,
-            operation: DesignExtrudeOperation::NewBody,
-            direction_face_extend_values: [3, 2],
-            side_extent_discriminators: [1, 0],
-            side_extent_discriminator_offsets,
-            extent: Some(DesignExtrudeExtent::SymmetricDistance),
-            direction_reversed: false,
-            solid_operation: true,
-            start: DesignExtrudeStart::ProfilePlane,
-            ..
-        }) = self.extrude_prologue()
-        else {
-            return false;
-        };
-        self.class_tag.as_str() == "330"
-            && self.paired_class_tag.as_str() == "262"
-            && self.frame_length == u64_from_index(layout::LEN)
-            && self.reference_count_offset.checked_sub(self.byte_offset)
-                == Some(u64_from_index(layout::REFERENCE_COUNT))
-            && self.reference_members.len() == index_from_u32(layout::REFERENCE_COUNT_VALUE)
-            && side_extent_discriminator_offsets.map(|offset| offset.checked_sub(self.byte_offset))
-                == [layout::FIRST_SIDE_EXTENT, layout::SECOND_SIDE_EXTENT]
-                    .map(|offset| Some(u64_from_index(offset)))
-    }
-
     pub(crate) fn assumes_symmetric_distance_each_side(&self, indexed_along: bool) -> bool {
         !indexed_along
             && self
@@ -5081,16 +5199,6 @@ impl DesignParameterScope {
         }
         let closing = members.next()?;
         (operand_record.checked_add(3) == Some(closing)).then_some(closing)
-    }
-
-    pub(crate) fn legacy_class_330_profile_member_ordinal(&self) -> Option<u32> {
-        if self.is_legacy_class_330_symmetric_distance() {
-            Some(1)
-        } else if self.is_legacy_class_330_blind_cut() {
-            Some(3)
-        } else {
-            None
-        }
     }
 
     #[cfg(test)]

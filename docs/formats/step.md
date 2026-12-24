@@ -1557,6 +1557,28 @@ therefore apply no phase. Curve replicas and spatial offsets inherit the
 phase; the source STEP record is unchanged. A trimmed ellipse runs on its local
 parameter, so a trim nested on it applies no phase.
 
+ISO 10303-42 defines the point of an `OFFSET_CURVE_3D` as
+`C(t) + d (V × T) / |V × T|`, where `C(t)` is the basis curve, `T` its tangent,
+`V` the `ref_direction` and `d` the signed `distance`. The offset curve has the
+parameter of its basis curve.
+
+CADIR decision: the offset of a line is a line, and the offset of a circle about
+`V` is a circle about the same axis whose radius is smaller by `d` where `V`
+points along the axis and larger by `d` where it points against it. An offset by
+zero is its basis curve. The IR stores that carrier.
+
+CADIR decision: the offset of any other basis keeps its rule, and has as solved
+carrier a cubic B-spline with the parameter of the basis, fitted within a share
+of the linear tolerance of the document. The construction states the distance
+that the fit reached. The fit follows the full turn of an ellipse and the knot
+domain of a spline, and divides each span of the spline until it meets the
+tolerance. There is no solved carrier when the basis has no bounded domain (a
+parabola or a hyperbola), when the offset jumps at a corner of the basis, or when
+the work for the fits of the file is spent, which adds a `step/decode.warning`
+loss. The offset is then evaluated through its basis curve, and a
+`CURVE_REPLICA` or a `TRIMMED_CURVE` of it is too. A trim of it takes its
+parameter selects, because a Cartesian select needs a solved carrier.
+
 ISO 10303-42 defines `TRIMMED_CURVE` as a selected portion of an unchanged
 basis curve. Trim selects are parameter values, Cartesian points, or both.
 Cartesian selects on lines, circles, and ellipses resolve through the basis
@@ -1626,8 +1648,15 @@ carrier itself when the placed carrier keeps the parameterization of the
 replica: an analytic curve or surface under a proper rigid motion, and a NURBS
 carrier, a polyline or a point under any placement the writer admits. In
 parameter space, a line or NURBS pcurve is placed under any affine map and a
-conic pcurve under a proper rigid motion. Every other similarity is written
-as a `CURVE_REPLICA` or `SURFACE_REPLICA` over the written basis. The half-turn
+conic pcurve under a proper rigid motion. A conic record states its first axis
+alone, and its second axis is a quarter turn counterclockwise. A conic pcurve
+that has other points at its parameters, such as one that runs clockwise, one
+under another placement, one with skew axes, or a parabola without a trim that
+has another parameter than `C + F(u^2 x + 2u y)`, is written as the exact
+quadratic `B_SPLINE_CURVE_WITH_KNOTS` over the parameter range of the use, a
+circle or an ellipse with at most a quarter turn in a span. Every other
+similarity is written as a `CURVE_REPLICA` or `SURFACE_REPLICA` over the
+written basis. The half-turn
 of a reversed cone chart is a proper rigid motion and follows the same rule.
 `CARTESIAN_TRANSFORMATION_OPERATOR_3D` states a similarity only. A procedural
 replica under another transform is written as its solved carrier, charged
@@ -2009,7 +2038,8 @@ that boundary. Curve-only and point-only sets remain
 standalone geometry. The writer states a region of a body that is not a
 solid and has no wire topology (a sheet or a general body) as a `GEOMETRIC_SET` of its faces' surfaces in a
 `GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION` when every face of the
-region is a forward face that either has no loops and a surface that carries
+region has the normal of the surface that is written for it, because a set
+member states no sense, and either has no loops and a surface that carries
 no procedural construction and has a solved NURBS geometry, has no loops and
 a rectangular parameter subset surface (written as a
 `RECTANGULAR_TRIMMED_SURFACE`), or has a curve-bounded surface whose outer
@@ -2030,7 +2060,11 @@ writer states a curve-bounded face as a `CURVE_BOUNDED_SURFACE` on its support,
 with each boundary composite curve of the construction as a member of its
 boundary list. A boundary that shares a segment curve with the face's outer
 loop is an `OUTER_BOUNDARY_CURVE`; each other boundary is a
-`BOUNDARY_CURVE`. Other
+`BOUNDARY_CURVE`. A face with no loops on a NURBS surface that is not periodic
+takes the `OPEN_SHELL` path where the set does not qualify, with the sides of
+the knot domain as its `FACE_OUTER_BOUND`. A face with no loops for which the
+writer has no bound stays a set member, and where the member has the opposite
+normal the loss `topology.face-normal-not-written` names the face. Other
 procedural surfaces, among them an exact NURBS whose retained ranges can make
 the written spline wider than the face and a sub-surface, which the writer
 states by its solved carrier rather than a trim to its ranges, take the
@@ -2175,7 +2209,13 @@ reference links. Unclassified loops state no outer role. A `FACE` may carry
 only `FACE_BOUND` records; its `FACE_OUTER_BOUND` count need not be positive.
 
 `AXIS2_PLACEMENT_2D` defines the origin and positive-u axis of a parameter-space
-conic. Its positive-v axis is the counterclockwise perpendicular. ISO
+conic. Its positive-v axis is the counterclockwise perpendicular. A
+two-dimensional `PARABOLA` with focal distance `F` has the point
+`C + F (t² x + 2 t y)` at `t`. A CADIR parabola pcurve has the point
+`C + t² / (4 F) X + t Y`, so the reader gives it the axes `X = 4 F² x` and
+`Y = 2 F y`, and a trim keeps its parameters. The writer states the vertex,
+axis and focal distance of the shape and maps the parameters of a trim to those
+of the record. ISO
 10303-42:2021 §4.5.47 requires a pcurve's definitional representation to have
 exactly one item, that item to be a `CURVE`, and its dimensionality to be two.
 Sections §4.5.56 and §4.6.2 require a `CURVE_REPLICA` transformation to have
@@ -2248,9 +2288,17 @@ same-direction invariants. CADIR does not claim global pcurve fidelity for
 these relations.
 Strict decode does not refuse this warning, because the relation transfers the
 source data with its verification status. A finite sample set can miss a
-divergent interval or a lower-residual basin. A stale
-finite trim therefore keeps a recovered interval only on the coedge use, and an
-unbounded candidate uses the same witness rule.
+divergent interval or a lower-residual basin. A stale finite trim therefore
+keeps a recovered interval only on the coedge use, and an unbounded candidate
+uses the same witness rule. The coedge use also states the recovered interval
+of an untrimmed carrier when the ends of the carrier's knot domain, in the
+`curve_3d` direction, miss the vertices by more than that bound. A stated
+interval ends at the parameters nearest to the two vertices. It runs in the
+direction of the coedge use, from the start of the use to its end, so a use
+against `curve_3d` states the interval of the edge from its second value to its
+first. When both ends of the domain have one model point, an endpoint there
+takes the end of the domain for which the interval passes the middle of the
+edge. An edge that runs across that point states no interval.
 
 Endpoint search failure or an endpoint residual outside the bound omits the
 optional relation and reports `topology.pcurve-endpoints-discontinuous`.
@@ -2318,11 +2366,11 @@ as a void, and reports
 `topology.region-shell-order-assumed`.
 
 CADIR export decision: a face whose every loop is one edge used forward and
-reversed, where the two coedges carry equal pcurves on one parameter range,
-encloses no (u, v) area. An `ADVANCED_FACE` with that bound is not a valid
-face, so the writer omits the face with `topology.face-zero-area-omitted`, and a
-shell whose every face is such a face with it. Neither counts as lost shell or
-region topology.
+reversed, where the two coedges carry equal pcurves over one parameter interval,
+each in its own direction, encloses no (u, v) area. An `ADVANCED_FACE` with that
+bound is not a valid face, so the writer omits the face with
+`topology.face-zero-area-omitted`, and a shell whose every face is such a face
+with it. Neither counts as lost shell or region topology.
 The face stays in the IR. A seam loop whose two pcurves differ, such as a
 full turn of a cylinder, keeps its face.
 
@@ -2335,8 +2383,10 @@ and `application` references an `APPLICATION_CONTEXT` with one application
 string. Each declaration retains its own identity and context reference.
 CADIR stores these fields as source attributes under
 `application_protocol_definition.<instance-name>.`, including the referenced
-context's application string as `application_context.application`. The header
-`FILE_SCHEMA` remains the schema selection operand. An unreadable declaration
+context's application string as `application_context.application`. A string
+field leaves out control characters and is then charged
+`step/metadata.header-controls-omitted`; a string without another
+character keeps its field with an empty value. The header `FILE_SCHEMA` remains the schema selection operand. An unreadable declaration
 or context remains a native record with `decode.opaque-record-preserved`;
 readable declaration fields still transfer to source attributes.
 
@@ -2779,10 +2829,9 @@ point-style semantics. Empty and NULL style assignments leave appearance
 unchanged. Independent effective styles on one face or body retain every
 appearance binding. `SURFACE_STYLE_TRANSPARENT` in a
 `SURFACE_STYLE_RENDERING_WITH_PROPERTIES` sets the neutral alpha to
-`1 - transparency`; zero is opaque and one is fully transparent. The neutral
-scalar color is
-set only when those styles produce one distinct color; conflicting colors
-leave it unset and produce a metadata loss. A direct `STYLED_ITEM` or
+`1 - transparency`; zero is opaque and one is fully transparent. The first
+binding on a face or body gives its color. Styles with conflicting colors
+produce a metadata loss. A direct `STYLED_ITEM` or
 `OVER_RIDING_STYLED_ITEM` still owns its curve, point, or surface target when
 the assignment has no resolvable colour. `INVISIBILITY` targeting a styled item
 sets `visible=false` on every appearance binding for that styled-item identity;
@@ -2859,26 +2908,27 @@ CADIR decision: the scalar surface projection ranks the side policy before
 color. Independent effective styled items without an override relation have
 equal scalar rank. The projection does not use source instance order or alpha
 to choose between different RGB colors. Equal-rank candidates with different
-RGB colors leave the scalar color unset, retain every source style through its
-appearance binding, and produce `presentation.conflicting-scalar-colors`.
+RGB colors retain every source style through its appearance binding, and
+produce `presentation.conflicting-scalar-colors`.
 Where one `STYLED_ITEM` holds equal-rank candidates with different RGB
 colors, that styled item gives up with `record.undecoded`.
 When equal-rank candidates have the same RGB color, the projection retains the
 lower alpha so a rendering transparency property is not lost beside an opaque
-fill color. Independent effective styled items retain separate appearance
+fill color. The display color of the face or body states it where the first
+binding does not. Independent effective styled items retain separate appearance
 bindings.
 
-CADIR export decision: the STEP writer projects one body or face appearance
-target to one `STYLED_ITEM` style only when every eligible binding for that
-target has the same write projection: base RGBA color, `COLOUR_RGB` name, and
-binding visibility. Equivalent duplicate bindings coalesce and all of their
-binding identities count as written. Distinct projections have no format
-precedence. Report-mode export omits every style selected from the conflicting
-bindings for that target and records `appearance.binding-target-conflict`
-with the target and binding identities. An unconflicted body style may still
-transfer through the normal body-to-face projection. Strict export rejects the
-non-empty loss report. The writer does not select a binding from model order,
-aggregate order, or first occurrence.
+CADIR export decision: the STEP writer gives each face the colour that
+`CadIr::effective_display_color` resolves for it outside a placed instance: the
+statement on the face, else that on its body, else that on the definition that
+owns the body. On one of them the display colour stands before a binding, and
+the first binding stands before the later ones. The `COLOUR_RGB` name is that of
+the appearance with this colour. A binding with another base colour or another
+name is not written, and `appearance.binding-target-conflict` names it with its
+target. A binding with a `path` or a `state` holds in one placed instance or one
+state only. The writer styles no single instance, so it does not write such a
+binding, and `appearance.binding-instance-omitted` names it. A styled item is
+hidden where any binding on its face or on the body hides it.
 
 Visibility remains binding-level and does not change visibility on a shared
 geometry carrier. The writer emits binding-specific `INVISIBILITY` records for
@@ -3004,7 +3054,8 @@ an explicit nominal. One `lower limit` item and one `upper limit` item supply
 absolute lower and upper limits, in compatible measure units. The lower limit
 is at most the upper limit. Limit values are not signed deviations from a
 nominal. CADIR decision: the deviation of a limit is the shortest decimal that
-gives the limit when it is added to the nominal. The bounds are independent of the nominal. Multiple items with the
+gives the limit when it is added to the nominal. Equal limits state no tolerance
+and stay native. The bounds are independent of the nominal. Multiple items with the
 same role are ambiguous. An incomplete pair does not define limits. An unnamed
 measure supplies a nominal only when it is the sole measure outside the limit
 items. Aggregate order and entity identity do not assign measure roles.
@@ -3209,7 +3260,20 @@ does not add a shape-aspect target. Its subtypes are `ANGULARITY_TOLERANCE`,
 `TOTAL_RUNOUT_TOLERANCE`. A simple instance of one of these subtypes lists the
 four inherited `GEOMETRIC_TOLERANCE` attributes and then `datum_system` as its
 fifth attribute. Another tolerance kind references a datum system only through
-a `GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE` partial in a complex instance. The defined-unit and defined-area-unit
+a `GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE` partial in a complex instance. CADIR
+decision: a `DATUM_SYSTEM` with a compartment whose datum does not transfer is
+given up. The attribute `datum_system` also takes a set of `DATUM_REFERENCE`
+instances (ISO 10303-47 §4.4.12). Each states the precedence of one datum, and
+its subtype `REFERENCED_MODIFIED_DATUM` adds a `limit_condition`: maximum
+material, least material, or regardless of feature size, which is no modifier. A
+reference to a `COMMON_DATUM` references the datums that the common datum relates
+to. CADIR decision: such a set is the datum system of its tolerance, with the
+stated precedences. The set does not read when one of its references or datums
+does not, or when two references have one precedence, which ISO 10303-47 gives no
+meaning. A `MODIFIED_GEOMETRIC_TOLERANCE` partial states a `limit_condition` of
+the tolerance itself. A tolerance that names datums and has no datum system that reads
+transfers without one, states `unstated: members`, and reports
+`pmi.datum-system-unresolved`. The defined-unit and defined-area-unit
 partials state their unit sizes and area shape, and a modifier aggregate its
 enumerators. CADIR decision: an enumerator of AP242 is the arm of its name, in
 any letter case, and another one is a `Native` name.
@@ -3432,7 +3496,8 @@ numeric lower and upper
 deviations, or the form variance, zone variance, grade, and source fields of
 `LIMITS_AND_FITS`. A `TOLERANCE_VALUE` whose `lower_bound` exceeds its
 `upper_bound` holds the upper deviation in `lower_bound` and the lower
-deviation in `upper_bound`. ISO 10303-47 `plus_minus_tolerance` UR1 makes
+deviation in `upper_bound`. CADIR decision: two equal deviations state no
+tolerance and stay native. ISO 10303-47 `plus_minus_tolerance` UR1 makes
 `toleranced_dimension` unique.
 CADIR decision: the reader reads `PLUS_MINUS_TOLERANCE` records in instance
 order. A tolerance that the dimension cannot hold beside the tolerance it
@@ -3538,7 +3603,9 @@ An `ANNOTATION_CURVE_OCCURRENCE` in a view whose item, or the one member of the
 `ELLIPSE`, a `POLYLINE`, a B-spline curve, or a `TRIMMED_CURVE` of a `LINE`, a
 `CIRCLE`, or an `ELLIPSE` transfers as a curve of the view; so does a
 `TRIMMED_CURVE` whose parameters take in the whole of a B-spline curve. Its
-points are in the view's length unit and divided by the view's scale. An
+points are in the view's length unit and divided by the view's scale. A
+`TRIMMED_CURVE` of a circle or an ellipse whose two trims are at one point of
+it is the complete curve. An
 ellipse whose second semi-axis is the longer has its major axis a quarter turn
 on. A view with no camera draws at scale one. Any other curve stays opaque. CADIR
 decision: an occurrence that transfers as a curve of a view is no presentation

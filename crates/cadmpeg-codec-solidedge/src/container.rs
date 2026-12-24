@@ -124,6 +124,15 @@ fn readable<'a>(
 }
 
 impl<'s, 'a> DocStreams<'s, 'a> {
+    /// The streams of a document at the root of `snapshot`.
+    pub(crate) fn root(snapshot: &'s CompoundSnapshot<'a>) -> Self {
+        Self {
+            snapshot,
+            prefix: Some(String::new()),
+            member: None,
+        }
+    }
+
     /// Select the member of `snapshot`. A family document with no readable
     /// active member adds `family.member-unread` and states no streams.
     pub(crate) fn select(
@@ -132,11 +141,7 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         losses: &mut Vec<LossNote>,
     ) -> Result<Self, CodecError> {
         if snapshot.stream(SITES_LIST).is_some() {
-            return Ok(Self {
-                snapshot,
-                prefix: Some(String::new()),
-                member: None,
-            });
+            return Ok(Self::root(snapshot));
         }
         let name = match snapshot.stream(FAMILY_INFO) {
             Some(entry) => readable(ctx, snapshot, entry)?
@@ -246,6 +251,19 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         self.snapshot.stream(&format!("{prefix}{path}"))
     }
 
+    /// The bytes of the stream `path` of the member, or `None` where the
+    /// member holds no such stream or the stream does not open.
+    pub(crate) fn read(
+        &self,
+        ctx: &DecodeContext<'a>,
+        path: &str,
+    ) -> Result<Option<View<'a>>, CodecError> {
+        match self.stream(path) {
+            Some(entry) => readable(ctx, self.snapshot, entry),
+            None => Ok(None),
+        }
+    }
+
     /// The document that the storage of site `site` embeds, or `None` where
     /// the storage holds no object store.
     pub(crate) fn embedded(&self, site: u32) -> Option<Self> {
@@ -294,15 +312,21 @@ impl<'s, 'a> DocStreams<'s, 'a> {
     }
 }
 
+/// One loss for each deviation of the compound file.
+pub(crate) fn deviation_losses<'s>(
+    snapshot: &'s CompoundSnapshot<'_>,
+) -> impl Iterator<Item = LossNote> + 's {
+    snapshot
+        .deviation_notes(|_| false)
+        .map(|note| SolidEdgeLossCode::ContainerNoncanonical.note(note))
+}
+
 pub(crate) fn summary(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
     let snapshot = open(ctx, root)?;
-    let losses = snapshot
-        .deviations()
-        .map(|deviation| SolidEdgeLossCode::ContainerNoncanonical.note(deviation.description()))
-        .collect();
+    let losses = deviation_losses(&snapshot).collect();
     Ok(ContainerSummary::classified(
         dialect::layers(),
         ContainerKind::Cfb,

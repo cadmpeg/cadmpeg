@@ -37,11 +37,12 @@ fn mirrors_keep_ordered_feature_seeds_and_reflect_about_the_offset_plane() {
             matches!(&seeds[..], [Seed::Feature(first), Seed::Feature(second)]
             if *first == seed(4).expect("seed") && *second == seed(2).expect("seed"))
         );
-        let PatternLaw::Mirror { origin, normal } = law else {
+        let PatternLaw::Mirror(plane) = law else {
             panic!("reflection")
         };
-        assert_eq!(origin.get(), Point3::new(20.0, 0.0, 0.0));
-        assert_eq!(normal.get(), Vector3::new(1.0, 0.0, 0.0));
+        assert_eq!(plane.origin.get(), Point3::new(20.0, 0.0, 0.0));
+        assert_eq!(plane.normal.as_raw(), &Vector3::new(1.0, 0.0, 0.0));
+        assert_eq!(plane.record, fixture.planes[0].id());
         assert_eq!(
             resolved.bodies,
             vec![NonBlankString::new(fixture.properties[3].id()).expect("body id")]
@@ -132,6 +133,16 @@ fn mirror_seeds_precede_the_mirror_under_the_same_model_root() {
         history.placements.insert(2, invalid);
         assert!(seed_feature_id(&history, 20, &source.identity).is_none());
     }
+    history.placements.insert(
+        2,
+        HistoryPlacement {
+            kind: HistoryNodeKind::Pattern,
+            ..before
+        },
+    );
+    let mut circular = source.identity.clone();
+    circular.type_id = RecordTypeId::from_bytes(crate::feature::CIRCULAR_PATTERN_FEATURE_TYPE);
+    assert!(seed_feature_id(&history, 20, &circular).is_some());
     history.placements.insert(2, before);
     let mut wrong_type = source.identity.clone();
     wrong_type.type_id = RecordTypeId::from_bytes(WORK_PLANE_TYPE);
@@ -765,7 +776,7 @@ fn multi_operation_sheet_metal_parent_seeds_keep_the_pinned_native_loss() {
     }
 }
 
-fn mirror_plane_reference(fixture: &Fixture, source: &PmDcPatternFeature) -> Option<String> {
+fn mirror_plane_reference(fixture: &Fixture, source: &PmDcPatternFeature) -> String {
     let resolved = fixture
         .index()
         .resolve(source, &fixture.label, |_| None)
@@ -773,13 +784,13 @@ fn mirror_plane_reference(fixture: &Fixture, source: &PmDcPatternFeature) -> Opt
     let Operation::MirrorBodies { plane, .. } = resolved.operation else {
         panic!("mirror shape")
     };
-    plane
+    plane.record
 }
 
 #[test]
 fn a_plane_supplied_by_a_work_plane_keeps_the_native_reference() {
     let (plain, source) = crate::test_support::mirror::replacement_form();
-    let native = Some(plain.planes[0].id());
+    let native = plain.planes[0].id();
     assert_eq!(mirror_plane_reference(&plain, &source), native);
     let (fixture, source) = supplied_form();
     assert_eq!(mirror_plane_reference(&fixture, &source), native);
@@ -794,10 +805,10 @@ fn a_plane_supplied_by_a_work_plane_keeps_the_stored_reflection() {
             .index()
             .resolve(&source, &fixture.label, |_| None)
             .expect("body mirror");
-        let Operation::MirrorBodies { origin, normal, .. } = resolved.operation else {
+        let Operation::MirrorBodies { plane, .. } = resolved.operation else {
             panic!("mirror shape")
         };
-        (origin, normal)
+        (plane.origin, plane.normal)
     };
     assert_eq!(frame(&plain), frame(&supplied));
 }
@@ -862,7 +873,7 @@ fn a_plane_reference_that_does_not_prove_the_plane_stays_native() {
     for (name, (fixture, source)) in cases {
         assert_eq!(
             mirror_plane_reference(&fixture, &source),
-            Some(fixture.planes[0].id()),
+            fixture.planes[0].id(),
             "{name}"
         );
     }

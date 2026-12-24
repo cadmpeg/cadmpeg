@@ -22,7 +22,6 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::super::profile_check::Unchecked;
 use super::super::read::selections::Stored;
-use super::super::swept::suppressed;
 use super::super::typed::{listed, profile_unchecked, sketch_empty};
 use super::offset_witness;
 use super::picks::{coincident, named, text};
@@ -241,6 +240,9 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                     } | Termination::Plane {
                         condition: FaceCondition::ToFace,
                         ..
+                    } | Termination::Body {
+                        condition: FaceCondition::ToFace,
+                        ..
                     }
                 )
                 | (
@@ -249,6 +251,9 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                         condition: FaceCondition::OffsetFromFace,
                         ..
                     } | Termination::Plane {
+                        condition: FaceCondition::OffsetFromFace,
+                        ..
+                    } | Termination::Body {
                         condition: FaceCondition::OffsetFromFace,
                         ..
                     }
@@ -326,10 +331,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             .termination_unread
             .push(reader.feature.id.clone());
         reader.unread("where an extrude ends");
-        Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(Limit::Unread),
-        }
+        Span::one_side(Limit::Unread)
     } else {
         reader.span(termination, &mut native_options)
     };
@@ -868,7 +870,7 @@ impl Reader<'_> {
             spec.and_then(|spec| spec.start),
             Some(StartCondition::Offset | StartCondition::Unresolved)
         );
-        if unplaced || suppressed(self.feature) {
+        if unplaced || self.feature.is_suppressed() {
             return None;
         }
         let op = context.read.extrusion_operation(self.record);
@@ -986,10 +988,7 @@ impl Reader<'_> {
                 };
             }
             Some(Termination::ThroughAllBoth) => {
-                return Span::Between {
-                    start: Box::new(Limit::ThroughAll),
-                    end: Box::new(Limit::ThroughAll),
-                }
+                return Span::between(Limit::ThroughAll, Limit::ThroughAll)
             }
             Some(Termination::BlindTwoDirections { depth_m, second }) => {
                 let parameters = &self.record.parameters;
@@ -1006,10 +1005,7 @@ impl Reader<'_> {
                     SecondDirection::ThroughAll => Some(Limit::ThroughAll),
                     SecondDirection::Unresolved => None,
                 };
-                return Span::Between {
-                    start: Box::new(self.limit(start)),
-                    end: Box::new(self.limit(end.map(Limit::Amount))),
-                };
+                return Span::between(self.limit(start), self.limit(end.map(Limit::Amount)));
             }
             Some(termination) => self.end(termination, 0, true, native_options),
             None => match condition {
@@ -1034,6 +1030,10 @@ impl Reader<'_> {
                                     condition: FaceCondition::OffsetFromFace,
                                     ..
                                 }
+                                | Termination::Body {
+                                    condition: FaceCondition::OffsetFromFace,
+                                    ..
+                                }
                         )
                     );
                     let start = self.end(second, 1, !sized, native_options);
@@ -1048,10 +1048,7 @@ impl Reader<'_> {
                 }
                 SecondEnd::Unread => None,
             };
-            return Span::Between {
-                start: Box::new(self.limit(start)),
-                end: Box::new(self.limit(end)),
-            };
+            return Span::between(self.limit(start), self.limit(end));
         }
         let start = match second.as_deref() {
             Some("ThroughAll") => Some(Limit::ThroughAll),
@@ -1059,10 +1056,7 @@ impl Reader<'_> {
             Some(_) => None,
             None => Some(Limit::AtOrigin),
         };
-        Span::Between {
-            start: Box::new(self.limit(start)),
-            end: Box::new(self.limit(end)),
-        }
+        Span::between(self.limit(start), self.limit(end))
     }
 
     /// The limit of the direction `side` that `termination` ends. `sole` states
@@ -1106,7 +1100,9 @@ impl Reader<'_> {
             Termination::Symmetric
             | Termination::ThroughAllBoth
             | Termination::BlindTwoDirections { .. } => return None,
-            Termination::Plane { condition, .. } | Termination::Face { condition, .. } => condition,
+            Termination::Plane { condition, .. }
+            | Termination::Face { condition, .. }
+            | Termination::Body { condition, .. } => condition,
         };
         if *condition == FaceCondition::OffsetFromFace {
             let offset = self
@@ -1138,6 +1134,20 @@ impl Reader<'_> {
                     None => self.unread_picks(ENDS_AT),
                 };
                 return Some(Limit::ToPlane(coincident(reference)));
+            }
+            Termination::Body { list, .. } => {
+                if *condition == FaceCondition::ToFace {
+                    // The end spec keeps a depth that the end does not use.
+                    let depth = DEPTHS[side].into_iter().find_map(|name| {
+                        self.kept(name, &LENGTH, Length::new, NativeOption::Length)
+                    });
+                    native_options.extend(depth);
+                }
+                let body = self.entity(&WalkedEntity::Body(Some(list.clone())));
+                match named(std::iter::once(body)) {
+                    Some(picks) => self.selection(picks),
+                    None => self.unread_picks(ENDS_AT),
+                }
             }
             _ => return None,
         };

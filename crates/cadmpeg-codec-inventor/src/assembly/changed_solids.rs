@@ -36,7 +36,6 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{InstanceBodies, ProductDefinition};
@@ -49,9 +48,7 @@ use crate::kernel::{decode_kernel_carrier, select_assembly_carrier, ActiveCarrie
 use crate::loss::InventorLossCode;
 use crate::pmdc::Cursor;
 use crate::records::RseRecordTable;
-use crate::rse::{
-    RecordFrameState, RecordReferenceTargets, RseInventory, SegmentBulkState, SegmentKind,
-};
+use crate::rse::{RecordReferenceTargets, RseInventory, SegmentKind};
 
 /// A participant body: the changed solids of one occurrence of one feature.
 pub(crate) const PARTICIPANT_BODY_TYPE: [u8; 16] = [
@@ -157,13 +154,10 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
         if segment.kind != SegmentKind::AmBRep {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.version_major() else {
             continue;
         };
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         for record in &table.records {
@@ -193,18 +187,10 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
         if segment.kind != SegmentKind::AmDc {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.readable_version() else {
             continue;
         };
-        if !crate::pmdc::record_version_supported(version)
-            || crate::pmdc::class_offsets::stores_class_offsets(version)
-        {
-            continue;
-        }
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         let records = SegmentRecords::new(segment.pair.token.as_str(), version, table);
@@ -672,10 +658,7 @@ pub(crate) fn emit(
         );
         ctx.charge_entities(1, "project Inventor assembly changed solid")?;
         root.instance_bodies.push(InstanceBodies {
-            occurrence: OccurrencePath(vec![PathStep {
-                occurrence: StepRef::Occurrence(id),
-                configuration: None,
-            }]),
+            occurrence: std::iter::once(id).collect(),
             bodies,
         });
     }

@@ -235,17 +235,7 @@ impl Written<'_, '_> {
             .configurations
             .iter()
             .find(|row| row.id.as_str() == placed)?;
-        let stored = columns
-            .records
-            .scopes
-            .iter()
-            .filter_map(|scope| {
-                Some((
-                    columns.feature(scope.record_index)?,
-                    scope.stored_suppression()?,
-                ))
-            })
-            .collect::<BTreeMap<_, _>>();
+        let stored = columns.suppressions();
         let kept = |id: &FeatureId, own: &OwnFeature, row: bool| {
             own.suppressed
                 .is_some_and(|state| stored.get(id) == Some(&state))
@@ -336,7 +326,9 @@ pub(super) struct Stated {
 /// cell of a parameter the write does not rewrite. Each other cell of an
 /// active row that differs from the Design stream value is pinned to it. A
 /// row made active drops the feature cells that the design does not state:
-/// its configuration resolves the feature's own state.
+/// its configuration resolves the feature's own state. The stored active row
+/// drops such a cell where the design gives the feature another suppression
+/// than the cell and than the stored scope.
 pub(super) fn stated_rows(
     target: &CadIr,
     decoded: &[Configuration],
@@ -378,6 +370,13 @@ pub(super) fn stated_rows(
         .iter()
         .map(|row| (&row.id, row))
         .collect::<BTreeMap<_, _>>();
+    let suppressions = columns.suppressions();
+    let suppressed_otherwise = |feature: &FeatureId, computed: bool| {
+        let own = columns.history.get(feature).and_then(|own| own.suppressed);
+        matches!(which, ActiveRows::Design)
+            && own == Some(computed)
+            && suppressions.get(feature).copied() != own
+    };
     let mut pinned = Vec::new();
     for row in restated.iter_mut().filter(|row| active.contains(&row.id)) {
         let source = stored.get(&row.id).copied();
@@ -421,12 +420,14 @@ pub(super) fn stated_rows(
                 });
             }
         }
-        if !stays {
-            row.features.retain(|feature, state| {
-                stated.features.contains(&(row.id.clone(), feature.clone()))
-                    || source.is_none_or(|source| source.features.get(feature) != Some(state))
-            });
-        }
+        row.features.retain(|feature, computed| {
+            stated.features.contains(&(row.id.clone(), feature.clone()))
+                || if stays {
+                    !suppressed_otherwise(feature, *computed)
+                } else {
+                    source.is_none_or(|source| source.features.get(feature) != Some(computed))
+                }
+        });
     }
     if matches!(which, ActiveRows::Stored) {
         for row in &mut restated {

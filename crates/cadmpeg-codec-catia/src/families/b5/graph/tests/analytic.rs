@@ -1671,35 +1671,6 @@ fn extrusion_surface_uses_complete_sampled_map_reference_lift() {
 }
 
 #[test]
-fn point_cell_refuses_positive_spatial_overflow() {
-    let point =
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(f64::MAX, 0.0, 0.0))
-            .expect("finite point");
-    let result = super::super::point_index(&[point]);
-    assert!(matches!(
-        result,
-        Err(cadmpeg_core::CodecError::Malformed { .. })
-    ));
-}
-
-#[test]
-fn point_cell_refuses_negative_spatial_overflow() {
-    let point =
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(-f64::MAX, 0.0, 0.0))
-            .expect("finite point");
-    let result = super::super::point_index(&[point]);
-    assert!(matches!(
-        result,
-        Err(cadmpeg_core::CodecError::Malformed { .. })
-    ));
-}
-
-#[test]
-fn point_cell_refuses_nonfinite_coordinate() {
-    assert_eq!(super::super::point_cell([f64::NAN, 0.0, 0.0]), None);
-}
-
-#[test]
 fn sampled_map_offset_uses_active_reference_range_inside_full_pcurve_domain() {
     let mut line_payload = vec![0x81, 0x86, 0x05];
     for value in [2.0_f64, 0.0, 1.0] {

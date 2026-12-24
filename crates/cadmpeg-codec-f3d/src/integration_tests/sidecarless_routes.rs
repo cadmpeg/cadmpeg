@@ -166,7 +166,7 @@ fn a_native_table_is_written_and_not_omitted_on_both_routes() {
     let mut zip = zip::ZipWriter::new_append(Cursor::new(SKETCHED.to_vec())).expect("an archive");
     zip.start_file(
         "FusionAssetName[Active]/DesignConfigurationTable.123.dsgcfg",
-        crate::zip_write::file_options(zip::CompressionMethod::Stored),
+        cadmpeg_container::member_options(zip::CompressionMethod::Stored),
     )
     .expect("a member");
     zip.write_all(&serde_json::to_vec(&document).expect("a document"))

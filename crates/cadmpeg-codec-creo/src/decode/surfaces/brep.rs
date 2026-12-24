@@ -13,6 +13,7 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, Identity, LoopId, PcurveId, PointId, RegionId,
     ShellId, SurfaceId, VertexId,
 };
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop as IrLoop, PcurveUse, Point, Region, Sense, Shell,
@@ -30,7 +31,7 @@ use super::super::sweep::profiles::line_pcurve;
 use super::super::sweep::surfaces::{sampled_sweep_circle_range, SampledCircleRange};
 use super::super::uniqueness::{exactly_one, ExactIdPositions, NumberedIdentityPositions};
 use crate::decode::analytic::carriers::{
-    geometry_section_record, native_face_orientations, ordered_face_loops,
+    enclosing_loop, geometry_section_record, native_face_orientations, ordered_face_loops,
     ordered_parameter_face_loops, periodic_twin_partners, placed_carriers,
     polygon_strictly_contains_polygon, valid_parameter_polygon,
 };
@@ -41,13 +42,11 @@ use crate::decode::analytic::edges::{
     orient_periodic_conic_edge_carrier, periodic_conic_edge_parameter_range,
 };
 use crate::decode::analytic::equations::{CarrierEquation, PlaneEquation};
-use crate::decode::analytic::pcurve_geometry::{
-    meridian_circle_pcurve, ruled_generator_line_pcurve, surface_of_revolution_parallel_pcurve,
-};
+use crate::decode::analytic::pcurve_geometry::{planar_curve_pcurve, revolved_curve_pcurve};
 use crate::decode::analytic::pcurves::{
     bounded_cylinder_circle_parameter_range, canonicalized_pcurve_endpoints,
-    pcurve_backed_periodic_conic_parameter_range, planar_curve_pcurve,
-    unique_oriented_native_pcurve, NamedSurfaces, NativePcurveCandidates,
+    pcurve_backed_periodic_conic_parameter_range, unique_oriented_native_pcurve, NamedSurfaces,
+    NativePcurveCandidates,
 };
 use crate::decode::analytic::vertices::{
     solve_topological_vertices, TopologicalVertexSolveDiagnostics,
@@ -58,6 +57,7 @@ use super::{fc05_cap_pair_model_frame, fc05_model_frame, NativeSurfaceNamespaces
 mod cone_generator;
 mod cylinder_intersection;
 mod fillet_intersection;
+mod fitted_curve;
 mod regions;
 mod sampled_curve;
 
@@ -67,6 +67,7 @@ const POLAR_NEGATIVE_RADIAL_LIMIT: f64 = 1.0e-9;
 const CHORD_ARC_SAMPLE_COUNT: u32 = 16;
 const GEOMETRY_CHART_SAMPLE_COUNT: u32 = 24;
 const EPS_GEOMETRY_CHART_AGREE: f64 = 1.0e-6;
+const EPS_FULL_TURN_AGREE: f64 = 1.0e-10;
 const FACE_REJECTION_SAMPLE_LIMIT: usize = 4;
 
 #[derive(Clone, Copy)]
@@ -933,6 +934,12 @@ fn exclude_explicit_unowned_faces(
         .surfaces
         .quilt_geometry_ids
         .intersection(&face_ids)
+        .filter(|face| {
+            !scan.surfaces.row_owners.iter().any(|row| {
+                row.surface_id == **face
+                    && matches!(row.owner, crate::surface::owners::SurfaceOwner::Body(_))
+            })
+        })
         .copied()
         .collect();
     let excluded_faces: BTreeSet<_> = unowned_faces.union(&quilt_faces).copied().collect();
@@ -2033,8 +2040,7 @@ fn push_unwrapped_chart_point(
 ) {
     if surface_has_periodic_u(surface) {
         if let Some(previous) = polygon.last() {
-            point[0] +=
-                ((previous[0] - point[0]) / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+            point[0] = nearest_turn(point[0], previous[0], std::f64::consts::TAU);
         }
     }
     polygon.push(point);
@@ -2802,12 +2808,9 @@ fn ordered_parameter_loops_with_bounds<'a>(
     {
         return None;
     }
-    let outer = exactly_one((0..loops.len()).filter(|candidate| {
-        (0..loops.len()).all(|inner| {
-            inner == *candidate
-                || polygon_strictly_contains_polygon(&polygons[*candidate], outer_bounds[inner])
-        })
-    }))?;
+    let outer = enclosing_loop(loops.len(), |outer, inner| {
+        polygon_strictly_contains_polygon(&polygons[outer], outer_bounds[inner])
+    })?;
     let mut ordered = Vec::with_capacity(loops.len());
     ordered.push(loops[outer]);
     ordered.extend(
@@ -4288,6 +4291,17 @@ pub(in super::super) fn transfer_native_brep(
             diagnostics.reject_face(FaceAdmissionRejection::TwoEdgeParameterProof, face_id);
             continue;
         }
+        if let Some(regions) = regions::nested_planar_regions(
+            &scan.curves.two_chart_pcurves,
+            loops,
+            (face_id, source_carriers.surface_geometry(surface)),
+            &incidence,
+            solved_vertices,
+        ) {
+            eligible_faces.insert(face_id, regions.iter().flatten().copied().collect());
+            face_regions.insert(face_id, regions);
+            continue;
+        }
         let ordered = ordered_face_loops(
             loops,
             planes.get(&face_id).copied(),
@@ -4735,6 +4749,19 @@ pub(in super::super) fn transfer_native_brep(
                 }
                 range
             };
+            if range.is_some_and(|range| {
+                (range[1] - range[0]).abs() < std::f64::consts::TAU - EPS_FULL_TURN_AGREE
+            }) && matches!(
+                geometry.solved(),
+                Some(
+                    SolvedCurveGeometry::Circle(_)
+                        | SolvedCurveGeometry::Ellipse(_)
+                        | SolvedCurveGeometry::Parabola(_)
+                        | SolvedCurveGeometry::Hyperbola(_)
+                )
+            ) {
+                bounded_circle_curves.insert(*curve_id);
+            }
             source_carriers.replace_curve_geometry(ctx, candidate, geometry)?;
             range
         } else {
@@ -5142,9 +5169,12 @@ pub(in super::super) fn transfer_native_brep(
                             let edge = numbered_edges
                                 .unique(half_edge.curve_id)
                                 .map(|position| &ir.geometry.edges[position])?;
+                            let surface = source_carriers.surface_geometry(surface);
+                            let curve = source_carriers.curve_geometry(curve);
+                            let range = source_carriers.source_edge_parameter_range(edge);
                             let (geometry, tag) = planar_curve_pcurve(
-                                source_carriers.surface_geometry(surface),
-                                source_carriers.curve_geometry(curve),
+                                surface,
+                                curve,
                                 &format_args!(
                                     "VisibGeom curve-topology row {} on face {face_id}",
                                     half_edge.curve_id
@@ -5153,29 +5183,13 @@ pub(in super::super) fn transfer_native_brep(
                             )
                             .map(|geometry| (geometry, "projected_planar_pcurve"))
                             .or_else(|| {
-                                surface_of_revolution_parallel_pcurve(
-                                    source_carriers.surface_geometry(surface),
-                                    source_carriers.curve_geometry(curve),
-                                )
-                                .map(|geometry| (geometry, "projected_parallel_conic_pcurve"))
-                            })
-                            .or_else(|| {
-                                meridian_circle_pcurve(
-                                    source_carriers.surface_geometry(surface),
-                                    source_carriers.curve_geometry(curve),
-                                )
-                                .map(|geometry| (geometry, "projected_meridian_pcurve"))
-                            })
-                            .or_else(|| {
-                                ruled_generator_line_pcurve(
-                                    source_carriers.surface_geometry(surface),
-                                    source_carriers.curve_geometry(curve),
-                                )
-                                .map(|geometry| (geometry, "projected_ruled_generator_pcurve"))
+                                let middle =
+                                    range.map_or(0.0, |[from, to]| f64::midpoint(from, to));
+                                revolved_curve_pcurve(surface, curve, middle)
                             })?;
                             Some((
                                 geometry,
-                                source_carriers.source_edge_parameter_range(edge),
+                                range,
                                 row_offsets.get(&half_edge.curve_id).copied().unwrap_or(0),
                                 tag,
                             ))

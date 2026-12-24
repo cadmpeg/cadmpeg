@@ -83,7 +83,7 @@ pub struct F3zDecodedMember {
     poses: MemberPoses,
     scene_sources: crate::scene::Sources,
     joints: Vec<ScopeJoint>,
-    walk: RootWalk,
+    pub(super) walk: RootWalk,
     trace: DecodeTrace,
 }
 
@@ -114,7 +114,7 @@ pub(super) struct MemberPoses {
     pub(super) insertion_frames: crate::xref_compose::insertion_frame::InsertionFrames,
 }
 
-type MemberDecoded = (
+pub(super) type MemberDecoded = (
     Decoded,
     MemberPoses,
     crate::scene::Sources,

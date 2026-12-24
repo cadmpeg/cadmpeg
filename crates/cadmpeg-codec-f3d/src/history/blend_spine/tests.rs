@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    blend_spines, cylinder_axes, edge_geometry, edge_points, plane_rows, BlendSpine, EdgeGeometry,
+    blend_spines, cylinder_axes, edge_points, plane_rows, BlendSpine, EdgeGeometry, EdgeRows,
 };
 use crate::history_records::{
     AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdgeSample,
@@ -242,14 +242,10 @@ fn an_edge_reads_the_axis_row_of_its_curve_and_its_midpoint_tangent() {
         origin: point(0.0, 30.0, 0.0),
         direction: vector(0.0, 0.0, 1.0),
     };
-    let sample = |edge| AsmHistoricalEdgeSample {
-        bounds: None,
-        edge,
-        interior: point(0.0, 30.0, 10.0),
-        tangent: Some(vector(0.0, 0.0, 1.0)),
-        carrier: None,
+    let sample = |edge| {
+        AsmHistoricalEdgeSample::compact(edge, point(0.0, 30.0, 10.0), Some(vector(0.0, 0.0, 1.0)))
     };
-    let preceding = AsmHistoricalTopology {
+    let mut preceding = AsmHistoricalTopology {
         edges: vec![1, 2, 3, 4],
         edge_curves: vec![
             binding(1, Some(100)),
@@ -263,11 +259,19 @@ fn an_edge_reads_the_axis_row_of_its_curve_and_its_midpoint_tangent() {
         edge_samples: vec![sample(1), sample(2), sample(3), sample(4)].into(),
         ..AsmHistoricalTopology::default()
     };
-    let geometry = edge_geometry(&preceding);
-    assert!(along_z().admits(geometry[&1]));
-    for edge in [2, 3, 4] {
-        assert_eq!(geometry[&edge].axis, None, "edge {edge}");
-        assert_eq!(geometry[&edge].tangent, Some(vector(0.0, 0.0, 1.0)));
+    for reversed in [false, true] {
+        if reversed {
+            preceding.edge_curves.reverse();
+            preceding.curve_axes.reverse();
+            preceding.edge_samples.reverse();
+        }
+        let rows = EdgeRows::new(&preceding);
+        assert!(along_z().admits(rows.geometry(1)));
+        for edge in [2, 3, 4] {
+            assert_eq!(rows.geometry(edge).axis, None, "edge {edge}");
+            assert_eq!(rows.geometry(edge).tangent, Some(vector(0.0, 0.0, 1.0)));
+        }
+        assert_eq!(rows.geometry(5), EdgeGeometry::default());
     }
 }
 
@@ -351,13 +355,7 @@ fn a_tangent_across_the_spine_rules_an_edge_out() {
 
 #[test]
 fn a_duplicated_or_non_finite_row_states_no_point_or_plane() {
-    let sample = |edge, interior| AsmHistoricalEdgeSample {
-        bounds: None,
-        edge,
-        interior,
-        tangent: None,
-        carrier: None,
-    };
+    let sample = |edge, interior| AsmHistoricalEdgeSample::compact(edge, interior, None);
     let plane = |surface| AsmHistoricalPlane {
         surface,
         origin: point(0.0, 0.0, 0.0),

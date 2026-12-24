@@ -27,9 +27,6 @@ pub(crate) const SUPPRESSION_SLOT: usize = 1;
 /// Number of lead references of a pattern record before its tail.
 const HEAD_SLOTS: usize = 6;
 
-/// Largest difference from a whole turn, in radians, that still reads as one.
-const EPS_WHOLE_TURN: f64 = 1.0e-9;
-
 /// Internal centimetres to model millimetres.
 const CENTIMETRE_TO_MILLIMETRE: f64 = 10.0;
 
@@ -63,11 +60,6 @@ fn count_copies_match(source: &PmDcPatternFeature, count: u32) -> bool {
         .iter()
         .filter(|reference| !reference.qualified() && reference.index() != 0)
         .all(|reference| reference.index() == count)
-}
-
-/// Whether `angle` states a whole turn.
-pub(crate) fn is_whole_turn(angle: Angle) -> bool {
-    (angle.get() - Angle::FULL_TURN.get()).abs() <= EPS_WHOLE_TURN
 }
 
 /// The left-out copies that a suppression record lists.
@@ -255,14 +247,7 @@ pub(super) fn project(
     let mut distinct = HashSet::new();
     for reference in source.participants.references() {
         let ordinal = reference.record_ordinal()?;
-        let seed = history.placement(ordinal)?;
-        if !matches!(
-            seed.kind,
-            history::HistoryNodeKind::Feature | history::HistoryNodeKind::Pattern
-        ) || !seed.model_history
-            || seed.ordinal >= placement.ordinal
-            || !distinct.insert(ordinal)
-        {
+        if !history.seed(ordinal, placement)?.model_history || !distinct.insert(ordinal) {
             return None;
         }
         let mut identity = source.identity.clone();

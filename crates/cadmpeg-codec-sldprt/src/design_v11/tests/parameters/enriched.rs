@@ -74,10 +74,7 @@ fn a_dimension_only_a_pmi_record_states_is_a_parameter_of_its_feature() {
     let Expression::Neutral(Neutral(Node::Number { value, unit })) = expression else {
         panic!("a one-literal expression: {expression:#?}");
     };
-    let [factor] = unit.0.as_slice() else {
-        panic!("a literal with one unit: {unit:#?}");
-    };
-    let (quantity, scale) = crate::design_v11::parameters::canonical(factor.symbol).unwrap();
+    let (scale, quantity) = unit.canonical().unwrap();
     assert_eq!(quantity, Quantity::LENGTH);
     assert!(
         (value.get() * scale - 25.0).abs() < EPS_VALUE,

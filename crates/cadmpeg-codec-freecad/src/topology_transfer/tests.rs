@@ -819,16 +819,9 @@ fn periodic_range_keeps_finite_endpoints_when_its_width_overflows() {
 
 #[test]
 fn collapsed_pcurve_ranges_are_unbounded() {
+    assert_eq!(bounded_pcurve_range(Some(admitted_range([2.0, 2.0]))), None);
     assert_eq!(
-        bounded_pcurve_range(false, Some(admitted_range([2.0, 2.0]))),
-        None
-    );
-    assert_eq!(
-        bounded_pcurve_range(true, Some(admitted_range([1.0, 3.0]))),
-        None
-    );
-    assert_eq!(
-        bounded_pcurve_range(false, Some(admitted_range([1.0, 3.0]))).map(raw_range),
+        bounded_pcurve_range(Some(admitted_range([1.0, 3.0]))).map(raw_range),
         Some([1.0, 3.0])
     );
 }
@@ -1249,7 +1242,17 @@ Co 1001000 +2 0 *
     assert_eq!(first.radial_next, second.id);
     assert_eq!(second.radial_next, first.id);
     assert_ne!(first.pcurves, second.pcurves);
-    assert!(!first.pcurves.is_empty() && !second.pcurves.is_empty());
+    assert_ne!(first.sense, second.sense);
+    for coedge in [first, second] {
+        let expected = match coedge.sense {
+            cadmpeg_ir::topology::Sense::Forward => [0.0, 1.0],
+            cadmpeg_ir::topology::Sense::Reversed => [1.0, 0.0],
+        };
+        let range = coedge.pcurves[0]
+            .parameter_range
+            .expect("the edge states its range");
+        assert_eq!(range.endpoints(), expected, "{:?}", coedge.sense);
+    }
     let errors = cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .findings
@@ -1681,15 +1684,6 @@ fn numerical_followup_similarity_and_normalization_are_scale_independent() {
         let similarity =
             Transform::affine([[a, 0., 0., 0.], [0., a, 0., 0.], [0., 0., a, 0.]]).unwrap();
         assert_eq!(super::uniform_scale(similarity).unwrap().get(), a);
-        assert_eq!(
-            super::transform_normalized_vector(similarity, Vector3::new(1., 0., 0.))
-                .map(cadmpeg_ir::units::FiniteVector3::get),
-            Some(Vector3::new(1., 0., 0.))
-        );
-        assert_eq!(
-            super::transform_normalized_vector(similarity, Vector3::new(0., 0., 0.)),
-            None
-        );
     }
 }
 

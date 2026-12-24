@@ -38,6 +38,9 @@ use crate::support::geometryless_creo;
 use crate::support::invalid_cube;
 use crate::support::{cube_fixture, fixture};
 
+#[cfg(all(feature = "sldprt", feature = "step"))]
+mod extruded_sheet;
+
 #[cfg(any(feature = "rhino", feature = "iges"))]
 /// Writes a document of one point, `cadir:model:point#KEY`, to
 /// `point.cadir.json` under `dir`.
@@ -411,6 +414,77 @@ fn curveless_faces_keep_their_source_vertices_as_points() {
     }
 }
 
+/// The formats below have no offset curve. An edge on the offset of a spline
+/// reaches them as the solved spline of the offset, and its body stays whole.
+/// The offset of a spline with a corner has no solved spline. The formats with
+/// a record for an edge without a curve keep that body too.
+#[cfg(all(
+    feature = "f3d",
+    feature = "sldprt",
+    feature = "step",
+    feature = "usd",
+    feature = "xt"
+))]
+#[test]
+fn an_edge_on_the_offset_of_a_spline_keeps_its_body_in_every_format() {
+    let sheet = include_str!("../../../cadmpeg-codec-step/tests/fixtures/ap214_sheet.p21");
+    let offset = "#16=OFFSET_CURVE_3D('',#70,-2.,.F.,#9);
+#70=B_SPLINE_CURVE_WITH_KNOTS('',3,(#71,#72,#73,#74,#75),.UNSPECIFIED.,.F.,.F.,(4,1,4),(0.,0.5,1.),.UNSPECIFIED.);
+#71=CARTESIAN_POINT('',(0.,2.,0.));
+#72=CARTESIAN_POINT('',(3.,2.,0.));
+#73=CARTESIAN_POINT('',(5.,3.,0.));
+#74=CARTESIAN_POINT('',(7.,2.,0.));
+#75=CARTESIAN_POINT('',(10.,2.,0.));
+";
+    let trim =
+        "#57=TRIMMED_CURVE('',#16,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(1.)),.T.,.PARAMETER.);
+";
+    let sheet = sheet
+        .replace("#16=LINE('',#3,#13);\n", offset)
+        .replace("#56=PCURVE('',#28,#55);\n", "");
+    let edge_curve = "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);\n";
+    let smooth = "'',3,(#71,#72,#73,#74,#75),.UNSPECIFIED.,.F.,.F.,(4,1,4),(0.,0.5,1.)";
+    let corner =
+        "'',1,(#71,#72,#73,#74,#75),.UNSPECIFIED.,.F.,.F.,(2,1,1,1,2),(0.,0.25,0.5,0.75,1.)";
+    assert!(sheet.contains(smooth));
+    let dir = tempdir().unwrap();
+    let count =
+        |ir: &serde_json::Value, arena: &str| ir["geometry"][arena].as_array().unwrap().len();
+    let offset = sheet
+        .replace(edge_curve, "")
+        .replace("#6,#7,#57,", "#6,#7,#16,");
+    let every = ["x_b", "sldprt", "f3d", "usda"].as_slice();
+    for (name, source, extensions) in [
+        (
+            "corner",
+            offset.replace(smooth, corner),
+            ["x_b", "sldprt"].as_slice(),
+        ),
+        ("offset", offset, every),
+        ("trimmed", sheet.replace(edge_curve, trim), every),
+    ] {
+        let input = dir.path().join(format!("{name}.step"));
+        fs::write(&input, source).unwrap();
+        for extension in extensions {
+            let output = dir.path().join(format!("{name}.{extension}"));
+            let read = dir.path().join(format!("{name}.{extension}.cadir.json"));
+            for (command, from, to) in [("convert", &input, &output), ("dump", &output, &read)] {
+                cadmpeg()
+                    .arg(command)
+                    .arg(from)
+                    .arg("-o")
+                    .arg(to)
+                    .assert()
+                    .success();
+            }
+            let read: serde_json::Value = read_json(read);
+            assert_eq!(count(&read, "bodies"), 1, "{name} to {extension}");
+            assert_eq!(count(&read, "faces"), 1, "{name} to {extension}");
+            assert_eq!(count(&read, "edges"), 3, "{name} to {extension}");
+        }
+    }
+}
+
 #[cfg(all(feature = "f3d", feature = "step"))]
 #[test]
 fn pcurves_recover_edges_even_when_the_face_cannot_be_written() {
@@ -679,7 +753,7 @@ fn reject_lossy_judges_the_design_history_a_geometry_decode_skips() {
             .any(|loss| loss["message"]
                 .as_str()
                 .unwrap()
-                .contains("parametric/design record(s) were not represented in STEP")),
+                .contains("design feature(s) were not represented in STEP")),
         "{report:#}"
     );
 }

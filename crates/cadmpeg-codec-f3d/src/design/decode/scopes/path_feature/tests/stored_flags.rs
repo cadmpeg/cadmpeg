@@ -3,8 +3,8 @@
 use super::super::loft_merge_flag_loss;
 use super::{
     exact_path_feature_construction, listed_loft, loft_prefix, loft_scope_with_members,
-    push_loft_body, six_lane_sweep_bytes, six_lane_sweep_scope, DesignPathFeatureConstruction,
-    LISTED_LOFT_MEMBERS,
+    push_loft_body, rail_sweep_construction, six_lane_sweep_bytes, six_lane_sweep_scope,
+    DesignPathFeatureConstruction, LISTED_LOFT_MEMBERS,
 };
 use crate::records::feature::path_features::DesignStoredFlag;
 use cadmpeg_core::decode::u64_from_index;
@@ -122,6 +122,95 @@ fn six_lane_sweep_scopes_store_the_solid_flag_eleven_bytes_after_the_operation()
         assert_eq!(sweep.operation_offset, operation);
         let at = usize::try_from(operation).unwrap() + 11;
         assert_eq!(sweep.solid_flag, Some(flag(bytes[at], at)), "{prologue:?}");
+    }
+}
+
+/// The bytes that a short six-lane Sweep sets from its operation at
+/// `operation`: the lead bytes, the solid flag, the scaling bytes, the
+/// references at `guides`, and the orientation.
+fn short_sweep(
+    operation: usize,
+    guide_flag: u8,
+    scaling: [u8; 2],
+    guides: &[usize],
+    orientation: (usize, u8),
+) -> Vec<(usize, u8)> {
+    let prologue = if operation == 25 { (20, 1) } else { (21, 1) };
+    let mut bytes = vec![
+        prologue,
+        (operation, 1),
+        (operation + 4, 1),
+        (operation + 5, guide_flag),
+        (operation + 7, 1),
+        (operation + 8, scaling[0]),
+        (operation + 9, scaling[1]),
+        (operation + orientation.0, orientation.1),
+        (operation + orientation.0 + 4, 1),
+    ];
+    for guide in guides {
+        bytes.extend([(operation + guide, 1), (operation + guide + 1, 7)]);
+    }
+    bytes
+}
+
+#[test]
+fn a_short_six_lane_sweep_reads_its_controls_four_bytes_earlier() {
+    use crate::records::feature::path_features::DesignSweepProfileScaling as Scaling;
+    for operation in [21, 25] {
+        for (guide_flag, scaling, guides, orientation, expected) in [
+            (0, [1, 1], &[][..], (124, 1), (Some((1, 124)), None)),
+            (0, [1, 0], &[][..], (124, 2), (Some((2, 124)), None)),
+            (
+                1,
+                [1, 0],
+                &[90][..],
+                (134, 4),
+                (Some((4, 134)), Some(Scaling::Stretch)),
+            ),
+            (
+                1,
+                [1, 1],
+                &[90][..],
+                (134, 3),
+                (Some((3, 134)), Some(Scaling::Scale)),
+            ),
+            // Orientation 5 belongs to a Sweep with guide faces.
+            (1, [1, 0], &[78][..], (134, 5), (None, None)),
+        ] {
+            let bytes = short_sweep(operation, guide_flag, scaling, guides, orientation);
+            let sweep = rail_sweep_construction(&bytes);
+            let at = 200 + operation;
+            assert_eq!(sweep.solid_flag, Some(flag(1, at + 7)), "{bytes:?}");
+            let read = sweep.orientation.map(|read| (read.value, read.offset));
+            let stored = expected
+                .0
+                .map(|(value, delta)| (value, u64::try_from(at + delta).unwrap()));
+            assert_eq!(read, stored, "{bytes:?}");
+            assert_eq!(sweep.profile_scaling, expected.1, "{bytes:?}");
+        }
+    }
+}
+
+#[test]
+fn a_short_six_lane_sweep_needs_its_lead_bytes_and_its_orientation() {
+    let short = |edit: Option<(usize, u8)>| {
+        let mut bytes = short_sweep(25, 0, [1, 1], &[], (124, 2));
+        bytes.extend(edit.map(|(delta, value)| (25 + delta, value)));
+        let sweep = rail_sweep_construction(&bytes);
+        (sweep.solid_flag.is_some(), sweep.orientation.is_some())
+    };
+    assert_eq!(short(None), (true, true));
+    for edit in [
+        (4, 0),
+        // The guide byte is set without a guide reference.
+        (5, 1),
+        (6, 1),
+        (123, 1),
+        (124, 0),
+        (124, 6),
+        (128, 0),
+    ] {
+        assert_eq!(short(Some(edit)), (false, false), "{edit:?}");
     }
 }
 

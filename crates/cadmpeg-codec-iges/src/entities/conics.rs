@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conic-arc classification and bounded neutral projection.
 
-use super::curve_conversion::angularly_equal;
+use super::curve_conversion::arc_range;
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::geometry::{admit, entry_transform, WireProjectionOutcome};
 use super::{push_geometry_loss, push_geometry_loss_needing};
@@ -238,46 +238,15 @@ pub(super) fn project(
             if radius_x <= 0.0 || radius_y <= 0.0 {
                 None
             } else {
-                let radius_x = radius_x * factor * scale_x;
-                let radius_y = radius_y * factor * scale_y;
-                let (major_direction, minor_direction, major_radius, minor_radius) =
-                    if radius_x < radius_y {
-                        (basis_y, basis_x.reversed(), radius_y, radius_x)
-                    } else {
-                        (basis_x, basis_y, radius_x, radius_y)
-                    };
-                let parameter = |point: Point3| {
-                    let delta = point.vector_from(plane_origin.get());
-                    (delta.dot(*minor_direction.as_raw()) / minor_radius)
-                        .atan2(delta.dot(*major_direction.as_raw()) / major_radius)
-                        .rem_euclid(std::f64::consts::TAU)
-                };
-                let raw_start_parameter = parameter(start);
-                let raw_end_parameter = parameter(end);
-                let mut sweep =
-                    (raw_end_parameter - raw_start_parameter).rem_euclid(std::f64::consts::TAU);
-                if angularly_equal(sweep, 0.0) {
-                    sweep = std::f64::consts::TAU;
-                }
-                let start_parameter = if angularly_equal(raw_start_parameter, std::f64::consts::TAU)
-                {
-                    0.0
-                } else {
-                    raw_start_parameter
-                };
-                let Some(payload) = admit(
-                    axis.and_then(|axis| OrthonormalFrame3::from_units(axis, major_direction))
-                        .ok_or("EllipseCurve.axis/major_direction must form an orthonormal frame")
-                        .and_then(|frame| {
-                            let major_radius = PositiveLength::new(major_radius)
-                                .ok_or("EllipseCurve.major_radius must be positive and finite")?;
-                            let minor_radius = PositiveLength::new(minor_radius)
-                                .ok_or("EllipseCurve.minor_radius must be positive and finite")?;
-                            cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_parts(
-                                plane_origin,
-                                frame,
-                                major_radius,
-                                minor_radius,
+                let Some((payload, _)) = admit(
+                    axis.ok_or("EllipseCurve.axis/major_direction must form an orthonormal frame")
+                        .and_then(|axis| {
+                            // The end points give the parameters.
+                            cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_semiaxes(
+                                plane_origin.get(),
+                                *axis.as_raw(),
+                                *basis_x.as_raw(),
+                                [radius_x * factor * scale_x, radius_y * factor * scale_y],
                             )
                         }),
                     entry,
@@ -285,10 +254,21 @@ pub(super) fn project(
                 ) else {
                     continue;
                 };
-                (sweep > 0.0).then_some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(payload)),
-                    [start_parameter, start_parameter + sweep],
-                ))
+                let major_direction = *payload.frame().reference();
+                let minor_direction = payload.frame().binormal();
+                let [major_radius, minor_radius] =
+                    [payload.major_radius().get(), payload.minor_radius().get()];
+                let parameter = |point: Point3| {
+                    let delta = point.vector_from(plane_origin.get());
+                    (delta.dot(*minor_direction.as_raw()) / minor_radius)
+                        .atan2(delta.dot(*major_direction.as_raw()) / major_radius)
+                };
+                arc_range([parameter(start), parameter(end)]).map(|range| {
+                    (
+                        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(payload)),
+                        range,
+                    )
+                })
             }
         } else if zero(coeff_e)
             && coeff_a != 0.0

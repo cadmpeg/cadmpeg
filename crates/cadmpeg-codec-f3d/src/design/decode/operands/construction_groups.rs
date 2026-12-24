@@ -5,6 +5,7 @@ use super::extrude_roles::{assign_extrude_face_roles, assign_slotted_extrude_fac
 use super::extrude_selections::parse_extrude_identity_member;
 use super::face_operand_frames::has_typed_edge_treatment_group;
 use super::face_sources::indexed_operand_headers;
+use super::tail_marker::is_following_tail_marker;
 use crate::bytes::{lp_ascii_filtered_view, take_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::mesh::MESH_OPERATION_GROUP_TYPE_GUID;
@@ -16,18 +17,14 @@ use crate::design::decode::scopes::parameter_scope::payload_prologue;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::design::decode::text::design_record_id;
-use crate::design::{design_feature_family, DesignFeatureFamily};
+use crate::design::{design_feature_family, is_solid_primitive, DesignFeatureFamily};
 use crate::ids::native_stream;
 use crate::layout::{
     construction_operand_affine_transform_frame as trailing_affine,
     construction_operand_extended_path_prefix as extended_path,
-    indexed_design_record_header as indexed_header,
-    legacy_extrude_group_tail_marker as group_tail_marker,
-    split_body_compact_group_prefix as split_group,
+    indexed_design_record_header as indexed_header, split_body_compact_group_prefix as split_group,
 };
-use crate::metastream::{
-    indexed_record_header_at, next_indexed_record_offset_with_index, IndexedRecordOffsets,
-};
+use crate::metastream::{next_indexed_record_offset_with_index, IndexedRecordOffsets};
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudeStart,
@@ -50,28 +47,33 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 /// The group parse of a scope reference. A record that the stream's type table
-/// registers with the point-data type is a point-data record and not a group;
-/// any other record, registered or not, is parsed.
+/// registers with the point-data type is a point-data record and not a group.
+/// A record of the placement-construction type starts with its placement, whose
+/// zero words can pass for the fields of an empty group, so it is no unclosed
+/// group. Any other record, registered or not, is parsed.
 pub(super) fn reference_group_parse(
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     record_index: u32,
     parse: impl FnOnce() -> ConstructionOperandGroupParse,
 ) -> ConstructionOperandGroupParse {
-    if is_point_data_record(stream_types, record_index) {
-        ConstructionOperandGroupParse::NotAGroup
-    } else {
-        parse()
-    }
-}
+    use crate::design::decode::{placement_construction, scopes::point_data};
 
-fn is_point_data_record(stream_types: &HashMap<u64, (&str, u32)>, record_index: u32) -> bool {
-    stream_types
-        .get(&u64::from(record_index))
-        .is_some_and(|(type_guid, _)| {
-            type_guid.eq_ignore_ascii_case(
-                crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID,
-            )
-        })
+    let registered = |expected: &str| {
+        stream_types
+            .get(&u64::from(record_index))
+            .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(expected))
+    };
+    if registered(point_data::POINT_DATA_TYPE_GUID) {
+        return ConstructionOperandGroupParse::NotAGroup;
+    }
+    match parse() {
+        ConstructionOperandGroupParse::Unclosed
+            if registered(placement_construction::TYPE_GUID) =>
+        {
+            ConstructionOperandGroupParse::NotAGroup
+        }
+        read => read,
+    }
 }
 
 /// Decode counted construction-operand groups named by feature scopes.
@@ -122,6 +124,7 @@ pub(crate) fn decode_construction_operand_groups(
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::CircularPattern)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::RectangularPattern)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Mirror)
+            || is_solid_primitive(&scope.kind())
             || scope.kind() == crate::records::feature::scope::DesignFeatureKind::RemoveBody
             || scope.kind() == crate::records::feature::scope::DesignFeatureKind::ReverseNormal
             || scope.rib_operation().is_some()
@@ -375,8 +378,8 @@ impl From<&DesignRecordHeader> for RecordFrame {
 /// slot before the role. The ordinary tail is a reference to record `N + 2`,
 /// a flag block, a reference to record `N + 1`, a zero byte, the owning scope's
 /// reference, and the same-index paired header. One container generation
-/// prefixes the flag block with a further byte. A legacy Extrude tail can
-/// reference an independent empty marker in place of record `N + 2`.
+/// prefixes the flag block with a further byte. A tail can reference a
+/// separate status record in place of record `N + 2`.
 /// Exactly one ordinal and flag combination reaches the same-index paired
 /// header with the required references.
 pub(crate) fn parse_construction_operand_group(
@@ -600,67 +603,17 @@ pub(super) fn parse_construction_operand_group_in_stream(
                     )
                 });
             if !ordinary && !compact {
-                let has_independent_tail = if scope
-                    .extrude_prologue()
-                    .is_some_and(DesignExtrudePrologue::is_legacy_shifted_to_face)
-                {
-                    matches!(
-                        role,
-                        DesignOperandRole::BODIES_A
-                            | DesignOperandRole::PROFILE
-                            | DesignOperandRole::ROLE_0X12
-                    )
-                } else if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Move) {
-                    role == DesignOperandRole::BODIES_A
-                } else if design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Shell) {
-                    paired_class_tag == "262"
-                        && header.class_tag.as_str() == "291"
-                        && matches!(
-                            role,
-                            DesignOperandRole::BODIES_A | DesignOperandRole::ROLE_0X10
-                        )
-                } else {
-                    let ordinal = index_from_u32(scope_reference_ordinal);
-                    let matching_role = if scope.is_legacy_class_330_blind_cut() {
-                        paired_class_tag == "262"
-                            && header.class_tag.as_str() == "291"
-                            && matches!(
-                                (ordinal, role),
-                                (0, DesignOperandRole::BODIES_A) | (2, DesignOperandRole::PROFILE)
-                            )
-                    } else {
-                        ordinal == 0
-                            && role == DesignOperandRole::PROFILE
-                            && scope.is_legacy_class_330_symmetric_distance()
-                    };
-                    matching_role
-                        && member_count == 1
-                        && marked_record_reference(record_bytes, members_at).is_some_and(|member| {
-                            scope
-                                .reference_members()
-                                .values()
-                                .skip(ordinal)
-                                .take(2)
-                                .copied()
-                                .eq([header.record_index, member])
-                        })
-                };
-                // A Move body group keeps the flag block of its ordinary tail.
-                let move_tail =
-                    design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Move);
-                if !(has_independent_tail
-                    && repeats_ordinal
-                    && (flags == [0, 0] || move_tail)
-                    && first_tail_target > header.record_index
+                let separate_marker = repeats_ordinal
+                    && first_tail_target > nested_index
                     && offsets.is_some_and(|offsets| {
-                        is_following_empty_extrude_record(
+                        is_following_tail_marker(
                             bytes,
-                            offsets,
+                            offsets.get_or_init(|| IndexedRecordOffsets::build(bytes)),
                             first_tail_target,
                             after_tag + size_of::<u32>(),
                         )
-                    }))
-                {
+                    });
+                if !separate_marker {
                     continue;
                 }
             }
@@ -780,26 +733,6 @@ pub(super) fn parse_construction_operand_group_in_stream(
         return Unclosed;
     };
     Complete(Box::new(group))
-}
-
-pub(super) fn is_following_empty_extrude_record(
-    bytes: &[u8],
-    offsets: &OnceCell<IndexedRecordOffsets>,
-    record_index: u32,
-    after: usize,
-) -> bool {
-    let records = offsets.get_or_init(|| IndexedRecordOffsets::build(bytes));
-    let &[target] = records.offsets(record_index) else {
-        return false;
-    };
-    let Some(end) = target.checked_add(group_tail_marker::LEN) else {
-        return false;
-    };
-    target >= after
-        && bytes
-            .get(target + group_tail_marker::ZERO_PAYLOAD..end)
-            .is_some_and(|payload| payload.iter().all(|&byte| byte == 0))
-        && indexed_record_header_at(bytes, end).is_some()
 }
 
 pub(super) fn construction_tracking_registry<'cache>(

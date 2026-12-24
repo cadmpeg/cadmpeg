@@ -38,6 +38,7 @@ use cadmpeg_ir::design::selection::{
     Unordered,
 };
 use cadmpeg_ir::design::spreadsheet::{CellAddress, Spreadsheet, SpreadsheetCell};
+use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::Native;
 use cadmpeg_ir::report::export::{ExportReport, FeatureOperationKind, LoweringOutcome};
@@ -802,7 +803,7 @@ fn source_less_pad_uses_live_arithmetic_without_a_geometry_or_parameter_cache() 
 }
 
 #[test]
-fn arithmetic_rejects_domain_errors_cycles_and_incompatible_quantities_despite_caches() {
+fn arithmetic_rejects_domain_errors_and_incompatible_quantities_despite_caches() {
     let mut ir = authored_design(false);
     for (text, reason) in [
         ("$0 / 0", "division by zero"),
@@ -812,7 +813,47 @@ fn arithmetic_rejects_domain_errors_cycles_and_incompatible_quantities_despite_c
         ir.design.parameters[0].definition = formula(text, &[&ir.design.parameters[1].id]);
         expect_bodies_without_history(&ir, reason);
     }
-    ir.design.parameters[1].definition = formula("$0 * 2", &[&ir.design.parameters[0].id]);
+}
+
+/// A spreadsheet cannot hold a cycle. The first parameter of it that has a
+/// stored value is written as that value. A cycle with no stored value is left
+/// out, and a feature that takes its length from it refuses the history.
+#[test]
+fn a_parameter_that_closes_a_cycle_is_written_as_its_stored_value() {
+    let mut ir = authored_design(false);
+    let ids = [0, 1].map(|index: usize| ir.design.parameters[index].id.clone());
+    ir.design.parameters[0].definition = formula("$0 + 1[mm]", &[&ids[1]]);
+    ir.design.parameters[1].definition = formula("$0 * 2", &[&ids[0]]);
+    let plan = FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .expect("parametric FCStd plan");
+    let broken = losses_of(plan.report(), "dependency.cycle-broken");
+    let first = ids.iter().min().unwrap();
+    assert!(
+        matches!(broken.as_slice(), [message] if message.contains(first.as_str())),
+        "{broken:?}"
+    );
+    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+    check_native_redecode(&encoded(&ir));
+    for parameter in &mut ir.design.parameters {
+        if parameter.id == *first {
+            parameter.value = None;
+        }
+    }
+    let plan = FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .expect("parametric FCStd plan");
+    let broken = losses_of(plan.report(), "dependency.cycle-broken");
+    let other = ids.iter().max().unwrap();
+    assert!(
+        matches!(broken.as_slice(), [message] if message.contains(other.as_str())),
+        "{broken:?}"
+    );
+    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+    check_native_redecode(&encoded(&ir));
+    for parameter in &mut ir.design.parameters {
+        parameter.value = None;
+    }
     expect_bodies_without_history(&ir, "cyclic reference");
 }
 
@@ -1400,6 +1441,57 @@ fn an_expression_without_a_freecad_form_is_written_as_its_stored_value() {
         ir.design.parameters[0].value = None;
         expect_bodies_without_history(&ir, reason);
     }
+}
+
+#[test]
+fn a_driven_parameter_is_written_as_a_reference_constraint() {
+    let mut ir = authored_design(false);
+    ir.design.parameters[1].definition = ParameterDefinition::Driven;
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let xml = xml_text(&bytes);
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let radius = doc
+        .descendants()
+        .find(|node| {
+            object_name(*node) == Some("Sketch001") && node.attribute("Type") == Some("11")
+        })
+        .expect("the radius constraint");
+    assert_eq!(radius.attribute("IsDriving"), Some("0"));
+    assert_eq!(radius.attribute("Value"), Some("2"));
+    assert!(!doc.descendants().any(|node| {
+        object_name(node) == Some("Sketch001") && node.attribute("expression").is_some()
+    }));
+    let decoded = check_native_redecode(&bytes);
+    let driven = decoded
+        .design
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.definition == ParameterDefinition::Driven);
+    assert_eq!(driven.count(), 1);
+}
+
+#[test]
+fn a_parameter_without_a_cell_form_or_a_value_is_left_out_and_the_history_stays() {
+    let mut ir = authored_design(false);
+    let mut text = ir.design.parameters[0].clone();
+    text.id = ParameterId::mint("synthetic:test:parameter#text").expect("parameter id");
+    text.kind = Some(ValueKind::Text);
+    text.definition = ParameterDefinition::Unset;
+    text.value = None;
+    let id = text.id.clone();
+    ir.design.parameters.push(text);
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+    let flattened = losses_of(plan.report(), "parameter.flattened");
+    assert!(
+        matches!(flattened.as_slice(), [message] if message.contains(id.as_str())),
+        "{flattened:?}"
+    );
+    let decoded = check_native_redecode(&encoded(&ir));
+    assert_eq!(decoded.design.spreadsheets[0].cells().len(), 2);
 }
 
 #[test]

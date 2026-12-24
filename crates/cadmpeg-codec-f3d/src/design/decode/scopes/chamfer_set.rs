@@ -1,31 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Chamfer set lists named by the prefix of a parameter-owned `Chamfer` scope.
 
-use super::shared_frames::distinct_marked_references;
-use super::shared_frames::marked_record_reference;
-use super::shared_frames::MARKED_REFERENCE_LEN;
+use super::shared_frames::{distinct_marked_references, Members};
+use crate::design::decode::scope_tables::{
+    member_byte_of_version, single_version, SCOPE_MEMBER_TYPE,
+};
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
 use crate::layout::chamfer_scope_prologue as prologue;
-use crate::layout::chamfer_set_compact_equal as compact;
-use crate::layout::chamfer_set_distance_angle as distance_angle;
-use crate::layout::chamfer_set_equal as equal;
-use crate::layout::chamfer_set_equal_face_group as equal_face_group;
-use crate::layout::chamfer_set_two_distances as two_distances;
+use crate::layout::chamfer_set_head as head;
 use crate::metastream::IndexedRecordOffsets;
+use crate::records::entity_header::SegmentType;
 use crate::records::feature::chamfer_set::{
-    DesignChamferCornerType, DesignChamferSet, DesignChamferSetList, DesignChamferSetListForm,
+    ChamferSetLayout, DesignChamferCornerType, DesignChamferSet, DesignChamferSetList,
     DesignChamferSetSpec,
 };
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::report::loss::LossNote;
+use std::collections::HashMap;
 
-const INDEXED_HEADER_LEN: usize = 11;
 const ENTRY_LEN: usize = 10;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
-const CURRENT_RUN: [u8; 2] = [0, 1];
+/// The set class.
+const SET_TYPE_GUID: &str = "0D383DB2-A6E5-48C7-82D5-ED3DD0C275C5";
 
 /// Source kinds of an equal-distance or distance-angle distance.
 pub(crate) const DISTANCE_KINDS: &[&str] = &["Distance", "leftDistance"];
@@ -44,10 +43,105 @@ pub(crate) fn two_distance_kinds_pair(first: &str, second: &str) -> bool {
 /// Source kinds of a distance-angle angle.
 pub(crate) const ANGLE_KINDS: &[&str] = &["Angle", "Rotate Angle", "rotateAngle"];
 
+/// The type-table versions that select the layouts of a chamfer set list.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ChamferVersions {
+    /// Version of the scope class.
+    pub(super) scope: Option<u32>,
+    /// Version of the set class.
+    pub(super) set: Option<u32>,
+    /// Version of the item base type.
+    pub(super) item: Option<u32>,
+}
+
+impl ChamferVersions {
+    /// The versions in the type rows of one segment, without the scope class.
+    pub(super) fn from_rows(rows: &HashMap<u32, &SegmentType>) -> Self {
+        let version = |guid: &str| {
+            let rows = rows.values();
+            single_version(rows.map(|row| (row.type_guid.as_str(), row.version)), guid)
+        };
+        Self {
+            scope: None,
+            set: version(SET_TYPE_GUID),
+            item: version(SCOPE_MEMBER_TYPE),
+        }
+    }
+
+    /// These versions with the version of the class of `scope`.
+    pub(super) fn of_scope(
+        self,
+        scope: &DesignParameterScope,
+        rows: &HashMap<u32, &SegmentType>,
+    ) -> Self {
+        Self {
+            scope: rows.get(&scope.class_tag.code()).map(|row| row.version),
+            ..self
+        }
+    }
+
+    /// The layout of a list of these versions, where it is known.
+    fn layout(self) -> Option<ListLayout> {
+        let (zero_bytes, reversal_byte) = match (self.scope?, self.set?) {
+            (3, 2) => (1, true),
+            (2, 2) => (0, true),
+            (2, 0) => (0, false),
+            _ => return None,
+        };
+        Some(ListLayout {
+            zero_bytes,
+            set: ChamferSetLayout {
+                reversal_byte,
+                item_byte: member_byte_of_version(self.item?)?,
+            },
+        })
+    }
+}
+
+impl std::fmt::Display for ChamferVersions {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let stated =
+            |version: Option<u32>| version.map_or("none".to_owned(), |version| version.to_string());
+        write!(
+            out,
+            "scope class version {}, set class version {} and item base version {}",
+            stated(self.scope),
+            stated(self.set),
+            stated(self.item)
+        )
+    }
+}
+
+/// The layout of a set list.
+#[derive(Clone, Copy)]
+struct ListLayout {
+    /// The number of zero bytes before the flag byte of the prefix.
+    zero_bytes: usize,
+    set: ChamferSetLayout,
+}
+
+impl ListLayout {
+    /// Whether `f3d.md` states the layout. The other layouts are assumed.
+    fn is_stated(self) -> bool {
+        self.zero_bytes == 1 && self.set == ChamferSetLayout::STATED
+    }
+}
+
+/// The one value of `values`.
+fn only<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
+    let value = values.next()?;
+    values.next().is_none().then_some(value)
+}
+
+/// The set list that the prefix of `scope` names, when the prefix and every set
+/// record have the layout of their versions, or when one other layout fits them.
+/// A reading by an assumed layout adds a loss.
 pub(super) fn chamfer_set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
+    versions: ChamferVersions,
+    losses: &mut Vec<LossNote>,
 ) -> Option<DesignChamferSetList> {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Chamfer) {
         return None;
@@ -55,6 +149,96 @@ pub(super) fn chamfer_set_list(
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let end = start.checked_add(usize::try_from(scope.frame_length()).ok()?)?;
     let frame = bytes.get(start..end)?;
+    let known = versions.layout().and_then(|layout| {
+        set_list(
+            bytes,
+            records,
+            scope,
+            frame,
+            layout.zero_bytes,
+            &[layout.set],
+        )
+    });
+    let fits_versions = known.is_some();
+    let list = match known {
+        Some(list) => list,
+        None => only([0, 1].into_iter().filter_map(|zero_bytes| {
+            set_list(
+                bytes,
+                records,
+                scope,
+                frame,
+                zero_bytes,
+                &ChamferSetLayout::ALL,
+            )
+        }))?,
+    };
+    losses.extend(layout_assumptions(scope, versions, fits_versions, &list));
+    Some(list)
+}
+
+fn is_equal_distance(set: &DesignChamferSet) -> bool {
+    matches!(set.spec, DesignChamferSetSpec::EqualDistance { .. })
+}
+
+/// The loss for the parts of `list` that are read by an assumed layout.
+fn layout_assumptions(
+    scope: &DesignParameterScope,
+    versions: ChamferVersions,
+    fits_versions: bool,
+    list: &DesignChamferSetList,
+) -> Option<LossNote> {
+    let mut assumed: Vec<std::borrow::Cow<'static, str>> = Vec::new();
+    let any = |test: fn(&DesignChamferSet) -> bool| list.sets.iter().any(test);
+    let layout = versions.layout();
+    match layout.filter(|_| fits_versions) {
+        Some(layout) => {
+            if !layout.is_stated() {
+                assumed.push(
+                    format!("{versions} select the layout that fits the list").into(),
+                );
+            }
+            if !layout.set.item_byte
+                && any(|set| {
+                    !is_equal_distance(set) || set.face_group_record_index.is_some()
+                })
+            {
+                assumed.push("a set with two distances, an angle, or a face group also omits the byte after its set number".into());
+            }
+        }
+        None => assumed.push("the registered class versions do not select a known layout that fits the list, whose prefix and sets are each read by the one layout that fits them".into()),
+    }
+    if any(|set| !is_equal_distance(set) && set.face_group_record_index.is_some()) {
+        assumed.push("a set with two distances or an angle stores its face group where an equal-distance set does (DR-1125)".into());
+    }
+    if any(|set| set.rolled_back || set.no_result && set.entry_count != 0) {
+        assumed.push("the rolled-back flag, or the no-result flag of a set with entries, does not change the set".into());
+    }
+    if !list.flag {
+        assumed.push("the clear flag byte before the entry count does not change the list".into());
+    }
+    if layout.is_some_and(|layout| layout.zero_bytes == 0) && list.entry_keys.is_empty() {
+        assumed.push("the sets of a list without entries have the set number zero".into());
+    }
+    (!assumed.is_empty()).then(|| {
+        crate::loss::F3dLossCode::FeatureChamferSetLayoutAssumed.note(format!(
+            "Chamfer {}: {} (DR-460).",
+            scope.id,
+            assumed.join("; ")
+        ))
+    })
+}
+
+/// The set list of a prefix that stores `zero_bytes` zero bytes before its flag
+/// byte.
+fn set_list(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    frame: &[u8],
+    zero_bytes: usize,
+    layouts: &[ChamferSetLayout],
+) -> Option<DesignChamferSetList> {
     if frame.get(prologue::ZERO_RUN_9..prologue::PROLOGUE_BYTE)? != [0; 9] {
         return None;
     }
@@ -70,18 +254,23 @@ pub(super) fn chamfer_set_list(
         _ => return None,
     };
     cursor += 4;
-    let form = if frame.get(cursor..cursor + CURRENT_RUN.len())? == CURRENT_RUN {
-        cursor += CURRENT_RUN.len();
-        DesignChamferSetListForm::Current
-    } else if *frame.get(cursor)? == 1 {
-        cursor += 1;
-        DesignChamferSetListForm::Compact
-    } else {
+    if frame
+        .get(cursor..cursor + zero_bytes)?
+        .iter()
+        .any(|byte| *byte != 0)
+    {
         return None;
+    }
+    cursor += zero_bytes;
+    let flag = match *frame.get(cursor)? {
+        0 => false,
+        1 => true,
+        _ => return None,
     };
+    cursor += 1;
     let entry_count = View::u32_le_at(frame, cursor)?;
     cursor += 4;
-    if entry_count == 0 || usize::try_from(entry_count).ok()? > frame.len() / ENTRY_LEN {
+    if usize::try_from(entry_count).ok()? > frame.len() / ENTRY_LEN {
         return None;
     }
     let mut entry_sets = Vec::new();
@@ -109,32 +298,47 @@ pub(super) fn chamfer_set_list(
     if View::u32_le_at(frame, cursor)? != ENTITY_GUID_CODE_UNITS {
         return None;
     }
-    let set_entry_counts = set_entry_counts(&entry_sets, count)?;
+    let set_entry_counts = if entry_sets.is_empty() {
+        None
+    } else {
+        Some(set_entry_counts(&entry_sets, count)?)
+    };
     let mut sets = Vec::new();
     let mut groups = group_references.into_iter();
-    for (set_number, set_record_index) in (1_u32..).zip(set_references) {
-        let entries = *set_entry_counts.get(usize::try_from(set_number - 1).ok()?)?;
-        let set = chamfer_set(
-            bytes,
-            records,
-            (set_record_index, set_number, entries),
-            scope,
-        )?;
-        if groups.next() != Some(set.group_record_index)
-            || set
-                .face_group_record_index
-                .is_some_and(|face_group| groups.next() != Some(face_group))
+    for (ordinal, set_record_index) in set_references.into_iter().enumerate() {
+        let (set_number, entries) = match &set_entry_counts {
+            Some(counts) => (
+                u32::try_from(ordinal).ok()?.checked_add(1)?,
+                *counts.get(ordinal)?,
+            ),
+            None => (0, 0),
+        };
+        let set = only(layouts.iter().filter_map(|layout| {
+            chamfer_set(
+                bytes,
+                records,
+                (set_record_index, set_number, entries),
+                scope,
+                *layout,
+            )
+        }))?;
+        for group in [set.group_record_index, set.face_group_record_index]
+            .into_iter()
+            .flatten()
         {
-            return None;
+            if groups.next() != Some(group) {
+                return None;
+            }
         }
+        set.group()?;
         sets.push(set);
     }
     if sets.is_empty() || groups.next().is_some() {
         return None;
     }
     Some(DesignChamferSetList {
-        form,
         corner_type,
+        flag,
         entry_keys,
         sets,
     })
@@ -157,210 +361,71 @@ pub(super) fn set_entry_counts(entry_sets: &[u32], set_count: u32) -> Option<Vec
     counts.iter().all(|count| *count > 0).then_some(counts)
 }
 
-/// Dimensional specification a set form stores.
-#[derive(Clone, Copy)]
-enum SpecForm {
-    EqualDistance,
-    TwoDistances,
-    DistanceAngle,
-}
-
-/// Byte layout of one chamfer set form.
-struct SetForm {
-    len: usize,
-    tangent_chain: usize,
-    distance_reversed: Option<usize>,
-    spec: SpecForm,
-    owners: [usize; 2],
-    owner_count: usize,
-    kind: (usize, u32),
-    group: usize,
-    face_group: Option<usize>,
-    set_number: usize,
-    one_byte: Option<usize>,
-    auxiliary: usize,
-    scope: usize,
-}
-
-const SET_FORMS: [SetForm; 5] = [
-    SetForm {
-        len: equal::LEN,
-        tangent_chain: equal::TANGENT_CHAIN,
-        distance_reversed: None,
-        spec: SpecForm::EqualDistance,
-        owners: [equal::DISTANCE_OWNER_REFERENCE, 0],
-        owner_count: 1,
-        kind: (equal::SPEC_KIND, equal::SPEC_KIND_VALUE),
-        group: equal::EDGE_GROUP_REFERENCE,
-        face_group: None,
-        set_number: equal::SET_NUMBER,
-        one_byte: Some(equal::FIXED_BYTE),
-        auxiliary: equal::AUXILIARY_REFERENCE,
-        scope: equal::SCOPE_REFERENCE,
-    },
-    SetForm {
-        len: equal_face_group::LEN,
-        tangent_chain: equal_face_group::TANGENT_CHAIN,
-        distance_reversed: None,
-        spec: SpecForm::EqualDistance,
-        owners: [equal_face_group::DISTANCE_OWNER_REFERENCE, 0],
-        owner_count: 1,
-        kind: (
-            equal_face_group::SPEC_KIND,
-            equal_face_group::SPEC_KIND_VALUE,
-        ),
-        group: equal_face_group::EDGE_GROUP_REFERENCE,
-        face_group: Some(equal_face_group::FACE_GROUP_REFERENCE),
-        set_number: equal_face_group::SET_NUMBER,
-        one_byte: Some(equal_face_group::FIXED_BYTE),
-        auxiliary: equal_face_group::AUXILIARY_REFERENCE,
-        scope: equal_face_group::SCOPE_REFERENCE,
-    },
-    SetForm {
-        len: two_distances::LEN,
-        tangent_chain: two_distances::TANGENT_CHAIN,
-        distance_reversed: Some(two_distances::DISTANCE_REVERSED),
-        spec: SpecForm::TwoDistances,
-        owners: [
-            two_distances::FIRST_DISTANCE_OWNER_REFERENCE,
-            two_distances::SECOND_DISTANCE_OWNER_REFERENCE,
-        ],
-        owner_count: 2,
-        kind: (two_distances::SPEC_KIND, two_distances::SPEC_KIND_VALUE),
-        group: two_distances::EDGE_GROUP_REFERENCE,
-        face_group: None,
-        set_number: two_distances::SET_NUMBER,
-        one_byte: Some(two_distances::FIXED_BYTE),
-        auxiliary: two_distances::AUXILIARY_REFERENCE,
-        scope: two_distances::SCOPE_REFERENCE,
-    },
-    SetForm {
-        len: distance_angle::LEN,
-        tangent_chain: distance_angle::TANGENT_CHAIN,
-        distance_reversed: Some(distance_angle::DISTANCE_REVERSED),
-        spec: SpecForm::DistanceAngle,
-        owners: [
-            distance_angle::DISTANCE_OWNER_REFERENCE,
-            distance_angle::ANGLE_OWNER_REFERENCE,
-        ],
-        owner_count: 2,
-        kind: (distance_angle::SPEC_KIND, distance_angle::SPEC_KIND_VALUE),
-        group: distance_angle::EDGE_GROUP_REFERENCE,
-        face_group: None,
-        set_number: distance_angle::SET_NUMBER,
-        one_byte: Some(distance_angle::FIXED_BYTE),
-        auxiliary: distance_angle::AUXILIARY_REFERENCE,
-        scope: distance_angle::SCOPE_REFERENCE,
-    },
-    SetForm {
-        len: compact::LEN,
-        tangent_chain: compact::TANGENT_CHAIN,
-        distance_reversed: None,
-        spec: SpecForm::EqualDistance,
-        owners: [compact::DISTANCE_OWNER_REFERENCE, 0],
-        owner_count: 1,
-        kind: (compact::SPEC_KIND, compact::SPEC_KIND_VALUE),
-        group: compact::EDGE_GROUP_REFERENCE,
-        face_group: None,
-        set_number: compact::SET_NUMBER,
-        one_byte: None,
-        auxiliary: compact::AUXILIARY_REFERENCE,
-        scope: compact::SCOPE_REFERENCE,
-    },
-];
-
-impl SetForm {
-    /// Whether every byte outside the named fields of `frame` is zero.
-    fn unnamed_bytes_are_zero(&self, frame: &[u8]) -> bool {
-        let mut fields = vec![
-            (0, INDEXED_HEADER_LEN),
-            (self.tangent_chain, 1),
-            (self.kind.0, 4),
-            (self.group, MARKED_REFERENCE_LEN),
-            (self.set_number, 4),
-            (self.auxiliary, MARKED_REFERENCE_LEN),
-            (self.scope, MARKED_REFERENCE_LEN),
-        ];
-        fields.extend(
-            self.owners
-                .iter()
-                .take(self.owner_count)
-                .map(|at| (*at, MARKED_REFERENCE_LEN)),
-        );
-        fields.extend(self.face_group.map(|at| (at, MARKED_REFERENCE_LEN)));
-        fields.extend(self.one_byte.map(|at| (at, 1)));
-        fields.extend(self.distance_reversed.map(|at| (at, 1)));
-        frame.iter().enumerate().all(|(at, byte)| {
-            *byte == 0
-                || fields
-                    .iter()
-                    .any(|(start, width)| (*start..start + width).contains(&at))
-        })
-    }
-}
-
 /// The chamfer set record `record_index` with 1-based `set_number` and
-/// `entry_count` prefix entries, admitted in exactly one form.
+/// `entry_count` prefix entries, or with `set_number` zero for an empty entry
+/// run, when its frame has `layout`.
 fn chamfer_set(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     (record_index, set_number, entry_count): (u32, u32, u32),
     scope: &DesignParameterScope,
+    layout: ChamferSetLayout,
 ) -> Option<DesignChamferSet> {
-    let mut frames = records.frames(record_index);
-    let (start, end) = frames.next()?;
-    if frames.next().is_some() {
+    let (start, end) = only(records.frames(record_index))?;
+    let mut view = View::over_retained(bytes).child(start, end)?;
+    view.seek(start.checked_add(head::ZERO_RUN_10)?)?;
+    let mut members = Members(view);
+    members.zeros(head::TANGENT_CHAIN - head::ZERO_RUN_10)?;
+    let tangent_chain = members.flag()?;
+    let distance_reversed = if layout.reversal_byte {
+        Some(members.flag()?)
+    } else {
+        None
+    };
+    let angle = members.reference()?.record();
+    let first = members.reference()?.record()?;
+    let second = members.reference()?.record();
+    let spec = match (members.0.u32_le()?, angle, second) {
+        (1, None, None) if distance_reversed != Some(true) => DesignChamferSetSpec::EqualDistance {
+            distance_owner_record_index: first,
+        },
+        (2, None, Some(second)) => DesignChamferSetSpec::TwoDistances {
+            first_owner_record_index: first,
+            second_owner_record_index: second,
+        },
+        (3, Some(angle), None) => DesignChamferSetSpec::DistanceAngle {
+            distance_owner_record_index: first,
+            angle_owner_record_index: angle,
+        },
+        _ => return None,
+    };
+    let group_record_index = members.reference()?.record();
+    let face_group_record_index = members.reference()?.record();
+    members.zeros(1)?;
+    if members.0.u32_le()? != set_number || (layout.item_byte && members.0.u8()? != 1) {
         return None;
     }
-    let frame = bytes.get(start..end)?;
-    let mut matches = SET_FORMS.iter().filter_map(|form| {
-        if frame.len() != form.len
-            || !matches!(frame.get(form.tangent_chain), Some(0 | 1))
-            || form
-                .distance_reversed
-                .is_some_and(|at| !matches!(frame.get(at), Some(0 | 1)))
-            || View::u32_le_at(frame, form.kind.0)? != form.kind.1
-            || View::u32_le_at(frame, form.set_number)? != set_number
-            || form.one_byte.is_some_and(|at| frame.get(at) != Some(&1))
-            || marked_record_reference(frame, form.scope)? != scope.record_index
-            || !form.unnamed_bytes_are_zero(frame)
-        {
-            return None;
-        }
-        let owner = |slot| marked_record_reference(frame, form.owners[slot]);
-        let spec = match form.spec {
-            SpecForm::EqualDistance => DesignChamferSetSpec::EqualDistance {
-                distance_owner_record_index: owner(0)?,
-            },
-            SpecForm::TwoDistances => DesignChamferSetSpec::TwoDistances {
-                first_owner_record_index: owner(0)?,
-                second_owner_record_index: owner(1)?,
-            },
-            SpecForm::DistanceAngle => DesignChamferSetSpec::DistanceAngle {
-                distance_owner_record_index: owner(0)?,
-                angle_owner_record_index: owner(1)?,
-            },
-        };
-        Some(DesignChamferSet {
-            record_index,
-            byte_offset: u64::try_from(start).ok()?,
-            frame_length: u64::try_from(form.len).ok()?,
-            group_record_index: marked_record_reference(frame, form.group)?,
-            face_group_record_index: match form.face_group {
-                Some(at) => Some(marked_record_reference(frame, at)?),
-                None => None,
-            },
-            spec,
-            auxiliary_record_index: marked_record_reference(frame, form.auxiliary)?,
-            entry_count,
-            tangent_chain: frame.get(form.tangent_chain) == Some(&1),
-            distance_reversed: form
-                .distance_reversed
-                .is_some_and(|at| frame.get(at) == Some(&1)),
-        })
-    });
-    let set = matches.next()?;
-    matches.next().is_none().then_some(set)
+    let no_result = members.flag()?;
+    let rolled_back = members.flag()?;
+    let auxiliary_record_index = members.reference()?.record()?;
+    members.zeros(1)?;
+    if members.reference()?.record()? != scope.record_index || !members.0.is_empty() {
+        return None;
+    }
+    Some(DesignChamferSet {
+        record_index,
+        byte_offset: u64::try_from(start).ok()?,
+        frame_length: u64::try_from(end.checked_sub(start)?).ok()?,
+        group_record_index,
+        face_group_record_index,
+        spec,
+        auxiliary_record_index,
+        entry_count,
+        tangent_chain,
+        distance_reversed,
+        no_result,
+        rolled_back,
+    })
 }
 
 /// Owners of one set's specification in slot order: the distance or first
@@ -395,22 +460,17 @@ pub(crate) fn agrees_with_owner_order(
     list: &DesignChamferSetList,
     parameter_owners: &[DesignParameterOwner],
 ) -> Option<bool> {
-    let stream = native_stream(&scope.id);
     let local_ordinal = |owner_record_index: u32| {
-        let mut owners = parameter_owners.iter().filter(|owner| {
-            native_stream(owner.id()) == stream
-                && owner.scope_record_index() == scope.record_index
-                && owner.record_index() == owner_record_index
-        });
-        let owner = owners.next()?;
-        owners.next().is_none().then(|| owner.local_ordinal())
+        scope
+            .sole_owner_at(owner_record_index, parameter_owners)
+            .map(DesignParameterOwner::local_ordinal)
     };
     let mut ordered = Vec::new();
     for set in &list.sets {
         let position = scope
             .reference_members()
             .values()
-            .position(|member| *member == set.group_record_index)?;
+            .position(|member| Some(*member) == set.group())?;
         ordered.push((position, spec_owners(set.spec)));
     }
     ordered.sort_by_key(|(position, _)| *position);

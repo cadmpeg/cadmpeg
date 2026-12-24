@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NURBS curves, surfaces, pole layouts, and knot invariants.
 
+/// Quadratic circular, hyperbolic and parabolic arcs.
+pub mod arc;
 /// Homogeneous Bezier extraction and boundary certificates.
 pub mod bezier;
 /// Rational control-polygon speed bounds.
 pub mod bounds;
 /// Crossings, direction, and area of planar curves.
 pub mod crossings;
+/// Exact cuts, degree elevation and joins on homogeneous poles.
+pub mod homogeneous;
+/// The test that two splines are one curve.
+pub mod sameness;
+#[doc(hidden)]
+pub mod sides;
+/// The splines of the other solved curves.
+pub mod solved;
+/// Surfaces swept by a profile curve.
+pub mod swept;
 
 pub(super) mod admitted;
 
@@ -1736,6 +1748,16 @@ impl NurbsCurve {
     /// Number of poles.
     pub fn pole_count(&self) -> usize {
         self.inner.poles.count()
+    }
+
+    /// Each pole with its weight, one on a polynomial curve, in parameter
+    /// order.
+    pub fn weighted_poles(&self) -> impl Iterator<Item = (Point3, f64)> + '_ {
+        let poles = self.pole_rows();
+        (0..poles.count()).filter_map(|index| {
+            let weight = poles.weight_at(index).unwrap_or(1.0);
+            Some((poles.point_at(index)?.get(), weight))
+        })
     }
 
     /// Map pole positions in order after every result passes admission.

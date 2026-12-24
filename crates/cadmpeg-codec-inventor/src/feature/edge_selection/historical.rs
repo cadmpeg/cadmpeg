@@ -158,29 +158,16 @@ pub(in crate::feature) fn selected(
     if !supported_schema(schema) {
         return Ok(HashMap::new());
     }
-    let by_index = unique_index(
-        records
-            .iter()
-            .filter_map(|record| Some((i64::try_from(record.index).ok()?, record))),
-    );
-    let by_index = by_index
-        .into_iter()
-        .filter_map(|(index, record)| Some((index, record?)))
-        .collect::<HashMap<_, _>>();
+    let by_index = super::records_by_index(records);
     let subtypes = SubtypeTable::from_records(records);
-    let mut matches: HashMap<(u32, u32), HashMap<i64, bool>> = HashMap::new();
+    let mut matches = super::MatchedOwners::default();
     for record in records {
-        if let Some((source, key, owner, qualifier)) = super::matched_qualified(record, schema) {
+        if let Some(matched) = super::matched_qualified(record, schema) {
             if by_index
-                .get(&owner)
+                .get(&matched.2)
                 .is_some_and(|record| super::is_edge(record))
             {
-                matches
-                    .entry((source, key))
-                    .or_default()
-                    .entry(owner)
-                    .and_modify(|assumed| *assumed |= qualifier != 0)
-                    .or_insert(qualifier != 0);
+                matches.add(matched, 0);
             }
         }
     }
@@ -190,7 +177,7 @@ pub(in crate::feature) fn selected(
         let Some(selector) = selector.as_ref() else {
             continue;
         };
-        let Some(owners) = matches.get(&(selector.source, selector.key)) else {
+        let Some(owners) = matches.get(selector.source, selector.key) else {
             continue;
         };
         let Some(owner) = owners.keys().min().copied() else {
@@ -242,7 +229,7 @@ pub(in crate::feature) fn selected(
                 } else {
                     None
                 },
-                qualifier_assumed: owners.values().any(|assumed| *assumed),
+                qualifier_assumed: owners.values().any(|owner| owner.qualifier_assumed),
                 fitted,
             },
         ));
