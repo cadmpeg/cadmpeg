@@ -31,6 +31,7 @@ const KINDS: [DesignFeatureKind; 2] = [
 fn topology(edges: [i64; 4]) -> AsmHistoricalTopology {
     let coedge = |place: usize| 30 + i64::try_from(place % 4).unwrap();
     let tag = |name: usize, entity_kind, entity_ref| AsmHistoricalPersistentSubentityTag {
+        discriminator: 0,
         entity_kind,
         entity_ref,
         selector: 1,
@@ -238,6 +239,7 @@ fn two_face_topology() -> AsmHistoricalTopology {
     topology.coedge_topology[1].radial_next = 34;
     topology.persistent_subentity_tags = [("8", FACE), ("6", 12)]
         .map(|(token, entity_ref)| AsmHistoricalPersistentSubentityTag {
+            discriminator: 0,
             entity_kind: AsmHistoricalEntityKind::Face,
             entity_ref,
             selector: 1,
@@ -288,6 +290,7 @@ fn an_extension_keeps_the_standard_edge_and_its_losses() {
         topology
             .persistent_subentity_tags
             .push(AsmHistoricalPersistentSubentityTag {
+                discriminator: 0,
                 entity_kind: AsmHistoricalEntityKind::Edge,
                 entity_ref: tail_edge,
                 selector: 1,
@@ -451,6 +454,7 @@ fn an_executed_patch_keeps_the_edge_that_counting_design_references_selects() {
     ]
     .map(
         |(token, reference, entity_kind, entity_ref)| AsmHistoricalPersistentSubentityTag {
+            discriminator: 0,
             entity_kind,
             entity_ref,
             selector: 1,
