@@ -20,6 +20,7 @@ use crate::test_support::real;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection};
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::scalar::PositiveReal;
 
 const BODIES: DesignOperandRole = DesignOperandRole::BODIES_A;
@@ -641,8 +642,19 @@ fn a_ruled_surface_along_a_direction_names_the_entity_that_gives_it() {
 /// 45. The Work Plane of identity 899 has the normal Z, and the Work Axis of
 /// identity 949 has the direction Z.
 fn direction_target(identity: u64, vector: [f64; 3]) -> (PickTarget, Option<bool>) {
+    owned_direction_target(identity, vector, None)
+}
+
+/// [`direction_target`] in a design with two components, where `owners` are
+/// the owner of the ruled surface and that of the Work Plane and Work Axis.
+fn owned_direction_target(
+    identity: u64,
+    vector: [f64; 3],
+    owners: Option<[&str; 2]>,
+) -> (PickTarget, Option<bool>) {
     use crate::bytes::reference_fields::ReadField;
     use crate::design_v11::body::tests::{scope_at, work_plane};
+    use crate::records::feature::owner::DesignScopeOwner;
     use crate::records::feature::work_axes::{DesignWorkAxisCandidate, DesignWorkAxisConstruction};
     use crate::test_support::origin_types::{
         axis_row, component_row, origin_design_types, plane_row,
@@ -669,8 +681,26 @@ fn direction_target(identity: u64, vector: [f64; 3]) -> (PickTarget, Option<bool
     ]);
     let meta_stream = "f3d:Design/MetaStream.dat";
     document.records.design_types = origin_design_types(meta_stream, 40);
+    let mut components = vec![1];
+    if let Some([ruled, datum]) = owners {
+        for (scope, owner) in document
+            .records
+            .design_parameter_scopes
+            .iter_mut()
+            .zip([ruled, datum, datum])
+        {
+            scope.product_owner = Some(DesignScopeOwner::Component(
+                ProductDefinitionId::mint(format!("f3d:model:component#{owner}")).unwrap(),
+            ));
+        }
+        document
+            .records
+            .design_types
+            .extend(origin_design_types(meta_stream, 70));
+        components.push(60);
+    }
     document.records.design_types.extend([
-        component_row(meta_stream, [1]),
+        component_row(meta_stream, components),
         plane_row(meta_stream, 899),
         axis_row(meta_stream, 949),
     ]);
@@ -718,11 +748,16 @@ fn a_direction_selector_names_a_construction_plane_or_axis_that_agrees_with_the_
         };
         let target = |vector| direction_target(identity, vector);
         assert_eq!(target([0.0, 0.0, 1.0]), (datum.clone(), None));
-        assert_eq!(target([0.0, 0.0, -1.0]), (datum, Some(true)));
-        assert_eq!(
-            target([0.0, 1.0, 0.0]),
-            (PickTarget::Native { within: None }, None)
-        );
+        assert_eq!(target([0.0, 0.0, -1.0]), (datum.clone(), Some(true)));
+        let native = (PickTarget::Native { within: None }, None);
+        assert_eq!(target([0.0, 1.0, 0.0]), native);
+
+        // The frame of the vector is that of the component of the feature.
+        for (z, reversed) in [(1.0, None), (-1.0, Some(true))] {
+            let owned = |owners| owned_direction_target(identity, [0.0, 0.0, z], Some(owners));
+            assert_eq!(owned(["a", "a"]), (datum.clone(), reversed));
+            assert_eq!(owned(["a", "b"]), native);
+        }
     }
 }
 

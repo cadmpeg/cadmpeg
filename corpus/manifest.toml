@@ -4546,6 +4546,18 @@ sha256 = "822584ee8db911e68d9c8d886e97feab21c34c4b2730d5c19e1eebc8cfa9c9b5"
 notes = "CC0 Fusion API save. 40 x 30 x 20 mm box shelled 2 mm inside with the top and bottom faces removed and tangent chaining off."
 
 [[file]]
+filename = "f3d/silhouette_split_turned_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "c782a2dff9f9ddeccc6dd26fbaa80cbab8f6172e2a04023feafcf0922ecb0713"
+notes = "CC0 Fusion API save. Component A, turned 180 degrees about X and moved to (50, 0, 0) mm, with a sphere of r8 mm; a Silhouette Split of the sphere, operation Solid Body, along the Z origin axis of A."
+
+[[file]]
 filename = "f3d/chamfer_two_distances.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

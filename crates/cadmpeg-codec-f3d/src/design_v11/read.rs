@@ -1959,8 +1959,8 @@ impl<'a> Read<'a> {
     /// The pick of the selector at `record` of a direction whose solved vector
     /// is `vector`, and whether the vector points against the picked entity.
     /// `selection` is the one persistent identity of the selector: an origin
-    /// entity, a Work Plane, or a Work Axis, which lies along the vector.
-    /// Another selector is a pick of its record.
+    /// entity, a Work Plane, or a Work Axis of the component that owns `scope`,
+    /// whose frame holds the vector. Another selector is a pick of its record.
     pub(super) fn direction_pick(
         &self,
         scope: &'a DesignParameterScope,
@@ -1974,10 +1974,7 @@ impl<'a> Read<'a> {
             if vector.cross(along).norm() > self.tolerances.angular.get() {
                 return None;
             }
-            // The placement of a component can turn its entities against the
-            // vector, so only the sole component states the opposite sense.
-            let against = vector.dot(along) < 0.0;
-            (!against || self.has_sole_origin(scope)).then_some((target, against.then_some(true)))
+            Some((target, (vector.dot(along) < 0.0).then_some(true)))
         });
         match entity {
             Some((target, reversed)) => (named(target, record), reversed),
@@ -1994,7 +1991,8 @@ impl<'a> Read<'a> {
 
     /// The origin entity, Work Plane, or Work Axis whose persistent identity is
     /// `identity`, and its direction: that of the axis or the normal of the
-    /// plane.
+    /// plane. The entity belongs to the component that owns `scope`, so both
+    /// have one frame.
     fn directed_entity(
         &self,
         scope: &'a DesignParameterScope,
@@ -2019,6 +2017,11 @@ impl<'a> Read<'a> {
             return None;
         }
         let datum = self.scope(scope, u32::try_from(identity).ok()?.checked_add(1)?)?;
+        let has_scope_owner =
+            scope.product_owner.is_some() && scope.product_owner == datum.product_owner;
+        if !has_scope_owner && !self.has_sole_origin(scope) {
+            return None;
+        }
         let along = match datum.kind() {
             DesignFeatureKind::WorkPlane
                 if is_construction_plane_entity(types, stream, identity) =>
