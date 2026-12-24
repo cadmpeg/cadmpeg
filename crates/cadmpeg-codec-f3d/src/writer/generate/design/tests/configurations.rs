@@ -488,7 +488,9 @@ fn a_rewritten_design_holds_the_sketch_that_the_active_configuration_computes() 
     update_f3d_native(&mut decoded, |native| {
         for scope in &mut native.design_parameter_scopes {
             if scope.source_kind_name() == "Sketch" {
-                scope.tail_flags.as_mut().unwrap().suppression = [true, true];
+                let flags = scope.tail_flags.as_mut().unwrap();
+                flags.suppression = [true, true];
+                flags.no_result = true;
             }
         }
         for document in &mut native.design_configurations {
