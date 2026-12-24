@@ -3,22 +3,34 @@ use crate::test_support::{lp_ascii, push_reference_u64};
 use cadmpeg_ir::transform::Transform;
 use std::io::{Cursor, Read, Write};
 
-#[test]
-fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
+const MATRIX: [[f64; 4]; 4] = [
+    [1.0, 0.0, 0.0, 2.0],
+    [0.0, 1.0, 0.0, -3.0],
+    [0.0, 0.0, 1.0, 4.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+type Change = fn(&mut Vec<u8>, usize);
+
+/// A design with one captured Position of two rows, whose type row states
+/// `version`, in a segment with version `base` of the operation base type.
+/// `change` takes the stream that ends with the scope frame, and the offset of
+/// its reference count.
+fn position_member(version: u32, base: u32, change: Change) -> Vec<u8> {
     const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
     const POSITION: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
     const LOCATOR: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
     const PATH: &str = "96CBEA21-17E0-4BCB-BA77-04EA87B47934";
     const TIMELINE: &str = "2F4C1849-1A5A-4F6C-A086-8DD445CBF94B";
     const TIMELINE_BASE: &str = "98542EB9-A4F2-4137-A808-DBB5B3CD6159";
+    const OPERATION_BASE: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
     const OTHER: &str = "00000000-0000-4000-8000-000000000002";
-    let matrix = [
-        [1.0, 0.0, 0.0, 2.0],
-        [0.0, 1.0, 0.0, -3.0],
-        [0.0, 0.0, 1.0, 4.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    let (mut bulk, _, mut types) = crate::test_support::position::fixture(&[Some(matrix), None]);
+    let (mut bulk, scope, mut types) =
+        crate::test_support::position::fixture(&[Some(MATRIX), None]);
+    change(
+        &mut bulk,
+        usize::try_from(scope.reference_count_offset()).unwrap(),
+    );
     let locator_at = bulk.len();
     crate::test_support::position::append_locator_path(
         &mut bulk,
@@ -44,13 +56,14 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
     let meta = crate::test_support::streams_fixture::design_metastream_with_records(
         &[
             (PLACEMENT, "", 2, "Component", &[10]),
-            (POSITION, "", 6, "Fusion", &[500]),
+            (POSITION, "", version, "Fusion", &[500]),
             (OTHER, "", 0, "Fusion", &[]),
             (LOCATOR, "", 5, "Fusion", &[700]),
             (PATH, "", 1, "Fusion", &[701]),
             (OTHER, "", 0, "Fusion", &[702]),
             (OTHER, "", 0, "Fusion", &[703]),
             (TIMELINE, TIMELINE_BASE, 2, "Fusion", &[35]),
+            (OPERATION_BASE, "", base, "Fusion", &[]),
         ],
         &[
             (500, 0),
@@ -80,7 +93,119 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
             .unwrap();
         zip.write_all(&bytes).unwrap();
     }
-    let position_member = zip.finish().unwrap().into_inner();
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each_assumed_frame() {
+    use crate::layout::captured_position_prefix as prefix;
+    use crate::loss::F3dLossCode::{PositionEnvelopeUnparsed, PositionFrameAssumed};
+    let unparsed = PositionEnvelopeUnparsed.kind();
+    let assumed = PositionFrameAssumed.kind();
+    let cases: [(u32, u32, Change, bool, Option<_>); 11] = [
+        (6, 4, |_, _| {}, true, None),
+        // Another class version has no known layout.
+        (3, 4, |_, _| {}, true, Some(&unparsed)),
+        (7, 4, |_, _| {}, true, Some(&unparsed)),
+        // A set flag adds one zero word.
+        (
+            6,
+            4,
+            |bulk, _| {
+                bulk[prefix::ZERO_WORD - 1] = 1;
+                bulk.splice(prefix::ZERO_WORD..prefix::ZERO_WORD, [0; 4]);
+            },
+            true,
+            Some(&assumed),
+        ),
+        // Without its reference count, the record has no scope.
+        (
+            6,
+            4,
+            |bulk, count_at| bulk[count_at] = 0,
+            false,
+            Some(&unparsed),
+        ),
+        // A scope can have an empty reference table without a history state only.
+        (
+            6,
+            4,
+            |bulk, count_at| {
+                bulk[count_at] = 0;
+                bulk.drain(count_at + 4..count_at + 15);
+            },
+            true,
+            None,
+        ),
+        (
+            6,
+            4,
+            |bulk, count_at| {
+                bulk[count_at] = 0;
+                bulk.drain(count_at + 4..count_at + 15);
+                bulk[count_at + 4..count_at + 8].copy_from_slice(&3_u32.to_le_bytes());
+            },
+            false,
+            Some(&unparsed),
+        ),
+        // A row flag is zero or one.
+        (6, 4, |bulk, _| bulk[prefix::LEN] = 2, true, Some(&unparsed)),
+        (
+            6,
+            4,
+            |bulk, _| {
+                let mut joint = 0_u32.to_le_bytes().to_vec();
+                joint.extend(crate::test_support::position::reference(801, false));
+                joint.extend(crate::test_support::position::reference(802, false));
+                joint.extend_from_slice(&2_u32.to_le_bytes());
+                bulk[prefix::JOINT_COUNT] = 1;
+                // The joints follow their count.
+                let joints_at = prefix::JOINT_COUNT + 4;
+                bulk.splice(joints_at..joints_at, joint);
+            },
+            true,
+            Some(&assumed),
+        ),
+        // Base version 1 stores one zero byte before the reference count.
+        (
+            6,
+            1,
+            |bulk, count_at| drop(bulk.drain(count_at - 2..count_at)),
+            true,
+            Some(&assumed),
+        ),
+        (6, 1, |_, _| {}, true, None),
+    ];
+    for (ordinal, (version, base, change, scoped, expected)) in cases.into_iter().enumerate() {
+        let decoded = super::decode(position_member(version, base, change));
+        let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+        assert_eq!(
+            native
+                .design_parameter_scopes
+                .iter()
+                .any(|scope| scope.record_index == 500),
+            scoped,
+            "case {ordinal}"
+        );
+        assert_eq!(
+            decoded
+                .report()
+                .losses
+                .iter()
+                .map(|loss| &loss.code)
+                .filter(|code| [&unparsed, &assumed].contains(code))
+                .collect::<Vec<_>>(),
+            expected.into_iter().collect::<Vec<_>>(),
+            "case {ordinal}"
+        );
+        super::assert_valid(&decoded);
+    }
+}
+
+#[test]
+fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
+    let role = crate::test_support::assembly_fixture::XREF_ROLE;
+    let position_member = position_member(6, 4, |_, _| {});
     let decoded = super::decode(position_member.clone());
     let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
     let scope = native
@@ -106,7 +231,33 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
         panic!("one timeline member");
     };
     assert_eq!(member["value"], feature["id"]);
-    assert_eq!(operation(feature, "native")["kind"], "f3d:Position");
+    let stated = operation(feature, "native");
+    assert_eq!(stated["kind"], "f3d:Position");
+    let [selector, coefficients] = rows(&stated["native_options"]["f3d:row:0"]["value"]) else {
+        panic!("a selector and a matrix: {stated}");
+    };
+    assert_eq!(selector["value"]["value"], 700);
+    assert_eq!(
+        rows(&coefficients["value"])
+            .iter()
+            .map(|value| value["value"]["value"].as_f64().unwrap())
+            .collect::<Vec<_>>(),
+        MATRIX.concat()
+    );
+    assert_eq!(
+        rows(&stated["native_options"]["f3d:row:1"]["value"]).len(),
+        1
+    );
+    let omitted = crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind();
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == omitted
+            && loss
+                .message
+                .contains("2 captured rows only as record numbers")
+            && loss.message.contains("the flags of the scope and its rows")
+            && loss.message.contains("the 0 joints that the scope lists")
+            && loss.message.contains("its 1 referenced records")
+    }));
     let scope_rows = &rows(&wire["native"]["f3d"]["design_parameter_scopes"])
         .iter()
         .find(|row| row["id"] == scope.id.as_str())
@@ -117,7 +268,7 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
     assert_eq!(placed["target"]["value"], 700);
     assert_eq!(
         placed["matrix"]["value"],
-        cadmpeg_core::json!(matrix.concat())
+        cadmpeg_core::json!(MATRIX.concat())
     );
     assert_eq!(identity["target"]["value"], 703);
     assert!(identity["matrix"].is_null());

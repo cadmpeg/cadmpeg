@@ -26,7 +26,7 @@ fn flat_pattern_settings_retain_the_complete_type_table_and_related_headers() {
     let stored = crate::zip_write::file_options(CompressionMethod::Stored);
     let meta_name = "FlatPatternAssetSubType/Design1/MetaStream.dat";
     let bulk_name = "FlatPatternAssetSubType/Design1/BulkStream.dat";
-    for (version, expected_types) in [(2, 3), (1, 0)] {
+    for (version, expected_types) in [(1, 3), (2, 3), (4, 0)] {
         let meta = design_metastream_with_records(
             &[
                 (SETTINGS_GUID, "", version, "Fusion", &[50]),
@@ -66,7 +66,7 @@ fn flat_pattern_settings_retain_the_complete_type_table_and_related_headers() {
             let types = super::decode_types(scan).unwrap();
             assert_eq!(types.len(), expected_types);
             let timelines = super::decode_feature_timelines(scan, &mut Vec::new()).unwrap();
-            if version == 2 {
+            if expected_types != 0 {
                 assert_eq!(timelines.len(), 1);
                 assert_eq!(timelines[0].record_index.get(), 35);
                 assert_eq!(timelines[0].context_record_index.get(), 50);

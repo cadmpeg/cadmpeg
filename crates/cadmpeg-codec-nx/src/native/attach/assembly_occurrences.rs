@@ -13,7 +13,6 @@ use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::transform::Transform;
 
 use crate::decode::ids::IdScope;
 use crate::loss::NxLossCode;
@@ -95,18 +94,6 @@ fn unique_external_filename<'a>(
 
 fn external_document(filename: Option<&str>) -> ExternalDocument {
     filename.map_or_else(ExternalDocument::default, ExternalDocument::path)
-}
-
-/// Rotation rows with the translation divided by the frame weight.
-fn placement_transform(placement: &AssemblyPlacement) -> Result<Transform, CodecError> {
-    let m = placement.matrix;
-    let w = placement.weight;
-    Transform::affine([
-        [m[0], m[1], m[2], m[3] / w],
-        [m[4], m[5], m[6], m[7] / w],
-        [m[8], m[9], m[10], m[11] / w],
-    ])
-    .ok_or_else(|| CodecError::malformed("NX assembly placement transform is not finite"))
 }
 
 fn product_definition_id(scope: &IdScope, key: &str) -> Result<ProductDefinitionId, CodecError> {
@@ -338,11 +325,7 @@ pub(super) fn attach(
             }
         };
         let id = occurrence_id(&scope, &format!("placement-{}", placement.source_offset))?;
-        let mut occurrence = Occurrence::new(
-            id.clone(),
-            definition,
-            Some(placement_transform(placement)?),
-        );
+        let mut occurrence = Occurrence::new(id.clone(), definition, placement.transform());
         occurrence.name = name;
         occurrence.native_ref = native_record_id(placement.id.clone());
         ir.model.occurrences.push(occurrence);

@@ -13,24 +13,20 @@
             "members": [
               {
                 "kind": "feature",
-                "value": "fcstd:design:feature#AdditiveBox"
-              },
-              {
-                "kind": "feature",
                 "value": "fcstd:design:feature#Sketch"
               },
               {
                 "kind": "feature",
                 "value": "fcstd:design:feature#SketchDatumPoint"
+              },
+              {
+                "kind": "feature",
+                "value": "fcstd:design:feature#AdditiveBox"
               }
             ],
             "name": "Body",
             "rollback": {
-              "kind": "before",
-              "value": {
-                "kind": "feature",
-                "value": "fcstd:design:feature#Sketch"
-              }
+              "kind": "end"
             }
           }
         }
@@ -70,17 +66,28 @@
                                   "codec": "fcstd",
                                   "value": {
                                     "kind": "text",
-                                    "value": "SketchDatumPoint.Vertex1"
+                                    "value": "Vertex1"
                                   }
                                 },
                                 "target": {
                                   "kind": "native",
-                                  "value": {}
+                                  "value": {
+                                    "within": {
+                                      "kind": "feature",
+                                      "value": "fcstd:design:feature#SketchDatumPoint"
+                                    }
+                                  }
                                 }
                               }
                             ]
                           }
                         }
+                      },
+                      "role": {
+                        "relation": {
+                          "kind": "coincident"
+                        },
+                        "subject": "whole"
                       }
                     }
                   ],
@@ -2942,20 +2949,7 @@
       },
       "kind": "classified"
     },
-    "losses": [
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.operand-not-transferred",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "feature fcstd:design:feature#AdditiveBox is attached to an object that no design pick restates in a state the feature reads; its support is the native pick of each reference",
-        "severity": "warning"
-      }
-    ],
+    "losses": [],
     "notes": [
       "SchemaVersion=4",
       "FileVersion=1",

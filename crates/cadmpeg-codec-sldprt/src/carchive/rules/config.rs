@@ -621,10 +621,11 @@ pub(crate) fn part_component(r: &mut Reader<'_>) -> Res<V> {
     r.u8()?;
     let n = count(r, "face appearance")?;
     for left in (0..n).rev() {
-        let saved = r.snapshot();
-        let padded = appearance(r, false).and_then(|()| appearance_follows(r, left));
+        let padded = r.attempt(|r| {
+            appearance(r, false)?;
+            appearance_follows(r, left)
+        })?;
         if padded.is_err() {
-            r.restore(saved);
             appearance(r, true)?;
         }
     }
@@ -654,20 +655,17 @@ fn appearance(r: &mut Reader<'_>, unpadded: bool) -> Res<()> {
 /// next entry's flag and its visual-properties body or non-null face pointer,
 /// or the list's closing u32 `0` and zero byte.
 fn appearance_follows(r: &mut Reader<'_>, left: u32) -> Res<()> {
-    let saved = r.snapshot();
-    let follows = if left == 0 {
-        r.expect_zeros(5, "part component u32 0 and zero byte")
-    } else {
-        match r.u32() {
-            Ok(0) if r.pu16(r.p)? != 0 => Ok(()),
-            Ok(0) => Err(bad("face appearance: null face")),
-            Ok(1) => visual_body(r).map(|_| ()),
-            Ok(_) => Err(bad("face appearance flag")),
-            Err(stop) => Err(stop),
+    r.look_ahead(|r| {
+        if left == 0 {
+            return r.expect_zeros(5, "part component u32 0 and zero byte");
         }
-    };
-    r.restore(saved);
-    follows
+        match r.u32()? {
+            0 if r.pu16(r.p)? != 0 => Ok(()),
+            0 => Err(bad("face appearance: null face")),
+            1 => visual_body(r).map(|_| ()),
+            _ => Err(bad("face appearance flag")),
+        }
+    })
 }
 
 /// `gcCurvatureObject_c`: five f64 and a FILETIME.
@@ -805,16 +803,19 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
                 || (class.ends_with("Parameter_c") && parameter_header_at(r, at + 2))
         });
         if declared || unit {
-            let saved = r.snapshot();
-            let outer = std::mem::replace(&mut r.st.part.settings, true);
-            let read = r.ptr(None);
-            r.st.part.settings = outer;
-            if read.is_ok() && r.p <= end {
+            let read = r.attempt(|r| {
+                let outer = std::mem::replace(&mut r.st.part.settings, true);
+                r.ptr(None)?;
+                r.st.part.settings = outer;
+                if r.p > end {
+                    return Err(bad("settings object past the end of its block"));
+                }
+                Ok(())
+            })?;
+            if read.is_ok() {
                 objects += 1;
                 continue;
             }
-            r.restore(saved);
-            r.p = at;
         }
         r.p = at + 1;
     }
