@@ -13,7 +13,6 @@ use crate::layout::sketch_derivation_prefix as prefix_v1;
 use crate::layout::sketch_derivation_prefix_v4 as prefix_v4;
 use crate::layout::sketch_derivation_result_map_prefix as result_map;
 use crate::loss::F3dLossCode;
-use crate::metastream::IndexedRecordOffsets;
 use crate::records::sketch_geometry::SketchDerivation;
 
 use super::meta::DesignPrimaryFrame;
@@ -189,7 +188,6 @@ fn decode_stream(
     let by_index = Frames::new(frames);
     let mut out = Vec::new();
     let mut undecoded = Vec::new();
-    let headers = std::cell::LazyCell::new(|| IndexedRecordOffsets::build(bytes));
     for frame in frames.iter().filter(|frame| {
         frame
             .design_type
@@ -201,12 +199,8 @@ fn decode_stream(
             let index = u32::try_from(frame.entity_id).ok()?;
             let payload = bytes.get(frame.start..frame.member_end)?;
             let parsed = parse_derivation(payload, frame.design_type.version)?;
-            let mut results =
+            let results =
                 parse_result_map(by_index.members(bytes, parsed.result_map, RESULT_MAP_TYPE)?)?;
-            // An index that no indexed header carries names no result.
-            for result in &mut results {
-                *result = result.filter(|index| headers.contains_index(*index));
-            }
             by_index.members(bytes, parsed.sketch, SKETCH_SCOPE_TYPE)?;
             by_index.members(bytes, parsed.source, SOURCE_SELECTION_TYPE)?;
             Some(SketchDerivation {

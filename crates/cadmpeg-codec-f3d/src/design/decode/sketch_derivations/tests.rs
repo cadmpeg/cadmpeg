@@ -105,26 +105,12 @@ fn result_map(results: &[Option<u32>], typed: bool) -> Vec<u8> {
 }
 
 fn stream(form: Form, results: &[Option<u32>]) -> (Vec<u8>, crate::metastream::MetaStream) {
-    let held = results.iter().flatten().copied().collect::<Vec<_>>();
-    stream_holding(form, results, &held)
-}
-
-/// A stream whose result map names `results` and which holds the records
-/// `held` besides the derivation and the records it references.
-fn stream_holding(
-    form: Form,
-    results: &[Option<u32>],
-    held: &[u32],
-) -> (Vec<u8>, crate::metastream::MetaStream) {
     let mut sketch = Vec::new();
     header(&mut sketch, "258", SKETCH);
     let mut source = Vec::new();
     header(&mut source, "259", SOURCE);
     source.extend_from_slice(&0u32.to_le_bytes());
     let mut bytes = Vec::new();
-    for record in held {
-        header(&mut bytes, "260", *record);
-    }
     let mut records = Vec::new();
     for (id, frame) in [
         (SKETCH, sketch),
@@ -227,15 +213,11 @@ fn inline_typed_references_and_a_single_epoch_decode_alike() {
 }
 
 #[test]
-fn an_entry_whose_record_the_stream_does_not_hold_names_no_result() {
-    let (bytes, meta) = stream_holding(
-        Form::new(4, true, 1),
-        &[Some(61), Some(62), None, Some(63)],
-        &[61, 63],
-    );
+fn an_entry_whose_record_the_stream_does_not_hold_keeps_its_index() {
+    let (bytes, meta) = stream(Form::new(4, true, 1), &[Some(61), Some(62), None, Some(63)]);
     let (derivations, losses) = decode(&bytes, &meta);
     assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(derivations[0].results, [Some(61), None, None, Some(63)]);
+    assert_eq!(derivations[0].results, [Some(61), Some(62), None, Some(63)]);
 }
 
 /// A version-4 stream whose item-tail separator is `separator`.
