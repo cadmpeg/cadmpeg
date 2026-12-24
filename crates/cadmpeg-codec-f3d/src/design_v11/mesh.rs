@@ -137,14 +137,14 @@ pub(super) fn mesh(
                     [pick] if matches!(pick.target, PickTarget::Datum { .. })
                 )
             });
+            if flip_is_stated && !picks_datum {
+                source.assume(
+                    F3dLossCode::MeshCutSideAssumed,
+                    "the kept side follows the normal of a cutting plane that is no work plane (MC-10)",
+                );
+            }
             // An identity matrix moves no plane, whichever its convention.
             let plane = if matrix.map(FiniteReal::get) == IDENTITY {
-                if flip_is_stated && !picks_datum {
-                    source.assume(
-                        F3dLossCode::MeshCutSideAssumed,
-                        "the kept side follows the normal of a cutting plane that is no work plane (MC-10)",
-                    );
-                }
                 Some(super::draft::plane(group, "the cutting plane", source))
             } else {
                 native_options.insert(

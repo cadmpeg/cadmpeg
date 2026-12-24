@@ -595,6 +595,7 @@ fn a_moved_cutting_plane_is_no_neutral_plane() {
     matrix[11] = 2.5;
     let stated = plane_cut(0, 1, 0, matrix).stated();
     assert!(stated.marked && stated.lost("the cutting plane, which the stored matrix moves"));
+    assert!(!stated.noted(F3dLossCode::MeshCutSideAssumed));
     let mesh = feature(&stated);
     assert!(matches!(mesh.kind, MeshKind::PlaneCut { plane: None, .. }));
     let Some(NativeOption::List(components)) = option(&mesh.native_options, "f3d:plane_cut_matrix")
@@ -616,9 +617,24 @@ fn a_moved_cutting_plane_is_no_neutral_plane() {
 
 #[test]
 fn the_kept_side_of_a_plane_that_is_no_work_plane_is_assumed() {
-    let mut trim = plane_cut(0, 1, 1, IDENTITY);
-    trim.records.design_parameter_scopes.truncate(1);
-    assert!(trim.stated().noted(F3dLossCode::MeshCutSideAssumed));
+    let mut moved = IDENTITY;
+    moved[11] = 2.5;
+    for (matrix, stands) in [(IDENTITY, true), (moved, false)] {
+        for (side, flip) in [(0, false), (1, true)] {
+            let mut trim = plane_cut(0, 1, side, matrix);
+            trim.records.design_parameter_scopes.truncate(1);
+            let stated = trim.stated();
+            assert!(stated.noted(F3dLossCode::MeshCutSideAssumed));
+            let MeshKind::PlaneCut { plane, cut, .. } = &feature(&stated).kind else {
+                panic!("expected a plane cut")
+            };
+            assert_eq!(plane.is_some(), stands);
+            assert_eq!(*cut, Some(MeshCut::Trim { flip: Some(flip) }));
+        }
+    }
+    let mut unread = plane_cut(0, 1, 2, moved);
+    unread.records.design_parameter_scopes.truncate(1);
+    assert!(!unread.stated().noted(F3dLossCode::MeshCutSideAssumed));
     let mut split = plane_cut(1, 1, 0, IDENTITY);
     split.records.design_parameter_scopes.truncate(1);
     assert!(!split.stated().noted(F3dLossCode::MeshCutSideAssumed));
