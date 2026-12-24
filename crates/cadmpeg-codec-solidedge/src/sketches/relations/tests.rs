@@ -39,6 +39,7 @@ const CLASSES: &[&str] = &[
     "CLSID_JFix2d",
     "CLSID_JFilletCns2d",
     "CLSID_JOffsetCns2d",
+    "CLSID_JDim",
 ];
 
 fn form(name: &str) -> u16 {
@@ -466,4 +467,136 @@ fn fillet_and_offset_constraints_emit_tangent_and_signed_offset() {
         panic!("expected literal offset distance");
     };
     assert!((dist.get() - 5.0).abs() < 1e-6);
+}
+
+fn dim_body(
+    kind: u8,
+    base: usize,
+    operands: &[(u32, u32)],
+    value: f64,
+    total_len: usize,
+) -> Vec<u8> {
+    let mut b = vec![0_u8; total_len - 8];
+    b[0] = kind;
+    put_u32(&mut b, base, u32::try_from(operands.len()).unwrap());
+    for (i, &(entity, selector)) in operands.iter().enumerate() {
+        let entry = base + 4 + i * 38;
+        put_u32(&mut b, entry, entity);
+        put_u32(&mut b, entry + 26, selector);
+    }
+    let val_off = base + 20 + 38 * operands.len();
+    put_f64(&mut b, val_off, value);
+    b
+}
+
+#[test]
+fn dimension_constraints_emit_linear_radial_diameter_and_angle() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::sketch::{DistanceAxis, RadialMeasure};
+
+    let line_len = dim_body(1, 144, &[(200, 1), (200, 2)], 0.01, 466);
+    let par_dist = dim_body(1, 144, &[(200, 0), (202, 0)], 0.02, 466);
+    let kp_dx = dim_body(1, 144, &[(201, 2), (200, 1)], 0.01, 466);
+    let radius = dim_body(2, 140, &[(203, 0)], 0.005, 455);
+    let diam4 = dim_body(4, 140, &[(203, 0)], 0.005, 439);
+    let diam5 = dim_body(5, 144, &[(203, 0)], 0.005, 443);
+    let angle = dim_body(3, 144, &[(200, 0), (204, 0)], FRAC_PI_2, 466);
+    let mismatch = dim_body(2, 140, &[(203, 0)], 0.099, 455);
+
+    let doc = build_doc(
+        &[
+            200, 201, 202, 203, 204, 300, 301, 302, 303, 304, 305, 306, 307,
+        ],
+        vec![
+            (200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.01, 0.0)),
+            (201, "CLSID_JLine2d", line_body(0.01, 0.0, 0.01, 0.02)),
+            (202, "CLSID_JLine2d", line_body(0.0, 0.02, 0.01, 0.02)),
+            (203, "CLSID_JCircle2d", circle_body(0.01, 0.01, 0.005)),
+            (204, "CLSID_JLine2d", line_body(0.0, 0.0, 0.0, 0.01)),
+            (300, "CLSID_JDim", line_len),
+            (301, "CLSID_JDim", par_dist),
+            (302, "CLSID_JDim", kp_dx),
+            (303, "CLSID_JDim", radius),
+            (304, "CLSID_JDim", diam4),
+            (305, "CLSID_JDim", diam5),
+            (306, "CLSID_JDim", angle),
+            (307, "CLSID_JDim", mismatch),
+        ],
+    );
+    let result = decode(doc);
+    assert_checks(&result);
+    assert_eq!(
+        messages(&result, "sketch.relations-unread"),
+        vec!["1 profile member(s) of class CLSID_JDim are not read"]
+    );
+    let rels = &result.ir().design.sketch_constraints;
+    assert_eq!(rels.len(), 7);
+    assert_eq!(
+        rels.iter()
+            .filter(|c| matches!(
+                c.relation,
+                SketchRelation::Distance {
+                    along: Some(DistanceAxis::Aligned),
+                    value: Dimension::Literal(_),
+                    ..
+                }
+            ))
+            .count(),
+        2
+    );
+    assert_eq!(
+        rels.iter()
+            .filter(|c| matches!(
+                c.relation,
+                SketchRelation::Distance {
+                    along: Some(DistanceAxis::Horizontal),
+                    value: Dimension::Literal(_),
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+    assert_eq!(
+        rels.iter()
+            .filter(|c| matches!(
+                c.relation,
+                SketchRelation::Radial {
+                    measure: RadialMeasure::Radius,
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+    assert_eq!(
+        rels.iter()
+            .filter(|c| matches!(
+                c.relation,
+                SketchRelation::Radial {
+                    measure: RadialMeasure::Diameter,
+                    ..
+                }
+            ))
+            .count(),
+        2
+    );
+    for c in rels {
+        if let SketchRelation::Radial {
+            measure: RadialMeasure::Diameter,
+            value: Dimension::Literal(v),
+            ..
+        } = &c.relation
+        {
+            assert!((v.get() - 10.0).abs() < 1e-6);
+        }
+    }
+    assert!(rels.iter().any(|c| matches!(
+        c.relation,
+        SketchRelation::Angle {
+            sector: None,
+            value: Dimension::Literal(a),
+            ..
+        } if (a.get() - FRAC_PI_2).abs() < 1e-6
+    )));
 }

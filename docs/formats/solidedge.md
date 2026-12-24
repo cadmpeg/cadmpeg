@@ -972,6 +972,29 @@ For parallel lines, the signed offset is measured along the source line's left
 normal. For concentric circles or arcs, the signed offset is the source radius
 minus the result radius.
 
+A `CLSID_JDim` profile member stores its dimension kind byte at offset 8:
+
+| Value | Dimension kind |
+| ---: | --- |
+| 1 | linear distance |
+| 2 | radius |
+| 3 | angle between two lines |
+| 4 | diameter (stores the radius value) |
+| 5 | diameter, single-operand extended form (stores the radius value) |
+
+Its operand count `n` is a `u32` at header offset `b` (`144`, `140`, `136`,
+`124`, `120` or `104`). `n` operand entries of 38 bytes follow at `b + 4`:
+
+| Entry offset | Field |
+| ---: | --- |
+| 0 | `u32` identifier of the referenced curve |
+| 26 | `u32` keypoint selector on the curve |
+
+The stored `f64` value follows at `b + 20 + 38 * n`, in metres for linear,
+radius and diameter dimensions, and in radians for angular dimensions. Kinds
+`4` and `5` store the radius value at that offset, so the diameter is twice
+the stored value. Driving and driven status remain open (DR-1099).
+
 Each unread profile member is counted by class in `sketch.relations-unread`.
 A member whose operand is not a stated curve of the same sketch, or whose
 selector or reference direction is outside the settled values, stays unread.

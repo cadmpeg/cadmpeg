@@ -25,6 +25,7 @@ use super::KEYPOINT_CLASS;
 use crate::layout::{align_2d, intersect_2d, keypoint_2d, point_on_2d};
 use crate::psm::{Cluster, Object, TypeTable};
 
+mod dimensions;
 mod geometric;
 
 const POINT_ON_CLASS: &str = "CLSID_JPointOn2d";
@@ -100,6 +101,7 @@ pub(super) struct Keypoints {
     profile: u32,
     sketch: SketchId,
     minted: BTreeMap<(u32, PointKind), SketchEntityId>,
+    coords: BTreeMap<SketchEntityId, (f64, f64)>,
 }
 
 impl Keypoints {
@@ -108,6 +110,32 @@ impl Keypoints {
             profile,
             sketch,
             minted: BTreeMap::new(),
+            coords: BTreeMap::new(),
+        }
+    }
+
+    /// Coordinates in millimetres of a resolved point plan, whether newly
+    /// planned, previously minted, or an existing point entity.
+    pub(super) fn coords(&self, sketch: &SketchContext, plan: &PointPlan) -> Option<(f64, f64)> {
+        match plan {
+            PointPlan::Mint { position, .. } => {
+                let p = position.get();
+                Some((p.u, p.v))
+            }
+            PointPlan::Existing(id) => self.coords.get(id).copied().or_else(|| {
+                sketch.curves.values().find_map(|(cid, curve)| {
+                    if cid != id {
+                        return None;
+                    }
+                    match curve {
+                        PlanarCurve::Point(p) => {
+                            let p = p.get();
+                            Some((p.u, p.v))
+                        }
+                        _ => None,
+                    }
+                })
+            }),
         }
     }
 
@@ -218,6 +246,8 @@ impl Keypoints {
                     ));
                 }
                 self.minted.insert((member, kind), id.clone());
+                let p = position.get();
+                self.coords.insert(id.clone(), (p.u, p.v));
                 Ok(id)
             }
         }
@@ -381,9 +411,17 @@ fn project_member(
         ALIGN_HZ_CLASS => project_align(ctx, sketch, keypoints, object, false, out),
         ALIGN_VT_CLASS => project_align(ctx, sketch, keypoints, object, true, out),
         INTERSECT_CLASS => project_intersect(ctx, sketch, keypoints, object, out),
-        _ => Ok(
-            geometric::project_member(ctx, sketch, keypoints, class, object, out)?.unwrap_or(false),
-        ),
+        _ => {
+            if let Some(done) =
+                geometric::project_member(ctx, sketch, keypoints, class, object, out)?
+            {
+                return Ok(done);
+            }
+            Ok(
+                dimensions::project_member(ctx, sketch, keypoints, class, object, out)?
+                    .unwrap_or(false),
+            )
+        }
     }
 }
 

@@ -584,3 +584,23 @@ sketch coordinate system and place a horizontal constraint; place a collinear
 constraint between two sketch lines; place a symmetric constraint about a
 sketch line; place a chamfer constraint between two lines. Compare the changed
 selector words, reference direction vectors and operand identifiers.
+
+### DR-9971. Sketch dimension angle sectors and remaining dimension kinds
+
+**Question.** Which field encodes the angular sector of a sketch `CLSID_JDim`
+dimension of kind `3`, what does dimension kind `9` measure, and which field
+links a sketch `CLSID_JDim` to a document variable?
+
+**Known.** Section 5.5 defines the operand list and value offset for kinds `1`,
+`2`, `3`, `4` and `5`. Kind `3` stores the displayed angle in radians, which
+can equal the minor, supplementary or reflex angle between the two lines; byte
+11 varies across those cases without a settled bit assignment. Kind `4` on
+`CLSID_JHole2d` and kind `9` stay unread. Driving and driven state stay open
+in DR-1099. No settled offset links a profile `CLSID_JDim` value to a
+`Double Value Object`.
+
+**Need.** Save a base sketch with two intersecting lines and one circle. Save
+one variant for each angular sector placement (minor, supplementary and reflex)
+without moving the lines. Save a copy that links the linear dimension to a
+named document variable and change the variable value. Compare the header
+bytes, operand entries and referencing variable records.

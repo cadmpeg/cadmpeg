@@ -427,6 +427,26 @@ pub(crate) mod offset_cns_2d {
     pub(crate) const COUNT: usize = 8;
 }
 
+/// Byte offsets for the `sketch_dim_header` record.
+///
+/// Spec §5.5. Record length 9 B.
+pub(crate) mod sketch_dim_header {
+    /// Offset of `kind` (`u8`). Spec §5.5.
+    pub(crate) const KIND: usize = 8;
+}
+
+/// Byte offsets for the `sketch_dim_operand` record.
+///
+/// Spec §5.5. Record length 38 B.
+pub(crate) mod sketch_dim_operand {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 38;
+    /// Offset of `entity` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const ENTITY: usize = 0;
+    /// Offset of `selector` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SELECTOR: usize = 26;
+}
+
 /// Byte offsets for the `double_value` record.
 ///
 /// Spec §6.1. Record length 16 B.

@@ -537,6 +537,38 @@ Unstated regions:
 
 - `0..8` (8 B): The object frame (§3.1).
 
+## `sketch_dim_header`
+
+Spec §5.5 · layout: byte offsets · size: 9 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 1 | `kind` | `u8` | little | spec | stores its dimension kind byte at offset 8: |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+
+## `sketch_dim_operand`
+
+Spec §5.5 · layout: byte offsets · size: 38 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `entity` | `u32` | little | spec | \| 0 \| `u32` identifier of the referenced curve \| |
+| 26 | 4 | `selector` | `u32` | little | spec | \| 26 \| `u32` keypoint selector on the curve \| |
+
+Unstated regions:
+
+- `4..26` (22 B): Type code, curve parameter and sub-indices before the selector.
+- `30..38` (8 B): Trailing words in the operand entry.
+
 ## `double_value`
 
 Spec §6.1 · layout: byte offsets · size: 16 B
