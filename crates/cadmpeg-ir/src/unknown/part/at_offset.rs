@@ -23,7 +23,9 @@ pub struct PartsAtOffset<'a> {
 /// One part of [`PartsAtOffset`], not yet given up.
 #[derive(Debug)]
 pub struct FailedPart<'a> {
+    /// The longest bytes and all statements of the failures.
     pub part: Part<'a>,
+    /// Unreadable where one of the failures is.
     pub cause: Cause,
     whys: Vec<String>,
 }
