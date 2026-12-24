@@ -889,6 +889,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) end_specs: Vec<WalkedEndSpec>,
     /// The modeled threads read, in stream order.
     pub(crate) threads: Vec<WalkedThread>,
+    /// The name of each flat pattern read and the list of its fixed face, in
+    /// stream order.
+    pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
     /// Where the body of each `moThinSpec_c` object read starts, and its wall type, in stream
     /// order.
     pub(crate) thin_walls: Vec<(usize, u32)>,
@@ -1097,6 +1100,7 @@ pub(crate) struct Snapshot {
     end_specs: usize,
     edge_refs: usize,
     threads: usize,
+    flat_faces: usize,
     thin_walls: usize,
     chamfers: usize,
     mesh_sources: usize,
@@ -1172,6 +1176,7 @@ impl<'b> Reader<'b> {
             end_specs: Vec::new(),
             edge_refs: Vec::new(),
             threads: Vec::new(),
+            flat_faces: Vec::new(),
             thin_walls: Vec::new(),
             chamfers: Vec::new(),
             mesh_sources: Vec::new(),
@@ -1296,6 +1301,7 @@ impl<'b> Reader<'b> {
             end_specs: self.end_specs.len(),
             edge_refs: self.edge_refs.len(),
             threads: self.threads.len(),
+            flat_faces: self.flat_faces.len(),
             thin_walls: self.thin_walls.len(),
             chamfers: self.chamfers.len(),
             mesh_sources: self.mesh_sources.len(),
@@ -1360,6 +1366,7 @@ impl<'b> Reader<'b> {
         self.end_specs.truncate(snapshot.end_specs);
         self.edge_refs.truncate(snapshot.edge_refs);
         self.threads.truncate(snapshot.threads);
+        self.flat_faces.truncate(snapshot.flat_faces);
         self.thin_walls.truncate(snapshot.thin_walls);
         self.chamfers.truncate(snapshot.chamfers);
         self.mesh_sources.truncate(snapshot.mesh_sources);

@@ -159,3 +159,14 @@ fn a_mirror_plane_requires_one_walked_mirror_of_the_name() {
     assert_eq!(exact.mirror_plane("lane", "B"), None);
     assert_eq!(exact.mirror_plane("other", "A"), None);
 }
+
+#[test]
+fn a_flat_pattern_gives_the_one_face_that_its_objects_name() {
+    let mut exact = ExactProfiles::default();
+    let face = |name: &str, producer| (name.to_owned(), vec![40, producer, 7, 0, 0, 0]);
+    let faces = vec![face("A", 5), face("A", 5), face("B", 6), face("B", 7)];
+    exact.insert_flat_faces("lane", faces);
+    assert_eq!(exact.flat_face("lane", "A"), Some(&vec![40, 5, 7, 0, 0, 0]));
+    assert_eq!(exact.flat_face("lane", "B"), None);
+    assert_eq!(exact.flat_face("other", "A"), None);
+}
