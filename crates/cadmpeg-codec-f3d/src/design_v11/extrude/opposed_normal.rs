@@ -54,18 +54,18 @@ pub(super) fn direction(
     }
 }
 
-/// Whether the two directions of the extent give different results. The targets
-/// of two sides state both ends.
+/// Whether the two directions of the extent give different results that no
+/// target states. The place of a target gives or confirms the direction of its
+/// extent, or `feature.extrude-target-direction-assumed` names the assumption.
 fn directed(prologue: DesignExtrudePrologue) -> bool {
-    !matches!(
+    matches!(
         prologue.extent(),
-        Some(
-            DesignExtrudeExtent::SymmetricDistance
-                | DesignExtrudeExtent::SymmetricThroughAll
-                | DesignExtrudeExtent::TwoSidedThroughAll
-                | DesignExtrudeExtent::TwoSidedToTargetsOptionZero
-                | DesignExtrudeExtent::TwoSidedToTargetsOptionTwo
-                | DesignExtrudeExtent::TwoSidedToFaces
+        None | Some(
+            DesignExtrudeExtent::OneSidedDistance
+                | DesignExtrudeExtent::OneSidedThroughNext
+                | DesignExtrudeExtent::OneSidedThroughAll
+                | DesignExtrudeExtent::TwoSidedDistance
+                | DesignExtrudeExtent::TwoSidedDistanceThroughAll
         )
     )
 }

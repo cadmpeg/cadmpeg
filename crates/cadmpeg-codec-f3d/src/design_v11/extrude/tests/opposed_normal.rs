@@ -66,6 +66,20 @@ fn an_undecided_side_keeps_the_sketch_normal_and_is_charged() {
 }
 
 #[test]
+fn a_target_plane_states_the_direction_against_an_opposed_normal() {
+    let form = to(DesignExtrudeExtent::OneSidedToFace);
+    let ahead = over_face(form, UP, false).groups([end(1, 120, 121)]);
+    let stated = opposed(ahead, None).stated();
+    let target = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
+    assert_eq!(reversed(&stated), Some(false));
+    assert!(!stated.noted(OPPOSED) && !stated.noted(target));
+    // Without a target, the code of the target direction alone names the
+    // assumption.
+    let stated = opposed(document(form), None).stated();
+    assert!(!stated.noted(OPPOSED) && stated.noted(target));
+}
+
+#[test]
 fn an_offset_start_keeps_its_place_when_the_caps_turn_the_direction() {
     let form = Form {
         start: DesignExtrudeStart::OffsetProfilePlane,
