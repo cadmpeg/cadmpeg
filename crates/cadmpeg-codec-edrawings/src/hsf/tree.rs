@@ -704,12 +704,12 @@ impl<'a> TreeBuilder<'a> {
                 region,
             } => {
                 if let Some(Frame::Reopen(id)) = self.stack.last().copied() {
-                    if self.tree.objects.contains_key(&id) || self.tree.texts.contains_key(&id) {
-                        self.tree.duplicate_objects.push((id, span));
-                    } else if self.tree.texts.len() < MAX_OBJECTS {
-                        self.tree.texts.insert(id, decode_text(encoding, text));
-                    } else {
-                        return Err("text object count exceeds the cap");
+                    if !self.tree.objects.contains_key(&id) && !self.tree.texts.contains_key(&id) {
+                        if self.tree.texts.len() < MAX_OBJECTS {
+                            self.tree.texts.insert(id, decode_text(encoding, text));
+                        } else {
+                            return Err("text object count exceeds the cap");
+                        }
                     }
                 }
                 self.push_record(
