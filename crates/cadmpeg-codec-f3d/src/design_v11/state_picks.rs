@@ -1879,6 +1879,20 @@ impl<'a> OperandSlots<'a> {
             }
         }
 
+        for operation in &records.design_surface_trim_operations {
+            let Some(stream) = native_stream(&operation.id) else {
+                continue;
+            };
+            for piece in &operation.removed_pieces {
+                if let Some(partition) = piece.partition {
+                    let key = (stream, operation.scope_record_index, piece.record_index);
+                    faces
+                        .entry(key)
+                        .or_insert(Some((vec![partition.face_slot], false)));
+                }
+            }
+        }
+
         let mut group_faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
         let mut group_edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
         let mut group_selected: HashMap<OperandKey<'a>, GroupSelected> = HashMap::new();
