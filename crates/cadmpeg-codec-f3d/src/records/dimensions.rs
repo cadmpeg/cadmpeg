@@ -97,6 +97,10 @@ pub(crate) struct DesignRecipeReference {
     pub(crate) token: String,
     #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
     pub(crate) token_integer: u32,
+    /// The word after the Design references, which separates names with one
+    /// token and the same references. A packed name stores none.
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub(crate) discriminator: u32,
     /// Byte offset of the token bytes.
     pub(crate) token_offset: u64,
     /// Persistent Design reference paired with `token`.
@@ -153,6 +157,28 @@ pub(crate) fn reference_lanes(
         }
     }
     lanes
+}
+
+/// Whether a name of the recipe prefix `references` stores a nonzero
+/// discriminator.
+pub(crate) fn stores_discriminator(references: &[DesignRecipeReference]) -> bool {
+    references
+        .iter()
+        .any(|reference| reference.discriminator != 0)
+}
+
+/// Whether the recipe prefix `references` selects nothing: it holds no name,
+/// or it stores a nonzero discriminator and none of its names joins a face or
+/// an edge.
+pub(crate) fn names_nothing(references: &[DesignRecipeReference]) -> bool {
+    references.is_empty()
+        || stores_discriminator(references)
+            && references.iter().all(|reference| {
+                reference.candidate_faces.is_empty()
+                    && reference.candidate_edges.is_empty()
+                    && reference.alternate_selector_faces.is_empty()
+                    && reference.alternate_selector_edges.is_empty()
+            })
 }
 
 impl DesignRecipeReference {

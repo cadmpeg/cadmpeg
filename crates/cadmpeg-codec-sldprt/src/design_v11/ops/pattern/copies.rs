@@ -13,7 +13,6 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use crate::brep::attrib::NativeIdentity;
-use crate::design_v11::ops::axis_of_surface;
 
 #[cfg(test)]
 mod tests;
@@ -221,8 +220,8 @@ pub(super) fn unstated_axis(
         let Some(lines) = members
             .iter()
             .map(|face| {
-                let (point, axis) = axis_of_surface(groups.surface_of.get(face)?)?;
-                Some((point, *axis.as_raw()))
+                let (point, axis) = groups.surface_of.get(face)?.revolution_axis()?;
+                Some((point.get(), *axis.as_raw()))
             })
             .collect::<Option<Vec<_>>>()
         else {
@@ -297,20 +296,11 @@ fn turn_sense(
 /// around that line: the axis point of a cylinder, cone or torus whose axis
 /// is parallel to the direction, or the centre of a sphere.
 fn centre(surface: &SolvedSurfaceGeometry, direction: Vector3) -> Option<Point3> {
-    let parallel = |axis: Vector3| axis.cross(direction).norm() < EPS_PARALLEL_SINE;
-    match surface {
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            parallel(*cylinder.frame().axis().as_raw()).then(|| cylinder.origin().get())
-        }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            parallel(*cone.frame().axis().as_raw()).then(|| cone.origin().get())
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            parallel(*torus.frame().axis().as_raw()).then(|| torus.center().get())
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => Some(sphere.center().get()),
-        _ => None,
+    if let SolvedSurfaceGeometry::Sphere(sphere) = surface {
+        return Some(sphere.center().get());
     }
+    let (point, axis) = surface.revolution_axis()?;
+    (axis.as_raw().cross(direction).norm() < EPS_PARALLEL_SINE).then(|| point.get())
 }
 
 /// The centre of the circle that `points`, seen along the unit `direction`,
