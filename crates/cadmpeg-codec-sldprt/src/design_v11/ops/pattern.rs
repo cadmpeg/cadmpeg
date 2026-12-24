@@ -81,6 +81,10 @@ fn length(value: f64) -> Option<Length> {
 /// The dimension of a circular pattern that holds the angle between
 /// neighbouring instances.
 const CIRCULAR_STEP: &str = "D2";
+/// The dimensions of a circular pattern of two directions: the count and the
+/// angle between neighbouring instances of the first, then of the second,
+/// which turns against the first. Each count includes the seed.
+const CIRCULAR_ARMS: [[&str; 2]; 2] = [["D1", CIRCULAR_STEP], ["D4", "D5"]];
 
 fn count(value: f64) -> Option<u32> {
     truncate_f64_to_u32(value).filter(|count| *count > 0 && f64::from(*count) == value)
@@ -460,6 +464,14 @@ impl Reader<'_> {
             Some(segment) => on_segment(axis, Relation::Coincident, segment, Some(false)),
             None => axis,
         };
+        if let Some(angular) = self.circular_arms() {
+            return PatternLayout::Circular(CircularLayout {
+                axis,
+                angular,
+                radial: None,
+                orientation: None,
+            });
+        }
         let dimensions = self.dimensions();
         let held = |holds: &dyn Fn(&str) -> bool| {
             let names = dimensions.iter().copied();
@@ -528,6 +540,27 @@ impl Reader<'_> {
             angular: run(spacing),
             radial: None,
             orientation: None,
+        })
+    }
+
+    /// The run of a circular pattern whose dimensions state two directions.
+    fn circular_arms(&mut self) -> Option<PatternRun<Angle>> {
+        let states = CIRCULAR_ARMS.iter().all(|[number, step]| {
+            let number = self.value(number, &ValueKind::Integer, count);
+            let step = self.value(step, &ANGLE, Angle::new);
+            number.is_some_and(|value| value.0.is_some())
+                && step.is_some_and(|value| value.0.is_some())
+        });
+        if !states {
+            return None;
+        }
+        let [first, second] = CIRCULAR_ARMS.map(|[number, step]| Spacing::Pitch {
+            count: self.count(number),
+            pitch: self.named_size(step, &ANGLE, Angle::new),
+        });
+        Some(PatternRun {
+            sides: Some(RunSides::Reverse(Box::new(second))),
+            ..run(first)
         })
     }
 

@@ -5670,18 +5670,49 @@ parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/mesh_operations/separate
 note = "Relative origin is the first byte after the complete counted body-reference run. The source reference in this fixed-width form is eleven bytes."
 
 [[record.field]]
-name = "selector"
+name = "multiple_bodies"
 offset = 0
-type = "u32"
+type = "u8"
 source = "spec"
-anchor = "a u32 selector at relative offset 0"
+anchor = "the Multiple Bodies byte at relative offset 0"
 
 [[record.field]]
-name = "raw_lane"
-offset = 4
-type = "bytes[8]"
+name = "keep_body"
+offset = 1
+type = "u8"
 source = "spec"
-anchor = "an eight-byte raw lane at relative offset 4"
+anchor = "the Keep Body byte at 1"
+
+[[record.field]]
+name = "separation"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "a u32 separation type at 2"
+
+[[record.field]]
+name = "output_geometry"
+offset = 6
+type = "u8"
+value = 0
+source = "spec"
+anchor = "a null output-geometry reference at 6"
+
+[[record.field]]
+name = "input_geometry"
+offset = 7
+type = "u8"
+value = 0
+source = "spec"
+anchor = "a null input-geometry reference at 7"
+
+[[record.field]]
+name = "zero"
+offset = 8
+type = "u32"
+value = 0
+source = "spec"
+anchor = "a zero u32 at 8"
 
 [[record.field]]
 name = "source_group"
