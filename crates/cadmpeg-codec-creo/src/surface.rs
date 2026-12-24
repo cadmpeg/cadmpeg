@@ -962,6 +962,38 @@ impl PositionalCylinderFrame {
     pub(crate) fn length(&self) -> Option<PositiveLength> {
         self.length
     }
+
+    /// The model box of the patch with these angular and axial bounds: for each
+    /// axis, its least and its greatest coordinate.
+    fn patch_box(&self, [angular, axial]: [[f64; 2]; 2]) -> [[f64; 2]; 3] {
+        let origin = self.frame.origin();
+        let axis = self.frame.axis();
+        let u = self.frame.ref_direction();
+        let v = <[f64; 3]>::from(Vector3::from(axis).cross(Vector3::from(u)));
+        let radius = self.radius.get();
+        let lower = angular[0].rem_euclid(std::f64::consts::TAU);
+        let upper = lower + angular[1] - angular[0];
+        std::array::from_fn(|i| {
+            let extreme = v[i].atan2(u[i]);
+            let inner = [extreme, extreme + std::f64::consts::PI]
+                .map(|angle| lower + (angle - lower).rem_euclid(std::f64::consts::TAU))
+                .into_iter()
+                .filter(|angle| *angle <= upper + EPS_INLINE_WITNESS);
+            let (least, greatest) = [lower, upper]
+                .into_iter()
+                .chain(inner)
+                .map(|angle| radius * (u[i] * angle.cos() + v[i] * angle.sin()))
+                .fold(
+                    (f64::INFINITY, f64::NEG_INFINITY),
+                    |(least, greatest), at| (least.min(at), greatest.max(at)),
+                );
+            let heights = axial.map(|height| axis[i] * height);
+            [
+                origin[i] + least + heights[0].min(heights[1]),
+                origin[i] + greatest + heights[0].max(heights[1]),
+            ]
+        })
+    }
 }
 
 /// Complete model-space carrier decoded from a positional cone row.

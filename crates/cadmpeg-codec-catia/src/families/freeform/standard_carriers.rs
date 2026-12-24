@@ -400,15 +400,10 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
                     cadmpeg_ir::Exactness::Derived,
                 )?;
                 ctx.charge_entities(1, "admit CATIA journal procedural offset")?;
-                ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-                    construction.clone(),
-                    definition,
-                    None,
-                ));
-                surface.geometry = SurfaceGeometry::Procedural {
-                    construction,
-                    cache: Some(solved),
-                };
+                let procedural = ProceduralSurface::new(construction, definition, None);
+                surface.geometry = SurfaceGeometry::Solved(solved);
+                surface.attach(&procedural).map_err(CodecError::malformed)?;
+                ir.geometry.procedural_surfaces.push(procedural);
                 annotations.derived(&surface.id, "geometry")?;
             }
             ResolvedJournalSurface::Extrusion {
@@ -496,15 +491,10 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
                     },
                 )?;
                 ctx.charge_entities(1, "admit CATIA journal procedural extrusion")?;
-                ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-                    construction.clone(),
-                    definition,
-                    record_bounds,
-                ));
-                surface.geometry = SurfaceGeometry::Procedural {
-                    construction,
-                    cache: Some(SolvedSurfaceGeometry::Nurbs(solved)),
-                };
+                let procedural = ProceduralSurface::new(construction, definition, record_bounds);
+                surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(solved));
+                surface.attach(&procedural).map_err(CodecError::malformed)?;
+                ir.geometry.procedural_surfaces.push(procedural);
                 annotations.derived(&surface.id, "geometry")?;
             }
         }
@@ -572,12 +562,9 @@ impl CarrierTables {
         let b2_cylinders = b2_cylinders_from_records(data, records)
             .map(|cylinder| (cylinder.pos, cylinder))
             .collect();
-        let mut b2_cones: HashMap<_, _> = b2_cones_from_records(data, records)
+        let b2_cones = b2_cones_from_records(data, records)
             .map(|cone| (cone.pos, cone))
             .collect();
-        for (cone, _) in crate::families::b2::records::owned_cone_charts(data, records) {
-            b2_cones.entry(cone.pos).or_insert(cone);
-        }
         let b2_spheres = b2_spheres_from_records(data, records)
             .map(|sphere| (sphere.pos, sphere))
             .collect();
@@ -1032,7 +1019,7 @@ impl<'a> CarrierResolver<'a> {
                 .get(&carrier.byte_offset())
                 .and_then(|cone| match b2_cone_geometry(cone) {
                     SurfaceGeometry::Solved(solved) => {
-                        Some((solved, ConsolidatedCarrierChart::cone(cone)))
+                        Some((solved, ConsolidatedCarrierChart::Cone { cone }))
                     }
                     SurfaceGeometry::Procedural { .. } => None,
                 })),
@@ -1188,24 +1175,16 @@ impl<'a> CarrierResolver<'a> {
                 )
             }
             other => {
-                let Some(shifted) = offset_analytic_surface(other, distance) else {
-                    return Ok(None);
-                };
-                let chart = match (base_chart, other) {
-                    (
-                        ConsolidatedCarrierChart::Cone { cone, axial_shift },
-                        SolvedSurfaceGeometry::Cone(base),
-                    ) => {
-                        // The offset moves the apex, and a point moves along its normal.
-                        let (sine, cosine) = base.half_angle().get().sin_cos();
-                        ConsolidatedCarrierChart::Cone {
-                            cone,
-                            axial_shift: axial_shift + distance * cosine * cosine / sine,
-                        }
+                let offset = match other.analytic_offset(distance) {
+                    Some(offset) => offset,
+                    // An elliptical cone, or an offset through the apex of a
+                    // cone, has only the construction to state the offset.
+                    None if matches!(other, SolvedSurfaceGeometry::Cone(_)) => {
+                        SolvedSurfaceGeometry::Unknown { record: None }
                     }
-                    (chart, _) => chart,
+                    None => return Ok(None),
                 };
-                (shifted, None, chart)
+                (offset, None, base_chart)
             }
         };
         Ok(Some((
@@ -2263,88 +2242,6 @@ fn decode_u32_jet_pcurve_payload(
     Some((support_ref, pcurve, range))
 }
 
-/// Offset an analytic surface along its unit normal by signed `distance`.
-pub(in crate::families) fn offset_analytic_surface(
-    base: &SolvedSurfaceGeometry,
-    distance: f64,
-) -> Option<SolvedSurfaceGeometry> {
-    if !distance.is_finite() {
-        return None;
-    }
-    match base {
-        SolvedSurfaceGeometry::Plane(plane) => {
-            let axis = *plane.frame().axis().as_raw();
-            let origin = FinitePoint3::new(plane.origin().get().translated(axis, distance))?;
-            Some(SolvedSurfaceGeometry::Plane(PlaneSurface::new(
-                origin,
-                *plane.frame(),
-            )))
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            let radius =
-                cadmpeg_ir::scalar::PositiveLength::new(cylinder.radius().get() + distance)?;
-            Some(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::new(
-                    cylinder.origin(),
-                    *cylinder.frame(),
-                    radius,
-                ),
-            ))
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => {
-            if sphere.radius().get() <= 0.0 {
-                return None;
-            }
-            let radius = cadmpeg_ir::scalar::PositiveLength::new(sphere.radius().get() + distance)?;
-            Some(SolvedSurfaceGeometry::Sphere(
-                cadmpeg_ir::geometry::analytic::SphereSurface::new(
-                    sphere.center(),
-                    *sphere.frame(),
-                    cadmpeg_ir::scalar::NonZeroLength::from(radius),
-                ),
-            ))
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            if torus.minor_radius().get() <= 0.0 {
-                return None;
-            }
-            let minor =
-                cadmpeg_ir::scalar::PositiveLength::new(torus.minor_radius().get() + distance)?;
-            Some(SolvedSurfaceGeometry::Torus(
-                cadmpeg_ir::geometry::analytic::TorusSurface::new(
-                    torus.center(),
-                    *torus.frame(),
-                    torus.major_radius(),
-                    cadmpeg_ir::scalar::NonZeroLength::from(minor),
-                ),
-            ))
-        }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            const CONE_OFFSET_EXACT_TOLERANCE: f64 = 1.0e-12;
-            if (cone.ratio().get() - 1.0).abs() > CONE_OFFSET_EXACT_TOLERANCE {
-                return None;
-            }
-            let sin_half = cone.half_angle().get().sin();
-            if !sin_half.is_finite() || sin_half.abs() <= CONE_OFFSET_EXACT_TOLERANCE {
-                return None;
-            }
-            let shift = -distance / sin_half;
-            let axis = *cone.frame().axis().as_raw();
-            let origin = FinitePoint3::new(cone.origin().get().translated(axis, shift))?;
-            Some(SolvedSurfaceGeometry::Cone(
-                cadmpeg_ir::geometry::analytic::ConeSurface::new(
-                    origin,
-                    *cone.frame(),
-                    cone.radius(),
-                    cone.ratio(),
-                    cone.half_angle(),
-                ),
-            ))
-        }
-        _ => None,
-    }
-}
-
 #[inline(never)]
 fn resolve_b2_plane<'a>(
     data: &'a [u8],
@@ -2508,292 +2405,7 @@ pub(super) fn rolling_ball_form(
     if !u_bounds[0].is_finite() || !u_bounds[1].is_finite() || u_bounds[0] >= u_bounds[1] {
         return None;
     }
-    let fitted = super::owned_patch::surface_fit::rolling(
-        definition,
-        variable_radius,
-        [u_bounds, [0.0, 1.0]],
-    );
-    if variable_radius {
-        return fitted;
-    }
-    fitted
-        .or_else(|| {
-            super::rolling_ball_patch::fit_rectangular_patch(definition, u_bounds)
-                .map(|fit| fit.surface)
-        })
-        .or_else(|| fit_adaptive_rolling_ball_surface(definition, u_bounds))
-}
-
-/// Adaptive degree-(3, 5) local Bézier cell fitter for high-station-count
-/// rolling-ball jets that exceed the fixed cell/station budgets of the
-/// primary fitters.
-fn fit_adaptive_rolling_ball_surface(
-    definition: &cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition,
-    u_bounds: [f64; 2],
-) -> Option<NurbsSurface> {
-    use std::collections::BTreeSet;
-
-    const U_DEG: usize = 3;
-    const V_DEG: usize = 5;
-    const FIT_ERROR_MM: f64 = 0.0002;
-    // resource-cap: MAX_CELLS = 4
-    const MAX_CELLS: usize = 16_384;
-    // resource-cap: MAX_REFINEMENTS = 4
-    const MAX_REFINEMENTS: usize = 12;
-    const INITIAL_MAX_U_SPANS: usize = 32;
-    const HOLDOUTS: [f64; 3] = [0.2, 0.5, 0.8];
-
-    let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::RollingBallJet(jet) =
-        definition
-    else {
-        return None;
-    };
-    let station_knots: Vec<f64> = jet
-        .stations()
-        .iter()
-        .map(|s| s.knot.get())
-        .filter(|&k| k > u_bounds[0] && k < u_bounds[1])
-        .collect();
-
-    let mut u_points = Vec::with_capacity(INITIAL_MAX_U_SPANS + 2);
-    u_points.push(u_bounds[0]);
-    if !station_knots.is_empty() {
-        let step = station_knots.len().div_ceil(INITIAL_MAX_U_SPANS).max(1);
-        for &k in station_knots.iter().step_by(step) {
-            if u_points.last() != Some(&k) {
-                u_points.push(k);
-            }
-        }
-    }
-    if u_points.last() != Some(&u_bounds[1]) {
-        u_points.push(u_bounds[1]);
-    }
-    let mut v_points = vec![0.0_f64, 1.0_f64];
-
-    let eval_pt = |u: f64, v: f64| -> Option<Point3> {
-        eval::rolling_ball_jet_point(definition, u, v)
-            .ok()
-            .map(cadmpeg_ir::units::FinitePoint3::get)
-    };
-    let param = |[a, b]: [f64; 2], f: f64| -> f64 {
-        if f == 0.0 {
-            a
-        } else if f == 1.0 {
-            b
-        } else {
-            (b - a).mul_add(f, a)
-        }
-    };
-    let cubic_row = |[a, b, c, d]: [Point3; 4]| -> [Point3; 4] {
-        let bc = |a: f64, b: f64, c: f64, d: f64| {
-            let r1 = 27.0 * (b - a) - (d - a);
-            let r2 = 27.0 * (c - a) - 8.0 * (d - a);
-            [a + (2.0 * r1 - r2) / 18.0, a + (2.0 * r2 - r1) / 18.0]
-        };
-        let [x1, x2] = bc(a.x, b.x, c.x, d.x);
-        let [y1, y2] = bc(a.y, b.y, c.y, d.y);
-        let [z1, z2] = bc(a.z, b.z, c.z, d.z);
-        [a, Point3::new(x1, y1, z1), Point3::new(x2, y2, z2), d]
-    };
-    let quintic_row = |p: [Point3; 6]| -> [Point3; 6] {
-        // Exact inverse of the degree-5 Bernstein matrix at t = i/5 (i = 0..=5).
-        const INV: [[f64; 6]; 4] = [
-            [-77.0 / 60.0, 5.0, -5.0, 10.0 / 3.0, -5.0 / 4.0, 1.0 / 5.0],
-            [
-                269.0 / 240.0,
-                -145.0 / 24.0,
-                295.0 / 24.0,
-                -115.0 / 12.0,
-                185.0 / 48.0,
-                -77.0 / 120.0,
-            ],
-            [
-                -77.0 / 120.0,
-                185.0 / 48.0,
-                -115.0 / 12.0,
-                295.0 / 24.0,
-                -145.0 / 24.0,
-                269.0 / 240.0,
-            ],
-            [1.0 / 5.0, -5.0 / 4.0, 10.0 / 3.0, -5.0, 5.0, -77.0 / 60.0],
-        ];
-        let blend = |weights: [f64; 6]| -> Point3 {
-            let mut x = 0.0;
-            let mut y = 0.0;
-            let mut z = 0.0;
-            for (pt, w) in p.iter().zip(weights) {
-                x += w * pt.x;
-                y += w * pt.y;
-                z += w * pt.z;
-            }
-            Point3::new(x, y, z)
-        };
-        [
-            p[0],
-            blend(INV[0]),
-            blend(INV[1]),
-            blend(INV[2]),
-            blend(INV[3]),
-            p[5],
-        ]
-    };
-    let lerp = |a: Point3, b: Point3, t: f64| a.translated(b.vector_from(a), t);
-    let eval_cubic = |[a, b, c, d]: [Point3; 4], t: f64| -> Point3 {
-        let [ab, bc, cd] = [lerp(a, b, t), lerp(b, c, t), lerp(c, d, t)];
-        lerp(lerp(ab, bc, t), lerp(bc, cd, t), t)
-    };
-    let eval_quintic = |mut q: [Point3; 6], t: f64| -> Point3 {
-        for r in 1..=5 {
-            for i in 0..=(5 - r) {
-                q[i] = lerp(q[i], q[i + 1], t);
-            }
-        }
-        q[0]
-    };
-    let eval_cell = |poles: &[[Point3; 6]; 4], s: f64, t: f64| -> Point3 {
-        eval_cubic(poles.map(|row| eval_quintic(row, t)), s)
-    };
-    let build_cell = |u: [f64; 2], v: [f64; 2]| -> Option<[[Point3; 6]; 4]> {
-        const U_SITES: [f64; 4] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
-        const V_SITES: [f64; 6] = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0];
-        let mut grid = [[Point3::new(0.0, 0.0, 0.0); 6]; 4];
-        for (row, f) in grid.iter_mut().zip(U_SITES) {
-            for (sample, g) in row.iter_mut().zip(V_SITES) {
-                *sample = eval_pt(param(u, f), param(v, g))?;
-            }
-            *row = quintic_row(*row);
-        }
-        for j in 0..6 {
-            let col = cubic_row(grid.map(|row| row[j]));
-            for (row, pole) in grid.iter_mut().zip(col) {
-                row[j] = pole;
-            }
-        }
-        Some(grid)
-    };
-    let split_knot_for_u = |u0: f64, u1: f64| -> Option<f64> {
-        let mid = u0.midpoint(u1);
-        let lo = station_knots.partition_point(|&k| k <= u0);
-        let hi = station_knots.partition_point(|&k| k < u1);
-        let chosen = if lo < hi {
-            *station_knots[lo..hi]
-                .iter()
-                .min_by(|a, b| (**a - mid).abs().total_cmp(&(**b - mid).abs()))?
-        } else {
-            mid
-        };
-        (chosen > u0 && chosen < u1).then_some(chosen)
-    };
-    let build_axis = |points: &[f64], deg: usize| -> Option<NurbsSurfaceAxis> {
-        let mut knots = Vec::with_capacity(points.len().checked_mul(deg)?.checked_add(2)?);
-        for (i, &t) in points.iter().enumerate() {
-            let mult = deg + usize::from(i == 0 || i + 1 == points.len());
-            knots.extend(std::iter::repeat_n(t, mult));
-        }
-        Some(NurbsSurfaceAxis::new(
-            u32::try_from(deg).ok()?,
-            knots,
-            false,
-        ))
-    };
-
-    for _ in 0..=MAX_REFINEMENTS {
-        let cells = u_points
-            .len()
-            .checked_sub(1)?
-            .checked_mul(v_points.len().checked_sub(1)?)?;
-        if cells == 0 || cells > MAX_CELLS {
-            return None;
-        }
-        let mut u_splits = BTreeSet::new();
-        let mut v_splits = BTreeSet::new();
-        let mut rows = Vec::new();
-        for (i, u_span) in u_points.windows(2).enumerate() {
-            let u = [u_span[0], u_span[1]];
-            let mut strip: [Vec<Point3>; U_DEG + 1] = std::array::from_fn(|_| Vec::new());
-            let station_mid_s = split_knot_for_u(u[0], u[1])
-                .map(|k| (k - u[0]) / (u[1] - u[0]))
-                .filter(|&s| s > 0.0 && s < 1.0);
-            for (j, v_span) in v_points.windows(2).enumerate() {
-                let v = [v_span[0], v_span[1]];
-                let poles = build_cell(u, v)?;
-                let holds = |s: f64, t: f64| -> Option<bool> {
-                    Some(
-                        eval_pt(param(u, s), param(v, t))?.distance(eval_cell(&poles, s, t))
-                            <= FIT_ERROR_MM,
-                    )
-                };
-                let mut split_u = false;
-                let mut split_v = false;
-                for t in HOLDOUTS {
-                    split_u |= !holds(t, 0.0)? || !holds(t, 1.0)?;
-                    split_v |= !holds(0.0, t)? || !holds(1.0, t)?;
-                }
-                if !split_u {
-                    if let Some(s_mid) = station_mid_s {
-                        split_u |=
-                            !holds(s_mid, 0.0)? || !holds(s_mid, 0.5)? || !holds(s_mid, 1.0)?;
-                    }
-                }
-                if !split_u && !split_v {
-                    for s in HOLDOUTS {
-                        for t in HOLDOUTS {
-                            if !holds(s, t)? {
-                                split_u = true;
-                                split_v = true;
-                            }
-                        }
-                    }
-                }
-                if split_u {
-                    u_splits.insert(i);
-                }
-                if split_v {
-                    v_splits.insert(j);
-                }
-                for (row, segment) in strip.iter_mut().zip(poles) {
-                    row.extend(segment.into_iter().skip(usize::from(j != 0)));
-                }
-            }
-            rows.extend(strip.into_iter().skip(usize::from(i != 0)));
-        }
-        if u_splits.is_empty() && v_splits.is_empty() {
-            return NurbsSurface::new(
-                build_axis(&u_points, U_DEG)?,
-                build_axis(&v_points, V_DEG)?,
-                NurbsPoleGrid::Polynomial { rows },
-                false,
-            )
-            .ok();
-        }
-        if !u_splits.is_empty() {
-            let mut next_u = Vec::with_capacity(u_points.len() + u_splits.len());
-            for (i, span) in u_points.windows(2).enumerate() {
-                next_u.push(span[0]);
-                if u_splits.contains(&i) {
-                    next_u.push(split_knot_for_u(span[0], span[1])?);
-                }
-            }
-            next_u.push(*u_points.last()?);
-            u_points = next_u;
-        }
-        if !v_splits.is_empty() {
-            let mut next_v = Vec::with_capacity(v_points.len() + v_splits.len());
-            for (j, span) in v_points.windows(2).enumerate() {
-                next_v.push(span[0]);
-                if v_splits.contains(&j) {
-                    let mid = span[0].midpoint(span[1]);
-                    if mid <= span[0] || mid >= span[1] {
-                        return None;
-                    }
-                    next_v.push(mid);
-                }
-            }
-            next_v.push(*v_points.last()?);
-            v_points = next_v;
-        }
-    }
-    None
+    super::owned_patch::surface_fit::rolling(definition, variable_radius, [u_bounds, [0.0, 1.0]])
 }
 
 /// Read the sites of a `u32le` rolling-ball jet, and the stored V at the second

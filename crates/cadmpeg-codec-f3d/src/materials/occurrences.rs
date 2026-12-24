@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{AppearanceBinding, AppearancePrecedence, AppearanceTarget};
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::ids::{AppearanceId, BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::references::InstanceTarget;
@@ -812,14 +812,9 @@ pub(crate) fn bind(
 }
 
 fn occurrence_path(path: &[&OccurrenceId]) -> OccurrencePath {
-    OccurrencePath(
-        path.iter()
-            .map(|occurrence| PathStep {
-                occurrence: StepRef::Occurrence((*occurrence).clone()),
-                configuration: None,
-            })
-            .collect(),
-    )
+    path.iter()
+        .map(|occurrence| (*occurrence).clone())
+        .collect()
 }
 
 #[cfg(test)]

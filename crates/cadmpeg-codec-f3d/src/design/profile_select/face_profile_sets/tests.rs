@@ -30,7 +30,7 @@ use super::{
     face_vertex_rings, member_order, reaches_a_cap, side_is_stated, CapReading, CapSearch,
     DeletedFaces, FaceProfileSetResolution, PassedOver, SearchLimits,
 };
-use crate::design::profile_select::cap_regions::{face_cap, PlaneFrame};
+use crate::design::profile_select::cap_regions::{face_cap, HistoricalTopologyIndex, PlaneFrame};
 
 const TOLERANCE: f64 = 1e-6;
 const LIMITS: SearchLimits = SearchLimits {
@@ -1829,8 +1829,9 @@ fn an_unreadable_face_with_a_caps_concave_outline_reaches_it() {
         .topology;
     let frame =
         PlaneFrame::of_plane(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)).unwrap();
-    let caps = [face_cap(&frame, &topology, 10, TOLERANCE).unwrap()];
-    let rings = |face| face_vertex_rings(&frame, &topology, face).unwrap();
+    let index = HistoricalTopologyIndex::new(&topology);
+    let caps = [face_cap(&frame, &index, 10, TOLERANCE).unwrap()];
+    let rings = |face| face_vertex_rings(&frame, &index, face).unwrap();
     assert!(reaches_a_cap(&rings(11), &caps, TOLERANCE));
     assert!(!reaches_a_cap(&rings(12), &caps, TOLERANCE));
 }
@@ -1910,7 +1911,13 @@ fn a_face_with_a_point_that_is_not_finite_reaches_a_cap() {
     let topology = capped(2.0);
     let frame =
         PlaneFrame::of_plane(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)).unwrap();
-    let caps = [face_cap(&frame, &topology, 10, TOLERANCE).unwrap()];
+    let caps = [face_cap(
+        &frame,
+        &HistoricalTopologyIndex::new(&topology),
+        10,
+        TOLERANCE,
+    )
+    .unwrap()];
     let far = cadmpeg_ir::math::Point2::new(9.0, 9.0);
     let rings = vec![vec![
         far,

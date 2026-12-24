@@ -36,7 +36,6 @@ use crate::loss::OnshapeLossCode;
 use archive::Bundle;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::codec::Decoded;
-use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
 
 type Mapping<T> = Result<T, String>;
@@ -487,7 +486,6 @@ fn admit_history(ctx: &DecodeContext<'_>, feature: &Value) -> Result<(), Error> 
 
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
-    token: NativeToken,
     root: View<'_>,
     step_decoder: crate::StepDecoder,
     report: &mut Report,
@@ -513,7 +511,12 @@ pub(super) fn read(
     }
     if ctx.container_only() {
         let mut model = Model::from_decoded(empty(ctx, root));
-        report.commit_parts(ctx, &mut model.ir, &mut model.source_fidelity)?;
+        report.notes.extend(GivenUpPart::commit_all(
+            std::mem::take(&mut report.parts),
+            ctx,
+            &mut model.ir,
+            &mut model.source_fidelity,
+        )?);
         return Ok(model);
     }
     let document = manifest.get("document").unwrap_or(&Value::Null);
@@ -531,7 +534,6 @@ pub(super) fn read(
     let mut model = if studio.is_some() {
         let mut session = Session {
             ctx,
-            token,
             bundle: &bundle,
             root,
             step_decoder,
@@ -539,12 +541,17 @@ pub(super) fn read(
         };
         read_studio(&mut session, manifest, "", 0, report)?
     } else {
-        assembly::read(ctx, token, step_decoder, report, &bundle, &mid, manifest)?
+        assembly::read(ctx, step_decoder, report, &bundle, &mid, manifest)?
     };
     report
         .notes
         .extend(bundle.retain_assets(ctx, &mut model.ir)?);
-    report.commit_parts(ctx, &mut model.ir, &mut model.source_fidelity)?;
+    report.notes.extend(GivenUpPart::commit_all(
+        std::mem::take(&mut report.parts),
+        ctx,
+        &mut model.ir,
+        &mut model.source_fidelity,
+    )?);
     let element = studio.or_else(|| assembly::root_element(manifest, elements));
     let document = root_document(manifest, element);
     if let Some(root) = model.ir.state_root_definition(
@@ -568,7 +575,6 @@ pub(super) fn read(
 /// The shared state of one decode across a host studio and its referenced studios.
 struct Session<'s, 'a> {
     ctx: &'s DecodeContext<'a>,
-    token: NativeToken,
     bundle: &'s Bundle<'a>,
     root: View<'a>,
     step_decoder: crate::StepDecoder,
@@ -736,17 +742,28 @@ fn studio_in(
             step_decoder(ctx, source)
         })?;
         match decoded {
-            Ok(decoded) => Some(Model::from_step(
-                decoded,
-                std::str::from_utf8(source.window()).ok().map(str::to_owned),
-            )),
+            Ok(mut decoded) => {
+                if depth > 0 {
+                    let label = assembly::component_label(&step_path);
+                    for loss in &mut decoded.body.losses {
+                        loss.message.insert_str(0, &label);
+                    }
+                }
+                Some(Model::from_step(
+                    decoded,
+                    std::str::from_utf8(source.window()).ok().map(str::to_owned),
+                ))
+            }
             Err(error) if features.is_empty() => return Err(error.into()),
             Err(error) => {
                 report.give_up(
                     ctx,
                     bundle,
                     &step_path,
-                    (archive::cause_of(&error), OnshapeLossCode::StepUnreadable),
+                    (
+                        Cause::Unreadable.of(&error),
+                        OnshapeLossCode::StepUnreadable,
+                    ),
                     format!("{error}; final geometry is missing"),
                 )?;
                 None
@@ -1256,7 +1273,7 @@ fn studio_in(
         .extend(inputs.sampling_report.into_inner().notes);
     annotate(&mut model, features, &history, &assumed_sides)?;
     if !model.ir.design.features.is_empty() {
-        retain_derived_studios(ctx, session.token, &mut model, &sources)?;
+        retain_derived_studios(ctx, &mut model, &sources)?;
     }
     if depth > 0 {
         model.ir.finalize();
@@ -1266,7 +1283,6 @@ fn studio_in(
 
 fn retain_derived_studios(
     ctx: &DecodeContext<'_>,
-    token: NativeToken,
     model: &mut Model,
     sources: &design::Sources<'_>,
 ) -> Result<(), Error> {
@@ -1286,22 +1302,20 @@ fn retain_derived_studios(
         if !existing_definitions.insert(captured.definition.clone()) {
             continue;
         }
-        let rehome = assembly::Rehome::for_definition(&captured.studio.ir, &captured.definition)?;
-        let rescope = |text: &str| Ok(rehome.map(text));
-        let mut ir = assembly::rescope_cadir(ctx, &captured.studio.ir, &rehome)?;
-        let mut annotations = captured.studio.source_fidelity.annotations.clone();
-        annotations
-            .map_ids(rescope)?
-            .map_err(|e| Error::Decode(e.to_string()))?;
-        assembly::strip_existing_components(
-            token,
-            &mut ir,
-            &mut annotations,
-            &existing_definitions,
-        );
-        for definition in &mut ir.model.product_definitions {
+        let studio = &captured.studio;
+        let mut part = assembly::Rehome::for_definition(&studio.ir, &captured.definition)?.apply(
+            ctx,
+            Decoded {
+                ir: studio.ir.clone(),
+                body: studio.body.clone(),
+                source_fidelity: studio.source_fidelity.clone(),
+            },
+        )?;
+        assembly::strip_existing_components(&mut part, &existing_definitions);
+        for definition in &mut part.ir.model.product_definitions {
             if definition.id == captured.definition {
-                let source_meta = ir
+                let source_meta = part
+                    .ir
                     .source
                     .clone()
                     .or_else(|| model.ir.source.clone())
@@ -1323,22 +1337,13 @@ fn retain_derived_studios(
             }
         }
         existing_definitions.extend(
-            ir.model
+            part.ir
+                .model
                 .product_definitions
                 .iter()
                 .map(|definition| definition.id.clone()),
         );
-        model
-            .source_fidelity
-            .annotations
-            .append(annotations)
-            .map_err(|e| Error::Decode(e.to_string()))?;
-        assembly::merge_design(&mut model.ir.design, ir.design);
-        model
-            .ir
-            .try_append(ir.geometry, ir.model, ir.native, |_| {
-                Ok(Ok::<(), Error>(()))
-            })??;
+        model.append_component(part, Some(&captured.definition))?;
     }
     Ok(())
 }
@@ -1355,17 +1360,14 @@ fn project_design<'a>(
     history: &history::History,
     inputs: &topology::Inputs<'a>,
 ) -> Result<(), Error> {
-    let mut refused = Vec::new();
-    cadmpeg_ir::design::projection::project_layer(
+    let refused = cadmpeg_ir::design::projection::project_layer(
         ctx,
-        "Onshape",
+        &cadmpeg_ir::codec_id!("onshape"),
         ir,
         &mut report.notes,
-        |ir, notes| {
-            refused = design::project(ctx, ir, notes, bar, sources, history, inputs)?;
-            Ok(())
-        },
-    )?;
+        |ir, notes| design::project(ctx, ir, notes, bar, sources, history, inputs),
+    )?
+    .unwrap_or_default();
     let stated = !ir.design.features.is_empty();
     for source in &sources.features {
         if !matches!(source.read, design::Read::Thin(_)) {
@@ -1436,19 +1438,6 @@ impl Report {
             &mut self.parts,
         )
     }
-    /// Commits the given-up members to `ir` and `fidelity`, and pushes
-    /// their give-up losses.
-    fn commit_parts(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        ir: &mut cadmpeg_ir::CadIr,
-        fidelity: &mut cadmpeg_ir::SourceFidelity,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        for part in std::mem::take(&mut self.parts) {
-            self.notes.push(part.commit(ctx, ir, fidelity)?);
-        }
-        Ok(())
-    }
     /// Gives up `record`, the source address of `subject`, for `cause` as
     /// the coded note states.
     fn give_up_as(
@@ -1495,6 +1484,20 @@ impl Model {
             final_step: true,
             ..Self::from_decoded(decoded)
         }
+    }
+    /// Moves the decode of a component, whose `File` definition is `file`,
+    /// into this model.
+    pub(super) fn append_component(
+        &mut self,
+        component: Decoded,
+        file: Option<&cadmpeg_ir::ids::ProductDefinitionId>,
+    ) -> Result<(), Error> {
+        let mut body = component.append_to(&mut self.ir, &mut self.source_fidelity, file)?;
+        self.body.losses.append(&mut body.losses);
+        self.body.notes.append(&mut body.notes);
+        let ledger = &mut self.body.transfer_ledger.entries;
+        ledger.append(&mut body.transfer_ledger.entries);
+        Ok(())
     }
     pub(super) fn into_decoded(self) -> Decoded {
         Decoded {

@@ -5,6 +5,7 @@ use super::super::ScopedExtrudeProfileResolution;
 use super::{placement, profile_region_member, stream_sketch_curve};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::PlanarProfileRef;
+use crate::design::sketch_curves::SketchCurveIndex;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use crate::ids::neutral_sketch_curve_id;
 use crate::record_ids::neutral_sketch_id;
@@ -118,22 +119,28 @@ fn resolve_lines(
         native_ref: None,
     };
     let mut curves = Vec::new();
-    let mut entities = Vec::new();
-    for (index, (primary, start, end)) in specs.iter().enumerate() {
+    for (index, (primary, ..)) in specs.iter().enumerate() {
         let mut identity = stream_sketch_curve(u32::try_from(index).unwrap() + 100, *primary, 0);
         if index == specs.len() - 1 {
             identity.owner_reference = Some(later.owner);
             identity.tail_marker = later.tail_marker;
         }
-        let entity = SketchEntity::new(
-            neutral_sketch_curve_id(&sketch.id, *primary, 0),
-            sketch.id.clone(),
-            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
-        )
-        .with_native_ref(Some(identity.id.clone()));
         curves.push(identity);
-        entities.push(entity);
     }
+    let index = SketchCurveIndex::new(&curves);
+    let entities = specs
+        .iter()
+        .zip(&curves)
+        .map(|((_, start, end), identity)| {
+            SketchEntity::new(
+                index.entity_id(&sketch.id, identity),
+                sketch.id.clone(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
+            )
+            .with_native_ref(Some(identity.id.clone()))
+        })
+        .collect::<Vec<_>>();
     let profile = operand(rings);
     crate::test_support::with_decode_context(|ctx| {
         let work = ProfileGeometryWork::new();
@@ -175,6 +182,24 @@ fn assumed_loss() -> String {
 #[test]
 fn the_face_with_a_later_curve_is_selected_and_reports_the_assumption() {
     let (selected, losses) = resolve(&[21, 22, 23, 24], Later::default());
+    let Some(PlanarProfileRef::SketchRegions { regions, .. }) = selected else {
+        panic!("sketch regions");
+    };
+    assert_eq!(regions.len(), 1);
+    assert_eq!(losses, vec![assumed_loss()]);
+}
+
+#[test]
+fn the_pieces_of_a_later_curve_are_later() {
+    let specs = [
+        (21, (0.0, 0.0), (2.0, 0.0)),
+        (22, (2.0, 0.0), (2.0, 1.0)),
+        (23, (2.0, 2.0), (0.0, 2.0)),
+        (24, (0.0, 2.0), (0.0, 0.0)),
+        (30, (2.0, 1.0), (2.0, 1.5)),
+        (30, (2.0, 1.5), (2.0, 2.0)),
+    ];
+    let (selected, losses) = resolve_lines(&specs, &[&[21, 22, 23, 24]], Later::default(), None);
     let Some(PlanarProfileRef::SketchRegions { regions, .. }) = selected else {
         panic!("sketch regions");
     };

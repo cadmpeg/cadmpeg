@@ -43,8 +43,7 @@ fn standard_recipe_group_keeps_proven_members_and_unresolved_recipe_identity() {
         &[],
         Some(7),
         None,
-    )
-    .unwrap();
+    );
     let GroupEdges::State {
         state_id: 7,
         slots,

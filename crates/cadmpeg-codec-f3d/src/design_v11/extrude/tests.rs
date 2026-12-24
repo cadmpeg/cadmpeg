@@ -347,6 +347,16 @@ fn an_owned_distance_construction_takes_its_side_from_the_prologue() {
 }
 
 #[test]
+fn a_profile_group_whose_member_does_not_read_is_native_with_its_loss() {
+    let stated = length(document(DISTANCE), "AlongDistance", 8.0).stated();
+    assert!(stated.native("profile"));
+    let [pick] = picks(&extrude(&stated).profile) else {
+        panic!("one pick")
+    };
+    assert_eq!(pick.target, PickTarget::Native { within: None });
+}
+
+#[test]
 fn an_unread_profile_and_distance_are_unread() {
     let stated = Document::new([extrusion(stored(DISTANCE))]).stated();
     assert!(!stated.marked);
@@ -1065,6 +1075,36 @@ fn a_start_on_no_face_is_an_offset_only_before_a_face() {
     }
 }
 
+/// The one group of bodies of a side that goes through all selects no start
+/// face.
+#[test]
+fn a_start_on_no_face_before_a_through_all_side_is_an_offset() {
+    let cut = Form {
+        start: DesignExtrudeStart::FromFace,
+        operation: DesignExtrudeOperation::Cut,
+        ..to(DesignExtrudeExtent::OneSidedThroughAll)
+    };
+    let absent = F3dLossCode::FeatureExtrudeStartFaceAbsentAssumed;
+    let bodies = group(1, 120, &[121], DesignOperandRole::ROLE_0X5);
+    let mut named = group(1, 120, &[121], DesignOperandRole::ROLE_0X5);
+    named.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
+        encoding: DesignExtrudeFaceEncoding::SelectedStart,
+        usage: DesignExtrudeFaceRole::Termination,
+    };
+    let start = faces(1, 120, 121, DesignExtrudeFaceRole::Start);
+    for (held, offset) in [(bodies, true), (named, true), (start, false)] {
+        let document = length(document(cut), "ProfileOffset", 2.0);
+        let stated = document.groups([held]).stated();
+        assert!(!stated.lost("the end faces"));
+        assert_eq!(
+            extrude(&stated).origin == Some(ExtrudeOrigin::Offset(parameter(0))),
+            offset
+        );
+        assert_eq!(charged(&stated, absent), offset);
+        assert_eq!(*limits(&stated).1, Limit::ThroughAll);
+    }
+}
+
 /// A group that does not close before the end faces is the start group where
 /// the profile and the bodies are read. It can else be one of these.
 #[test]
@@ -1168,7 +1208,7 @@ fn a_cut_acts_on_the_members_of_its_body_group() {
     assert_eq!(names(&targets(&stated)), [141]);
 }
 
-/// A join of a solid with the empty state makes a new body.
+/// A join with the empty state makes a new body.
 #[test]
 fn the_first_join_makes_a_new_body() {
     let join = Form {
@@ -1799,6 +1839,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
     );
 }
 
+mod absent_limits;
 mod cut_taper;
 mod direction_to_target;
 mod opaque_walls;

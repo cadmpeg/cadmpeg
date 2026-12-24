@@ -12,7 +12,7 @@ use crate::history::classify::{HistoryMetadata, HistoryRoles, PrincipalPlanes};
 use crate::history::literals::{format_length_mm, parse_dimension_length_mm};
 use crate::history::project::{feature_ordinal, neutral_feature_id, source_ordered};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::geometry::parallel;
@@ -98,6 +98,13 @@ pub(crate) enum PlaneFaceIdentity {
     Alias { identity: u32, owner: u32 },
     /// The local ids of a surface-component path.
     Components(Vec<u32>),
+}
+
+impl Plane {
+    /// The normal and the u axis of the frame that the object stores.
+    pub(crate) fn axes(&self) -> Option<(Vector3, Vector3)> {
+        self.frame.map(|(_, normal, u_axis)| (normal, u_axis))
+    }
 }
 
 /// The distance of a plane from the plane or face it is offset from.
@@ -262,12 +269,13 @@ impl Datums {
         self.offset_sides = nodes.resolve();
         self.offsets = nodes.offsets();
         let placed = nodes.placements();
-        let mut by_source = HashMap::new();
-        for (node, frame) in nodes.0.iter().zip(&placed) {
-            if let (Some(source), Some(frame)) = (node.record.source_value(), frame) {
-                by_source.entry(source).or_insert(*frame);
-            }
-        }
+        let by_source = unique_index(nodes.0.iter().zip(&placed).filter_map(|(node, frame)| {
+            Some(((node.history, node.record.source_value()?), *frame))
+        }));
+        let by_source = by_source
+            .into_iter()
+            .filter_map(|(source, frame)| Some((source, frame??)))
+            .collect();
         self.axes = reference_axes(histories, lanes, &by_source);
         self.placed = nodes
             .0
@@ -290,6 +298,66 @@ pub(super) fn plane_distance(feature: &Feature, plane: Option<&Plane>) -> Option
     })
 }
 
+/// How far the cosine between the stored normal of an offset plane and the
+/// normal of its source plane can lie below one.
+const EPS_OFFSET_AXES_NORMAL: f64 = 1.0e-8;
+/// The largest sine of the angle between a stored u axis and the plane it is
+/// an axis of.
+const EPS_OFFSET_AXES_U: f64 = 1.0e-9;
+
+/// The frame of the plane at `distance` from the plane `source`, along its
+/// normal. The normal and the u axis `stored` in the object of the offset
+/// plane give the u axis, where the stored normal points the way of the source
+/// normal and the axis lies in the plane; the source gives it otherwise
+/// (`sldprt.md` §2).
+pub(crate) fn offset_frame(
+    (origin, normal, u_axis): PlaneFrame,
+    distance: Length,
+    stored: Option<(Vector3, Vector3)>,
+) -> PlaneFrame {
+    let length = normal.norm();
+    let own = stored.filter(|(own_normal, own_u)| {
+        let lengths = [length, own_normal.norm(), own_u.norm()];
+        lengths
+            .iter()
+            .all(|length| length.is_finite() && *length > f64::EPSILON)
+            && normal.dot(*own_normal) >= (1.0 - EPS_OFFSET_AXES_NORMAL) * lengths[0] * lengths[1]
+            && normal.dot(*own_u).abs() <= EPS_OFFSET_AXES_U * lengths[0] * lengths[2]
+    });
+    (
+        origin + normal.scale(distance.get() / length),
+        normal,
+        own.map_or(u_axis, |(_, own_u)| own_u),
+    )
+}
+
+/// Gives each plane of `frames` without a frame the one that `step` makes from
+/// the frame of the plane `parent` names, once that plane has one.
+pub(crate) fn place_chains<F: Copy>(
+    frames: &mut [Option<F>],
+    parent: impl Fn(usize) -> Option<usize>,
+    step: impl Fn(usize, F) -> Option<F>,
+) {
+    let mut children = HashMap::<usize, Vec<usize>>::new();
+    let mut placed = Vec::new();
+    for (index, frame) in frames.iter().enumerate() {
+        if frame.is_some() {
+            placed.push(index);
+        } else if let Some(parent) = parent(index) {
+            children.entry(parent).or_default().push(index);
+        }
+    }
+    while let Some(index) = placed.pop() {
+        let Some(frame) = frames[index] else {
+            continue;
+        };
+        for child in children.remove(&index).into_iter().flatten() {
+            frames[child] = step(child, frame);
+            placed.push(child);
+        }
+    }
+}
+
 const OFFSET_FRAME_TOLERANCE: f64 = 1.0e-8;
 /// The sine of the angle whose cosine is `1 - 1e-8`: the normals of two
 /// parallel stored frames.
@@ -299,18 +367,19 @@ fn same_scalar(left: f64, right: f64) -> bool {
     (left - right).abs() <= OFFSET_FRAME_TOLERANCE * left.abs().max(right.abs()).max(1.0)
 }
 
-/// Where a plane lies relative to `source`, when the two normals are parallel:
-/// its signed distance along the normal of `source`, and the length of the
-/// displacement of its point within `source`.
-fn parallel_plane_offset(
+/// Where a plane lies relative to `source`, when the two normals are parallel
+/// within `sine`: its signed distance along the normal of `source`, and the
+/// length of the displacement of its point within `source`.
+pub(super) fn parallel_plane_offset(
     source: (Point3, Vector3),
     plane: (Point3, Vector3),
+    sine: f64,
 ) -> Option<(f64, f64)> {
     let normal = UnitVector3::normalized(source.1)?;
     let (_, signed) = parallel::planes(
         (source.0, normal),
         (plane.0, UnitVector3::normalized(plane.1)?),
-        PARALLEL_NORMAL_SINE,
+        sine,
     )?;
     let displacement = plane.0.vector_from(source.0);
     Some((signed, normal.perpendicular_part(displacement).norm()))
@@ -321,8 +390,12 @@ pub(crate) fn same_plane(
     (origin, normal, _): PlaneFrame,
     (other, other_normal, _): PlaneFrame,
 ) -> bool {
-    parallel_plane_offset((origin, normal), (other, other_normal))
-        .is_some_and(|(signed, _)| same_scalar(signed, 0.0))
+    parallel_plane_offset(
+        (origin, normal),
+        (other, other_normal),
+        PARALLEL_NORMAL_SINE,
+    )
+    .is_some_and(|(signed, _)| same_scalar(signed, 0.0))
 }
 
 /// What an offset reference plane's stored frame says of the plane the decoder
@@ -349,7 +422,7 @@ fn stored_offset_side(
     let Some(stored) = stored else {
         return StoredOffsetSide::Unstated;
     };
-    let Some((signed, _)) = parallel_plane_offset(source, stored) else {
+    let Some((signed, _)) = parallel_plane_offset(source, stored, PARALLEL_NORMAL_SINE) else {
         return StoredOffsetSide::Contradicted("normal not parallel to the source plane");
     };
     if same_scalar(signed.abs(), distance.get().abs()) {
@@ -387,6 +460,10 @@ struct Node<'a> {
 impl Node<'_> {
     fn frame(&self) -> Option<PlaneFrame> {
         self.plane?.frame
+    }
+
+    fn axes(&self) -> Option<(Vector3, Vector3)> {
+        self.plane?.axes()
     }
 
     fn support(&self) -> Option<PlaneFrame> {
@@ -677,7 +754,8 @@ impl<'a> Nodes<'a> {
         else {
             return false;
         };
-        let parallel = parallel_plane_offset((frame.0, frame.1), (own.0, own.1));
+        let parallel =
+            parallel_plane_offset((frame.0, frame.1), (own.0, own.1), PARALLEL_NORMAL_SINE);
         parallel.is_some_and(|(signed, tangent)| {
             same_scalar(tangent, 0.0) && same_scalar(signed.abs(), distance.get().abs())
         }) || (reference.base.is_some()
@@ -737,7 +815,8 @@ impl<'a> Nodes<'a> {
         if support.is_some_and(|support| !same_plane(support, frame)) {
             return None;
         }
-        let (signed, tangent) = parallel_plane_offset((frame.0, frame.1), plane.stored)?;
+        let (signed, tangent) =
+            parallel_plane_offset((frame.0, frame.1), plane.stored, PARALLEL_NORMAL_SINE)?;
         (same_scalar(tangent, 0.0) && same_scalar(signed.abs(), plane.distance))
             .then(|| plane.distance.copysign(signed))
     }
@@ -752,19 +831,19 @@ impl<'a> Nodes<'a> {
         frames: &mut HashMap<usize, PlaneFrame>,
         report: &mut OffsetSideReport,
     ) -> bool {
-        let (false, Some(&(origin, normal, u_axis)), Some((stated, _))) = (
+        let node = &mut self.0[index];
+        let (false, Some(&source), Some((stated, _))) = (
             frames.contains_key(&index),
             frames.get(&reference),
-            &self.0[index].offset,
+            &node.offset,
         ) else {
             return false;
         };
-        let sided = self.0[index].side((origin, normal), *stated, report);
-        if let Some((distance, _)) = &mut self.0[index].offset {
+        let sided = node.side((source.0, source.1), *stated, report);
+        if let Some((distance, _)) = &mut node.offset {
             *distance = sided;
         }
-        let along = sided.get() / normal.norm();
-        frames.insert(index, (origin + normal.scale(along), normal, u_axis));
+        frames.insert(index, offset_frame(source, sided, node.axes()));
         true
     }
 
@@ -795,44 +874,30 @@ impl<'a> Nodes<'a> {
     /// The frame of each node that is a plane: the stored one, else the one
     /// its offset places.
     fn placements(&self) -> Vec<Option<PlaneFrame>> {
-        let placed = |(origin, normal, u_axis): PlaneFrame, distance: Length| {
-            (
-                origin + normal.scale(distance.get() / normal.norm()),
-                normal,
-                u_axis,
-            )
-        };
         let mut frames = self
             .0
             .iter()
             .map(|node| {
                 node.base.or(match &node.offset {
                     Some((distance, Some(Reference::Support(frame)))) => {
-                        Some(placed(*frame, *distance))
+                        Some(offset_frame(*frame, *distance, node.axes()))
                     }
                     _ => None,
                 })
             })
             .collect::<Vec<_>>();
-        let dependents = self.dependents();
-        let mut pending = Vec::new();
-        for (index, frame) in frames.iter().enumerate() {
-            if frame.is_some() {
-                pending.push(index);
-            }
-        }
-        while let Some(reference) = pending.pop() {
-            let Some(frame) = frames[reference] else {
-                continue;
-            };
-            for &index in dependents.get(&reference).into_iter().flatten() {
-                let (None, Some((distance, _))) = (frames[index], &self.0[index].offset) else {
-                    continue;
-                };
-                frames[index] = Some(placed(frame, *distance));
-                pending.push(index);
-            }
-        }
+        place_chains(
+            &mut frames,
+            |index| match self.0[index].offset {
+                Some((_, Some(Reference::Node(reference)))) => Some(reference),
+                _ => None,
+            },
+            |index, source| {
+                let node = &self.0[index];
+                let (distance, _) = node.offset.as_ref()?;
+                Some(offset_frame(source, *distance, node.axes()))
+            },
+        );
         frames
     }
 }

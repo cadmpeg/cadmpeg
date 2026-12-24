@@ -17,13 +17,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Seek, Write};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
+use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{edit_dropped, evaluation_stale, NativeDispositions};
 use cadmpeg_ir::native::NativeNamespace;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
 use serde::de::DeserializeOwned;
-use zip::write::SimpleFileOptions;
 
 use crate::native::{
     ArchiveSpan, ArchiveSpanRole, EntryEncoding, EntryFacts, ExtensionRecord, ObjectRecord,
@@ -169,9 +169,7 @@ fn write_seekable(
 
     {
         let mut archive = zip::ZipWriter::new(&mut *output);
-        let file_options = SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated)
-            .last_modified_time(zip::DateTime::default());
+        let file_options = cadmpeg_container::member_options(zip::CompressionMethod::Deflated);
         let write =
             |archive: &mut zip::ZipWriter<_>, name: &str, data: &[u8]| -> Result<(), CodecError> {
                 archive.start_file(name, file_options).map_err(|error| {
@@ -1297,13 +1295,13 @@ fn serialize_value(ctx: &DecodeContext<'_>, value: &ValueRecord) -> Result<Strin
         serialized.push(' ');
         serialized.push_str(name);
         serialized.push_str("=\"");
-        escape_xml(content, &mut serialized, true);
+        push_xml(&mut serialized, content, XmlPlace::Attribute);
         serialized.push('"');
     }
     match &value.text {
         Some(text) => {
             serialized.push('>');
-            escape_xml(text, &mut serialized, false);
+            push_xml(&mut serialized, text, XmlPlace::Content);
             serialized.push_str("</");
             serialized.push_str(&value.tag);
             serialized.push('>');
@@ -1311,22 +1309,6 @@ fn serialize_value(ctx: &DecodeContext<'_>, value: &ValueRecord) -> Result<Strin
         None => serialized.push_str("/>"),
     }
     Ok(serialized)
-}
-
-pub(crate) fn escape_xml(value: &str, output: &mut String, attribute: bool) {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '"' if attribute => output.push_str("&quot;"),
-            '\'' if attribute => output.push_str("&apos;"),
-            '\t' => output.push_str("&#9;"),
-            '\n' => output.push_str("&#10;"),
-            '\r' => output.push_str("&#13;"),
-            other => output.push(other),
-        }
-    }
 }
 
 #[cfg(test)]

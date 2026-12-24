@@ -48,6 +48,8 @@ pub(crate) enum AlibreLossCode {
     TopologyShellUnprojected,
     /// A face states no loop on an unbounded surface, which no face covers whole.
     TopologyFaceBoundaryUnstated,
+    /// Faces state no surface record. They are not in the document.
+    TopologyFacesNotEmitted,
     /// A framed record has no leading source-name component.
     SourceRecordNameUnresolved,
     /// Integers of the extended entity base have no neutral projection.
@@ -94,6 +96,8 @@ pub(crate) enum AlibreLossCode {
     HistoryHolePositionUnresolved,
     /// The `STEP_DATA` stream holds no Alibre feature history.
     HistoryStreamUnread,
+    /// Statements of the `STEP_DATA` stream of a part do not read, and the history goes on without them.
+    HistoryRecordUnread,
     /// The document profile pairs other than `subType`, and the presentation records of the stream, carry no decoded content in the IR.
     HistoryPresentationUnmapped,
     /// A parameter states an equation that the history does not translate, and keeps its value.
@@ -165,6 +169,7 @@ impl AlibreLossCode {
             Self::EdgeToleranceUnresolved => "edge.tolerance-unresolved",
             Self::TopologyShellUnprojected => "topology.shell-unprojected",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
             Self::SourceRecordNameUnresolved => "source.record-name-unresolved",
             Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
             Self::SourceDialectUnverified => "source.kernel-dialect-unverified",
@@ -192,6 +197,7 @@ impl AlibreLossCode {
             Self::HistoryStateIndexMismatch => "history.state-index-mismatch",
             Self::HistoryHolePositionUnresolved => "history.hole-position-unresolved",
             Self::HistoryStreamUnread => "history.stream-unread",
+            Self::HistoryRecordUnread => "history.record-unread",
             Self::HistoryPresentationUnmapped => "history.presentation-unmapped",
             Self::HistoryParameterEquationUnmapped => "history.parameter-equation-unmapped",
             Self::HistorySheetMetalSettingsUnmapped => "history.sheet-metal-settings-unmapped",
@@ -222,6 +228,7 @@ impl AlibreLossCode {
     const fn severity(self) -> Severity {
         match self {
             Self::GeometryFramedWithoutCarriers | Self::HeaderScaleUnverified => Severity::Blocking,
+            Self::TopologyFacesNotEmitted => Severity::Error,
             Self::ContainerNoncanonical
             | Self::GeometryProceduralSurfaceUntyped
             | Self::GeometryProceduralSurfaceFieldsUnprojected
@@ -260,6 +267,7 @@ impl AlibreLossCode {
             | Self::HistoryStateIndexMismatch
             | Self::HistoryHolePositionUnresolved
             | Self::HistoryStreamUnread
+            | Self::HistoryRecordUnread
             | Self::HistoryPresentationUnmapped
             | Self::HistoryParameterEquationUnmapped
             | Self::HistorySheetMetalSettingsUnmapped
@@ -305,7 +313,9 @@ impl AlibreLossCode {
                 LossTaxonomy::ProceduralReduced
             }
             Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
-            Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
+            Self::TopologyFaceBoundaryUnstated | Self::TopologyFacesNotEmitted => {
+                LossTaxonomy::TopologyNotTransferred
+            }
             Self::ContainerNoncanonical | Self::SourceRecordNameUnresolved => {
                 LossTaxonomy::NoncanonicalSourceSyntax
             }
@@ -333,6 +343,7 @@ impl AlibreLossCode {
             | Self::HistoryStateIndexMismatch
             | Self::HistoryHolePositionUnresolved
             | Self::HistoryStreamUnread
+            | Self::HistoryRecordUnread
             | Self::HistoryPresentationUnmapped
             | Self::HistoryParameterEquationUnmapped
             | Self::HistorySheetMetalSettingsUnmapped => LossTaxonomy::FeatureHistoryRetained,
@@ -397,6 +408,7 @@ mod tests {
                 "edge.tolerance-unresolved",
                 "topology.shell-unprojected",
                 "topology.face-boundary-unstated",
+                "topology.faces-not-emitted",
                 "source.record-name-unresolved",
                 "source.record-extensions-unprojected",
                 "source.kernel-dialect-unverified",
@@ -422,6 +434,7 @@ mod tests {
                 "history.state-index-mismatch",
                 "history.hole-position-unresolved",
                 "history.stream-unread",
+                "history.record-unread",
                 "history.presentation-unmapped",
                 "history.parameter-equation-unmapped",
                 "history.sheet-metal-settings-unmapped",

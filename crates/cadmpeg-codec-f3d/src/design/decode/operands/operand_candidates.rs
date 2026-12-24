@@ -3,16 +3,19 @@
 
 use super::face_sources::{indexed_operand_recipes, referenced_operand_faces};
 use crate::design::decode::dimension_frames::RecipeTags;
+use crate::ids::native_stream;
 use crate::layout::{
     indexed_design_record_header as indexed_header, sketch_profile_text_selection as text_selection,
 };
 use crate::metastream::{indexed_record_header_at, next_indexed_record_offset};
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::recipes::ConstructionRecipe;
 use crate::records::sketch_links::PersistentSubentityTag;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::face::DesignFaceOperand;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::decode::View;
+use std::collections::{HashMap, HashSet};
 
 /// Join each face recipe's persistent Design reference to active solved faces.
 pub(crate) fn bind_face_operand_candidates(
@@ -27,15 +30,16 @@ pub(crate) fn bind_face_operand_candidates(
     let recipes = indexed_operand_recipes(recipes);
     for operand in operands {
         operand.alternate_selector_candidate_faces.clear();
-        for reference in &mut operand.recipe_references {
-            tags.bind(reference, &operand.id);
-        }
-        let Some(design_reference) = recipes
+        let design_reference = recipes
             .get(operand.recipe_id.as_str())
             .and_then(|recipe| recipe.record_index)
             .map(|record_index| i64::from(record_index.value))
-            .filter(|value| *value >= 0)
-        else {
+            .filter(|value| *value >= 0);
+        let tags = tags.answering(&operand.id, &operand.recipe_references, design_reference);
+        for reference in &mut operand.recipe_references {
+            tags.bind_answer(reference, &operand.id);
+        }
+        let Some(design_reference) = design_reference else {
             continue;
         };
         operand.candidate_faces =
@@ -64,6 +68,69 @@ pub(crate) fn bind_face_operand_candidates(
     }
 }
 
+/// Give each simple face recipe of a Work Plane or Work Axis without a bound
+/// history the faces of the bodies outside the current model that it names, so
+/// that its input state decides between them and the current candidates.
+/// `replaced` holds the tag groups that carry a name of a current face.
+pub(crate) fn bind_past_datum_faces(
+    operands: &mut [DesignFaceOperand],
+    scopes: &[DesignParameterScope],
+    scope_histories: &HashMap<String, String>,
+    recipes: &[ConstructionRecipe],
+    (tags, replaced): (&[PersistentSubentityTag], &[PersistentSubentityTag]),
+) {
+    let datums = scopes
+        .iter()
+        .filter(|scope| {
+            matches!(
+                scope.kind(),
+                DesignFeatureKind::WorkPlane | DesignFeatureKind::WorkAxis
+            ) && !scope_histories.contains_key(&scope.id)
+        })
+        .map(|scope| (native_stream(&scope.id), scope.record_index))
+        .collect::<HashSet<_>>();
+    if datums.is_empty() {
+        return;
+    }
+    let past = RecipeTags::of_past_bodies(tags, replaced);
+    let recipes = indexed_operand_recipes(recipes);
+    for operand in operands {
+        operand.past_candidate_faces.clear();
+        if operand.recipe_program != [0, -1]
+            || !datums.contains(&(native_stream(&operand.id), operand.scope_record_index))
+        {
+            continue;
+        }
+        let Some(design_reference) = recipes
+            .get(operand.recipe_id.as_str())
+            .and_then(|recipe| recipe.record_index)
+            .map(|record_index| i64::from(record_index.value))
+            .filter(|value| *value >= 0)
+        else {
+            continue;
+        };
+        let mut faces = Vec::new();
+        let mut alternate = false;
+        for name in operand
+            .recipe_references
+            .iter()
+            .filter(|name| name.design_reference == design_reference)
+        {
+            let mut name = name.clone();
+            past.bind_answer(&mut name, &operand.id);
+            alternate |= !name.alternate_selector_faces.is_empty();
+            faces.append(&mut name.candidate_faces);
+        }
+        if alternate {
+            continue;
+        }
+        faces.retain(|face| !operand.candidate_faces.contains(face));
+        faces.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        faces.dedup();
+        operand.past_candidate_faces = faces;
+    }
+}
+
 /// Join each edge recipe's persistent Design reference to active solved faces.
 pub(crate) fn bind_edge_operand_candidates(
     operands: &mut [DesignEdgeOperand],
@@ -77,15 +144,16 @@ pub(crate) fn bind_edge_operand_candidates(
     let recipes = indexed_operand_recipes(recipes);
     for operand in operands {
         operand.candidate_faces.clear();
-        for reference in &mut operand.recipe_references {
-            tags.bind(reference, &operand.id);
-        }
-        let Some(design_reference) = recipes
+        let design_reference = recipes
             .get(operand.recipe_id.as_str())
             .and_then(|recipe| recipe.record_index)
             .map(|record_index| i64::from(record_index.value))
-            .filter(|value| *value >= 0)
-        else {
+            .filter(|value| *value >= 0);
+        let tags = tags.answering(&operand.id, &operand.recipe_references, design_reference);
+        for reference in &mut operand.recipe_references {
+            tags.bind_answer(reference, &operand.id);
+        }
+        let Some(design_reference) = design_reference else {
             continue;
         };
         operand.candidate_faces =
@@ -93,40 +161,40 @@ pub(crate) fn bind_edge_operand_candidates(
     }
 }
 
-/// The offset of the selection record `N+3` of the sketch-profile operand with
-/// record index `N`, whose paired header is at `paired_at`.
+/// The offset of the selection record of the sketch-profile operand with record
+/// index `N`, whose paired header is at `paired_at`: record `N+3`, or `N+2` when
+/// the tail marker is a separate record.
 fn sketch_profile_selection_at(
     bytes: &[u8],
     profile_record_index: u32,
     paired_at: usize,
+    selection_delta: u32,
 ) -> Option<usize> {
     let next_header = |position: usize, expected: u32| {
         let at = next_indexed_record_offset(bytes, position)?;
         (indexed_record_header_at(bytes, at)?.record_index == expected).then_some(at)
     };
-    let nested_one_at = next_header(
-        paired_at.checked_add(indexed_header::LEN)?,
-        profile_record_index.checked_add(1)?,
-    )?;
-    let nested_two_at = next_header(
-        nested_one_at.checked_add(indexed_header::LEN)?,
-        profile_record_index.checked_add(2)?,
-    )?;
-    next_header(
-        nested_two_at.checked_add(indexed_header::LEN)?,
-        profile_record_index.checked_add(3)?,
-    )
+    let mut selection_at = paired_at;
+    for delta in 1..=selection_delta {
+        selection_at = next_header(
+            selection_at.checked_add(indexed_header::LEN)?,
+            profile_record_index.checked_add(delta)?,
+        )?;
+    }
+    Some(selection_at)
 }
 
-/// What the selection record `N+3` of the sketch-profile operand with record
-/// index `N` holds, where it is no region selection: the Sketch text record
-/// index that a text selection names, and whether the record is unread.
+/// What the selection record of the sketch-profile operand with record index `N`
+/// holds, where it is no region selection: the Sketch text record index that a
+/// text selection names, and whether the record is unread.
 pub(super) fn sketch_profile_other_selection(
     bytes: &[u8],
     profile_record_index: u32,
     paired_at: usize,
+    selection_delta: u32,
 ) -> (Option<u32>, bool) {
-    let Some(selection_at) = sketch_profile_selection_at(bytes, profile_record_index, paired_at)
+    let Some(selection_at) =
+        sketch_profile_selection_at(bytes, profile_record_index, paired_at, selection_delta)
     else {
         return (None, false);
     };

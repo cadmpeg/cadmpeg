@@ -67,6 +67,12 @@ pub enum AsmLoss<'a> {
     RecordRetained(RetainedKind),
     /// A face record states no loop on a surface that no face covers whole.
     FaceBoundaryUnstated(&'a UnboundedFace),
+    /// Face records state no surface record, so the document holds no face for
+    /// them.
+    FacesWithoutSurface {
+        /// The faces, by the form of the surface reference.
+        faces: &'a Kinds,
+    },
     /// Faces rest on surface records without a decoded carrier.
     SurfaceUndecoded {
         /// The faces, by native construction kind.
@@ -170,6 +176,12 @@ impl fmt::Display for AsmLoss<'_> {
                 face.record_index,
                 face.surface_kind,
                 face.face.as_str()
+            ),
+            Self::FacesWithoutSurface { faces } => write!(
+                formatter,
+                "{} face record(s) state no surface record; the document holds no face for them. References: {}",
+                faces.values().sum::<usize>(),
+                KindCounts(faces)
             ),
             Self::SurfaceUndecoded { faces } => write!(
                 formatter,
@@ -291,7 +303,7 @@ fn losses<'a>(
     approximated_edges: &'a [ApproximatedProceduralCurveEdge],
 ) -> Vec<AsmLoss<'a>> {
     let Stats {
-        missing_face_surface_kinds: _,
+        missing_face_surface_kinds,
         unknown_surface_kinds,
         mesh_surface_faces,
         nurbs_surfaces: _,
@@ -328,6 +340,11 @@ fn losses<'a>(
             .map(|record| AsmLoss::RecordRetained(RetainedKind::of(record))),
     );
     losses.extend(unbounded_faces.iter().map(AsmLoss::FaceBoundaryUnstated));
+    if !missing_face_surface_kinds.is_empty() {
+        losses.push(AsmLoss::FacesWithoutSurface {
+            faces: missing_face_surface_kinds,
+        });
+    }
     if !unknown_surface_kinds.is_empty() {
         losses.push(AsmLoss::SurfaceUndecoded {
             faces: unknown_surface_kinds,

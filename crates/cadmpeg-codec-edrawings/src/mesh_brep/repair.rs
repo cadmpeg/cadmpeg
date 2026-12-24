@@ -254,7 +254,7 @@ pub(super) fn close_cracks(
             }
         }
     }
-    let welded = weld::weld_marked(positions, &boundary, tolerance)?;
+    let welded = weld::weld_marked(positions, &boundary, tolerance);
     let mut representative = vec![NONE; welded.positions.len()];
     let mut merged = 0_usize;
     for (old, &new) in welded.map.iter().enumerate() {

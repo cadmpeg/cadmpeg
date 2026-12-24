@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch profile frames, regions, and profile curve selections.
 
-use super::construction_groups::is_following_empty_extrude_record;
 use super::extrude_selections::utf16_decimal_u64;
 use super::face_sources::indexed_operand_headers;
 use super::operand_candidates::{sketch_profile_other_selection, sketch_profile_text_picks};
+use super::tail_marker::{
+    nested_record_delta, sketch_profile_selection_delta, NESTED_WITHOUT_MARKER,
+};
 use crate::bytes::{lp_ascii_filtered_view, lp_utf16_bounded, take_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
@@ -16,7 +18,7 @@ use crate::layout::{
     compact_reference_profile_identity_record as compact_profile_identity,
     compact_reference_profile_selection_prefix as compact_profile_selection,
     indexed_design_record_header as indexed_header,
-    legacy_extrude_sketch_profile_tail as legacy_profile_tail,
+    legacy_extrude_sketch_profile_tail as compact_tail,
     sketch_profile_region_member as region_member,
     sketch_profile_region_selection_prefix as region_selection,
     typed_reference_profile_chain_record as typed_chain,
@@ -97,6 +99,7 @@ pub(crate) fn bind_sketch_profiles(
         };
         let bytes = scan.entry_bytes(&entry.name)?;
         let mut profiles = Vec::new();
+        let mut unread = false;
         for (ordinal, record_index) in scope.reference_members().values().copied().enumerate() {
             if scope.emboss_operand_construction().is_some() && ordinal != 1 {
                 continue;
@@ -113,29 +116,20 @@ pub(crate) fn bind_sketch_profiles(
                 header,
                 entities,
                 &entity_index,
-                None,
-            )
-            .or_else(|| {
-                if scope.legacy_class_330_profile_member_ordinal() != Some(ordinal) {
-                    return None;
-                }
-                parse_indexed_frame(
-                    bytes,
-                    stream,
-                    ordinal,
-                    header,
-                    entities,
-                    &entity_index,
-                    Some((
-                        scope.record_index,
-                        record_offsets.entry(entry.name.as_str()).or_default(),
-                    )),
-                )
-            });
+                record_offsets.entry(entry.name.as_str()).or_default(),
+            );
             let Some(profile) = profile else {
                 continue;
             };
+            if lacks_selection(bytes, &profile) {
+                unread = true;
+                break;
+            }
             profiles.push(profile);
+        }
+        // The other operands alone would state a part of the profile.
+        if unread {
+            continue;
         }
         let is_extrude = design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude);
         if profiles.iter().any(|profile| profile.sketch_absent) {
@@ -237,24 +231,6 @@ pub(in crate::design) fn parse_sketch_profile(
     header: &DesignRecordHeader,
     entities: &[DesignEntityHeader],
 ) -> Option<DesignSketchProfileOperand> {
-    parse_sketch_profile_frame(
-        bytes,
-        stream,
-        scope_reference_ordinal,
-        header,
-        entities,
-        None,
-    )
-}
-
-pub(super) fn parse_sketch_profile_frame(
-    bytes: &[u8],
-    stream: &str,
-    scope_reference_ordinal: u32,
-    header: &DesignRecordHeader,
-    entities: &[DesignEntityHeader],
-    legacy: Option<(u32, &OnceCell<IndexedRecordOffsets>)>,
-) -> Option<DesignSketchProfileOperand> {
     parse_indexed_frame(
         bytes,
         stream,
@@ -262,9 +238,23 @@ pub(super) fn parse_sketch_profile_frame(
         header,
         entities,
         &OnceCell::new(),
-        legacy,
+        &OnceCell::new(),
     )
+    .filter(|profile| !lacks_selection(bytes, profile))
 }
+
+/// Whether `profile` has a separate status record and a selection record that
+/// holds no readable region or text selection. A profile without a selection
+/// states its whole Sketch, which such a record does not select.
+fn lacks_selection(bytes: &[u8], profile: &DesignSketchProfileOperand) -> bool {
+    profile.region_selection.is_none()
+        && usize::try_from(profile.byte_offset())
+            .ok()
+            .and_then(|start| sketch_profile_selection_delta(bytes, start, profile.record_index))
+            == Some(NESTED_WITHOUT_MARKER)
+        && profile.text_record_index.is_none()
+}
+
 type EntityIndex<'a> = (
     HashMap<(&'a str, u64), Option<&'a str>>,
     HashMap<&'a str, Option<&'a str>>,
@@ -276,20 +266,26 @@ fn parse_indexed_frame<'a>(
     header: &DesignRecordHeader,
     entities: &'a [DesignEntityHeader],
     index: &OnceCell<EntityIndex<'a>>,
-    legacy: Option<(u32, &OnceCell<IndexedRecordOffsets>)>,
+    offsets: &OnceCell<IndexedRecordOffsets>,
 ) -> Option<DesignSketchProfileOperand> {
-    if legacy.is_some() && header.class_tag.as_str() != "272" {
+    let start = usize::try_from(header.byte_offset).ok()?;
+    let selection_delta = sketch_profile_selection_delta(bytes, start, header.record_index)?;
+    let separate_marker = selection_delta == NESTED_WITHOUT_MARKER;
+    if separate_marker
+        && nested_record_delta(
+            bytes,
+            offsets.get_or_init(|| IndexedRecordOffsets::build(bytes)),
+            start,
+            header.record_index,
+        ) != NESTED_WITHOUT_MARKER
+    {
         return None;
     }
-    let start = usize::try_from(header.byte_offset).ok()?;
-    let prefix_record_delta = if legacy.is_some() { 2 } else { 3 };
-    if bytes.get(start + 11..start + 21)? != [0; 10]
-        || bytes.get(start + 21) != Some(&1)
-        || View::u32_le_at(bytes, start + 22)?
-            != header.record_index.checked_add(prefix_record_delta)?
-        || bytes.get(start + 26..start + 32)? != [0; 6]
-        || View::u32_le_at(bytes, start + 32)? != 1
-    {
+    // A separate status record is proven above; the ordinary one is `N + 2`.
+    let names_marker = |at| {
+        separate_marker || marked_record_reference(bytes, at) == header.record_index.checked_add(2)
+    };
+    if bytes.get(start + 11..start + 21)? != [0; 10] || View::u32_le_at(bytes, start + 32)? != 1 {
         return None;
     }
     relaxed_guid_end(bytes, start + 36)?;
@@ -301,8 +297,6 @@ fn parse_indexed_frame<'a>(
     let tail_length = paired_at.checked_sub(after_entity_suffix)?;
     if View::u32_le_at(bytes, after_paired_tag)? != header.record_index
         || !matches!(tail_length, 82 | 83 | 89 | 93 | 94)
-        || (legacy.is_some()
-            && (tail_length != legacy_profile_tail::LEN || paired_class_tag != "262"))
     {
         return None;
     }
@@ -315,7 +309,7 @@ fn parse_indexed_frame<'a>(
             || !matches!(View::u32_le_at(bytes, tail + 4)?, 0 | 1)
             || bytes.get(tail + 8..tail + 16)? != [0; 8]
             || View::u32_le_at(bytes, tail + 16)? != 0x41
-            || marked_record_reference(bytes, tail + 46) != header.record_index.checked_add(2)
+            || !names_marker(tail + 46)
             || marked_record_reference(bytes, tail + 60) != header.record_index.checked_add(1)
             || bytes.get(tail + 71) != Some(&0)
             || marked_record_reference(bytes, tail + 72).is_none()
@@ -332,7 +326,7 @@ fn parse_indexed_frame<'a>(
             || !matches!(View::u32_le_at(bytes, tail + 4)?, 0 | 1)
             || bytes.get(tail + 8..tail + 16)? != [0; 8]
             || View::u32_le_at(bytes, tail + 16)? != 0x41
-            || marked_record_reference(bytes, tail + 46) != header.record_index.checked_add(2)
+            || !names_marker(tail + 46)
             || !bytes
                 .get(tail + 57..tail + 59)?
                 .iter()
@@ -350,10 +344,9 @@ fn parse_indexed_frame<'a>(
         let (nested_two_at, nested_one_at, scope_at) = if tail_length == 89 {
             (53, 66, 78)
         } else {
-            (legacy_profile_tail::EMPTY_RECORD_REFERENCE, 70, 82)
+            (compact_tail::STATUS_RECORD_REFERENCE, 70, 82)
         };
-        let first_tail_target = marked_record_reference(bytes, tail + nested_two_at)?;
-        let scope_target = marked_record_reference(bytes, tail + scope_at)?;
+        marked_record_reference(bytes, tail + scope_at)?;
         if bytes.get(tail..tail + 8) != Some(&[1, 0, 0, 0, 0, 0, 0, 0])
             || View::u32_le_at(bytes, tail + 8) != Some(1)
             || !bytes
@@ -364,28 +357,10 @@ fn parse_indexed_frame<'a>(
                 != header.record_index.checked_add(1)
             || bytes.get(tail + scope_at - 1) != Some(&0)
             || View::u32_le_at(bytes, tail + 41) == Some(0)
+            || !names_marker(tail + nested_two_at)
             || (tail_length == 93
                 && View::u32_le_at(bytes, tail + 41) != View::u32_le_at(bytes, tail + 53))
         {
-            return None;
-        }
-        if let Some((owner, offsets)) = legacy {
-            if scope_target != owner
-                || first_tail_target <= header.record_index
-                || View::u32_le_at(bytes, tail + legacy_profile_tail::ROLE)
-                    != Some(legacy_profile_tail::ROLE_VALUE)
-                || bytes.get(tail + legacy_profile_tail::ZERO_FLAGS..tail + nested_one_at)
-                    != Some(&[0, 0])
-                || !is_following_empty_extrude_record(
-                    bytes,
-                    offsets,
-                    first_tail_target,
-                    after_paired_tag + size_of::<u32>(),
-                )
-            {
-                return None;
-            }
-        } else if Some(first_tail_target) != header.record_index.checked_add(2) {
             return None;
         }
         compact_tail_flags = Some([
@@ -428,15 +403,12 @@ fn parse_indexed_frame<'a>(
         bytes,
         header.record_index,
         paired_at,
-        prefix_record_delta,
+        selection_delta,
     );
-    if legacy.is_some() && region_selection.is_none() {
-        return None;
-    }
     let (text_record_index, selection_unread) = if region_selection.is_some() {
         (None, false)
     } else {
-        sketch_profile_other_selection(bytes, header.record_index, paired_at)
+        sketch_profile_other_selection(bytes, header.record_index, paired_at, selection_delta)
     };
     DesignSketchProfileOperand::try_new(
         crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {

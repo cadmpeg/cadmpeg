@@ -91,6 +91,7 @@ mod fusion_sketch_origins;
 mod fusion_split_face_curves;
 mod fusion_surface_loft;
 mod fusion_surface_revolve;
+mod fusion_surface_stitch;
 mod fusion_tessellate;
 mod fusion_text_profiles;
 mod fusion_thicken_corner;

@@ -8,7 +8,7 @@ use cadmpeg_ir::geometry::{Curve, ProceduralSurface, Surface};
 use cadmpeg_ir::ids::{BodyId, ShellId};
 use cadmpeg_ir::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Region, Sense, Shell, Vertex};
+use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Region, Shell, Vertex};
 use cadmpeg_ir::CadIr;
 
 /// Borrowed or owned [`ModelIndex`] for one document's topology and carriers.
@@ -299,10 +299,8 @@ impl<'a, 'ir> Owners<'a, 'ir> {
         let Some(ends) = &edge.ends else {
             return (edge.id.as_str(), edge.id.as_str());
         };
-        match coedge.sense {
-            Sense::Forward => (ends.start.as_str(), ends.end.as_str()),
-            Sense::Reversed => (ends.end.as_str(), ends.start.as_str()),
-        }
+        let (start, end) = ends.along(coedge.sense);
+        (start.as_str(), end.as_str())
     }
 
     /// The coedges of an edge.

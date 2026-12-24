@@ -32,11 +32,11 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     let member = package.model(ctx)?;
     let wrapper = stream::read_wrapper(member)?;
     let classification = crate::dialect::classify(Some(&wrapper.version));
-    let grammar = classification.grammar();
+    let grammar = classification.grammar;
     let mut losses: Vec<_> = package
         .recovery_loss()
         .into_iter()
-        .chain(classification.loss())
+        .chain(classification.loss)
         .collect();
     let mut attributes = BTreeMap::from([
         (
@@ -78,7 +78,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         }
     }
     let mut ir = CadIr::decoded(SourceMeta::classified(
-        DialectLayers::of(classification.into_matched()),
+        DialectLayers::of(classification.matched),
         attributes,
     ));
     let mut geometry_transferred = false;
@@ -89,9 +89,12 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         }
     }
     let mut source_fidelity = SourceFidelity::for_root(root);
-    for part in given_up {
-        losses.push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-    }
+    losses.extend(GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+    )?);
     Ok(Decoded {
         ir,
         body: {

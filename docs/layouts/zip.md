@@ -12,7 +12,7 @@ Table source: `docs/layouts/zip.toml`.
 Spec §3 · layout: byte offsets · size: 6 B
 
 Parsed by:
-- `crates/cadmpeg-container/src/archive.rs`
+- `crates/cadmpeg-container/src/archive/records.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -24,7 +24,7 @@ Parsed by:
 Spec §1 · layout: byte offsets · size: 46 B
 
 Parsed by:
-- `crates/cadmpeg-container/src/archive/entry.rs`
+- `crates/cadmpeg-container/src/archive/records.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -51,7 +51,7 @@ Parsed by:
 Spec §2 · layout: byte offsets · size: 30 B
 
 Parsed by:
-- `crates/cadmpeg-container/src/archive/entry.rs`
+- `crates/cadmpeg-container/src/archive/records.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -72,8 +72,7 @@ Parsed by:
 Spec §3 · layout: byte offsets · size: 22 B
 
 Parsed by:
-- `crates/cadmpeg-container/src/archive/probe.rs`
-- `crates/cadmpeg-container/src/archive/admission.rs`
+- `crates/cadmpeg-container/src/archive/records.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -91,8 +90,7 @@ Parsed by:
 Spec §3 · layout: byte offsets · size: 56 B
 
 Parsed by:
-- `crates/cadmpeg-container/src/archive/probe.rs`
-- `crates/cadmpeg-container/src/archive/admission.rs`
+- `crates/cadmpeg-container/src/archive/records.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -112,8 +110,7 @@ Parsed by:
 Spec §3 · layout: byte offsets · size: 20 B
 
 Parsed by:
-- `crates/cadmpeg-container/src/archive/probe.rs`
-- `crates/cadmpeg-container/src/archive/admission.rs`
+- `crates/cadmpeg-container/src/archive/records.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

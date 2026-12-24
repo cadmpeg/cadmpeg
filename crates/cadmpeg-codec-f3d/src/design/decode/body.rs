@@ -950,6 +950,19 @@ pub(crate) fn body_bindings(
     Ok(bindings)
 }
 
+/// The entity suffixes of the bodies that the body maps of a Design stream
+/// pair with a BREP blob.
+pub(super) fn mapped_entities(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+) -> Result<HashSet<u64>, CodecError> {
+    Ok(selected_body_map_records(bytes, meta)?
+        .iter()
+        .flat_map(|record| &record.bindings)
+        .map(|binding| binding.entity_suffix)
+        .collect())
+}
+
 impl BodyMapRecord {
     fn selects_nothing(&self) -> bool {
         self.bindings.is_empty() && self.blob_name.is_empty()
@@ -1883,7 +1896,7 @@ mod tests {
         bulk.extend_from_slice(&2_u16.to_le_bytes());
         bulk.push(0);
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(ENTRY, stored).unwrap();
         zip.write_all(&bulk).unwrap();
@@ -2538,7 +2551,7 @@ mod tests {
             &[(900, 0), (100, u64_from_index(browser_offset))],
         );
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(format!("{PREFIX}BulkStream.dat"), stored)
             .unwrap();
@@ -2588,7 +2601,7 @@ mod tests {
                 consumer,
             );
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(format!("{PREFIX}BulkStream.dat"), stored)
             .unwrap();
@@ -2775,6 +2788,15 @@ mod tests {
                 [(350, expected)],
                 "cluster {cluster} row {row:?} expected {expected}"
             );
+            let typed = selected.map(|selected| BodyConsumer {
+                typed_references: true,
+                ..selected
+            });
+            assert_eq!(
+                bindings_with_consumer(&[(0, 350, row)], container, cluster, typed),
+                [(350, expected)],
+                "typed references, cluster {cluster} row {row:?} expected {expected}"
+            );
         }
     }
 
@@ -2793,6 +2815,56 @@ mod tests {
             ),
             [(350, true), (351, false)]
         );
+    }
+
+    #[test]
+    fn a_stitch_removes_a_surface_that_is_hidden_and_in_no_container() {
+        use crate::design::decode::body_consumers::SURFACE_STITCH_TYPE_GUID;
+        use crate::test_support::component_body_fixture::{
+            BodyConsumer, HistoryOnlyContainer as Container, BODY_CONSUMER_NODE,
+        };
+        let stitch = BodyConsumer {
+            scope_version: 0,
+            consumed_run: Some(&[BODY_CONSUMER_NODE]),
+            ..BodyConsumer::of(SURFACE_STITCH_TYPE_GUID)
+        };
+        let shown = BodyConsumer {
+            hidden: 0,
+            ..stitch
+        };
+        let run_alone = BodyConsumer {
+            selection_owner: None,
+            ..stitch
+        };
+        let selection_alone = BodyConsumer {
+            consumed_run: None,
+            ..stitch
+        };
+        let neither = BodyConsumer {
+            consumed_run: None,
+            ..run_alone
+        };
+        for (container, selected, expected) in [
+            (Container::Lists(&[]), stitch, true),
+            (Container::Lists(&[]), run_alone, true),
+            (Container::Lists(&[]), selection_alone, true),
+            (Container::Lists(&[]), neither, false),
+            (Container::Lists(&[350]), stitch, false),
+            (Container::Lists(&[]), shown, false),
+            (Container::Absent, stitch, false),
+        ] {
+            for typed_references in [false, true] {
+                let selected = BodyConsumer {
+                    typed_references,
+                    ..selected
+                };
+                assert_eq!(
+                    bindings_with_consumer(&[(0, 350, None)], container, true, Some(selected)),
+                    [(350, expected)],
+                    "typed {typed_references}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -2905,7 +2977,7 @@ mod tests {
         ] {
             let (bulk, metadata) = history_only_design(BLOB, hidden, container);
             let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-            let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+            let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
             write_synthetic_manifests(&mut zip, stored);
             zip.start_file(format!("{PREFIX}BulkStream.dat"), stored)
                 .unwrap();
@@ -3217,7 +3289,7 @@ mod tests {
             .unwrap(),
         };
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(ENTRY, stored).unwrap();
         zip.write_all(&bulk).unwrap();
@@ -3282,7 +3354,7 @@ mod tests {
             crate::ids::native_scope(ENTRY)
         );
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(ENTRY, stored).unwrap();
         zip.write_all(&bulk).unwrap();

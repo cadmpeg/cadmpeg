@@ -2,6 +2,7 @@
 //! Boolean operation of the first solid feature of a `PartDesign` body.
 
 use crate::loss::FreecadLossCode;
+use crate::test_support::brep_text::CYLINDER;
 use crate::test_support::test_archive::{archive_entries, assert_valid_document};
 use crate::FcstdCodec;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -39,16 +40,30 @@ fn body(name: &str, group: &[&str], base: Option<&str>) -> String {
 }
 
 fn feature(name: &str, base: Option<&str>) -> String {
+    feature_with(name, base, "")
+}
+
+/// [`feature`] with the property element `extra` as well.
+fn feature_with(name: &str, base: Option<&str>, extra: &str) -> String {
     let base = base.map_or_else(String::new, |base| {
         format!(r#"<Property name="BaseFeature" type="App::PropertyLink"><Link value="{base}"/></Property>"#)
     });
-    let count = 5 + usize::from(!base.is_empty());
+    let count = 5 + usize::from(!base.is_empty()) + usize::from(!extra.is_empty());
     format!(
-        r#"<Object name="{name}"><Properties Count="{count}"><Property name="Sketch" type="App::PropertyLink"><Link value=""/></Property><Property name="Length" type="App::PropertyLength"><Float value="5"/></Property><Property name="Midplane" type="App::PropertyBool"><Bool value="false"/></Property><Property name="Reversed" type="App::PropertyBool"><Bool value="false"/></Property>{base}<Property name="Shape" type="Part::PropertyPartShape"><Part file="{name}.Shape.brp"/></Property></Properties></Object>"#
+        r#"<Object name="{name}"><Properties Count="{count}">{extra}<Property name="Sketch" type="App::PropertyLink"><Link value=""/></Property><Property name="Length" type="App::PropertyLength"><Float value="5"/></Property><Property name="Midplane" type="App::PropertyBool"><Bool value="false"/></Property><Property name="Reversed" type="App::PropertyBool"><Bool value="false"/></Property>{base}<Property name="Shape" type="Part::PropertyPartShape"><Part file="{name}.Shape.brp"/></Property></Properties></Object>"#
     )
 }
 
 fn decode(objects: &[(&str, &str)], data: &[String]) -> cadmpeg_ir::DecodeResult {
+    decode_with_shape(objects, data, BREP)
+}
+
+/// Decodes a document in which each object stores the shape `shape`.
+fn decode_with_shape(
+    objects: &[(&str, &str)],
+    data: &[String],
+    shape: &[u8],
+) -> cadmpeg_ir::DecodeResult {
     let mut declared = String::new();
     for (index, (kind, name)) in objects.iter().enumerate() {
         write!(
@@ -68,7 +83,7 @@ fn decode(objects: &[(&str, &str)], data: &[String]) -> cadmpeg_ir::DecodeResult
         .map(|(_, name)| format!("{name}.Shape.brp"))
         .collect::<Vec<_>>();
     let mut entries = vec![("Document.xml", document.as_bytes())];
-    entries.extend(names.iter().map(|name| (name.as_str(), BREP)));
+    entries.extend(names.iter().map(|name| (name.as_str(), shape)));
     let result = FcstdCodec
         .decode(
             &mut Cursor::new(archive_entries(&entries)),
@@ -188,6 +203,31 @@ fn later_pad_joins_the_body_that_owns_it() {
     assert_body_members(&result, "Part", &["Pad", "Pad2"]);
     assert_body_members(&result, "Extra", &["ExtraPad"]);
     assert_ne!(outputs(&result, "Part"), outputs(&result, "Extra"));
+}
+
+#[test]
+fn the_first_active_pad_after_a_suppressed_one_starts_the_body() {
+    let suppressed =
+        r#"<Property name="Suppressed" type="App::PropertyBool"><Bool value="true"/></Property>"#;
+    // The state after `Pad2` holds the solid that `Pad3` joins.
+    let result = decode_with_shape(
+        &[
+            ("PartDesign::Body", "Part"),
+            ("PartDesign::Pad", "Pad"),
+            ("PartDesign::Pad", "Pad2"),
+            ("PartDesign::Pad", "Pad3"),
+        ],
+        &[
+            body("Part", &["Pad", "Pad2", "Pad3"], None),
+            feature_with("Pad", None, suppressed),
+            feature("Pad2", Some("Pad")),
+            feature("Pad3", Some("Pad2")),
+        ],
+        CYLINDER.as_bytes(),
+    );
+    assert_eq!(extrude_op(&result, "Pad"), "new_body");
+    assert_eq!(extrude_op(&result, "Pad2"), "new_body");
+    assert_eq!(extrude_op(&result, "Pad3"), "join");
 }
 
 #[test]

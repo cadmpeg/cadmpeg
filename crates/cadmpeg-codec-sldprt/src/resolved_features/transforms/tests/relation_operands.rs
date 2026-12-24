@@ -1,10 +1,7 @@
 //! Unary, binary, axis, and line operand resolution tests.
 
 use super::marker;
-use crate::design_read::parameters::Parameter;
-use crate::design_read::relations::{
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchLocus,
-};
+use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchCoordinateAxis};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
@@ -15,7 +12,6 @@ use crate::resolved_features::relation_loci::profile_loci_by_marker;
 use crate::resolved_features::relation_loci::relation_contradicts_geometry;
 use crate::resolved_features::relation_loci::single_marker_line_entity;
 use crate::resolved_features::relation_loci::typed_relation_definition;
-use crate::resolved_features::relation_loci::unique_profile_distance_locus;
 use crate::resolved_features::typed_relations::line_endpoint_markers;
 use crate::resolved_features::typed_relations::marker_relation_contradicts_geometry;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition;
@@ -25,6 +21,7 @@ use crate::test_support::design::line_entity;
 use crate::test_support::design::point_entity;
 use crate::test_support::history::bare_lane;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 use std::collections::HashMap;
@@ -107,11 +104,9 @@ fn unary_relation_uses_one_resolved_reverse_curve_owner() {
         SketchConstraintDefinitionInput::Horizontal { .. }
     ));
     assert!(marker_relation_contradicts_geometry(
-        &relation,
         &definition,
         std::slice::from_ref(&projected)
-    )
-    .unwrap());
+    ));
     projected.geometry = SketchGeometry::try_from(SketchGeometryDefinition::Line {
         start: Point2::new(0.0, 0.0),
         end: Point2::new(1.0, 2.0),
@@ -132,11 +127,9 @@ fn unary_relation_uses_one_resolved_reverse_curve_owner() {
         SketchConstraintDefinitionInput::Horizontal { .. }
     ));
     assert!(marker_relation_contradicts_geometry(
-        &relation,
         &definition,
         std::slice::from_ref(&projected)
-    )
-    .unwrap());
+    ));
 }
 
 #[test]
@@ -532,7 +525,7 @@ fn axis_relation_resolves_a_point_proxy_despite_an_index_collision() {
             .unwrap()
         }
     );
-    assert!(marker_relation_contradicts_geometry(&relation, &definition, &entities,).unwrap());
+    assert!(marker_relation_contradicts_geometry(&definition, &entities,));
 }
 
 #[test]
@@ -626,7 +619,7 @@ fn binary_relation_uses_two_resolved_reverse_curve_owners() {
         definition,
         SketchConstraintDefinitionInput::Parallel { .. }
     ));
-    assert!(marker_relation_contradicts_geometry(&relation, &definition, &entities,).unwrap());
+    assert!(marker_relation_contradicts_geometry(&definition, &entities,));
 }
 
 #[test]
@@ -806,39 +799,6 @@ fn point_operand_canonicalizes_shared_endpoint_loci() {
         loci["shared"],
         vec![SketchLocus::End(first_id)],
         "shared point markers use the canonical physical endpoint locus"
-    );
-}
-
-#[test]
-fn distance_fallback_requires_one_locus_in_the_complete_sketch() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let point = |id: &str, u: f64, v: f64| point_entity(id, &sketch, Point2::new(u, v));
-    let known = point("synthetic:test:id#known", 0.0, 0.0);
-    let candidate = point("synthetic:test:id#candidate", 3.0, 4.0);
-    let parameter = Parameter {
-        native_ref: None,
-        ..super::distance_parameter(5.0)
-    };
-    let known_locus = SketchLocus::Entity(known.id().clone());
-    assert_eq!(
-        unique_profile_distance_locus(
-            &sketch,
-            &known_locus,
-            &parameter,
-            &[known.clone(), candidate.clone()],
-        ),
-        Some(SketchLocus::Entity(candidate.id().clone()))
-    );
-
-    let ambiguous = point("synthetic:test:id#ambiguous", -3.0, -4.0);
-    assert_eq!(
-        unique_profile_distance_locus(
-            &sketch,
-            &known_locus,
-            &parameter,
-            &[known, candidate, ambiguous],
-        ),
-        None
     );
 }
 
@@ -1134,7 +1094,7 @@ fn axis_relation_preserves_native_kind_and_reports_unsatisfied_geometry() {
         definition,
         SketchConstraintDefinitionInput::SameCoordinate { ref relation } if relation.axis() == SketchCoordinateAxis::V
     ));
-    assert!(marker_relation_contradicts_geometry(&relation, &definition, &entities).unwrap());
+    assert!(marker_relation_contradicts_geometry(&definition, &entities));
 
     let mut swapped_relation = relation.clone();
     swapped_relation.reclassify(SketchInputKind::Relation(SketchRelationKind::Horizontal));
@@ -1166,9 +1126,7 @@ fn axis_relation_preserves_native_kind_and_reports_unsatisfied_geometry() {
         definition,
         SketchConstraintDefinitionInput::SameCoordinate { ref relation } if relation.axis() == SketchCoordinateAxis::V
     ));
-    assert!(
-        marker_relation_contradicts_geometry(&swapped_relation, &definition, &entities).unwrap()
-    );
+    assert!(marker_relation_contradicts_geometry(&definition, &entities));
 
     let mut owner_relation = marker("owner-relation", None);
     owner_relation.reclassify(SketchInputKind::Relation(SketchRelationKind::Horizontal));
@@ -1227,10 +1185,10 @@ fn axis_relation_preserves_native_kind_and_reports_unsatisfied_geometry() {
         definition,
         SketchConstraintDefinitionInput::SameCoordinate { ref relation } if relation.axis() == SketchCoordinateAxis::V
     ));
-    assert!(
-        marker_relation_contradicts_geometry(&owner_relation, &definition, &owner_entities)
-            .unwrap()
-    );
+    assert!(marker_relation_contradicts_geometry(
+        &definition,
+        &owner_entities
+    ));
 }
 
 #[test]
@@ -1298,7 +1256,10 @@ fn axis_relation_uses_unique_point_native_identity_when_loci_are_ambiguous() {
             .unwrap()
         }
     );
-    assert!(!marker_relation_contradicts_geometry(&relation, &definition, &entities).unwrap());
+    assert!(!marker_relation_contradicts_geometry(
+        &definition,
+        &entities
+    ));
 
     let mut ambiguous_entities = entities.clone();
     ambiguous_entities.push(first_entity);
@@ -1381,7 +1342,11 @@ fn dimension_preserves_structurally_typed_operands_when_geometry_disagrees() {
         definition,
         SketchConstraintDefinitionInput::DistanceLoci { .. }
     ));
-    assert!(relation_contradicts_geometry(Some(&parameter), &definition, &entities).unwrap());
+    assert!(relation_contradicts_geometry(
+        Some(&parameter),
+        &definition,
+        &entities
+    ));
 
     let mut exact_entities = entities.clone();
     exact_entities[0].native_ref = Some(first.id().to_string());

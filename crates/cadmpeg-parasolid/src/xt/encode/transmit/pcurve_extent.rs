@@ -20,14 +20,14 @@ use std::f64::consts::TAU;
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::{Curve, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{CurveId, EdgeId, LoopId, PointId, SurfaceId, VertexId};
-use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, Vertex};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, IncreasingParameterInterval, Sense, Vertex};
 
-use super::harmonic_pcurve_axes;
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 /// The model records a use interval reads.
@@ -127,10 +127,9 @@ impl<'a> ExtentModel<'a> {
             ) else {
                 return Ok(false);
             };
-            Ok((Point3::distance(first, start) <= allowance
-                && Point3::distance(second, end) <= allowance)
-                || (Point3::distance(first, end) <= allowance
-                    && Point3::distance(second, start) <= allowance))
+            Ok(EndMisses::new([first, second], [start, end])
+                .within(allowance)
+                .is_some())
         };
         if let EdgeCarrier::Bounded(_, interval) = &edge.carrier {
             if let Some(interval) = ascending(interval.endpoints()) {
@@ -191,19 +190,92 @@ impl<'a> ExtentModel<'a> {
         Ok(best.map(|(interval, _)| interval))
     }
 
-    /// The edge curve point at the middle of the edge interval.
-    fn edge_middle(&self, edge: &Edge) -> Result<Option<Point3>, ResourceLimit> {
-        let EdgeCarrier::Bounded(curve, interval) = &edge.carrier else {
+    /// The sense in which `coedge` runs along `pcurve` over the ascending
+    /// `interval`. The interval ends lie nearer the vertices of an open edge in
+    /// one order than in the other, and the pcurve turns around a closed edge
+    /// in one sense. `None` when a point has no value or neither sense is
+    /// nearer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ResourceLimit`] when an evaluation refuses to continue.
+    pub(super) fn use_sense(
+        &self,
+        coedge: &Coedge,
+        pcurve: &Pcurve,
+        [low, high]: [f64; 2],
+    ) -> Result<Option<Sense>, ResourceLimit> {
+        let (Some(edge), Some(surface)) = (
+            self.edges.get(&coedge.edge),
+            self.loop_surfaces
+                .get(&coedge.owner_loop)
+                .and_then(|surface| self.surfaces.get(surface)),
+        ) else {
             return Ok(None);
         };
-        let [first, second] = interval.endpoints();
-        let Some(curve) = self.curves.get(curve) else {
+        let image =
+            |fraction: f64| surface_point(surface, &pcurve.geometry, low + fraction * (high - low));
+        let open = edge.ends.as_ref().filter(|ends| ends.start != ends.end);
+        let along_edge = if let Some(ends) = open {
+            let (Some((start, _)), Some((end, _)), Some(first), Some(second)) = (
+                self.vertex(&ends.start),
+                self.vertex(&ends.end),
+                image(0.0)?,
+                image(1.0)?,
+            ) else {
+                return Ok(None);
+            };
+            EndMisses::new([first, second], [start, end]).nearer()
+        } else {
+            let (Some(around_edge), Some(around_pcurve)) = (
+                doubled_area(|fraction| self.edge_point(edge, fraction))?,
+                doubled_area(image)?,
+            ) else {
+                return Ok(None);
+            };
+            let alignment = around_edge.dot(around_pcurve);
+            if alignment > 0.0 {
+                Some(Sense::Forward)
+            } else if alignment < 0.0 {
+                Some(Sense::Reversed)
+            } else {
+                None
+            }
+        };
+        Ok(along_edge.map(|sense| match sense {
+            Sense::Forward => coedge.sense,
+            Sense::Reversed => coedge.sense.reversed(),
+        }))
+    }
+
+    /// The edge curve point at the middle of the stated edge interval.
+    fn edge_middle(&self, edge: &Edge) -> Result<Option<Point3>, ResourceLimit> {
+        if !matches!(edge.carrier, EdgeCarrier::Bounded(..)) {
+            return Ok(None);
+        }
+        self.edge_point(edge, 0.5)
+    }
+
+    /// The edge curve point at `fraction` of the edge interval, which is one
+    /// traversal of the curve for a closed edge that states none.
+    fn edge_point(&self, edge: &Edge, fraction: f64) -> Result<Option<Point3>, ResourceLimit> {
+        let Some(curve) = edge.curve().and_then(|curve| self.curves.get(curve)) else {
+            return Ok(None);
+        };
+        let interval = match &edge.carrier {
+            EdgeCarrier::Bounded(_, interval) => Some(interval.endpoints()),
+            _ => curve
+                .parameter_range
+                .or_else(|| curve.geometry.solved()?.closed_traversal_range())
+                .map(IncreasingParameterInterval::endpoints),
+        };
+        let Some([first, second]) = interval else {
             return Ok(None);
         };
         Ok(finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
             EvaluationAdmission::Standard,
             &curve.geometry,
-            0.5 * (first + second),
+            first + fraction * (second - first),
         ))?
         .map(cadmpeg_ir::units::FinitePoint3::get))
     }
@@ -218,6 +290,32 @@ impl<'a> ExtentModel<'a> {
                 .map(cadmpeg_ir::scalar::PositiveLength::get),
         ))
     }
+}
+
+/// The equal steps at which a closed curve is sampled for the sense in which it
+/// turns.
+const CLOSED_CURVE_STEPS: u8 = 8;
+
+/// Twice the vector area of the polygon through the points of a closed curve at
+/// [`CLOSED_CURVE_STEPS`] equal fractions of one traversal. It keeps its
+/// direction where the traversal starts at another point of the curve.
+fn doubled_area(
+    point: impl Fn(f64) -> Result<Option<Point3>, ResourceLimit>,
+) -> Result<Option<Vector3>, ResourceLimit> {
+    let Some(origin) = point(0.0)? else {
+        return Ok(None);
+    };
+    let mut area = Vector3::new(0.0, 0.0, 0.0);
+    let mut previous = area;
+    for step in 1..CLOSED_CURVE_STEPS {
+        let Some(at) = point(f64::from(step) / f64::from(CLOSED_CURVE_STEPS))? else {
+            return Ok(None);
+        };
+        let next = at.vector_from(origin);
+        area = area + previous.cross(next);
+        previous = next;
+    }
+    Ok(Some(area))
 }
 
 /// The surface point of the pcurve at `parameter`.
@@ -295,11 +393,11 @@ fn vertex_parameter(
             }
             nearest.map(|(parameter, _)| parameter)
         }
-        harmonic => harmonic_pcurve_axes(harmonic).map(|(center, [cosine, sine])| {
-            let offset = [uv.u - center[0], uv.v - center[1]];
-            let determinant = cosine[0] * sine[1] - sine[0] * cosine[1];
-            let cos = (offset[0] * sine[1] - sine[0] * offset[1]) / determinant;
-            let sin = (cosine[0] * offset[1] - offset[0] * cosine[1]) / determinant;
+        harmonic => harmonic.harmonic_axes().map(|[center, cosine, sine]| {
+            let offset = [uv.u - center.u, uv.v - center.v];
+            let determinant = cosine.u * sine.v - sine.u * cosine.v;
+            let cos = (offset[0] * sine.v - sine.u * offset[1]) / determinant;
+            let sin = (cosine.u * offset[1] - offset[0] * cosine.v) / determinant;
             sin.atan2(cos)
         }),
     };

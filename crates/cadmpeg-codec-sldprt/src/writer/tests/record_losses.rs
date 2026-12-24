@@ -6,8 +6,10 @@ use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::{
     appearance::{Appearance, AppearanceBinding, AppearanceTarget},
     codec::write::{target::TargetRequest, EncodeInput, Encoder},
+    design::refs::{Evaluated, Position, StateRef},
     geometry::{CurveGeometry, SolvedCurveGeometry},
     math::Point3,
+    references::InstanceTarget,
     topology::Color,
     CadIr,
 };
@@ -103,6 +105,53 @@ fn edge_and_vertex_appearance_bindings_have_counted_export_loss() {
 }
 
 #[test]
+fn appearance_bindings_in_a_stored_state_have_counted_export_loss() {
+    let mut ir = cube();
+    let appearance = appearance(None);
+    let state = StateRef {
+        configuration: Some("test:model:configuration#other".try_into().unwrap()),
+        of: Evaluated::State(Position::Start(
+            "test:model:container#timeline".try_into().unwrap(),
+        )),
+    };
+    for (key, target) in [
+        AppearanceTarget::Face(ir.geometry.faces[0].id.clone()),
+        AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        ir.model.appearance_bindings.push(AppearanceBinding {
+            id: format!("test:model:appearance-binding#{key}")
+                .try_into()
+                .unwrap(),
+            target: InstanceTarget {
+                state: Some(state.clone()),
+                ..InstanceTarget::new(target)
+            },
+            appearance: appearance.id.clone(),
+            precedence: None,
+            source_entity_id: None,
+            visible: None,
+            channels: std::collections::BTreeMap::default(),
+            native_ref: None,
+        });
+    }
+    ir.model.appearances.push(appearance);
+
+    assert_loss(
+        &ir,
+        SldprtLossCode::WriterAppearanceBindingsOmitted,
+        "1 face appearance binding(s)",
+    );
+    assert_loss(
+        &ir,
+        SldprtLossCode::WriterMaterialsOmitted,
+        "1 appearance or body record(s) are bound to a body that shows another colour",
+    );
+}
+
+#[test]
 fn unbound_appearance_without_material_schema_has_counted_export_loss() {
     let mut ir = cube();
     ir.model.appearances.push(appearance(None));
@@ -186,7 +235,7 @@ fn derived_degenerate_sphere_seam_curve_has_counted_export_loss() {
 }
 
 #[test]
-fn a_body_on_an_opaque_carrier_without_a_retained_partition_is_omitted() {
+fn an_edge_on_an_opaque_curve_without_a_retained_partition_is_written_without_it() {
     let mut ir = cube();
     ir.geometry.curves[0].geometry =
         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
@@ -201,10 +250,16 @@ fn a_body_on_an_opaque_carrier_without_a_retained_partition_is_omitted() {
         .as_str()
         .to_owned();
     let plan = SldprtCodec.plan(EncodeInput::new(&ir, None)).unwrap();
-    assert!(plan.report().losses.iter().any(|loss| {
-        loss.code.local_code() == "writer.bodies-omitted"
-            && loss.message.contains(&format!("edge {edge}"))
+    let losses = &plan.report().losses;
+    assert!(losses.iter().any(|loss| {
+        loss.code.local_code() == "writer.edge-curves-omitted" && loss.message.contains(&edge)
     }));
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "writer.bodies-omitted"),
+        "{losses:#?}"
+    );
 }
 
 #[test]

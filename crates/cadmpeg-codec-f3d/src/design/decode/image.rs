@@ -113,7 +113,7 @@ mod tests {
         const NAME: &str = "mark.png";
         const DATA: &[u8] = b"PNG";
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(ENTRY, stored).unwrap();
         zip.write_all(DATA).unwrap();
@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn empty_embedded_image_keeps_the_source_unresolved() {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(
             "FusionAssetName[Active]/Design1/Images.BlobParts/mark.png",
@@ -171,7 +171,7 @@ mod tests {
     fn scoped_images_collect_parsed_records() {
         const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(ENTRY, stored).unwrap();
         zip.write_all(b"scope").unwrap();
