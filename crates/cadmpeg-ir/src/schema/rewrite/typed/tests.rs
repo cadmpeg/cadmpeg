@@ -452,5 +452,12 @@ fn bijective_prefix_apply_identity_matches_admit_text_for_short_and_long_ids() {
     let rewritten_other = other.rewrite_identities(&ctx, &mut map).unwrap();
     assert_eq!(rewritten_other.as_str(), "f3d:fallback:other_model_edge#9");
     assert_eq!(fallback_calls.get(), 1);
+    assert_eq!(
+        map.rewrite_namespace_prefix("f3d:asm"),
+        Some("f3d:brep/ns/asm".to_owned())
+    );
+    assert_eq!(map.rewrite_namespace_prefix("other:asm"), None);
+    let plain = IdentityMap::new(|source: &str| Ok(source.to_owned()));
+    assert_eq!(plain.rewrite_namespace_prefix("f3d:asm"), None);
     map.finish().unwrap();
 }

@@ -279,6 +279,11 @@ impl<'s, 'a> DocStreams<'s, 'a> {
             .count()
     }
 
+    /// All directory entries of the compound container.
+    pub(crate) fn entries(&self) -> &'s [CompoundEntry] {
+        self.snapshot.entries()
+    }
+
     /// Open a stream of the snapshot.
     pub(crate) fn open(
         &self,

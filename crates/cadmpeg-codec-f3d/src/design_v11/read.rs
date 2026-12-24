@@ -1698,6 +1698,27 @@ impl<'a> Read<'a> {
         self.sketch_entity(&curve.id)
     }
 
+    /// The sketch curve whose own record is `identity`, when its owning sketch
+    /// strictly precedes `holder`.
+    pub(super) fn sketch_curve_record_target(
+        &self,
+        scope: &'a DesignParameterScope,
+        identity: u64,
+        holder: &FeatureId,
+    ) -> Option<PickTarget> {
+        let record = u32::try_from(identity).ok()?;
+        let curve = (*self
+            .index
+            .curves_by_record
+            .get(&(native_stream(&scope.id)?, record))?)?;
+        self.sketch_curve_target(
+            scope,
+            u64::from(curve.owner_reference?),
+            curve.primary_id.get(),
+            holder,
+        )
+    }
+
     /// The unit normal of the stored plane of the spatial sketch that holds the
     /// curve `pick`.
     pub(super) fn spatial_curve_normal(&self, pick: &Picked) -> Option<UnitVector3> {
@@ -1957,6 +1978,26 @@ impl<'a> Read<'a> {
             .copied()
     }
 
+    /// Whether the operand of `scope` at `record` selects an origin plane that
+    /// is not found as an origin of `scope`'s own component, so its frame can
+    /// differ from the frame of that component.
+    pub(super) fn is_foreign_origin_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> bool {
+        let (Some(stream), Some(selection)) =
+            (native_stream(&scope.id), self.entity(scope, record))
+        else {
+            return false;
+        };
+        let identity = selection.primary_identity;
+        matches!(
+            classify_origin_entity(self.index.design_types, stream, identity),
+            OriginClassification::Origin(OriginEntity::Plane(_))
+        ) && self.origin_entity(scope, identity).is_none()
+    }
+
     /// The origin entity of the stream's root component (smallest
     /// `component_record_index` in `design_component_naming_spaces`) whose
     /// entity identity is `identity` in a multi-component stream.
@@ -2069,11 +2110,13 @@ impl<'a> Read<'a> {
         ))
     }
 
+    /// The registered origin plane that the support selection of a coil names,
+    /// with its plane in the frame of the component.
     pub(super) fn coil_support(
         &self,
         scope: &'a DesignParameterScope,
         placement: &crate::records::feature::coil::DesignCoilPlacement,
-    ) -> Option<Picked> {
+    ) -> Option<(Picked, PlaneValue)> {
         use crate::records::feature::coil::DesignCoilSelection;
         let DesignCoilSelection::Persistent {
             primary_identity,
@@ -2087,10 +2130,13 @@ impl<'a> Read<'a> {
         if origins.len() != 6 {
             return None;
         }
-        let entity @ OriginEntity::Plane(_) = *origins.get(primary_identity)? else {
+        let entity @ OriginEntity::Plane(ordinal) = *origins.get(primary_identity)? else {
             return None;
         };
-        Some(origin_pick(placement.selection_record_index, entity))
+        Some((
+            origin_pick(placement.selection_record_index, entity),
+            principal_plane(ordinal)?,
+        ))
     }
 
     /// The work plane that the operand at `record` names.
@@ -2117,17 +2163,7 @@ impl<'a> Read<'a> {
         else {
             return None;
         };
-        let [x, y, z] = [
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        ];
-        let (normal, x_axis) = [(z, x), (y, z), (x, y)][ordinal];
-        Some(PlaneValue {
-            origin: FinitePoint3::ZERO,
-            normal: UnitVector3::normalized(normal)?,
-            x_axis: UnitVector3::normalized(x_axis)?,
-        })
+        principal_plane(ordinal)
     }
 
     /// The scalar owner of `scope` at `ordinal` of its local order.
@@ -2233,7 +2269,7 @@ impl<'a> Read<'a> {
     }
 
     /// The face slot that the face selection of the Hole `scope` at `record`
-    /// names in the state before the Hole, with whether its placement supplies it.
+    /// names in the state before the Hole, with whether the decoder assumes it.
     pub(super) fn hole_start_face(
         &self,
         scope: &DesignParameterScope,
@@ -2250,17 +2286,18 @@ impl<'a> Read<'a> {
                 &self.index.scope_histories,
             );
         }
-        let (selected, slot) =
+        let (selected, placed) =
             crate::history::input_states::direct_hole_start_face(scope, self.index.face_operands)?;
-        (selected == record).then_some((slot, true))
+        (selected == record).then_some((placed.slot, !placed.drilled))
     }
 
-    /// A point and the outward normal of the one plane face that `group` selects.
-    pub(super) fn plane_face(
+    /// The plane of the one plane face that `group` selects in the state before
+    /// the feature, whose normal points out of the body.
+    pub(super) fn face_plane(
         &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
-    ) -> Option<(Point3, Vector3)> {
+    ) -> Option<PlaneValue> {
         let [member] = group.members() else {
             return None;
         };
@@ -2272,13 +2309,16 @@ impl<'a> Read<'a> {
         let Some(InlineSurface::Plane(plane)) = &face.witness.surface else {
             return None;
         };
-        let normal = Vector3::from(*plane.frame().axis());
-        let outward = if face.reversed {
-            normal.scale(-1.0)
-        } else {
-            normal
-        };
-        Some((plane.origin().get(), outward))
+        let normal = *plane.frame().axis();
+        Some(PlaneValue {
+            origin: plane.origin(),
+            normal: if face.reversed {
+                normal.negated()
+            } else {
+                normal
+            },
+            x_axis: *plane.frame().reference(),
+        })
     }
 
     /// The geometry of the entity `slot` of `state`.
@@ -2710,6 +2750,21 @@ fn principal(entity: OriginEntity) -> PickTarget {
         },
         container: None,
     }
+}
+
+/// The origin plane at `ordinal` of its component, in the frame of the component.
+fn principal_plane(ordinal: usize) -> Option<PlaneValue> {
+    let [x, y, z] = [
+        Vector3::new(1.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+    ];
+    let (normal, x_axis) = *[(z, x), (y, z), (x, y)].get(ordinal)?;
+    Some(PlaneValue {
+        origin: FinitePoint3::ZERO,
+        normal: UnitVector3::normalized(normal)?,
+        x_axis: UnitVector3::normalized(x_axis)?,
+    })
 }
 
 /// The pick of the operand at `record`, which names the origin `entity`.

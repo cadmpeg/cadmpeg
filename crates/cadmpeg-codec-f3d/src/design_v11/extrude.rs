@@ -1149,9 +1149,9 @@ fn keep_offset(
 /// perpendicular.
 fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     const EPS_FACING: f64 = 1e-9;
-    let (_, outward) = source.read.plane_face(source.scope, group)?;
+    let outward = Vector3::from(source.read.face_plane(source.scope, group)?.normal);
     let normal = source.read.profile_normal_at_bodies(source.scope)?;
-    Some(outward.unit()?.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
+    Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
 }
 
 /// The assumed `reading` of the direction of an extrusion to a target.

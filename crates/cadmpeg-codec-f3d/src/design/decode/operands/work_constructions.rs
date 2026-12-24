@@ -342,7 +342,12 @@ pub(crate) fn bind_work_plane_input_selections(
             .filter_map(|header| {
                 if ref_type == ANGLE_REF_TYPE {
                     return work_plane_input_selection(bytes, &registrations, header)
-                        .map(crate::records::feature::scope::DesignWorkPlaneInput::Entity);
+                        .map(crate::records::feature::scope::DesignWorkPlaneInput::Entity)
+                        .or_else(|| {
+                            work_plane_path_curve_selection(bytes, &registrations, header).map(
+                                crate::records::feature::scope::DesignWorkPlaneInput::SketchCurve,
+                            )
+                        });
                 }
                 if ref_type
                     == crate::design::decode::placement_construction::work_planes::PATH_REF_TYPE
