@@ -55,8 +55,8 @@ fn open_sheet_topology() -> AsmHistoricalTopology {
     // Face 10 owns open-boundary edge 30 and shared interior edge 31.
     // Face 20 shares interior edge 31 and owns open-boundary edge 32.
     AsmHistoricalTopology {
-        faces: vec![10, 20],
-        edges: vec![30, 31, 32],
+        faces: vec![10, 20].into(),
+        edges: vec![30, 31, 32].into(),
         face_loops: vec![
             AsmHistoricalRelation {
                 owner_ref: 10,

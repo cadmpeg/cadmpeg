@@ -219,9 +219,7 @@ pub(super) fn as_built_locator_layout(
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<design::assembly::RigidGroupLocatorLayout> {
     let link = path.link();
-    let registered = stream_types
-        .get(&u64::from(link.locator_record_index))
-        .copied();
+    let registered = stream_types.get(u64::from(link.locator_record_index));
     let length = usize::try_from(path.byte_offset().checked_sub(link.locator_byte_offset)?).ok()?;
     if design::assembly::wide_as_built_scope(scope)
         || design::decode::scopes::assembly_v3::registered(scope, stream_types)
@@ -373,9 +371,9 @@ fn typed_path_record_count(
             path.link()
                 .locator_record_index
                 .checked_add(ordinal)
-                .and_then(|index| stream_types.get(&u64::from(index)))
+                .and_then(|index| stream_types.get(u64::from(index)))
                 .is_some_and(|(guid, version)| {
-                    *version == 4
+                    version == 4
                         && guid.eq_ignore_ascii_case(
                             records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
                         )

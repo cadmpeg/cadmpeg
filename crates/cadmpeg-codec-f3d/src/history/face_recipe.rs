@@ -124,9 +124,13 @@ pub(super) struct FaceRecipeIndex {
 }
 
 fn members_by_owner<'a>(
-    relations: &'a [AsmHistoricalRelation],
+    relations: &'a crate::history_records::SharedVec<AsmHistoricalRelation>,
 ) -> impl Fn(i64) -> Option<&'a [i64]> {
-    let ordered = relations.is_sorted_by(|a, b| a.owner_ref < b.owner_ref);
+    let ordered = relations.in_key_order()
+        && relations
+            .iter()
+            .zip(relations.iter().skip(1))
+            .all(|(a, b)| a.owner_ref < b.owner_ref);
     move |owner| {
         if !ordered {
             return sole_relation_members(relations, owner);
@@ -134,7 +138,22 @@ fn members_by_owner<'a>(
         let index = relations
             .binary_search_by_key(&owner, |row| row.owner_ref)
             .ok()?;
-        Some(&relations[index].member_refs)
+        Some(relations[index].member_refs.as_slice())
+    }
+}
+
+/// A compact corner vertex record: either one vertex, or two vertices for a
+/// two-edge loop sharing both endpoints.
+#[derive(Clone, Copy)]
+struct CornerVertices {
+    slots: [i64; 2],
+    len: u8,
+}
+
+impl CornerVertices {
+    #[inline]
+    fn as_slice(&self) -> &[i64] {
+        &self.slots[..usize::from(self.len)]
     }
 }
 
@@ -145,18 +164,25 @@ fn members_by_owner<'a>(
 /// Two consecutive edges that share both vertices, such as the two uses of an
 /// edge that ends inside the face, meet at the end that the loop reaches by
 /// the first of them.
-fn loop_corner_vertices(
+fn loop_corner_vertices_into(
     edges: &[i64],
     endpoints: &FastMap<i64, Option<[i64; 2]>>,
-) -> Option<Vec<Vec<i64>>> {
-    let ends = edges
-        .iter()
-        .map(|edge| *endpoints.get(edge)?)
-        .collect::<Option<Vec<_>>>()?;
-    let count = ends.len();
-    let mut vertices = Vec::with_capacity(count);
-    for (ordinal, ends_here) in ends.iter().enumerate() {
-        let next = ends[(ordinal + 1) % count];
+    ends_buf: &mut Vec<[i64; 2]>,
+    vertices: &mut Vec<CornerVertices>,
+) -> bool {
+    ends_buf.clear();
+    ends_buf.reserve(edges.len());
+    for edge in edges {
+        let Some(Some(end)) = endpoints.get(edge) else {
+            return false;
+        };
+        ends_buf.push(*end);
+    }
+    let count = ends_buf.len();
+    vertices.clear();
+    vertices.reserve(count);
+    for (ordinal, ends_here) in ends_buf.iter().enumerate() {
+        let next = ends_buf[(ordinal + 1) % count];
         let mut shared = [0_i64; 2];
         let mut shared_len = 0_usize;
         for &vertex in ends_here {
@@ -168,26 +194,67 @@ fn loop_corner_vertices(
         if shared_len == 2 && shared[0] > shared[1] {
             shared.swap(0, 1);
         }
-        vertices.push(match (shared_len, count) {
-            (0, _) => return None,
-            (2, 2) if ordinal == 1 => return Some(vec![shared[..2].to_vec(), Vec::new()]),
-            (1, _) => vec![shared[0]],
-            _ => Vec::new(),
-        });
-    }
-    let first = vertices
-        .iter()
-        .position(|shared: &Vec<i64>| !shared.is_empty())?;
-    for ordinal in (first + 1..first + count).map(|ordinal| ordinal % count) {
-        if vertices[ordinal].is_empty() {
-            let reached = vertices[(ordinal + count - 1) % count][0];
-            let vertex = ends[ordinal]
-                .into_iter()
-                .find(|vertex| *vertex != reached)?;
-            vertices[ordinal].push(vertex);
+        match (shared_len, count) {
+            (0, _) => return false,
+            (2, 2) if ordinal == 1 => {
+                vertices.clear();
+                vertices.push(CornerVertices {
+                    slots: shared,
+                    len: 2,
+                });
+                vertices.push(CornerVertices {
+                    slots: [0, 0],
+                    len: 0,
+                });
+                return true;
+            }
+            (1, _) => vertices.push(CornerVertices {
+                slots: [shared[0], 0],
+                len: 1,
+            }),
+            _ => vertices.push(CornerVertices {
+                slots: [0, 0],
+                len: 0,
+            }),
         }
     }
-    Some(vertices)
+    let Some(first) = vertices.iter().position(|shared| shared.len > 0) else {
+        return false;
+    };
+    for ordinal in (first + 1..first + count).map(|ordinal| ordinal % count) {
+        if vertices[ordinal].len == 0 {
+            let reached = vertices[(ordinal + count - 1) % count].slots[0];
+            let Some(vertex) = ends_buf[ordinal]
+                .into_iter()
+                .find(|vertex| *vertex != reached)
+            else {
+                return false;
+            };
+            vertices[ordinal] = CornerVertices {
+                slots: [vertex, 0],
+                len: 1,
+            };
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+fn loop_corner_vertices(
+    edges: &[i64],
+    endpoints: &FastMap<i64, Option<[i64; 2]>>,
+) -> Option<Vec<Vec<i64>>> {
+    let mut ends_buf = Vec::new();
+    let mut vertices_buf = Vec::new();
+    if !loop_corner_vertices_into(edges, endpoints, &mut ends_buf, &mut vertices_buf) {
+        return None;
+    }
+    Some(
+        vertices_buf
+            .into_iter()
+            .map(|cv| cv.as_slice().to_vec())
+            .collect(),
+    )
 }
 
 impl FaceRecipeIndex {
@@ -221,18 +288,44 @@ impl FaceRecipeIndex {
                 }
             }
         }
-        let mut coedge_rows = FastMap::with_capacity_and_hasher(
-            topology.coedge_topology.len(),
-            std::hash::BuildHasherDefault::default(),
-        );
-        for row in &topology.coedge_topology {
-            coedge_rows
-                .entry(row.coedge)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(row));
-        }
+        let coedges_sorted = topology.coedge_topology.in_key_order();
+        let coedge_rows = (!coedges_sorted).then(|| {
+            let mut map = FastMap::with_capacity_and_hasher(
+                topology.coedge_topology.len(),
+                std::hash::BuildHasherDefault::default(),
+            );
+            for row in &topology.coedge_topology {
+                map.entry(row.coedge)
+                    .and_modify(|entry| *entry = None)
+                    .or_insert(Some(row));
+            }
+            map
+        });
+        let coedge_lookup = |coedge: i64| -> Option<&crate::history_records::AsmHistoricalCoedge> {
+            if let Some(map) = &coedge_rows {
+                return map.get(&coedge).copied().flatten();
+            }
+            let idx = topology
+                .coedge_topology
+                .partition_point(|row| row.coedge < coedge);
+            let row = topology
+                .coedge_topology
+                .get(idx)
+                .filter(|row| row.coedge == coedge)?;
+            if topology
+                .coedge_topology
+                .get(idx + 1)
+                .is_some_and(|next| next.coedge == coedge)
+            {
+                return None;
+            }
+            Some(row)
+        };
         let loops_of = members_by_owner(&topology.face_loops);
         let coedges_of = members_by_owner(&topology.loop_coedges);
+        let mut edges_buf = Vec::new();
+        let mut ends_buf = Vec::new();
+        let mut vertices_buf = Vec::new();
         for &face in &topology.faces {
             let Some(loops) = loops_of(face) else {
                 continue;
@@ -247,24 +340,30 @@ impl FaceRecipeIndex {
                 if coedges.is_empty() {
                     return false;
                 }
-                let mut edges = Vec::new();
+                edges_buf.clear();
+                edges_buf.reserve(coedges.len());
                 for &coedge in coedges {
-                    let Some(Some(row)) = coedge_rows.get(&coedge) else {
+                    let Some(row) = coedge_lookup(coedge) else {
                         return false;
                     };
                     if row.owner_loop != loop_ {
                         return false;
                     }
-                    edges.push(row.edge);
+                    edges_buf.push(row.edge);
                 }
-                let Some(vertices) = loop_corner_vertices(&edges, &endpoints) else {
+                if !loop_corner_vertices_into(
+                    &edges_buf,
+                    &endpoints,
+                    &mut ends_buf,
+                    &mut vertices_buf,
+                ) {
                     return false;
-                };
-                for (ordinal, vertices) in vertices.into_iter().enumerate() {
-                    let edge = edges[ordinal];
-                    let next = edges[(ordinal + 1) % edges.len()];
-                    let ordered = edge != next && vertices.len() == 1;
-                    for vertex in vertices {
+                }
+                for (ordinal, shared) in vertices_buf.iter().enumerate() {
+                    let edge = edges_buf[ordinal];
+                    let next = edges_buf[(ordinal + 1) % edges_buf.len()];
+                    let ordered = edge != next && shared.len == 1;
+                    for &vertex in shared.as_slice() {
                         face_corners.push((
                             vertex,
                             Corner {
@@ -276,7 +375,7 @@ impl FaceRecipeIndex {
                     }
                 }
                 let start = boundary.len();
-                boundary.extend(edges);
+                boundary.extend_from_slice(&edges_buf);
                 loop_boundaries.push(start..boundary.len());
                 true
             });
