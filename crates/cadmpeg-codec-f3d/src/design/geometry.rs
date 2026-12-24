@@ -383,7 +383,7 @@ pub(super) struct ProfileForks {
 
 pub(super) struct SelectionWork {
     join_envelope_limit: Option<usize>,
-    counts: [usize; 24],
+    counts: [usize; 23],
     arrangement: usize,
     crossing: usize,
     /// The builds that `arrangement` counts, with the work of each.
@@ -433,7 +433,7 @@ impl ProfileGeometryWork {
         })
     }
 
-    fn counters(&self) -> [&Cell<usize>; 24] {
+    fn counters(&self) -> [&Cell<usize>; 23] {
         [
             &self.crossing_run_skipped_selections,
             &self.arrangement_skipped_selections,
