@@ -7,9 +7,13 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::expr::Node;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -29,7 +33,7 @@ use cadmpeg_test_support::model::id;
 use cadmpeg_test_support::solids::closed_edge;
 
 use super::super::sketch::{feature_id, point2};
-use super::super::{fail_records, loss, write};
+use super::super::{fail_records, loss, neutral, parameter, parameter_id, write};
 use super::holes::{extrude_of, plate};
 use super::{kinds, SIDE};
 
@@ -259,28 +263,65 @@ fn a_sketch_with_no_support_lies_on_the_origin_plane_of_its_frame() {
     assert!(loss(&report, "f3d/writer.sketch-support-substituted").is_empty());
 }
 
+/// The plate extruded along the fixed `direction`.
+fn plate_along(direction: [f64; 3], lengths_along_normal: Option<Dimension<bool>>) -> CadIr {
+    let mut ir = plate();
+    let [x, y, z] = direction;
+    extrude_of(&mut ir).direction = Some(ExtrudeDirection::Along {
+        direction: Box::new(Construction {
+            inputs: Vec::new(),
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved: UnitVector3::normalized(Vector3::new(x, y, z)),
+            resolved_in: BTreeMap::new(),
+        }),
+        lengths_along_normal,
+    });
+    ir
+}
+
 #[test]
 fn a_fixed_direction_along_the_normal_of_an_origin_plane_is_the_profile_normal() {
     for (direction, written) in [([0.0, 0.0, 1.0], true), ([0.0, 0.6, 0.8], false)] {
-        let mut ir = plate();
-        let [x, y, z] = direction;
-        extrude_of(&mut ir).direction = Some(ExtrudeDirection::Along {
-            direction: Box::new(Construction {
-                inputs: Vec::new(),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: UnitVector3::normalized(Vector3::new(x, y, z)),
-                resolved_in: BTreeMap::new(),
-            }),
-            lengths_along_normal: None,
-        });
-        let (report, decoded) = write(&ir);
+        let (report, decoded) = write(&plate_along(direction, None));
         assert_eq!(
             kinds(&decoded).contains(&"extrude"),
             written,
             "{direction:?}: {:#?}",
             report.losses
+        );
+    }
+}
+
+#[test]
+fn a_parameter_that_selects_lengths_along_the_normal_is_not_dropped_in_silence() {
+    let option = parameter_id("along");
+    for (lengths_along_normal, written) in [
+        (Dimension::Literal(false), true),
+        (Dimension::Literal(true), true),
+        (Dimension::Parameter(option.clone()), false),
+        (Dimension::Negated(option), false),
+    ] {
+        let case = format!("{lengths_along_normal:?}");
+        let mut ir = plate_along([0.0, 0.0, 1.0], Some(lengths_along_normal));
+        ir.design.parameters.push(DesignParameter {
+            kind: Some(ValueKind::Boolean),
+            value: Some(ParameterValue::Boolean(true)),
+            ..parameter("along", "Along", neutral(Node::Boolean(true)), None)
+        });
+        let (report, decoded) = write(&ir);
+        assert_eq!(
+            kinds(&decoded).contains(&"extrude"),
+            written,
+            "{case}: {:#?}",
+            report.losses
+        );
+        let missing = loss(&report, "export/evaluation.missing").join("\n");
+        assert_eq!(
+            missing.contains("its direction, start or draft is not established"),
+            !written,
+            "{case}: {missing}"
         );
     }
 }
