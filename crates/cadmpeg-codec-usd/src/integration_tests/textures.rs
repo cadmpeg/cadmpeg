@@ -2,6 +2,7 @@
 //! Texture coordinates and image textures through decode, write, and
 //! decode again, as layers and as packages.
 
+use cadmpeg_core::decode::CompanionError;
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::tessellation::TextureCoordinateAddressing;
@@ -339,7 +340,7 @@ const LINK: (&str, &str) = (
 );
 
 impl Disk {
-    fn read(anchor: Option<&str>, path: &str) -> Result<(String, &'static [u8]), String> {
+    fn read(anchor: Option<&str>, path: &str) -> Result<(String, &'static [u8]), CompanionError> {
         let anchor = anchor.map_or(HERE, |file| file.rsplit_once('/').map_or("", |(at, _)| at));
         let mut parts: Vec<&str> = anchor.split('/').collect();
         for part in path.split('/') {
@@ -360,7 +361,7 @@ impl Disk {
             Some("/project/images/wood.png") => b"wood",
             Some("/library/images/wood.png") => b"other wood",
             Some("/project/parts/Steel.mdl" | "/library/parts/Steel.mdl") => b"mdl 1.7;",
-            _ => return Err("not found".to_owned()),
+            _ => return Err(CompanionError::NotFound),
         };
         Ok((id, bytes))
     }
@@ -372,14 +373,14 @@ impl cadmpeg_core::decode::Companions for Disk {
         anchor: Option<&str>,
         path: &str,
         _max_bytes: u64,
-    ) -> Result<cadmpeg_core::decode::Companion, String> {
+    ) -> Result<cadmpeg_core::decode::Companion, CompanionError> {
         Self::read(anchor, path).map(|(id, bytes)| cadmpeg_core::decode::Companion {
             id,
             bytes: bytes.to_vec(),
         })
     }
 
-    fn locate(&self, anchor: Option<&str>, path: &str) -> Result<String, String> {
+    fn locate(&self, anchor: Option<&str>, path: &str) -> Result<String, CompanionError> {
         Self::read(anchor, path).map(|(id, _)| id)
     }
 }
