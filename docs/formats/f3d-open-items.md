@@ -344,7 +344,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Conflict.** None.
 
-**Note.** When the primary identity names a planar Sketch with no secondary identity, the Hole starts on that Sketch frame plane without a loss. Otherwise, identity proofs for the state before the Hole name the start face when they all give one face of that state. When they bind no face or miss the input state, the decoder falls back to the placement plane face (the one plane face of its input state that holds its positions and faces against its drilling direction). It charges `feature.hole-start-face-assumed` when the transition that drills the Hole does not prove that face. The question remains open for a carrier whose identity matches only a loop in a state after the Hole.
+**Note.** When the primary identity names a planar Sketch with no secondary identity, the Hole starts on that Sketch frame plane without a loss. Otherwise, identity proofs for the state before the Hole name the start face when they all give one face of that state. When they bind no face or miss the input state, the decoder falls back to the placement plane face (the one plane face of its input state that holds its positions, faces against its drilling direction, and is updated by the transition that drills the Hole, or else is replaced by it: deleted, with an inserted plane face that holds the positions on the same surface slot). It charges `feature.hole-start-face-assumed` when the transition does not prove that face, and for each replaced face. The question remains open for a carrier whose identity matches only a loop in a state after the Hole.
 
 ### DR-09A. Sheet-metal settings compatibility and override encoding
 
