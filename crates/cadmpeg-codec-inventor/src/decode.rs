@@ -13,7 +13,9 @@ use cadmpeg_asm::brep::annotations::annotate;
 use cadmpeg_asm::brep::loss::{retain_records, AsmLoss};
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_asm::brep::AsmBrep;
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, View};
+use cadmpeg_container::property_set::value::Value;
+use cadmpeg_container::property_set::SUMMARY_INFORMATION;
+use cadmpeg_core::decode::{index_from_u32, ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
@@ -58,7 +60,7 @@ use crate::native::{
     RevisionPayloadForm, RevisionRecord, SegmentRegistryRecord, StorageBandRecord,
     StructuralIssueRecord, VersionTupleRecord,
 };
-use crate::property_set::{PropertySection, PropertySetState, PropertyValue};
+use crate::property_set::{Property, PropertySection, PropertySetState, PropertyValue};
 use crate::protein::ProteinState;
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{DatabaseState, DocumentKind, ParsedState};
@@ -179,9 +181,15 @@ fn decode_container<'a>(
                     let set_name = property_set_name(section);
                     if document_properties && section.fmtid == MODEL_INFORMATION_FMTID {
                         for property in &section.properties {
-                            let code = match &property.value {
-                                PropertyValue::Signed { value, .. } => Some(*value),
-                                PropertyValue::Unsigned { value, .. } => i64::try_from(*value).ok(),
+                            let code = match property.value {
+                                PropertyValue::Typed {
+                                    value: Value::Signed(value),
+                                    ..
+                                } => Some(value),
+                                PropertyValue::Typed {
+                                    value: Value::Unsigned(value),
+                                    ..
+                                } => i64::try_from(value).ok(),
                                 _ => None,
                             };
                             match (property.id, code) {
@@ -245,10 +253,9 @@ fn decode_container<'a>(
                         if document_properties {
                             metadata.consider(
                                 &section.fmtid,
-                                property.id,
                                 &key,
                                 property_name.as_deref(),
-                                &property.value,
+                                property,
                             );
                         }
                         let native_id = format!("inventor:property:value#{key}");
@@ -276,7 +283,7 @@ fn decode_container<'a>(
                             property_id: property.id,
                             name: property_name,
                             value_kind: property_value_kind(&property.value),
-                            scalar_value: property.value.scalar_text(),
+                            scalar_value: property.scalar.clone(),
                             raw_len: cadmpeg_core::decode::u64_from_index(
                                 property.raw.window().len(),
                             ),
@@ -320,7 +327,7 @@ fn decode_container<'a>(
         "document_kind".to_owned(),
         document_kind.label().to_string(),
     );
-    metadata.apply_attributes(&mut attributes);
+    let omitted_controls = metadata.apply_attributes(&mut attributes);
     ir.source = Some(SourceMeta::classified(
         dialects,
         cadmpeg_core::text::named_entries("the inventor document", attributes)?,
@@ -1869,6 +1876,11 @@ fn decode_container<'a>(
                 "Decoded text in {assumed_property_code_pages} OLE property section(s) as Windows-1252 because the code-page property is absent."
             )));
         }
+        losses.extend(omitted_controls.into_iter().map(|name| {
+            InventorLossCode::HeaderControlsOmitted.note(format!(
+                "The control characters in the document {name} are left out of its source attribute."
+            ))
+        }));
         if metadata.unmapped != 0 {
             losses.push(InventorLossCode::MetadataPropertyUnmapped.note(format!(
                 "Retained {} property value(s) without neutral metadata mapping.",
@@ -3718,9 +3730,6 @@ fn structural_issue(
     })
 }
 
-const FMTID_SUMMARY_INFORMATION: [u8; 16] = [
-    0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27, 0xb3, 0xd9,
-];
 const FMTID_INVENTOR_SUMMARY: [u8; 16] = [
     0x39, 0xde, 0x38, 0x3d, 0x88, 0x05, 0x14, 0x4c, 0xbb, 0x37, 0x18, 0xf4, 0xd5, 0xdd, 0x31, 0xc7,
 ];
@@ -3772,25 +3781,24 @@ impl MetadataProjection {
     fn consider(
         &mut self,
         fmtid: &[u8; 16],
-        property_id: u32,
         key: &IdentityKey,
         name: Option<&str>,
-        value: &PropertyValue<'_>,
+        property: &Property<'_>,
     ) {
-        let Some(text) = value.scalar_text().filter(|text| !text.is_empty()) else {
+        let Some(text) = property.scalar.as_deref().filter(|text| !text.is_empty()) else {
             return;
         };
-        if is_section_parameter(property_id) || is_control_identifier(fmtid, property_id) {
+        if is_section_parameter(property.id) || is_control_identifier(fmtid, property.id) {
             return;
         }
-        let (slot, conflict) = match (fmtid, property_id) {
+        let (slot, conflict) = match (fmtid, property.id) {
             (&FMTID_INVENTOR_SUMMARY, 2) => (&mut self.title, CONFLICT_TITLE),
             (&FMTID_INVENTOR_SUMMARY, 4) => (&mut self.author, CONFLICT_AUTHOR),
             (&FMTID_DOCUMENT_SUMMARY, 2) => (&mut self.category, CONFLICT_CATEGORY),
             (&FMTID_DESIGN_TRACKING, 5) => (&mut self.part_number, CONFLICT_PART_NUMBER),
             (&FMTID_DESIGN_TRACKING, 29) => (&mut self.description, CONFLICT_DESCRIPTION),
             _ => {
-                self.observe_named(key, name, text, value);
+                self.observe_named(key, name, text, property);
                 return;
             }
         };
@@ -3798,7 +3806,7 @@ impl MetadataProjection {
             slot,
             &mut self.conflicts,
             conflict,
-            &text,
+            text,
             &mut self.unmapped,
         );
     }
@@ -3807,15 +3815,15 @@ impl MetadataProjection {
         &mut self,
         key: &IdentityKey,
         name: Option<&str>,
-        text: String,
-        value: &PropertyValue<'_>,
+        text: &str,
+        property: &Property<'_>,
     ) {
-        let (Some(name), Some(value)) = (name, value.attribute_value()) else {
+        let (Some(name), Some(value)) = (name, property.attribute_value()) else {
             self.unmapped += 1;
             return;
         };
         let kind = std::mem::discriminant(&value);
-        if self.stated.insert((name.to_owned(), kind, text)) {
+        if self.stated.insert((name.to_owned(), kind, text.to_owned())) {
             self.named.push(NamedProperty {
                 key: key.clone(),
                 name: name.to_owned(),
@@ -3824,7 +3832,10 @@ impl MetadataProjection {
         }
     }
 
-    fn apply_attributes(&self, attributes: &mut BTreeMap<String, String>) {
+    /// Puts the summary fields into `attributes`, and gives the names of the
+    /// ones whose control characters are left out.
+    fn apply_attributes(&self, attributes: &mut BTreeMap<String, String>) -> Vec<&'static str> {
+        let mut omitted = Vec::new();
         for (name, value) in [
             ("title", &self.title),
             ("author", &self.author),
@@ -3832,9 +3843,12 @@ impl MetadataProjection {
             ("part_number", &self.part_number),
         ] {
             if let Some(value) = value {
-                attributes.insert(name.into(), value.clone());
+                if cadmpeg_core::text::insert_attribute_text(attributes, name.into(), value) {
+                    omitted.push(name);
+                }
             }
         }
+        omitted
     }
 }
 
@@ -3884,7 +3898,7 @@ fn property_set_name(section: &PropertySection<'_>) -> Option<String> {
         .properties
         .iter()
         .find(|property| property.id == 255)
-        .and_then(|property| property.value.scalar_text())
+        .and_then(|property| property.scalar.clone())
 }
 
 /// The FMTID of the model-information property set that states the document's
@@ -4006,57 +4020,37 @@ fn built_in_property_name(set_name: &str, id: u32) -> Option<&'static str> {
 }
 
 fn property_value_kind(value: &PropertyValue<'_>) -> PropertyValueKind {
+    let PropertyValue::Typed { type_code, value } = *value else {
+        return PropertyValueKind::Dictionary;
+    };
     match value {
-        PropertyValue::Empty { type_code, .. } => PropertyValueKind::Empty {
-            type_code: *type_code,
-        },
-        PropertyValue::Signed { type_code, .. } => PropertyValueKind::Signed {
-            type_code: *type_code,
-        },
-        PropertyValue::Unsigned { type_code, .. } => PropertyValueKind::Unsigned {
-            type_code: *type_code,
-        },
-        PropertyValue::Float { type_code, .. } => PropertyValueKind::Float {
-            type_code: *type_code,
-        },
-        PropertyValue::Bool { type_code, .. } => PropertyValueKind::Bool {
-            type_code: *type_code,
-        },
-        PropertyValue::Filetime { type_code, .. } => PropertyValueKind::Filetime {
-            type_code: *type_code,
-        },
-        PropertyValue::String { type_code, .. } => PropertyValueKind::String {
-            type_code: *type_code,
-        },
-        PropertyValue::Guid { type_code, .. } => PropertyValueKind::Guid {
-            type_code: *type_code,
-        },
-        PropertyValue::Binary { type_code, value } => PropertyValueKind::Binary {
-            type_code: *type_code,
-            len: value.window().len(),
-        },
-        PropertyValue::Clipboard {
+        Value::Empty => PropertyValueKind::Empty { type_code },
+        Value::Signed(_) => PropertyValueKind::Signed { type_code },
+        Value::Unsigned(_) => PropertyValueKind::Unsigned { type_code },
+        Value::Float(_) => PropertyValueKind::Float { type_code },
+        Value::Bool(_) => PropertyValueKind::Bool { type_code },
+        Value::Filetime(_) => PropertyValueKind::Filetime { type_code },
+        Value::Text(_) => PropertyValueKind::String { type_code },
+        Value::Guid(_) => PropertyValueKind::Guid { type_code },
+        Value::Binary(data) => PropertyValueKind::Binary {
             type_code,
-            format,
-            data,
-        } => PropertyValueKind::Clipboard {
-            type_code: *type_code,
-            format: *format,
             len: data.window().len(),
         },
-        PropertyValue::Vector { type_code, values } => PropertyValueKind::Vector {
-            type_code: *type_code,
-            len: values.len(),
+        Value::Clipboard { format, data } => PropertyValueKind::Clipboard {
+            type_code,
+            format,
+            len: data.window().len(),
         },
-        PropertyValue::Dictionary => PropertyValueKind::Dictionary,
-        PropertyValue::Unknown { type_code } => PropertyValueKind::Unknown {
-            type_code: *type_code,
+        Value::Vector { len, .. } => PropertyValueKind::Vector {
+            type_code,
+            len: index_from_u32(len),
         },
+        Value::Unknown => PropertyValueKind::Unknown { type_code },
     }
 }
 
 fn is_preview(fmtid: &[u8; 16], property_id: u32, name: Option<&str>) -> bool {
-    if fmtid == &FMTID_SUMMARY_INFORMATION && property_id == 17 {
+    if fmtid == &SUMMARY_INFORMATION && property_id == 17 {
         return true;
     }
     name.is_some_and(|name| {
@@ -4067,10 +4061,13 @@ fn is_preview(fmtid: &[u8; 16], property_id: u32, name: Option<&str>) -> bool {
     })
 }
 
-fn preview_bytes<'a>(value: &'a PropertyValue<'a>) -> Option<(&'a [u8], &'static str)> {
+fn preview_bytes<'a>(value: &PropertyValue<'a>) -> Option<(&'a [u8], &'static str)> {
+    let PropertyValue::Typed { value, .. } = *value else {
+        return None;
+    };
     let bytes = match value {
-        PropertyValue::Binary { value: view, .. } => view.window(),
-        PropertyValue::Clipboard { format, data, .. } if *format == u32::MAX => {
+        Value::Binary(view) => view.window(),
+        Value::Clipboard { format, data } if format == u32::MAX => {
             let bytes = data.window();
             let mut header = View::over_retained(bytes);
             let image_kind = header.u32_le()?;
@@ -4079,21 +4076,18 @@ fn preview_bytes<'a>(value: &'a PropertyValue<'a>) -> Option<(&'a [u8], &'static
             let height = u32::from(header.u16_le()?);
             let reserved = header.u16_le()?;
             let png = bytes.get(12..)?;
-            let png_header = png.get(..24)?;
+            let size = cadmpeg_core::image::png_size(png)?;
             if image_kind != 3
                 || header_size != 8
                 || width == 0
                 || height == 0
                 || reserved != 0
-                || !png_header.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
-                || View::u32_be_at(png, 16)? != width
-                || View::u32_be_at(png, 20)? != height
+                || size != [width, height]
             {
                 return None;
             }
             return Some((png, "image/png"));
         }
-        PropertyValue::Clipboard { .. } => return None,
         _ => return None,
     };
     let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {

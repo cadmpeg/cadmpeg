@@ -220,7 +220,8 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
             body.losses.push(loss);
         }
 
-        let typed_records = header::add_protocol_attributes(exchange, &mut attributes);
+        let typed_records =
+            header::add_protocol_attributes(exchange, &mut attributes, &mut body.losses);
         Self {
             ir,
             matched: primary,

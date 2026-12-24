@@ -36,7 +36,6 @@ mod build;
 pub(crate) mod design_v11;
 pub(crate) mod emit;
 pub(crate) mod ids;
-pub(crate) mod jpeg;
 pub(crate) mod report;
 mod selection;
 mod xt_host;
@@ -114,6 +113,10 @@ pub(crate) fn decode<'a>(
     let decode_digest = Sha256Digest::digest(root.window());
     let scan = scan(ctx, root)?;
     let mut decoded = decode_scan(ctx, token, &scan, decode_digest)?;
+    decoded
+        .body
+        .losses
+        .extend(scan.container.deviation_losses());
     give_up_bounded_om_entries(ctx, &scan, &mut decoded)?;
     // A record an attachment rolled back is not retained, and its note goes
     // with it.

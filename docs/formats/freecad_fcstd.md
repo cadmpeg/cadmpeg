@@ -665,6 +665,9 @@ a length in millimetres, or an angle stored in degrees. A property whose name al
 feature a parameter keeps that parameter. An expression path `<<label>>.property` names the object
 whose label is `label` when exactly one object has that label. A path `name.property` names the
 object named `name`, or else the object whose label is `name` when exactly one object has that label.
+Where that object has no property `property` and the owning object has a property `name`, the path is
+one of that property: `Length.Value` in a formula of a box is the box's own length although an object
+`Length` exists.
 
 `Placement.Base.x`, `.y`, and `.z` identify the translation components of a
 `PropertyPlacement`; each component is a length in millimetres. An expression target

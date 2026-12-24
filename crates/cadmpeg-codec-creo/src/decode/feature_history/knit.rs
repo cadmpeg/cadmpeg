@@ -7,7 +7,7 @@ use super::axes::model_feature_ids;
 use super::dependencies::{surface_merge_quilt_ids, surface_merge_quilt_state_offset};
 use super::outputs::CommaList;
 use super::round::unique_positive_length;
-use super::selections::generated_entity_refs;
+use super::selections::{faces_by_id, generated_entity_refs};
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::operation::{Faces, FillBoundary, Operation, ThickenSide};
@@ -182,17 +182,16 @@ pub(super) fn merge_operation(
             &scan.features.entity_tables,
             &scan.surfaces.rows,
         );
-        let generated = match knit_operand_surface_ids(scan, feature_id, &quilt_ids) {
-            Some(surface_ids) => generated_entity_refs(
+        match knit_operand_surface_ids(scan, feature_id, &quilt_ids) {
+            Some(surface_ids) => match generated_entity_refs(
                 &surface_ids,
                 &scan.surfaces.rows,
                 &available_features,
                 &result_surface_ids,
-            )?,
-            None => None,
-        };
-        match generated {
-            Some(faces) => Faces::generated(faces, native),
+            )? {
+                Some(faces) => Faces::generated(faces, native),
+                None => faces_by_id(scan, feature_id, &surface_ids, native),
+            },
             None => Faces::Native(native),
         }
     } else {

@@ -84,7 +84,7 @@ pub(crate) enum SolidcraftLossCode {
     /// A joint names an occurrence inside a component that is placed several
     /// times, and is stated on the first placement.
     AssemblyJointCopyAssumed,
-    /// A limit of a joint is no range from a minimum to a maximum.
+    /// A limit of a joint is no range of two numbers.
     AssemblyJointLimitsUnread,
     /// A placement of or in a component the document does not hold, or one
     /// that makes a component contain itself, is not placed.

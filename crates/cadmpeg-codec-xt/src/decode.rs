@@ -33,7 +33,7 @@ use cadmpeg_parasolid::xt::transfer::group::{attach_groups, stream_groups, Strea
 use cadmpeg_parasolid::xt::{XtKind, XtOrigin, XtStream};
 use cadmpeg_parasolid::Carrier;
 
-use crate::detect::{preamble_attributes, preamble_losses};
+use crate::detect::{insert_text, preamble_metadata};
 use crate::dialect::{StreamForm, STREAM_CARRIER};
 use crate::loss::{assembly_loss, completion_losses, project_issue_loss, xt_loss, XtLossCode};
 use crate::open::open;
@@ -61,10 +61,14 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 .to_owned(),
         });
     }
-    let mut losses = preamble_losses(&opened.preamble);
-    let mut attributes = preamble_attributes(&opened.preamble);
+    let (mut attributes, mut losses) = preamble_metadata(&opened.preamble);
     if let Some(description) = opened.description() {
-        attributes.insert("transmit_description".to_owned(), description);
+        insert_text(
+            &mut attributes,
+            "transmit_description",
+            description,
+            &mut losses,
+        );
     }
     if let Some(schema) = opened.schema() {
         attributes.insert("parasolid_schema".to_owned(), schema);

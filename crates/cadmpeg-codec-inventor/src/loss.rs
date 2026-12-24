@@ -532,6 +532,8 @@ pub(crate) enum InventorLossCode {
     /// parameters, and the design-tracking-control identifiers are outside this
     /// count.
     MetadataPropertyUnmapped,
+    /// A source attribute leaves out the control characters that its text holds.
+    HeaderControlsOmitted,
     /// The Protein package contains no decoded appearance assets.
     ProteinAppearanceAbsent,
     /// `PmApp` document-default appearance assignments did not resolve.
@@ -1012,6 +1014,7 @@ impl InventorLossCode {
             Self::PropertySetCodePageAssumed => "property-set.code-page-assumed",
             Self::PropertySetStreamMalformed => "property-set.stream-malformed",
             Self::MetadataPropertyUnmapped => "metadata.property-unmapped",
+            Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::ProteinAppearanceAbsent => "protein.appearance-absent",
             Self::AppearanceDefaultUnresolved => "appearance.default-unresolved",
             Self::ProteinGuidAmbiguous => "protein.guid-ambiguous",
@@ -1338,6 +1341,7 @@ impl InventorLossCode {
             | Self::ParameterDisplayUnitConflict
             | Self::DesignRecordsNotStated => LossTaxonomy::ParametricRecordOmitted,
             Self::MetadataPropertyUnmapped
+            | Self::HeaderControlsOmitted
             | Self::FeatureLabelUnusable
             | Self::FeatureLabelNameReplaced => LossTaxonomy::MetadataNotTransferred,
             Self::ProteinAppearanceAbsent
@@ -1625,6 +1629,7 @@ mod tests {
                 "property-set.stream-malformed",
                 "property-set.code-page-assumed",
                 "metadata.property-unmapped",
+                "metadata.header-controls-omitted",
                 "protein.appearance-absent",
                 "appearance.default-unresolved",
                 "protein.guid-ambiguous",

@@ -1,17 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use cadmpeg_container::property_set::{DOCUMENT_SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 
 const ROOT: Root = Root {
     name: "Set",
     namespace: "urn:set",
 };
-const DOCUMENT_SUMMARY: [u8; 16] = [
-    0x02, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c, 0xf9, 0xae,
-];
-const USER_DEFINED: [u8; 16] = [
-    0x05, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c, 0xf9, 0xae,
-];
 pub(in crate::metadata) const UTF8: u16 = 65001;
 const UTF16: u16 = 1200;
 const VT_I2: u16 = 2;
@@ -55,8 +50,8 @@ fn counted_text(text: &str, codepage: u16) -> (u32, Vec<u8>) {
 }
 
 pub(in crate::metadata) fn text_value(text: &str, codepage: u16) -> Vec<u8> {
-    let (count, bytes) = counted_text(text, codepage);
-    let mut payload = count.to_le_bytes().to_vec();
+    let (_, bytes) = counted_text(text, codepage);
+    let mut payload = u32::try_from(bytes.len()).unwrap().to_le_bytes().to_vec();
     payload.extend(bytes);
     typed_value(VT_LPSTR, &payload)
 }
@@ -115,7 +110,10 @@ pub(in crate::metadata) fn user_stream(
 ) -> Vec<u8> {
     stream(
         1,
-        &[(USER_DEFINED, property_set(codepage, values, aliases))],
+        &[(
+            USER_DEFINED_PROPERTIES,
+            property_set(codepage, values, aliases),
+        )],
     )
 }
 
@@ -130,8 +128,14 @@ pub(in crate::metadata) fn summary_and_user_stream(
     stream(
         0,
         &[
-            (DOCUMENT_SUMMARY, property_set(UTF8, &[], &[(0, "")])),
-            (USER_DEFINED, property_set(UTF8, values, &aliases)),
+            (
+                DOCUMENT_SUMMARY_INFORMATION,
+                property_set(UTF8, &[], &[(0, "")]),
+            ),
+            (
+                USER_DEFINED_PROPERTIES,
+                property_set(UTF8, values, &aliases),
+            ),
         ],
     )
 }
@@ -208,9 +212,32 @@ fn legacy_preserves_repeated_value_pids_for_sticky_projection_refusal() {
 #[test]
 fn legacy_does_not_guess_an_unsupported_codepage() {
     assert!(matches!(
-        read_stream(&user_stream(1252, &[(2, i4_value(7))], &[(2, "Alias")])),
+        read_stream(&user_stream(65000, &[(2, i4_value(7))], &[(2, "Alias")])),
         Err(CodecError::NotImplemented(_))
     ));
+}
+
+#[test]
+fn legacy_text_decodes_in_the_declared_codepage() {
+    for (codepage, value, text) in [
+        (1252, b"\x1e\0\0\0\x02\0\0\0\xe9\0\0\0", "é"),
+        (932, b"\x1e\0\0\0\x03\0\0\0\x93\xfa\0\0", "日"),
+        (1252, b"\x1f\0\0\0\x02\0\0\0\xe5\x65\0\0", "日"),
+    ] {
+        let source = user_stream(codepage, &[(2, value.to_vec())], &[(2, "Alias")]);
+        let table = read_stream(&source).unwrap();
+        assert_eq!(scalars(&table, 2), [&AttributeValue::String(text.into())]);
+        assert_eq!(table.aliases[0].name, "Alias");
+    }
+}
+
+#[test]
+fn a_legacy_string_of_size_zero_is_empty_text() {
+    for (codepage, kind) in [(UTF8, 0x1e), (UTF16, 0x1e), (1252, 0x1f)] {
+        let value = vec![kind, 0, 0, 0, 0, 0, 0, 0];
+        let table = read_stream(&user_stream(codepage, &[(2, value)], &[(2, "Alias")])).unwrap();
+        assert_eq!(scalars(&table, 2), [&AttributeValue::String(String::new())]);
+    }
 }
 
 #[test]

@@ -975,6 +975,16 @@ impl OrthonormalFrame3 {
     pub fn new(axis: Vector3, reference: Vector3) -> Option<Self> {
         Self::from_units(UnitVector3::new(axis)?, UnitVector3::new(reference)?)
     }
+    /// Reverse the axis and keep the reference. Negation changes no length and
+    /// no angle, so nothing is checked.
+    #[must_use]
+    pub fn with_axis_reversed(self) -> Self {
+        Self {
+            axis: self.axis.reversed(),
+            reference: self.reference,
+        }
+    }
+
     /// Admit two admitted unit directions that are perpendicular. Only the
     /// perpendicularity is checked.
     pub fn from_units(axis: UnitVector3, reference: UnitVector3) -> Option<Self> {

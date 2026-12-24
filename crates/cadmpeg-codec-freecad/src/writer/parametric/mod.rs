@@ -19,7 +19,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
-use super::synthesis::{dropped, group, label, omitted_coverage, placement, value};
+use super::synthesis::{
+    dropped, group, label, note_shortened_texts, omitted_coverage, placement, value,
+};
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 
 fn local_settings(settings: &NativeOptions) -> impl Iterator<Item = (&CodecName, &NativeOption)> {
@@ -231,6 +233,7 @@ pub(super) fn plan(ir: &CadIr) -> Result<ExportBody, CodecError> {
     design.sketches = ArenaDisposition::Reported;
     design.sketch_entities = ArenaDisposition::Reported;
     design.sketch_constraints = ArenaDisposition::Reported;
+    note_shortened_texts(&mut losses, &builder);
     let mut body = ExportBody::synthesized(
         builder.archive_bytes()?,
         ir,

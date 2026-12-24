@@ -241,8 +241,9 @@ fn decode_scan_with_workers(
     let mut admitted_entities = 0_u64;
 
     if ctx.container_only() {
+        let mut source_losses = Vec::new();
         let (ir, annotations, unknowns, mut retention) =
-            build_container_ir(ctx, &scan, &classification)?;
+            build_container_ir(ctx, &scan, &classification, &mut source_losses)?;
         let site_given_up = parasolid_site_given_up(&given_up);
         retention.give_up(given_up);
         let mut report = build_container_report(
@@ -254,6 +255,7 @@ fn decode_scan_with_workers(
             parasolid_owner_unread,
             site_given_up,
         )?;
+        report.losses.append(&mut source_losses);
         report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {};
         let decoded = decode_result(
             ctx,
@@ -3043,7 +3045,13 @@ fn build_ir(
     } else {
         active_site.map(|site| site.header)
     };
-    let mut source = source_meta(scan, classification, active_site.as_ref(), header)?;
+    let mut source = source_meta(
+        scan,
+        classification,
+        active_site.as_ref(),
+        header,
+        &mut pmi_losses,
+    )?;
     match &active_site {
         None if solid => {
             source.attributes.insert(
@@ -4521,6 +4529,7 @@ fn source_meta(
     classification: &crate::dialect::LayerClassification,
     site: Option<&container::ActiveParasolidSite<'_>>,
     header: Option<&StreamHeader>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<SourceMeta, CodecError> {
     let mut attributes = BTreeMap::new();
     if let Some(version) = scan.version {
@@ -4546,7 +4555,7 @@ fn source_meta(
         );
     }
     add_preview_metadata(scan, &mut attributes);
-    add_solidworks_xml_metadata(scan, &mut attributes)?;
+    add_solidworks_xml_metadata(scan, &mut attributes, losses)?;
     Ok(SourceMeta::classified(
         classification.layers().clone(),
         attributes,
@@ -4563,13 +4572,7 @@ fn add_preview_metadata(
         let payload = section.payload();
         match container::payload_family(payload) {
             container::PayloadFamily::PngPreview => {
-                if payload.get(8..16) != Some(&[0, 0, 0, 13, b'I', b'H', b'D', b'R']) {
-                    continue;
-                }
-                let Some(width) = View::u32_be_at(payload, 16) else {
-                    continue;
-                };
-                let Some(height) = View::u32_be_at(payload, 20) else {
+                let Some([width, height]) = cadmpeg_core::image::png_size(payload) else {
                     continue;
                 };
                 let Some(fields) = payload.get(24..29) else {
@@ -4618,38 +4621,44 @@ fn add_preview_metadata(
 fn add_solidworks_xml_metadata(
     scan: &ContainerScan,
     attributes: &mut BTreeMap<cadmpeg_core::text::NonBlankString, String>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    let active_configuration_name = container::active_configuration_name_ref(scan);
-    if let Some(envelope) = container::solidworks_envelope(scan) {
-        for (key, value) in [
-            (
-                cadmpeg_core::nonblank_literal!("sw_creation_time_unix"),
-                envelope.creation_time.as_ref(),
-            ),
-            (
-                cadmpeg_core::nonblank_literal!("sw_path"),
-                envelope.path.as_ref(),
-            ),
-            (
-                cadmpeg_core::nonblank_literal!("sw_name"),
-                envelope.model_name.as_ref(),
-            ),
-        ] {
-            if let Some(value) = value {
-                attributes.insert(key, value.clone());
-            }
+    let Some(envelope) = container::solidworks_envelope(scan) else {
+        return Ok(());
+    };
+    let mut add = |key: cadmpeg_core::text::NonBlankString, value: &str| {
+        if cadmpeg_core::text::insert_attribute_text(attributes, key.clone(), value) {
+            losses.push(SldprtLossCode::HeaderControlsOmitted.note(format!(
+                "Source attribute {key} contained control characters that were omitted."
+            )));
         }
-        if let Some(value) = active_configuration_name {
-            attributes.insert(
-                cadmpeg_core::nonblank_literal!("sw_configuration_name"),
-                value.to_owned(),
-            );
+    };
+    for (key, value) in [
+        (
+            cadmpeg_core::nonblank_literal!("sw_creation_time_unix"),
+            envelope.creation_time.as_deref(),
+        ),
+        (
+            cadmpeg_core::nonblank_literal!("sw_path"),
+            envelope.path.as_deref(),
+        ),
+        (
+            cadmpeg_core::nonblank_literal!("sw_name"),
+            envelope.model_name.as_deref(),
+        ),
+        (
+            cadmpeg_core::nonblank_literal!("sw_configuration_name"),
+            container::active_configuration_name_ref(scan),
+        ),
+    ] {
+        if let Some(value) = value {
+            add(key, value);
         }
-        for (key, value) in &envelope.configuration_attributes {
-            let name = cadmpeg_core::text::NonBlankString::new(key.to_owned())
-                .ok_or_else(|| CodecError::Malformed("invalid SLDPRT configuration key".into()))?;
-            attributes.insert(name, value.clone());
-        }
+    }
+    for (key, value) in &envelope.configuration_attributes {
+        let name = cadmpeg_core::text::NonBlankString::new(key.to_owned())
+            .ok_or_else(|| CodecError::Malformed("invalid SLDPRT configuration key".into()))?;
+        add(name, value);
     }
     Ok(())
 }
@@ -4918,6 +4927,7 @@ fn build_container_ir(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     classification: &crate::dialect::LayerClassification,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(CadIr, Annotations, Vec<UnknownRecord>, retention::Retention), CodecError> {
     let mut ir = CadIr::empty();
     ir.tolerances = cadmpeg_parasolid::precision::part_tolerances([]);
@@ -4930,6 +4940,7 @@ fn build_container_ir(
         classification,
         site.as_ref(),
         site.map(|site| site.header),
+        losses,
     )?);
     if let Some(site) = &site {
         retain_undecoded_site(ctx, site, &mut retention, &mut annotations, &mut unknowns)?;
@@ -5168,7 +5179,14 @@ pub(crate) fn active_configuration_position(
             &mut configurations
                 .iter()
                 .enumerate()
-                .filter(|(_, (candidate, _))| *candidate == Some(name))
+                .filter(|(_, (candidate, _))| {
+                    candidate.is_some_and(|candidate| {
+                        cadmpeg_core::text::attribute_text_checked(candidate)
+                            .0
+                            .as_deref()
+                            == Some(name)
+                    })
+                })
                 .map(|(position, _)| position),
         );
     }

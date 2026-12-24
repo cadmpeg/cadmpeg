@@ -495,6 +495,13 @@ impl<'a> Aspects<'a> {
         }
     }
 
+    /// The datums that the common datum `aspect` consists of, or `None` when it
+    /// is another aspect.
+    pub(super) fn members_of_common_datum(&self, aspect: u64) -> Option<Vec<u64>> {
+        self.has_partial(aspect, |name| name == "COMMON_DATUM")
+            .then(|| self.parts(aspect).iter().map(|link| link.aspect).collect())
+    }
+
     /// The aspects that `aspect` consists of: the members of a composite, the
     /// feature of a datum, or the targets of a datum with no feature. A plain
     /// aspect with no item of its own is read as the aspects it relates to.

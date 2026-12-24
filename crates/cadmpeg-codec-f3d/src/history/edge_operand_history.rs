@@ -13,12 +13,13 @@ use super::face_operand_history::{
 };
 use super::projection_was_finalized;
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
-use super::reference_edge::{primary_side_shared_edge, side_one_common_edge, side_one_recipe_edge};
+use super::reference_edge::{side_one_common_edge, side_one_recipe_edge};
 use super::topology_cache::TopologyQueryCache;
 use super::treatment_candidates::{
     terminal_edge_recipe_faces, terminal_edge_recipe_reference_faces, treatment_radius_candidates,
 };
 use super::treatment_index::TreatmentCache;
+use crate::design::edge_resolve::shared_edge::primary_side_shared_edge;
 use crate::history_records::same_axis_line;
 use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};

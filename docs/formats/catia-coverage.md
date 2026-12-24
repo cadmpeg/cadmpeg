@@ -979,9 +979,9 @@ current levels require those matrices and representative fixtures.
   the generator translation matching the source/result V-shift difference.
   Its explicit result cone supplies the neutral geometry and translated chart;
   the complete native offset construction remains retained.
-  Exact circular-helix constructions retain degree-1 sampled caches whose first
-  and last knots are bit-identical to the analytic angular interval, so their
-  edge ranges remain inside the canonical cache domain.
+  Exact circular-helix constructions retain cubic caches whose first and last
+  knots are bit-identical to the analytic angular interval, so their edge
+  ranges remain inside the canonical cache domain.
   A transferred standard-nested, E5, object-stream, or zero-entity loop is a
   ring of oriented edge uses. The edges of the ring give the vertices of its
   corners. A vertex use marks a pole on a loop, and these loops state none.

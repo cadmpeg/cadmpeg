@@ -6212,9 +6212,14 @@ Root feature-definition class `928` selects a shell operation. The feature's
 unique owned dimension of kind `209` stores the positive wall thickness in
 the principal model length unit. The `geoms_affected` surface identifiers
 select the removed faces. Each surface joins its generating feature through
-its surface row and that feature's result-surface roster. Repeated or
-unresolved identifiers retain the native selection. A missing, repeated,
-non-positive, or unread wall dimension leaves thickness unread.
+its surface row and that feature's result-surface roster. A roster whose
+identifiers occur once, but of which only some join, is a partial selection: it
+keeps its source order, names each face through its unique surface row when that
+row's `feat_id` feature precedes the shell, and leaves each other member as a
+native pick of its identifier. A roster that has a repeated identifier, or no
+identifier with a surface row of another feature, stays a native selection. The
+source surfaces of a thicken and of a merge follow the same rule. A missing,
+repeated, non-positive, or unread wall dimension leaves thickness unread.
 
 A shell class-210 result surface can link directly to its preceding surface.
 A related-form class-214 entry of the shell's table with a non-surface entity

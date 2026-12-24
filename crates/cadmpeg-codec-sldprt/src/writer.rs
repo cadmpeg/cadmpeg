@@ -30,6 +30,7 @@ use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::{index_from_u32, DecodeArena, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationTarget;
 use cadmpeg_ir::attributes::AttributeValue;
@@ -97,23 +98,6 @@ pub(crate) fn emitter_profile(
         derived_seam_curve_prefix: Some(DERIVED_SEAM_CURVE_PREFIX),
         line_edge_trims: false,
     }
-}
-
-/// The partition transmit stream of `ir`: its procedural carriers stated as
-/// their solved caches, written as one neutral-binary node sequence.
-fn partition_stream(ir: &CadIr, profile: &EmitterProfile<'_>) -> Result<Vec<u8>, CodecError> {
-    if let Some(face) = ir
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.loops.boundary().is_none())
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "SLDPRT writes no partial face: {}",
-            face.id
-        )));
-    }
-    write_transmit_stream(&writable_model(ir)?.ir, profile)
 }
 
 /// The schema a scope declares: a sheet body selects `SCH_SW_32001_11000`.
@@ -370,16 +354,25 @@ pub(crate) fn write_semantic_with_records(
     )?;
     content_losses.extend(reduce::active_configuration(&mut configurations));
     content_losses.extend(reduce::unwritable_carriers(&mut normalized, false)?);
+    let mut fit_tolerances = HashMap::new();
     if crate::writer_transform::places_bodies(&normalized) {
         // A body whose placement cannot be baked into its geometry is left
         // out with the records it owns.
         let baked = body_drop::encode_without_unwritable_bodies(&normalized, None, |ir| {
             let mut baked = ir.clone();
-            crate::writer_transform::bake(&mut baked)?;
-            Ok(baked)
+            let restated = crate::writer_transform::bake(ctx, &mut baked)?;
+            Ok((baked, restated))
         })?;
         content_losses.extend(baked.losses);
-        normalized = baked.partitions;
+        let (placed, restated) = baked.partitions;
+        normalized = placed;
+        fit_tolerances = restated.fit_tolerances;
+        content_losses.extend(cadmpeg_ir::codec::write::value_unwritable(
+            "SLDPRT",
+            "writes these coedges of placed bodies without their own curve, which has no solved \
+             form to place",
+            restated.coedges,
+        ));
     }
     sort_arenas(&mut normalized);
     let assigned = assign_configuration_indices(&mut configurations)?;
@@ -505,7 +498,7 @@ pub(crate) fn write_semantic_with_records(
             losses.extend(reduce::empty_output(reduced, &configurations));
         }
         let written = encoded.reduced.as_ref().unwrap_or(ir);
-        losses.extend(reduce::cache_tolerances_omitted(written));
+        losses.extend(reduce::cache_tolerances_omitted(written, &fit_tolerances));
         losses.extend(reduce::unchained_face_loops(written));
         encodable = encoded.reduced;
         let generated = encoded.partitions;
@@ -1252,23 +1245,11 @@ fn generated_solidworks_xml(ir: &CadIr, active: &str) -> Vec<u8> {
         .and_then(|source| source.attributes.get("sw_name"))
         .map_or("", String::as_str);
     let mut output = String::from("<?xml version=\"1.0\"?><swSolidWorks><swModel swName=\"");
-    push_xml_attribute_value(&mut output, model);
+    push_xml(&mut output, model, XmlPlace::Attribute);
     output.push_str("\" swConfigurationName=\"");
-    push_xml_attribute_value(&mut output, active);
+    push_xml(&mut output, active, XmlPlace::Attribute);
     output.push_str("\"/></swSolidWorks>");
     output.into_bytes()
-}
-
-fn push_xml_attribute_value(output: &mut String, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '"' => output.push_str("&quot;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            _ => output.push(character),
-        }
-    }
 }
 
 fn sort_arenas(ir: &mut CadIr) {
@@ -1516,26 +1497,49 @@ fn generated_partitions(
     if !configurations.is_empty() {
         return configuration_partitions(ir, configurations, (length_scale, linear_resolution));
     }
-    Ok(Generated {
-        sections: vec![partition(ir, 0, length_scale, linear_resolution)?],
-        ..Generated::default()
-    })
+    let mut generated = Generated::default();
+    push_partition(ir, 0, (length_scale, linear_resolution), &mut generated)?;
+    Ok(generated)
 }
 
 /// The `Config-<index>-Partition` section that holds the bodies of
-/// `document`.
-fn partition(
+/// `document`: its transmit stream, with its procedural carriers stated as
+/// their solved caches. The faces and edge curves that no record states are
+/// left out and named in the losses of `generated`; a body that would lose
+/// every face is refused.
+fn push_partition(
     document: &CadIr,
     index: u32,
-    length_scale: f64,
-    linear_resolution: f64,
-) -> Result<(String, Vec<u8>), CodecError> {
-    let mut profile = emitter_profile(schema_discriminant(document), length_scale);
+    (length_scale, linear_resolution): (f64, f64),
+    generated: &mut Generated,
+) -> Result<(), CodecError> {
+    if let Some(face) = document
+        .geometry
+        .faces
+        .iter()
+        .find(|face| face.loops.boundary().is_none())
+    {
+        return Err(CodecError::NotImplemented(format!(
+            "SLDPRT writes no partial face: {}",
+            face.id
+        )));
+    }
+    let writable = writable_model(document)?;
+    if let Some(body) = writable.opaque.bodies.first() {
+        return Err(CodecError::NotImplemented(format!(
+            "SLDPRT has no record for the surface of any face of body {body}"
+        )));
+    }
+    let mut profile = emitter_profile(schema_discriminant(&writable.ir), length_scale);
     profile.body_linear_resolution = linear_resolution;
-    Ok((
-        format!("Contents/Config-{index}-Partition"),
-        partition_stream(document, &profile)?,
-    ))
+    let stream = write_transmit_stream(&writable.ir, &profile)?;
+    generated
+        .losses
+        .extend(reduce::opaque_carriers(&writable.opaque));
+    generated
+        .sections
+        .push((format!("Contents/Config-{index}-Partition"), stream));
+    Ok(())
 }
 
 pub(crate) fn configuration_partitions(
@@ -1603,13 +1607,12 @@ pub(crate) fn configuration_partitions(
                 )?;
             }
             None if !bodies.is_empty() => {
-                let section = partition(
+                push_partition(
                     &partition_document(ir, &records, &display, &bodies)?,
                     index,
-                    length_scale,
-                    linear_resolution,
+                    (length_scale, linear_resolution),
+                    &mut generated,
                 )?;
-                generated.sections.push(section);
             }
             None => {
                 let section = bodiless_partition(index, &mut generated.bodiless)?;
@@ -1633,17 +1636,21 @@ fn stored_partition(
 ) -> Result<(), CodecError> {
     let encoded =
         body_drop::encode_without_unwritable_bodies(state, Some(&configuration.id), |state| {
-            if state.geometry.bodies.is_empty() {
-                return Ok(None);
+            let mut stored = Generated::default();
+            if !state.geometry.bodies.is_empty() {
+                push_partition(state, index, (length_scale, linear_resolution), &mut stored)?;
             }
-            partition(state, index, length_scale, linear_resolution).map(Some)
+            Ok(stored)
         })?;
     generated.losses.extend(encoded.losses);
-    let section = match encoded.partitions {
-        Some(section) => section,
-        None => bodiless_partition(index, &mut generated.bodiless)?,
-    };
-    generated.sections.push(section);
+    let stored = encoded.partitions;
+    if stored.sections.is_empty() {
+        let section = bodiless_partition(index, &mut generated.bodiless)?;
+        generated.sections.push(section);
+    } else {
+        generated.sections.extend(stored.sections);
+        generated.losses.extend(stored.losses);
+    }
     Ok(())
 }
 
@@ -1741,7 +1748,7 @@ fn bodiless_partition(
 ) -> Result<(String, Vec<u8>), CodecError> {
     let section = format!("Contents/Config-{index}-Partition");
     let profile = emitter_profile(SchemaDiscriminant::SchSw33103, 1.0);
-    let mut payload = partition_stream(&CadIr::empty(), &profile)?;
+    let mut payload = write_transmit_stream(&CadIr::empty(), &profile)?;
     payload.extend(write_transmit_header(
         "deltas body",
         "SCH_SW_33103_11000",
@@ -2412,7 +2419,7 @@ fn active_configuration_patched(
     let mut output = String::with_capacity(text.len() + name.len());
     output.push_str(&text[..range.start]);
     output.push_str("swConfigurationName=\"");
-    push_xml_attribute_value(&mut output, name);
+    push_xml(&mut output, name, XmlPlace::Attribute);
     output.push('"');
     output.push_str(&text[range.end..]);
     Ok(Some(output.into_bytes()))
