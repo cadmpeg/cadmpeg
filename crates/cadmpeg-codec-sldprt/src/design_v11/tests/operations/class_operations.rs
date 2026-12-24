@@ -666,7 +666,10 @@ fn a_hole_cuts_the_bodies_that_its_scope_names() {
             let bodies = vec![vec![74, 42, 7, 0, 1]];
             objects.hole_targets.insert(record.clone(), bodies);
         }
-        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let kept = crate::loss::SldprtLossCode::DesignHoleBodyIdentifiersNative.kind();
+        let kept = typed.operations.iter().filter(|note| note.code == kept);
+        assert_eq!(kept.count(), usize::from(named));
         let feature = timeline_feature(&timeline, "Hole1");
         let Operation::Hole(hole) = &feature.definition.operation else {
             panic!("expected hole")

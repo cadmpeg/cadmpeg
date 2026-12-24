@@ -1024,6 +1024,9 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         let ids = ids.filter(|ids| !ids.is_empty());
         let ids = ids.map(|ids| vec![super::body::local_ids(ids)]);
         bodies.native = ids.and_then(|ids| ids.try_into().ok());
+        if bodies.native.is_some() {
+            reader.out.hole_body_ids.push(reader.feature.id.clone());
+        }
         Targets::Selected(bodies)
     } else {
         ids.and_then(|ids| scope_bodies(ids)).map_or_else(
