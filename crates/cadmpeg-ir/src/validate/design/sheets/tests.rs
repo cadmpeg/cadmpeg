@@ -9,7 +9,7 @@ use crate::design::container::{Container, UnorderedKind};
 use crate::design::dimension::Dimension;
 use crate::design::feature::{FeatureOperation, OperationFamily};
 use crate::design::names::{NameKind, TopoName};
-use crate::design::ops::body::{DeleteBodies, Retention};
+use crate::design::ops::body::{DeleteBodies, Retention, ReverseBodies};
 use crate::design::ops::shared::SheetCutNormal;
 use crate::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
 use crate::design::ops::swept::Extrude;
@@ -431,6 +431,32 @@ fn a_feature_after_the_delete_keeps_no_sheet() {
     );
     assert_eq!(
         ruled(&document(FeatureOperation::MaterialRemoval, delete()), rule),
+        0
+    );
+}
+
+#[test]
+fn a_reversal_before_a_delete_keeps_no_sheet() {
+    let rule = "design.sheet-cut-no-sheet-metal-body";
+    let cut_after = |then: FeatureOperation| {
+        let mut ir = fixture::document();
+        ir.design.features[0].definition.operation = wall();
+        ir.design.features[1].definition.operation = then;
+        let delete = delete_extrude(Retention::DeleteSelected, None);
+        add(&mut ir, "delete", delete);
+        append(&mut ir, Member::Feature(fixture::feature("delete")));
+        add(&mut ir, "cut", cutting());
+        append(&mut ir, Member::Feature(fixture::feature("cut")));
+        ir
+    };
+    let reversal = FeatureOperation::ReverseBodies(Box::new(ReverseBodies {
+        bodies: selection(0),
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }));
+    assert_eq!(ruled(&cut_after(reversal), rule), 1);
+    assert_eq!(
+        ruled(&cut_after(FeatureOperation::MaterialRemoval), rule),
         0
     );
 }

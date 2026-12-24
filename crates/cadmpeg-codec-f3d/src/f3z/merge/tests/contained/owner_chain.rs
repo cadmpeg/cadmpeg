@@ -30,7 +30,7 @@ fn place_without_members(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         ir,
-        &[],
+        &mut [],
         crate::xref_compose::operation_pose::Projection::default(),
         losses,
     )
