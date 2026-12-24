@@ -618,7 +618,7 @@ fn applied_datum(root: &mut Entity) -> &mut Entity {
 #[test]
 fn a_swift_tolerance_with_an_unread_datum_transfers_without_a_datum_system() {
     type Change = fn(&mut Entity);
-    let changes: [(&str, Change); 5] = [
+    let changes: [(&str, Change); 6] = [
         ("the datum has no target", |root| {
             root.annotations.entities[0].features.references[0].id = " ".into();
         }),
@@ -641,6 +641,10 @@ fn a_swift_tolerance_with_an_unread_datum_transfers_without_a_datum_system() {
                     class: "PrizMetrik.GdtAnalysis.GdtAppliedDatum".into(),
                     entity: second,
                 });
+        }),
+        ("two primary collections", |root| {
+            let second = root.annotations.entities[1].related[0].clone();
+            root.annotations.entities[1].related.push(second);
         }),
         ("the secondary datum", |root| {
             let mut secondary = root.annotations.entities[1].related[0].clone();

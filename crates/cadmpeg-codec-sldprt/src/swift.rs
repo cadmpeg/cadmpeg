@@ -3310,7 +3310,8 @@ const SECONDARY_DATUM_PRECEDENCE: Option<NonZeroU32> = NonZeroU32::new(2);
 const TERTIARY_DATUM_PRECEDENCE: Option<NonZeroU32> = NonZeroU32::new(3);
 
 /// The datum references of `entity`, or `None` where one of the datums that it
-/// names is not in `datum_ids`, the datums of the part that transfer.
+/// names is not in `datum_ids`, the datums of the part that transfer, or where
+/// two collections have one precedence.
 fn datum_references(
     entity: &Entity,
     datum_ids: &BTreeMap<&str, PmiId>,
@@ -3324,11 +3325,17 @@ fn datum_references(
         let precedence = precedence.ok_or_else(|| {
             CodecError::InvalidInput("SWIFT datum precedence must be nonzero".into())
         })?;
-        for datum in entity
+        let mut collections = entity.related.iter().filter(|object| object.name == name);
+        let Some(collection) = collections.next() else {
+            continue;
+        };
+        if collections.next().is_some() {
+            return Ok(None);
+        }
+        for datum in collection
+            .entity
             .related
             .iter()
-            .filter(|object| object.name == name)
-            .flat_map(|collection| &collection.entity.related)
             .filter(|object| object.class.ends_with(".GdtAppliedDatum"))
         {
             let [reference] = datum.entity.annotations.references.as_slice() else {

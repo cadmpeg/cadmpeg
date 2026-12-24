@@ -1690,10 +1690,13 @@ and annotation rosters reference these part-owned identities. A
 `SubAnnotationN` related objects. Each applied datum references one part-owned
 `GdtDatum` annotation. The relation names `PrimaryDatums`, `SecondaryDatums`,
 and `TertiaryDatums` set datum precedence 1, 2, and 3. The applied datums of one
-collection are one common datum. An applied datum that references no datum of
-the part, or a datum that does not transfer because it is suppressed or names no
-feature, leaves the tolerance without a datum system. The tolerance states
-`unstated: members`, and the decoder charges `pmi.swift-datum-system-unresolved`.
+collection are one common datum. The datum references of a tolerance do not
+read when an applied datum references no datum of the part, when it references a
+datum that does not transfer because it is suppressed or names no feature, or
+when two collections have one relation name. Such a tolerance takes the datum
+system of its drawn row when each compartment of the row names a datum that
+transfers. Otherwise it has no datum system and states `unstated: members`, and
+the decoder charges `pmi.swift-datum-system-unresolved`.
 
 A `GdtPattern` owns its ordered members through the `SubFeatures`
 `GdtAppliedFeatureCollection`. Each `SubFeatureN` related object is one

@@ -675,8 +675,8 @@ fn face_index(
     index
 }
 
-/// Gives each tolerance of `systems` its datum system. A tolerance with no
-/// references names a datum that does not transfer, and is marked.
+/// Gives each tolerance of `systems` its datum system. A tolerance is marked
+/// where it has no references, because it names a datum that does not transfer.
 fn apply_datum_systems(
     projected: &mut Vec<PmiAnnotation>,
     systems: Vec<(PmiId, Option<Vec<DatumReference>>)>,
@@ -701,8 +701,10 @@ fn apply_datum_systems(
         else {
             continue;
         };
+        annotation.unstated = references
+            .is_none()
+            .then_some(cadmpeg_ir::topology::Unstated::Members);
         let Some(references) = references else {
-            annotation.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
             continue;
         };
         *datum_system = Some(system.clone());
@@ -729,7 +731,7 @@ struct Tolerance<'a> {
     kind: &'a GeometricToleranceKind,
     magnitude: Option<f64>,
     datum_system: Option<&'a PmiId>,
-    /// The tolerance names a datum that does not transfer.
+    /// The stored references of the tolerance do not all read.
     datums_unread: bool,
     faces: BTreeSet<&'a FaceId>,
 }
@@ -1018,7 +1020,8 @@ impl<'a> SemanticIndex<'a> {
     /// and lower tiers pair with its two rows in order. A row whose datum
     /// compartments disagree with an existing datum system withholds the
     /// display's datum systems. A row that names a datum that does not transfer
-    /// gives its tolerance no references.
+    /// gives its tolerance no references. For a tolerance whose stored references
+    /// do not all read, each label of the row must name a datum.
     fn row_datum_systems(
         &self,
         display: &GtolDisplay,
@@ -1037,14 +1040,10 @@ impl<'a> SemanticIndex<'a> {
         };
         let mut systems = Vec::new();
         for (row, tolerance) in pairs {
-            if tolerance.datums_unread {
-                continue;
-            }
-            if row
-                .labels
-                .iter()
-                .any(|(label, _)| self.unread_datums.contains(label.as_str()))
-            {
+            if row.labels.iter().any(|(label, _)| {
+                self.unread_datums.contains(label.as_str())
+                    || (tolerance.datums_unread && !self.datums.contains_key(label.as_str()))
+            }) {
                 if tolerance.datum_system.is_some() {
                     return Vec::new();
                 }

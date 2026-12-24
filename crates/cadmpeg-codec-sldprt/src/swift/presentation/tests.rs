@@ -897,6 +897,29 @@ fn a_drawn_datum_that_does_not_transfer_leaves_its_tolerance_marked() {
 }
 
 #[test]
+fn a_drawn_row_states_the_datums_that_the_stored_references_do_not() {
+    let unread = Some(cadmpeg_ir::topology::Unstated::Members);
+    let letters =
+        |labels: &[&str]| -> Vec<String> { labels.iter().map(|&label| label.to_owned()).collect() };
+    for (upper, expected, mark) in [
+        (["D", "G"], letters(&["D", "G"]), None),
+        (["D", "K"], Vec::new(), unread),
+    ] {
+        let mut projected = composite_projected();
+        projected[0].unstated = unread;
+        let projected = composite_transfer(
+            &[
+                ("<GTOL-SPROF>", "2", &upper),
+                ("<GTOL-SPROF>", "0.2", &["D"]),
+            ],
+            projected,
+        );
+        assert_eq!(transferred(&projected), (expected, letters(&["D"])));
+        assert_eq!(projected[0].unstated, mark, "{upper:?}");
+    }
+}
+
+#[test]
 fn an_ambiguous_datum_label_withholds_the_display_datum_systems() {
     let mut projected = composite_projected();
     projected.push(datum("D2", "D"));
