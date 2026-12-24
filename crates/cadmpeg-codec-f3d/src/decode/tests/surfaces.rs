@@ -81,7 +81,7 @@ fn zero_payload_mesh_surface_is_typed_as_a_native_sentinel() {
     crate::test_support::assert_patch_declined(
         &edited,
         Some(result.source_fidelity()),
-        "edits beyond supported",
+        "a field that the F3D patch does not write",
     );
 
     let (mut source_less, _, _) = result.into_parts();

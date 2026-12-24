@@ -95,7 +95,7 @@ mod output_blob;
 mod output_chain;
 mod own_edge;
 mod recipe_index;
-mod reference_edge;
+pub(crate) mod reference_edge;
 mod reference_face;
 pub(crate) mod revolve_profile;
 pub(crate) mod selection;
@@ -397,17 +397,6 @@ fn decode_unbound(
     Ok(read
         .archive(ctx, bytes, width)?
         .map(|archive| (read.views, archive)))
-}
-
-pub(crate) fn map_headers<T: Sync, R: Send>(items: &[T], read: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let schedule = cadmpeg_core::parallelism::Schedule::default();
-    let results = schedule.ordered(
-        items.len(),
-        |i| read(&items[i]),
-        || Some(()),
-        |(), i| read(&items[i]),
-    );
-    results.serial.into_iter().chain(results.parallel).collect()
 }
 
 /// The states of the ASM history of the BREP stream `bytes` with their

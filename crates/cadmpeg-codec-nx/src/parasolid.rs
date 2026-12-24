@@ -11,17 +11,17 @@
 
 #![deny(clippy::disallowed_methods)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-use cadmpeg_container::compression::inflate_zlib_member;
+use cadmpeg_container::compression::inflate_zlib_member_owned;
 use cadmpeg_core::bytes::{contains, find};
-use cadmpeg_core::decode::{ByteRange, DecodeContext, ExpandSpec, View};
+use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::xt::XtKind;
 
 use crate::container::Container;
 use cadmpeg_parasolid::xt::stream::{
-    description_kind, read as read_transmit_header, DescriptionKind, TransmitForm,
+    description_kind, mesh_file_after, read as read_transmit_header, DescriptionKind, TransmitForm,
 };
 
 /// Classification of an inflated payload in the part stream.
@@ -167,25 +167,41 @@ fn is_mesh_file(inflated: &[u8]) -> bool {
         .is_some_and(|header| description_kind(header.description) == DescriptionKind::Mesh)
 }
 
-/// Move each `MESH FILE` stream onto the transmit stream that precedes it in
-/// file order. A mesh file with no preceding transmit stream, or one that
-/// follows another mesh file, stays in the list as a retained stream.
-fn attach_mesh_files(streams: &mut Vec<Stream>) {
-    let mut kept: Vec<Stream> = Vec::new();
-    for stream in streams.drain(..) {
-        if is_mesh_file(&stream.inflated) {
-            if let Some(owner) = kept.last_mut().filter(|owner| {
-                owner.mesh_file.is_none()
-                    && matches!(owner.kind(), StreamKind::Partition | StreamKind::Plain)
-                    && !is_mesh_file(&owner.inflated)
-            }) {
-                owner.mesh_file = Some(stream.inflated);
-                continue;
-            }
-        }
-        kept.push(stream);
+/// The body form of a located stream. A retained body with no recognized description counts as a
+/// plain one.
+fn sequence_kind(stream: &Stream) -> DescriptionKind {
+    if is_mesh_file(&stream.inflated) {
+        return DescriptionKind::Mesh;
     }
-    *streams = kept;
+    match stream.body.xt_kind() {
+        XtKind::Partition => DescriptionKind::Partition,
+        XtKind::Deltas => DescriptionKind::Deltas,
+        XtKind::Plain | XtKind::Unresolved => DescriptionKind::Plain,
+        XtKind::Preview => DescriptionKind::Unresolved,
+    }
+}
+
+/// Move each `MESH FILE` stream onto the partition or plain stream that receives its meshes. A mesh
+/// file with no such stream stays in the list as a retained stream.
+fn attach_mesh_files(streams: &mut Vec<Stream>) {
+    let kinds = streams.iter().map(sequence_kind).collect::<Vec<_>>();
+    if !kinds.contains(&DescriptionKind::Mesh) {
+        return;
+    }
+    let mut received = HashSet::new();
+    for (at, kind) in kinds.iter().enumerate() {
+        if !matches!(kind, DescriptionKind::Partition | DescriptionKind::Plain) {
+            continue;
+        }
+        let following = at + 1;
+        if let Some(position) = mesh_file_after(kinds[following..].iter().copied()) {
+            let mesh = std::mem::take(&mut streams[following + position].inflated);
+            streams[at].mesh_file = Some(mesh);
+            received.insert(following + position);
+        }
+    }
+    let mut positions = 0..;
+    streams.retain(|_| positions.next().is_none_or(|at| !received.contains(&at)));
 }
 
 /// Locates, inflates, and classifies zlib streams in `/Root/UG_PART/UG_PART`.
@@ -595,16 +611,11 @@ fn inflate_stream<'a>(
     ctx: &DecodeContext<'a>,
     source: View<'a>,
 ) -> Result<Option<(Vec<u8>, u64)>, CodecError> {
-    let (view, consumed) = match inflate_zlib_member(ctx, source, ExpandSpec::Unknown) {
-        Ok(result) => result,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
-    };
-    let Ok(consumed) = u64::try_from(consumed) else {
-        return Ok(None);
-    };
-    let inflated = view.window().to_vec();
-    Ok(Some((inflated, consumed)))
+    match inflate_zlib_member_owned(ctx, source, ExpandSpec::Unknown) {
+        Ok((inflated, consumed)) => Ok(Some((inflated, u64_from_index(consumed)))),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(_) => Ok(None),
+    }
 }
 
 /// A zlib header has compression method 8 and a 16-bit header divisible by

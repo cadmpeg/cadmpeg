@@ -291,15 +291,6 @@ pub(super) fn take_float_array_payloads(
         .collect()
 }
 
-pub(super) fn take_f64(bytes: &[u8], position: &mut usize) -> Option<f64> {
-    if bytes.get(*position) != Some(&0x06) {
-        return None;
-    }
-    let value = View::f64_le_at(bytes, *position + 1)?;
-    *position += 9;
-    Some(value)
-}
-
 pub(super) fn take_bool(bytes: &[u8], position: &mut usize) -> Option<bool> {
     let value = match bytes.get(*position)? {
         0x0a => true,
@@ -328,54 +319,6 @@ pub(super) fn take_native_ident(bytes: &[u8], position: &mut usize) -> Option<St
     Some(value)
 }
 
-pub(super) fn take_native_string(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-) -> Option<String> {
-    let (length, header) = match *bytes.get(*position)? {
-        0x07 => (usize::from(*bytes.get(*position + 1)?), 2),
-        0x08 => (usize::from(View::u16_le_at(bytes, *position + 1)?), 3),
-        // The `0x09` length prefix is the stream's integer width, not a fixed
-        // four bytes ([spec §2.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/asm.md#21-tag-table)).
-        0x09 => (
-            usize::try_from(int_le_at(bytes, *position + 1, int_width)?).ok()?,
-            1 + int_width.bytes(),
-        ),
-        _ => return None,
-    };
-    let start = *position + header;
-    let end = start.checked_add(length)?;
-    let value = String::from_utf8(bytes.get(start..end)?.to_vec()).ok()?;
-    *position = end;
-    Some(value)
-}
-
-pub(super) fn take_range_value(bytes: &[u8], position: &mut usize) -> Option<f64> {
-    if matches!(bytes.get(*position), Some(0x0a | 0x0b)) {
-        *position += 1;
-    }
-    take_f64(bytes, position)
-}
-
-pub(super) fn take_optional_range_value(
-    bytes: &[u8],
-    position: &mut usize,
-) -> Option<Nullable<f64>> {
-    match bytes.get(*position)? {
-        0x0a => {
-            *position += 1;
-            take_f64(bytes, position).map(Nullable::Value)
-        }
-        0x0b => {
-            *position += 1;
-            Some(Nullable::Null)
-        }
-        0x06 => take_f64(bytes, position).map(Nullable::Value),
-        _ => None,
-    }
-}
-
 pub(super) fn take_native_vec3(bytes: &[u8], position: &mut usize, tag: u8) -> Option<[f64; 3]> {
     if bytes.get(*position) != Some(&tag) {
         return None;
@@ -386,46 +329,10 @@ pub(super) fn take_native_vec3(bytes: &[u8], position: &mut usize, tag: u8) -> O
 }
 
 #[cfg(test)]
-mod string_width_tests {
-    use super::{take_native_string, ReadPoles3};
-    use crate::kernel_header::RefWidth;
+mod tests {
+    use super::ReadPoles3;
     use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
     use cadmpeg_ir::math::Point3;
-
-    /// A `0x09` string whose length prefix is the stream integer width.
-    fn long_string_bytes(payload: &str, int_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x09];
-        let mut length = (cadmpeg_core::decode::u64_from_index(payload.len()))
-            .to_le_bytes()
-            .to_vec();
-        length.truncate(int_width.bytes());
-        bytes.extend_from_slice(&length);
-        bytes.extend_from_slice(payload.as_bytes());
-        bytes
-    }
-
-    #[test]
-    fn long_string_length_prefix_is_the_stream_int_width() {
-        for int_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = long_string_bytes("#TS0200\ndegree 3", int_width);
-            let mut position = 0;
-            let value = take_native_string(&bytes, &mut position, int_width)
-                .unwrap_or_else(|| panic!("string at width {int_width}"));
-            assert_eq!(value, "#TS0200\ndegree 3");
-            assert_eq!(position, bytes.len());
-        }
-    }
-
-    #[test]
-    fn long_string_read_at_the_wrong_width_never_yields_the_payload() {
-        // A width-8 stream read at width 4 starts four bytes early; the
-        // leading NUL bytes make the mismatch visible instead of parsing as
-        // the intended payload.
-        let bytes = long_string_bytes("#TS0200\ndegree 3", RefWidth::Eight);
-        let mut position = 0;
-        let value = take_native_string(&bytes, &mut position, RefWidth::Four);
-        assert_ne!(value.as_deref(), Some("#TS0200\ndegree 3"));
-    }
 
     /// The reader states one row per pole, so a weight lane that is shorter
     /// than the pole lane has no spelling here and there is no refusal for a

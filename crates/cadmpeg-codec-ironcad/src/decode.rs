@@ -122,9 +122,12 @@ pub(crate) fn decode(
     let digest = Sha256Digest::digest(root.window());
     if bodies.brep.is_none() && bodies.parasolid.is_empty() && bodies.retained.is_empty() {
         let mut source_fidelity = SourceFidelity::new(digest);
-        for part in bodies.given_up {
-            losses.push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-        }
+        losses.extend(GivenUpPart::commit_all(
+            bodies.given_up,
+            ctx,
+            &mut ir,
+            &mut source_fidelity,
+        )?);
         let mut decoded = Decoded {
             ir,
             body: {
@@ -215,6 +218,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
                 faces.values().sum::<usize>()
             )))
         }
+        AsmLoss::FacesWithoutSurface { .. } => IronCadLossCode::FacesNotEmitted,
         AsmLoss::SurfaceDelegatedToMesh { .. } => IronCadLossCode::SurfaceUntyped,
         AsmLoss::CurveUndecoded { .. } => IronCadLossCode::CurveUndecoded,
         AsmLoss::CurveApproximated(_) => IronCadLossCode::CurveApproximated,
@@ -306,9 +310,12 @@ fn transfer(
         dialect::registry_ids::FORMAT,
         unknowns,
     )?;
-    for part in given_up {
-        losses.push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-    }
+    losses.extend(GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+    )?);
     let spans: Option<Vec<ResultSpan>> = results
         .iter()
         .map(|(ordinal, _)| scene.record_spans.get(*ordinal).copied().flatten())
@@ -543,19 +550,16 @@ fn parasolid_body<'a>(
         return retain(ctx, record, ordinal, bodies);
     }
     let stream = format!("{BREP_DATA}/record-{ordinal}");
-    match ctx.run_part(|| parasolid::decode(ctx, record.bytes, &stream))? {
-        Ok(decoded) => {
+    let part = kernel_part(record, ordinal);
+    match ctx.decode_part(part, Cause::Undecoded, &mut bodies.given_up, || {
+        parasolid::decode(ctx, record.bytes, &stream)
+    })? {
+        Some(decoded) => {
             bodies
                 .pending
                 .push((*record, ordinal, PendingBody::Parasolid(Box::new(decoded))));
         }
-        Err(error) => {
-            bodies.results.push((ordinal, Vec::new()));
-            let part = kernel_part(record, ordinal);
-            bodies
-                .given_up
-                .push(ctx.give_up_part(part, Cause::Undecoded, error)?);
-        }
+        None => bodies.results.push((ordinal, Vec::new())),
     }
     Ok(())
 }
@@ -574,21 +578,27 @@ fn settle(
         let carrier = format!("{BREP_DATA}/record {ordinal}");
         let namespace = format!("record-{ordinal}");
         let namespace = qualify.then_some(namespace.as_str());
-        let settled = ctx.run_part(|| match body {
-            PendingBody::Acis { brep, retained } => match namespace {
-                Some(namespace) => {
-                    acis::qualify(ctx, *brep, namespace).map(|brep| PendingBody::Acis {
-                        brep: Box::new(brep),
-                        retained,
-                    })
-                }
-                None => Ok(PendingBody::Acis { brep, retained }),
+        let part = kernel_part(&record, ordinal);
+        let settled = ctx.decode_part(
+            part,
+            Cause::Undecoded,
+            &mut bodies.given_up,
+            || match body {
+                PendingBody::Acis { brep, retained } => match namespace {
+                    Some(namespace) => {
+                        acis::qualify(ctx, *brep, namespace).map(|brep| PendingBody::Acis {
+                            brep: Box::new(brep),
+                            retained,
+                        })
+                    }
+                    None => Ok(PendingBody::Acis { brep, retained }),
+                },
+                PendingBody::Parasolid(decoded) => parasolid::qualify(ctx, *decoded, namespace)
+                    .map(|decoded| PendingBody::Parasolid(Box::new(decoded))),
             },
-            PendingBody::Parasolid(decoded) => parasolid::qualify(ctx, *decoded, namespace)
-                .map(|decoded| PendingBody::Parasolid(Box::new(decoded))),
-        })?;
+        )?;
         match settled {
-            Ok(PendingBody::Acis { mut brep, retained }) => {
+            Some(PendingBody::Acis { mut brep, retained }) => {
                 let stream = cadmpeg_ir::stream_name!("ironcad:")
                     .with_suffix(format!("{BREP_DATA}/record-{ordinal}"));
                 for withheld in std::mem::take(&mut brep.withheld) {
@@ -613,7 +623,7 @@ fn settle(
                     None => bodies.brep = Some(*brep),
                 }
             }
-            Ok(PendingBody::Parasolid(mut decoded)) => {
+            Some(PendingBody::Parasolid(mut decoded)) => {
                 let prefix = parasolid::identity_prefix(namespace);
                 for (code, message) in std::mem::take(&mut decoded.losses) {
                     losses.push(code.note(format!(
@@ -633,13 +643,7 @@ fn settle(
                 ));
                 bodies.parasolid.push(*decoded);
             }
-            Err(error) => {
-                bodies.results.push((ordinal, Vec::new()));
-                let part = kernel_part(&record, ordinal);
-                bodies
-                    .given_up
-                    .push(ctx.give_up_part(part, Cause::Undecoded, error)?);
-            }
+            None => bodies.results.push((ordinal, Vec::new())),
         }
     }
     bodies.results.sort_by_key(|(ordinal, _)| *ordinal);

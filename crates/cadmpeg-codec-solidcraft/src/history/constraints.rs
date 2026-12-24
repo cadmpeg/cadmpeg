@@ -59,6 +59,8 @@ pub(super) struct Relations {
     /// The count of relations that neither a neutral nor a native record
     /// admits.
     pub(super) dropped: usize,
+    /// The native relations with fields that no option states, by name.
+    pub(super) omitted: Vec<(String, Vec<String>)>,
 }
 
 /// The sketch whose relations are decoded.
@@ -187,7 +189,11 @@ impl SketchScope<'_> {
         }
         match make::text(&format!("solidcraft:{kind}")) {
             Some(native_kind) => {
-                let (relation, options) = self.native(native_kind, record, bound);
+                let (relation, make::Stated { options, omitted }) =
+                    self.native(native_kind, record, bound);
+                if !omitted.is_empty() {
+                    relations.omitted.push((name.to_owned(), omitted));
+                }
                 self.push(relations, name, relation, options);
                 relations.native += 1;
             }
@@ -386,7 +392,7 @@ impl SketchScope<'_> {
         kind: cadmpeg_core::text::NonBlankString,
         record: &Value,
         bound: Option<Bound>,
-    ) -> (SketchRelation<Planar>, NativeOptions) {
+    ) -> (SketchRelation<Planar>, make::Stated) {
         let mut operands = Vec::new();
         let mut skip = vec!["id", "type", "param", "driven", "text", "value"];
         for field in ["l", "c", "a", "b", "p", "q", "center"] {

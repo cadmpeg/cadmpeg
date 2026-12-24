@@ -204,7 +204,8 @@ fn a_tool_of_another_component_is_valid_beside_a_document_that_keeps_its_history
                 "Fusion Design body recipe operand has an invalid nested frame",
                 "Fusion native namespace does not match the expected arena shape",
             ]
-            .contains(&finding.message.as_str())
+            .iter()
+            .any(|message| finding.message.starts_with(message))
         })
         .collect::<Vec<_>>();
     assert!(invalid.is_empty(), "{invalid:#?}");

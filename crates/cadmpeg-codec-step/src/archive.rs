@@ -6,7 +6,7 @@ use cadmpeg_core::container::ContainerRole;
 use std::collections::HashMap;
 use std::path::Path;
 
-use cadmpeg_container::ArchiveSnapshot;
+use cadmpeg_container::{ArchiveSnapshot, MemberPath};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
@@ -30,6 +30,11 @@ pub(crate) fn has_zip_magic(bytes: &[u8]) -> bool {
     bytes.starts_with(b"PK\x03\x04")
 }
 
+/// Whether `name` is the root member that every STEP ZIP container holds.
+pub(crate) fn is_root_name(name: &str) -> bool {
+    name == ROOT_NAME
+}
+
 /// Returns whether a detection prefix names the required STEP root member.
 pub(crate) fn has_root_marker(
     ctx: &DecodeContext<'_>,
@@ -40,7 +45,7 @@ pub(crate) fn has_root_marker(
     if !has_zip_magic(prefix.window()) && !ArchiveSnapshot::has_footer(prefix.window()) {
         return Ok(false);
     }
-    match ArchiveSnapshot::contains_matching_name(ctx, prefix, |name| name == ROOT_NAME) {
+    match ArchiveSnapshot::contains_matching_name(ctx, prefix, is_root_name) {
         Ok(found) => Ok(found),
         Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(_) => Ok(false),
@@ -61,7 +66,12 @@ pub(crate) fn open_root<'a>(
 ) -> Result<OpenedRoot<'a>, CodecError> {
     let archive = ArchiveSnapshot::new(ctx, root)?;
     for entry in archive.entries() {
-        validate_entry_name(&entry.name)?;
+        if MemberPath::of(&entry.name) == MemberPath::Unsafe {
+            return Err(CodecError::malformed(format_args!(
+                "unsafe STEP ZIP entry path {:?}",
+                entry.name
+            )));
+        }
     }
     let root_entry = archive.entry(ROOT_NAME).ok_or_else(|| {
         CodecError::WrongFormat(format!("STEP ZIP has no required root {ROOT_NAME}"))
@@ -260,24 +270,6 @@ fn extension_is(name: &str, expected: &str) -> bool {
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case(expected))
-}
-
-fn validate_entry_name(name: &str) -> Result<(), CodecError> {
-    if name.is_empty()
-        || name.starts_with('/')
-        || name.contains('\\')
-        || name.contains('\0')
-        || name.split('/').enumerate().any(|(index, component)| {
-            component.is_empty() && !(index == name.split('/').count() - 1 && name.ends_with('/'))
-                || component == "."
-                || component == ".."
-        })
-    {
-        return Err(CodecError::malformed(format_args!(
-            "unsafe STEP ZIP entry path {name:?}"
-        )));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -97,6 +97,10 @@ impl CodecBackend for UsdCodec {
         Ok(detect::confidence(prefix.window()))
     }
 
+    fn is_package(members: &[&str]) -> bool {
+        members.iter().any(|name| usdz::is_layer_name(name))
+    }
+
     fn inspect_impl(
         &self,
         ctx: &DecodeContext<'_>,

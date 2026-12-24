@@ -134,31 +134,6 @@ fn stored_marks_state_how_many_members_are_built() {
     );
 }
 
-#[test]
-fn a_rolled_back_timeline_states_the_member_after_its_bar() {
-    let id = super::super::container_id(cadmpeg_ir::identity_key!("timeline"));
-    let members = ["Sketch1", "Boss-Extrude1", "Sketch2"]
-        .map(|name| Member::Feature(marked_feature(name, false).id));
-    assert_eq!(
-        super::super::built_through(&id, &members, 2),
-        (
-            Rollback::Before(members[2].clone()),
-            Position::After(members[1].clone())
-        )
-    );
-    assert_eq!(
-        super::super::built_through(&id, &members, 3),
-        (Rollback::End, Position::After(members[2].clone()))
-    );
-    assert_eq!(
-        super::super::built_through(&id, &members, 0),
-        (
-            Rollback::Before(members[0].clone()),
-            Position::Start(id.clone())
-        )
-    );
-}
-
 const MARKED_KEYWORDS: &[u8] = br#"<Keywords Name="Marked">
     <Extrusion Name="Boss" Type="BossExtrude" id="7">
         <Sketch Name="Sketch1" Type="ProfileFeature" id="8"/>

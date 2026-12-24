@@ -92,7 +92,7 @@ pub(super) fn decode(
         typed.insert(id);
     }
     let body_container_items = declared_items.clone();
-    let mut representation_cache = BTreeMap::new();
+    let mut represented = super::topology::representation_bodies::RepresentationBodies::default();
     let product_representations = product_linked_representations(exchange);
     let product_representation_items =
         product_representation_items(exchange, &product_representations);
@@ -103,14 +103,7 @@ pub(super) fn decode(
         let Some(items) = representation_items(record) else {
             continue;
         };
-        let bodies = super::topology::representation_bodies(
-            id,
-            exchange,
-            topology,
-            &mut representation_cache,
-            &mut BTreeSet::new(),
-            ctx,
-        )?;
+        let bodies = represented.of(id, exchange, topology, ctx)?;
         let product_linked = product_representations.contains(&id)
             || items
                 .iter()
@@ -140,7 +133,7 @@ pub(super) fn decode(
     }
     drop(product_representation_items);
     drop(product_representations);
-    drop(representation_cache);
+    drop(represented);
     for (&id, record) in exchange.records() {
         if !has_entity(record, "TESSELLATED_ANNOTATION_OCCURRENCE") {
             continue;
