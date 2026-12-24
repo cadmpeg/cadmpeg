@@ -251,7 +251,7 @@ pub(crate) fn transfer(
         objects,
         &properties_by_owner,
         payloads,
-        &ir.geometry.bodies,
+        &ir.geometry,
         ProfileFeatureOrder {
             feature_ids: &feature_ids,
             ordinals: &feature_ordinals,
@@ -3940,7 +3940,7 @@ fn preceding_profile_feature_dependencies<'a>(
     objects: &'a [ObjectRecord],
     properties_by_owner: &HashMap<&'a str, Vec<&'a PropertyRecord>>,
     payloads: &[ShapePayloadMeta],
-    bodies: &[cadmpeg_ir::topology::Body],
+    geometry: &cadmpeg_ir::document::Topology,
     feature_order: ProfileFeatureOrder<'a>,
     cycle_affected: &BTreeSet<String>,
     attachment_owners: &HashSet<&str>,
@@ -3949,7 +3949,7 @@ fn preceding_profile_feature_dependencies<'a>(
     struct WireProfileOutput {
         roots: Option<usize>,
         bodies: usize,
-        all_wires: bool,
+        all_curves: bool,
     }
 
     let mut payload_states = payloads
@@ -3957,7 +3957,7 @@ fn preceding_profile_feature_dependencies<'a>(
         .map(|payload| WireProfileOutput {
             roots: payload.root_count,
             bodies: 0,
-            all_wires: true,
+            all_curves: true,
         })
         .collect::<Vec<_>>();
     let mut payload_by_property = HashMap::<&str, Option<usize>>::with_capacity(payloads.len());
@@ -3982,7 +3982,8 @@ fn preceding_profile_feature_dependencies<'a>(
             }
         }
     }
-    for body in bodies {
+    let point_bodies = geometry.point_bodies();
+    for body in &geometry.bodies {
         let body_id = body.id.as_str();
         let Some(separator) = body_id.rfind(':') else {
             continue;
@@ -3993,7 +3994,8 @@ fn preceding_profile_feature_dependencies<'a>(
         };
         let state = &mut payload_states[*index];
         state.bodies += 1;
-        state.all_wires &= body.kind == cadmpeg_ir::topology::BodyKind::Wire;
+        state.all_curves &=
+            body.kind == cadmpeg_ir::topology::BodyKind::Wire && !point_bodies.contains(&body.id);
     }
 
     let mut shape_property_by_owner = HashMap::with_capacity(properties_by_owner.len());
@@ -4033,7 +4035,7 @@ fn preceding_profile_feature_dependencies<'a>(
         let Some(root_count) = state.roots else {
             continue;
         };
-        if root_count > 0 && state.bodies == root_count && state.all_wires {
+        if root_count > 0 && state.bodies == root_count && state.all_curves {
             wire_features.insert(object.id().as_str(), feature.clone());
         }
     }

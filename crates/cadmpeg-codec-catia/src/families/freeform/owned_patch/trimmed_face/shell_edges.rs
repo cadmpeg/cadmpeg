@@ -9,10 +9,12 @@ use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
 
+use crate::solve::closed_walk::link_directions;
+
 use super::super::{
     edge_alignment, Patch, RuledWindowExtension, SheetBoundaryRecovery, Use, GAP_MM,
 };
-use super::{cycle, delta, det, Carrier, DecodedFace, Outline, Ring, Trim, TRIM_STEPS, UV_AREA};
+use super::{delta, det, Carrier, DecodedFace, Outline, Ring, Trim, TRIM_STEPS, UV_AREA};
 
 // resource-cap: MAX_RULED_EXTENSION_MM = N
 const MAX_RULED_EXTENSION_MM: f64 = 0.005;
@@ -359,7 +361,7 @@ fn ring(
         .iter()
         .map(|side| side.vertices.map(|(id, _)| id))
         .collect::<Vec<_>>();
-    let directions = cycle(&identities, |a, b| a == b)?;
+    let directions = link_directions(&identities)?;
     let mut points = Vec::new();
     for (side, direction) in sides.iter_mut().zip(directions) {
         side.forward = direction;

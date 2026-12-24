@@ -16,7 +16,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::Incidence;
-use crate::design::sketches::{SketchEntity as Stored, SketchLocus};
+use crate::design::sketches::{runs_clockwise, SketchEntity as Stored, SketchLocus};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::collections::unique_values;
 
@@ -31,11 +31,13 @@ pub(super) enum CurvePoint {
 impl CurvePoint {
     const ALL: [Self; 3] = [Self::Start, Self::End, Self::Center];
 
-    fn role(self) -> DefiningRole {
-        match self {
-            Self::Start => DefiningRole::Start,
-            Self::End => DefiningRole::End,
-            Self::Center => DefiningRole::Center,
+    /// The role of this point on `curve` in the neutral model, which ends an
+    /// arc that runs clockwise where its record starts it.
+    fn role(self, curve: Option<&PlanarCurve>) -> DefiningRole {
+        match (self, curve.is_some_and(runs_clockwise)) {
+            (Self::Start, false) | (Self::End, true) => DefiningRole::Start,
+            (Self::End, false) | (Self::Start, true) => DefiningRole::End,
+            (Self::Center, _) => DefiningRole::Center,
         }
     }
 
@@ -223,10 +225,10 @@ impl<'a> Points<'a> {
                     [] => {}
                     [hit] => {
                         out.standing.insert((curve.id(), point), *hit);
-                        out.roles
-                            .entry(*hit)
-                            .or_default()
-                            .push(role(curve.id(), point));
+                        out.roles.entry(*hit).or_default().push(EntityRole {
+                            of: curve.id().clone(),
+                            role: point.role(Some(geometry)),
+                        });
                     }
                     hits => losses.push(F3dLossCode::DesignSketchLocusAmbiguous.note(format!(
                         "the {} of sketch curve {} holds the point entities {}, which the source names alike; no point entity holds the role, and a relation on the point names a point minted there",
@@ -324,7 +326,10 @@ impl<'a> Points<'a> {
                     id: located.entity.clone(),
                     sketch: sketch.clone(),
                     definition: EntityDefinition::Free(PlanarCurve::Point(located.position)),
-                    roles: vec![role(curve, *point)],
+                    roles: vec![EntityRole {
+                        of: SketchEntityId::clone(curve),
+                        role: point.role(self.curve(curve)),
+                    }],
                     construction: None,
                     centerline: None,
                     native: None,
@@ -408,13 +413,6 @@ impl<'a> Points<'a> {
             None => position(self.entities.get(entity)?),
             Some(point) => Some(self.located(entity, point)?.position),
         }
-    }
-}
-
-fn role(curve: &SketchEntityId, point: CurvePoint) -> EntityRole<Planar> {
-    EntityRole {
-        of: curve.clone(),
-        role: point.role(),
     }
 }
 
