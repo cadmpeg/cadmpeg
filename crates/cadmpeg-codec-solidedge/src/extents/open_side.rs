@@ -312,7 +312,7 @@ pub(super) fn read(
     let Some(open) = open_chain(ir, cluster, types, profiles)? else {
         return Ok((options, Assumed::default()));
     };
-    if run.stored != run.sketches.len() {
+    if run.stored != run.profiles_read {
         return Err("not every profile reads".into());
     }
     let shift = run

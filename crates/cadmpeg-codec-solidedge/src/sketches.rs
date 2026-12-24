@@ -1655,11 +1655,24 @@ fn insert_shared_sketch_features(
             ir.design.features.push(feature);
         }
         for container in &mut ir.design.containers {
-            if let Container::Ordered { members, .. } = container {
+            if let Container::Ordered {
+                members, rollback, ..
+            } = container
+            {
                 if let Some(at) = members
                     .iter()
                     .position(|member| matches!(member, Member::Feature(id) if id == &before_owner))
                 {
+                    if matches!(
+                        rollback,
+                        Some(cadmpeg_ir::design::container::Rollback::Before(
+                            Member::Feature(id)
+                        )) if id == &before_owner
+                    ) {
+                        *rollback = Some(cadmpeg_ir::design::container::Rollback::Before(
+                            Member::Feature(set_fid.clone()),
+                        ));
+                    }
                     members.insert(at, Member::Feature(set_fid));
                     break;
                 }

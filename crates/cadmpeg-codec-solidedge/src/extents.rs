@@ -718,6 +718,7 @@ fn sketch_frame(ir: &CadIr, id: &SketchId) -> Option<FrameValue> {
 struct ProfileRun<'a> {
     sketches: &'a [SketchId],
     geometry: &'a [Profile],
+    profiles_read: usize,
     stored: usize,
     cut: bool,
     keys: &'a BTreeMap<u32, BodyId>,
@@ -1331,6 +1332,7 @@ pub(crate) fn project(
                 let run = ProfileRun {
                     sketches: &sketches,
                     geometry: &geometry,
+                    profiles_read: stated_profiles.len(),
                     stored: profiles.len(),
                     cut,
                     keys,
@@ -1469,6 +1471,7 @@ pub(crate) fn project(
                             let run = ProfileRun {
                                 sketches: std::slice::from_ref(&profile.id),
                                 geometry: std::slice::from_ref(&profile),
+                                profiles_read: 1,
                                 stored: 1,
                                 cut,
                                 keys,

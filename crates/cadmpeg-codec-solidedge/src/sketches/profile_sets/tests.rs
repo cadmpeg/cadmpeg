@@ -597,3 +597,84 @@ fn duplicate_curve_across_profiles_in_one_set_is_emitted_once() {
     assert!(messages(&result, "id.repeated").is_empty());
     assert!(messages(&result, "sketch.relations-unread").is_empty());
 }
+
+#[test]
+fn shared_profile_set_preserves_rollback_before_first_claimer() {
+    use cadmpeg_ir::design::container::{Container, Rollback};
+    use cadmpeg_ir::design::refs::Member;
+
+    let mut owner = vec![0_u8; 40];
+    owner.extend_from_slice(b"JMTransmigrateAssocFunction\0");
+    let end = owner.len();
+    owner.resize(end + 80, 0);
+    owner[end + 60..end + 64].copy_from_slice(&16_u32.to_le_bytes());
+    owner[end + 64..end + 68].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+    owner[end + 68..end + 72].copy_from_slice(&9_u32.to_le_bytes());
+
+    let mut extra = vec![
+        obj(9, "CLSID_JMPart", part_extrude(&[91], 20, 21, 22)),
+        obj(10, "CLSID_JMPart", part_hole(101, 40, 30, 31)),
+        obj(11, "CLSID_JMPart", part_hole(111, 40, 30, 31)),
+        obj(20, "Double Value Object", double_body(13.0)),
+        obj(21, "Double Value Object", double_body(2.0)),
+        obj(22, "Double Value Object", double_body(0.01)),
+        obj(30, "Double Value Object", double_body(16.0)),
+        obj(31, "Double Value Object", double_body(1.0)),
+        obj(
+            40,
+            "CLSID_JMHolePropData",
+            hole_prop_body(HoleProps {
+                kind: 0,
+                diameter: 5.0,
+                head_diameter: 0.0,
+                head_depth: 0.0,
+                sink_degrees: 0.0,
+                depth: 10.0,
+                thread_depth: 0.0,
+                thread: None,
+            }),
+        ),
+        obj(91, "CLSID_JProfile", profile_body(&XY, 92, 1)),
+        obj(92, "CLSID_JProfile2d", profile_2d(&[199])),
+        obj(199, "CLSID_JCircle2d", circle_body(0.0, 0.0, 0.01)),
+        obj(
+            100,
+            "CLSID_JProfileSet",
+            profile_set_body(&[101, 111], &[], true),
+        ),
+        obj(101, "CLSID_JProfile", profile_body(&XY, 102, 1)),
+        obj(102, "CLSID_JProfile2d", profile_2d(&[200])),
+        obj(111, "CLSID_JProfile", profile_body(&XY, 112, 1)),
+        obj(112, "CLSID_JProfile2d", profile_2d(&[201])),
+        obj(200, "CLSID_JHole2d", hole_2d_body(0.0, 0.0)),
+        obj(201, "CLSID_JHole2d", hole_2d_body(0.01, 0.0)),
+        obj(1, "ReferencePlaneObject", vec![0_u8; 16]),
+        obj(2, "ReferencePlaneObject", vec![0_u8; 16]),
+        obj(3, "ReferencePlaneObject", vec![0_u8; 16]),
+        obj(4, "CLSID_JMPartOwner", owner),
+        obj(
+            5,
+            "FeatureNavigatorObject",
+            crate::test_support::navigator_body_last([1, 2, 3], &[9, 10, 11], 9),
+        ),
+    ];
+    extra.sort_by_key(|o| o.id);
+    let (cluster, map) = cluster_and_map(&extra);
+    let doc = document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", cluster_table(&[0])),
+        ("PSMtypetable", type_table(CLASSES, &[])),
+    ]);
+    let result = decode(doc);
+    assert_valid(&result);
+    let Container::Ordered { rollback, .. } = &result.ir().design.containers[0] else {
+        panic!("expected ordered container");
+    };
+    assert_eq!(
+        rollback,
+        &Some(Rollback::Before(Member::Feature(
+            crate::features::feature_id(100)
+        )))
+    );
+}
