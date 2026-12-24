@@ -102,7 +102,7 @@ fn inspect_reports_a_model_member_whose_wrapper_does_not_read() {
 
 #[test]
 fn decode_classifies_the_package_and_gives_up_a_stream_with_an_unknown_opcode() {
-    let package = part_package(b"synthetic model stream");
+    let package = part_package(b"synth\x7ftic model stream");
     let result = decode(&package).unwrap();
 
     let source = result.ir().source.as_ref().unwrap();

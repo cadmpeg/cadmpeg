@@ -76,7 +76,6 @@ impl std::fmt::Display for WalkError {
 
 /// Shell geometry borrowing the inflated stream.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct Shell<'a> {
     pub(super) vertex_count: u32,
     pub(super) points: Points<'a>,
@@ -86,7 +85,6 @@ pub(super) struct Shell<'a> {
 
 /// Vertex storage of a shell or grid mesh.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) enum Points<'a> {
     Raw(&'a [u8]),
     Quantized {
@@ -98,7 +96,6 @@ pub(super) enum Points<'a> {
 
 /// Face connectivity storage of a shell.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) enum Faces<'a> {
     List { width: u8, values: &'a [u8] },
     Connectivity { stream: &'a [u8] },
@@ -108,7 +105,6 @@ pub(super) enum Faces<'a> {
 ///
 /// Scheme `0` stores raw `f32` XYZ triples for all vertices (`bits` is 32).
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct Normals<'a> {
     pub(super) scheme: u8,
     pub(super) bits: u8,
@@ -117,7 +113,6 @@ pub(super) struct Normals<'a> {
 
 /// Grid mesh geometry borrowing the inflated stream.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct Grid<'a> {
     pub(super) rows: u32,
     pub(super) columns: u32,
@@ -126,7 +121,6 @@ pub(super) struct Grid<'a> {
 
 /// A repeat-object (`&`) instance record.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct Instance {
     /// Object id of the source shell.
     pub(super) source: u64,
@@ -140,7 +134,6 @@ pub(super) struct Instance {
 
 /// A named camera (`}`) or segment camera (`>`).
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct ViewCamera<'a> {
     pub(super) projection: u8,
     /// Eleven required `f32`s followed by the projection-selected optional `f32`s.
@@ -151,7 +144,6 @@ pub(super) struct ViewCamera<'a> {
 
 /// Value of one material channel (`"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub(super) enum MaterialValue<'a> {
     Rgb([u8; 3]),
     Text(&'a [u8]),
@@ -159,7 +151,6 @@ pub(super) enum MaterialValue<'a> {
 
 /// Parsed material record (`"`).
 #[derive(Debug, Clone, Copy, Default)]
-#[allow(dead_code)]
 pub(super) struct Material<'a> {
     pub(super) mask: u32,
     pub(super) channels: u32,
@@ -186,7 +177,6 @@ impl<'a> Material<'a> {
 
 /// A line/edge pattern or marker symbol (`-`, `0x0d`, `@`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub(super) enum NamedStyle<'a> {
     Index(u16),
     Name(&'a [u8]),
@@ -194,7 +184,6 @@ pub(super) enum NamedStyle<'a> {
 
 /// Optional text region attached to `T` or `x`.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct TextRegion<'a> {
     pub(super) options: u8,
     pub(super) point_count: u8,
@@ -203,7 +192,6 @@ pub(super) struct TextRegion<'a> {
 
 /// Quantization metadata for a poly-polyline point or leftover array.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct AxisQuantization<'a> {
     pub(super) bits: u8,
     pub(super) bounds: &'a [u8],
@@ -211,7 +199,6 @@ pub(super) struct AxisQuantization<'a> {
 
 /// A poly-polyline batch (`0x10`).
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct PolyPolyline<'a> {
     pub(super) flags: u16,
     pub(super) point_count: u32,
@@ -226,7 +213,6 @@ pub(super) struct PolyPolyline<'a> {
 
 /// An image record (`i`).
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct Image<'a> {
     pub(super) position: [f32; 3],
     pub(super) format_options: u32,
@@ -240,7 +226,6 @@ pub(super) struct Image<'a> {
 
 /// A texture definition (`t`).
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct Texture<'a> {
     pub(super) name: &'a [u8],
     pub(super) image: &'a [u8],
@@ -250,7 +235,6 @@ pub(super) struct Texture<'a> {
 
 /// A heuristics record (`H`).
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct Heuristics<'a> {
     pub(super) mask: u32,
     pub(super) value: u32,
@@ -259,7 +243,6 @@ pub(super) struct Heuristics<'a> {
 
 /// A rendering options record (`R`).
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct RenderingOptions<'a> {
     pub(super) mask: u64,
     pub(super) value: u64,
@@ -270,7 +253,6 @@ pub(super) struct RenderingOptions<'a> {
 
 /// A text font record (`F`).
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct TextFont<'a> {
     pub(super) mask: u32,
     pub(super) value: u32,
@@ -279,7 +261,6 @@ pub(super) struct TextFont<'a> {
 
 /// Structure of an application data block (`[`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub(super) enum UserDataKind<'a> {
     Header {
         revision: u32,
@@ -293,7 +274,6 @@ pub(super) enum UserDataKind<'a> {
 
 /// An application data record (`[`).
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct UserData<'a> {
     pub(super) kind: UserDataKind<'a>,
     pub(super) declared_length: u32,
@@ -302,7 +282,6 @@ pub(super) struct UserData<'a> {
 
 /// One typed record from the model stream.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) enum Record<'a> {
     UserData(UserData<'a>),
     Comment(&'a [u8]),
@@ -478,6 +457,351 @@ pub(super) enum Record<'a> {
     GeometryAttributes,
     CloseGeometryAttributes,
     End,
+}
+
+impl std::fmt::Display for Points<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Raw(bytes) => write!(f, "raw({}B)", bytes.len()),
+            Self::Quantized {
+                bits,
+                bounds,
+                codes,
+            } => write!(f, "quant({bits}b, {:?}, {}B)", bounds, codes.len()),
+        }
+    }
+}
+
+impl std::fmt::Display for Faces<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::List { width, values } => write!(f, "list({width}b, {}B)", values.len()),
+            Self::Connectivity { stream } => write!(f, "conn({}B)", stream.len()),
+        }
+    }
+}
+
+impl std::fmt::Display for Normals<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "normals(scheme={}, bits={}, {}B)",
+            self.scheme,
+            self.bits,
+            self.values.len()
+        )
+    }
+}
+
+impl std::fmt::Display for MaterialValue<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Rgb(rgb) => write!(f, "rgb({},{},{})", rgb[0], rgb[1], rgb[2]),
+            Self::Text(bytes) => write!(f, "text({}B)", bytes.len()),
+        }
+    }
+}
+
+impl std::fmt::Display for NamedStyle<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Index(index) => write!(f, "index({index})"),
+            Self::Name(bytes) => write!(f, "name({}B)", bytes.len()),
+        }
+    }
+}
+
+impl std::fmt::Display for AxisQuantization<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}b/{}B", self.bits, self.bounds.len())
+    }
+}
+
+impl std::fmt::Display for Record<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UserData(data) => match data.kind {
+                UserDataKind::Header {
+                    revision,
+                    include_path,
+                } => write!(
+                    f,
+                    "user_data(header rev={revision}, include={}B, declared={}, payload={}B)",
+                    include_path.len(),
+                    data.declared_length,
+                    data.payload.len()
+                ),
+                UserDataKind::Trailer {
+                    revision,
+                    bitmap_count,
+                } => write!(
+                    f,
+                    "user_data(trailer rev={revision}, bitmaps={bitmap_count}, declared={}, payload={}B)",
+                    data.declared_length,
+                    data.payload.len()
+                ),
+            },
+            Self::Comment(bytes) => write!(f, "comment({}B)", bytes.len()),
+            Self::FileInfo(value) => write!(f, "file_info({value:#x})"),
+            Self::Bounds {
+                is_info,
+                kind,
+                payload,
+            } => write!(f, "bounds(info={is_info}, kind={kind}, {}B)", payload.len()),
+            Self::ViewCamera(cam) => write!(
+                f,
+                "camera(proj={}, {}B, name={:?})",
+                cam.projection,
+                cam.values.len(),
+                cam.name.map(<[u8]>::len)
+            ),
+            Self::Open(name) => write!(f, "open({}B)", name.len()),
+            Self::Close => f.write_str("close"),
+            Self::Reopen(id) => write!(f, "reopen({id})"),
+            Self::Reference(id) => write!(f, "reference({id})"),
+            Self::Include { path, condition } => write!(
+                f,
+                "include({}B, cond={:?})",
+                path.len(),
+                condition.map(<[u8]>::len)
+            ),
+            Self::Style { path, condition } => write!(
+                f,
+                "style({}B, cond={:?})",
+                path.len(),
+                condition.map(<[u8]>::len)
+            ),
+            Self::Condition(bytes) => write!(f, "condition({}B)", bytes.len()),
+            Self::TagImplicit => f.write_str("tag_implicit"),
+            Self::UserOption(bytes) => write!(f, "user_option({}B)", bytes.len()),
+            Self::UserOptionWide(bytes) => write!(f, "user_option_wide({}B)", bytes.len()),
+            Self::UserValue(value) => write!(f, "user_value({value})"),
+            Self::UserIndex {
+                count,
+                indices,
+                values,
+            } => write!(
+                f,
+                "user_index({count}, {}B, {}B)",
+                indices.len(),
+                values.len()
+            ),
+            Self::UserIndexData { count, entries } => {
+                write!(f, "user_index_data({count}, {}B)", entries.len())
+            }
+            Self::ModellingMatrix(m) => write!(f, "modelling_matrix({m:?})"),
+            Self::TextureMatrix(m) => write!(f, "texture_matrix({m:?})"),
+            Self::Colour { mask, rgb } => write!(f, "colour({mask:#x}, {rgb:?})"),
+            Self::ColourByIndex { mask, index } => write!(f, "colour_index({mask:#x}, {index})"),
+            Self::ColourMap {
+                format,
+                count,
+                colours,
+            } => write!(f, "colour_map(fmt={format}, {count}, {}B)", colours.len()),
+            Self::Material(m) => write!(
+                f,
+                "material(mask={:#x}, ch={:#x}, d={:?}, s={:?}, mr={:?}, tr={:?}, em={:?}, g={:?}, i={:?}, env={:?}, bump={:?})",
+                m.mask,
+                m.channels,
+                m.diffuse.map(|v| v.to_string()),
+                m.specular.map(|v| v.to_string()),
+                m.mirror.map(|v| v.to_string()),
+                m.transmission.map(|v| v.to_string()),
+                m.emission.map(|v| v.to_string()),
+                m.gloss,
+                m.index,
+                m.environment.map(<[u8]>::len),
+                m.bump.map(<[u8]>::len),
+            ),
+            Self::Visibility { mask, value } => {
+                write!(f, "visibility(mask={mask:#x}, value={value:#x})")
+            }
+            Self::Heuristics(h) => write!(
+                f,
+                "heuristics(mask={:#x}, value={:#x}, {}B)",
+                h.mask,
+                h.value,
+                h.operands.len()
+            ),
+            Self::RenderingOptions(r) => write!(
+                f,
+                "rendering_options(mask={:#x}, value={:#x}, ext2={:#x}/{:#x}, {}B)",
+                r.mask,
+                r.value,
+                r.extended2_mask,
+                r.extended2_value,
+                r.operands.len()
+            ),
+            Self::LineWeight { value, units } => write!(f, "line_weight({value}, {units:?})"),
+            Self::EdgeWeight { value, units } => write!(f, "edge_weight({value}, {units:?})"),
+            Self::MarkerSize { value, units } => write!(f, "marker_size({value}, {units:?})"),
+            Self::LinePattern(style) => write!(f, "line_pattern({style})"),
+            Self::EdgePattern(style) => write!(f, "edge_pattern({style})"),
+            Self::MarkerSymbol(style) => write!(f, "marker_symbol({style})"),
+            Self::LineStyle { name, definition } => {
+                write!(f, "line_style({}B, {}B)", name.len(), definition.len())
+            }
+            Self::Glyph { name, definition } => {
+                write!(f, "glyph({}B, {}B)", name.len(), definition.len())
+            }
+            Self::Font {
+                format,
+                name,
+                encoding,
+                lookup,
+                data,
+            } => write!(
+                f,
+                "font(fmt={format}, {}B, enc={encoding}, {}B, {}B)",
+                name.len(),
+                lookup.len(),
+                data.len()
+            ),
+            Self::TextFont(tf) => write!(
+                f,
+                "text_font(mask={:#x}, value={:#x}, {}B)",
+                tf.mask,
+                tf.value,
+                tf.operands.len()
+            ),
+            Self::TextAlignment(value) => write!(f, "text_alignment({value})"),
+            Self::FacePattern(value) => write!(f, "face_pattern({value})"),
+            Self::Window(bounds) => write!(f, "window({bounds:?})"),
+            Self::WindowPattern(value) => write!(f, "window_pattern({value})"),
+            Self::ClipRegion {
+                options,
+                count,
+                points,
+            } => write!(f, "clip_region(opt={options}, {count}, {}B)", points.len()),
+            Self::Selectability { mask, values } => {
+                write!(f, "selectability(mask={mask:#x}, {}B)", values.len())
+            }
+            Self::Priority(value) => write!(f, "priority({value})"),
+            Self::Callback(bytes) => write!(f, "callback({}B)", bytes.len()),
+            Self::Handedness(value) => write!(f, "handedness({value})"),
+            Self::Pause => f.write_str("pause"),
+            Self::Texture(t) => write!(
+                f,
+                "texture(name={}B, img={}B, flags={:#x}, {}B)",
+                t.name.len(),
+                t.image.len(),
+                t.flags,
+                t.operands.len()
+            ),
+            Self::Image(img) => write!(
+                f,
+                "image(pos={:?}, fmt={:#x}, name={}B, {}x{}, cmp={}, {}B, alpha={:?})",
+                img.position,
+                img.format_options,
+                img.name.len(),
+                img.width,
+                img.height,
+                img.compression,
+                img.data.len(),
+                img.alpha.map(|(k, b)| (k, b.len()))
+            ),
+            Self::DistantLight { direction, options } => {
+                write!(f, "distant_light({direction:?}, {options:?})")
+            }
+            Self::NurbsCurve {
+                options,
+                degree,
+                count,
+                control_points,
+                rest,
+            } => write!(
+                f,
+                "nurbs_curve(opt={options:#x}, deg={degree}, {count}, {}B, {}B)",
+                control_points.len(),
+                rest.len()
+            ),
+            Self::Marker(point) => write!(f, "marker({point:?})"),
+            Self::Line { points } => write!(f, "line({}B)", points.len()),
+            Self::Polyline { count, points } => write!(f, "polyline({count}, {}B)", points.len()),
+            Self::Polygon { count, points } => write!(f, "polygon({count}, {}B)", points.len()),
+            Self::Circle { points, center } => write!(
+                f,
+                "circle({}B, center={:?})",
+                points.len(),
+                center.map(<[u8]>::len)
+            ),
+            Self::CircularArc { points, center } => write!(
+                f,
+                "circular_arc({}B, center={:?})",
+                points.len(),
+                center.map(<[u8]>::len)
+            ),
+            Self::Ellipse { points } => write!(f, "ellipse({}B)", points.len()),
+            Self::EllipticalArc { points, limits } => {
+                write!(f, "elliptical_arc({}B, {}B)", points.len(), limits.len())
+            }
+            Self::Text {
+                encoding,
+                anchor,
+                text,
+                region,
+            } => write!(
+                f,
+                "text(enc={encoding:?}, {anchor:?}, {}B, region={:?})",
+                text.len(),
+                region.map(|r| (r.options, r.point_count, r.points.len()))
+            ),
+            Self::PolyPolyline(pp) => write!(
+                f,
+                "poly_polyline(flags={:#x}, pts={}, prims={}, dims={}, len={}B, data={}B, left={}B, pq={:?}, lq={:?})",
+                pp.flags,
+                pp.point_count,
+                pp.primitive_count,
+                pp.dimensions,
+                pp.lengths.len(),
+                pp.points.len(),
+                pp.leftovers.len(),
+                pp.point_quantization.map(|q| q.to_string()),
+                pp.leftover_quantization.map(|q| q.to_string()),
+            ),
+            Self::Grid {
+                flags,
+                grid,
+                attributes,
+            } => write!(
+                f,
+                "grid(flags={flags:#x}, {}x{}, {}, {}B)",
+                grid.rows,
+                grid.columns,
+                grid.points,
+                attributes.len()
+            ),
+            Self::Shell {
+                flags,
+                extended_flags,
+                refinement_index,
+                lod,
+                shell,
+                attributes,
+            } => write!(
+                f,
+                "shell(flags={flags:#x}, ext={extended_flags:#x}, ref={refinement_index:?}, lod={lod}, v={}, {}, {}, n={:?}, attr={}B)",
+                shell.vertex_count,
+                shell.points,
+                shell.faces,
+                shell.normals.map(|n| n.to_string()),
+                attributes.len()
+            ),
+            Self::NullShell {
+                flags,
+                extended_flags,
+                lod,
+            } => write!(f, "null_shell(flags={flags:#x}, ext={extended_flags:#x}, lod={lod})"),
+            Self::RepeatObject(inst) => write!(
+                f,
+                "repeat_object(src={}, own={}, flags={:#x}, {:?})",
+                inst.source, inst.own, inst.flags, inst.matrix
+            ),
+            Self::GeometryAttributes => f.write_str("geometry_attributes"),
+            Self::CloseGeometryAttributes => f.write_str("close_geometry_attributes"),
+            Self::End => f.write_str("end"),
+        }
+    }
 }
 
 /// The walker over one inflated stream.
