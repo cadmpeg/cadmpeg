@@ -667,8 +667,7 @@ selects, and charges `assembly.placement-order-contradicted`.
 ### 2.4 Legacy CFB envelope
 
 Legacy NX parts use the Compound File Binary envelope with the eight-byte header
-signature `d0 cf 11 e0 a1 b1 1a e1`. The last DIFAT sector links to ENDOFCHAIN;
-a FREESECT link there is malformed. The CFB directory contains the
+signature `d0 cf 11 e0 a1 b1 1a e1`. The CFB directory contains the
 `UG_PART/UG_PART` stream. The CFB signature alone does not identify NX; the
 `UG_PART/UG_PART` directory path is required.
 
@@ -680,6 +679,13 @@ Every reachable CFB stream has one exact logical byte span bounded by its
 declared stream size. Storage entries have no stream bytes. Stream payloads are
 addressed by their directory paths; their physical sector chains do not join
 adjacent streams or extend a stream beyond its declared logical size.
+
+The last DIFAT sector links to ENDOFCHAIN, and a stream chain ends with
+ENDOFCHAIN after the sectors its size requires. The reader admits a DIFAT chain
+that ends with FREESECT, and reads a stream whose chain is not terminated from
+the sectors its size requires. A stream other than `UG_PART/UG_PART` whose chain
+cannot be followed has no bytes. Each such deviation charges
+`nx/container.noncanonical`.
 
 The physical CFB image has one header sector followed by regular sectors. Its
 physical sector count is the ceiling of `(file_length - header_sector_size) /
@@ -2522,4 +2528,4 @@ Each given-up part produces one entry with the cause listed below:
 | `om-entry` | An indexed object-model entry whose section search stops at its work bound. | `record.undecoded` |
 | `object-model` | The container, when the native object model fails to attach. | `record.undecoded` |
 
-The sole NX code with a strict floor is `body.resolution-invalid`, which carries the floor Warning (CADIR §3.2).
+The NX codes with a strict floor are `body.resolution-invalid` and `container.noncanonical`. Each carries the floor Warning (CADIR §3.2).

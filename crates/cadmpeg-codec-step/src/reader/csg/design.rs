@@ -172,14 +172,9 @@ pub(in crate::reader) fn attach(
             members: container_members,
         });
         ir.design.scopes.push(DesignScope {
-            definition,
             roots: vec![container],
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
             current,
-            unproduced: BTreeSet::default(),
-            unstated: None,
+            ..DesignScope::new(definition)
         });
     }
     losses

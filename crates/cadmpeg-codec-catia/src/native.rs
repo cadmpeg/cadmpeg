@@ -635,21 +635,21 @@ pub(crate) struct CatiaConsolidatedCone {
     id: String,
     /// Byte offset of the framed record.
     byte_offset: u64,
-    /// Cone apex.
-    apex: FiniteVector<3>,
+    /// The axis point at the reference radius, where the slant coordinate is zero.
+    origin: FiniteVector<3>,
     /// First transverse unit direction.
     direction_x: crate::checked::RelaxedUnitVector3,
     /// Second transverse unit direction.
     direction_y: crate::checked::RelaxedUnitVector3,
     /// Cone-axis unit direction.
     axis: crate::checked::RelaxedUnitVector3,
-    /// Cone half-angle in radians.
-    half_angle: cadmpeg_ir::scalar::Angle,
-    /// Reference radius of the conical surface, independent of the active chart ranges.
+    /// The angle of a ruling from the radial plane in radians.
+    radial_angle: cadmpeg_ir::scalar::Angle,
+    /// The radius of the cross-section at the origin.
     reference_radius: FiniteReal,
     /// Active azimuth interval.
     angular_range: cadmpeg_ir::topology::IncreasingParameterInterval,
-    /// Native slant-coordinate interval, including zero at the apex.
+    /// Native slant-coordinate interval.
     slant_range: cadmpeg_ir::topology::IncreasingParameterInterval,
     /// Scale from azimuth to stored U parameter.
     angular_scale: cadmpeg_ir::scalar::PositiveReal,
@@ -661,11 +661,11 @@ pub(crate) struct CatiaConsolidatedCone {
 struct CatiaConsolidatedConeWire {
     id: String,
     byte_offset: u64,
-    apex: FiniteVector<3>,
+    origin: FiniteVector<3>,
     direction_x: crate::checked::RelaxedUnitVector3,
     direction_y: crate::checked::RelaxedUnitVector3,
     axis: crate::checked::RelaxedUnitVector3,
-    half_angle: cadmpeg_ir::scalar::Angle,
+    radial_angle: cadmpeg_ir::scalar::Angle,
     reference_radius: FiniteReal,
     angular_range: cadmpeg_ir::topology::IncreasingParameterInterval,
     slant_range: cadmpeg_ir::topology::IncreasingParameterInterval,
@@ -677,25 +677,31 @@ impl TryFrom<CatiaConsolidatedConeWire> for CatiaConsolidatedCone {
     type Error = &'static str;
 
     fn try_from(wire: CatiaConsolidatedConeWire) -> Result<Self, Self::Error> {
-        if crate::checked::UnitFrame3::right_handed(wire.axis, wire.direction_x, wire.direction_y)
+        if crate::checked::UnitFrame3::either_handed(wire.axis, wire.direction_x, wire.direction_y)
             .is_none()
-            || !(0.0 < wire.half_angle.get() && wire.half_angle.get() < std::f64::consts::FRAC_PI_2)
-            || !crate::analytic::periodic_angular_range_is_valid(
+            || !(0.0 < wire.radial_angle.get()
+                && wire.radial_angle.get() < std::f64::consts::FRAC_PI_2)
+            || !crate::analytic::angular_range_is_in_turn(
                 wire.angular_range.endpoints(),
                 wire.angular_domain.endpoints(),
             )
-            || wire.slant_range.lower() < 0.0
+            || crate::analytic::cone_radius_at(
+                wire.reference_radius.get(),
+                wire.radial_angle,
+                wire.slant_range.lower(),
+            )
+            .is_none()
         {
             return Err("invalid consolidated cone frame or chart");
         }
         Ok(Self {
             id: wire.id,
             byte_offset: wire.byte_offset,
-            apex: wire.apex,
+            origin: wire.origin,
             direction_x: wire.direction_x,
             direction_y: wire.direction_y,
             axis: wire.axis,
-            half_angle: wire.half_angle,
+            radial_angle: wire.radial_angle,
             reference_radius: wire.reference_radius,
             angular_range: wire.angular_range,
             slant_range: wire.slant_range,
@@ -5649,11 +5655,11 @@ fn consolidated_cones(bytes: &[u8], records: &[ConsolidatedRecord]) -> Vec<Catia
         let value = CatiaConsolidatedCone {
             id: format!("catia:consolidated:cone#{index:00}"),
             byte_offset: u64_from_index(cone.pos),
-            apex: cone.apex.coordinates().into(),
+            origin: cone.origin.coordinates().into(),
             direction_x: cone.frame.reference(),
             direction_y: cone.t2,
             axis: cone.frame.axis(),
-            half_angle: cone.half_angle,
+            radial_angle: cone.radial_angle,
             reference_radius: cone.reference_radius,
             angular_range: cone.angular_range,
             slant_range: cone.slant_range,
@@ -6293,6 +6299,7 @@ impl CatiaNative {
             mut entity_records,
             value_blocks: parsed_value_blocks,
             bounded_catalogs,
+            bounded_graphs,
             assumed_heads,
         } = ObjectLayer::read(ctx, design.bytes(), |byte_offset, byte_len| {
             if let Some(run) = design.run_of(byte_offset) {
@@ -6323,6 +6330,7 @@ impl CatiaNative {
             }
         })?;
         refusal.push_catalog_scan_bounded(bounded_catalogs);
+        refusal.push_object_graph_scan_bounded(bounded_graphs);
         refusal.push_object_head_form_assumed(assumed_heads);
         let catalogs_by_graph = named_records::graph_catalogs(&catalogs, &object_graphs);
         for entity in &mut entity_records {

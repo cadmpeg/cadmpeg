@@ -3,6 +3,7 @@
 
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry, SpatialSketch};
 use crate::history_records::fast_map::FastMap;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::{HashMap, HashSet};
 
@@ -150,11 +151,9 @@ pub(crate) fn read(
     let trimmed = pending
         .iter()
         .filter(|(_, region)| matches!(region, SketchProfileRegion::Trimmed { .. }));
-    let resolved: Vec<Option<SketchRegion>> = if trimmed.count() >= PARALLEL_TRIMMED_REGIONS {
-        crate::scoped::ordered(pending.len(), resolve)
-    } else {
-        (0..pending.len()).map(resolve).collect()
-    };
+    let resolved: Vec<Option<SketchRegion>> = Schedule::at_once(cadmpeg_core::parallelism())
+        .when(trimmed.count() >= PARALLEL_TRIMMED_REGIONS)
+        .map(pending.len(), resolve);
     let mut resolved = resolved.into_iter();
     for (scope, prof, (axis, axis_sense), inferred, face_pick) in staged {
         let prof = prof.and_then(|staged| match staged {

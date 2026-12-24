@@ -2,7 +2,7 @@
 //! The bodies that each output state of one history changes.
 
 use crate::history::body_closures::{
-    bodies_touching, changed_topology_family_refs, EntityBodyCache,
+    bodies_touching, changed_topology_family_refs, WalkedClosures,
 };
 use crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES;
 use crate::history_records::chain::checkpoint_spacing;
@@ -10,6 +10,7 @@ use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::{
     AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory, AsmTopologyScope,
 };
+use cadmpeg_core::parallelism::Schedule;
 use std::sync::{Condvar, Mutex, PoisonError};
 
 /// A state number and the bodies that its transition changes.
@@ -52,8 +53,7 @@ impl OutputOrder<'_> {
 /// The bodies that each step of a walk changes.
 struct OutputWalk<'a> {
     states: OutputOrder<'a>,
-    /// The body closures at the state that the walk visited last.
-    closures: Option<(usize, EntityBodyCache)>,
+    closures: WalkedClosures,
     /// The bodies that lose an entity in the step after the given state.
     losing: Option<(usize, Option<Vec<i64>>)>,
 }
@@ -62,7 +62,7 @@ impl<'a> OutputWalk<'a> {
     fn new(states: OutputOrder<'a>) -> Self {
         Self {
             states,
-            closures: None,
+            closures: WalkedClosures::default(),
             losing: None,
         }
     }
@@ -87,9 +87,8 @@ impl<'a> OutputWalk<'a> {
         }
         let deleted = changed_topology_family_refs(&transition.topology, true);
         self.closures
-            .as_ref()
-            .filter(|(at, _)| *at == previous)
-            .and_then(|(_, closures)| closures.bodies_touching(&[&deleted]))
+            .held(previous)
+            .and_then(|closures| closures.bodies_touching(&[&deleted]))
             .or_else(|| {
                 held.filter(|(at, _)| *at == previous)
                     .and_then(|(_, topology)| bodies_touching(topology, &[&deleted]))
@@ -113,14 +112,7 @@ impl<'a> OutputWalk<'a> {
         topology: &AsmHistoricalTopology,
     ) {
         self.losing = None;
-        self.closures = self
-            .closures
-            .take()
-            .filter(|(at, _)| Some(*at) == previous)
-            .map(|(_, mut closures)| {
-                closures.advance(transition, topology);
-                (index, closures)
-            });
+        self.closures.pass(previous, index, transition, topology);
     }
 
     /// Moves the walk to the state at `position` and gives the bodies that
@@ -136,9 +128,7 @@ impl<'a> OutputWalk<'a> {
         let index = self.states.order[position];
         let (previous, transition) = self.states.link(history, index)?;
         self.pass(previous, index, transition, topology);
-        let (_, closures) = self
-            .closures
-            .get_or_insert_with(|| (index, EntityBodyCache::from_topology(topology)));
+        self.closures.hold(index, topology);
         if !self.states.is_output(history, position) {
             return None;
         }
@@ -157,9 +147,9 @@ impl<'a> OutputWalk<'a> {
             .unwrap_or_default();
         let changed = changed_topology_family_refs(&transition.topology, false);
         let queries: [&[i64]; 2] = [&changed, &deleted_next];
-        let touched = closures
-            .bodies_touching(&queries)
-            .or_else(|| bodies_touching(topology, &queries))
+        let touched = self
+            .closures
+            .bodies_touching(index, topology, &queries)
             .and_then(|touched| <[_; 2]>::try_from(touched).ok());
         let Some([mut bodies, losing_next]) = touched else {
             self.losing = Some((index, None));
@@ -253,7 +243,7 @@ fn chunked_outputs(
                 });
             })
         });
-        let chunks = crate::scoped::ordered(chunk_count, |chunk| {
+        let chunks = Schedule::at_once(cadmpeg_core::parallelism()).map(chunk_count, |chunk| {
             let start = chunk * chunk_len;
             let end = ((chunk + 1) * chunk_len).min(len);
             if start >= end {
@@ -282,7 +272,6 @@ fn chunk_outputs(
     positions: std::ops::Range<usize>,
 ) -> Vec<StateOutput> {
     let retained_only = history.topology_scope == AsmTopologyScope::Retained;
-    let include_retained_markers = retained_only;
     let mut walk = OutputWalk::new(states);
     let mut held: Option<(usize, AsmHistoricalTopology)> = None;
     let mut outputs = Vec::new();
@@ -293,7 +282,7 @@ fn chunk_outputs(
         let advanced = match (&mut held, link) {
             (Some((at, topology)), Some((previous, transition))) if previous == Some(*at) => {
                 let advanced = transition
-                    .apply_topology_for_body_closures(topology, include_retained_markers)
+                    .apply_topology_for_body_closures(topology, retained_only)
                     .is_ok();
                 if advanced {
                     *at = index;

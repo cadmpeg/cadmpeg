@@ -6,26 +6,13 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::CadIr;
 
 use crate::Selection;
-
-fn occurrence_path<'a>(chain: impl IntoIterator<Item = &'a OccurrenceId>) -> OccurrencePath {
-    OccurrencePath(
-        chain
-            .into_iter()
-            .cloned()
-            .map(|id| PathStep {
-                occurrence: StepRef::Occurrence(id),
-                configuration: None,
-            })
-            .collect(),
-    )
-}
 
 /// Effective display state of one placed instance `(body, chain)`.
 pub(crate) fn body_instance(
@@ -35,7 +22,7 @@ pub(crate) fn body_instance(
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<bool>, CodecError> {
     ctx.charge_entities(1, "measure visibility body")?;
-    let path = occurrence_path(chain.iter().copied());
+    let path = chain.iter().copied().cloned().collect::<OccurrencePath>();
     let target = InstanceTarget {
         entity: AppearanceTarget::Body(body.clone()),
         path: (!path.0.is_empty()).then_some(path),
@@ -96,7 +83,7 @@ pub(crate) fn bodies<'ir>(
     let mut out = HashMap::new();
     while let Some((definition, path)) = pending.pop() {
         ctx.charge_entities(1, "measure visibility instance")?;
-        let path = occurrence_path(&path);
+        let path = path.into_iter().collect::<OccurrencePath>();
         for body in &definition.bodies {
             if out.get(body.as_str()) == Some(&Some(true)) {
                 continue;

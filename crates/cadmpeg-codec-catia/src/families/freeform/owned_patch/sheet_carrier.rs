@@ -152,7 +152,7 @@ impl Carrier<'_> {
                     .endpoints()
                     .map(|u| u * cone.angular_scale.get()),
                 [
-                    -cone.reference_radius.get() / cone.half_angle.get().cos(),
+                    -cone.reference_radius.get() / cone.radial_angle.get().cos(),
                     f64::INFINITY,
                 ],
             ]),
@@ -207,7 +207,7 @@ impl Carrier<'_> {
             Self::Cylinder(cylinder) => [cylinder.angle_scale, 1.0],
             Self::Cone(cone, _) => [
                 cone.angular_scale.get().recip(),
-                cone.half_angle.get().sin(),
+                cone.radial_angle.get().sin(),
             ],
             Self::Torus(torus, _) => [
                 torus.major_scale.get().recip(),

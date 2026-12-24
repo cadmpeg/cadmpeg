@@ -325,8 +325,8 @@ fn a_nested_assembly_places_its_instances_once_per_enclosing_occurrence() {
         [
             ("xt:s0:root#2", None),
             ("xt:s0:instance#3", Some("xt:s0:part#2")),
-            ("xt:s0:instance#4", Some("xt:s0:part#2")),
             ("xt:s0:instance#7", Some("xt:s0:part#6")),
+            ("xt:s0:instance#4", Some("xt:s0:part#2")),
         ]
     );
 }
@@ -398,6 +398,45 @@ fn a_self_referencing_assembly_places_no_root() {
         }]
     );
     assert!(ir.model.occurrences.is_empty());
+}
+
+#[test]
+fn an_instance_that_closes_a_loop_is_not_placed_whichever_route_reaches_it() {
+    let mut ir = CadIr::empty();
+    let assembly = |xmt, chain| AssemblyFact { xmt, pos: 0, chain };
+    let stream = StreamAssembly {
+        ordinal: 0,
+        assemblies: vec![
+            assembly(2, vec![3, 4]),
+            assembly(6, vec![7]),
+            assembly(10, vec![11]),
+        ],
+        instances: vec![
+            instance(3, Some(6), None, 2),
+            instance(4, Some(10), None, 2),
+            instance(7, Some(10), None, 6),
+            instance(11, Some(6), None, 10),
+        ],
+        transforms: BTreeMap::new(),
+        bodies: BTreeSet::new(),
+    };
+    assert_eq!(
+        attach(&mut ir, stream),
+        [AssemblyIssue::Unplaced {
+            stream: 0,
+            offset: 1100,
+            cause: UnplacedCause::Cycle(6),
+        }]
+    );
+    assert_eq!(
+        occurrence_rows(&ir),
+        [
+            ("xt:s0:root#2", None, 0),
+            ("xt:s0:instance#3", Some("xt:s0:part#2"), 0),
+            ("xt:s0:instance#7", Some("xt:s0:part#6"), 0),
+            ("xt:s0:instance#4", Some("xt:s0:part#2"), 1),
+        ]
+    );
 }
 
 #[test]
@@ -628,8 +667,8 @@ fn a_nested_assembly_holds_its_leading_identity_bodies_by_assumption() {
         [
             ("xt:s0:root#2", None, 0),
             ("xt:s0:instance#3", Some("xt:s0:part#2"), 0),
-            ("xt:s0:instance#4", Some("xt:s0:part#2"), 1),
             ("xt:s0:instance#11", Some("xt:s0:part#6"), 0),
+            ("xt:s0:instance#4", Some("xt:s0:part#2"), 1),
         ]
     );
 }

@@ -7,6 +7,7 @@ use cadmpeg_core::text::hex_value;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::{parallelism, Schedule};
 
 #[cfg(test)]
 thread_local! {
@@ -603,7 +604,7 @@ fn emit_asm_delta_states_inner(
         .flat_map(crate::history_records::AsmHistory::states)
         .map(map_state)
         .collect::<Vec<_>>();
-    namespace.set_arena_par(ctx, arena, &states)
+    namespace.set_arena_forked(ctx, Schedule::at_once(parallelism()), arena, &states, 1)
 }
 
 fn emit_asm_delta_states(
@@ -809,9 +810,8 @@ fn emit_asm_history_records(
     Ok(())
 }
 
-/// Batch short records so workers do not contend for the ordered stream
-/// on each row. Admit the whole trace or replay from the first row, which
-/// also preserves the original ordinal on conversion errors.
+/// Store `rows` on workers: many rows in batches, few rows one by one, since
+/// some families hold few but large rows.
 fn store_rows<T: Serialize + Sync>(
     namespace: &mut cadmpeg_ir::NativeNamespace,
     ctx: &DecodeContext<'_>,
@@ -819,26 +819,8 @@ fn store_rows<T: Serialize + Sync>(
     rows: &[T],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
     const BATCH: usize = 256;
-    let workers = cadmpeg_core::parallelism();
-    if workers < 2 || rows.len() < 2 * BATCH {
-        return namespace.set_arena_par(ctx, name, rows);
-    }
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let local = ctx.checkpoint().resume(&arena);
-    let chunks = rows.chunks(BATCH).collect::<Vec<_>>();
-    let batches = local.fork_prefix(workers, &chunks, |decode, chunk| {
-        cadmpeg_ir::native::arena_from(
-            decode,
-            chunk.iter().map(Ok::<_, cadmpeg_ir::NativeConvertError>),
-        )
-        .ok()
-    });
-    if batches.len() == chunks.len() && ctx.accept_trace(&local.take_trace()) {
-        let records = batches.into_iter().flatten().collect();
-        return namespace.set_arena_records(name, records);
-    }
-    drop(batches);
-    namespace.set_arena(ctx, name, rows)
+    let batch = if rows.len() < 2 * BATCH { 1 } else { BATCH };
+    namespace.set_arena_forked(ctx, Schedule::at_once(parallelism()), name, rows, batch)
 }
 
 const F3D_FAMILIES: &[F3dFamilyRow] = &[
@@ -2705,21 +2687,18 @@ impl F3dNative {
                     .filter(|(name, _)| !compacted_only || Self::is_compacted_validation_arena(name))
                     .map(|(_, read)| *read)
                     .collect();
-                let workers = cadmpeg_core::parallelism();
-                let mut done = 0;
-                if skipped.is_none() && workers > 1 && readers.len() > 1 {
-                    let results = ctx.fork_each(workers, &readers, |local, read| {
-                        read(local, namespace, None).ok()
-                    });
-                    for result in results {
-                        if !ctx.commit_fork(&result) {
-                            break;
-                        }
-                        (result.value)(&mut native);
-                        done += 1;
-                    }
+                let on_forks = if skipped.is_none() {
+                    ctx.fork_prefix(parallelism(), &readers, |ctx, read| {
+                        read(ctx, namespace, None).ok()
+                    })
+                } else {
+                    Vec::new()
+                };
+                let rest = &readers[on_forks.len()..];
+                for set in on_forks {
+                    set(&mut native);
                 }
-                for read in &readers[done..] {
+                for read in rest {
                     read(ctx, namespace, skipped.as_deref_mut())?(&mut native);
                 }
             }};

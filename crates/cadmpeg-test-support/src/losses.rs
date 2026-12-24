@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::report::loss::{LossKind, LossNote};
+use cadmpeg_ir::{SourceFidelity, StreamName};
 use std::collections::BTreeSet;
 
 /// The messages of the losses whose `namespace/family.detail` name is `code`.
@@ -41,6 +42,26 @@ pub fn loss_kinds(result: &DecodeResult) -> Vec<LossKind> {
         .iter()
         .map(|loss| loss.code.clone())
         .collect()
+}
+
+/// The stream of the retained record of the part that `loss` gives up.
+///
+/// # Panics
+///
+/// Panics when `loss` gives up no part that `fidelity` retains, or when its
+/// text or its provenance names another stream.
+#[track_caller]
+pub fn given_up_stream<'a>(loss: &LossNote, fidelity: &'a SourceFidelity) -> &'a str {
+    let (_, record) = loss.message.split_once(" record=").expect("a part");
+    let (record, _) = record.split_once(": ").expect("a part");
+    let retained = fidelity.retained_record(record).expect("a retained part");
+    let stream = retained.stream();
+    let field = format!(" stream={stream:?} offset=");
+    assert!(loss.message.contains(&field), "{}", loss.message);
+    let provenance = loss.provenance.as_ref().expect("a source position");
+    let named = provenance.source_stream().map_or("", StreamName::as_str);
+    assert_eq!(named, stream);
+    stream
 }
 
 /// Asserts that no two of `codes` are equal and that each reads

@@ -2,12 +2,13 @@
 
 use super::super::section_skamp_constraints;
 use super::fixtures::base_definition;
-use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch::coordinates::resolved_section_points;
 use crate::feature::definitions::test_support::replace_points;
 use crate::feature::definitions::{ScalarLane, VariableType};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 #[test]
 fn section_solver_same_coordinates_and_point_coincidence_preserve_semantics() {
@@ -107,11 +108,11 @@ fn section_solver_same_coordinates_and_point_coincidence_preserve_semantics() {
             .kind,
         SectionRelationKind::SameCoordinate {
             relation: crate::decode::section::relation::SameCoordinate::try_new(
-                SectionLocus::Start(
+                SketchLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                         .expect("valid test fixture")
                 ),
-                SectionLocus::Start(
+                SketchLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:15".to_string())
                         .expect("valid test fixture")
                 ),

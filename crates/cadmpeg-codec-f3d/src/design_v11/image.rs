@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::image::{png_size, JpegFrame};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::design::construction::Construction;
@@ -297,41 +297,10 @@ fn place(
 
 /// The width and the height of a PNG or JPEG image, in pixels.
 fn pixel_size(image: &[u8]) -> Option<[u32; 2]> {
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
-    const JPEG: [u8; 2] = [0xff, 0xd8];
-    let size = match image.strip_prefix(PNG) {
-        Some(header) => {
-            let mut view = View::over_retained(header);
-            [view.u32_be()?, view.u32_be()?]
-        }
-        None => jpeg_size(image.strip_prefix(&JPEG)?)?,
-    };
+    let size = png_size(image).or_else(|| {
+        JpegFrame::read(image).map(|frame| [frame.width.into(), frame.height.into()])
+    })?;
     (size[0] != 0 && size[1] != 0).then_some(size)
-}
-
-/// The size that the frame header of a JPEG image states.
-fn jpeg_size(segments: &[u8]) -> Option<[u32; 2]> {
-    let mut view = View::over_retained(segments);
-    loop {
-        if view.u8()? != 0xff {
-            return None;
-        }
-        let mut marker = view.u8()?;
-        while marker == 0xff {
-            marker = view.u8()?;
-        }
-        if matches!(marker, 0x01 | 0xd0..=0xd7) {
-            continue;
-        }
-        let length = usize::from(view.u16_be()?);
-        // 0xc4, 0xc8 and 0xcc are the tables between the frame headers.
-        if matches!(marker, 0xc0..=0xcf) && !matches!(marker, 0xc4 | 0xc8 | 0xcc) {
-            view.skip(1)?;
-            let height = view.u16_be()?;
-            return Some([u32::from(view.u16_be()?), u32::from(height)]);
-        }
-        view.skip(length.checked_sub(2)?)?;
-    }
 }
 
 #[cfg(test)]

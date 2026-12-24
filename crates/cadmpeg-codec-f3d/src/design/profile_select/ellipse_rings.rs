@@ -2,8 +2,7 @@
 //! Read counted region selections that name an ellipse as rings of whole curves.
 
 use super::{
-    resolved_sketch_profile_regions, sketch_curve_endpoints, sketch_profile_member_entity,
-    DesignSketchProfileOperand,
+    resolved_sketch_profile_regions, sketch_profile_member_entity, DesignSketchProfileOperand,
 };
 use crate::design::geometry::whole_curve_range;
 use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
@@ -120,7 +119,7 @@ fn ring_curves<'a>(
 /// ring by itself. The ends of other curves meet in pairs.
 fn closed_ring(curves: &[&SketchEntity], tolerance: f64) -> Option<Vec<SketchProfileBoundaryUse>> {
     if let [only] = curves {
-        if sketch_curve_endpoints(&only.geometry).is_none() {
+        if only.geometry.curve()?.closes() {
             return Some(vec![whole_use(only, false)?]);
         }
     }
@@ -128,7 +127,7 @@ fn closed_ring(curves: &[&SketchEntity], tolerance: f64) -> Option<Vec<SketchPro
         |left: Point2, right: Point2| (left.u - right.u).hypot(left.v - right.v) <= tolerance;
     let mut open = curves
         .iter()
-        .map(|curve| Some((*curve, sketch_curve_endpoints(&curve.geometry)?)))
+        .map(|curve| Some((*curve, curve.geometry.curve()?.ends()?.map(|end| end.get()))))
         .collect::<Option<Vec<_>>>()?;
     let (first, [start, mut reached]) = open.pop()?;
     let mut ring = vec![whole_use(first, false)?];

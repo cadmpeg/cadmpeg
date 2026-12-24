@@ -58,7 +58,7 @@ fn decode(bytes: &[u8]) -> DecodeResult {
 pub(crate) fn replaced(archive: &[u8], entry: &str, payload: &[u8]) -> Vec<u8> {
     let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         let member = source.by_index_raw(index).unwrap();
         if member.name().unwrap() == entry {

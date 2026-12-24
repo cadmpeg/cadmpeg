@@ -16,7 +16,7 @@ use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::shared::{Alignment, JointConnector, JointKind};
 use cadmpeg_ir::design::selection::Picks;
 
-use cadmpeg_core::decode::{Companion, Companions};
+use cadmpeg_core::decode::{Companion, CompanionError, Companions};
 
 use super::assembly::{
     assert_valid, count_loss, decode_with, named, swap, ASM_BOX, ASM_CYLINDER, ASM_TWO, M05A, P01A,
@@ -512,6 +512,8 @@ fn find(bytes: &[u8], needle: &[u8]) -> Option<usize> {
 #[derive(Debug)]
 struct Beside {
     files: Vec<(String, Vec<u8>)>,
+    /// A file that is there and that the source does not read.
+    refused: Option<&'static str>,
     asked: std::cell::RefCell<Vec<String>>,
 }
 
@@ -526,14 +528,23 @@ impl Beside {
     fn with(files: Vec<(String, Vec<u8>)>) -> Self {
         Self {
             files,
+            refused: None,
             asked: std::cell::RefCell::default(),
         }
     }
 }
 
 impl Companions for Beside {
-    fn open(&self, _anchor: Option<&str>, path: &str, _max: u64) -> Result<Companion, String> {
+    fn open(
+        &self,
+        _anchor: Option<&str>,
+        path: &str,
+        _max: u64,
+    ) -> Result<Companion, CompanionError> {
         self.asked.borrow_mut().push(path.to_owned());
+        if self.refused == Some(path) {
+            return Err(CompanionError::Unread("exceeds the budget".to_owned()));
+        }
         self.files
             .iter()
             .find(|(name, _)| name == path)
@@ -541,7 +552,7 @@ impl Companions for Beside {
                 id: name.clone(),
                 bytes: bytes.clone(),
             })
-            .ok_or_else(|| "not found".to_owned())
+            .ok_or(CompanionError::NotFound)
     }
 }
 
@@ -641,6 +652,20 @@ fn a_record_that_does_not_read_is_reported_and_the_rest_decodes() {
     assert_eq!(result.ir().model.occurrences.len(), 1);
     // The active configuration is the first, which still reads.
     assert_eq!(named(result.ir(), "asm_box<1>").suppressed, Some(false));
+}
+
+#[test]
+fn a_statement_that_does_not_read_leaves_the_occurrences_of_the_assembly() {
+    let mut synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
+    synth.entities.push("#8000=FROBNICATE(1,,2);".to_owned());
+    synth.entities.push("#8001=FROBNICATE(&);".to_owned());
+    let result = decode_synth(&synth, &Beside::parts());
+    assert_eq!(result.ir().model.occurrences.len(), 1);
+    assert!(named(result.ir(), "asm_box<1>").transform.is_some());
+    let losses = losses_of(&result, AlibreLossCode::AssemblyRecordUnreadable);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0].starts_with("2 statement(s)"), "{}", losses[0]);
+    assert!(losses[0].contains("#8000 ("), "{}", losses[0]);
 }
 
 #[test]
@@ -969,8 +994,8 @@ fn a_hostile_component_path_is_not_looked_up() {
         "a/.",
         "",
         "C:evil",
-        "a/b\u{0}c",
-        "a/b\nc",
+        "a/b\\X\\00c",
+        "a/b\\X\\0Ac",
         "a/ab%",
     ];
     let synth = Synth::new(
@@ -1049,6 +1074,23 @@ fn the_unavailable_reason_names_the_attempts() {
     // The missing document, by which a renamed file can be found.
     assert!(losses[0].contains(BOX_GUID), "{}", losses[0]);
     assert_eq!(files.asked.borrow().len(), 6);
+}
+
+#[test]
+fn a_file_that_is_not_read_is_reported_before_the_missing_ones() {
+    let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
+    let files = Beside {
+        refused: Some("asm_box.AD_ASM"),
+        ..Beside::with(Vec::new())
+    };
+    let result = decode_synth(&synth, &files);
+    let losses = losses_of(&result, AlibreLossCode::AssemblyMemberUnavailable);
+    assert_eq!(losses.len(), 1);
+    assert!(
+        losses[0].contains("asm_box.AD_ASM: exceeds the budget"),
+        "{}",
+        losses[0]
+    );
 }
 
 #[test]
