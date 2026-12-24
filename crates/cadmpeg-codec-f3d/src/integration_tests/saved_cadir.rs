@@ -619,11 +619,16 @@ fn compacted_saved_cadir_round_trips_neutral_edit_and_restores_native_arenas() {
     let restored_fidelity = restored_sidecar.fidelity.expect("sidecar fidelity");
 
     // Verify writer/target restoration recovers all omitted source-backed arenas.
+    let image = cadmpeg_ir::codec::write::EncodeInput::new(&restored_ir, Some(&restored_fidelity))
+        .kept_image(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .expect("the sidecar keeps the source image");
+    let arena = cadmpeg_core::decode::DecodeArena::new();
     let target_restored = crate::test_support::with_decode_context(|ctx| {
-        crate::writer::target::with_source_image_native(
+        crate::writer::target::with_source_native(
             ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            cadmpeg_ir::codec::write::EncodeInput::new(&restored_ir, Some(&restored_fidelity)),
+            &restored_ir,
+            Some(&crate::writer::KeptArchive::new(image, &arena)),
         )
     })
     .expect("restore source-image native")

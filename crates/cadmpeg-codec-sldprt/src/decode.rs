@@ -98,40 +98,6 @@ pub(crate) fn record_digests(
     crate::codec_digests::move_to_sidecar(decoded)
 }
 
-/// Decodes a written SLDPRT byte slice under `limits` for read-back
-/// comparison, skipping local-digest and canonical-JSON digest calculation
-/// that read-back ignores.
-pub(crate) fn decode_for_read_back(
-    token: NativeToken,
-    bytes: &[u8],
-    limits: cadmpeg_core::decode::ResourceLimits,
-) -> Result<cadmpeg_ir::codec::DecodeResult, cadmpeg_ir::codec::DecodeFailure> {
-    let options = cadmpeg_ir::codec::DecodeOptions {
-        policy: cadmpeg_core::decode::DecodePolicy { limits },
-        ..cadmpeg_ir::codec::DecodeOptions::default()
-    };
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut cursor = std::io::Cursor::new(bytes);
-    let (ctx, root) = cadmpeg_core::decode::DecodeContext::read_root(
-        &mut cursor,
-        &arena,
-        &options.policy,
-        options.demand,
-    )?;
-    let result = decode_without_digests(&ctx, token, root)
-        .map_err(Into::into)
-        .and_then(|decoded| {
-            cadmpeg_ir::codec::DecodeResult::from_decoded_without_digests(
-                &ctx,
-                decoded,
-                <crate::SldprtCodec as cadmpeg_ir::codec::CodecBackend>::FORMAT,
-                &options.strictness,
-            )
-        });
-    ctx.finish_session()?;
-    result
-}
-
 /// The decode of a retained source, with what it read of the design.
 pub(crate) fn decode_retained(
     ctx: &DecodeContext<'_>,
