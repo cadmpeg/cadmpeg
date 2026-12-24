@@ -129,16 +129,21 @@ impl DesignSketchProfileOperand {
     /// The loss of a region selection with a member whose kind is read by
     /// assumption.
     pub(crate) fn member_kind_assumption_loss(&self) -> Option<cadmpeg_ir::report::loss::LossNote> {
-        self.region_selection
-            .as_ref()?
-            .members()
-            .any(|member| member.kind == ASSUMED_MEMBER_KIND)
-            .then(|| {
-                crate::loss::F3dLossCode::FeatureProfileEntryKindAssumed.note(format!(
-                    "Sketch-profile operand record {} stores curve members of kind {ASSUMED_MEMBER_KIND}, which are read as members of kind 2 (DR-124).",
-                    self.record_index
-                ))
-            })
+        self.has_assumed_member_kind().then(|| {
+            crate::loss::F3dLossCode::FeatureProfileEntryKindAssumed.note(format!(
+                "Sketch-profile operand record {} stores curve members of kind {ASSUMED_MEMBER_KIND}, which are read as members of kind 2 (DR-124).",
+                self.record_index
+            ))
+        })
+    }
+    /// Whether the region selection has a member whose kind is read by
+    /// assumption.
+    pub(crate) fn has_assumed_member_kind(&self) -> bool {
+        self.region_selection.as_ref().is_some_and(|selection| {
+            selection
+                .members()
+                .any(|member| member.kind == ASSUMED_MEMBER_KIND)
+        })
     }
     /// The nested region selection of a planar Sketch frame. A member that
     /// stores a nonzero secondary identity names the curve of the Sketch with

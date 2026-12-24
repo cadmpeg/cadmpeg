@@ -176,7 +176,9 @@ pub(crate) fn fixture_with_nested_records(
     (zip.finish().unwrap().into_inner(), scope, headers, entities)
 }
 
-fn region_selection(
+/// The records of the region selection of operand `record`: one region with a
+/// loop of one curve for each of `loops`.
+pub(crate) fn region_selection(
     bytes: &mut Vec<u8>,
     record: u32,
     loops: &[(u64, u64, bool)],

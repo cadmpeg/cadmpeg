@@ -134,11 +134,6 @@ pub(crate) fn bind_sketch_profiles(
             };
             profiles.push(profile);
         }
-        losses.extend(
-            profiles
-                .iter()
-                .filter_map(DesignSketchProfileOperand::member_kind_assumption_loss),
-        );
         let is_extrude = design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude);
         if profiles.iter().any(|profile| profile.sketch_absent) {
             if is_extrude {
@@ -176,7 +171,11 @@ pub(crate) fn bind_sketch_profiles(
                     None if !composable_sketch_profiles(&profiles) => {
                         losses.push(unresolved_profile_group_loss(profiles.len()));
                     }
-                    None => {}
+                    None => losses.extend(
+                        profiles
+                            .iter()
+                            .filter_map(DesignSketchProfileOperand::member_kind_assumption_loss),
+                    ),
                 }
                 slot.get_or_insert_with(Default::default)
                     .extrude_native_profiles = Some(profiles);
@@ -197,6 +196,7 @@ pub(crate) fn bind_sketch_profiles(
             }
         }
         losses.extend(profile.flags_assumption_loss());
+        losses.extend(profile.member_kind_assumption_loss());
         if scope.kind() == crate::records::feature::scope::DesignFeatureKind::BaseFlange {
             if let crate::records::feature::scope::DesignScopePayloadMut::BaseFlange(slot) =
                 scope.payload_mut()
