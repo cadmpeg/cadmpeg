@@ -112,11 +112,6 @@ pub(crate) enum SolidcraftLossCode {
     WriterSuppressedComponentOmitted,
     /// A `Joint` or `Place` feature that uses an omitted occurrence is left out.
     WriterSuppressedOccurrenceFeatureOmitted,
-    /// The component of an external document that no occurrence places has no link
-    /// to the document.
-    WriterExternalDocumentUnlinked,
-    /// The features that the writer keeps can make fewer bodies than the part has.
-    WriterBodyOmitted,
 }
 
 impl SolidcraftLossCode {
@@ -167,8 +162,6 @@ impl SolidcraftLossCode {
         Self::WriterSuppressedOccurrenceOmitted,
         Self::WriterSuppressedComponentOmitted,
         Self::WriterSuppressedOccurrenceFeatureOmitted,
-        Self::WriterExternalDocumentUnlinked,
-        Self::WriterBodyOmitted,
     ];
 
     #[must_use]
@@ -221,8 +214,6 @@ impl SolidcraftLossCode {
             Self::WriterSuppressedOccurrenceFeatureOmitted => {
                 "writer.suppressed-occurrence-feature-omitted"
             }
-            Self::WriterExternalDocumentUnlinked => "writer.external-document-unlinked",
-            Self::WriterBodyOmitted => "writer.body-omitted",
         }
     }
 
@@ -272,8 +263,6 @@ impl SolidcraftLossCode {
             | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterSuppressedComponentOmitted
             | Self::WriterSuppressedOccurrenceFeatureOmitted
-            | Self::WriterExternalDocumentUnlinked
-            | Self::WriterBodyOmitted
             | Self::WriterTextParameterOmitted => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
@@ -319,15 +308,13 @@ impl SolidcraftLossCode {
             | Self::ModelCacheMalformed
             | Self::BodyUndecoded
             | Self::CurveUntyped
-            | Self::SurfaceUntyped
-            | Self::WriterBodyOmitted => LossTaxonomy::GeometryNotTransferred,
+            | Self::SurfaceUntyped => LossTaxonomy::GeometryNotTransferred,
             Self::CurveApproximated | Self::BlendReduced | Self::SweepReduced => {
                 LossTaxonomy::ProceduralReduced
             }
             Self::LookOpacityUnread
             | Self::WriterSketchTextOmitted
-            | Self::WriterSpreadsheetLayoutOmitted
-            | Self::WriterExternalDocumentUnlinked => LossTaxonomy::MetadataNotTransferred,
+            | Self::WriterSpreadsheetLayoutOmitted => LossTaxonomy::MetadataNotTransferred,
             Self::PcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::FaceShared => LossTaxonomy::TopologyNotTransferred,
             Self::ModelCacheAbsent => LossTaxonomy::MissingGeometryStream,
@@ -425,8 +412,6 @@ mod tests {
                 "writer.suppressed-occurrence-omitted",
                 "writer.suppressed-component-omitted",
                 "writer.suppressed-occurrence-feature-omitted",
-                "writer.external-document-unlinked",
-                "writer.body-omitted",
             ]
         );
     }

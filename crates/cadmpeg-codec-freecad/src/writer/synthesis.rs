@@ -9,7 +9,6 @@ use cadmpeg_ir::codec::write::{
     stale_current_geometry, ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput,
     ExportBody, NativeDispositions,
 };
-use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::export::{FeatureLowering, LoweringOutcome, LoweringReport};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
@@ -284,16 +283,11 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
             )
             .collect::<Vec<_>>();
         group(&mut builder, name, &children)?;
-        let fields = "product fields other than label, body membership and occurrence membership";
-        if matches!(definition.storage, Storage::External(_)) {
-            // The id can hold the folders of a stored path.
-            let label = definition.label.as_deref();
-            let part = label.map_or_else(|| name.clone(), |label| format!("{name} ({label})"));
-            let reason = format!("the link to the external document, and {fields}");
-            dropped(&mut losses, &part, &reason);
-        } else {
-            dropped(&mut losses, definition.id.as_str(), fields);
-        }
+        dropped(
+            &mut losses,
+            definition.id.as_str(),
+            "product fields other than label, body membership and occurrence membership",
+        );
     }
     for occurrence in &ir.model.occurrences {
         let name = &occurrences[&occurrence.id];

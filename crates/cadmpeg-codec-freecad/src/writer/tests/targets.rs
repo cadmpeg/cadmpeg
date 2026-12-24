@@ -854,45 +854,6 @@ fn a_geometry_document_is_written_from_its_topology() {
     ));
 }
 
-/// An external document is a labelled part without a link. The loss names it by
-/// the part, because the id holds the folders of the stored path.
-#[test]
-fn an_external_document_is_a_part_that_the_loss_names_without_its_folders() {
-    let mut ir = decode_at(DecodeDepth::Geometry).ir().clone();
-    ir.source = None;
-    let index = ir.model.product_definitions.len();
-    for (name, label) in [("Bracket", Some("Bracket v3")), ("Second", None)] {
-        let id = format!("test:xref:document#D%3A/stored-folder/{name}.f3d");
-        let path = format!("D:/stored-folder/{name}.f3d");
-        let mut source = cadmpeg_ir::products::ProductDefinition::new(
-            id.try_into().unwrap(),
-            cadmpeg_ir::products::Storage::External(cadmpeg_ir::products::ExternalDocument::path(
-                path,
-            )),
-        );
-        source.label = label.map(str::to_owned);
-        ir.model.product_definitions.push(source);
-    }
-    let mut bytes = Vec::new();
-    let report = inherit(&ir, None)
-        .expect("a geometry document is constructed")
-        .write_to(&mut bytes)
-        .expect("synthesized archive writes");
-    let document = entry_payloads(&bytes)["Document.xml"].clone();
-    let document = String::from_utf8(document).unwrap();
-    assert!(document.contains(&format!("name=\"Product{index}\"")));
-    assert!(document.contains("value=\"Bracket v3\""));
-    let messages = || report.losses.iter().map(|loss| loss.message.as_str());
-    assert!(messages().all(|message| !message.contains("stored-folder")));
-    for part in [
-        format!("Product{index} (Bracket v3)"),
-        format!("Product{}", index + 1),
-    ] {
-        let expected = format!("FCStd export omits {part}: the link to the external document");
-        assert!(messages().any(|message| message.starts_with(&expected)));
-    }
-}
-
 /// A `Geometry` document with bodies and an included-file asset retains that
 /// asset's entry record (so `fcstd.entries` is non-empty) without retaining
 /// `Document.xml`. It still constructs from topology and reports omitted

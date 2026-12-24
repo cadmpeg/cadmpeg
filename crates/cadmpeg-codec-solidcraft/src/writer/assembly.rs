@@ -8,7 +8,7 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use serde_json::{Map, Value};
 
@@ -38,9 +38,6 @@ pub(super) struct AssemblyPlan {
     /// Components that only suppressed occurrences reach. Each keeps its id in
     /// `components`.
     pub omitted_components: BTreeSet<ProductDefinitionId>,
-    /// External documents that no occurrence places. Each has an empty
-    /// component.
-    pub unplaced_documents: BTreeSet<ProductDefinitionId>,
 }
 
 /// Refuses an occurrence whose active configuration or arrangement states
@@ -305,23 +302,6 @@ impl AssemblyPlan {
             let parent=first_parent.get(&product.id).copied().unwrap_or(0);
             Some(json!({"id": id, "name": product.label.as_deref().or(product.source_name.as_deref()).unwrap_or("Component"), "parent": parent}))
         }).collect();
-        let placed: BTreeSet<_> = ir
-            .model
-            .occurrences
-            .iter()
-            .map(|occurrence| &occurrence.prototype)
-            .collect();
-        let unplaced_documents = ir
-            .model
-            .product_definitions
-            .iter()
-            .filter(|product| {
-                matches!(product.storage, Storage::External(_))
-                    && !placed.contains(&product.id)
-                    && Some(&product.id) != root
-            })
-            .map(|product| product.id.clone())
-            .collect();
         Ok(Self {
             components,
             occurrences,
@@ -331,7 +311,6 @@ impl AssemblyPlan {
             hidden_occurrences,
             omitted_occurrences,
             omitted_components,
-            unplaced_documents,
         })
     }
 
@@ -376,16 +355,8 @@ impl AssemblyPlan {
         }
     }
 
-    /// Whether the design has an occurrence or a component beside the root and
-    /// the components of `unplaced_documents`. The document can leave it out.
-    pub(super) fn is_assembly(&self) -> bool {
-        self.component_records.len() > self.unplaced_documents.len()
-            || !self.occurrence_records.is_empty()
-            || self.has_omissions()
-    }
-
     /// One loss for each occurrence and each component that the document
-    /// leaves out, and for each external document that it holds without a link.
+    /// leaves out.
     pub(super) fn omission_losses(&self, ir: &CadIr, features: &[LoweredFeature]) -> Vec<LossNote> {
         let mut losses = Vec::new();
         for occurrence in &ir.model.occurrences {
@@ -405,19 +376,6 @@ impl AssemblyPlan {
             losses.push(
                 SolidcraftLossCode::WriterSuppressedOccurrenceOmitted.note(format!(
                     "The writer leaves out occurrence {id}{name}. {reason}."
-                )),
-            );
-        }
-        for product in &ir.model.product_definitions {
-            if !self.unplaced_documents.contains(&product.id) {
-                continue;
-            }
-            let component = self.components[&product.id];
-            let label = product.label.as_deref();
-            let label = label.map_or_else(String::new, |label| format!(" ({label})"));
-            losses.push(
-                SolidcraftLossCode::WriterExternalDocumentUnlinked.note(format!(
-                    "Component {component}{label} is an external document that no occurrence places. The writer makes it empty and writes no link to the document."
                 )),
             );
         }
@@ -576,7 +534,6 @@ pub(super) fn body_appearances(ir: &CadIr, bodies: &BTreeMap<BodyId, String>) ->
 mod tests {
     use super::*;
     use cadmpeg_ir::appearance::{Appearance, AppearanceBinding};
-    use cadmpeg_ir::products::ExternalDocument;
     use cadmpeg_ir::topology::Color;
 
     fn assembly_ir() -> CadIr {
@@ -622,108 +579,6 @@ mod tests {
         let plan = AssemblyPlan::build(&ir).unwrap();
         assert_eq!(plan.components[&root], 0);
         assert_ne!(plan.components[&component], 0);
-    }
-
-    /// An external document that no occurrence places is an empty component of
-    /// the root. The loss names it by the component, because the id holds the
-    /// folders of the stored path.
-    #[test]
-    fn an_external_document_that_no_occurrence_places_is_an_empty_component() {
-        let base = assembly_ir();
-        let mut ir = base.clone();
-        let id: ProductDefinitionId = "test:xref:document#D%3A/stored-folder/Bracket.f3d"
-            .try_into()
-            .unwrap();
-        let path = ExternalDocument::path("D:/stored-folder/Bracket.f3d");
-        let mut source = ProductDefinition::new(id.clone(), Storage::External(path));
-        source.label = Some("Bracket v3".to_owned());
-        ir.model.product_definitions.push(source.clone());
-        source.id = "test:xref:document#D%3A/stored-folder/Second.f3d"
-            .try_into()
-            .unwrap();
-        source.label = None;
-        ir.model.product_definitions.push(source);
-        let expected = AssemblyPlan::build(&base).unwrap();
-        assert!(expected.unplaced_documents.is_empty());
-        let plan = AssemblyPlan::build(&ir).unwrap();
-        let first = expected.components.len();
-        let (records, added) = plan
-            .component_records
-            .split_at(expected.component_records.len());
-        assert_eq!(records, expected.component_records);
-        assert_eq!(
-            added,
-            [
-                json!({"id": first, "name": "Bracket v3", "parent": 0}),
-                json!({"id": first + 1, "name": "Component", "parent": 0}),
-            ]
-        );
-        assert_eq!(plan.occurrence_records, expected.occurrence_records);
-        let losses = plan.omission_losses(&ir, &[]);
-        let unlinked = SolidcraftLossCode::WriterExternalDocumentUnlinked.kind();
-        assert!(losses.iter().all(|loss| loss.code == unlinked));
-        let texts = losses.iter().map(|loss| {
-            let (subject, _) = loss.message.split_once(" is an external").unwrap();
-            assert!(!loss.message.contains("stored-folder"), "{}", loss.message);
-            subject.to_owned()
-        });
-        assert_eq!(
-            texts.collect::<Vec<_>>(),
-            [
-                format!("Component {first} (Bracket v3)"),
-                format!("Component {}", first + 1),
-            ]
-        );
-
-        // An occurrence places the document.
-        let placed = Occurrence::new(
-            "test:model:occurrence#source".try_into().unwrap(),
-            id,
-            Some(cadmpeg_ir::transform::Transform::default()),
-        );
-        let mut definitions = ir.model.product_definitions.iter_mut();
-        let root = definitions.find(|product| product.is_root()).unwrap();
-        root.occurrences.push(placed.id.clone());
-        ir.model.occurrences.push(placed);
-        let plan = AssemblyPlan::build(&ir).unwrap();
-        assert_eq!(plan.unplaced_documents.len(), 1);
-    }
-
-    /// A single part beside an external document is no assembly.
-    #[test]
-    fn a_component_or_an_omission_beside_an_external_document_is_an_assembly() {
-        let source = |ir: &CadIr| {
-            let mut ir = ir.clone();
-            ir.model.product_definitions.push(ProductDefinition::new(
-                "test:model:definition#source".try_into().unwrap(),
-                Storage::External(ExternalDocument::default()),
-            ));
-            let plan = AssemblyPlan::build(&ir).unwrap();
-            assert_eq!(plan.unplaced_documents.len(), 1);
-            assert!(plan.occurrence_records.is_empty());
-            plan.is_assembly()
-        };
-        let mut part = assembly_ir();
-        part.model.occurrences.clear();
-        part.model
-            .product_definitions
-            .retain(ProductDefinition::is_root);
-        part.model.product_definitions[0].occurrences.clear();
-        assert!(!source(&part));
-        let mut component = part.clone();
-        component
-            .model
-            .product_definitions
-            .push(ProductDefinition::new(
-                "test:model:definition#embedded".try_into().unwrap(),
-                Storage::Embedded,
-            ));
-        assert!(source(&component));
-        let mut omitted = assembly_ir();
-        for occurrence in &mut omitted.model.occurrences {
-            occurrence.suppressed = Some(true);
-        }
-        assert!(source(&omitted));
     }
 
     #[test]

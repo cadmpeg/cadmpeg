@@ -1002,7 +1002,7 @@ fn add_root_cube(ir: &mut CadIr) {
     ir.geometry.bodies.append(&mut root.bodies);
 }
 
-pub(super) fn independent_component() -> CadIr {
+fn independent_component() -> CadIr {
     let (mut ir, trigger) = fallback_ir();
     let mut part = ir.design.scopes[0].clone();
     part.definition = ir.model.product_definitions[1].id.clone();
