@@ -80,6 +80,10 @@ fn a_limit_face_names_the_member_of_a_limit_group_and_another_occurrence() {
         |limit: &mut DesignExtrudeLimitFace| limit.group_record_index = 44,
         |limit: &mut DesignExtrudeLimitFace| limit.record_index = 111,
         |limit: &mut DesignExtrudeLimitFace| limit.target = place("1"),
+        |limit: &mut DesignExtrudeLimitFace| {
+            limit.own = place("aaaaaaaa-1111-1111-1111-111111111111");
+            limit.target = place("AAAAAAAA-1111-1111-1111-111111111111");
+        },
         |limit: &mut DesignExtrudeLimitFace| limit.face.entity = DesignGroupEntity::Edge,
     ] {
         let mut changed = limit();

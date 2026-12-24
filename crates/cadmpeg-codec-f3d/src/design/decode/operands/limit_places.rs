@@ -55,7 +55,7 @@ impl LimitPlaces {
 
     /// Whether the places are two components, or two occurrences of one.
     fn apart(&self) -> bool {
-        !self.same_component() || self.own.place.keys != self.target.place.keys
+        !self.same_component() || !self.own.place.is_same_occurrence(&self.target.place)
     }
 }
 

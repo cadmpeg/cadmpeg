@@ -18,7 +18,7 @@ use crate::loss::F3dLossCode;
 const POSE_TRANSLATION_MM: f64 = 1.0e-4;
 const POSE_ROTATION: f64 = 1.0e-9;
 
-/// The limit of an Extrude that a face of another component states.
+/// The limit of an Extrude that a face of another occurrence states.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum FaceLimit {
     Start,
@@ -81,7 +81,7 @@ pub(super) fn state(
         source.assume(
             F3dLossCode::FeatureFaceRecipeOwnNameAssumed,
             format_args!(
-                "{} at face {} of state {} of BREP stream {} by the names of the first prefix operand of its recipe; the face lies in another component, and no stored cap confirms it alone",
+                "{} at face {} of state {} of BREP stream {} by the persistent names of its recipe; the face lies in another occurrence, and no stored cap confirms it alone",
                 match limited {
                     FaceLimit::Start => "the extent starts",
                     FaceLimit::Side(_) => "a side of the extent ends",
@@ -111,14 +111,14 @@ pub(super) fn state(
     });
 }
 
-/// Whether the face of another component that `group` selects has its place by
+/// Whether the face of another occurrence that `group` selects has its place by
 /// its name alone: no stored cap confirms the face at the stored placements.
 pub(super) fn is_placed_by_name(group: &Group, source: &Source<'_>) -> bool {
     Read::limit_face(source.scope, group).is_some_and(|limit| limit.by_own_name)
 }
 
 /// Whether the start of an Extrude with the limits `faces` has its place by the
-/// name of a face of another component alone.
+/// name of a face of another occurrence alone.
 pub(super) fn starts_by_name(faces: &LimitGroups<'_>, source: &Source<'_>) -> bool {
     faces
         .start

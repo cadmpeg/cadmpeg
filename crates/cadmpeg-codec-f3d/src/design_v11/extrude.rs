@@ -860,10 +860,10 @@ fn extent(
                         .flatten()
                         .any(|group| other_component::is_placed_by_name(group, source)) =>
                 {
-                    Some("between its two target planes, of which one is in another component and no stored cap confirms it at the stored placements")
+                    Some("between its two target planes, of which one is in another occurrence and no stored cap confirms it at the stored placements")
                 }
                 Some(_) if other_component::starts_by_name(faces, source) => {
-                    Some("between its two target planes from its start face in another component, which no stored cap confirms at the stored placements")
+                    Some("between its two target planes from its start face in another occurrence, which no stored cap confirms at the stored placements")
                 }
                 Some(_) => None,
             };
@@ -925,10 +925,10 @@ fn extent(
                         .end()
                         .is_some_and(|group| other_component::is_placed_by_name(group, source)) =>
                 {
-                    Some("to its target in another component, which no stored cap confirms at the stored placements")
+                    Some("to its target in another occurrence, which no stored cap confirms at the stored placements")
                 }
                 Some(_) if other_component::starts_by_name(faces, source) => {
-                    Some("from its start face in another component, which no stored cap confirms at the stored placements")
+                    Some("from its start face in another occurrence, which no stored cap confirms at the stored placements")
                 }
                 Some(_) => None,
             };

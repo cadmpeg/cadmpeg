@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{bind, Inputs, LimitFaces};
+use super::{bind, withdraw, Inputs, LimitFaces, Withdrawn};
 use crate::design::decode::operands::limit_places::{LimitPlace, LimitPlaces};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
@@ -192,9 +192,21 @@ fn run_from(
     offset: f64,
     order: [u32; 2],
 ) -> LimitFaces {
+    run_withdrawn(own, histories, operand, (offset, order), &Withdrawn::new())
+}
+
+/// [`run_from`], where the operand selected the faces `withdrawn` in the
+/// occurrence of the Extrude.
+fn run_withdrawn(
+    own: &str,
+    histories: &[AsmHistory],
+    operand: &mut DesignFaceOperand,
+    (offset, order): (f64, [u32; 2]),
+    withdrawn: &Withdrawn,
+) -> LimitFaces {
     let source = (source_scope(SOURCE_RECORD, 3), Some("a"));
     let sources = std::slice::from_ref(&source);
-    run_scopes(own, sources, histories, operand, (offset, order))
+    run_scopes(own, sources, histories, operand, (offset, order), withdrawn)
 }
 
 /// The scope `record`, which leaves its history in the state `state`.
@@ -213,24 +225,27 @@ fn run_after(
     offset: f64,
     order: [u32; 2],
 ) -> LimitFaces {
-    run_scopes(OWN, sources, histories, operand, (offset, order))
+    let limit = (offset, order);
+    run_scopes(OWN, sources, histories, operand, limit, &Withdrawn::new())
 }
 
-/// [`run_after`], where the first locator names the component `own`.
+/// [`run_after`], where the first locator names the component `own` and the
+/// operand selected the faces `withdrawn` in the occurrence of the Extrude.
 fn run_scopes(
     own: &str,
     sources: &[(DesignParameterScope, Option<&str>)],
     histories: &[AsmHistory],
     operand: &mut DesignFaceOperand,
     (offset, order): (f64, [u32; 2]),
+    withdrawn: &Withdrawn,
 ) -> LimitFaces {
     let end = TravelEnd::Faces {
         group: GROUP.into(),
         offset,
     };
     let travel = travel(DesignExtrudeOperation::NewBody, TravelSides::One(end));
-    let usage = DesignExtrudeFaceRole::Termination;
-    run_travel(own, sources, histories, operand, (travel, usage), order)
+    let limit = (travel, DesignExtrudeFaceRole::Termination);
+    run_travel(own, sources, histories, operand, (limit, order), withdrawn)
 }
 
 /// [`run_scopes`], where the Extrude runs along `travel` and the group has the
@@ -240,8 +255,8 @@ fn run_travel(
     sources: &[(DesignParameterScope, Option<&str>)],
     histories: &[AsmHistory],
     operand: &mut DesignFaceOperand,
-    (travel, usage): (ExtrudeTravel, DesignExtrudeFaceRole),
-    order: [u32; 2],
+    ((travel, usage), order): ((ExtrudeTravel, DesignExtrudeFaceRole), [u32; 2]),
+    withdrawn: &Withdrawn,
 ) -> LimitFaces {
     let sketch = fixture().1;
     let extrude = (source_scope(EXTRUDE_RECORD, 2), Some("b"));
@@ -275,6 +290,7 @@ fn run_travel(
                     target: place(TARGET, 1.7),
                 },
             )]),
+            withdrawn,
             naming_spaces: &[naming_space(20, TARGET, "a"), naming_space(30, OWN, "b")],
             scopes: &scopes,
             timelines: &[two_scope_timeline(STREAM, order.map(u64::from))],
@@ -571,8 +587,8 @@ fn run_start(planes: [f64; 2], (offset, down): (f64, bool), reversed: Option<boo
         std::slice::from_ref(&source),
         &[other_component_facing(None, down), own_planes(planes)],
         &mut operand(),
-        (travel, DesignExtrudeFaceRole::Start),
-        AUTHORED,
+        ((travel, DesignExtrudeFaceRole::Start), AUTHORED),
+        &Withdrawn::new(),
     )
 }
 
@@ -601,5 +617,106 @@ fn the_two_caps_of_a_distance_confirm_the_face_that_starts_it() {
         let case = format!("{planes:?} {offset:?} {reversed:?}");
         assert_eq!((face.face.slot, face.state_id), (100, 3), "{case}");
         assert_eq!(face.by_own_name, !confirmed, "{case}");
+    }
+}
+
+/// The history of the Extrude, which holds the faces of [`other_component`] in
+/// the state before it and makes a cap in the plane z = `cap`.
+fn own_body(cap: f64) -> AsmHistory {
+    let other = other_component();
+    let before = other.topology(&other.states()[0]).unwrap();
+    let mut after = (*before).clone();
+    add_plane(&mut after, 501, cap);
+    history("b", vec![state(2, after), state(1, (*before).clone())])
+}
+
+/// No history has the name that the body context of the component gives, so
+/// that name shows no state. The history of the Extrude does.
+#[test]
+fn a_face_in_another_occurrence_is_read_in_the_state_before_the_extrude() {
+    for order in [AUTHORED, [EXTRUDE_RECORD, SOURCE_RECORD]] {
+        for (cap, by_own_name) in [(7.0, false), (6.5, true)] {
+            let mut operand = operand();
+            let faces = run_from(TARGET, &[own_body(cap)], &mut operand, 0.0, order);
+            let [(_, face)] = faces.as_slice() else {
+                panic!("one limit face: {faces:?}");
+            };
+            assert_eq!((face.brep_source.as_str(), face.state_id), ("b.smbh", 1));
+            assert_eq!((face.face.slot, face.by_own_name), (100, by_own_name));
+        }
+    }
+}
+
+/// The recipe names no face. Face 103 lies 13 mm above the start.
+#[test]
+fn a_withdrawn_face_without_a_name_stays_the_target_in_the_other_occurrence() {
+    for (cap, by_own_name) in [(13.0, false), (6.5, true)] {
+        let mut operand = operand();
+        for reference in &mut operand.recipe_references {
+            reference.token = "gone".into();
+        }
+        let withdrawn = Withdrawn::from([(operand.id.clone(), 103)]);
+        let limit = (0.0, AUTHORED);
+        let faces = run_withdrawn(TARGET, &[own_body(cap)], &mut operand, limit, &withdrawn);
+        let [(_, face)] = faces.as_slice() else {
+            panic!("one limit face: {faces:?}");
+        };
+        assert_eq!((face.face.slot, face.by_own_name), (103, by_own_name));
+    }
+}
+
+/// The recipe of the operand names face 3484, with which the cap at 18.5
+/// agrees in the occurrence of the Extrude.
+#[test]
+fn a_group_that_selects_in_another_occurrence_takes_no_target_of_the_own_one() {
+    for (own, elsewhere) in [(TARGET, true), (OWN, false)] {
+        let (travel, sketch, scope, group, mut operand) = fixture();
+        operand.resolved_active_face = Some(crate::ids::brep_face_id(3465));
+        let id = operand.id.clone();
+        let places = HashMap::from([(
+            group.id.clone(),
+            LimitPlaces {
+                own: place(own, 1.0),
+                target: place(TARGET, 1.7),
+            },
+        )]);
+        let groups = [group];
+        let operands = std::slice::from_mut(&mut operand);
+        let withdrawn = withdraw(operands, &groups, &places);
+        assert_eq!(withdrawn.get(&id), elsewhere.then_some(&3465));
+        assert_eq!(operands[0].resolved_active_face.is_none(), elsewhere);
+
+        let mut before = AsmHistoricalTopology::default();
+        add_plane(&mut before, 3465, 0.0);
+        add_plane(&mut before, 3484, 20.0);
+        let mut after = before.clone();
+        add_plane(&mut after, 394, 18.5);
+        let history = crate::test_support::history::history(
+            "f3d:history".into(),
+            0,
+            None,
+            false,
+            vec![state(22, after), state(6, before)],
+        );
+        let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
+        let (targets, losses) = crate::history::extrude_target::bind(
+            &[extrusion(&scope, profile, travel)],
+            &[sketch],
+            &mut crate::history::extrude_target::Inputs {
+                groups: &groups,
+                places: &places,
+                operands,
+                own_names: &mut Vec::new(),
+                histories: &[history],
+                scope_histories: &HashMap::new(),
+                linear_tolerance: 1.0e-8,
+                angular_tolerance: 1.0e-9,
+            },
+        )
+        .unwrap();
+        assert_eq!(targets.is_empty(), elsewhere);
+        assert!(!elsewhere || losses.is_empty(), "{losses:?}");
+        let slots: &[i64] = if elsewhere { &[] } else { &[3484] };
+        assert_eq!(operand.resolved_face_slots, slots);
     }
 }
