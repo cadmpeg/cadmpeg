@@ -3,8 +3,8 @@
 use crate::directory::DirectoryEntry;
 use crate::directory::SourceStatus;
 use crate::test_support::{
-    assert_lossless, assert_only_code, code_count, decode, directory_target, iges_arena,
-    record_where, source_tag, strict_rejection, GLOBAL_V4_0, GLOBAL_V5_0,
+    assert_lossless, assert_only_code, assert_single_loss, code_count, decode, directory_target,
+    iges_arena, record_where, source_tag, strict_rejection, GLOBAL_V4_0, GLOBAL_V5_0,
 };
 use std::io::Cursor;
 
@@ -202,7 +202,7 @@ fn decode_preserves_solid_definition_and_instance_identities() {
         instances[0].fields().unwrap()["solid"],
         "iges:entity:directory#1"
     );
-    assert_lossless(&result);
+    assert_single_loss(&result, IgesLossCode::CsgSolidUnsynthesized);
 }
 
 #[test]

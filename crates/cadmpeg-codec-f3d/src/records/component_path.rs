@@ -3,6 +3,7 @@
 //! ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
 
 use super::identity::DesignAffineTransform;
+use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(
@@ -11,7 +12,7 @@ cadmpeg_core::named_optional_field!(
     "transform"
 );
 
-const EPS_PATH_DETERMINANT: f64 = 1.0e-8;
+const EPS_PATH_ORTHONORMAL: f64 = 1.0e-8;
 
 /// A finite affine matrix with an orthonormal linear block. The determinant
 /// is `1` or `-1`; `-1` is a mirrored placement.
@@ -29,12 +30,10 @@ impl ComponentPathTransform {
 impl TryFrom<[[f64; 4]; 4]> for ComponentPathTransform {
     type Error = String;
     fn try_from(rows: [[f64; 4]; 4]) -> Result<Self, Self::Error> {
-        match super::xref::orthonormal_determinant(&rows) {
-            Some(determinant) if (determinant.abs() - 1.0).abs() <= EPS_PATH_DETERMINANT => {
-                Ok(Self(DesignAffineTransform::try_from(rows)?))
-            }
-            _ => Err("transform must be a finite orthonormal affine matrix".into()),
-        }
+        Transform::from_matrix(rows)
+            .filter(|transform| transform.rigid_deviation() <= EPS_PATH_ORTHONORMAL)
+            .ok_or("transform must be a finite orthonormal affine matrix")?;
+        Ok(Self(DesignAffineTransform::try_from(rows)?))
     }
 }
 

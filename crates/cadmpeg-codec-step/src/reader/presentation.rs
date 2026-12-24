@@ -615,7 +615,8 @@ pub(super) fn decode(
         ir.model.occurrences[occurrence_idx].visible = Some(false);
     }
     for (target, candidates) in scalar_color_candidates {
-        let mut color = candidates.first().1;
+        let bound = candidates.first().1;
+        let mut color = bound;
         let mut conflict = false;
         for (_, candidate) in candidates.iter().skip(1) {
             if candidate.r() != color.r()
@@ -630,7 +631,7 @@ pub(super) fn decode(
         if conflict {
             let message = scalar_conflict_message(&candidates, &target);
             losses.push(StepLossCode::ConflictingScalarColors.note(message));
-        } else {
+        } else if color != bound {
             let slot = match &target {
                 AppearanceTarget::Face(face) => face_indices
                     .get(face.as_str())
