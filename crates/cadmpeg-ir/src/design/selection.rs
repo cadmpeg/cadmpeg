@@ -6,6 +6,7 @@
 //! selection record (`native`).
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::marker::PhantomData;
 
 use cadmpeg_core::text::NonBlankString;
@@ -18,6 +19,7 @@ use super::construction::FrameValue;
 use super::dimension::Dimension;
 use super::ids::{ContainerId, PublicationId};
 use super::names::{CodecName, NameKind, NativeName, TopoName};
+use super::ops::sketch::{Planar, SketchEntity};
 use super::refs::{ConfigurationRef, EntityRef, Position};
 use crate::design::ids::FeatureId;
 use crate::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
@@ -244,6 +246,42 @@ impl<O: MemberOrder> Selection<O> {
             picks: Picks::Named(Members::new(picks)?),
             native: None,
         })
+    }
+
+    /// The one sketch that every pick lies on: a pick of the sketch, of a
+    /// region of it, or of one of its `entities`. `None` where the picks lie
+    /// on several sketches, and where one is of another kind or names no
+    /// record of `entities`.
+    pub fn sketch<'a>(&'a self, entities: &'a [SketchEntity<Planar>]) -> Option<&'a SketchId> {
+        let Picks::Named(picks) = &self.picks else {
+            return None;
+        };
+        let mut sketches = BTreeSet::new();
+        let mut picked = BTreeSet::new();
+        for pick in picks.as_slice() {
+            match &pick.target {
+                PickTarget::Sketch(sketch)
+                | PickTarget::SketchRegion { sketch, .. }
+                | PickTarget::SketchLoopRegion { sketch, .. } => {
+                    sketches.insert(sketch);
+                }
+                PickTarget::SketchEntity(entity) => {
+                    picked.insert(entity);
+                }
+                _ => return None,
+            }
+        }
+        if !picked.is_empty() {
+            for entity in entities {
+                if picked.remove(&entity.id) {
+                    sketches.insert(&entity.sketch);
+                }
+            }
+        }
+        match sketches.pop_first() {
+            Some(sketch) if picked.is_empty() && sketches.is_empty() => Some(sketch),
+            _ => None,
+        }
     }
 }
 

@@ -440,9 +440,7 @@ impl<'a> Reduction<'a> {
     /// Design record is, the document holds the scope, and no fallback has
     /// dropped it.
     pub(super) fn writes_neutral_design(&self) -> bool {
-        !self.writes_design()
-            && !self.neutral_dropped
-            && super::design::root_scope(&self.ir).is_some()
+        !self.writes_design() && !self.neutral_dropped && self.ir.root_scope().is_some()
     }
 
     /// Whether a fallback dropped the root definition's design scope.
@@ -1591,7 +1589,7 @@ impl<'a> Reduction<'a> {
             self.regenerated_parameters.extend(records);
         }
         let rewritten = self.remove_native_arenas(|arena| regenerated.contains(&arena));
-        let configurations = !self.neutral_dropped && super::design::root_scope(&self.ir).is_some();
+        let configurations = !self.neutral_dropped && self.ir.root_scope().is_some();
         let dropped = self.remove_native_arenas(|arena| {
             !(BREP_ARENAS.contains(&arena) || configurations && arena == "design_configurations")
         });
@@ -1670,7 +1668,7 @@ impl<'a> Reduction<'a> {
     /// scope arenas when it writes the root definition's design scope.
     fn neutral_regenerated_arenas(&self) -> Vec<&'static str> {
         let mut arenas = NEUTRAL_DESIGN_ARENAS.to_vec();
-        if !self.neutral_dropped && super::design::root_scope(&self.ir).is_some() {
+        if !self.neutral_dropped && self.ir.root_scope().is_some() {
             arenas.extend(NEUTRAL_SCOPE_ARENAS);
         }
         arenas
@@ -1783,7 +1781,7 @@ impl<'a> Reduction<'a> {
             .is_some_and(|namespace| namespace.arenas().values().all(Vec::is_empty));
         if self.writes_design()
             && empty
-            && super::design::root_scope(&self.ir).is_some()
+            && self.ir.root_scope().is_some()
             && (!self.ir.design.sketches.is_empty() || !self.ir.design.spatial_sketches.is_empty())
         {
             self.design_dropped = true;
@@ -1847,9 +1845,10 @@ impl<'a> Reduction<'a> {
     /// fallback ends its run at a feature that `earlier` does not: the
     /// bodies outside that state are not written.
     fn hold(&mut self, earlier: &super::design::Fallback) -> Result<(), CodecError> {
-        let Some(scope) = super::design::root_scope_at(&self.ir) else {
+        let Some(scope) = self.ir.root_scope() else {
             return Ok(());
         };
+        let definition = scope.definition.clone();
         let Some(held) = super::design::held_state(
             &self.ir,
             scope,
@@ -1880,7 +1879,16 @@ impl<'a> Reduction<'a> {
             .iter()
             .map(|body| body.as_str().to_owned())
             .collect::<Vec<_>>();
-        self.ir.to_mut().design.scopes[scope].current = vec![held.state];
+        if let Some(scope) = self
+            .ir
+            .to_mut()
+            .design
+            .scopes
+            .iter_mut()
+            .find(|scope| scope.definition == definition)
+        {
+            scope.current = vec![held.state];
+        }
         let kept = kept.iter().map(String::as_str).collect();
         self.retain_reporting_bodies(&kept, &dropped, &reason)
     }
@@ -1921,7 +1929,7 @@ impl<'a> Reduction<'a> {
         if self.ir.native.own(self.token).is_none() {
             return false;
         }
-        let configurations = !self.neutral_dropped && super::design::root_scope(&self.ir).is_some();
+        let configurations = !self.neutral_dropped && self.ir.root_scope().is_some();
         if configurations {
             let dropped = self.remove_native_arenas(|arena| arena != "design_configurations");
             if dropped.is_empty() {
@@ -2368,7 +2376,7 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
 /// every curve the source reads from one sketch that the writer writes with
 /// `fallback`, each with the native record of that sketch.
 fn stored_sketch_shapes(ir: &CadIr, fallback: &super::design::Fallback) -> Vec<(String, String)> {
-    let Some(scope) = super::design::root_scope(ir) else {
+    let Some(scope) = ir.root_scope() else {
         return Vec::new();
     };
     let geometry = &ir.geometry;

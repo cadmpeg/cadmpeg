@@ -1066,6 +1066,13 @@ pub(super) trait EmitStore<'a> {
     fn record_edge_split_error(&mut self, error: cadmpeg_core::CodecError);
     fn record_surface_error(&mut self, error: cadmpeg_core::CodecError);
     fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String);
+    fn region_relation_loss(
+        &mut self,
+        region: &str,
+        identity: String,
+        code: StepLossCode,
+        message: String,
+    );
     fn topology_relation_loss_count(&self) -> usize;
     /// Whether this store cannot finish and the serial writer must redo the work.
     fn needs_serial(&self) -> bool {
@@ -1094,6 +1101,60 @@ pub(super) fn map_sharing_feet<I: Sync, R: Send>(
     })
 }
 
+/// The shell records of a region, each with whether it is a `CLOSED_SHELL`.
+#[derive(Default)]
+pub(super) struct WrittenShells {
+    pub(super) outer: Option<(Ref, bool)>,
+    pub(super) voids: Vec<(Ref, bool)>,
+}
+
+/// Emit the outer shell and the voids of a region. The result is incomplete
+/// when the store needs the serial writer.
+pub(super) fn emit_region_shells<'a, S: EmitStore<'a>>(
+    s: &mut S,
+    region: &str,
+    (outer_id, void_ids): (&ShellId, &[ShellId]),
+    closed: bool,
+) -> WrittenShells {
+    let mut written = WrittenShells {
+        outer: emit_shell_with(s, outer_id.as_str(), closed, false),
+        voids: Vec::with_capacity(void_ids.len()),
+    };
+    if s.needs_serial() {
+        return written;
+    }
+    if written.outer.is_none() && !s.tables().is_zero_area_shell(outer_id.as_str()) {
+        s.region_relation_loss(
+            region,
+            format!("region:{region}:outer-shell:{outer_id}"),
+            StepLossCode::RegionNoWritableOuterShell,
+            format!("region {region} has no writable outer shell"),
+        );
+    }
+    // A solid void is the base shell of an `ORIENTED_CLOSED_SHELL` with
+    // orientation false, so its base faces carry the reverse of the CADIR face
+    // use.
+    let void_reversed = closed;
+    for void_id in void_ids {
+        let void = emit_shell_with(s, void_id.as_str(), closed, void_reversed);
+        if s.needs_serial() {
+            return written;
+        }
+        if void.is_none() && !s.tables().is_zero_area_shell(void_id.as_str()) {
+            s.region_relation_loss(
+                region,
+                format!("region:{region}:void-shell:{void_id}"),
+                StepLossCode::RegionOmittedVoidShell,
+                format!(
+                    "region {region} omitted void shell {void_id} because it has no writable faces"
+                ),
+            );
+        }
+        written.voids.extend(void);
+    }
+    written
+}
+
 /// Whether `curve` is one point.
 fn is_point(curve: &Curve) -> bool {
     curve
@@ -1104,7 +1165,7 @@ fn is_point(curve: &Curve) -> bool {
 
 /// Emit one shell over its face uses. Returns the record and whether it is a
 /// `CLOSED_SHELL`.
-pub(super) fn emit_shell_with<'a, S: EmitStore<'a>>(
+fn emit_shell_with<'a, S: EmitStore<'a>>(
     s: &mut S,
     shell_id: &str,
     closed: bool,
@@ -1323,7 +1384,10 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     } else {
         ".T."
     };
-    let encoded_name = face.name.as_deref().map(crate::strings::encode);
+    let encoded_name = face
+        .name
+        .as_deref()
+        .map(cadmpeg_ir::part21::strings::encode);
     let advanced_face = s.emitter().emit_entity("ADVANCED_FACE", |out| {
         out.push('\'');
         if let Some(encoded) = &encoded_name {

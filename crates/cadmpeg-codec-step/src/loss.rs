@@ -273,7 +273,7 @@ pub(crate) enum StepLossCode {
     TopologyMetadataNotRepresented,
     /// Subdivision surfaces were omitted.
     SubdOmitted,
-    /// Parametric or design records were not represented.
+    /// Design features other than joints were not represented.
     ParametricDesignRecordsOmitted,
     /// Drawing records were not written.
     DrawingPresentationRecordsOmitted,

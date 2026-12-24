@@ -13,7 +13,7 @@ use cadmpeg_ir::design::selection::{
     MemberOrder, NativeOwner, OccurrencePath, SetSelection, Unordered,
 };
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
-use cadmpeg_ir::report::export::FeatureOperationKind;
+use cadmpeg_ir::report::export::{FeatureOperationKind, LoweringOutcome};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
