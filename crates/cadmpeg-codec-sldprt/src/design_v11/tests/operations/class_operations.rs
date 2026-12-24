@@ -2,10 +2,11 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation as Operation, TimelineMarker};
+use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, ImplicitSection};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp};
-use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::design::selection::{Picks, SelectionRule};
 
 use super::super::dressup::{dressed, unread};
 use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
@@ -841,19 +842,31 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
         panic!("a full round")
     };
     assert_eq!([&center, &first, &second].map(named), [1, 1, 2]);
-    for (faces, others, picked) in [
-        (vec![], vec![], Some(1)),
-        (vec![face(5)], vec![], Some(2)),
-        (vec![], vec![None], None),
-        (vec![None], vec![], None),
+    // A face stands for its edges, so it is the seed of a rule and no member of the edges.
+    for (edges, faces, others, picked) in [
+        (vec![edge(1)], vec![], vec![], Some((1, 0))),
+        (vec![edge(1)], vec![face(5)], vec![], Some((1, 1))),
+        (vec![], vec![face(5), face(6)], vec![], Some((0, 2))),
+        (vec![edge(1)], vec![], vec![None], None),
+        (vec![edge(1)], vec![None], vec![], None),
     ] {
-        let lists = vec![vec![edge(1)], faces, others, vec![], vec![None]];
+        let lists = vec![edges, faces, others, vec![], vec![None]];
         let FilletSet::Edges { edges, .. } = read(lists) else {
             panic!("a fillet of edges")
         };
         let count = match &edges.picks {
-            Picks::Named(picks) => Some(picks.as_slice().len()),
-            _ => None,
+            Picks::Named(picks) => Some((picks.as_slice().len(), 0)),
+            Picks::Rule { terms, .. } => {
+                let seeds = |rule| {
+                    let of = terms.iter().filter(|term| term.rule == rule);
+                    of.map(|term| term.seeds.as_slice().len()).sum::<usize>()
+                };
+                let of = SelectionRule::Of {
+                    kind: NameKind::Edge,
+                };
+                Some((seeds(SelectionRule::Explicit), seeds(of)))
+            }
+            Picks::Unread => None,
         };
         assert_eq!(count, picked);
     }

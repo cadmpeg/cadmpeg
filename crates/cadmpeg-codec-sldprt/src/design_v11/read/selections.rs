@@ -399,9 +399,9 @@ impl Read<'_> {
         &self,
         record: &records::Feature,
     ) -> Option<Vec<&[Option<crate::carchive::reader::WalkedEntity>]>> {
-        let (lane, start, end) = self.object_span(record)?;
+        let (lane, span) = self.object_span(record)?;
         let exact = self.objects.witnessed.exact_profiles;
-        exact.fillet_lists(&lane.id, &(start..end))
+        exact.fillet_lists(&lane.id, &span)
     }
 
     /// The `FACE_ID_2001` list of the one face of this part that the object

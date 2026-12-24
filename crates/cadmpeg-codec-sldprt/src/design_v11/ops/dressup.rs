@@ -9,17 +9,16 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Chamfer, ChamferSet, ChamferSize, ConicShape, Dome, Draft, DraftAngle,
     DraftSet, Emboss, EmbossEffect, EmbossMapping, FaceSide, Fillet, FilletProfile, FilletSection,
     FilletSet, FilletSize, RoundSide, ShellFeature, StationAt, Stations, ValueStation,
 };
 use cadmpeg_ir::design::options::Thickness;
-use cadmpeg_ir::design::selection::{MemberOrder, OrderedSelection, Selection, SetSelection};
+use cadmpeg_ir::design::selection::{MemberOrder, Members, OrderedSelection, Picks, RuleTerm, Selection, SelectionRule, SetSelection};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::{
-    Angle, Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle,
-};
+use cadmpeg_ir::scalar::{Angle, Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle};
 
 use super::super::break_corner;
 use super::super::read::selections::{Stored, StoredEdges};
@@ -133,8 +132,8 @@ fn walked_faces(reader: &mut Reader<'_>) -> Option<FilletSet> {
     })
 }
 
-/// The edges that the first object list of a fillet names, and then the faces
-/// of its second list, whose edges it rounds. The last list holds the radii;
+/// The edges that the first object list of a fillet names, and the edges of the
+/// faces that its second list names. The last list holds the radii;
 /// the lists between them are empty.
 fn walked_edges(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
     let lists = reader.context.read.fillet_lists(reader.record)?;
@@ -152,8 +151,30 @@ fn walked_edges(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
         Some(face @ WalkedEntity::Face(_)) => reader.entity(face),
         _ => None,
     });
-    let picks = edges.chain(faces).collect::<Vec<_>>();
-    Some(reader.selection(picks::named(picks.into_iter())?))
+    let edges = edges.collect::<Option<Vec<_>>>()?;
+    let faces = faces.collect::<Option<Vec<_>>>()?;
+    if faces.is_empty() {
+        let edges = picks::named(edges.into_iter().map(Some))?;
+        return Some(reader.selection(edges));
+    }
+    let of = SelectionRule::Of {
+        kind: NameKind::Edge,
+    };
+    let mut terms = Vec::new();
+    for (rule, picks) in [(SelectionRule::Explicit, edges), (of, faces)] {
+        if !picks.is_empty() {
+            terms.push(RuleTerm {
+                rule,
+                seeds: Members::new(picks).ok()?,
+                propagation: None,
+            });
+        }
+    }
+    Some(reader.selection(Picks::Rule {
+        terms,
+        excluded: Vec::new(),
+        resolved: None,
+    }))
 }
 
 /// Whether the second object list of a fillet of edges selects faces.
