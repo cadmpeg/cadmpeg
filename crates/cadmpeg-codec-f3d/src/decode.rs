@@ -3254,6 +3254,7 @@ fn project_document(
             Ok(())
         },
     )?;
+    projected.stated_outputs.note(&mut decoded.body.losses);
     decoded.source_fidelity.annotations = annotations;
     if projected.modeling_history_omitted {
         decoded.body.omit(Product::ModelingHistory);

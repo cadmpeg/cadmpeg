@@ -142,6 +142,8 @@ fn an_item_whose_state_several_histories_store_lies_in_the_one_the_walk_stands_a
             },
         ]
     );
+    let named = inferred_features(&entries, &[], &inferred);
+    assert_eq!(named, BTreeSet::from([entries[2].feature.clone()]));
     let histories = histories(&stored);
     let [loss] = placed(&design.scope.definition, &entries, &histories, &inferred)
         .try_into()
@@ -272,6 +274,8 @@ fn items_of_other_histories_between_two_unmet_states_take_the_later_state() {
         panic!("one gap: {gaps:#?}");
     };
     assert_eq!(gap.features, [feature_id("b")]);
+    let named = inferred_features(&entries, &gaps, &inferred);
+    assert_eq!(named, BTreeSet::from([feature_id("b")]));
     let loss = bridged(&design.scope.definition, gap).expect("a loss");
     assert_eq!(loss.code, F3dLossCode::HistoryStateInferred.kind());
     assert!(

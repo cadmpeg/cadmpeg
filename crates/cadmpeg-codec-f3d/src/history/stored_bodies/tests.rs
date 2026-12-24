@@ -128,3 +128,36 @@ fn a_saved_edge_is_never_a_result_body_without_a_source() {
         .resolve(&[7], None)
         .is_none());
 }
+
+#[test]
+fn a_slot_without_an_active_body_takes_the_id_of_its_brep() {
+    let id = |id: &str| Some(BodyId::mint(id).unwrap());
+    let plain = [solid("f3d:brep:entity#1")];
+    let active = ActiveBodies::new(&plain, PRIMARY);
+    assert_eq!(
+        active.stored(2, Some("selected.smbh")),
+        id("f3d:brep:entity#2")
+    );
+    // The plain ids are those of the primary BREP.
+    assert_eq!(active.stored(2, Some("other.smbh")), None);
+    assert_eq!(active.stored(2, None), None);
+    assert_eq!(active.stored(1, Some("selected.smbh")), None);
+
+    let qualified = [solid("f3d:brep/other.smbh/brep:entity#1")];
+    let active = ActiveBodies::new(&qualified, PRIMARY);
+    for (slot, source, expected) in [
+        (2, "other.smbh", id("f3d:brep/other.smbh/brep:entity#2")),
+        (
+            1,
+            "selected.smbh",
+            id("f3d:brep/selected.smbh/brep:entity#1"),
+        ),
+        (1, "other.smbh", None),
+    ] {
+        assert_eq!(
+            active.stored(slot, Some(source)),
+            expected,
+            "{source} {slot}"
+        );
+    }
+}

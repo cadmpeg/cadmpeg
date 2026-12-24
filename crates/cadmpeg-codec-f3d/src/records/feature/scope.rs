@@ -1295,6 +1295,10 @@ pub(crate) struct DesignParameterScope {
     /// The bodies that the feature makes or changes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
+    /// The body slots that the feature changes and that no current body has,
+    /// as the ids that the bodies of these slots take in a stored state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) unbound_outputs: Vec<cadmpeg_ir::ids::BodyId>,
     /// The product definition that owns the feature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) product_owner: Option<super::owner::DesignScopeOwner>,
@@ -1456,6 +1460,8 @@ struct DesignParameterScopeSerde {
     datum_inputs: Vec<super::datum_input::DesignDatumInput>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unbound_outputs: Vec<cadmpeg_ir::ids::BodyId>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -3268,6 +3274,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let input_states = std::mem::take(&mut wire.input_states);
         let datum_inputs = std::mem::take(&mut wire.datum_inputs);
         let output_bodies = std::mem::take(&mut wire.output_bodies);
+        let unbound_outputs = std::mem::take(&mut wire.unbound_outputs);
         let product_owner = wire.product_owner.take();
         let configured_suppression = wire.configured_suppression.take();
         let linked_scopes = std::mem::take(&mut wire.linked_scopes);
@@ -3498,6 +3505,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.input_states = input_states;
         admitted.datum_inputs = datum_inputs;
         admitted.output_bodies = output_bodies;
+        admitted.unbound_outputs = unbound_outputs;
         admitted.product_owner = product_owner;
         admitted.configured_suppression = configured_suppression;
         admitted.linked_scopes = linked_scopes;
@@ -3548,6 +3556,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             input_states: scope.input_states,
             datum_inputs: scope.datum_inputs,
             output_bodies: scope.output_bodies,
+            unbound_outputs: scope.unbound_outputs,
             product_owner: scope.product_owner,
             configured_suppression: scope.configured_suppression,
             linked_scopes: scope.linked_scopes,
@@ -4231,6 +4240,7 @@ impl DesignParameterScope {
             input_states: Vec::new(),
             datum_inputs: Vec::new(),
             output_bodies: Vec::new(),
+            unbound_outputs: Vec::new(),
             product_owner: None,
             configured_suppression: None,
             linked_scopes: Vec::new(),

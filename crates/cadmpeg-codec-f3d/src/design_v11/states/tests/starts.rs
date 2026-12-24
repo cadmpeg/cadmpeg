@@ -222,6 +222,49 @@ fn a_walk_charges_the_body_before_the_first_item_as_inferred_in_place_of_unread(
     );
 }
 
+/// The state after `joint` holds the body only by inference, and the state
+/// after `x` is a stored state that holds it.
+#[test]
+fn an_unbound_output_is_withdrawn_after_a_stored_state_and_not_after_an_inferred_one() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    let smbh = crate::test_support::history_stream::DesignScale {
+        states: 3,
+        bodies: 3,
+        faces_per_body: 1,
+        updates_per_state: 1,
+    }
+    .history_smbh();
+    let decoded = crate::test_support::round_trip::decode_smbh(&smbh, "three bodies");
+    let geometry = decoded.ir().geometry.clone();
+    let first = geometry.bodies[0].id.clone();
+    let mut design = design(&["joint", "x", "y"], "y", geometry.bodies.clone());
+    design.ir.geometry = geometry;
+    let tail = |state| Tail {
+        state: Some(state),
+        previous: Some(state - 1),
+        flags: None,
+        history: None,
+        linked: &[],
+    };
+    let tails = Tails::from([((STREAM, 11), tail(3)), ((STREAM, 12), tail(4))]);
+    let scopes = [10, 11].map(|record| {
+        let id = format!("{STREAM}:design-parameter-scope#{record}");
+        let mut scope = DesignParameterScope::empty(&id, DesignFeatureKind::Extrude, record);
+        scope.unbound_outputs = vec![first.clone()];
+        scope
+    });
+    let (states, outputs) = project_scopes(&mut design, &tails, &smbh, &[2], scopes.to_vec());
+    let [joint, x] = ["joint", "x"].map(|name| {
+        F3dLossCode::FeatureOutputBodyUnbound.note(format!(
+            "{} has 1 affected body slot(s) without a unique active body in its BREP namespace.",
+            feature_id(name)
+        ))
+    });
+    let mut losses = vec![joint.clone(), x];
+    outputs.note(&mut losses);
+    assert_eq!(losses, [joint], "{states:#?}");
+}
+
 #[test]
 fn a_member_with_no_entry_before_the_first_item_keeps_the_charge() {
     assert_eq!(replaced(&[], &[2], |_| ()), None);

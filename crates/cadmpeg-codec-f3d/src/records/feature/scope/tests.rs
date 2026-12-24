@@ -476,6 +476,7 @@ fn native_scope_field_rewrite_matches_the_typed_nested_vertex_walk() {
     );
     scope.form_cages = vec![cadmpeg_ir::ids::SubdId::mint("f3d:model:subd#one").unwrap()];
     scope.output_bodies = vec![cadmpeg_ir::ids::BodyId::mint("f3d:model:body#one").unwrap()];
+    scope.unbound_outputs = vec![cadmpeg_ir::ids::BodyId::mint("f3d:model:body#two").unwrap()];
     let regions = cadmpeg_core::json!({
         "sketch": "f3d:model:sketch#one",
         "regions": [{
@@ -522,6 +523,7 @@ fn native_scope_field_rewrite_matches_the_typed_nested_vertex_walk() {
             "form_cages",
             "input_states",
             "output_bodies",
+            "unbound_outputs",
             "profile_regions",
         ] {
             let expected = json::to_string(&stored[name])

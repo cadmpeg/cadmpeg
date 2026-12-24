@@ -17,6 +17,7 @@ mod component_insert_tail_forms;
 mod component_properties;
 mod configuration_parameters;
 pub(crate) mod configuration_wire;
+mod consumed_outputs;
 mod definition_incomplete;
 mod design_containment;
 mod design_parameters;

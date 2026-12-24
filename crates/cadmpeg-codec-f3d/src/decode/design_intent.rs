@@ -1806,6 +1806,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     );
     for scope in &mut design.design_parameter_scopes {
         scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
+        scope.unbound_outputs = bound_outputs.unbound.remove(&scope.id).unwrap_or_default();
         if timeline_scopes.contains(&scope.id) {
             continue;
         }

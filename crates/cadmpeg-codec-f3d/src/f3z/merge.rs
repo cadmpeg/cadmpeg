@@ -3490,6 +3490,7 @@ fn rescope_typed_fields(
             }
             scope_typed_array_field(fields, "form_cages", scope)?;
             scope_typed_array_field(fields, "output_bodies", scope)?;
+            scope_typed_array_field(fields, "unbound_outputs", scope)?;
             if let Some(Value::Array(regions)) = fields.get_mut("profile_regions") {
                 for region in regions {
                     if let Some(Value::Object(selected)) =

@@ -41,10 +41,11 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 use super::steps::{step, Current, Stepper, Versions};
 use super::{
     attach_bound, bind, body_starts, bridged, contest, creates, held, history_owners, holding,
-    inherited_bodies, linked, mark_current, marked, omitted, parts, placed, plan, poses_assumed,
-    project, resolve, role, stopped, tails_assumed, targets, unresolved, unstated, unstated_starts,
-    wants, BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves,
-    Plan, Planned, Reach, Reader, Role, Rule, Scope, StateOf, Tail, Tails, Walk,
+    inferred_features, inherited_bodies, linked, mark_current, marked, omitted, parts, placed,
+    plan, poses_assumed, project, resolve, role, stopped, tails_assumed, targets, unresolved,
+    unstated, unstated_starts, wants, BlobSource, CarryStop, Chain, Consumed, Entry, History,
+    HistoryBlob, Kind, Marks, Moves, Plan, Planned, Reach, Reader, Role, Rule, Scope, StateOf,
+    Tail, Tails, Walk,
 };
 
 mod consumed_owners;
@@ -305,6 +306,18 @@ fn project_blob(
     smbh: &[u8],
     body_states: &[i64],
 ) -> Vec<LossNote> {
+    project_scopes(design, tails, smbh, body_states, Vec::new()).0
+}
+
+/// [`project_blob`] of a document with the parameter scopes `scopes`, with the
+/// features whose bodies its states give.
+fn project_scopes(
+    design: &mut Design,
+    tails: &Tails<'_>,
+    smbh: &[u8],
+    body_states: &[i64],
+    scopes: Vec<crate::records::feature::scope::DesignParameterScope>,
+) -> (Vec<LossNote>, super::StatedOutputs) {
     let bytes = f3d_with_smbh(smbh);
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
@@ -332,10 +345,11 @@ fn project_blob(
         .collect();
     let records = super::super::records::Records {
         body_states,
+        design_parameter_scopes: scopes,
         ..Default::default()
     };
     let mut losses = Vec::new();
-    let carried = project(
+    let projection = project(
         &ctx,
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &mut design.ir,
@@ -344,10 +358,9 @@ fn project_blob(
         tails,
         &mut losses,
     )
-    .expect("the states project")
-    .carried;
-    assert!(carried.is_empty());
-    losses
+    .expect("the states project");
+    assert!(projection.carried.is_empty());
+    (losses, projection.stated_outputs)
 }
 
 /// The tails of the items `records` that store no state id.
@@ -860,6 +873,7 @@ fn run_stopping(
         digests: crate::design_v11::states::DigestCache::default(),
         losses: &mut losses,
         head_consumed: &mut head_consumed,
+        inferred: &mut BTreeSet::new(),
     };
     stops.extend(
         reader

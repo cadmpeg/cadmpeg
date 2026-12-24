@@ -130,6 +130,7 @@ mod tests;
 
 pub(crate) mod steps;
 
+use super::output_states::{self, StatedOutputs};
 use super::stored::consumed;
 use steps::{Change, Current, Source, StepStop, Stepper, Steps, Target};
 
@@ -190,6 +191,8 @@ pub(crate) struct Projection {
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
     /// The Base Features whose bodies the stored states give.
     pub(crate) restated: consumed::Restated,
+    /// The features whose changed bodies the stored states give.
+    pub(crate) stated_outputs: StatedOutputs,
 }
 
 pub(crate) struct PreparedScopeProjection {
@@ -199,6 +202,10 @@ pub(crate) struct PreparedScopeProjection {
     losses: Vec<LossNote>,
     head_consumed: BTreeMap<(String, u64), BodyId>,
     pairs: consumed::PairBodies,
+    /// The bodies of each feature that are not current.
+    unbound: BTreeMap<FeatureId, output_states::Unbound>,
+    /// The features whose state after them the walk infers.
+    inferred: BTreeSet<FeatureId>,
 }
 
 pub(crate) enum PreparedScope {
@@ -346,6 +353,7 @@ pub(crate) fn prepare_projection_with_workers_and_ids(
     let mut carried = Vec::new();
     let mut found = Vec::new();
     let mut head_consumed = BTreeMap::new();
+    let mut inferred = BTreeSet::new();
     let mut reader = Reader {
         workers: workers.max(1),
         projected_ends: 0,
@@ -361,6 +369,7 @@ pub(crate) fn prepare_projection_with_workers_and_ids(
         digests: DigestCache::default(),
         losses: &mut found,
         head_consumed: &mut head_consumed,
+        inferred: &mut inferred,
     };
     let read = reader.read(walk.histories, &mut evaluations, &mut carried);
     let projected_ends = reader.projected_ends;
@@ -374,6 +383,7 @@ pub(crate) fn prepare_projection_with_workers_and_ids(
             consumed::pair(&mut pairs, stream, binding.entity_suffix, body);
         }
     }
+    let unbound = output_states::unbound(records, scope, &pairs);
     let read = match read {
         Ok(Ok(())) => current_base(&local, ir, scope, &mut evaluations).map(|()| Ok(())),
         other => other,
@@ -395,6 +405,8 @@ pub(crate) fn prepare_projection_with_workers_and_ids(
             losses: found,
             head_consumed,
             pairs,
+            unbound,
+            inferred,
         }),
         Err(reason) => PreparedScope::Unread(F3dLossCode::HistoryStatesUnread.note(format!(
             "scope {}: the states after its timeline items are not stated: {reason}.",
@@ -418,10 +430,13 @@ pub(crate) fn commit_projection(
             losses: found,
             head_consumed,
             pairs,
+            unbound,
+            inferred,
         }) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
             let restated = consumed::restate(ctx, ir, scope, &pairs, losses)?;
+            let stated_outputs = StatedOutputs::read(ctx, ir, scope, &unbound, &inferred)?;
             let mut marks = Vec::new();
             super::input_faces::resolve(ctx, ir, scope, &mut marks, losses)?;
             Ok(Projection {
@@ -430,6 +445,7 @@ pub(crate) fn commit_projection(
                 marks,
                 head_consumed,
                 restated,
+                stated_outputs,
             })
         }
         PreparedScope::Unread(loss) => {
@@ -1801,6 +1817,23 @@ fn placed(
         .collect()
 }
 
+/// The features of `gaps`, and those of the items `placed`, each an index into
+/// `entries`: the walk infers the state after each.
+fn inferred_features(
+    entries: &[Entry<'_>],
+    gaps: &[Stop],
+    placed: &[(usize, String)],
+) -> BTreeSet<FeatureId> {
+    gaps.iter()
+        .flat_map(|gap| gap.features.iter().cloned())
+        .chain(
+            placed
+                .iter()
+                .map(|(index, _)| entries[*index].feature.clone()),
+        )
+        .collect()
+}
+
 /// The loss of the evaluations of `emitted` that lie before an item of
 /// `entries` that moves, creates, or re-owns occurrences, if any: they take
 /// the current poses and occurrence membership. An item that only creates the
@@ -2492,6 +2525,8 @@ struct Reader<'r, 'c> {
     /// Unique `(blob_name, asm_body_key)` to qualified `BodyId` resolved from
     /// history heads.
     head_consumed: &'r mut BTreeMap<(String, u64), BodyId>,
+    /// The features whose state after them the walk infers.
+    inferred: &'r mut BTreeSet<FeatureId>,
 }
 
 impl<'r> Reader<'r, '_> {
@@ -2609,6 +2644,8 @@ impl<'r> Reader<'r, '_> {
                         .filter_map(|stop| stopped(&scope.definition, stop)),
                 ),
         );
+        self.inferred
+            .extend(inferred_features(&entries, &gaps, &inferred));
         let starts = body_starts(&entries, &histories, self.body_states);
         let first_start = self.losses.len();
         self.losses.extend(unstated_starts(
@@ -2740,6 +2777,9 @@ impl<'r> Reader<'r, '_> {
             ) else {
                 continue;
             };
+            let named = |feature: &&FeatureId| states.features.contains(feature.as_str());
+            self.inferred
+                .extend(scope.items.keys().filter(named).cloned());
             match held_start(&scope.definition, &entries, &histories, start, states) {
                 Some(loss) => self.losses[first_start + index] = loss,
                 None => {

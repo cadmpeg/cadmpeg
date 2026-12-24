@@ -291,7 +291,7 @@ fn inserted_body(states: &mut ScopeBodies<'_, '_>, at: usize) -> Option<BodyId> 
 }
 
 /// The bodies of the stored states of a scope.
-struct ScopeBodies<'a, 'c> {
+pub(in crate::design_v11) struct ScopeBodies<'a, 'c> {
     ctx: &'a DecodeContext<'c>,
     scope: &'a Scope,
     /// The evaluations with content of the state after each feature.
@@ -300,7 +300,11 @@ struct ScopeBodies<'a, 'c> {
 }
 
 impl<'a, 'c> ScopeBodies<'a, 'c> {
-    fn new(ctx: &'a DecodeContext<'c>, ir: &'a CadIr, scope: &'a Scope) -> Self {
+    pub(in crate::design_v11) fn new(
+        ctx: &'a DecodeContext<'c>,
+        ir: &'a CadIr,
+        scope: &'a Scope,
+    ) -> Self {
         let mut evaluations = BTreeMap::<_, Vec<_>>::new();
         for (index, evaluation) in ir.design.evaluations.iter().enumerate() {
             if evaluation.scope != scope.definition || evaluation.content.is_none() {
@@ -319,17 +323,20 @@ impl<'a, 'c> ScopeBodies<'a, 'c> {
     }
 
     /// The stored states after the member at `at`.
-    fn after_indices(&self, at: usize) -> Vec<usize> {
+    pub(in crate::design_v11) fn after_indices(&self, at: usize) -> Vec<usize> {
         let Member::Feature(feature) = &self.scope.members[at] else {
             return Vec::new();
         };
         self.evaluations.get(feature).cloned().unwrap_or_default()
     }
 
-    fn resolve(&mut self, index: usize) -> Option<&HashSet<&'a str, FastBuildHasher>> {
+    pub(in crate::design_v11) fn resolve(
+        &mut self,
+        index: usize,
+    ) -> Option<&HashSet<&'a str, FastBuildHasher>> {
         self.bodies.at(index, &self.ctx.policy().limits).ok()
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::design_v11) mod tests;

@@ -15,15 +15,15 @@ use super::*;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-fn body(key: &str) -> BodyId {
+pub(in crate::design_v11) fn body(key: &str) -> BodyId {
     BodyId::mint(format!("f3d:brep:entity#{key}")).unwrap()
 }
 
-fn id(key: &str) -> FeatureId {
+pub(in crate::design_v11) fn id(key: &str) -> FeatureId {
     FeatureId::mint(format!("f3d:design:feature#{key}")).unwrap()
 }
 
-fn base(suffixes: &[i64]) -> FeatureOperation {
+pub(in crate::design_v11) fn base(suffixes: &[i64]) -> FeatureOperation {
     FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "Base Feature").unwrap(),
         marker: None,
@@ -43,7 +43,10 @@ fn base(suffixes: &[i64]) -> FeatureOperation {
 
 /// The document of the timeline `before`, `base`, where each of `states`
 /// gives the bodies after one item.
-fn document(operation: FeatureOperation, states: &[(&str, &[&str])]) -> (CadIr, Scope) {
+pub(in crate::design_v11) fn document(
+    operation: FeatureOperation,
+    states: &[(&str, &[&str])],
+) -> (CadIr, Scope) {
     let definition = ProductDefinitionId::mint("f3d:model:product-definition#root").unwrap();
     let mut ir = CadIr::empty();
     let other = FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Extrude);

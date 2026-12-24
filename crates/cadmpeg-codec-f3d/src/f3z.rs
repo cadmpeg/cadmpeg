@@ -667,6 +667,7 @@ fn finalize_result(
                     )?;
                     projected.carried.extend(projection.carried);
                     projected.line_endpoints += projection.projected_ends;
+                    projected.stated_outputs.extend(projection.stated_outputs);
                     pending_picks.push(CommittedMember {
                         job_index,
                         ok: true,
@@ -926,6 +927,7 @@ fn finalize_result(
         crate::design_v11::restate_split_tool_faces(&ir.design, &mut body.losses);
         crate::design_v11::restate_sketch_derivation_sources(&ir.design, &mut body.losses);
     }
+    projected.stated_outputs.note(&mut body.losses);
     if projected.modeling_history_omitted {
         body.omit(Product::ModelingHistory);
     }
