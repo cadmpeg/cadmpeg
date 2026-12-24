@@ -2886,17 +2886,16 @@ pub(super) fn pcurve_parameter_domain(pcurve: &B5Pcurve) -> Option<[FiniteReal; 
     }
 }
 
-/// Clamp an occurrence range to an increasing native domain.
+/// Clamp an occurrence range to an increasing native domain. A range whose ends
+/// meet there spans no part of the domain.
 pub(super) fn bounded_occurrence_range(
     parameters: [FiniteReal; 2],
     domain: [FiniteReal; 2],
 ) -> Option<[FiniteReal; 2]> {
-    if parameters[0] == parameters[1] {
-        return None;
-    }
     let [start, end] =
         parameters.map(|parameter| parameter_in_occurrence_domain(parameter, domain));
-    Some([start?, end?])
+    let (start, end) = (start?, end?);
+    (start != end).then_some([start, end])
 }
 
 /// Clamp one parameter to an increasing native domain that contains it.

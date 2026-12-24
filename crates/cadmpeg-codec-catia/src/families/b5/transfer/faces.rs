@@ -528,14 +528,14 @@ pub(super) fn emit_faces(
                 let mut coedge_pcurves = Vec::new();
                 if let Some((pcurve, parameter_range)) = pcurve_uses.get(&(loop_.object_id, member))
                 {
-                    let Ok(pcurve_use) = PcurveUse::over(
-                        pcurve.clone(),
-                        parameter_range.map(FiniteReal::get),
-                        orientation.members[member].pcurve_reversed,
-                    ) else {
-                        return Ok(false);
-                    };
-                    coedge_pcurves.push(pcurve_use);
+                    coedge_pcurves.push(
+                        PcurveUse::over(
+                            pcurve.clone(),
+                            parameter_range.map(FiniteReal::get),
+                            orientation.members[member].pcurve_reversed,
+                        )
+                        .map_err(CodecError::malformed)?,
+                    );
                 }
                 admission.charge()?;
                 ir.geometry.coedges.push(Coedge {

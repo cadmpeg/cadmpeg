@@ -986,6 +986,8 @@ current levels require those matrices and representative fixtures.
   ring of oriented edge uses. The edges of the ring give the vertices of its
   corners. A vertex use marks a pole on a loop, and these loops state none.
   Each pcurve use states its parameter interval in the direction of the use.
+  An object-stream pcurve whose stored interval is not a span of its curve gives
+  no pcurve use and charges `geometry.pcurve-source-use-untransferred`.
   Loop-to-oriented-use and oriented-use-to-incidence source relations remain
   unresolved.
 

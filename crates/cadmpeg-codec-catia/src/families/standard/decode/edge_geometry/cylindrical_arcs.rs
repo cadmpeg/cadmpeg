@@ -1093,7 +1093,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
     >,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    use cadmpeg_ir::topology::Sense;
+    use cadmpeg_ir::topology::{PcurveUse, Sense};
     use std::f64::consts::{PI, TAU};
 
     struct IrFlip {
@@ -1676,7 +1676,8 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                 None => None,
             };
             let mut kept_pcurves = Vec::new();
-            for mut usage in coedge.pcurves.drain(..) {
+            let against = coedge.sense == Sense::Reversed;
+            for usage in coedge.pcurves.drain(..) {
                 if let Some((ref geom, range, fit_tolerance, isoparametric)) = rebuilt {
                     if pcurve_use_count.get(&usage.pcurve).copied() == Some(1) {
                         if let Some(&pi) = pcurve_idx_by_id.get(&usage.pcurve) {
@@ -1693,16 +1694,11 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                                     fit_tolerance,
                                 );
                             annotations.derived(&usage.pcurve, "geometry")?;
-                            usage.parameter_range = (coedge.sense == Sense::Reversed)
-                                .then(|| {
-                                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-                                        [range[1], range[0]],
-                                    )
-                                })
-                                .transpose()
-                                .map_err(cadmpeg_core::CodecError::malformed)?;
-                            usage.isoparametric = isoparametric;
-                            kept_pcurves.push(usage);
+                            kept_pcurves.push(PcurveUse {
+                                isoparametric,
+                                ..PcurveUse::over(usage.pcurve, range, against)
+                                    .map_err(cadmpeg_core::CodecError::malformed)?
+                            });
                             continue;
                         }
                     }
@@ -3330,6 +3326,13 @@ mod tests {
                 .code));
         // Coplanar planar cap pcurve must be rebuilt cleanly rather than dropped.
         assert_eq!(ir.geometry.coedges[4].pcurves.len(), 1);
+        assert_eq!(
+            crate::test_support::test_geometry::assert_pcurve_uses_follow_their_coedges(
+                &ir.geometry,
+                1.0e-9
+            ),
+            1
+        );
         let rebuilt = ir
             .geometry
             .pcurves

@@ -3976,6 +3976,7 @@ fn append_resolved_consolidated_surface_curves(
                     binding_counts.partner_face_pcurve_pairs += 1;
                 }
                 binding_counts.standard_face_pcurves += partner_pcurves.coedges.len();
+                // Each geometry already runs in the direction of its coedge.
                 for (coedge_index, geometry) in partner_pcurves.coedges {
                     let pcurve_id = crate::resource::compose_index_id(
                         &cadmpeg_ir::identity_namespace!(
@@ -4008,11 +4009,12 @@ fn append_resolved_consolidated_surface_curves(
                         ),
                     });
                     ir.geometry.coedges[coedge_index].pcurves.push(
-                        cadmpeg_ir::topology::PcurveUse {
-                            pcurve: pcurve_id,
-                            isoparametric: None,
-                            parameter_range: None,
-                        },
+                        PcurveUse::over(
+                            pcurve_id,
+                            resolved.block.parameters.range.endpoints(),
+                            false,
+                        )
+                        .map_err(cadmpeg_core::CodecError::malformed)?,
                     );
                     annotations.derived(&ir.geometry.coedges[coedge_index].id, "pcurves")?;
                 }
