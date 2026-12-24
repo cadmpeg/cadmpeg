@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::records::feature::extrude::DesignExtrudeStart;
+use crate::records::feature::extrude::{DesignExtrudeMeasurement, DesignExtrudeStart};
 
 /// The sixth reference, whose three high bytes are the u32 `4`.
 const TAPER: u32 = 0x047d;
@@ -190,9 +190,14 @@ fn five_slots_are_not_read_inside_their_last_reference() {
     );
     assert_eq!(side_offsets(prologue), (false, [126, 139]));
 
-    let mut refused = bytes;
-    refused[126..130].copy_from_slice(&4_u32.to_le_bytes());
-    assert_eq!(read(&refused, count), None);
+    let mut through_all = bytes;
+    through_all[126..130].copy_from_slice(&4_u32.to_le_bytes());
+    let prologue = read(&through_all, count).expect("a shifted prologue");
+    assert_eq!(
+        prologue.extent(),
+        Some(DesignExtrudeExtent::OneSidedThroughAll)
+    );
+    assert_eq!(side_offsets(prologue), (true, [126, 140]));
 }
 
 #[test]
@@ -238,6 +243,25 @@ fn the_ordinal_of_a_shape_target_is_no_extent() {
         |source| super::super::legacy_shifted_extrude_prologue(&bytes, 0, count, &MEMBERS, source);
     assert_eq!(read(super::super::LaneSource::Slots), None);
     assert_eq!(read(super::super::LaneSource::ReferenceCount), None);
+}
+
+#[test]
+fn a_shape_target_at_the_lane_of_the_reference_count_keeps_its_ordinal() {
+    let mut slots = FOUR_SLOTS;
+    slots[5] = None;
+    slots[6] = Some(1146);
+    let (mut bytes, first, _) = frame(1, 0, slots, PLAIN);
+    assert_eq!(first, 116);
+    bytes[first..first + 9].copy_from_slice(&[1, 0, 0, 0, 0, 2, 0, 0, 0]);
+    let prologue = read(&bytes, 272).expect("a slotted prologue");
+    assert_eq!(prologue.extent(), Some(DesignExtrudeExtent::OneSidedToFace));
+    assert!(matches!(
+        prologue,
+        DesignExtrudePrologue::ReferenceAware {
+            first_side_target_ordinal: Some(target),
+            ..
+        } if target.scope_reference_ordinal == 1
+    ));
 }
 
 #[test]

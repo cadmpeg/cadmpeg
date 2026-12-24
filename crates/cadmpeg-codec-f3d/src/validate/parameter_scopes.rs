@@ -2521,7 +2521,7 @@ pub(super) fn validate_parameter_scopes(
                                     first_offset
                                         .checked_sub(scope.byte_offset())
                                         .and_then(|offset| offset.checked_sub(field_shift)),
-                                    Some(106 | 116)
+                                    Some(106 | 116 | 126)
                                 ) {
                                     scope
                                         .reference_count_offset()
@@ -2530,15 +2530,15 @@ pub(super) fn validate_parameter_scopes(
                                 } else {
                                     Some([0, 0])
                                 }
-                            } else if scope
-                                .byte_offset()
-                                .checked_add(116 + field_shift)
-                                .zip(scope.byte_offset().checked_add(129 + field_shift))
-                                .map(|(first, second)| [first, second])
-                                .is_some_and(|expected_offset| {
-                                    side_extent_discriminator_offsets == expected_offset
-                                })
-                            {
+                            } else if [(116, 129), (126, 140)].into_iter().any(|(first, second)| {
+                                scope
+                                    .byte_offset()
+                                    .checked_add(first + field_shift)
+                                    .zip(scope.byte_offset().checked_add(second + field_shift))
+                                    .is_some_and(|(first, second)| {
+                                        side_extent_discriminator_offsets == [first, second]
+                                    })
+                            }) {
                                 Some(side_extent_discriminator_offsets)
                             } else if scope
                                 .byte_offset()

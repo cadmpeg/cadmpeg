@@ -2241,13 +2241,14 @@ pub(crate) fn exact_extrude_extent(
     }
 }
 
-/// The offsets of the two side extents after three and after four present
+/// The offsets of the two side extents after three, four, and five present
 /// reference slots of the shifted legacy prologue.
 const COMPACT_LANE: (usize, usize) = (106, 110);
 const WIDENED_LANE: (usize, usize) = (
     offset_lane::FIRST_SIDE_EXTENT,
     offset_lane::SECOND_SIDE_EXTENT,
 );
+const FIVE_SLOT_LANE: (usize, usize) = (126, 140);
 
 /// Which field gives the first-side extent of a one-sided or symmetric shifted
 /// legacy prologue.
@@ -2296,7 +2297,11 @@ fn exact_slot_lane_extrude_prologue(
 /// the reference ordinal of a shape target at `end` also names.
 fn states_shape_target(bytes: &[u8], end: usize, members: &[u32]) -> Option<bool> {
     let group = marked_record_reference(bytes, end.checked_sub(11)?)?;
-    let ordinal = usize::try_from(View::u32_le_at(bytes, end)?).ok()?;
+    let ordinal = View::u32_le_at(bytes, end)?;
+    if !side_controls::shape_target_ordinal_admitted(ordinal) {
+        return None;
+    }
+    let ordinal = usize::try_from(ordinal).ok()?;
     let extent = end.checked_add(extrude_target::FIRST_SIDE_EXTENT)?;
     Some(members.get(ordinal) == Some(&group) && View::u32_le_at(bytes, extent)? == 2)
 }
@@ -2447,20 +2452,18 @@ fn legacy_shifted_extrude_prologue(
             let slots = operation_offset.checked_add(extrude_fields::LEN)?;
             let slots_end = member_slots_end(bytes, slots, reference_members)
                 .filter(|end| slots.checked_add(7) != Some(*end));
-            let slot_lane = slots_end.and_then(|end| {
-                let offset = end.checked_sub(start)?.checked_sub(field_shift)?;
-                Some((end, offset))
-            });
+            let slot_lane =
+                slots_end.and_then(|end| end.checked_sub(start)?.checked_sub(field_shift));
+            if slots_end
+                .is_some_and(|end| states_shape_target(bytes, end, reference_members) == Some(true))
+            {
+                return None;
+            }
             let (first_offset, second_offset) = match (source, slot_lane) {
                 (LaneSource::ReferenceCount, None) => count_lane,
-                (LaneSource::ReferenceCount, Some((_, offset))) if offset == count_lane.0 => {
-                    count_lane
-                }
-                (LaneSource::Slots, Some((end, offset)))
-                    if offset != count_lane.0
-                        && states_shape_target(bytes, end, reference_members) != Some(true) =>
-                {
-                    [COMPACT_LANE, WIDENED_LANE]
+                (LaneSource::ReferenceCount, Some(offset)) if offset == count_lane.0 => count_lane,
+                (LaneSource::Slots, Some(offset)) if offset != count_lane.0 => {
+                    [COMPACT_LANE, WIDENED_LANE, FIVE_SLOT_LANE]
                         .into_iter()
                         .find(|(first, _)| *first == offset)?
                 }
