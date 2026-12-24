@@ -6356,21 +6356,21 @@ pub(crate) mod fillet_own_tail {
 
 /// Byte offsets for the `sketch_pattern_reference_tail` record.
 ///
-/// Spec §2. Record length 54 B.
+/// Spec §Extrusion feature objects. Record length 54 B.
 pub(crate) mod sketch_pattern_reference_tail {
-    /// Record length in bytes. Spec §2.
+    /// Record length in bytes. Spec §Extrusion feature objects.
     pub(crate) const LEN: usize = 54;
-    /// Offset of `kind` (`u32`, little-endian). Spec §2.
+    /// Offset of `kind` (`u32`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const KIND: usize = 12;
-    /// Offset of `separator` (`u16`, little-endian). Spec §2.
+    /// Offset of `separator` (`u16`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const SEPARATOR: usize = 16;
-    /// Offset of `x` (`f64`, little-endian). Spec §2.
+    /// Offset of `x` (`f64`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const X: usize = 18;
-    /// Offset of `y` (`f64`, little-endian). Spec §2.
+    /// Offset of `y` (`f64`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const Y: usize = 26;
-    /// Offset of `z` (`f64`, little-endian). Spec §2.
+    /// Offset of `z` (`f64`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const Z: usize = 34;
-    /// Offset of `zero_tail` (`bytes[12]`). Spec §2.
+    /// Offset of `zero_tail` (`bytes[12]`). Spec §Extrusion feature objects.
     pub(crate) const ZERO_TAIL: usize = 42;
 }
 

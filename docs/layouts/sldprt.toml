@@ -22326,7 +22326,7 @@ note = "The next object opens at the end of the second table, which places the e
 [[record]]
 name = "sketch_pattern_reference_tail"
 kind = "byte"
-section = "2"
+section = "Extrusion feature objects"
 anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
 size = 54
 endianness = "little"

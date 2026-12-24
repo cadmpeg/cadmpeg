@@ -6869,7 +6869,7 @@ Cross-checked against code:
 
 ## `sketch_pattern_reference_tail`
 
-Spec §2 · layout: byte offsets · size: 54 B
+Spec §Extrusion feature objects · layout: byte offsets · size: 54 B
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/patterns/sketch.rs`
