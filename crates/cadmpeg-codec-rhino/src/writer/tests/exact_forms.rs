@@ -8,12 +8,14 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, EllipseCurve};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, PcurveId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 
 use super::{adjacent_quad_sheet, polygon_sheet, written};
@@ -172,6 +174,73 @@ fn a_cylinder_face_with_arc_edges_is_written_as_its_rational_nurbs_form() {
     }
     cadmpeg_measure::test_support::round_trip::measures_agree("half cylinder", &ir, &decoded)
         .expect("the round trip keeps its measured geometry");
+}
+
+/// The first half circle of the sheet with two pcurves, in the order in which
+/// its coedge walks them. `against` runs both pcurves from π to 0.
+fn sheet_with_two_pcurves_on_an_arc(against: bool) -> CadIr {
+    let mut ir = half_cylinder_sheet();
+    let (start, direction, ranges) = if against {
+        (PI, -1.0, [[PI, PI / 2.0], [PI / 2.0, 0.0]])
+    } else {
+        (0.0, 1.0, [[0.0, PI / 2.0], [PI / 2.0, PI]])
+    };
+    let replaced = std::mem::take(&mut ir.geometry.coedges[0].pcurves);
+    ir.geometry
+        .pcurves
+        .retain(|pcurve| replaced.iter().all(|use_| use_.pcurve != pcurve.id));
+    ir.geometry.coedges[0].pcurves = ranges
+        .into_iter()
+        .enumerate()
+        .map(|(index, range)| {
+            let pcurve = line_pcurve(
+                &format!("cadir:model:pcurve#half-arc.{index}"),
+                Point2::new(start, 0.0),
+                Point2::new(direction, 0.0),
+                [0.0, PI],
+            );
+            let id = pcurve.id.clone();
+            ir.geometry.pcurves.push(pcurve);
+            PcurveUse {
+                pcurve: id,
+                isoparametric: None,
+                parameter_range: Some(
+                    DirectedParameterRange::new(range).expect("a directed range"),
+                ),
+            }
+        })
+        .collect();
+    ir.finalize();
+    ir
+}
+
+#[test]
+fn the_pcurves_of_one_coedge_join_in_traversal_order() {
+    let mirror = Transform::affine([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0, 0.0],
+    ])
+    .expect("finite rows");
+    for (against, placement) in [
+        (false, None),
+        (true, None),
+        (false, Some(mirror)),
+        (true, Some(mirror)),
+    ] {
+        let mut ir = sheet_with_two_pcurves_on_an_arc(against);
+        ir.geometry.bodies[0].transform = placement;
+        let (decoded, losses) = written(&ir);
+        let case = format!("{against}, {placement:?}: {losses:?}");
+        assert!(omitted(&losses).is_empty(), "{case}");
+        assert_eq!(decoded.geometry.faces.len(), 1, "{case}");
+        cadmpeg_measure::test_support::round_trip::measures_agree(
+            "half cylinder with a parted trim",
+            &ir,
+            &decoded,
+        )
+        .expect("the round trip keeps its measured geometry");
+    }
 }
 
 #[test]

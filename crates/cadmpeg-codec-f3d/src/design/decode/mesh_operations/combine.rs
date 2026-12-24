@@ -1,4 +1,6 @@
-use super::{read_reference_slot, MeshOperationFraming, MeshOperationRecords, MeshReference};
+use super::{
+    read_reference_slot, MeshOperationFraming, MeshOperationRecords, MeshReference, ScopeCursor,
+};
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -23,17 +25,7 @@ pub(crate) struct MeshCombineScope<'a> {
     pub(crate) framing: Option<MeshOperationFraming>,
 }
 
-struct Cursor<'a>(View<'a>);
-
-impl<'a> Cursor<'a> {
-    fn word(&mut self, field: &'static str) -> Result<u32, MeshOperationFraming> {
-        self.0.u32_le().ok_or(MeshOperationFraming(field))
-    }
-
-    fn byte(&mut self, field: &'static str) -> Result<u8, MeshOperationFraming> {
-        self.0.u8().ok_or(MeshOperationFraming(field))
-    }
-
+impl<'a> ScopeCursor<'a> {
     fn reference(
         &mut self,
         field: &'static str,
@@ -88,7 +80,7 @@ pub(crate) fn read_scope<'a>(
         target: None,
         framing: None,
     };
-    let mut cursor = Cursor(frame);
+    let mut cursor = ScopeCursor(frame);
     let read = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
         let result = (|| -> Result<(), MeshOperationFraming> {
             let at = frame
