@@ -1225,8 +1225,9 @@ the text select the X, Y, and Z axes of the sketch frame. The decoder does not r
 The stored scalars of the text, such as `String`, `FontFile`, `Size`, and `Tracking`, and the Proxy
 `class` and `module` are native options `fcstd:<name>` of the sketch, as they are of a native
 operation; `Size` names its design parameter. A value that an option cannot hold emits
-`feature.native-value-omitted` with its name. `design.text-outline-as-curves` reports that the text
-is not editable as text.
+`feature.native-value-omitted` with its name. A `MapMode` with no support is the source setting
+`fcstd:MapMode` of the sketch, as for any other sketch, and not also a native option.
+`design.text-outline-as-curves` reports that the text is not editable as text.
 
 The stored shape makes a sketch when these conditions are true:
 

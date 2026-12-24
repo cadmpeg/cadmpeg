@@ -24,7 +24,8 @@ use crate::loss::FreecadLossCode;
 
 /// States the readable scalars of each source feature with no operation of its
 /// own as native options: on its `Native` operation, or on the sketch that
-/// states its outline. A value that the options cannot hold is charged by name.
+/// states its outline. A property that is already a source setting of the sketch
+/// is not repeated. A value that the options cannot hold is charged by name.
 pub(super) fn project(
     features: &mut [Feature],
     sketches: &mut [Sketch],
@@ -52,7 +53,10 @@ pub(super) fn project(
         .collect::<BTreeSet<_>>();
     let mut sketches = sketches
         .iter_mut()
-        .map(|sketch| (sketch.id.clone(), &mut sketch.native_options))
+        .map(|sketch| {
+            let stated = (&sketch.source_settings, &mut sketch.native_options);
+            (sketch.id.clone(), stated)
+        })
         .collect::<BTreeMap<SketchId, _>>();
     for feature in features {
         let Some(source_feature) = read.get(&feature.id).copied() else {
@@ -61,17 +65,23 @@ pub(super) fn project(
         let refine = feature.definition.refine;
         let fuzzy_stated = feature.definition.fuzzy_tolerance.is_some();
         let suppressed = feature.suppressed.clone();
-        let native_options = match &mut feature.definition.operation {
-            FeatureOperation::Native { native_options, .. } => native_options,
+        let (settings, native_options) = match &mut feature.definition.operation {
+            FeatureOperation::Native { native_options, .. } => (None, native_options),
             FeatureOperation::Sketch(id)
                 if matches!(source_feature.operation, ReadOperation::Native(_)) =>
             {
-                let Some(native_options) = sketches.get_mut(id) else {
+                let Some((settings, native_options)) = sketches.get_mut(id) else {
                     continue;
                 };
-                &mut **native_options
+                (Some(*settings), &mut **native_options)
             }
             _ => continue,
+        };
+        let is_setting = |name: &str| {
+            settings.is_some_and(|settings| {
+                CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), name)
+                    .is_some_and(|key| settings.contains_key(&key))
+            })
         };
         if let Some(proxy) = source.property(&source_feature.object, "Proxy") {
             for value in proxy.values() {
@@ -93,6 +103,7 @@ pub(super) fn project(
                 if (name.as_str() == "Refine" && refine.is_some())
                     || (name.as_str() == "FuzzyTolerance" && fuzzy_stated)
                     || (name.as_str() == "Suppressed" && suppressed.is_some())
+                    || is_setting(name.as_str())
                 {
                     continue;
                 }
@@ -111,7 +122,8 @@ pub(super) fn project(
             }
         }
         for (name, value) in &source_feature.state {
-            if name.as_str() == "Suppressed" && suppressed.is_some() {
+            if (name.as_str() == "Suppressed" && suppressed.is_some()) || is_setting(name.as_str())
+            {
                 continue;
             }
             let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), name.as_str()) else {

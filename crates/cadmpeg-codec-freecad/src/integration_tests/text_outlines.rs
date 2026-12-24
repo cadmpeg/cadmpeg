@@ -286,6 +286,34 @@ fn a_text_profile_is_a_sketch_with_one_region_per_face() {
 }
 
 #[test]
+fn an_attachment_mode_of_a_text_with_no_support_is_stated_once() {
+    let document = body_document(["Label", "Raised"]).replace(
+        r#"<Object name="Label"><Properties Count="4">"#,
+        r#"<Object name="Label"><Properties Count="5"><Property name="MapMode" type="App::PropertyEnumeration"><Integer value="5"/></Property>"#,
+    );
+    let result = decode(&document, &letters());
+    let ir = result.ir();
+    assert_valid_document(ir);
+    let [sketch] = ir.design.sketches.as_slice() else {
+        panic!("one sketch");
+    };
+    let key = cadmpeg_ir::codec_name!("fcstd:MapMode");
+    let mode = NonBlankString::new("FlatFace").expect("a mode");
+    assert_eq!(
+        sketch.source_settings.get(&key),
+        Some(&NativeOption::Text(Dimension::Literal(mode)))
+    );
+    assert!(!sketch.native_options.contains_key(&key));
+    // The other values of the text are still native options.
+    assert!(sketch
+        .native_options
+        .contains_key(&cadmpeg_ir::codec_name!("fcstd:String")));
+    for note in messages(&result, FreecadLossCode::FeatureNativeValueOmitted) {
+        assert!(!note.contains("MapMode"), "{note}");
+    }
+}
+
+#[test]
 fn a_text_with_no_certain_outline_stays_native_and_says_why() {
     let plain = square(0.0, 0.0, 10.0);
     let beside = square(20.0, 0.0, 5.0);
