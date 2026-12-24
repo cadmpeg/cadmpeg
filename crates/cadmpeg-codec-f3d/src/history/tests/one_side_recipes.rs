@@ -217,6 +217,54 @@ pub(super) fn bind_recipe(
     (operand, notes)
 }
 
+/// The edges that a recipe without endpoint clauses binds across a transition
+/// from `before`, and the edge that it selects.
+fn bind_without_clauses(before: AsmHistoricalTopology) -> (Vec<i64>, Option<i64>) {
+    let read = |kind| {
+        let (operand, notes) = bind_recipe(
+            kind,
+            &[-1, -1, 2, 0, -1, 1, -1, 0, -1],
+            &[&[("first", &[50])], &[("second", &[50])]],
+            before.clone(),
+            topology(&[(30, &[10], 6, 6), (32, &[20], 7, 7)]),
+        );
+        assert_eq!(operand.recipe_structure, None);
+        assert!(operand.transition_deleted_edge_slots.contains(&TREATED));
+        assert_eq!(notes, Vec::<String>::new());
+        assert_eq!(
+            crate::design::edge_resolve::resolved_edge_operand(&operand),
+            operand.resolved_edge_slot
+        );
+        (operand.clause_edge_slots, operand.resolved_edge_slot)
+    };
+    let fillet = read(DesignFeatureKind::Fillet);
+    assert_eq!(read(DesignFeatureKind::Chamfer), fillet);
+    fillet
+}
+
+#[test]
+fn a_recipe_without_clauses_binds_the_treated_closed_edge_of_its_two_faces() {
+    // Edge 30 stays, and edge 34 bounds one named face.
+    let before = topology(&[
+        (30, &FACES, 6, 6),
+        (TREATED, &FACES, 5, 5),
+        (34, &[10], 8, 8),
+    ]);
+    assert_eq!(bind_without_clauses(before), (vec![TREATED], Some(TREATED)));
+}
+
+#[test]
+fn a_recipe_without_clauses_keeps_several_treated_closed_edges_as_candidates() {
+    let before = topology(&[(TREATED, &FACES, 5, 5), (34, &FACES, 6, 6)]);
+    assert_eq!(bind_without_clauses(before), (vec![TREATED, 34], None));
+}
+
+#[test]
+fn a_recipe_without_clauses_binds_no_open_edge() {
+    let before = topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 8)]);
+    assert_eq!(bind_without_clauses(before), (Vec::new(), None));
+}
+
 const ASSUMED: &str = "feature.edge-recipe-one-side-zero-based-assumed";
 
 #[test]

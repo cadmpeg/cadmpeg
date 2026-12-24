@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Treatment groups whose members' endpoint clauses bind several edges.
 
-use super::recipe_edge_operand;
+use super::{group, recipe_edge_operand, treatment_edges, GroupEdges};
 use crate::design::edge_resolve::clause_edge_group_assignment;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 
@@ -23,6 +23,40 @@ fn select(candidates: &[&[i64]]) -> Option<Vec<i64>> {
     let operands = operands.iter().collect::<Vec<_>>();
     crate::test_support::with_decode_context(|ctx| clause_edge_group_assignment(&operands, ctx))
         .unwrap()
+}
+
+/// The edges of a one-member treatment group whose recipe has no standard
+/// structure and binds `clause_edges`.
+fn select_without_structure(clause_edges: &[i64]) -> GroupEdges {
+    let selection_group = group(2, 10);
+    let mut operand = member(10, clause_edges);
+    operand.recipe_program = vec![-1, -1, 2, 0, -1, 1, -1, 0, -1];
+    operand.recipe_state_id = Some(7);
+    treatment_edges(
+        &selection_group,
+        std::slice::from_ref(&selection_group),
+        &[operand],
+        &[],
+        Some(7),
+        None,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_group_takes_the_edge_that_a_recipe_without_structure_binds() {
+    let GroupEdges::State {
+        state_id: 7,
+        slots,
+        unresolved,
+        ..
+    } = select_without_structure(&[12])
+    else {
+        panic!("the group selects the bound edge");
+    };
+    assert_eq!(slots.as_slice(), &[12]);
+    assert!(unresolved.is_empty());
+    assert!(matches!(select_without_structure(&[]), GroupEdges::Unread));
 }
 
 #[test]

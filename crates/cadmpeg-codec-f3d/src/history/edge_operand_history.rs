@@ -944,7 +944,7 @@ fn clause_edge_slots<'a>(
     let [_, _, 2, root, _, other, _, ..] = *operand.recipe_program.as_slice() else {
         return Vec::new();
     };
-    let Some(structure) = &operand.recipe_structure else {
+    let Some((clause_count, clauses)) = endpoint_clauses(operand) else {
         return Vec::new();
     };
     if operand.transition_deleted_edge_slots.is_empty() {
@@ -961,14 +961,31 @@ fn clause_edge_slots<'a>(
     }
     let node = crate::records::topology::face::DesignFaceRecipeStructure {
         root,
-        prelude: [other, structure.root],
-        sides: structure.sides.clone(),
+        prelude: [other, clause_count],
+        sides: clauses.to_vec(),
         postlude_value: None,
     };
     topology_queries
         .face_recipes
         .get(topology, super::face_recipe::FaceRecipeIndex::new)
         .node_edges(&node, lanes, &operand.transition_deleted_edge_slots)
+}
+
+/// The count and the endpoint clauses of the recipe of `operand`. A recipe
+/// that names its two faces alone has none, and binds the closed edges
+/// between them.
+fn endpoint_clauses(
+    operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
+) -> Option<(
+    i32,
+    &[crate::records::topology::edge_recipe::DesignTopologyRecipeSide],
+)> {
+    use crate::design::decode::operands::recipe_structure::names_faces_without_clauses;
+    match &operand.recipe_structure {
+        Some(structure) => Some((structure.root, structure.sides.as_slice())),
+        None if names_faces_without_clauses(&operand.recipe_program) => Some((0, &[])),
+        None => None,
+    }
 }
 
 /// The note for an edge operand whose edge the faces its recipe's first

@@ -599,7 +599,7 @@ fn edge_group_with_transition_chain(
                     && operand.scope_record_index == group.scope_record_index
                     && operand.record_index() == *member
                     && !operand.recipe_program.is_empty()
-                    && operand.recipe_structure.is_none()
+                    && !reads_edge_recipe(operand)
             })
         });
     if has_recipe_operands && has_unstructured_recipe_operand {
@@ -610,7 +610,7 @@ fn edge_group_with_transition_chain(
             native_stream(&operand.id) == stream
                 && operand.scope_record_index == group.scope_record_index
                 && operand.record_index() == *member
-                && operand.recipe_structure.is_some()
+                && reads_edge_recipe(operand)
         })
     });
     let has_concrete_recipe_evidence = members.iter().map(|member| &member.value).any(|member| {
@@ -2740,8 +2740,14 @@ fn changed_boundary_count_edge_group_candidates<'a>(
     (member_count > 0 && candidates.len() == member_count).then_some(candidates)
 }
 
+/// Whether the recipe program of `operand` has the standard structure, or
+/// names faces between which the owning transition deletes closed edges.
+fn reads_edge_recipe(operand: &DesignEdgeOperand) -> bool {
+    operand.recipe_structure.is_some() || !operand.clause_edge_slots.is_empty()
+}
+
 pub(crate) fn resolved_edge_operand(operand: &DesignEdgeOperand) -> Option<i64> {
-    if !operand.recipe_program.is_empty() && operand.recipe_structure.is_none() {
+    if !operand.recipe_program.is_empty() && !reads_edge_recipe(operand) {
         return None;
     }
     operand

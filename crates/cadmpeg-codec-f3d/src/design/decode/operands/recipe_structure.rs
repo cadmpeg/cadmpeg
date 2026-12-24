@@ -64,6 +64,12 @@ pub(in crate::design::decode) fn edge_recipe_prelude_length(
     Some(length)
 }
 
+/// Whether an edge-recipe program names the two faces of its edge and stores
+/// the endpoint clause count zero.
+pub(crate) fn names_faces_without_clauses(program: &[i32]) -> bool {
+    matches!(program, [-1, -1, 2, 0, -1..=1, 1, -1..=1, 0, -1..=1])
+}
+
 /// Decode the alternate two-clause edge-recipe grammar owned by `SurfacePatch`.
 ///
 /// After the seven-word prelude, each of the two clauses begins with its
