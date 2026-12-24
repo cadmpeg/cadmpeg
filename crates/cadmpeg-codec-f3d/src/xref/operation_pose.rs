@@ -329,6 +329,11 @@ impl PoseEntry {
     pub(crate) fn removed(&self) -> bool {
         self.flags == [1, 1]
     }
+
+    /// Flag pair `00 00`, whose meaning is not settled (DR-4065R).
+    pub(crate) fn unsettled(&self) -> bool {
+        self.flags == [0, 0]
+    }
 }
 
 #[cfg(test)]
@@ -339,6 +344,14 @@ impl PoseEntry {
             operation_record_index,
             flags: [1, 0],
             matrix,
+        }
+    }
+
+    /// The entry with the flag pair `00 00`.
+    pub(crate) fn with_unsettled_flags(self) -> Self {
+        Self {
+            flags: [0, 0],
+            ..self
         }
     }
 }

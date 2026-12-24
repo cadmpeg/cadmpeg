@@ -1601,7 +1601,7 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Conflict.** None.
 
-**Note.** The states before such an item take the current occurrence membership, and the decoder reports `history.state-poses-assumed`. It takes no pose from a table that has an entry with the flag pair `01 01`. DR-1253 holds the table forms whose poses are not settled.
+**Note.** The states before such an item take the current occurrence membership, and the decoder reports `history.state-poses-assumed`. It takes no pose from a table that has an entry with the flag pair `01 01`. It applies the pose of an entry with the flag pair `00 00` like that of the pair `01 00` and reports `assembly.operation-table-flags-assumed` where a state between timeline items can take it. DR-1253 holds the table forms whose poses are not settled.
 
 ### DR-4065L. `Extrude` face operands binding several complete counted boundaries
 

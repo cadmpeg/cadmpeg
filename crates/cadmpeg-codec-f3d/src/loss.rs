@@ -113,6 +113,8 @@ pub(crate) enum F3dLossCode {
     /// The pose of a table of an unsettled form that names containing occurrences is read in the root component frame, and the stored placement does not confirm it.
     /// Also charged where the containing occurrence stands at a component-path record that no usable direct table of its own confirms.
     OperationPoseFrameAssumed,
+    /// An operation-table entry with the flag pair `00 00`, whose meaning is not settled, gives a state between timeline items its pose.
+    OperationPoseFlagsAssumed,
     /// A scope namespace has no unique neutral product definition. The group of
     /// fallback-owned bodies that holds every output body of the scope is assumed
     /// to own its feature where the scope names a component without a definition.
@@ -1943,6 +1945,7 @@ impl F3dLossCode {
             Self::OperationPoseApplied => "assembly.operation-table-pose",
             Self::OperationPoseVersionAssumed => "assembly.operation-table-version-assumed",
             Self::OperationPoseFrameAssumed => "assembly.operation-table-frame-assumed",
+            Self::OperationPoseFlagsAssumed => "assembly.operation-table-flags-assumed",
             Self::OperationPoseDisagrees => "assembly.operation-table-pose-disagrees",
             Self::OperationPoseNative => "assembly.operation-table-pose-native",
             Self::OperationPoseSuperseded => "assembly.operation-table-pose-superseded",
@@ -3129,6 +3132,7 @@ impl F3dLossCode {
             | Self::OperationPoseApplied
             | Self::OperationPoseVersionAssumed
             | Self::OperationPoseFrameAssumed
+            | Self::OperationPoseFlagsAssumed
             | Self::OperationPoseNative
             | Self::OperationPoseSuperseded
             | Self::BodylessDesignCarrier
@@ -3968,6 +3972,7 @@ impl F3dLossCode {
             | Self::OperationPoseApplied
             | Self::OperationPoseVersionAssumed
             | Self::OperationPoseFrameAssumed
+            | Self::OperationPoseFlagsAssumed
             | Self::OperationPoseDisagrees
             | Self::OperationPoseNative
             | Self::OperationPoseSuperseded
@@ -4799,6 +4804,7 @@ mod tests {
                 "assembly.operation-table-pose",
                 "assembly.operation-table-version-assumed",
                 "assembly.operation-table-frame-assumed",
+                "assembly.operation-table-flags-assumed",
                 "scope.owner-unresolved",
                 "scope.owner-position-assumed",
                 "scope.owner-kind-assumed",

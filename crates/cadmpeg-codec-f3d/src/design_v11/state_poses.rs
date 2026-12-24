@@ -32,6 +32,7 @@ use cadmpeg_ir::CadIr;
 use super::records::Records;
 use super::states::{PoseGap, Scope};
 use crate::design::components::neutral_transform;
+use crate::loss::F3dLossCode;
 use crate::xref::operation_pose::{agree, PoseHistory, StreamPoseHistories};
 
 #[cfg(test)]
@@ -51,6 +52,8 @@ struct Track {
     entries: Vec<(usize, Transform)>,
     /// The entry of the current state.
     current: usize,
+    /// The number of entries with the flag pair `00 00`.
+    unsettled: usize,
 }
 
 impl Track {
@@ -151,6 +154,7 @@ pub(crate) fn state(
             })
         }));
     }
+    losses.extend(poses.flags_assumed());
     poses.state(&mut ir.design.evaluations);
 }
 
@@ -301,6 +305,20 @@ impl StatePoses {
             );
         }
         poses
+    }
+
+    /// The loss of the entries that give a pose with the flag pair `00 00`.
+    fn flags_assumed(&self) -> Option<LossNote> {
+        let entries = self
+            .tracks
+            .values()
+            .map(|track| track.unsettled)
+            .sum::<usize>();
+        (entries > 0).then(|| {
+            F3dLossCode::OperationPoseFlagsAssumed.note(format!(
+                "the operation tables that give the states between timeline items their poses store the flag pair 00 00 in {entries} of their entries; the meaning of this pair is not settled, and the pose of each such entry is applied like that of the pair 01 00."
+            ))
+        })
     }
 
     /// Drops each track whose entry at the cursor is not shown to be the
@@ -613,6 +631,11 @@ impl<'a> Model<'a> {
             exists_from,
             entries,
             current: history.cursor?,
+            unsettled: history
+                .entries
+                .iter()
+                .filter(|entry| entry.unsettled())
+                .count(),
         })
     }
 }
