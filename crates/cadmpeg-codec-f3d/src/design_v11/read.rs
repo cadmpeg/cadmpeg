@@ -1637,7 +1637,7 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The pick of the construction plane whose scope is `plane`.
+    /// The pick of the construction plane or axis whose scope is `plane`.
     pub(super) fn datum(&self, plane: &DesignParameterScope) -> Option<Picked> {
         let feature = crate::record_ids::neutral_feature_id(plane);
         self.features.contains(&feature).then(|| {
@@ -1768,23 +1768,63 @@ impl<'a> Read<'a> {
                     }),
             };
         };
-        let owner = u32::try_from(selection.primary_identity).ok()?;
+        self.owned_curve(
+            stream,
+            selection.primary_identity,
+            secondary.identity.value,
+            secondary.curve_identity.map(|identity| identity.value),
+        )
+    }
+
+    /// The sketch curve with the identities `primary` and `secondary` in the
+    /// sketch with the identity `sketch`, or an unnamed part of that sketch.
+    fn owned_curve(
+        &self,
+        stream: &'a str,
+        sketch: u64,
+        primary: u64,
+        secondary: Option<u64>,
+    ) -> Option<PickTarget> {
+        let owner = u32::try_from(sketch).ok()?;
         let mut curves = self
             .index
             .curves
-            .get(&(stream, owner, secondary.identity.value))
+            .get(&(stream, owner, primary))
             .into_iter()
             .flatten()
-            .filter(|curve| {
-                secondary
-                    .curve_identity
-                    .is_none_or(|identity| curve.secondary_id == identity.value)
-            });
+            .filter(|curve| secondary.is_none_or(|identity| curve.secondary_id == identity));
         match (curves.next(), curves.next()) {
             (Some(curve), None) => self.sketch_entity(&curve.id),
             _ => None,
         }
-        .or_else(|| self.within(stream, selection.primary_identity))
+        .or_else(|| self.within(stream, sketch))
+    }
+
+    /// The origin axis, the work axis or the sketch curve that gives a circular
+    /// pattern its axis. The scope of a work axis is the record after its
+    /// identity.
+    pub(super) fn axis_entity(
+        &self,
+        scope: &'a DesignParameterScope,
+        entity: &crate::records::feature::patterns::DesignPatternAxisEntity,
+    ) -> Option<PickTarget> {
+        let identity = entity.identity.value;
+        if let Some(curve) = entity.curve {
+            return self.owned_curve(
+                native_stream(&scope.id)?,
+                identity,
+                curve.value,
+                entity.curve_secondary.map(|secondary| secondary.value),
+            );
+        }
+        if let Some(axis) = self.origin_axis(scope, identity) {
+            return Some(principal(OriginEntity::Axis(axis)));
+        }
+        let record = u32::try_from(identity).ok()?.checked_add(1)?;
+        let axis = self
+            .scope(scope, record)
+            .filter(|axis| axis.kind() == DesignFeatureKind::WorkAxis)?;
+        self.datum(axis).map(|pick| pick.target)
     }
 
     /// The work plane whose entity `selection` names alone.

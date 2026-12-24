@@ -58,6 +58,13 @@ pub(crate) struct DesignCircularPatternConstruction {
     pub(crate) axis_record_index: u32,
     /// Referenced persistent selection operand.
     pub(crate) selection_record_index: u32,
+    /// The entity that the selection operand names by its persistent identity.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_axis_entity"
+    )]
+    pub(crate) axis_entity: Option<DesignPatternAxisEntity>,
     /// Byte offset of the `u8 1` separator of a 130-byte axis record.
     #[serde(
         default,
@@ -82,6 +89,41 @@ pub(crate) struct DesignCircularPatternConstruction {
     )]
     pub(crate) suppressed: Option<Located<Vec<u32>>>,
 }
+
+/// The entity that a selection operand names by its persistent identity: an
+/// origin axis, a work axis, or a curve of a sketch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignPatternAxisEntity {
+    /// Identity of the axis, or of the sketch that owns `curve`.
+    pub(crate) identity: Located<u64>,
+    /// Primary persistent identity of the sketch curve.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_axis_curve"
+    )]
+    pub(crate) curve: Option<Located<u64>>,
+    /// Secondary persistent identity of the sketch curve, where it is nonzero.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_axis_curve_secondary"
+    )]
+    pub(crate) curve_secondary: Option<Located<u64>>,
+}
+
+cadmpeg_core::named_optional_field!(deserialize_axis_curve, Located<u64>, "curve");
+cadmpeg_core::named_optional_field!(
+    deserialize_axis_curve_secondary,
+    Located<u64>,
+    "curve_secondary"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_axis_entity,
+    DesignPatternAxisEntity,
+    "axis_entity"
+);
 
 impl DesignCircularPatternConstruction {
     /// The selection operand of an axis record that stores the axis line.

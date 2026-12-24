@@ -2,7 +2,7 @@
 //! Circular, mirror and path patterns in the v11 design layer (§6.5).
 
 use cadmpeg_ir::design::construction::Construction;
-use cadmpeg_ir::design::construction::{AxisValue, PostStep, Relation, Subject};
+use cadmpeg_ir::design::construction::{AxisValue, ConstructionInput, PostStep, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::InstanceIndex;
@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Witness};
+use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -315,30 +315,70 @@ fn travelled(stored: &DesignCircularPatternConstruction, full: bool, key: u32) -
     })
 }
 
-/// The selection operand `record` of an axis record that stores the axis
-/// `line`. A face or an edge whose own axis is another line is not selected.
-fn axis_selection(
-    record: u32,
+/// The input that gives a pattern the axis `line` of its axis record: the
+/// entity that the selection operand names, or else the operand itself. An
+/// entity whose own axis is another line is not selected.
+fn axis_input(
+    stored: &DesignCircularPatternConstruction,
     line: Option<&AxisValue>,
+    relation: Option<Relation>,
     source: &mut Source<'_>,
-) -> OrderedSelection {
-    let pick = source.read.pick(source.scope, record);
-    let own = source
-        .read
-        .edge_operand(source.scope, record)
-        .and_then(|operand| operand.resolved_axis)
-        .map(|axis| (axis.origin, axis.direction))
-        .or_else(|| face_axis(pick.witness.as_ref()?.surface.as_ref()?));
-    let line = line.map(|line| (line.origin, line.direction));
+) -> ConstructionInput {
+    let record = stored.selection_record_index;
+    let target = stored
+        .axis_entity
+        .as_ref()
+        .and_then(|entity| source.read.axis_entity(source.scope, entity));
+    let (pick, own) = match target {
+        Some(target) => {
+            let own = principal_axis(&target);
+            (read::named(target, record), own)
+        }
+        None => {
+            let pick = source.read.pick(source.scope, record);
+            let own = source
+                .read
+                .edge_operand(source.scope, record)
+                .and_then(|operand| operand.resolved_axis)
+                .map(|axis| (axis.origin, axis.direction))
+                .or_else(|| face_axis(pick.witness.as_ref()?.surface.as_ref()?));
+            (pick, own)
+        }
+    };
     let along =
         |(origin, direction): (FinitePoint3, UnitVector3)| (origin.get(), Vector3::from(direction));
-    if own
+    let lines = own
         .zip(line)
-        .is_some_and(|(own, line)| !same_axis_line(along(own), along(line)))
-    {
-        return source.unread("the selection of the axis");
+        .map(|(own, line)| (along(own), along((line.origin, line.direction))));
+    let picks = if lines.is_some_and(|(own, line)| !same_axis_line(own, line)) {
+        Vec::new()
+    } else {
+        vec![pick]
+    };
+    let reversed = lines
+        .is_some_and(|(own, line)| !picks.is_empty() && own.1.dot(line.1) < 0.0)
+        .then_some(true);
+    ConstructionInput {
+        reversed: reversed.filter(|_| relation.is_some()),
+        ..input(
+            source.selection(picks, "the selection of the axis"),
+            relation.map(|relation| (Subject::Whole, relation)),
+        )
     }
-    source.selection(vec![pick], "the selection of the axis")
+}
+
+/// The line of an origin axis.
+fn principal_axis(target: &PickTarget) -> Option<(FinitePoint3, UnitVector3)> {
+    let PickTarget::Principal { entity, .. } = target else {
+        return None;
+    };
+    let direction = match entity {
+        PrincipalEntity::XAxis => UnitVector3::X_AXIS,
+        PrincipalEntity::YAxis => UnitVector3::Y_AXIS,
+        PrincipalEntity::ZAxis => UnitVector3::Z_AXIS,
+        _ => return None,
+    };
+    Some((FinitePoint3::ZERO, direction))
 }
 
 /// The axis of a face of revolution.
@@ -441,10 +481,7 @@ fn circle(
                 _ => None,
             };
             (
-                input(
-                    axis_selection(stored.selection_record_index, line.as_ref(), source),
-                    relation.map(|relation| (Subject::Whole, relation)),
-                ),
+                axis_input(stored, line.as_ref(), relation, source),
                 line.map(|line| AxisValue {
                     direction: sense(line.direction),
                     ..line

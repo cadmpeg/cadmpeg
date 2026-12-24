@@ -217,17 +217,24 @@ fn a_circular_pattern_about_a_cylindrical_face_states_its_axis() {
     assert!(feature(&ir, "C-Pattern1")["unstated"].is_null());
 }
 
-/// The one input of the axis of `pattern` takes the axis of its pick, and the
-/// pick names a face or an edge or caches its geometry.
-fn assert_names_an_axis_of_an_entity(pattern: &serde_json::Value) {
+/// The one pick of the one input of the axis of `pattern`.
+fn sole_axis_pick(pattern: &serde_json::Value) -> &serde_json::Value {
     let inputs = rows(&pattern["layout"]["value"]["axis"]["inputs"]);
     let [input] = inputs else {
         panic!("one axis input: {inputs:?}")
     };
-    assert_eq!(input["role"]["relation"]["kind"], "axis_of", "{input}");
     let [pick] = picks(&input["reference"]["value"]) else {
         panic!("one axis pick: {input}")
     };
+    pick
+}
+
+/// The one input of the axis of `pattern` takes the axis of its pick, and the
+/// pick names a face or an edge or caches its geometry.
+fn assert_names_an_axis_of_an_entity(pattern: &serde_json::Value) {
+    let input = &pattern["layout"]["value"]["axis"]["inputs"][0];
+    assert_eq!(input["role"]["relation"]["kind"], "axis_of", "{input}");
+    let pick = sole_axis_pick(pattern);
     assert!(
         pick["target"]["kind"] == "entity"
             || pick["resolved"].is_array()
@@ -245,6 +252,7 @@ fn a_circular_pattern_about_a_sketch_arc_states_its_axis() {
     ));
     let pattern = circular_pattern(&ir);
     assert_near(axis(pattern), [[0.0, 0.0, 1.0], [40.0, 40.0, 5.0]]);
+    assert_eq!(sole_axis_pick(pattern)["target"]["kind"], "sketch_entity");
     assert_eq!(angular(&ir, pattern), (2.0, std::f64::consts::PI, false));
     assert!(feature(&ir, "C-Pattern1")["unstated"].is_null());
 }
@@ -264,6 +272,7 @@ fn a_circular_pattern_over_a_negative_angle_turns_about_the_reversed_axis() {
         "{codes:?}"
     );
     let pattern = circular_pattern(&ir);
+    assert_eq!(sole_axis_pick(pattern)["target"]["kind"], "datum");
     let [direction, origin] = axis(pattern);
     assert_near(
         [direction, [origin[0], origin[1], 0.0]],

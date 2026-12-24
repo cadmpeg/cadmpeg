@@ -357,9 +357,9 @@ fn axis(stated: &Stated) -> &Construction<kinds::Axis> {
     &layout.axis
 }
 
-/// Entity kinds 6, 9 and 11 supply their own axis, and kind 7 is an axis. The
-/// record of the selection names the pick, and a pick that resolves to no
-/// entity stays native under a loss.
+/// Entity kinds 6, 9 and 11 supply their own axis, and kind 7 is an axis. A
+/// selection that names no entity of the design is a native pick of its record
+/// under a loss, beside the stored line.
 #[test]
 fn a_stored_axis_line_names_its_selection() {
     for (kind, relation) in [
@@ -407,4 +407,82 @@ fn a_face_with_another_axis_is_not_the_axis_selection() {
             UnitVector3::Z_AXIS
         );
     }
+}
+
+/// The pick of the axis of a pattern about the line along Z through `x` cm,
+/// whose selection operand names `identity` and `curve`, with the scope of a
+/// work axis, one origin and one sketch line in the design.
+fn named_axis(x: f64, z: f64, identity: u64, curve: Option<u64>) -> Stated {
+    use crate::records::feature::patterns::{DesignCircularPatternAxis, DesignPatternAxisEntity};
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    let located = |value| Located { value, offset: 0 };
+    let mut scope = circular_with(3, 1.5, Some((false, Vec::new())), false);
+    let construction = scope.circular_pattern_construction_mut().unwrap();
+    construction.axis_entity = Some(DesignPatternAxisEntity {
+        identity: located(identity),
+        curve: curve.map(located),
+        curve_secondary: None,
+    });
+    construction.axis = DesignCircularPatternAxis::inline(
+        crate::test_support::reals([x, 0.0, 0.0]),
+        0,
+        [0.0, 0.0, z],
+        0,
+        Some(7),
+    )
+    .unwrap();
+    let mut document = Document::new([scope, scope_at(DesignFeatureKind::WorkAxis, 459)])
+        .groups([group(0, 100, &[101], DesignOperandRole::BODIES_B)]);
+    document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
+    document
+        .records
+        .design_types
+        .push(component_row("f3d:Design/MetaStream.dat", [1]));
+    let (native, line) = super::split_compact_selection::sketch_line(494, 120, "axis");
+    document.records.sketch_curve_identities.push(native);
+    document.sketches.entities.push(line);
+    document.stated()
+}
+
+#[test]
+fn an_axis_selection_picks_the_origin_axis_the_work_axis_or_the_sketch_curve() {
+    use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+    let origin = || PickTarget::Principal {
+        entity: PrincipalEntity::ZAxis,
+        container: None,
+    };
+    let curve = SketchEntityId::mint("synthetic:test:sketch-entity#axis").unwrap();
+    for (x, z, identity, curve, target, reversed) in [
+        (0.0, 2.0, 42, None, origin(), None),
+        (0.0, -2.0, 42, None, origin(), Some(true)),
+        (
+            1.0,
+            1.0,
+            458,
+            None,
+            datum(&scope_at(DesignFeatureKind::WorkAxis, 459)),
+            None,
+        ),
+        (
+            1.0,
+            1.0,
+            494,
+            Some(120),
+            PickTarget::SketchEntity(curve),
+            None,
+        ),
+    ] {
+        let stated = named_axis(x, z, identity, curve);
+        let input = &axis(&stated).inputs[0];
+        assert_eq!(picks(reference(input))[0].target, target);
+        assert_eq!(names(reference(input)), [14]);
+        assert_eq!(input.reversed, reversed);
+        assert!(!stated.native("layout"));
+        assert!(stated.complete());
+    }
+    // Identity 41 is the origin Y axis, which is not the stored line, and no
+    // record of the design has identity 700.
+    assert!(named_axis(0.0, 2.0, 41, None).lost("the selection of the axis"));
+    assert!(named_axis(1.0, 1.0, 700, None).native("layout"));
 }
