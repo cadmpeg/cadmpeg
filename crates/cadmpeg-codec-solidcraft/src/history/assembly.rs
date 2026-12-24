@@ -643,8 +643,8 @@ impl super::Walk<'_, '_> {
             outcome
                 .losses
                 .push(SolidcraftLossCode::AssemblyJointLimitsUnread.note(format!(
-                    "{limits_unread} joints have a limit that is no range from a minimum to a \
-                     maximum, so they are stated without it"
+                    "{limits_unread} joints have a limit that is no range of two numbers, so \
+                     they are stated without it"
                 )));
         }
         if unresolved > 0 {
