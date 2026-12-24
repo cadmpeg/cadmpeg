@@ -2358,11 +2358,11 @@ as a void, and reports
 `topology.region-shell-order-assumed`.
 
 CADIR export decision: a face whose every loop is one edge used forward and
-reversed, where the two coedges carry equal pcurves on one parameter range,
-encloses no (u, v) area. An `ADVANCED_FACE` with that bound is not a valid
-face, so the writer omits the face with `topology.face-zero-area-omitted`, and a
-shell whose every face is such a face with it. Neither counts as lost shell or
-region topology.
+reversed, where the two coedges carry equal pcurves over one parameter interval,
+each in its own direction, encloses no (u, v) area. An `ADVANCED_FACE` with that
+bound is not a valid face, so the writer omits the face with
+`topology.face-zero-area-omitted`, and a shell whose every face is such a face
+with it. Neither counts as lost shell or region topology.
 The face stays in the IR. A seam loop whose two pcurves differ, such as a
 full turn of a cylinder, keeps its face.
 

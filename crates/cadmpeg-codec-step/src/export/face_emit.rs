@@ -1471,7 +1471,12 @@ fn encloses_no_area(tables: &ModelTables<'_>, face: &Face) -> bool {
         else {
             return false;
         };
-        if first_use.parameter_range != second_use.parameter_range {
+        // Each use states the interval in its own direction.
+        if first_use.parameter_range
+            != second_use
+                .parameter_range
+                .map(DirectedParameterRange::reversed)
+        {
             return false;
         }
         let (Some(first_curve), Some(second_curve)) = (
