@@ -386,6 +386,14 @@ pub(crate) fn project_with_states(
             ..Projected::default()
         });
     }
+    if history {
+        image::names(
+            &mut stored,
+            &records.design_canvas_images,
+            &records.design_decal_images,
+            losses,
+        );
+    }
     let documents = timeline::project(
         ctx,
         &stored,
@@ -826,6 +834,13 @@ pub(crate) fn project_with_states(
             ));
         }
     }
+    place::names(
+        &mut projected_features,
+        &ir.model.occurrences,
+        &ir.model.product_definitions,
+        records,
+        losses,
+    );
     ir.design.features.extend(projected_features);
     losses.extend(joint::unbound(scope_joints, &ir.design.features));
     grounded::state(ir, records, losses);
@@ -1363,6 +1378,13 @@ fn joint_inputs<'a>(
             Some((
                 scope.id.as_str(),
                 joint::Source {
+                    owner: owning_definition(&model.product_definitions, scope).and_then(|owner| {
+                        model
+                            .product_definitions
+                            .iter()
+                            .map(|definition| &definition.id)
+                            .find(|definition| **definition == owner)
+                    }),
                     as_built: !group
                         && scope.kind()
                             == crate::records::feature::scope::DesignFeatureKind::AsBuilt,
