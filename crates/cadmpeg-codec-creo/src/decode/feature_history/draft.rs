@@ -188,7 +188,7 @@ pub(super) fn linear_extrusion_extent_and_direction(
         generated_extrusion_travel(scan, ir, source_carriers, feature_id, definition, placement)?;
     Ok(travel.and_then(|travel| match travel {
         GeneratedTravel::Interval { span, normal } => extrusion_extent(span, normal)
-            .map(|(extent, direction)| ((Some(extent), direction), true)),
+            .map(|(extent, direction)| ((Some(extent), direction), span.meets_section())),
         GeneratedTravel::Extent {
             extent,
             direction,

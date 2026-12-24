@@ -5170,11 +5170,16 @@ When both identifiers materialize as plane surfaces owned by the feature,
 complete, distinct, parallel equations make the class-204 plane the
 section-plane equation; the class-203 plane is the opposite sweep cap.
 
-A blind extent read from this cap pair is measured from the section plane when
-the section normal and the travel follow one model axis, the class-204 cap's
-stored envelope is constant along that axis, and its station equals the station
-of the `gsec3d` section origin. Otherwise the pair states direction and extent
-and leaves the start unstated.
+A section that another record places does not have to have the class-204 cap on
+its plane: an extrusion on both sides of its section has one cap on each side.
+The caps are in model coordinates, so the signed distance of the class-204 cap from the `gsec3d`
+section origin along the section normal, together with the extent, gives the
+interval of the extrusion about the section plane. The distance comes from the
+stored envelope of the cap when that is constant along the travel, and otherwise
+from its plane equation. When the section plane is outside both caps, the start
+of the extrusion is unstated, and the solid still lies between the caps. When the
+section has no placement, or its normal is not parallel to the travel, the pair
+states direction and extent only.
 
 A material creation recipe and its stored feature class must agree: `prot`
 requires class 917, and `cut` requires class 916. A present current modeling

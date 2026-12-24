@@ -11,8 +11,16 @@ fn extrusion_span_admits_a_finite_interval_that_contains_the_section() {
     assert!(ExtrusionSpan::new(-3.0, 0.0).is_some());
 
     assert!(ExtrusionSpan::new(0.0, 0.0).is_none());
-    assert!(ExtrusionSpan::new(1.0, 2.0).is_none());
-    assert!(ExtrusionSpan::new(-2.0, -1.0).is_none());
+    for (lower, upper, meets_section) in [
+        (-1.5, 2.0, true),
+        (0.0, 3.0, true),
+        (-3.0, 0.0, true),
+        (1.0, 2.0, false),
+        (-2.0, -1.0, false),
+    ] {
+        let span = ExtrusionSpan::new(lower, upper).expect("interval of finite length");
+        assert_eq!(span.meets_section(), meets_section, "{lower} to {upper}");
+    }
     assert!(ExtrusionSpan::new(2.0, -1.0).is_none());
     assert!(ExtrusionSpan::new(f64::NAN, 1.0).is_none());
     assert!(ExtrusionSpan::new(-1.0, f64::NAN).is_none());

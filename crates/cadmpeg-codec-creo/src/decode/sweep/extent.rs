@@ -5,7 +5,7 @@ use super::super::holes::placement::ExtrusionSpan;
 use super::super::holes::sweep::{extrusion_extent_and_direction, extrusion_span};
 use super::planes::{
     feature_plane_equations, generated_arc_cylinder_extent, generated_cap_plane_extent,
-    start_cap_lies_on_section,
+    start_cap_point,
 };
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
@@ -1051,9 +1051,32 @@ pub(in super::super) enum SectionPlacement<'a> {
     Ambiguous,
 }
 
+/// The interval between two caps along the section normal of `transform`, from a
+/// point of the `start` cap and the travel to the end cap.
+fn cap_interval(
+    transform: &crate::placement::FeatureSectionTransform,
+    start: [f64; 3],
+    direction: [f64; 3],
+    length: f64,
+) -> Option<ExtrusionSpan> {
+    let normal = normalize(transform.normal())?;
+    let travel = directed_blind_extrusion_span(normal, direction, length)?;
+    let [start, section] = [start, transform.origin()].map(|point| dot(point, normal));
+    let tolerance = EPS_SWEEP_EXTENT_GEOMETRY * start.abs().max(section.abs()).max(length).max(1.0);
+    let [lower, upper] = [travel.lower(), travel.upper()].map(|offset| {
+        let offset = start - section + offset;
+        if offset.abs() <= tolerance {
+            0.0
+        } else {
+            offset
+        }
+    });
+    ExtrusionSpan::new(lower, upper)
+}
+
 /// What the generated surfaces of a linear extrusion prove about its travel.
 pub(in super::super) enum GeneratedTravel {
-    /// The interval about the section plane along the section normal.
+    /// The interval along the section normal, measured from the section plane.
     Interval {
         span: ExtrusionSpan,
         normal: [f64; 3],
@@ -1072,7 +1095,8 @@ pub(in super::super) enum GeneratedTravel {
 /// Reads the travel of a linear extrusion from its generated surfaces.
 ///
 /// The first proof that gives an extent decides: arc cylinders of the placed
-/// section, planes normal to it, the ordered caps, then bounded cylinder or
+/// section, the ordered caps where they give its distance from the start cap,
+/// planes normal to it, the ordered caps alone, then bounded cylinder or
 /// translated spline sides. Caps can prove a direction without an extent. An
 /// extent of a later proof must follow that direction.
 pub(in super::super) fn generated_extrusion_travel(
@@ -1093,27 +1117,32 @@ pub(in super::super) fn generated_extrusion_travel(
                 from_section: true,
             }));
         }
+    }
+    let caps = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
+    if let SectionPlacement::Placed(transform) = placement {
         let normal = transform.normal();
-        if let Some(span) =
-            feature_plane_equations(scan, ir, source_carriers, feature_id).and_then(|planes| {
-                extrusion_span(
-                    transform.origin(),
-                    normal,
-                    planes.into_iter().map(|plane| (plane.origin, plane.normal)),
-                )
-            })
-        {
+        if let Some((Some(ExtrudeExtent::OneSided(length)), direction)) = caps {
+            let start = start_cap_point(scan, ir, source_carriers, feature_id, direction)?;
+            let span =
+                start.and_then(|start| cap_interval(transform, start, direction, length.get()));
+            if let Some(span) = span {
+                return Ok(Some(GeneratedTravel::Interval { span, normal }));
+            }
+        }
+        let planes =
+            definition.and_then(|_| feature_plane_equations(scan, ir, source_carriers, feature_id));
+        if let Some(span) = planes.and_then(|planes| {
+            let planes = planes.into_iter().map(|plane| (plane.origin, plane.normal));
+            extrusion_span(transform.origin(), normal, planes)
+        }) {
             return Ok(Some(GeneratedTravel::Interval { span, normal }));
         }
     }
-    let caps = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
     if let Some((Some(extent), direction)) = caps {
-        let from_section = matches!(placement, SectionPlacement::Placed(transform)
-            if start_cap_lies_on_section(scan, feature_id, transform, direction));
         return Ok(Some(GeneratedTravel::Extent {
             extent,
             direction,
-            from_section,
+            from_section: false,
         }));
     }
     let sides = match placement {
