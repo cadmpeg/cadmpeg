@@ -408,6 +408,189 @@ fn an_edit_of_a_curve_that_wraps_its_source_writes_the_solved_block() {
     }
 }
 
+/// The surface-related prefix of a context-first intcurve (`asm.md` §6.3).
+/// With `bare_interval`, the poles of the second parameter curve and the
+/// interval after it also read as the two poles of a 3D curve.
+fn surface_related_prefix(name: &str, int_width: RefWidth, bare_interval: bool) -> Vec<u8> {
+    let mut scope = vec![0x0f];
+    push_ident(&mut scope, name);
+    for _ in 0..2 {
+        push_ident(&mut scope, "spline");
+        scope.extend_from_slice(&surface_block(int_width));
+    }
+    for _ in 0..2 {
+        scope.extend_from_slice(&pcurve_block(int_width));
+    }
+    for bound in [-2.0, 3.0] {
+        if !bare_interval {
+            scope.push(0x0a);
+        }
+        push_f64(&mut scope, bound);
+    }
+    for _ in 0..3 {
+        put_int(&mut scope, int_width, 0x04, 0);
+    }
+    scope
+}
+
+/// `docs/formats/asm.md` §6.3 stores the solved curve and its fit tolerance
+/// after the supports, the parameter curves and the source curve of a
+/// context-first construction.
+#[test]
+fn a_context_first_curve_reads_and_writes_the_block_after_its_source() {
+    const FIT: f64 = 0.001;
+    for int_width in [RefWidth::Four, RefWidth::Eight] {
+        let source = curve_block_with_endpoint(int_width, [3.0, 0.0, 0.0]);
+        let solved = curve_block_with_endpoint(int_width, [5.0, 0.0, 0.0]);
+        for bare_interval in [false, true] {
+            let prefix = |name| surface_related_prefix(name, int_width, bare_interval);
+            let mut surface_offset = prefix("off_surf_int_cur");
+            surface_offset.push(0x0a);
+            for bound in [-1.0, 1.0, -2.0, 2.0] {
+                push_f64(&mut surface_offset, bound);
+            }
+            surface_offset.extend_from_slice(&source);
+            for value in [0.125, 3.0, 0.5, 0.25, 1.5] {
+                push_f64(&mut surface_offset, value);
+            }
+            let mut projection = prefix("proj_int_cur");
+            projection.push(0x0a);
+            projection.extend_from_slice(&source);
+            projection.push(0x0b);
+            for bound in [-1.0, 1.0] {
+                push_f64(&mut projection, bound);
+            }
+            push_string(&mut projection, "surf1");
+            let mut two_sided = prefix("off_int_cur");
+            two_sided.push(0x0a);
+            for offset in [-0.2, 0.4] {
+                push_f64(&mut two_sided, offset);
+            }
+
+            for before in [
+                surface_offset,
+                projection,
+                two_sided,
+                prefix("surf_int_cur"),
+            ] {
+                let record_with = |curve: &[u8], fit: f64| {
+                    let mut scope = before.clone();
+                    scope.extend_from_slice(curve);
+                    push_f64(&mut scope, fit);
+                    scope.push(0x10);
+                    framed_record("intcurve", &scope, int_width)
+                };
+                let (mut bytes, records) = record_with(&solved, FIT);
+                assert_eq!(curve_cache(&records[0].tokens), decode_curve_cache(&solved));
+
+                let edits = crate::edit::AsmEditSet::from_framed(records.clone(), int_width);
+                let moved_block = curve_block_with_endpoint(int_width, [6.0, 0.0, 0.0]);
+                let moved = decode_curve_cache(&moved_block).expect("the moved curve");
+                edits
+                    .patch_nurbs_curve(
+                        &mut bytes,
+                        &records[0],
+                        crate::edit::NurbsCurveEdit {
+                            curve: &moved,
+                            periodic: None,
+                        },
+                        crate::edit::CacheTarget::Solved,
+                    )
+                    .expect("patch the curve");
+                edits
+                    .patch_procedural_curve_fit(&mut bytes, &records[0], 0.02)
+                    .expect("patch the fit");
+                assert_eq!(bytes, record_with(&moved_block, 0.002).0);
+            }
+        }
+    }
+}
+
+/// `docs/formats/asm.md` §6.3: a cache-first construction stores its solved
+/// shape before its supports and source shapes, with or without the revision
+/// and the form enum of the later layouts.
+#[test]
+fn a_cache_first_construction_reads_the_block_that_opens_it() {
+    for int_width in [RefWidth::Four, RefWidth::Eight] {
+        for (revision, form) in [(None, false), (None, true), (Some(23_100), true)] {
+            let scope_with = |name: &str, solved: &[u8], source: &[u8]| {
+                let mut scope = vec![0x0f];
+                push_ident(&mut scope, name);
+                if let Some(revision) = revision {
+                    put_int(&mut scope, int_width, 0x04, revision);
+                }
+                if form {
+                    put_int(&mut scope, int_width, 0x15, 0);
+                }
+                scope.extend_from_slice(solved);
+                push_f64(&mut scope, 0.001);
+                push_ident(&mut scope, "spline");
+                scope.extend_from_slice(source);
+                scope.push(0x10);
+                lex_test_span(&scope, int_width).expect("valid single-record byte fixture")
+            };
+            let curve = curve_block_with_endpoint(int_width, [5.0, 0.0, 0.0]);
+            let source = curve_block_with_endpoint(int_width, [3.0, 0.0, 0.0]);
+            for name in ["int_int_cur", "off_surf_int_cur", "unknown_int_cur"] {
+                assert_eq!(
+                    curve_cache(&scope_with(name, &curve, &source)),
+                    decode_curve_cache(&curve)
+                );
+            }
+            let surface = surface_block_with_x_offset(int_width, 5.0);
+            let support = surface_block_with_x_offset(int_width, 9.0);
+            for name in ["comp_spl_sur", "cl_loft_spl_sur", "unknown_spl_sur"] {
+                assert_eq!(
+                    surface_cache(&scope_with(name, &surface, &support)),
+                    decode_surface_cache(&surface)
+                );
+            }
+        }
+    }
+}
+
+/// `docs/formats/asm.md` §6.3: only form zero of the cache-first context
+/// stores a solved curve. The base curve of the construction is not one.
+#[test]
+fn a_cache_first_curve_without_a_solved_form_states_no_cache() {
+    for int_width in [RefWidth::Four, RefWidth::Eight] {
+        let mut scope = vec![0x0f];
+        push_ident(&mut scope, "off_surf_int_cur");
+        put_int(&mut scope, int_width, 0x04, 23_100);
+        put_int(&mut scope, int_width, 0x15, 2);
+        for bound in [0.0, 1.0] {
+            scope.push(0x0a);
+            push_f64(&mut scope, bound);
+        }
+        put_int(&mut scope, int_width, 0x15, 0);
+        scope.extend_from_slice(&curve_block(int_width));
+        scope.push(0x10);
+        let tokens = lex_test_span(&scope, int_width).expect("valid single-record byte fixture");
+        assert_eq!(curve_cache(&tokens), None);
+    }
+}
+
+/// `docs/formats/asm.md` §6.6: the final surface block of a construction that
+/// stores its supports first is the face surface, also in a nested scope.
+#[test]
+fn a_nested_construction_reads_the_surface_after_its_supports() {
+    for int_width in [RefWidth::Four, RefWidth::Eight] {
+        let solved = surface_block_with_x_offset(int_width, 5.0);
+        let mut nested = vec![0x0f];
+        push_ident(&mut nested, "off_spl_sur");
+        push_ident(&mut nested, "spline");
+        nested.extend_from_slice(&surface_block_with_x_offset(int_width, 9.0));
+        push_f64(&mut nested, 0.25);
+        nested.extend_from_slice(&solved);
+        push_f64(&mut nested, 0.001);
+        nested.push(0x10);
+        let tokens = lex_test_span(&nested, int_width).expect("valid single-record byte fixture");
+        let (surface, _) =
+            crate::nurbs::core::solved_surface_block(&tokens).expect("the solved surface");
+        assert_eq!(Some(surface), decode_surface_cache(&solved));
+    }
+}
+
 /// A scope `name` that holds a nested `support` scope with `nested`, and then
 /// `owned`.
 fn scope_with_nested_support(name: &str, nested: &[u8], owned: &[u8]) -> Vec<u8> {

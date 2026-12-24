@@ -170,26 +170,48 @@ fn located_curve_block(toks: &[Token], marker_pos: usize) -> Option<CurveBlock> 
     })
 }
 
-/// The name of the construction that opens `scope`.
-fn scope_name(scope: &[Token]) -> Option<&str> {
-    match scope {
-        [Token::SubtypeOpen, Token::Ident(name) | Token::SubIdent(name), ..] => Some(name.as_str()),
-        _ => None,
+/// The fields between the name of a construction scope and its first other
+/// field. They state the form of the layout, and with it the place of the
+/// solved shape (`asm.md` §6.3).
+struct Opening<'a> {
+    name: &'a str,
+    /// A serializer revision follows the name.
+    revision: bool,
+    /// A cache-form enum follows the name or the revision.
+    form: bool,
+    /// The B-spline marker, when a block comes next.
+    block: Option<usize>,
+}
+
+impl<'a> Opening<'a> {
+    /// `None` when `scope` names no construction.
+    fn read(scope: &'a [Token]) -> Option<Self> {
+        let [Token::SubtypeOpen, Token::Ident(name) | Token::SubIdent(name), fields @ ..] = scope
+        else {
+            return None;
+        };
+        let revision = matches!(fields.first(), Some(Token::Long(revision)) if *revision > 0);
+        let form = matches!(fields.get(usize::from(revision)), Some(Token::Enum(_)));
+        let next = 2 + usize::from(revision) + usize::from(form);
+        Some(Self {
+            name: name.as_str(),
+            revision,
+            form,
+            block: toks::marker_at(scope, next).map(|_| next),
+        })
     }
 }
 
-/// The block of `scope` that is the solved surface itself: the first valid one
-/// of a `comp_spl_sur`, which stores its component surfaces after it
-/// (`asm.md` §6.3), and the last valid one of every other scope, which stores
-/// its support surfaces before it.
+/// The block of `scope` that is the solved surface itself: the surface that
+/// opens the construction, before its components and supports, and the last
+/// valid one of a scope that opens with another field.
 fn located_solved_surface(scope: &[Token]) -> Option<SurfaceBlock> {
-    let mut markers = toks::owned_marker_positions(scope)?.into_iter();
+    let markers = toks::owned_marker_positions(scope)?;
     let decode = |marker| located_surface_block(scope, marker);
-    if scope_name(scope) == Some("comp_spl_sur") {
-        markers.find_map(decode)
-    } else {
-        markers.rev().find_map(decode)
-    }
+    Opening::read(scope)
+        .and_then(|opening| opening.block)
+        .and_then(decode)
+        .or_else(|| markers.into_iter().rev().find_map(decode))
 }
 
 /// The solved surface of `scope`, and the token index just past its block.
@@ -197,21 +219,31 @@ pub(super) fn solved_surface_block(scope: &[Token]) -> Option<(NurbsSurface, usi
     located_solved_surface(scope).map(|block| (block.surface, block.controls.end))
 }
 
-/// The block of `scope` that is the solved curve itself: the last valid one of
-/// a construction that stores its source curves before it (`asm.md` §6.3), and
-/// the first valid one of every other scope.
+/// The block of `scope` that is the solved curve itself. A cache-first
+/// construction opens with it, or stores none under another cache form. Every
+/// other construction stores it after its supports and source curves, as the
+/// last block. A `subset_int_cur` without a revision opens with its parent
+/// curve.
 fn located_solved_curve(scope: &[Token]) -> Option<CurveBlock> {
     let mut markers = toks::owned_marker_positions(scope)?.into_iter();
     let decode = |marker| located_curve_block(scope, marker);
-    if matches!(
-        scope_name(scope),
-        Some(
-            "offset_int_cur" | "offsetintcur" | "subset_int_cur" | "subsetintcur" | "comp_int_cur"
-        )
-    ) {
-        markers.rev().find_map(decode)
-    } else {
-        markers.find_map(decode)
+    match Opening::read(scope) {
+        None => markers.find_map(decode),
+        Some(Opening {
+            name: "subset_int_cur" | "subsetintcur",
+            revision: false,
+            ..
+        }) => markers.rev().find_map(decode),
+        Some(Opening {
+            block: Some(marker),
+            ..
+        }) => decode(marker),
+        Some(Opening {
+            revision: true,
+            form: true,
+            ..
+        }) => None,
+        Some(_) => markers.rev().find_map(decode),
     }
 }
 
