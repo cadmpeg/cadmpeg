@@ -38,10 +38,20 @@ const CLASSES: &[&str] = &[
     "CLSID_JParallel2d",
     "CLSID_JColinear2d",
     "CLSID_JFix2d",
+    "CLSID_JSymmetric2d",
     "CLSID_JFilletCns2d",
     "CLSID_JOffsetCns2d",
     "CLSID_JDim",
     "CLSID_JHole2d",
+    "CLSID_JEllipArc2d",
+    "CLSID_JPoint2d",
+    "Concentric Constraint",
+    "Equal Constraint",
+    "Parallel Constraint",
+    "Tangent Constraint",
+    "KeyPoint Constraint",
+    "Horizontal Constraint",
+    "Vertical Constraint",
 ];
 
 fn form(name: &str) -> u16 {
@@ -823,5 +833,146 @@ fn fillet_and_offset_disagreements_and_hole_start_selector_are_classified() {
             "1 profile member(s) of class CLSID_JKeyPoint2d are not read: unsupported keypoint \
              selector"
         ]
+    );
+}
+
+#[test]
+fn symmetric_constraint_emits_for_lines_circles_and_arcs_and_checks_reflection() {
+    let sym = |axis: u32, a: u32, b: u32, selector: u32| {
+        let mut rec = vec![0_u8; 26 - 8];
+        put_u32(&mut rec, 8, axis);
+        put_u32(&mut rec, 12, a);
+        put_u32(&mut rec, 16, b);
+        put_u32(&mut rec, 22, selector);
+        rec
+    };
+    let doc = build_doc(
+        &[
+            200, 201, 202, 203, 204, 205, 206, 207, 300, 301, 302, 303, 304,
+        ],
+        vec![
+            (200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.0, 0.02)),
+            (201, "CLSID_JLine2d", line_body(0.005, 0.0, 0.01, 0.01)),
+            (202, "CLSID_JLine2d", line_body(-0.005, 0.0, -0.01, 0.01)),
+            (203, "CLSID_JCircle2d", circle_body(0.01, 0.01, 0.003)),
+            (204, "CLSID_JCircle2d", circle_body(-0.01, 0.01, 0.003)),
+            (
+                205,
+                "CLSID_JArc2d",
+                arc_body(0.01, 0.0, 0.005, 0, FRAC_PI_2, 0.0),
+            ),
+            (
+                206,
+                "CLSID_JArc2d",
+                arc_body(-0.01, 0.0, 0.005, 1, FRAC_PI_2, std::f64::consts::PI),
+            ),
+            (207, "CLSID_JLine2d", line_body(-0.006, 0.0, -0.01, 0.01)),
+            (300, "CLSID_JSymmetric2d", sym(200, 201, 202, 0x0)),
+            (301, "CLSID_JSymmetric2d", sym(200, 203, 204, 0x4)),
+            (302, "CLSID_JSymmetric2d", sym(200, 205, 206, 0x4)),
+            (303, "CLSID_JSymmetric2d", sym(200, 201, 207, 0x0)),
+            (304, "CLSID_JSymmetric2d", sym(200, 203, 204, 0x6)),
+        ],
+    );
+    let result = decode(doc);
+    assert_checks(&result);
+    let syms = result
+        .ir()
+        .design
+        .sketch_constraints
+        .iter()
+        .filter(|c| matches!(c.relation, SketchRelation::Symmetric { .. }))
+        .count();
+    assert_eq!(syms, 3);
+    assert_eq!(
+        messages(&result, "sketch.relation-disagrees"),
+        vec![
+            "1 profile member(s) of class CLSID_JSymmetric2d disagree with the saved sketch \
+             geometry: operands are not symmetric about axis"
+        ]
+    );
+    assert_eq!(
+        messages(&result, "sketch.relations-unread"),
+        vec![
+            "1 profile member(s) of class CLSID_JSymmetric2d are not read: unsupported symmetry \
+             selector"
+        ]
+    );
+}
+
+#[test]
+fn ellip_arc_2d_and_point_2d_decode_without_errors() {
+    let mut ell_arc = vec![0_u8; 71 - 8];
+    for (i, val) in [0.01_f64, 0.02, 0.004, 0.0, 0.5].into_iter().enumerate() {
+        ell_arc[2 + i * 8..10 + i * 8].copy_from_slice(&val.to_le_bytes());
+    }
+    ell_arc[50 - 8] = 1;
+    put_f64(&mut ell_arc, 51, 0.0);
+    put_f64(&mut ell_arc, 59, FRAC_PI_2);
+    put_u32(&mut ell_arc, 67, 0x8000_0001);
+
+    let mut pt = vec![0_u8; 30 - 8];
+    put_f64(&mut pt, 10, 0.003);
+    put_f64(&mut pt, 18, -0.004);
+    put_u32(&mut pt, 26, 0x8000_0001);
+
+    let doc = build_doc(
+        &[200, 201],
+        vec![
+            (200, "CLSID_JEllipArc2d", ell_arc),
+            (201, "CLSID_JPoint2d", pt),
+        ],
+    );
+    let result = decode(doc);
+    assert_checks(&result);
+    let entities = &result.ir().design.sketch_entities;
+    assert_eq!(entities.len(), 2);
+    assert!(entities.iter().any(|e| matches!(
+        e.definition.solved_curve(),
+        Some(PlanarCurve::Ellipse { range: Some(_), .. })
+    )));
+    assert!(entities
+        .iter()
+        .any(|e| matches!(e.definition.solved_curve(), Some(PlanarCurve::Point(_)))));
+    assert_eq!(messages(&result, "sketch.elliptical-arc-assumed").len(), 1);
+    assert!(messages(&result, "sketch.relations-unread").is_empty());
+}
+
+#[test]
+fn older_named_constraint_classes_decode_at_current_lengths_only() {
+    let mut horiz = vec![0_u8; 38 - 8];
+    put_u32(&mut horiz, 8, 200);
+    put_f64(&mut horiz, 22, 1.0);
+    put_f64(&mut horiz, 30, 0.0);
+    let mut short_vert = vec![0_u8; 18 - 8];
+    put_u32(&mut short_vert, 8, 201);
+    let mut eq = vec![0_u8; 22 - 8];
+    put_u32(&mut eq, 8, 200);
+    put_u32(&mut eq, 12, 202);
+    let mut kp = vec![0_u8; 46 - 8];
+    put_u32(&mut kp, 8, 200);
+    put_u32(&mut kp, 12, 201);
+    put_u32(&mut kp, 34, 0x2);
+    put_u32(&mut kp, 42, 0x1);
+
+    let doc = build_doc(
+        &[200, 201, 202, 300, 301, 302, 303],
+        vec![
+            (200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.01, 0.0)),
+            (201, "CLSID_JLine2d", line_body(0.01, 0.0, 0.01, 0.01)),
+            (202, "CLSID_JLine2d", line_body(0.0, 0.02, 0.01, 0.02)),
+            (300, "Horizontal Constraint", horiz),
+            (301, "Vertical Constraint", short_vert),
+            (302, "Equal Constraint", eq),
+            (303, "KeyPoint Constraint", kp),
+        ],
+    );
+    let result = decode(doc);
+    assert_checks(&result);
+    assert_eq!(result.ir().design.sketch_constraints.len(), 3);
+    assert!(!messages(&result, "feature.legacy-operands-assumed").is_empty());
+    assert_eq!(
+        messages(&result, "sketch.relations-unread"),
+        vec!["1 profile member(s) of class CLSID_JVert2d are not read: unexpected record length"]
     );
 }

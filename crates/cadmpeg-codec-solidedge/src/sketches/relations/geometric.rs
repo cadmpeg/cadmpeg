@@ -16,7 +16,9 @@ use super::{
     aligned_to_x, constraint_id, constraint_id_indexed, make_constraint, MemberOutcome, PointKind,
     RelationCtx,
 };
-use crate::layout::{fillet_cns_2d, fix_2d, offset_cns_2d, orientation_2d, pair_relation_2d};
+use crate::layout::{
+    fillet_cns_2d, fix_2d, offset_cns_2d, orientation_2d, pair_relation_2d, symmetric_2d,
+};
 use crate::psm::Object;
 
 const HORIZ_CLASS: &str = "CLSID_JHoriz2d";
@@ -28,8 +30,12 @@ const CONCENTRIC_CLASS: &str = "CLSID_JConcentric2d";
 const PARALLEL_CLASS: &str = "CLSID_JParallel2d";
 const COLINEAR_CLASS: &str = "CLSID_JColinear2d";
 const FIX_CLASS: &str = "CLSID_JFix2d";
+const SYMMETRIC_CLASS: &str = "CLSID_JSymmetric2d";
 const FILLET_CLASS: &str = "CLSID_JFilletCns2d";
 const OFFSET_CLASS: &str = "CLSID_JOffsetCns2d";
+
+const SYM_SEL_LINE: u32 = 0x0;
+const SYM_SEL_CENTER: u32 = 0x4;
 
 /// Whole-entity selector tail stored at `fix_2d::TAIL` of `CLSID_JFix2d`.
 const FIX_WHOLE_ENTITY: [u8; 18] = [
@@ -63,6 +69,7 @@ pub(super) fn project_member(
         PARALLEL_CLASS => project_pair(rctx, object, PairKind::Parallel)?,
         COLINEAR_CLASS => project_pair(rctx, object, PairKind::Collinear)?,
         FIX_CLASS => project_fix(rctx, object)?,
+        SYMMETRIC_CLASS => project_symmetric(rctx, object)?,
         FILLET_CLASS => project_fillet(rctx, object)?,
         OFFSET_CLASS => project_offset(rctx, object)?,
         _ => return Ok(None),
@@ -237,6 +244,168 @@ fn project_fix(
         rctx.sketch.sketch.clone(),
         SketchRelation::Fixed {
             of: Operand::Entity(id.clone()),
+        },
+    ));
+    Ok(MemberOutcome::Emitted)
+}
+
+fn reflect_across_line(point: (f64, f64), origin: (f64, f64), unit: (f64, f64)) -> (f64, f64) {
+    let vx = point.0 - origin.0;
+    let vy = point.1 - origin.1;
+    let proj = vx * unit.0 + vy * unit.1;
+    let fx = origin.0 + proj * unit.0;
+    let fy = origin.1 + proj * unit.1;
+    (2.0 * fx - point.0, 2.0 * fy - point.1)
+}
+
+fn symmetric_curves(
+    axis: &PlanarCurve,
+    a: &PlanarCurve,
+    b: &PlanarCurve,
+) -> Result<bool, &'static str> {
+    let PlanarCurve::Line { start, end } = axis else {
+        return Err("unsupported operand type");
+    };
+    let (p0, p1) = (start.get(), end.get());
+    let (dx, dy) = (p1.u - p0.u, p1.v - p0.v);
+    let len = dx.hypot(dy);
+    if len <= EPS_DIST_MM {
+        return Err("degenerate symmetry axis");
+    }
+    let origin = (p0.u, p0.v);
+    let unit = (dx / len, dy / len);
+    let close = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).hypot(p.1 - q.1) <= EPS_OFFSET_MM;
+    match (a, b) {
+        (PlanarCurve::Line { start: a0, end: a1 }, PlanarCurve::Line { start: b0, end: b1 }) => {
+            let (a0, a1, b0, b1) = (a0.get(), a1.get(), b0.get(), b1.get());
+            let r0 = reflect_across_line((a0.u, a0.v), origin, unit);
+            let r1 = reflect_across_line((a1.u, a1.v), origin, unit);
+            let direct = close(r0, (b0.u, b0.v)) && close(r1, (b1.u, b1.v));
+            let swapped = close(r0, (b1.u, b1.v)) && close(r1, (b0.u, b0.v));
+            Ok(direct || swapped)
+        }
+        (
+            PlanarCurve::Circle {
+                center: ac,
+                radius: ar,
+            },
+            PlanarCurve::Circle {
+                center: bc,
+                radius: br,
+            },
+        ) => {
+            let (ac, bc) = (ac.get(), bc.get());
+            let rc = reflect_across_line((ac.u, ac.v), origin, unit);
+            Ok(close(rc, (bc.u, bc.v)) && (ar.get() - br.get()).abs() <= EPS_OFFSET_MM)
+        }
+        (
+            PlanarCurve::Arc {
+                center: ac,
+                radius: ar,
+                ..
+            },
+            PlanarCurve::Arc {
+                center: bc,
+                radius: br,
+                ..
+            },
+        ) => {
+            let (ac, bc) = (ac.get(), bc.get());
+            let rc = reflect_across_line((ac.u, ac.v), origin, unit);
+            if !close(rc, (bc.u, bc.v)) || (ar.get() - br.get()).abs() > EPS_OFFSET_MM {
+                return Ok(false);
+            }
+            let (Ok(Some([a0, a1])), Ok(Some([b0, b1]))) = (curve_ends(a), curve_ends(b)) else {
+                return Ok(false);
+            };
+            let r0 = reflect_across_line(a0, origin, unit);
+            let r1 = reflect_across_line(a1, origin, unit);
+            Ok((close(r0, b0) && close(r1, b1)) || (close(r0, b1) && close(r1, b0)))
+        }
+        (PlanarCurve::Ellipse { center: ac, .. }, PlanarCurve::Ellipse { center: bc, .. }) => {
+            let (ac, bc) = (ac.get(), bc.get());
+            let rc = reflect_across_line((ac.u, ac.v), origin, unit);
+            Ok(close(rc, (bc.u, bc.v)))
+        }
+        (PlanarCurve::Point(ap), PlanarCurve::Point(bp)) => {
+            let (ap, bp) = (ap.get(), bp.get());
+            let rp = reflect_across_line((ap.u, ap.v), origin, unit);
+            Ok(close(rp, (bp.u, bp.v)))
+        }
+        _ => Err("unsupported operand type"),
+    }
+}
+
+fn project_symmetric(
+    rctx: &mut RelationCtx<'_, '_>,
+    object: &Object<'_>,
+) -> Result<MemberOutcome, CodecError> {
+    let b = object.bytes;
+    if b.len() != symmetric_2d::LEN {
+        return Ok(MemberOutcome::Unread("unexpected record length"));
+    }
+    let (Some(axis), Some(first), Some(second), Some(selector)) = (
+        View::u32_le_at(b, symmetric_2d::AXIS),
+        View::u32_le_at(b, symmetric_2d::FIRST),
+        View::u32_le_at(b, symmetric_2d::SECOND),
+        View::u32_le_at(b, symmetric_2d::SELECTOR),
+    ) else {
+        return Ok(MemberOutcome::Unread("unexpected record length"));
+    };
+    if b.get(symmetric_2d::SECOND + 4..symmetric_2d::SELECTOR) != Some(&[0, 0]) {
+        return Ok(MemberOutcome::Unread("unexpected record layout"));
+    }
+    if first == second || axis == first || axis == second {
+        return Ok(MemberOutcome::Unread("repeated symmetry operand"));
+    }
+    let (Some((id_ax, c_ax)), Some((id_a, c_a)), Some((id_b, c_b))) = (
+        rctx.sketch.curves.get(&axis),
+        rctx.sketch.curves.get(&first),
+        rctx.sketch.curves.get(&second),
+    ) else {
+        return Ok(MemberOutcome::Unread(
+            rctx.missing_operand_reason(&[axis, first, second]),
+        ));
+    };
+    if !is_line(c_ax) {
+        return Ok(MemberOutcome::Unread("unsupported operand type"));
+    }
+    let selector_ok = match selector {
+        SYM_SEL_LINE => is_line(c_a) && is_line(c_b),
+        SYM_SEL_CENTER => {
+            !is_line(c_a)
+                && !is_line(c_b)
+                && matches!(
+                    (c_a, c_b),
+                    (PlanarCurve::Circle { .. }, PlanarCurve::Circle { .. })
+                        | (PlanarCurve::Arc { .. }, PlanarCurve::Arc { .. })
+                        | (PlanarCurve::Ellipse { .. }, PlanarCurve::Ellipse { .. })
+                        | (PlanarCurve::Point(_), PlanarCurve::Point(_))
+                )
+        }
+        _ => return Ok(MemberOutcome::Unread("unsupported symmetry selector")),
+    };
+    if !selector_ok {
+        return Ok(MemberOutcome::Unread("unsupported operand type"));
+    }
+    match symmetric_curves(c_ax, c_a, c_b) {
+        Ok(true) => {}
+        Ok(false) => {
+            return Ok(MemberOutcome::Disagrees(
+                "operands are not symmetric about axis",
+            ));
+        }
+        Err(reason) => return Ok(MemberOutcome::Unread(reason)),
+    }
+    rctx.ctx
+        .charge_entities(1, "project Solid Edge sketch symmetric constraint")?;
+    rctx.out.constraints.push(make_constraint(
+        constraint_id(rctx.sketch.profile, object.id),
+        rctx.sketch.sketch.clone(),
+        SketchRelation::Symmetric {
+            a: Operand::Entity(id_a.clone()),
+            b: Operand::Entity(id_b.clone()),
+            about: Operand::Entity(id_ax.clone()),
         },
     ));
     Ok(MemberOutcome::Emitted)
