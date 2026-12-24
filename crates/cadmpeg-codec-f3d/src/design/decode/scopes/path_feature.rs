@@ -1223,7 +1223,7 @@ pub(super) fn exact_path_feature_construction(
                                 .iter()
                                 .map(|(_, scalar)| scalar.value_offset)
                                 .collect(),
-                            orientation: sweep_orientation(bytes, op_offset, SweepForm::TwoLane),
+                            orientation: sweep_orientation(bytes, op_offset, SweepForm::Two),
                             profile_scaling: None,
                             solid_flag: None,
                         },
@@ -1241,9 +1241,9 @@ pub(super) fn exact_path_feature_construction(
 /// form stores a scalar-owner reference.
 fn six_lane_form(bytes: &[u8], operation: usize) -> SweepForm {
     if is_short_sweep(bytes, operation).unwrap_or(false) {
-        SweepForm::ShortSixLane
+        SweepForm::ShortSix
     } else {
-        SweepForm::SixLane
+        SweepForm::Six
     }
 }
 
@@ -1274,7 +1274,7 @@ fn is_short_sweep(bytes: &[u8], operation: usize) -> Option<bool> {
 /// result-operation u32 starts at `op_offset`. In the six-lane form the lead
 /// flag, lead word, and zero pair must stand before it.
 fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize, form: SweepForm) -> Option<usize> {
-    let leads = form != SweepForm::SixLane
+    let leads = form != SweepForm::Six
         || (bytes.get(op_offset.checked_add(six_lane_sweep::LEAD_FLAG)?) == Some(&1)
             && View::u32_le_at(bytes, op_offset.checked_add(six_lane_sweep::LEAD_WORD)?)
                 == Some(3)
@@ -1296,9 +1296,9 @@ fn sweep_names_rail(bytes: &[u8], operation: usize, form: SweepForm) -> bool {
             .is_some_and(|at| crate::bytes::local_reference_target(bytes, at, false).is_some())
     };
     match form {
-        SweepForm::TwoLane => false,
-        SweepForm::SixLane => names(six_lane_sweep::RAIL_REFERENCE),
-        SweepForm::ShortSixLane => {
+        SweepForm::Two => false,
+        SweepForm::Six => names(six_lane_sweep::RAIL_REFERENCE),
+        SweepForm::ShortSix => {
             !names(short_sweep::GUIDE_FACE_REFERENCE) && names(short_sweep::RAIL_REFERENCE)
         }
     }
@@ -1314,12 +1314,12 @@ fn sweep_profile_scaling(
     sweep_solid_flag_offset(bytes, operation, form)?;
     sweep_names_rail(bytes, operation, form).then_some(())?;
     let (first, second) = match form {
-        SweepForm::TwoLane => return None,
-        SweepForm::SixLane => (
+        SweepForm::Two => return None,
+        SweepForm::Six => (
             six_lane_sweep::RAIL_SCALING_FIRST,
             six_lane_sweep::RAIL_SCALING_SECOND,
         ),
-        SweepForm::ShortSixLane => (
+        SweepForm::ShortSix => (
             short_sweep::RAIL_SCALING_FIRST,
             short_sweep::RAIL_SCALING_SECOND,
         ),
@@ -1343,15 +1343,15 @@ fn sweep_orientation(
 ) -> Option<path_features::DesignSweepOrientation> {
     use path_features::DesignSweepOrientationKind as Kind;
     let (follow, follow_value) = match form {
-        SweepForm::SixLane => (
+        SweepForm::Six => (
             six_lane_sweep::ORIENTATION_FOLLOW - six_lane_sweep::ORIENTATION,
             six_lane_sweep::ORIENTATION_FOLLOW_VALUE,
         ),
-        SweepForm::ShortSixLane => (
+        SweepForm::ShortSix => (
             short_sweep::ORIENTATION_FOLLOW - short_sweep::ORIENTATION,
             short_sweep::ORIENTATION_FOLLOW_VALUE,
         ),
-        SweepForm::TwoLane => (
+        SweepForm::Two => (
             two_lane_sweep::ORIENTATION_FOLLOW - two_lane_sweep::ORIENTATION,
             two_lane_sweep::ORIENTATION_FOLLOW_VALUE,
         ),

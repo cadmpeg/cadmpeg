@@ -529,19 +529,19 @@ pub(crate) const GUIDE_REFERENCE_GROWTH: usize = 10;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignSweepBodyForm {
     /// Two scalar lanes.
-    TwoLane,
+    Two,
     /// Six scalar lanes, with a u32 after the lead flag.
-    SixLane,
+    Six,
     /// Six scalar lanes, without that u32.
-    ShortSixLane,
+    ShortSix,
 }
 
 impl DesignSweepBodyForm {
     /// The forms of a scope body with `lanes` scalar lanes.
     pub(crate) const fn of_lanes(lanes: usize) -> &'static [Self] {
         match lanes {
-            2 => &[Self::TwoLane],
-            6 => &[Self::SixLane, Self::ShortSixLane],
+            2 => &[Self::Two],
+            6 => &[Self::Six, Self::ShortSix],
             _ => &[],
         }
     }
@@ -552,9 +552,9 @@ impl DesignSweepBodyForm {
             short_six_lane_sweep_controls as short, six_lane_sweep_controls as six,
         };
         match self {
-            Self::TwoLane => None,
-            Self::SixLane => Some(six::SOLID_FLAG),
-            Self::ShortSixLane => Some(short::SOLID_FLAG),
+            Self::Two => None,
+            Self::Six => Some(six::SOLID_FLAG),
+            Self::ShortSix => Some(short::SOLID_FLAG),
         }
     }
 
@@ -566,12 +566,12 @@ impl DesignSweepBodyForm {
             two_lane_sweep_controls as two,
         };
         match (self, kind.follows_rail()) {
-            (Self::TwoLane, false) => Some(two::ORIENTATION),
-            (Self::TwoLane, true) => None,
-            (Self::SixLane, false) => Some(six::ORIENTATION),
-            (Self::SixLane, true) => Some(six::ORIENTATION + GUIDE_REFERENCE_GROWTH),
-            (Self::ShortSixLane, false) => Some(short::ORIENTATION),
-            (Self::ShortSixLane, true) => Some(short::ORIENTATION + GUIDE_REFERENCE_GROWTH),
+            (Self::Two, false) => Some(two::ORIENTATION),
+            (Self::Two, true) => None,
+            (Self::Six, false) => Some(six::ORIENTATION),
+            (Self::Six, true) => Some(six::ORIENTATION + GUIDE_REFERENCE_GROWTH),
+            (Self::ShortSix, false) => Some(short::ORIENTATION),
+            (Self::ShortSix, true) => Some(short::ORIENTATION + GUIDE_REFERENCE_GROWTH),
         }
     }
 }
