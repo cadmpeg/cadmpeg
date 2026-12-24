@@ -99,9 +99,9 @@ fn owned(extrude: Option<DesignScopeOwner>, sketch: Option<DesignScopeOwner>) ->
     document
 }
 
-fn component(name: &str) -> Option<DesignScopeOwner> {
+fn component(name: &str) -> DesignScopeOwner {
     let id = ProductDefinitionId::mint(format!("f3d:model:component#{name}")).unwrap();
-    Some(DesignScopeOwner::Component(id))
+    DesignScopeOwner::Component(id)
 }
 
 #[test]
@@ -113,10 +113,10 @@ fn caps_turn_the_direction_only_in_the_known_component_of_the_sketch() {
         assert_eq!(stated.noted(OPPOSED), !turned);
         turned
     };
-    assert!(turned(owned(component("a"), component("a"))));
-    assert!(!turned(owned(component("a"), component("b"))));
+    assert!(turned(owned(Some(component("a")), Some(component("a")))));
+    assert!(!turned(owned(Some(component("a")), Some(component("b")))));
     // One component holds both scopes without an owner.
-    for owner in [None, component("a")] {
+    for owner in [None, Some(component("a"))] {
         assert!(turned(owned(owner.clone(), None)));
         let mut several = owned(owner, None);
         several.records.design_component_naming_spaces = [4, 9].map(naming_space).to_vec();
