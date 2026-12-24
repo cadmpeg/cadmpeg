@@ -124,20 +124,25 @@ pub(crate) fn decode(
         let mut all_design_bodies_read = true;
         let (mut primary_bodies, mut primary_regions) = (0_usize, 0_usize);
         let mut other_partitions = Vec::new();
-        for (ordinal, entry) in snapshot.entries().iter().enumerate() {
+        let (selected_streams, duplicate_streams) = select_body_streams(&snapshot, &member);
+        for entry in snapshot.entries() {
             let CompoundEntry::Stream(entry) = entry else {
                 continue;
             };
             let Some(path) = member.relative(entry.path()) else {
                 continue;
             };
-            let Some(content) = partition::content(path) else {
-                if partition::is_other(path) {
-                    other_partitions.push(path);
-                }
-                continue;
-            };
-            let primary = content == partition::Content::Primary;
+            if partition::content(path).is_none() && partition::is_other(path) {
+                other_partitions.push(path);
+            }
+        }
+        other_partitions.extend(duplicate_streams);
+        for (ordinal, entry, stream) in selected_streams {
+            let primary = stream.content == partition::Content::Primary;
+            let has_delta = stream.kind == partition::Kind::Partition
+                || member
+                    .stream(&format!("PARASOLID/STREAM{}.D_B", stream.index))
+                    .is_some();
             found = true;
             let source = Source {
                 snapshot: &snapshot,
@@ -145,6 +150,7 @@ pub(crate) fn decode(
                 ordinal,
                 displays: &displays,
                 primary,
+                has_delta,
                 embedded: false,
             };
             match partitions.admit(ctx, &source, &mut ir, &mut body.losses)? {
@@ -169,25 +175,34 @@ pub(crate) fn decode(
         for embedded in embedded::documents(ctx, &member)? {
             let mut keys = std::collections::BTreeMap::new();
             let mut bodies = Vec::new();
-            for (ordinal, entry) in snapshot.entries().iter().enumerate() {
-                let CompoundEntry::Stream(entry) = entry else {
-                    continue;
-                };
-                if !embedded
-                    .streams
-                    .relative(entry.path())
-                    .and_then(partition::content)
-                    .is_some_and(|content| content == partition::Content::Primary)
-                {
+            let (embedded_streams, embedded_dups) =
+                select_body_streams(&snapshot, &embedded.streams);
+            if !embedded_dups.is_empty() {
+                body.losses
+                    .push(SolidEdgeLossCode::PartitionOtherUnread.note(format!(
+                        "{} embedded kernel stream(s) duplicate a partition stream and their \
+                         geometry is not transferred: {}",
+                        embedded_dups.len(),
+                        embedded_dups.join(", ")
+                    )));
+            }
+            for (ordinal, entry, stream) in embedded_streams {
+                if stream.content != partition::Content::Primary {
                     continue;
                 }
                 all_design_bodies_read = false;
+                let has_delta = stream.kind == partition::Kind::Partition
+                    || embedded
+                        .streams
+                        .stream(&format!("PARASOLID/STREAM{}.D_B", stream.index))
+                        .is_some();
                 let source = Source {
                     snapshot: &snapshot,
                     entry,
                     ordinal,
                     displays: &std::collections::BTreeMap::new(),
                     primary: true,
+                    has_delta,
                     embedded: true,
                 };
                 if let Some(admitted) = partitions.admit(ctx, &source, &mut ir, &mut body.losses)? {
@@ -307,25 +322,83 @@ fn bodies_absent(
         format!("the partition stream(s) {}", other_partitions.join(", "))
     };
     format!(
-        "document stores no primary body partition stream and no construction partition \
-         stream; no saved body geometry is available. \
+        "document stores no primary body partition stream, no primary transmit stream, and no \
+         construction partition stream; no saved body geometry is available. \
          It stores {partitions}, {body_entries} body entry(ies) and {} document site(s)",
         member.site_storages()
     )
 }
 
-/// One partition stream to admit.
+/// Select one body stream per `(content, index)` under `member`, preferring
+/// `.P_B` over `.X_B` when both exist. Unselected duplicates return as
+/// document-relative paths so the caller reports them as unread.
+#[allow(clippy::type_complexity)]
+fn select_body_streams<'s, 'a>(
+    snapshot: &'s CompoundSnapshot<'a>,
+    member: &container::DocStreams<'s, 'a>,
+) -> (
+    Vec<(usize, &'s CompoundStreamEntry, partition::Stream<'s>)>,
+    Vec<&'s str>,
+) {
+    let mut chosen: std::collections::BTreeMap<
+        (partition::Content, &'s str),
+        (
+            usize,
+            &'s CompoundStreamEntry,
+            partition::Stream<'s>,
+            &'s str,
+        ),
+    > = std::collections::BTreeMap::new();
+    let mut skipped = Vec::new();
+    for (ordinal, entry) in snapshot.entries().iter().enumerate() {
+        let CompoundEntry::Stream(entry) = entry else {
+            continue;
+        };
+        let Some(path) = member.relative(entry.path()) else {
+            continue;
+        };
+        let Some(stream) = partition::classify(path) else {
+            continue;
+        };
+        let key = (stream.content, stream.index);
+        match chosen.get(&key) {
+            None => {
+                chosen.insert(key, (ordinal, entry, stream, path));
+            }
+            Some(existing)
+                if existing.2.kind == partition::Kind::Transmit
+                    && stream.kind == partition::Kind::Partition =>
+            {
+                skipped.push(existing.3);
+                chosen.insert(key, (ordinal, entry, stream, path));
+            }
+            Some(_) => {
+                skipped.push(path);
+            }
+        }
+    }
+    let mut selected: Vec<_> = chosen
+        .into_values()
+        .map(|(ordinal, entry, stream, _)| (ordinal, entry, stream))
+        .collect();
+    selected.sort_by_key(|(ordinal, _, _)| *ordinal);
+    (selected, skipped)
+}
+
+/// One partition or transmit stream to admit.
 struct Source<'s, 'a> {
     snapshot: &'s CompoundSnapshot<'a>,
     entry: &'s CompoundStreamEntry,
     /// The position of the stream in the directory, which its identities hold.
     ordinal: usize,
-    /// The body entries of the document that holds the partition.
+    /// The body entries of the document that holds the stream.
     displays: &'s std::collections::BTreeMap<u32, parts_lite::Entry>,
-    /// Whether the partition holds the body state of its document, and not
+    /// Whether the stream holds the body state of its document, and not
     /// construction bodies only.
     primary: bool,
-    /// Whether an assembly embeds the document that holds the partition.
+    /// Whether delta selection applies to the stream.
+    has_delta: bool,
+    /// Whether an assembly embeds the document that holds the stream.
     embedded: bool,
 }
 
@@ -373,12 +446,13 @@ impl Partitions {
             ordinal,
             displays,
             primary,
+            has_delta,
             embedded,
         } = *source;
         // The losses of a partition that does not decode leave no body
         // to describe, so they join the report only with the partition.
         let mut partition_losses = Vec::new();
-        if primary {
+        if primary && has_delta {
             partition_losses.push(SolidEdgeLossCode::PrimaryStateAssumed.note(
                 "primary partition supplies the saved body state; delta selection is unresolved",
             ));
