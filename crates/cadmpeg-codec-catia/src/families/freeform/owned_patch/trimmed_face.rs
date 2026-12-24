@@ -687,7 +687,7 @@ where
             let uv = eval::decode::pcurve_uv(EvaluationAdmission::Standard, &pcurve, param)
                 .ok()?
                 .get();
-            let p = support_carrier.evaluate([uv.u, uv.v])?;
+            let p = support_carrier.evaluate(support_carrier.point([uv.u, uv.v]))?;
             Some([p.x, p.y, p.z])
         };
         let curve = fit_edge_with_error(fit_range, eval_3d, 0.00015)

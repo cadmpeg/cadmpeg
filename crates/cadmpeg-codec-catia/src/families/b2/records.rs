@@ -23,7 +23,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::mem::size_of;
 
-use crate::analytic::{periodic_angular_range_is_valid, sphere_angular_ranges_are_valid};
+use crate::analytic::{
+    azimuth_sense, periodic_angular_range_is_valid, sphere_angular_ranges_are_valid,
+};
 use crate::checked::{
     ExactDeviation, ExactHypotUnitVector3, ExactNormUnitVector3, ExactUnitVector3, HypotLength,
     RelaxedDeviation, RelaxedUnitVector2, RelaxedUnitVector3, SquaredLength, UnitFrame3,
@@ -2313,6 +2315,18 @@ pub(crate) struct B2Cone {
     pub(crate) surface: ConeSurface,
 }
 
+impl B2Cone {
+    /// The sign of the stored azimuth about the axis of the surface.
+    pub(in crate::families) fn azimuth_sense(&self) -> f64 {
+        azimuth_sense(self.surface.frame(), Vector3::from(self.t2.get()))
+    }
+
+    /// The height along the axis for each unit of the slant coordinate.
+    pub(in crate::families) fn axial_per_slant(&self) -> f64 {
+        self.surface.half_angle().get().cos()
+    }
+}
+
 /// Axis-and-profile surface of revolution stored in a `b2 03 2d` record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B2Revolution {
@@ -2414,6 +2428,13 @@ pub(crate) struct B2Torus {
     pub(crate) major_scale: PositiveReal,
     /// Scale from minor angle to stored V parameter.
     pub(crate) minor_scale: PositiveReal,
+}
+
+impl B2Torus {
+    /// The sign of the stored major angle about the axis of the surface.
+    pub(in crate::families) fn azimuth_sense(&self) -> f64 {
+        azimuth_sense(&self.frame.into(), Vector3::from(self.direction_y.get()))
+    }
 }
 
 /// Decode `b2 03 29` analytic cone charts.

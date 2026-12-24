@@ -11,6 +11,7 @@
 //! and axis reconstruction, and keeps its own reader.
 
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{
     NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
@@ -29,6 +30,13 @@ pub(crate) fn signed_reference_frame(
         frame.reverse_reference();
     }
     frame
+}
+
+/// The sign of a stored azimuth about the axis of `frame`. The azimuth runs
+/// from the reference direction to `direction_y`, which can be on either side.
+pub(crate) fn azimuth_sense(frame: &OrthonormalFrame3, direction_y: Vector3) -> f64 {
+    let normal = frame.reference().as_raw().cross(direction_y);
+    normal.dot(*frame.axis().as_raw()).signum()
 }
 
 /// Validate an active angular interval and its centered full-turn chart domain.
