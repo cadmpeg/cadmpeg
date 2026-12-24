@@ -67,7 +67,7 @@ pub(super) fn cube_topology_with_slots() -> Topology {
     topo
 }
 
-fn edge_identity_operand(record: u32, slot: i64) -> DesignEdgeIdentityOperand {
+pub(super) fn edge_identity_operand(record: u32, slot: i64) -> DesignEdgeIdentityOperand {
     DesignEdgeIdentityOperand::try_new(DesignEdgeIdentityOperandDraft {
         id: format!("{STREAM}:edge-identity#{record}"),
         scope_record_index: SCOPE,
@@ -284,7 +284,7 @@ fn square_face_to_smaller_square_resolves_face_and_preserves_section_order() {
     assert_eq!(marks.len(), 1);
     assert_eq!(
         marks[0].field,
-        "value.sections.0.form.value.picks.value.0.resolved"
+        "value.sections.0.form.picks.value.0.resolved"
     );
 }
 

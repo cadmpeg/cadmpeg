@@ -22,7 +22,6 @@ use super::{F3zDecodedMember, F3zSession};
 use crate::container::ContainerScan;
 use crate::decode::joint_descent::{rebind_joint_descent, JointRebind};
 use crate::loss::F3dLossCode;
-use crate::pose_agreement::transforms_agree;
 use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
 use crate::xref::{self, XrefTable};
@@ -934,7 +933,12 @@ fn project_operation_poses_around(
         &earlier,
     )?;
     let mut assumed_frames = second.assumed_frames;
-    assumed_frames.extend(first.assumed_frames.intersection(&second.kept).cloned());
+    assumed_frames.extend(
+        first
+            .assumed_frames
+            .into_iter()
+            .filter(|(definition, _)| second.kept.contains(definition)),
+    );
     crate::xref_compose::operation_pose::charge_assumed_frames(&assumed_frames, losses);
     protected.extend(first.occurrences);
     protected.extend(second.occurrences);
@@ -1225,8 +1229,7 @@ fn contained_frames_agree(
     left: cadmpeg_ir::transform::Transform,
     right: cadmpeg_ir::transform::Transform,
 ) -> bool {
-    transforms_agree(
-        left,
+    left.agrees_with(
         right,
         CONTAINED_POSE_TRANSLATION_MM,
         CONTAINED_POSE_ROTATION,

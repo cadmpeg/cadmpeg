@@ -815,6 +815,13 @@ fn bind_edge_operand_transition<'a>(
         operand.recipe_structure.as_ref(),
         &changed_edge_contexts,
     );
+    if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceRuled {
+        let edge = super::own_edge::own_edge(operand, topology, edge_contexts);
+        if edge.is_some() {
+            operand.resolved_edge_slot = edge;
+            return Ok(EdgeReading::Plain);
+        }
+    }
     let is_treatment = matches!(
         crate::design::design_feature_family(&scope.kind()),
         Some(
@@ -1219,11 +1226,13 @@ fn resolve_swept_edge_in_topology<'a>(
         .collect::<Vec<_>>();
     operand.recipe_selectors =
         super::selection::recipe_selector_candidates(operand.recipe_structure.as_ref(), &contexts);
-    operand.resolved_edge_slot =
-        crate::design::edge_resolve::unique_incidence_edge_shared_by_reference_faces(
-            &operand.recipe_selectors,
-            reference_edge_sets.iter().map(Vec::as_slice),
-        )
+    operand.resolved_edge_slot = super::own_edge::own_edge(operand, topology, edge_contexts)
+        .or_else(|| {
+            crate::design::edge_resolve::unique_incidence_edge_shared_by_reference_faces(
+                &operand.recipe_selectors,
+                reference_edge_sets.iter().map(Vec::as_slice),
+            )
+        })
         .or_else(|| {
             side_one_recipe_edge(
                 operand.recipe_structure.as_ref(),
