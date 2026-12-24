@@ -50811,8 +50811,9 @@ note = "Scope operands, ordered reference table, stored kind, and tail."
 name = "motion_link_rotation_relation"
 kind = "byte"
 section = "Assembly operands"
-anchor = "The 166-byte two-revolute relation"
+anchor = "The 166-byte relation"
 size = 166
+note = "In the 202-byte form each field from first_joint on stands four bytes earlier."
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/motion_link.rs"
 
 [[record.gap]]
@@ -50887,26 +50888,34 @@ source = "spec"
 anchor = "stores f64 zero at offset 93"
 
 [[record.field]]
-name = "flags"
+name = "reversed"
 offset = 101
-type = "bytes[6]"
-value = [0, 0, 0, 0, 0, 0]
+type = "u8"
 source = "spec"
-anchor = "six zero bytes at offset 101"
+anchor = "a zero byte at offset 101"
+note = "Zero byte. The 202-byte form stores its direction byte at the matching offset 97, and the value 1 at offset 101 is open (DR-4590)."
 
 [[record.field]]
-name = "first_angle"
+name = "zero_run"
+offset = 102
+type = "bytes[5]"
+value = [0, 0, 0, 0, 0]
+source = "spec"
+anchor = "five zero bytes at offset"
+
+[[record.field]]
+name = "first_value"
 offset = 107
 type = "f64"
 source = "spec"
-anchor = "Evaluated f64 angles at offsets 107 and 115"
+anchor = "Evaluated f64 values at offsets 107 and 115"
 
 [[record.field]]
-name = "second_angle"
+name = "second_value"
 offset = 115
 type = "f64"
 source = "spec"
-anchor = "Evaluated f64 angles at offsets 107 and 115"
+anchor = "Evaluated f64 values at offsets 107 and 115"
 
 [[record.gap]]
 offset = 123

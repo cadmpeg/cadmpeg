@@ -15055,6 +15055,8 @@ Unstated regions:
 
 Spec §Assembly operands · layout: byte offsets · size: 166 B
 
+In the 202-byte form each field from first_joint on stands four bytes earlier.
+
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/motion_link.rs`
 
@@ -15068,9 +15070,10 @@ Parsed by:
 | 85 | 4 | `first_axis` | `u32` | little | spec | u32 freedom codes at offsets 85 and 89 |
 | 89 | 4 | `second_axis` | `u32` | little | spec | u32 freedom codes at offsets 85 and 89 |
 | 93 | 8 | `phase` | `f64` | little | spec | stores f64 zero at offset 93 |
-| 101 | 6 | `flags` | `bytes[6]` | little | spec | six zero bytes at offset 101 · value `[0, 0, 0, 0, 0, 0]` |
-| 107 | 8 | `first_angle` | `f64` | little | spec | Evaluated f64 angles at offsets 107 and 115 |
-| 115 | 8 | `second_angle` | `f64` | little | spec | Evaluated f64 angles at offsets 107 and 115 |
+| 101 | 1 | `reversed` | `u8` | little | spec | Zero byte. The 202-byte form stores its direction byte at the matching offset 97, and the value 1 at offset 101 is open (DR-4590). |
+| 102 | 5 | `zero_run` | `bytes[5]` | little | spec | five zero bytes at offset · value `[0, 0, 0, 0, 0]` |
+| 107 | 8 | `first_value` | `f64` | little | spec | Evaluated f64 values at offsets 107 and 115 |
+| 115 | 8 | `second_value` | `f64` | little | spec | Evaluated f64 values at offsets 107 and 115 |
 
 Unstated regions:
 

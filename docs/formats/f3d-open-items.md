@@ -3179,6 +3179,14 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** Scope-level closure counts describe selected carrier pairs. Emitted-joint closure uses the actual neutral occurrence containers and complete insertion paths. Nonzero tail states preserve the decoded alignment in a projected relation with assumed operand contexts. Admission uses byte grammar and binding evidence independently of pose closure. A relation whose inserted occurrence stores the identity can have a 1472.38643012 mm current-carrier residual; DR-116 covers it. DR-113 and DR-116 cover their separate placement questions.
 
+### DR-4590. Senses of the motions of a motion link
+
+**Question.** In which sense does each joint of a motion link move when the direction byte is `0`, relative to its connector axes? Does the byte at offset 101 of the 166-byte form of the relation record hold the direction, as the byte at offset 97 of the 202-byte form does?
+
+**Known.** `f3d.md` "Assembly operands" gives the relation record of a motion link, its two freedom codes and its two values. The 202-byte form stores the direction byte at offset 97, with the values `0` and `1`. The known 166-byte form links two rotations in the same sense and stores `0` at offset 101. Each field of the 166-byte form from the first repeated joint reference to the second value stands four bytes later than in the 202-byte form, which places the direction byte at offset 101. The decoder applies this reading: it accepts `0` and `1` at offset 101 and reads `1` as opposite senses. The decoder reads the positive sense of each motion as the sense of its joint's own axis, with a positive ratio for direction byte `0` and a negative ratio for `1`. `assembly.motion-link-direction-assumed` counts the links.
+
+**Need.** Saves of a motion link between two revolute joints and between a revolute joint and a slider, with each direction byte, whose first joint is driven to a nonzero value, with the application's placement of every occurrence. One of the saves has connector axes of opposite sense. A save of the 166-byte form whose link the application reads back as reversed.
+
 ### DR-250. Motion of a joint record that an Assemble scope does not bind
 
 **Question.** When several version-3 `Assemble` scopes reference one joint record, which scope does its motion record bind, and do the other scopes take the same freedoms, limits, and rest state? Which operands and which motion does a version-3 scope take when it alone references a joint record at another index than the one before it, and the occurrence lists of that joint record are not those of its operand paths?

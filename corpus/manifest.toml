@@ -1107,6 +1107,30 @@ sha256 = "364b6fdc3758de5543441d6a17028e640d72235f45fe75f8870e12466abbb9ca"
 notes = "CC0 Fusion API save. Body Mirror across the YZ origin plane, then RemoveBody of the original body; the final model omits Body1."
 
 [[file]]
+filename = "f3d/motion_link_reversed.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "22dc9c124899874ca473fff04f08643ed7515844a2ee563bea3ddd40db8d0f9f"
+notes = "CC0 Fusion API save. A box and two instances of a cube. A revolute joint and a revolute as-built joint connect the cubes to the box, and a motion link with isReversed on couples 30 degrees of the first joint to 60 degrees of the second."
+
+[[file]]
+filename = "f3d/motion_link_revolute_slider.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "d094563d0b81cb2568c209c7b691bbd817b0f0ecb1f18566c15024414d813386"
+notes = "CC0 Fusion API save. A box and two instances of a cube. A revolute joint and an as-built slider joint connect the cubes to the box, and a motion link couples 30 degrees of the first joint to 5 mm of the second."
+
+[[file]]
 filename = "f3d/compute_adjust.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

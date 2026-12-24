@@ -2831,23 +2831,43 @@ Each row target selects an operand-path locator of type `2E3AC990-483D-4A55-8662
 #### Assembly operands
 
 A 297-byte `MotionLink` scope of type `29098FE8-08FC-4FD8-9D31-42CF164F73EB`
-version 3 stores a marked relation reference at scope offset 43. In the
-166-byte two-revolute form, that reference names the preceding indexed
-record. The relation index is the scope index minus one. The relation type
-is `3A218162-55F3-492E-93A4-390F8A56FBEA` version 2.
+version 3 stores a marked relation reference at scope offset 43. With the
+78-byte feature item tail the scope has 298 bytes. The reference names the
+preceding indexed record: the relation index is the scope index minus one.
+The relation type is `3A218162-55F3-492E-93A4-390F8A56FBEA` version 2.
 
-The 166-byte two-revolute relation stores u32 parent count 2 at offset 20
+The 166-byte relation stores u32 parent count 2 at offset 20
 and two 15-byte parent entries at offsets 24 and 39. Each parent entry is
-an eleven-byte marked reference and a u32. The reference names a version-5
-Joint record. A zero byte and the u32 ordinal of the link follow the parent
-entries. Marked references at offsets 63 and 74 repeat the two joint
-identities in parent order. The u32 freedom codes at offsets 85 and 89
-are both 2 for rotation about connector Z. The zero-phase, same-direction
-form stores f64 zero at offset 93 and six zero bytes at offset 101.
-Evaluated f64 angles at offsets 107 and 115 are in radians and correspond
-to the two repeated references in order. The second angle divided by the
-first gives the second joint's angular change per unit of first-joint
-angular change.
+an eleven-byte marked reference and a u32. The reference names a
+Joint record of version 5 or 6. A zero byte and the u32 ordinal of the link
+follow the parent entries. Marked references at offsets 63 and 74 repeat
+the two joint identities in parent order. The u32 freedom codes at offsets 85 and 89
+name the linked motion of each joint: 2 for rotation about connector Z, and 8
+for translation along connector Z. The form stores f64 zero at
+offset 93, a zero byte at offset 101 and five zero bytes at offset
+102. Evaluated f64 values at offsets 107 and 115 correspond
+to the two repeated references in order. A value is positive. It is in
+radians for a rotation and in centimetres for a translation. The second
+value divided by the first gives the second joint's change per unit of
+first-joint change. The 202-byte form of the
+relation has the same fields. Each of its fields from the first repeated
+joint reference on stands four bytes earlier, and its tail is longer.
+The byte at offset 97 of the 202-byte form is a direction byte: 0 links the
+motions in the same sense and 1 in opposite senses. The values are positive
+for both direction bytes. The value 1 at offset 101 of the 166-byte form is
+open (DR-4590).
+
+A `MotionLink` item changes no body and no pose. The version 11 design
+layer states a link that reads as a `Joint` whose kind is a `Coupling`
+of the features of its two joints, with the two parameters of the link as Rule
+N(a) native options under their names. Two rotations are a `Gear`, whose ratio
+is the second value divided by the first. A rotation and a translation are a
+`RackPinion` that names the revolute joint first, whose ratio is the angle
+divided by the length in millimetres. The ratio is negative for direction byte
+1. The positive sense of each motion is read as the sense of its joint's own
+axis, which is open (DR-4590), and `assembly.motion-link-direction-assumed`
+counts the links. A link of two translations, one of another form, and one whose
+joints do not project are the native operation `f3d:MotionLink`.
 
 A `GeometricRelationship` scope has type GUID `D0F69AAA-7BA0-4C9C-8A6D-7D01ADB39593`, base-type GUID `1DD16F52-2005-43DE-937E-070C5CAB03E3`, version 1, and add-in name `Fusion`. Its stored family name is `GeometricRelationship`. It stores `N` constraints between two component operands, with `N` equal to 1, 2, or 3. Its ordered reference table holds `10N` references. The ten references of one constraint are consecutive, and their order within the run is not fixed. They name two construction groups, four face-recipe selections, two point-data records, one scalar-parameter owner, and one relation record. The relation record names the other nine records. The scope stores no connector frame, alignment lane, or freedom entry. The value of a constraint is the parameter of its owner. The scope prologue before the reference table stores a u32 count of `N` at offset 25 and the `N` relation references, then the u32 count 2 and the two operand locator references, a reference to the constraint-set record of type `B28DF3D0-D15C-42DE-A8BF-5D41200CDC00`, and the nil GUID as an LP-UTF16 string.
 

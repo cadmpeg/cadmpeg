@@ -327,6 +327,9 @@ pub(crate) enum F3dLossCode {
     /// Projected Design assembly joints assumed active because no suppression
     /// byte of their motion record was read.
     AssemblyJointActivationAssumed,
+    /// Motion links whose joints are assumed to move in the positive sense of
+    /// their own motions, or in opposite senses where the link is reversed.
+    AssemblyMotionLinkDirectionAssumed,
     /// Rigid-group members whose stored pose disagrees with the frame that the
     /// other members share, placed in the shared frame.
     AssemblyRigidGroupMajorityAssumed,
@@ -1932,6 +1935,7 @@ impl F3dLossCode {
             Self::AssemblyRigidGroupComponentOmitted => "assembly.rigid-group-component-omitted",
             Self::AssemblyRigidGroupOriginUnplaced => "assembly.rigid-group-origin-unplaced",
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
+            Self::AssemblyMotionLinkDirectionAssumed => "assembly.motion-link-direction-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyOccurrencePinNative => "assembly.occurrence-pin-native",
             Self::AssemblyOccurrencePinStateAssumed => "assembly.occurrence-pin-state-assumed",
@@ -3100,6 +3104,7 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupComponentOmitted
             | Self::AssemblyRigidGroupOriginUnplaced
             | Self::AssemblyJointActivationAssumed
+            | Self::AssemblyMotionLinkDirectionAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyOccurrencePinNative
             | Self::AssemblyOccurrencePinStateAssumed
@@ -4275,6 +4280,7 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupComponentOmitted
             | Self::AssemblyRigidGroupOriginUnplaced
             | Self::AssemblyJointActivationAssumed
+            | Self::AssemblyMotionLinkDirectionAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyOccurrencePinNative
             | Self::AssemblyOccurrencePinStateAssumed
@@ -4680,6 +4686,7 @@ mod tests {
                 "assembly.joint-rest-unprojected",
                 "assembly.design-joint-unprojected",
                 "assembly.joint-activation-assumed",
+                "assembly.motion-link-direction-assumed",
                 "assembly.rigid-group-majority-assumed",
                 "assembly.rigid-joint-assumed",
                 "assembly.rigid-group-assumed",
