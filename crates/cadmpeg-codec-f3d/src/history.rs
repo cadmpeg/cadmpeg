@@ -103,8 +103,10 @@ const EPS_HISTORY_PARALLEL_DIRECTIONS_E7: f64 = 1.0e-7;
 const EPS_HISTORY_RESOLVE_THREAD_FACE_BY_TRANSITION_E9: f64 = 1.0e-9;
 const EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12: f64 = 1.0e-12;
 const EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9: f64 = 1.0e-9;
-const EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E9: f64 = 1.0e-9;
-const EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E8: f64 = 1.0e-8;
+/// The sine of the angle whose cosine is `1 - 1e-9`.
+const MIRROR_PLANE_NORMAL_SINE: f64 = 4.472_135_953_881_546e-5;
+/// Millimetres between two planes that are one mirror plane.
+const MIRROR_PLANE_DISTANCE: f64 = 1.0e-8;
 const EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9: f64 = 1.0e-9;
 
 const PREAMBLE: &[u8] = b"\x0d\x0ehistory_stream";

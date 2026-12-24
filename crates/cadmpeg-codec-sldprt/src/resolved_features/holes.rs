@@ -4,6 +4,7 @@ use super::compact_reference_planes::{
     CompactReferencePlaneIndex, PlaneBinding, PlaneSource, PrincipalPlacement, SourceRoute,
 };
 use super::curves::{lane_sketch_plane_frames, SketchPlaneFrame, SketchPlaneUAxisSource};
+use super::datums::PARALLEL_NORMAL_SINE;
 use super::hole_profile::{
     drawn_hole, hole_sketch_construction, is_hole_profile_construction, DrawnHole, HoleHead,
     HoleProfile, HoleTip, Shown,
@@ -17,9 +18,10 @@ use crate::classification::{classify, FeatureClass};
 use crate::design_read::nodes::Node;
 use crate::records::FeatureInputLane;
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::SlopeAngle;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) mod catalog;
@@ -1815,31 +1817,12 @@ pub(crate) fn coplanar_plane_frames(
     reference: (Point3, Vector3, Vector3),
     candidate: (Point3, Vector3, Vector3),
 ) -> bool {
-    let reference_normal_length = reference.1.norm();
-    let candidate_normal_length = candidate.1.norm();
-    if !reference_normal_length.is_finite()
-        || !candidate_normal_length.is_finite()
-        || reference_normal_length <= f64::EPSILON
-        || candidate_normal_length <= f64::EPSILON
-    {
+    let (Some(reference_normal), Some(candidate_normal)) = (
+        UnitVector3::normalized(reference.1),
+        UnitVector3::normalized(candidate.1),
+    ) else {
         return false;
-    }
-    let normal_alignment = (reference.1.x * candidate.1.x
-        + reference.1.y * candidate.1.y
-        + reference.1.z * candidate.1.z)
-        / (reference_normal_length * candidate_normal_length);
-    if (normal_alignment.abs() - 1.0).abs() > EPS_HOLE_POSITION {
-        return false;
-    }
-    let displacement = Vector3::new(
-        candidate.0.x - reference.0.x,
-        candidate.0.y - reference.0.y,
-        candidate.0.z - reference.0.z,
-    );
-    let normal_distance = (displacement.x * reference.1.x
-        + displacement.y * reference.1.y
-        + displacement.z * reference.1.z)
-        / reference_normal_length;
+    };
     let scale = reference
         .0
         .x
@@ -1850,7 +1833,12 @@ pub(crate) fn coplanar_plane_frames(
         .max(candidate.0.y.abs())
         .max(candidate.0.z.abs())
         .max(1.0);
-    normal_distance.abs() <= EPS_HOLE_POSITION * scale
+    parallel::planes(
+        (reference.0, reference_normal),
+        (candidate.0, candidate_normal),
+        PARALLEL_NORMAL_SINE,
+    )
+    .is_some_and(|(_, distance)| distance.abs() <= EPS_HOLE_POSITION * scale)
 }
 
 /// The one support frame that the objects of each sketch feature state.
