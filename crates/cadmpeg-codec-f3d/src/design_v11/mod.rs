@@ -190,6 +190,9 @@ pub(crate) struct Projected {
     pub(crate) marks: Vec<exactness::Mark>,
     pub(crate) member_scopes: Vec<(String, states::Scope)>,
     pub(crate) bound_move_faces: BTreeSet<FeatureId>,
+    /// The second readings of the extrusions with a limit face that the input
+    /// state can lack.
+    pub(crate) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
     /// Whether the source holds stored states that the walk skipped because
     /// the decode's demand does not read them.
     pub(crate) states_omitted: bool,
@@ -210,6 +213,7 @@ pub(crate) struct Projected {
 /// remove them from `native_incomplete`. A feature in `incomplete` stays
 /// incomplete.
 pub(crate) use body::restate_split_tool_faces;
+pub(crate) use extrude::absent_limit::{take as take_absent_limits, AbsentLimit};
 pub(crate) use sketch::restate_derivation_sources as restate_sketch_derivation_sources;
 pub(crate) use stored::consumed::Restated;
 pub(crate) fn restate_incomplete(
@@ -683,6 +687,7 @@ pub(crate) fn project_with_states(
     let mut unwalked = Vec::new();
     let mut projected_features = Vec::new();
     let mut bound_move_faces = BTreeSet::new();
+    let mut absent_limits = BTreeMap::new();
     for (prefix, (definition, mut projected)) in scopes {
         let Span {
             definitions: spanned,
@@ -814,6 +819,7 @@ pub(crate) fn project_with_states(
         incomplete.extend(body_projected.incomplete);
         native_incomplete.extend(body_projected.native);
         bound_move_faces.extend(body_projected.bound_move_faces);
+        absent_limits.extend(body_projected.absent_limits);
         sketches.append(scope_sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
@@ -996,6 +1002,7 @@ pub(crate) fn project_with_states(
                 &mut marks,
                 losses,
             )?;
+            take_absent_limits(&mut ir.design, &mut absent_limits, &mut marks, losses);
             projection
                 .restated
                 .note(losses, &mut incomplete, &mut cleared);
@@ -1033,6 +1040,7 @@ pub(crate) fn project_with_states(
         marks,
         member_scopes,
         bound_move_faces,
+        absent_limits,
         states_omitted,
         modeling_history_omitted,
         incomplete,

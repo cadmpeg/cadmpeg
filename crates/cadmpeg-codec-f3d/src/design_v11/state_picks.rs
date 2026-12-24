@@ -1891,11 +1891,7 @@ impl<'a> OperandSlots<'a> {
         let partly_named_faces = records
             .design_face_operands
             .iter()
-            .filter(|operand| {
-                !operand.resolved_face_slots.is_empty()
-                    && crate::history::face_operand_history::fully_named_faces(operand)
-                        .is_some_and(|named| named.is_empty())
-            })
+            .filter(|operand| crate::history::face_operand_history::is_partly_named(operand))
             .filter_map(|operand| {
                 let stream = native_stream(&operand.id)?;
                 Some((stream, operand.scope_record_index, operand.record_index()))

@@ -1808,6 +1808,7 @@ fn tapered_through_all_keeps_both_angles_and_reports_the_control_assumption() {
     );
 }
 
+mod absent_limits;
 mod cut_taper;
 mod direction_to_target;
 mod opaque_walls;

@@ -916,6 +916,12 @@ fn finalize_result(
                 cleared.extend(resolved);
             }
         }
+        crate::design_v11::take_absent_limits(
+            &mut ir.design,
+            &mut projected.absent_limits,
+            &mut projected.marks,
+            &mut body.losses,
+        );
         crate::design_v11::restate_incomplete(
             &records,
             &ir.design,

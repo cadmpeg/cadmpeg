@@ -385,6 +385,13 @@ pub(crate) fn fully_named_faces(
     )
 }
 
+/// Whether `operand` has resolved faces of which none carries every reference
+/// of the first prefix operand of its recipe.
+pub(crate) fn is_partly_named(operand: &crate::records::topology::face::DesignFaceOperand) -> bool {
+    !operand.resolved_face_slots.is_empty()
+        && fully_named_faces(operand).is_some_and(|named| named.is_empty())
+}
+
 /// Keep the faces of the simple recipe of a `DeleteFace` member that the
 /// operation deletes, and of these the faces that carry every name of the
 /// recipe, where one of them does. A loss names the kept faces that the names
