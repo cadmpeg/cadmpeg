@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 
 use super::{
@@ -25,7 +26,9 @@ use crate::history::face_resolution::{effective_faces, historical_brep_source};
 use crate::history::face_selections::extrude_selection_state;
 use crate::history::recipe_index::RecipeTopologyCache;
 use crate::history_records::states::unique_history_state;
-use crate::history_records::{AsmDeltaState, AsmHistoricalPlane, AsmHistory};
+use crate::history_records::{
+    AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
+};
 use crate::ids::{document_prefix, native_stream};
 use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::component_item::can_change_bodies;
@@ -251,15 +254,25 @@ impl Inputs<'_> {
         } else {
             named.clone()
         };
-        // No cap confirms a face at an offset that is unread.
-        let confirmed = sole(candidates.iter().copied().filter(|slot| {
-            exact_plane(&topology, *slot)
-                .zip(placement)
-                .zip(offset)
-                .is_some_and(|((plane, placement), offset)| {
-                    self.ends_at(&caps, plane, placement, offset)
-                })
-        }));
+        // No cap confirms a face at an offset that is unread, or at one from a
+        // face whose outward normal is unread.
+        let agrees = |slot| {
+            let (placement, offset) = (placement?, offset?);
+            let plane = exact_plane(&topology, slot)?;
+            let normal = if offset == 0.0 {
+                plane.normal
+            } else {
+                outward_plane(&topology, slot)?.1
+            };
+            let target = moved((plane.origin, normal), placement)?;
+            Some(self.ends_at(&caps, target, offset))
+        };
+        let confirmed = sole(
+            candidates
+                .iter()
+                .copied()
+                .filter(|slot| agrees(*slot).unwrap_or_default()),
+        );
         let slot = confirmed
             .or_else(|| withdrawn.filter(|slot| candidates.contains(slot)))
             .or_else(|| sole(named.iter().copied()))
@@ -462,28 +475,41 @@ impl Inputs<'_> {
         read().unwrap_or_default()
     }
 
-    /// Whether one of `caps` lies at `offset` from `plane`, moved by
-    /// `placement`.
+    /// Whether one of `caps` lies at `offset` from the plane `target`, along its
+    /// normal.
     fn ends_at(
         &self,
         caps: &[AsmHistoricalPlane],
-        plane: &AsmHistoricalPlane,
-        placement: Transform,
+        (origin, normal): (Point3, Vector3),
         offset: f64,
     ) -> bool {
-        let moved = placement
-            .apply_point(plane.origin)
-            .zip(placement.apply_normal(plane.normal));
-        let Some((origin, normal)) = moved else {
-            return false;
-        };
-        let (origin, normal) = (origin.get(), *normal.as_raw());
         caps.iter().any(|cap| {
-            let distance = cap.origin.vector_from(origin).dot(normal).abs();
+            let height = cap.origin.vector_from(origin).dot(normal);
             (cap.normal.dot(normal).abs() - 1.0).abs() <= self.angular_tolerance
-                && (distance - offset.abs()).abs() <= self.linear_tolerance
+                && (height - offset).abs() <= self.linear_tolerance
         })
     }
+}
+
+/// A point and the outward normal of the plane face `slot` of `topology`.
+fn outward_plane(topology: &AsmHistoricalTopology, slot: i64) -> Option<(Point3, Vector3)> {
+    let sample = topology
+        .face_samples
+        .iter()
+        .find(|sample| sample.face == slot)?;
+    let HistoricalFaceSurface::Plane(plane) = &sample.surface else {
+        return None;
+    };
+    let sense = if sample.reversed { -1.0 } else { 1.0 };
+    let normal = Vector3::from(*plane.frame().axis()).scale(sense);
+    Some((plane.origin().get(), normal))
+}
+
+/// `point` and `normal`, moved by `placement`.
+fn moved((point, normal): (Point3, Vector3), placement: Transform) -> Option<(Point3, Vector3)> {
+    let point = placement.apply_point(point)?;
+    let normal = placement.apply_normal(normal)?;
+    Some((point.get(), *normal.as_raw()))
 }
 
 #[cfg(test)]
