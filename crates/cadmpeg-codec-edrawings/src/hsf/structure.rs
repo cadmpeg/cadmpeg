@@ -231,7 +231,7 @@ fn is_identity_matrix(matrix: &[f32; 12]) -> bool {
 }
 
 /// Composes two row-vector affines so that `p' = (p * inner) * outer`.
-fn compose_row(inner: &[f32; 12], outer: &[f32; 12]) -> [f32; 12] {
+pub(super) fn compose_row(inner: &[f32; 12], outer: &[f32; 12]) -> [f32; 12] {
     let [a0, a1, a2, a3, a4, a5, a6, a7, a8, ax, ay, az] = inner.map(f64::from);
     let [b0, b1, b2, b3, b4, b5, b6, b7, b8, bx, by, bz] = outer.map(f64::from);
     let to_f32 = |v: f64| f32_from_f64(v).unwrap_or(f32::NAN);
@@ -547,7 +547,7 @@ fn select_configurations(
         .map(|(i, _)| i)
         .collect();
     let (active_idx, ambiguous) = if entries.len() == 1 {
-        (0, entries[0].1)
+        (0, false)
     } else if visible.len() == 1 {
         (visible[0], false)
     } else if let Some(target) = header_configuration

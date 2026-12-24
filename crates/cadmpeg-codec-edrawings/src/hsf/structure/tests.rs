@@ -546,3 +546,16 @@ fn drawing_view_2dmodel_detaildata_and_3dmodel_matrices_are_not_ignored() {
     assert!(!structure.ignored_matrix_segments.contains("3dmodel"));
     assert!(!structure.ignored_matrix_segments.contains("detaildata"));
 }
+
+#[test]
+fn single_hidden_configuration_is_not_ambiguous() {
+    let mut s = Stream::new();
+    s.open("config0")
+        .raw(&[b'V', 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00])
+        .close()
+        .raw(b"z");
+    let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
+    assert_eq!(structure.configurations.len(), 1);
+    assert!(structure.active_config.is_some());
+    assert!(!structure.configuration_ambiguous);
+}

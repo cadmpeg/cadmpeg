@@ -50,13 +50,18 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector};
 
 use super::shape::MILLIMETRES_PER_METRE;
-use super::structure::{is_numbered, unit_to_mm, Structure};
+use super::structure::{compose_row, is_numbered, unit_to_mm, Structure};
 use super::tree::{
     apply_text_font, decode_text, for_each_option, image_media_type, latin1, ClaimedSide,
     DecodedFont, RecordKind, SegmentId, SegmentTree, SlotKind,
 };
 use super::walk::{Image, Record, Walker};
 use crate::loss::EdrawingsLossCode;
+
+/// Identity 4x3 row-vector matrix.
+const IDENTITY_MATRIX: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+/// Tolerance for checking proper-rigid single-precision annotation matrices.
+const RIGID_MATRIX_TOL: f64 = 1.0e-5;
 
 /// Operation name for entity admission.
 const ADMIT_ANNOTATIONS: &str = "edrawings_annotations";
@@ -110,13 +115,27 @@ struct Counters {
     exploded_states: usize,
     animations: usize,
     extra_mass_configs: usize,
+    duplicate_massprops: usize,
     assumed_encoding: usize,
     unattached_node_properties: usize,
     dropped_sketch_bitmaps: usize,
+    inactive_sketch_bitmaps: usize,
+    inactive_hole_markers: usize,
+    empty_annotations: usize,
+    ambiguous_axis_links: usize,
+    duplicate_images: usize,
+    non_rigid_text_matrices: usize,
+    undecoded_texts: usize,
     other_config_dim_texts: usize,
     privacy_path_texts: usize,
     animation_texts: usize,
     config_name_texts: usize,
+}
+
+/// Indexed image table tracking names shared by differing payloads.
+struct ImageTable<'a> {
+    by_name: BTreeMap<String, Option<(u32, Image<'a>)>>,
+    duplicate_count: usize,
 }
 
 /// State accumulated across the tree projection pass.
@@ -127,9 +146,10 @@ struct Projector<'a, 'r> {
     root_def: Option<ProductDefinitionId>,
     single_part_node: Option<usize>,
     emitted_occurrences: BTreeSet<OccurrenceId>,
-    axis_to_node: BTreeMap<u32, usize>,
+    axis_to_node: BTreeMap<u32, Option<usize>>,
     node_ids: BTreeMap<SegmentId, usize>,
-    images_by_name: BTreeMap<String, (u32, Image<'a>)>,
+    images: ImageTable<'a>,
+    emitted_massprops: bool,
     next_pmi: usize,
     next_asset: usize,
     next_attr: usize,
@@ -169,13 +189,18 @@ pub(super) fn apply<'a>(
         && emitted_occurrences.is_empty())
     .then_some(0);
     let mut node_ids = BTreeMap::new();
-    let mut axis_to_node = BTreeMap::new();
+    let mut axis_to_node: BTreeMap<u32, Option<usize>> = BTreeMap::new();
     for (idx, node) in structure.nodes.iter().enumerate() {
         node_ids.insert(node.seg_id, idx);
         if let Some(axis) = node.axis_line_seg {
-            axis_to_node.entry(axis).or_insert(idx);
+            axis_to_node
+                .entry(axis)
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(idx));
         }
     }
+    let images = collect_images(tree);
+    let duplicate_images = images.duplicate_count;
     let mut projector = Projector {
         ctx,
         length_to_mm: structure.display_length_unit.and_then(unit_to_mm),
@@ -185,13 +210,17 @@ pub(super) fn apply<'a>(
         emitted_occurrences,
         axis_to_node,
         node_ids,
-        images_by_name: collect_images(tree),
+        images,
+        emitted_massprops: false,
         next_pmi: ir.model.pmi.len(),
         next_asset: ir.model.assets.len(),
         next_attr: ir.model.attributes.len(),
         admitted: u64_from_index(ir.entity_count()),
         pending_entities: 0,
-        counters: Counters::default(),
+        counters: Counters {
+            duplicate_images,
+            ..Counters::default()
+        },
     };
     projector.visit(
         tree,
@@ -330,7 +359,11 @@ impl Projector<'_, '_> {
             self.counters.comments += 1;
         } else if parent_name == Some("animations") && name.starts_with("animation") {
             self.counters.animations += 1;
-            if animation_has_explode(tree, seg_id) {
+            let (has_explode, assumed) = animation_has_explode(tree, seg_id);
+            if assumed {
+                self.counters.assumed_encoding += 1;
+            }
+            if has_explode {
                 self.counters.exploded_states += 1;
             }
             self.mark_subtree_animation_texts(tree, claimed, seg_id);
@@ -349,7 +382,12 @@ impl Projector<'_, '_> {
         // Mass properties.
         if name == "massprops" {
             if here_primary {
-                self.emit_mass_properties(tree, ir, seg_id)?;
+                if self.emitted_massprops {
+                    self.counters.duplicate_massprops += 1;
+                } else {
+                    self.emitted_massprops = true;
+                    self.emit_mass_properties(tree, ir, seg_id)?;
+                }
             } else {
                 self.counters.extra_mass_configs += 1;
             }
@@ -386,14 +424,27 @@ impl Projector<'_, '_> {
                     let line_slot = axis_line_slots.get(&child).copied();
                     self.emit_hole_marker(tree, ir, claimed, child, line_slot)?;
                 }
+            } else {
+                for &child in &segment.children {
+                    if tree
+                        .segment(child)
+                        .is_some_and(|s| s.name.starts_with("axis"))
+                    {
+                        self.counters.inactive_hole_markers += 1;
+                    }
+                }
             }
             return Ok(());
         }
 
         // Sketch picture carriers.
         if name == "sketchbitmaps" {
-            for &child in &segment.children {
-                self.emit_sketch_bitmap(tree, ir, claimed, child)?;
+            if here_primary {
+                for &child in &segment.children {
+                    self.emit_sketch_bitmap(tree, ir, claimed, child)?;
+                }
+            } else {
+                self.counters.inactive_sketch_bitmaps += segment.children.len();
             }
             return Ok(());
         }
@@ -558,23 +609,31 @@ impl Projector<'_, '_> {
         let mut native_options = NativeOptions::new();
         let mut source_settings = NativeOptions::new();
         let mut normal_opt: Option<[f64; 3]> = None;
+        let mut entity_type: Option<String> = None;
+        let mut dim_category: Option<String> = None;
         for record in &segment.records {
             let mut record_assumed = false;
             for_each_option(record.kind, |key, value, assumed| {
                 record_assumed |= assumed;
+                let trimmed = value.trim();
                 if key == "n" {
                     normal_opt = parse_vec3(value);
-                } else if DIM_NATIVE_KEYS.contains(&key) && !value.trim().is_empty() {
+                } else if DIM_NATIVE_KEYS.contains(&key) && !trimmed.is_empty() {
+                    if key == "entitytype" {
+                        entity_type = Some(trimmed.to_owned());
+                    } else if key == "annotdimcategory" {
+                        dim_category = Some(trimmed.to_owned());
+                    }
                     if let (Ok(k), Some(v)) = (
-                        CodecName::try_from(key.to_owned()),
-                        NonBlankString::new(value.trim().to_owned()),
+                        CodecName::try_from(format!("edrawings:{key}")),
+                        NonBlankString::new(trimmed.to_owned()),
                     ) {
                         native_options.insert(k, NativeOption::Text(Dimension::Literal(v)));
                     }
-                } else if DIM_SETTING_KEYS.contains(&key) && !value.trim().is_empty() {
+                } else if DIM_SETTING_KEYS.contains(&key) && !trimmed.is_empty() {
                     if let (Ok(k), Some(v)) = (
-                        CodecName::try_from(key.to_owned()),
-                        NonBlankString::new(value.trim().to_owned()),
+                        CodecName::try_from(format!("edrawings:{key}")),
+                        NonBlankString::new(trimmed.to_owned()),
                     ) {
                         source_settings.insert(k, NativeOption::Text(Dimension::Literal(v)));
                     }
@@ -587,6 +646,11 @@ impl Projector<'_, '_> {
 
         let mut collected = DimCollect::default();
         collect_dim_subtree(tree, claimed, seg_id, None, &mut collected);
+        if collected.assumed_encoding {
+            self.counters.assumed_encoding += 1;
+        }
+        self.counters.undecoded_texts += collected.undecoded_texts;
+        self.counters.non_rigid_text_matrices += collected.non_rigid_matrices;
         let plane_normal = collected.r_normal.or(normal_opt);
         let text_lines: Vec<String> = collected
             .texts
@@ -604,13 +668,20 @@ impl Projector<'_, '_> {
         let placement = build_placement(anchor_mm, collected.r_u, plane_normal, matrix_rot);
 
         if joined.is_none() && placement.is_none() {
+            self.counters.empty_annotations += 1;
             return Ok(());
         }
 
         let targets = self.root_targets();
+        let is_stated_dimension = is_numbered(&segment.name, "dim")
+            && entity_type.as_deref() == Some("0:")
+            && matches!(dim_category.as_deref(), Some("1:" | "2:"));
         let line_refs: Vec<&str> = text_lines.iter().map(String::as_str).collect();
-        let classified =
-            classify_dimension_text(&line_refs, self.length_to_mm, self.angle_is_degrees);
+        let classified = if is_stated_dimension {
+            classify_dimension_text(&line_refs, self.length_to_mm, self.angle_is_degrees)
+        } else {
+            None
+        };
         let mut semantics = Vec::new();
 
         if let Some((kind, value)) = classified {
@@ -677,11 +748,16 @@ impl Projector<'_, '_> {
         }
 
         for record in &segment.records {
-            if for_each_option(record.kind, |k, v, _| {
+            let mut record_assumed = false;
+            if for_each_option(record.kind, |k, v, assumed| {
+                record_assumed |= assumed;
                 if k == "diameter" {
                     diameter_m = v.trim().parse::<f64>().ok().or(diameter_m);
                 }
             }) {
+                if record_assumed {
+                    self.counters.assumed_encoding += 1;
+                }
                 continue;
             }
             if let RecordKind::Slot { id, .. } = record.kind {
@@ -721,17 +797,25 @@ impl Projector<'_, '_> {
             .map(|d| d * MILLIMETRES_PER_METRE)
             .filter(|d| d.is_finite() && *d > 0.0);
         if diameter_mm.is_none() && pos_mm.is_none() {
+            self.counters.empty_annotations += 1;
             return Ok(());
         }
 
-        let targets = axis_num
-            .and_then(|n| self.axis_to_node.get(&n).copied())
-            .map(crate::ids::occurrence)
-            .filter(|occ| self.emitted_occurrences.contains(occ))
-            .map_or_else(
-                || self.root_targets(),
-                |occurrence| vec![PmiTarget::Occurrence { occurrence }.into()],
-            );
+        let targets = match axis_num.and_then(|n| self.axis_to_node.get(&n).copied()) {
+            Some(Some(node_idx)) => {
+                let occ = crate::ids::occurrence(node_idx);
+                if self.emitted_occurrences.contains(&occ) {
+                    vec![PmiTarget::Occurrence { occurrence: occ }.into()]
+                } else {
+                    self.root_targets()
+                }
+            }
+            Some(None) => {
+                self.counters.ambiguous_axis_links += 1;
+                self.root_targets()
+            }
+            None => self.root_targets(),
+        };
 
         let mut semantics = Vec::new();
         if let Some(d_mm) = diameter_mm {
@@ -945,7 +1029,8 @@ impl Projector<'_, '_> {
         let image_name = find_texture_image_name(tree, seg_id);
         let Some((reopened_id, image)) = image_name
             .as_deref()
-            .and_then(|name| self.images_by_name.get(name).copied())
+            .and_then(|name| self.images.by_name.get(name).copied())
+            .flatten()
         else {
             self.counters.dropped_sketch_bitmaps += 1;
             return Ok(());
@@ -1013,11 +1098,63 @@ impl Projector<'_, '_> {
                 c.unattached_node_properties
             )));
         }
-        if c.dropped_sketch_bitmaps > 0 {
-            losses.push(EdrawingsLossCode::SketchBitmapNotTransferred.note(format!(
-                "{} sketch picture carriers lacked a supported embedded image payload and were not transferred",
-                c.dropped_sketch_bitmaps
-            )));
+        if c.dropped_sketch_bitmaps > 0 || c.inactive_sketch_bitmaps > 0 {
+            let mut parts = Vec::new();
+            if c.dropped_sketch_bitmaps > 0 {
+                parts.push(format!(
+                    "{} sketch picture carriers lacked a unique supported embedded image payload",
+                    c.dropped_sketch_bitmaps
+                ));
+            }
+            if c.inactive_sketch_bitmaps > 0 {
+                parts.push(format!(
+                    "{} sketch picture carriers in non-active configurations were skipped",
+                    c.inactive_sketch_bitmaps
+                ));
+            }
+            losses.push(EdrawingsLossCode::SketchBitmapNotTransferred.note(parts.join("; ")));
+        }
+        if c.inactive_hole_markers > 0
+            || c.empty_annotations > 0
+            || c.ambiguous_axis_links > 0
+            || c.duplicate_images > 0
+            || c.non_rigid_text_matrices > 0
+        {
+            let mut parts = Vec::new();
+            if c.inactive_hole_markers > 0 {
+                parts.push(format!(
+                    "{} hole markers in non-active configurations",
+                    c.inactive_hole_markers
+                ));
+            }
+            if c.empty_annotations > 0 {
+                parts.push(format!(
+                    "{} annotations without text or position",
+                    c.empty_annotations
+                ));
+            }
+            if c.ambiguous_axis_links > 0 {
+                parts.push(format!(
+                    "{} hole markers with ambiguous shared axislineseg links attached to root",
+                    c.ambiguous_axis_links
+                ));
+            }
+            if c.duplicate_images > 0 {
+                parts.push(format!(
+                    "{} duplicate image names with differing payloads",
+                    c.duplicate_images
+                ));
+            }
+            if c.non_rigid_text_matrices > 0 {
+                parts.push(format!(
+                    "{} annotation text matrices with non-unit scale or reflection",
+                    c.non_rigid_text_matrices
+                ));
+            }
+            losses.push(
+                EdrawingsLossCode::AnnotationNotTransferred
+                    .note(format!("{}; not transferred as stated", parts.join(", "))),
+            );
         }
         if c.named_views > 0 || c.annot_views > 0 || c.pz_matrices > 0 {
             let mut parts = Vec::new();
@@ -1075,10 +1212,23 @@ impl Projector<'_, '_> {
                 c.animations
             )));
         }
-        if c.extra_mass_configs > 0 {
+        if c.extra_mass_configs > 0 || c.duplicate_massprops > 0 {
+            let mut parts = Vec::new();
+            if c.extra_mass_configs > 0 {
+                parts.push(format!(
+                    "{} mass property records for non-active configurations",
+                    c.extra_mass_configs
+                ));
+            }
+            if c.duplicate_massprops > 0 {
+                parts.push(format!(
+                    "{} duplicate mass property records in the active scope",
+                    c.duplicate_massprops
+                ));
+            }
             losses.push(EdrawingsLossCode::MassPropertiesConfigDropped.note(format!(
-                "{} mass property records for non-active configurations have no separate target and were not transferred",
-                c.extra_mass_configs
+                "{} have no separate target and were not transferred",
+                parts.join(", ")
             )));
         }
 
@@ -1088,14 +1238,33 @@ impl Projector<'_, '_> {
             .keys()
             .filter(|id| !claimed.texts.contains(id))
             .count();
+        let unclaimed_undecoded = tree
+            .reopened
+            .values()
+            .filter(|obj| !claimed.texts.contains(&obj.id))
+            .flat_map(|obj| obj.records.iter())
+            .filter(|rec| {
+                matches!(
+                    rec.kind,
+                    RecordKind::Text { encoding, text, .. } if decode_text(encoding, text).is_none()
+                )
+            })
+            .count();
+        let undecoded_texts = c.undecoded_texts + unclaimed_undecoded;
         let total_dropped_texts = c.privacy_path_texts
             + c.config_name_texts
             + c.animation_texts
             + c.other_config_dim_texts
+            + undecoded_texts
             + unmapped_texts;
         if total_dropped_texts > 0 {
+            let undecoded_clause = if undecoded_texts > 0 {
+                format!(", {undecoded_texts} undecodable texts")
+            } else {
+                String::new()
+            };
             losses.push(EdrawingsLossCode::TextNotTransferred.note(format!(
-                "{total_dropped_texts} text objects were not transferred ({} source paths omitted, {} configuration names, {} animation texts, {} non-active configuration annotations, {} unlinked texts)",
+                "{total_dropped_texts} text objects were not transferred ({} source paths omitted, {} configuration names, {} animation texts, {} non-active configuration annotations{undecoded_clause}, {} unlinked texts)",
                 c.privacy_path_texts,
                 c.config_name_texts,
                 c.animation_texts,
@@ -1106,19 +1275,21 @@ impl Projector<'_, '_> {
     }
 }
 
-fn animation_has_explode(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
+fn animation_has_explode(tree: &SegmentTree<'_>, seg_id: SegmentId) -> (bool, bool) {
     let Some(segment) = tree.segment(seg_id) else {
-        return false;
+        return (false, false);
     };
     let mut found = false;
+    let mut assumed_any = false;
     for record in &segment.records {
-        for_each_option(record.kind, |k, v, _| {
+        for_each_option(record.kind, |k, v, assumed| {
+            assumed_any |= assumed;
             if k == "explviewname" && !v.trim().is_empty() {
                 found = true;
             }
         });
         if found {
-            return true;
+            return (true, assumed_any);
         }
     }
     if let Some(child) = tree.child_named(seg_id, "explviewname") {
@@ -1130,7 +1301,7 @@ fn animation_has_explode(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
             } if closed == child => tree.text(id).is_some_and(|t| !t.trim().is_empty()),
             _ => false,
         }) {
-            return true;
+            return (true, assumed_any);
         }
         if let Some(child_seg) = tree.segment(child) {
             for record in &child_seg.records {
@@ -1141,13 +1312,13 @@ fn animation_has_explode(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
                 } = record.kind
                 {
                     if tree.text(id).is_some_and(|t| !t.trim().is_empty()) {
-                        return true;
+                        return (true, assumed_any);
                     }
                 }
             }
         }
     }
-    false
+    (false, assumed_any)
 }
 
 fn collect_dim_subtree(
@@ -1162,35 +1333,49 @@ fn collect_dim_subtree(
     };
     let name = segment.name.as_str();
     let mut local_matrix = inherited_matrix;
-    // Record modelling matrices of direct child segments so a trailing `q`
-    // slot referencing `closed_segment` picks up the closed segment's matrix.
     let mut child_matrices: BTreeMap<SegmentId, [f32; 12]> = BTreeMap::new();
     for &child in &segment.children {
         if let Some(child_seg) = tree.segment(child) {
-            if let Some(m) = child_seg.records.iter().find_map(|r| match r.kind {
-                RecordKind::ModellingMatrix(m) => Some(m),
-                _ => None,
-            }) {
-                child_matrices.insert(child, m);
+            let mut combined: Option<[f32; 12]> = None;
+            for record in &child_seg.records {
+                if let RecordKind::ModellingMatrix(m) = record.kind {
+                    combined = Some(match combined {
+                        Some(outer) => compose_row(&m, &outer),
+                        None => m,
+                    });
+                }
+            }
+            if let Some(cm) = combined {
+                child_matrices.insert(child, cm);
             }
         }
     }
     let version = tree.grammar.version();
     for record in &segment.records {
-        if name == "r"
-            && for_each_option(record.kind, |k, v, _| match k {
-                "n" => out.r_normal = parse_vec3(v).or(out.r_normal),
-                "u" => out.r_u = parse_vec3(v).or(out.r_u),
-                _ => {}
-            })
-        {
-            continue;
+        if name == "r" {
+            let mut record_assumed = false;
+            if for_each_option(record.kind, |k, v, assumed| {
+                record_assumed |= assumed;
+                match k {
+                    "n" => out.r_normal = parse_vec3(v).or(out.r_normal),
+                    "u" => out.r_u = parse_vec3(v).or(out.r_u),
+                    _ => {}
+                }
+            }) {
+                out.assumed_encoding |= record_assumed;
+                continue;
+            }
         }
         match record.kind {
             RecordKind::ModellingMatrix(m) => {
-                local_matrix = Some(m);
+                local_matrix = Some(match local_matrix {
+                    Some(outer) => compose_row(&m, &outer),
+                    None => m,
+                });
                 if name.starts_with("textseg") && out.fallback_rotation.is_none() {
-                    out.fallback_rotation = Some(matrix_linear(m));
+                    if let Some(composed) = local_matrix {
+                        out.fallback_rotation = Some(matrix_linear(composed));
+                    }
                 }
             }
             RecordKind::TextFont(font) => {
@@ -1203,12 +1388,26 @@ fn collect_dim_subtree(
                     .and_then(|cid| tree.segment(cid))
                     .is_some_and(|s| s.name.starts_with("textseg"));
                 if closed_is_text || name.starts_with("textseg") || name.starts_with("text") {
-                    let mat = closed_segment
-                        .and_then(|cid| child_matrices.get(&cid).copied())
-                        .or(local_matrix);
-                    if let Some(entry) = read_text_slot(tree, id, mat) {
+                    let mat = match (
+                        closed_segment.and_then(|cid| child_matrices.get(&cid).copied()),
+                        local_matrix,
+                    ) {
+                        (Some(child_m), Some(outer)) => Some(compose_row(&child_m, &outer)),
+                        (Some(child_m), None) => Some(child_m),
+                        (None, outer) => outer,
+                    };
+                    if let Some(m) = mat {
+                        if !is_proper_rigid_matrix(m) {
+                            out.non_rigid_matrices += 1;
+                        }
+                    }
+                    let (entry, undecoded) = read_text_slot(tree, id, mat);
+                    out.undecoded_texts += undecoded;
+                    if let Some(entry) = entry {
                         claimed.texts.insert(id);
                         out.texts.push(entry);
+                    } else if undecoded > 0 {
+                        claimed.texts.insert(id);
                     }
                 }
             }
@@ -1220,7 +1419,12 @@ fn collect_dim_subtree(
     }
 }
 
-fn read_text_slot(tree: &SegmentTree<'_>, id: u32, matrix: Option<[f32; 12]>) -> Option<DimText> {
+fn read_text_slot(
+    tree: &SegmentTree<'_>,
+    id: u32,
+    matrix: Option<[f32; 12]>,
+) -> (Option<DimText>, usize) {
+    let mut undecoded = 0_usize;
     if let Some(reopened) = tree.reopened_object(id) {
         for record in &reopened.records {
             if let RecordKind::Text {
@@ -1230,20 +1434,28 @@ fn read_text_slot(tree: &SegmentTree<'_>, id: u32, matrix: Option<[f32; 12]>) ->
                 ..
             } = record.kind
             {
-                let anchor_mm = finite_point_mm(anchor);
-                return Some(DimText {
-                    text: decode_text(encoding, text)?,
-                    anchor_mm,
-                    rotation: matrix.map(matrix_linear),
-                });
+                let Some(decoded) = decode_text(encoding, text) else {
+                    undecoded += 1;
+                    continue;
+                };
+                let anchor_mm = transform_point_mm(anchor, matrix.unwrap_or(IDENTITY_MATRIX));
+                return (
+                    Some(DimText {
+                        text: decoded,
+                        anchor_mm,
+                        rotation: matrix.map(matrix_linear),
+                    }),
+                    undecoded,
+                );
             }
         }
     }
-    tree.text(id).map(|text| DimText {
+    let fallback = tree.text(id).map(|text| DimText {
         text: text.to_owned(),
         anchor_mm: None,
         rotation: matrix.map(matrix_linear),
-    })
+    });
+    (fallback, undecoded)
 }
 
 fn read_line_object(tree: &SegmentTree<'_>, id: u32) -> Option<(Point3, Vector3)> {
@@ -1316,6 +1528,9 @@ struct DimCollect {
     text_font: DecodedFont,
     fallback_rotation: Option<[[f64; 3]; 3]>,
     texts: Vec<DimText>,
+    assumed_encoding: bool,
+    undecoded_texts: usize,
+    non_rigid_matrices: usize,
 }
 
 struct DimText {
@@ -1339,13 +1554,29 @@ fn vec3_fields(fields: &BTreeMap<String, String>, prefix: &str) -> Option<[f64; 
     (x.is_finite() && y.is_finite() && z.is_finite()).then_some([x, y, z])
 }
 
-fn finite_point_mm(anchor: [f32; 3]) -> Option<Point3> {
-    let p = Point3::new(
-        f64::from(anchor[0]) * MILLIMETRES_PER_METRE,
-        f64::from(anchor[1]) * MILLIMETRES_PER_METRE,
-        f64::from(anchor[2]) * MILLIMETRES_PER_METRE,
-    );
-    (p.x.is_finite() && p.y.is_finite() && p.z.is_finite()).then_some(p)
+fn transform_point_mm(anchor: [f32; 3], matrix: [f32; 12]) -> Option<Point3> {
+    let [x, y, z] = anchor.map(f64::from);
+    let m = matrix.map(f64::from);
+    let px = (x * m[0] + y * m[3] + z * m[6] + m[9]) * MILLIMETRES_PER_METRE;
+    let py = (x * m[1] + y * m[4] + z * m[7] + m[10]) * MILLIMETRES_PER_METRE;
+    let pz = (x * m[2] + y * m[5] + z * m[8] + m[11]) * MILLIMETRES_PER_METRE;
+    (px.is_finite() && py.is_finite() && pz.is_finite()).then_some(Point3::new(px, py, pz))
+}
+
+fn is_proper_rigid_matrix(matrix: [f32; 12]) -> bool {
+    let m = matrix.map(f64::from);
+    let r0 = [m[0], m[1], m[2]];
+    let r1 = [m[3], m[4], m[5]];
+    let r2 = [m[6], m[7], m[8]];
+    let unit_ok = |r: [f64; 3]| (dot(r, r).sqrt() - 1.0).abs() <= RIGID_MATRIX_TOL;
+    let det = dot(r0, cross(r1, r2));
+    unit_ok(r0)
+        && unit_ok(r1)
+        && unit_ok(r2)
+        && dot(r0, r1).abs() <= RIGID_MATRIX_TOL
+        && dot(r0, r2).abs() <= RIGID_MATRIX_TOL
+        && dot(r1, r2).abs() <= RIGID_MATRIX_TOL
+        && (det - 1.0).abs() <= RIGID_MATRIX_TOL
 }
 
 fn matrix_linear(matrix: [f32; 12]) -> [[f64; 3]; 3] {
@@ -1488,8 +1719,9 @@ fn classify_dimension_text(
     PmiValue::new(val * scale, PmiQuantity::Length).map(|value| (PmiDimensionKind::Linear, value))
 }
 
-fn collect_images<'a>(tree: &SegmentTree<'a>) -> BTreeMap<String, (u32, Image<'a>)> {
-    let mut map = BTreeMap::new();
+fn collect_images<'a>(tree: &SegmentTree<'a>) -> ImageTable<'a> {
+    let mut by_name: BTreeMap<String, Option<(u32, Image<'a>)>> = BTreeMap::new();
+    let mut duplicate_count = 0_usize;
     for (&id, reopened) in &tree.reopened {
         for record in &reopened.records {
             if let RecordKind::Image(span) = record.kind {
@@ -1497,13 +1729,30 @@ fn collect_images<'a>(tree: &SegmentTree<'a>) -> BTreeMap<String, (u32, Image<'a
                 if let Ok(Record::Image(image)) = walker.next() {
                     let name = latin1(image.name);
                     if !name.is_empty() {
-                        map.entry(name).or_insert((id, image));
+                        by_name
+                            .entry(name)
+                            .and_modify(|slot| {
+                                if let Some((_, existing)) = slot {
+                                    if existing.compression != image.compression
+                                        || existing.data != image.data
+                                    {
+                                        *slot = None;
+                                        duplicate_count += 1;
+                                    }
+                                } else {
+                                    duplicate_count += 1;
+                                }
+                            })
+                            .or_insert(Some((id, image)));
                     }
                 }
             }
         }
     }
-    map
+    ImageTable {
+        by_name,
+        duplicate_count,
+    }
 }
 
 #[cfg(test)]

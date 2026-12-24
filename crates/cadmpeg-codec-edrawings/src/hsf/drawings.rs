@@ -13,7 +13,9 @@ mod text;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
@@ -49,9 +51,9 @@ use text::{apply_colour, decode_alignment, decode_colour_map, format_named_style
 
 /// Millimetres per metre.
 const MM_PER_M: f64 = super::shape::MILLIMETRES_PER_METRE;
-/// Option key storing one sheet axis (empirically the Y height in metres).
+/// Option key storing one sheet axis (the Y height in metres).
 const KEY_FIT_WIDTH: &str = "fit width";
-/// Option key storing the other sheet axis (empirically the X width in metres).
+/// Option key storing the other sheet axis (the X width in metres).
 const KEY_FIT_HEIGHT: &str = "fit height";
 /// Option key storing a display name.
 const KEY_NAME: &str = "name";
@@ -83,63 +85,41 @@ const ATTR_CURVE_STYLE: &str = "edrawings.curve_style";
 const ATTR_LINE_STYLE: &str = "edrawings.line_style";
 /// Attribute name storing text colour on drawing annotations.
 const ATTR_TEXT_COLOUR: &str = "edrawings.text_colour";
+/// Operation name for entity admission while emitting drawings.
+const ADMIT_DRAWINGS: &str = "edrawings_drawings";
+/// Operation name for retained drawing image and text bytes.
+const RETAIN_DRAWING: &str = "edrawings_drawing";
+/// Batch size for incremental entity admission during drawing walks.
+const ADMIT_BATCH: usize = 256;
+/// Retained bytes charged per simple fixed-size curve record.
+const CURVE_BYTES: u64 = 64;
+/// Retained bytes charged per drawing text annotation record overhead.
+const TEXT_OVERHEAD_BYTES: u64 = 128;
+/// Element tolerance when treating a 2D view root matrix as identity.
+const IDENTITY_MATRIX_TOL: f64 = 1.0e-6;
 
-/// Emitted entity ids scoped to `edrawings:drawing:<kind>#<key>`.
-fn drawing_id(key: usize) -> DrawingId {
-    DrawingId::compose(
-        &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "record"),
-        key,
-    )
-}
-
-fn pmi_id(key: usize) -> PmiId {
-    PmiId::compose(
-        &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "text"),
-        key,
-    )
-}
-
-fn layer_id(key: usize) -> LayerId {
-    LayerId::from(cadmpeg_ir::ids::Identity::compose(
-        &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "layer"),
-        key,
-    ))
-}
-
-fn attr_id(key: usize) -> AttributeId {
-    AttributeId::compose(
-        &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "attribute"),
-        key,
-    )
-}
-
-fn asset_id(key: usize) -> AssetId {
-    AssetId::compose(
-        &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "asset"),
-        key,
-    )
-}
-
-/// Parses a segment name matching `<prefix><digits>`.
+/// Parses a segment name matching `<prefix><canonical-nonneg-digits>`.
 fn indexed_name(name: &str, prefix: &str) -> Option<usize> {
-    let digits = name.strip_prefix(prefix)?;
-    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| digits.parse::<usize>().ok())
-        .flatten()
+    if !super::structure::is_numbered(name, prefix) {
+        return None;
+    }
+    name.strip_prefix(prefix)?.parse::<usize>().ok()
 }
 
 /// Extracts a display name from a segment's `name=` option or `name/` slot text.
-/// Returns the name and the text slot id when the name came from a text slot.
+/// Returns `(name, slot_id, assumed_narrow_encoding)`.
 fn segment_display_name(
     tree: &SegmentTree<'_>,
     seg_id: SegmentId,
-) -> (Option<String>, Option<u32>) {
+) -> (Option<String>, Option<u32>, bool) {
     let Some(segment) = tree.segment(seg_id) else {
-        return (None, None);
+        return (None, None, false);
     };
     let mut from_option = None;
+    let mut assumed_any = false;
     for record in &segment.records {
-        for_each_option(record.kind, |k, v, _| {
+        for_each_option(record.kind, |k, v, assumed| {
+            assumed_any |= assumed;
             if from_option.is_none() && k == KEY_NAME {
                 let trimmed = v.trim();
                 if !trimmed.is_empty() {
@@ -148,7 +128,7 @@ fn segment_display_name(
             }
         });
         if from_option.is_some() {
-            return (from_option, None);
+            return (from_option, None, assumed_any);
         }
     }
     for record in &segment.records {
@@ -160,12 +140,12 @@ fn segment_display_name(
         {
             if tree.segment(closed).is_some_and(|s| s.name == SEG_NAME) {
                 if let Some(text) = tree.text(id).map(str::trim).filter(|t| !t.is_empty()) {
-                    return (Some(text.to_owned()), Some(id));
+                    return (Some(text.to_owned()), Some(id), assumed_any);
                 }
             }
         }
     }
-    (None, None)
+    (None, None, assumed_any)
 }
 
 /// Returns direct children of `id` from `tree`.
@@ -183,40 +163,45 @@ fn seg_child_named(tree: &SegmentTree<'_>, parent: SegmentId, name: &str) -> Opt
 
 /// Checks whether a segment is a drawing sheet (`fit width`/`fit height` or a
 /// `view<M>`/`borderview<M>` child with `2dmodel`).
-fn is_drawing_sheet(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
+fn is_drawing_sheet(tree: &SegmentTree<'_>, seg_id: SegmentId) -> (bool, bool) {
+    let mut assumed_any = false;
     if let Some(segment) = tree.segment(seg_id) {
         let mut has_fit = false;
         for record in &segment.records {
-            for_each_option(record.kind, |k, _, _| {
+            for_each_option(record.kind, |k, _, assumed| {
+                assumed_any |= assumed;
                 if k == KEY_FIT_WIDTH || k == KEY_FIT_HEIGHT {
                     has_fit = true;
                 }
             });
             if has_fit {
-                return true;
+                return (true, assumed_any);
             }
         }
     }
-    seg_children(tree, seg_id).iter().copied().any(|child| {
+    let has_view = seg_children(tree, seg_id).iter().copied().any(|child| {
         let Some(seg) = tree.segment(child) else {
             return false;
         };
         (indexed_name(&seg.name, PREFIX_VIEW).is_some()
             || indexed_name(&seg.name, PREFIX_BORDERVIEW).is_some())
             && seg_child_named(tree, child, SEG_2DMODEL).is_some()
-    })
+    });
+    (has_view, assumed_any)
 }
 
 /// Extracts sheet dimensions from `fit width` / `fit height` (metres -> mm).
-/// Empirically `fit height` spans X (width) and `fit width` spans Y (height).
-fn sheet_size(tree: &SegmentTree<'_>, seg_id: SegmentId) -> (Option<SheetSize>, bool) {
+/// `fit height` spans X (width) and `fit width` spans Y (height).
+fn sheet_size(tree: &SegmentTree<'_>, seg_id: SegmentId) -> (Option<SheetSize>, bool, bool) {
     let Some(segment) = tree.segment(seg_id) else {
-        return (None, false);
+        return (None, false, false);
     };
     let mut fit_w = None;
     let mut fit_h = None;
+    let mut assumed_any = false;
     for record in &segment.records {
-        for_each_option(record.kind, |k, v, _| {
+        for_each_option(record.kind, |k, v, assumed| {
+            assumed_any |= assumed;
             if k == KEY_FIT_WIDTH {
                 fit_w = v.parse::<f64>().ok();
             } else if k == KEY_FIT_HEIGHT {
@@ -225,15 +210,15 @@ fn sheet_size(tree: &SegmentTree<'_>, seg_id: SegmentId) -> (Option<SheetSize>, 
         });
     }
     let (Some(fw), Some(fh)) = (fit_w, fit_h) else {
-        return (None, false);
+        return (None, false, assumed_any);
     };
     let (Some(width), Some(height)) = (
         PositiveLength::new(fh * MM_PER_M),
         PositiveLength::new(fw * MM_PER_M),
     ) else {
-        return (None, false);
+        return (None, false, assumed_any);
     };
-    (Some(SheetSize { width, height }), true)
+    (Some(SheetSize { width, height }), true, assumed_any)
 }
 
 /// Inherited style state while walking a `2dmodel` subtree.
@@ -382,45 +367,71 @@ struct Collected2d {
     assets: Vec<AssetId>,
 }
 
+/// Extracted orientation, clip region, and span of a `view<M>/3dmodel` segment.
+struct Model3dInfo {
+    direction: Option<NonzeroVector<3>>,
+    x_direction: Option<NonzeroVector<3>>,
+    clip: Option<DecodedClip>,
+    span: Option<Span>,
+}
+
 /// Accumulation buffers and loss counters for one drawing emit pass.
-struct Collector<'a, 't> {
+struct Collector<'a, 't, 'c> {
+    ctx: &'c DecodeContext<'a>,
     tree: &'t SegmentTree<'a>,
     next_drawing: usize,
     next_pmi: usize,
     next_attr: usize,
     next_asset: usize,
+    admitted: u64,
+    emitted_entities: u64,
+    pending_entities: usize,
     layers: BTreeMap<String, LayerMeta>,
     line_styles: Vec<(String, String)>,
     sheet_size_swapped: bool,
     style_dropped: bool,
+    layer_visibility_conflicts: usize,
     clips_approximated: usize,
     missing_bitmaps: usize,
     dropped_items: usize,
     non_uniform_transforms: usize,
+    baked_view_transforms: usize,
+    extra_view_matrices: usize,
+    unclassified_viewlinks: usize,
     derivations_assumed: usize,
+    assumed_encoding: usize,
     assets: Vec<Asset>,
     attributes: Vec<SourceAttribute>,
     pmi: Vec<PmiAnnotation>,
     drawings: Vec<Drawing>,
 }
 
-impl<'a, 't> Collector<'a, 't> {
-    fn new(tree: &'t SegmentTree<'a>) -> Self {
+impl<'a, 't, 'c> Collector<'a, 't, 'c> {
+    fn new(ctx: &'c DecodeContext<'a>, tree: &'t SegmentTree<'a>, base_entities: u64) -> Self {
         Self {
+            ctx,
             tree,
             next_drawing: 0,
             next_pmi: 0,
             next_attr: 0,
             next_asset: 0,
+            admitted: base_entities,
+            emitted_entities: base_entities,
+            pending_entities: 0,
             layers: BTreeMap::new(),
             line_styles: Vec::new(),
             sheet_size_swapped: false,
             style_dropped: false,
+            layer_visibility_conflicts: 0,
             clips_approximated: 0,
             missing_bitmaps: 0,
             dropped_items: 0,
             non_uniform_transforms: 0,
+            baked_view_transforms: 0,
+            extra_view_matrices: 0,
+            unclassified_viewlinks: 0,
             derivations_assumed: 0,
+            assumed_encoding: 0,
             assets: Vec::new(),
             attributes: Vec::new(),
             pmi: Vec::new(),
@@ -428,48 +439,98 @@ impl<'a, 't> Collector<'a, 't> {
         }
     }
 
+    fn note_entities(&mut self, count: usize) -> Result<(), CodecError> {
+        let Some(added) = u64::try_from(count).ok() else {
+            return Err(CodecError::malformed("drawing entity count overflow"));
+        };
+        self.emitted_entities = self
+            .emitted_entities
+            .checked_add(added)
+            .ok_or_else(|| CodecError::malformed("drawing entity count overflow"))?;
+        self.pending_entities = self
+            .pending_entities
+            .checked_add(count)
+            .ok_or_else(|| CodecError::malformed("drawing entity count overflow"))?;
+        if self.pending_entities >= ADMIT_BATCH {
+            self.pending_entities = 0;
+            self.ctx
+                .admit_entities(self.emitted_entities, &mut self.admitted, ADMIT_DRAWINGS)?;
+        }
+        Ok(())
+    }
+
+    fn flush_entities(&mut self) -> Result<(), CodecError> {
+        self.pending_entities = 0;
+        self.ctx
+            .admit_entities(self.emitted_entities, &mut self.admitted, ADMIT_DRAWINGS)
+    }
+
     fn alloc_drawing(&mut self) -> DrawingId {
-        let id = drawing_id(self.next_drawing);
+        let id = DrawingId::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "record"),
+            self.next_drawing,
+        );
         self.next_drawing += 1;
         id
     }
 
     fn alloc_pmi(&mut self) -> PmiId {
-        let id = pmi_id(self.next_pmi);
+        let id = PmiId::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "text"),
+            self.next_pmi,
+        );
         self.next_pmi += 1;
         id
     }
 
     fn alloc_attr(&mut self) -> AttributeId {
-        let id = attr_id(self.next_attr);
+        let id = AttributeId::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "attribute"),
+            self.next_attr,
+        );
         self.next_attr += 1;
         id
     }
 
     fn alloc_asset(&mut self) -> AssetId {
-        let id = asset_id(self.next_asset);
+        let id = AssetId::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "asset"),
+            self.next_asset,
+        );
         self.next_asset += 1;
         id
     }
 
     fn record_layer_visibility(&mut self, name: &str, seg_id: SegmentId) {
-        let entry = self.layers.entry(name.to_owned()).or_default();
-        if entry.visible.is_some() {
-            return;
-        }
         let Some(segment) = self.tree.segment(seg_id) else {
             return;
         };
+        let mut found = None;
         for record in &segment.records {
-            for_each_option(record.kind, |k, v, _| {
+            let mut record_assumed = false;
+            for_each_option(record.kind, |k, v, assumed| {
+                record_assumed |= assumed;
                 if matches!(k, "curstate" | "visible") {
                     match v {
-                        "on" | "1" | "true" => entry.visible = Some(true),
-                        "off" | "0" | "false" => entry.visible = Some(false),
+                        "on" | "1" | "true" => found = Some(true),
+                        "off" | "0" | "false" => found = Some(false),
                         _ => {}
                     }
                 }
             });
+            if record_assumed {
+                self.assumed_encoding += 1;
+            }
+        }
+        let entry = self.layers.entry(name.to_owned()).or_default();
+        if let Some(vis) = found {
+            match entry.visible {
+                None => entry.visible = Some(vis),
+                Some(existing) if existing != vis => {
+                    self.layer_visibility_conflicts += 1;
+                }
+                Some(_) => {}
+            }
         }
     }
 
@@ -512,17 +573,14 @@ impl<'a, 't> Collector<'a, 't> {
 
     /// Extracts view orientation `(direction, x_direction)`, clip region, and
     /// `structure` node spans from a `view<M>/3dmodel` segment.
-    fn inspect_3dmodel(
-        &self,
-        seg_3d: SegmentId,
-    ) -> (
-        Option<NonzeroVector<3>>,
-        Option<NonzeroVector<3>>,
-        Option<DecodedClip>,
-        Option<Span>,
-    ) {
+    fn inspect_3dmodel(&self, seg_3d: SegmentId) -> Result<Model3dInfo, CodecError> {
         let Some(seg) = self.tree.segment(seg_3d) else {
-            return (None, None, None, None);
+            return Ok(Model3dInfo {
+                direction: None,
+                x_direction: None,
+                clip: None,
+                span: None,
+            });
         };
         let mut direction = None;
         let mut x_direction = None;
@@ -549,12 +607,17 @@ impl<'a, 't> Collector<'a, 't> {
                 }
                 RecordKind::ClipRegion(span) => {
                     // Clip region points are already in sheet coordinates.
-                    clip = decode_clip(self.tree, span, Affine2D::identity());
+                    clip = decode_clip(self.ctx, self.tree, span, Affine2D::identity())?;
                 }
                 _ => {}
             }
         }
-        (direction, x_direction, clip, Some(seg.span))
+        Ok(Model3dInfo {
+            direction,
+            x_direction,
+            clip,
+            span: Some(seg.span),
+        })
     }
 
     /// Walks a `2dmodel` segment subtree, collecting curves, texts, style keys,
@@ -568,9 +631,9 @@ impl<'a, 't> Collector<'a, 't> {
         inherited: &StyleState,
         out: &mut Collected2d,
         claimed: &mut ClaimedSide,
-    ) -> StyleState {
+    ) -> Result<StyleState, CodecError> {
         let Some(segment) = self.tree.segment(seg_id) else {
-            return inherited.clone();
+            return Ok(inherited.clone());
         };
         let mut style = inherited.clone();
         let prev_links_len = out.links.len();
@@ -587,7 +650,9 @@ impl<'a, 't> Collector<'a, 't> {
         let version = self.tree.grammar.version();
 
         for record in &segment.records {
-            if for_each_option(record.kind, |k, v, _| {
+            let mut record_assumed = false;
+            if for_each_option(record.kind, |k, v, assumed| {
+                record_assumed |= assumed;
                 if k == KEY_VIEWLINK {
                     if let Some((s_part, v_part)) = v.split_once('/') {
                         if let (Some(si), Some(vi)) = (
@@ -603,6 +668,9 @@ impl<'a, 't> Collector<'a, 't> {
                     }
                 }
             }) {
+                if record_assumed {
+                    self.assumed_encoding += 1;
+                }
                 continue;
             }
             if apply_style(record.kind, version, &mut style) {
@@ -630,12 +698,12 @@ impl<'a, 't> Collector<'a, 't> {
                         &mut out.curves,
                         &mut out.texts,
                         &mut out.assets,
-                    );
+                    )?;
                 }
             }
         }
         for &child in &segment.children {
-            let child_style = self.walk_2d(child, false, true, &style, out, claimed);
+            let child_style = self.walk_2d(child, false, true, &style, out, claimed)?;
             child_styles.insert(child, child_style);
         }
         for (slot_id, closed) in active_reopen {
@@ -681,7 +749,7 @@ impl<'a, 't> Collector<'a, 't> {
                     &mut out.curves,
                     &mut out.texts,
                     &mut out.assets,
-                );
+                )?;
             }
             if saw_geo_or_image {
                 claimed.objects.insert(slot_id);
@@ -690,7 +758,10 @@ impl<'a, 't> Collector<'a, 't> {
                 claimed.texts.insert(slot_id);
             }
         }
-        if out.links.len() > prev_links_len && out.texts.len() > prev_texts_len {
+        if segment.name.starts_with("hyperlink")
+            && out.links.len() > prev_links_len
+            && out.texts.len() > prev_texts_len
+        {
             let label = out.texts[prev_texts_len].text.trim().to_owned();
             if !label.is_empty() {
                 for link in &mut out.links[prev_links_len..] {
@@ -700,7 +771,7 @@ impl<'a, 't> Collector<'a, 't> {
                 }
             }
         }
-        style
+        Ok(style)
     }
 
     fn consume_content_record(
@@ -710,7 +781,7 @@ impl<'a, 't> Collector<'a, 't> {
         curves: &mut Vec<(DrawingCurve, CurveStyleKey, Option<String>)>,
         texts: &mut Vec<CollectedText>,
         assets: &mut Vec<AssetId>,
-    ) {
+    ) -> Result<(), CodecError> {
         let vis = style.curve_visibility();
         let src = style.curve_source();
         let key = style.curve_style_key();
@@ -718,31 +789,46 @@ impl<'a, 't> Collector<'a, 't> {
         let tf = style.transform;
         match kind {
             RecordKind::Line { points } => match decode_line(points, tf) {
-                Some(geom) => curves.push((make_curve(geom, vis, src), key, layer)),
+                Some(geom) => {
+                    self.ctx.retain_bytes(CURVE_BYTES, RETAIN_DRAWING)?;
+                    curves.push((make_curve(geom, vis, src), key, layer));
+                    self.note_entities(1)?;
+                }
                 None => self.dropped_items += 1,
             },
             RecordKind::Polyline(span) | RecordKind::Polygon(span) => {
-                match decode_poly_record(self.tree, span, tf) {
-                    Some(geom) => curves.push((make_curve(geom, vis, src), key, layer)),
+                match decode_poly_record(self.ctx, self.tree, span, tf)? {
+                    Some(geom) => {
+                        curves.push((make_curve(geom, vis, src), key, layer));
+                        self.note_entities(1)?;
+                    }
                     None => self.dropped_items += 1,
                 }
             }
-            RecordKind::PolyPolyline(span) => match decode_poly_polyline(self.tree, span, tf) {
-                Some(geoms) => {
-                    for geom in geoms {
-                        curves.push((make_curve(geom, vis, src), key.clone(), layer.clone()));
+            RecordKind::PolyPolyline(span) => {
+                match decode_poly_polyline(self.ctx, self.tree, span, tf)? {
+                    Some(geoms) => {
+                        let count = geoms.len();
+                        for geom in geoms {
+                            curves.push((make_curve(geom, vis, src), key.clone(), layer.clone()));
+                        }
+                        self.note_entities(count)?;
                     }
+                    None => self.dropped_items += 1,
                 }
-                None => self.dropped_items += 1,
-            },
+            }
             RecordKind::Circle { points, .. } => {
                 if !tf.is_uniform_similarity() {
                     self.non_uniform_transforms += 1;
                     self.dropped_items += 1;
-                    return;
+                    return Ok(());
                 }
                 match decode_circle_or_arc(points, false, tf) {
-                    Some(geom) => curves.push((make_curve(geom, vis, src), key, layer)),
+                    Some(geom) => {
+                        self.ctx.retain_bytes(CURVE_BYTES, RETAIN_DRAWING)?;
+                        curves.push((make_curve(geom, vis, src), key, layer));
+                        self.note_entities(1)?;
+                    }
                     None => self.dropped_items += 1,
                 }
             }
@@ -750,29 +836,49 @@ impl<'a, 't> Collector<'a, 't> {
                 if !tf.is_uniform_similarity() {
                     self.non_uniform_transforms += 1;
                     self.dropped_items += 1;
-                    return;
+                    return Ok(());
                 }
                 match decode_circle_or_arc(points, true, tf) {
-                    Some(geom) => curves.push((make_curve(geom, vis, src), key, layer)),
+                    Some(geom) => {
+                        self.ctx.retain_bytes(CURVE_BYTES, RETAIN_DRAWING)?;
+                        curves.push((make_curve(geom, vis, src), key, layer));
+                        self.note_entities(1)?;
+                    }
                     None => self.dropped_items += 1,
                 }
             }
             RecordKind::Ellipse { points } => match decode_ellipse(points, None, tf) {
-                Some(geom) => curves.push((make_curve(geom, vis, src), key, layer)),
+                Some(geom) => {
+                    self.ctx.retain_bytes(CURVE_BYTES, RETAIN_DRAWING)?;
+                    curves.push((make_curve(geom, vis, src), key, layer));
+                    self.note_entities(1)?;
+                }
                 None => self.dropped_items += 1,
             },
             RecordKind::EllipticalArc { points, limits } => {
                 match decode_ellipse(points, Some(limits), tf) {
-                    Some(geom) => curves.push((make_curve(geom, vis, src), key, layer)),
+                    Some(geom) => {
+                        self.ctx.retain_bytes(CURVE_BYTES, RETAIN_DRAWING)?;
+                        curves.push((make_curve(geom, vis, src), key, layer));
+                        self.note_entities(1)?;
+                    }
                     None => self.dropped_items += 1,
                 }
             }
-            RecordKind::NurbsCurve(span) => match decode_nurbs_curve(self.tree, span, tf) {
-                Some(geom) => curves.push((make_curve(geom, vis, src), key, layer)),
-                None => self.dropped_items += 1,
-            },
+            RecordKind::NurbsCurve(span) => {
+                match decode_nurbs_curve(self.ctx, self.tree, span, tf)? {
+                    Some(geom) => {
+                        curves.push((make_curve(geom, vis, src), key, layer));
+                        self.note_entities(1)?;
+                    }
+                    None => self.dropped_items += 1,
+                }
+            }
             RecordKind::Marker(_) => {
                 self.dropped_items += 1;
+            }
+            RecordKind::Grid { .. } => {
+                self.missing_bitmaps += 1;
             }
             RecordKind::Text {
                 encoding,
@@ -782,15 +888,19 @@ impl<'a, 't> Collector<'a, 't> {
             } => {
                 let Some(decoded) = decode_text(encoding, text) else {
                     self.dropped_items += 1;
-                    return;
+                    return Ok(());
                 };
                 if decoded.is_empty() {
-                    return;
+                    return Ok(());
                 }
                 let Some(at_mm) = tf.point_mm(f64::from(anchor[0]), f64::from(anchor[1])) else {
                     self.dropped_items += 1;
-                    return;
+                    return Ok(());
                 };
+                let charge = u64_from_index(decoded.len())
+                    .checked_add(TEXT_OVERHEAD_BYTES)
+                    .ok_or_else(|| CodecError::malformed("drawing text size overflow"))?;
+                self.ctx.retain_bytes(charge, RETAIN_DRAWING)?;
                 let rotation_rad = text_rotation(region.as_ref(), style.text_font.rotation_rad, tf);
                 texts.push(CollectedText {
                     text: decoded,
@@ -802,11 +912,15 @@ impl<'a, 't> Collector<'a, 't> {
                     rgb: style.text_rgb,
                     layer,
                 });
+                self.note_entities(1)?;
             }
             RecordKind::Image(span) => {
                 if let Some(Record::Image(image)) = rewalk(self.tree, span) {
-                    match self.decode_image_asset(&image) {
-                        Some(id) => assets.push(id),
+                    match self.decode_image_asset(&image)? {
+                        Some(id) => {
+                            assets.push(id);
+                            self.note_entities(1)?;
+                        }
                         None => self.missing_bitmaps += 1,
                     }
                 } else {
@@ -815,14 +929,24 @@ impl<'a, 't> Collector<'a, 't> {
             }
             _ => {}
         }
+        Ok(())
     }
 
-    fn decode_image_asset(&mut self, image: &Image<'_>) -> Option<AssetId> {
+    fn decode_image_asset(&mut self, image: &Image<'_>) -> Result<Option<AssetId>, CodecError> {
         if image.compression != 2 {
-            return None;
+            return Ok(None);
         }
-        let media = image_media_type(image.data)?;
-        let data = AssetData::new(image.data.to_vec())?;
+        let Some(media) = image_media_type(image.data) else {
+            return Ok(None);
+        };
+        if image.data.is_empty() {
+            return Ok(None);
+        }
+        self.ctx
+            .retain_bytes(u64_from_index(image.data.len()), RETAIN_DRAWING)?;
+        let Some(data) = AssetData::new(image.data.to_vec()) else {
+            return Ok(None);
+        };
         let id = self.alloc_asset();
         let name = NonBlankString::new(latin1(image.name));
         let media_type = NonBlankString::new(media);
@@ -833,7 +957,7 @@ impl<'a, 't> Collector<'a, 't> {
             content: AssetContent::Embedded { data },
             native_ref: None,
         });
-        Some(id)
+        Ok(Some(id))
     }
 
     /// Emits grouped `SourceAttribute` records for curve styles on `target_id`
@@ -959,64 +1083,121 @@ impl<'a, 't> Collector<'a, 't> {
     }
 }
 
-/// Resolves `view.shows` targets for all emitted `Structure` nodes contained
-/// inside `span_3d`.
-fn view_shows(
-    structure: &Structure,
-    ir: &CadIr,
-    span_3d: Option<Span>,
-) -> Vec<InstanceTarget<PmiTarget>> {
-    let Some(span_3d) = span_3d else {
-        return Vec::new();
-    };
-    let emitted_occs: BTreeSet<&str> = ir.model.occurrences.iter().map(|o| o.id.as_str()).collect();
-    let mut shows = Vec::new();
-    for (idx, node) in structure.nodes.iter().enumerate() {
-        if node.span.start < span_3d.start || node.span.end > span_3d.end {
-            continue;
-        }
-        let occ_id = crate::ids::occurrence(idx);
-        if emitted_occs.contains(occ_id.as_str()) {
-            shows.push(InstanceTarget::new(PmiTarget::Occurrence {
-                occurrence: occ_id,
-            }));
-        } else if emitted_occs.is_empty() && ir.model.product_definitions.len() == 1 {
-            let prod_id = crate::ids::definition(0);
-            if !shows
-                .iter()
-                .any(|t: &InstanceTarget<PmiTarget>| matches!(&t.entity, PmiTarget::Product { product } if product == &prod_id))
-            {
-                shows.push(InstanceTarget::new(PmiTarget::Product {
-                    product: prod_id,
-                }));
-            }
-        }
-    }
-    shows
+/// Pre-indexed emitted occurrence ids and node spans for fast `view.shows` queries.
+struct ShowsIndex<'i> {
+    emitted_occs: BTreeSet<&'i str>,
+    sole_product: Option<cadmpeg_ir::ids::ProductDefinitionId>,
+    nodes: Vec<(usize, usize, usize)>,
 }
 
-/// Extracts `View`'s 2D placement matrix `(scale, rotation_rad, pos_mm)` from
-/// its `2dmodel` segment.
-fn view_2d_placement(
-    tree: &SegmentTree<'_>,
-    seg_2d: Option<SegmentId>,
-) -> (Option<f64>, Option<f64>, Option<[f64; 2]>) {
-    let Some(seg_id) = seg_2d else {
-        return (None, None, None);
-    };
-    let Some(segment) = tree.segment(seg_id) else {
-        return (None, None, None);
-    };
-    for record in &segment.records {
-        if let RecordKind::ModellingMatrix(m) = record.kind {
-            if let Some(a) = Affine2D::from_hsf(&m) {
-                if let Some((scale, rot, pos)) = a.decompose_view() {
-                    return (Some(scale), rot, Some(pos));
+impl<'i> ShowsIndex<'i> {
+    fn new(structure: &Structure, ir: &'i CadIr) -> Self {
+        let emitted_occs: BTreeSet<&'i str> =
+            ir.model.occurrences.iter().map(|o| o.id.as_str()).collect();
+        let sole_product = (emitted_occs.is_empty() && ir.model.product_definitions.len() == 1)
+            .then(|| crate::ids::definition(0));
+        let mut nodes: Vec<(usize, usize, usize)> = structure
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(idx, node)| (node.span.start, node.span.end, idx))
+            .collect();
+        nodes.sort_by_key(|&(start, end, idx)| (start, end, idx));
+        Self {
+            emitted_occs,
+            sole_product,
+            nodes,
+        }
+    }
+
+    fn for_span(&self, span_3d: Option<Span>) -> Vec<InstanceTarget<PmiTarget>> {
+        let Some(span_3d) = span_3d else {
+            return Vec::new();
+        };
+        let start = self
+            .nodes
+            .partition_point(|&(node_start, _, _)| node_start < span_3d.start);
+        let mut shows = Vec::new();
+        let mut added_sole = false;
+        for &(node_start, node_end, idx) in &self.nodes[start..] {
+            if node_start > span_3d.end {
+                break;
+            }
+            if node_end > span_3d.end {
+                continue;
+            }
+            let occ_id = crate::ids::occurrence(idx);
+            if self.emitted_occs.contains(occ_id.as_str()) {
+                shows.push(InstanceTarget::new(PmiTarget::Occurrence {
+                    occurrence: occ_id,
+                }));
+            } else if !added_sole {
+                if let Some(ref prod_id) = self.sole_product {
+                    added_sole = true;
+                    shows.push(InstanceTarget::new(PmiTarget::Product {
+                        product: prod_id.clone(),
+                    }));
                 }
             }
         }
+        shows
     }
-    (None, None, None)
+}
+
+/// Classification of a `view<M>/2dmodel` segment's modelling matrix.
+enum ViewPlacement {
+    Absent,
+    Uniform {
+        scale: f64,
+        rotation: Option<f64>,
+        position: [f64; 2],
+    },
+    Baked {
+        linear: Affine2D,
+        position: Option<[f64; 2]>,
+    },
+    Invalid,
+}
+
+/// Extracts `View`'s 2D placement from its `2dmodel` segment and counts extra
+/// non-identity root matrices.
+fn view_2d_placement(tree: &SegmentTree<'_>, seg_2d: Option<SegmentId>) -> (ViewPlacement, usize) {
+    let Some(seg_id) = seg_2d else {
+        return (ViewPlacement::Absent, 0);
+    };
+    let Some(segment) = tree.segment(seg_id) else {
+        return (ViewPlacement::Absent, 0);
+    };
+    let mut placement = None;
+    let mut extra = 0_usize;
+    for record in &segment.records {
+        if let RecordKind::ModellingMatrix(m) = record.kind {
+            if placement.is_some() {
+                if m.iter()
+                    .zip([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
+                    .any(|(&a, b)| (f64::from(a) - b).abs() > IDENTITY_MATRIX_TOL)
+                {
+                    extra += 1;
+                }
+                continue;
+            }
+            placement = Some(match Affine2D::from_hsf(&m) {
+                Some(a) => match a.decompose_view() {
+                    Some((scale, rotation, position)) => ViewPlacement::Uniform {
+                        scale,
+                        rotation,
+                        position,
+                    },
+                    None => ViewPlacement::Baked {
+                        linear: a.linear_only(),
+                        position: a.translation_mm(),
+                    },
+                },
+                None => ViewPlacement::Invalid,
+            });
+        }
+    }
+    (placement.unwrap_or(ViewPlacement::Absent), extra)
 }
 
 /// Detects whether adding derivation `from -> to` would form a cycle.
@@ -1063,28 +1244,36 @@ fn derivation_from_label(target: DrawingId, label: &str) -> Option<ViewDerivatio
 /// style attributes, and assets found in `tree`, recording handled reopened
 /// objects and text slots in `claimed`. Returns `true` when at least one
 /// drawing sheet was emitted.
-pub(super) fn emit(
-    tree: &SegmentTree<'_>,
+pub(super) fn emit<'a>(
+    ctx: &DecodeContext<'a>,
+    tree: &SegmentTree<'a>,
     structure: &Structure,
     ir: &mut CadIr,
     claimed: &mut ClaimedSide,
     losses: &mut Vec<LossNote>,
-) -> bool {
+) -> Result<bool, CodecError> {
+    let mut sheet_assumed = 0_usize;
     let mut sheet_entries: Vec<(usize, SegmentId)> = seg_children(tree, tree.root())
         .iter()
         .copied()
         .filter_map(|child| {
             let name = &tree.segment(child)?.name;
             let idx = indexed_name(name, PREFIX_SHEET)?;
-            is_drawing_sheet(tree, child).then_some((idx, child))
+            let (is_sheet, assumed) = is_drawing_sheet(tree, child);
+            if assumed {
+                sheet_assumed += 1;
+            }
+            is_sheet.then_some((idx, child))
         })
         .collect();
     if sheet_entries.is_empty() {
-        return false;
+        return Ok(false);
     }
     sheet_entries.sort_by_key(|&(idx, _)| idx);
 
-    let mut collector = Collector::new(tree);
+    let shows_index = ShowsIndex::new(structure, ir);
+    let mut collector = Collector::new(ctx, tree, u64_from_index(ir.entity_count()));
+    collector.assumed_encoding += sheet_assumed;
     collector.collect_line_styles(tree.root());
 
     let set_id = collector.alloc_drawing();
@@ -1097,11 +1286,17 @@ pub(super) fn emit(
     for &(sheet_idx, sheet_seg) in &sheet_entries {
         collector.count_perview_bitmaps(sheet_seg);
         let sheet_id = collector.alloc_drawing();
-        let (sheet_name, sheet_name_slot) = segment_display_name(tree, sheet_seg);
+        let (sheet_name, sheet_name_slot, name_assumed) = segment_display_name(tree, sheet_seg);
+        if name_assumed {
+            collector.assumed_encoding += 1;
+        }
         if let Some(slot) = sheet_name_slot {
             claimed.texts.insert(slot);
         }
-        let (size, swapped) = sheet_size(tree, sheet_seg);
+        let (size, swapped, size_assumed) = sheet_size(tree, sheet_seg);
+        if size_assumed {
+            collector.assumed_encoding += 1;
+        }
         if swapped {
             collector.sheet_size_swapped = true;
         }
@@ -1130,7 +1325,10 @@ pub(super) fn emit(
             let mut template_name = None;
             for (_, border_seg) in borderviews {
                 if template_name.is_none() {
-                    let (bname, bslot) = segment_display_name(tree, border_seg);
+                    let (bname, bslot, b_assumed) = segment_display_name(tree, border_seg);
+                    if b_assumed {
+                        collector.assumed_encoding += 1;
+                    }
                     if bname.is_some() {
                         template_name = bname;
                         if let Some(slot) = bslot {
@@ -1146,7 +1344,7 @@ pub(super) fn emit(
                         &StyleState::default(),
                         &mut border,
                         claimed,
-                    );
+                    )?;
                 }
             }
             if !border.curves.is_empty() || !border.assets.is_empty() {
@@ -1173,6 +1371,7 @@ pub(super) fn emit(
                 drawing.name = template_name;
                 drawing.assets = border.assets;
                 collector.drawings.push(drawing);
+                collector.note_entities(1)?;
                 template_id = Some(tid);
             }
             collector.emit_texts(&sheet_id, border.texts, 1.0, None);
@@ -1185,14 +1384,49 @@ pub(super) fn emit(
             if seg_2d.is_none() && seg_3d.is_none() {
                 continue;
             }
-            let (scale_opt, rot_opt, pos_opt) = view_2d_placement(tree, seg_2d);
-            let (direction, x_direction, clip_3d, span_3d) = match seg_3d {
-                Some(s) => collector.inspect_3dmodel(s),
-                None => (None, None, None, None),
+            let (placement, extra_mats) = view_2d_placement(tree, seg_2d);
+            collector.extra_view_matrices += extra_mats;
+            let (scale_opt, rot_opt, pos_opt, baked_style) = match placement {
+                ViewPlacement::Absent => (None, None, None, StyleState::default()),
+                ViewPlacement::Uniform {
+                    scale,
+                    rotation,
+                    position,
+                } => (Some(scale), rotation, Some(position), StyleState::default()),
+                ViewPlacement::Baked { linear, position } => {
+                    collector.baked_view_transforms += 1;
+                    (
+                        None,
+                        None,
+                        position,
+                        StyleState {
+                            transform: linear,
+                            ..StyleState::default()
+                        },
+                    )
+                }
+                ViewPlacement::Invalid => {
+                    collector.dropped_items += 1;
+                    (None, None, None, StyleState::default())
+                }
+            };
+            let Model3dInfo {
+                direction,
+                x_direction,
+                clip: clip_3d,
+                span: span_3d,
+            } = match seg_3d {
+                Some(s) => collector.inspect_3dmodel(s)?,
+                None => Model3dInfo {
+                    direction: None,
+                    x_direction: None,
+                    clip: None,
+                    span: None,
+                },
             };
             let mut v_out = Collected2d::default();
             if let Some(s2) = seg_2d {
-                collector.walk_2d(s2, true, false, &StyleState::default(), &mut v_out, claimed);
+                collector.walk_2d(s2, true, false, &baked_style, &mut v_out, claimed)?;
             }
             let vid = collector.alloc_drawing();
             let mut curves = Vec::with_capacity(v_out.curves.len());
@@ -1205,14 +1439,17 @@ pub(super) fn emit(
             let scale_f64 = scale_opt.unwrap_or(1.0);
             collector.emit_texts(&vid, v_out.texts, scale_f64, rot_opt);
 
-            let (vname, vname_slot) = segment_display_name(tree, view_seg);
+            let (vname, vname_slot, v_assumed) = segment_display_name(tree, view_seg);
+            if v_assumed {
+                collector.assumed_encoding += 1;
+            }
             if let Some(slot) = vname_slot {
                 claimed.texts.insert(slot);
             }
             if let Some(n) = &vname {
                 view_names.insert((sheet_idx, view_idx), n.clone());
             }
-            let shows = view_shows(structure, ir, span_3d);
+            let shows = shows_index.for_span(span_3d);
             let view = View {
                 derivation: None,
                 shows,
@@ -1233,6 +1470,7 @@ pub(super) fn emit(
             v_drawing.assets = v_out.assets;
             let vec_pos = collector.drawings.len();
             collector.drawings.push(v_drawing);
+            collector.note_entities(1)?;
             view_index.insert((sheet_idx, view_idx), (vec_pos, vid.clone()));
             if !v_out.links.is_empty() {
                 pending_links.push(((sheet_idx, view_idx), v_out.links));
@@ -1258,6 +1496,7 @@ pub(super) fn emit(
                     clip_id.clone(),
                     DrawingDefinition::Clip(clip_def),
                 ));
+                collector.note_entities(1)?;
                 placed_items.push(Placed {
                     drawing: clip_id,
                     position: FiniteVector::new(clip.center_mm),
@@ -1272,7 +1511,6 @@ pub(super) fn emit(
             }
         }
 
-        let number = sheet_name.as_deref().and_then(NonBlankString::new);
         let mut sheet_drawing = Drawing::new(
             sheet_id.clone(),
             DrawingDefinition::Sheet(Sheet {
@@ -1286,9 +1524,10 @@ pub(super) fn emit(
         );
         sheet_drawing.name = sheet_name;
         collector.drawings.push(sheet_drawing);
+        collector.note_entities(1)?;
         set_sheets.push(SetSheet {
             sheet: sheet_id,
-            number,
+            number: None,
         });
     }
 
@@ -1302,9 +1541,11 @@ pub(super) fn emit(
         for link in links {
             let Some((_, target_id)) = view_index.get(&(link.target_sheet, link.target_view))
             else {
+                collector.unclassified_viewlinks += 1;
                 continue;
             };
             if *target_id == src_id || creates_cycle(&src_id, target_id, &deriv_edges) {
+                collector.unclassified_viewlinks += 1;
                 continue;
             }
             let label = link
@@ -1322,9 +1563,13 @@ pub(super) fn emit(
                         break;
                     }
                 }
+            } else {
+                collector.unclassified_viewlinks += 1;
             }
         }
     }
+
+    collector.flush_entities()?;
 
     // Emit DrawingSet first.
     let set_drawing = Drawing::new(
@@ -1359,8 +1604,12 @@ pub(super) fn emit(
 
     // Emit presentation layers.
     for (idx, (name, meta)) in collector.layers.into_iter().enumerate() {
+        let id = LayerId::from(cadmpeg_ir::ids::Identity::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "drawing", "layer"),
+            idx,
+        ));
         ir.model.presentation_layers.push(PresentationLayer {
-            id: layer_id(idx),
+            id,
             name,
             parent: None,
             description: None,
@@ -1371,17 +1620,35 @@ pub(super) fn emit(
     }
 
     // Charge losses required by the evidence rule or IR representation limits.
+    if collector.assumed_encoding > 0 {
+        losses.push(EdrawingsLossCode::PropertyEncodingAssumed.note(format!(
+            "{} narrow drawing option strings contain non-ASCII bytes without a stated code page; \
+             Latin-1 decoding was assumed",
+            collector.assumed_encoding
+        )));
+    }
     if collector.sheet_size_swapped {
         losses.push(EdrawingsLossCode::DrawingsSheetSizeAssumed.note(
             "sheet width and height were taken from swapped fit height and fit width options; \
              fewer than three sample groups confirm this convention",
         ));
     }
-    if collector.style_dropped {
-        losses.push(EdrawingsLossCode::DrawingsStyleDropped.note(
-            "drawing curve colour, line weight, line pattern, and layer are stored as source \
-             attributes because the neutral curve record has no typed style fields",
-        ));
+    if collector.style_dropped || collector.layer_visibility_conflicts > 0 {
+        let mut parts = Vec::new();
+        if collector.style_dropped {
+            parts.push(
+                "drawing curve colour, line weight, line pattern, and layer are stored as source \
+                 attributes because the neutral curve record has no typed style fields"
+                    .to_owned(),
+            );
+        }
+        if collector.layer_visibility_conflicts > 0 {
+            parts.push(format!(
+                "{} layer visibility conflict(s) across sheets kept the first visibility state",
+                collector.layer_visibility_conflicts
+            ));
+        }
+        losses.push(EdrawingsLossCode::DrawingsStyleDropped.note(parts.join("; ")));
     }
     if collector.clips_approximated > 0 {
         losses.push(EdrawingsLossCode::DrawingsClipApproximated.note(format!(
@@ -1391,16 +1658,36 @@ pub(super) fn emit(
     }
     if collector.missing_bitmaps > 0 {
         losses.push(EdrawingsLossCode::DrawingsBitmapMissing.note(format!(
-            "{} drawing bitmap(s) or per-view texture placeholder(s) have no embedded image data \
-             in a supported format",
+            "{} drawing bitmap(s), grid placeholder(s), or per-view texture placeholder(s) have \
+             no embedded image data in a supported format",
             collector.missing_bitmaps
         )));
     }
-    if collector.dropped_items > 0 || collector.non_uniform_transforms > 0 {
+    if collector.dropped_items > 0
+        || collector.non_uniform_transforms > 0
+        || collector.unclassified_viewlinks > 0
+    {
         losses.push(EdrawingsLossCode::DrawingsItemDropped.note(format!(
             "{} drawing item(s) could not be represented (markers, degenerate or unsupported \
-             curves, malformed Unicode text, or {} non-uniform conic transform(s))",
-            collector.dropped_items, collector.non_uniform_transforms
+             curves, malformed Unicode text, {} non-uniform conic transform(s), or {} \
+             unclassified view link(s))",
+            collector.dropped_items + collector.unclassified_viewlinks,
+            collector.non_uniform_transforms,
+            collector.unclassified_viewlinks
+        )));
+    }
+    if collector.baked_view_transforms > 0 {
+        losses.push(EdrawingsLossCode::DrawingsViewTransformBaked.note(format!(
+            "{} mirrored, sheared, or non-uniform drawing view matrix(es) were baked into view \
+             geometry instead of splitting into view scale and rotation",
+            collector.baked_view_transforms
+        )));
+    }
+    if collector.extra_view_matrices > 0 {
+        losses.push(EdrawingsLossCode::StructurePlacementIgnored.note(format!(
+            "{} extra non-identity modelling matrix(es) on drawing 2dmodel root segment(s) were \
+             not applied",
+            collector.extra_view_matrices
         )));
     }
     if collector.derivations_assumed > 0 {
@@ -1410,7 +1697,7 @@ pub(super) fn emit(
             collector.derivations_assumed
         )));
     }
-    true
+    Ok(true)
 }
 
 #[cfg(test)]
