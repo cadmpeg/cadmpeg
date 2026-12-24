@@ -2210,10 +2210,8 @@ fn read_alignment(
 ) -> Option<StoredAlignment> {
     let helper = locus_entity(resolved.first()?).clone();
     let parent = locus_entity(resolved.get(1)?).clone();
-    let turned = entities
-        .by_id
-        .get(&parent)
-        .is_some_and(|entity| entity.geometry.is_turned_ellipse());
+    let curve = &entities.by_id.get(&parent)?.geometry;
+    let turned = curve.is_turned_ellipse();
     let kind = match int_attr(node, "InternalAlignmentType")? {
         1 if turned => 2,
         2 if turned => 1,
@@ -2236,7 +2234,7 @@ fn read_alignment(
             (
                 "BSplineControlPoint",
                 Some(index),
-                DefiningRole::Pole(index),
+                DefiningRole::Pole(curve.pole_index(index)?),
             )
         }
         10 => {
@@ -2244,7 +2242,11 @@ fn read_alignment(
                 .attribute("InternalAlignmentIndex")?
                 .parse::<u32>()
                 .ok()?;
-            ("BSplineKnotPoint", Some(index), DefiningRole::Knot(index))
+            (
+                "BSplineKnotPoint",
+                Some(index),
+                DefiningRole::Knot(curve.knot_index(index)?),
+            )
         }
         11 => (
             "ParabolaFocalAxis",
@@ -2826,6 +2828,7 @@ fn parse_constraints(
                         .filter(|name| first_named.get(name) == Some(&index))
                         .and_then(|name| binding(&format!(".Constraints.{name}")));
                     let expression = match (indexed, named) {
+                        (Some(indexed), Some((_, named))) if indexed.1 == named => Some(indexed),
                         (Some(_), Some(_)) => {
                             losses.push(
                                 crate::loss::FreecadLossCode::SketchConstraintBindingConflict.note(

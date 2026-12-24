@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read a stored profile that names curves its Sketch no longer holds.
 
-use super::own_rings::sole_region;
+use super::own_rings::{self, sole_region, Coincident, Ring};
 use super::{
     native_stream, DesignOperandRole, DesignParameterScope, ScopedExtrudeProfileResolution,
     SketchCurveSelectionResolution,
@@ -31,6 +31,14 @@ struct Entry {
     primary_id: u64,
     secondary_id: u64,
     reversed: bool,
+    /// The piece ordinal and piece count of a stored curve.
+    piece: [u32; 2],
+}
+
+impl Entry {
+    fn identity(&self) -> (u64, u64) {
+        (self.primary_id, self.secondary_id)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -43,6 +51,60 @@ struct Loop {
 struct StoredRegion {
     first: Vec<Loop>,
     further: Vec<Vec<Loop>>,
+}
+
+impl StoredRegion {
+    /// Whether the further regions, if there are any, name every curve of the
+    /// first region.
+    fn is_composed(&self) -> bool {
+        if self.further.is_empty() {
+            return true;
+        }
+        let further = self
+            .further
+            .iter()
+            .flatten()
+            .flat_map(|stored| &stored.entries)
+            .map(Entry::identity)
+            .collect::<HashSet<_>>();
+        self.first
+            .iter()
+            .flat_map(|stored| &stored.entries)
+            .all(|entry| further.contains(&entry.identity()))
+    }
+
+    /// Whether each curve that the first region does not name lies between
+    /// further regions: they list it in both directions, and an absent curve
+    /// piece by piece.
+    fn leaves_out_inner_curves(&self, held: &HeldCurves<'_>) -> bool {
+        let outline = self
+            .first
+            .iter()
+            .flat_map(|stored| &stored.entries)
+            .map(Entry::identity)
+            .collect::<HashSet<_>>();
+        let mut inner = BTreeMap::<_, [Vec<[u32; 2]>; 2]>::new();
+        for entry in self
+            .further
+            .iter()
+            .flatten()
+            .flat_map(|stored| &stored.entries)
+            .filter(|entry| !outline.contains(&entry.identity()))
+        {
+            inner.entry(entry.identity()).or_default()[usize::from(entry.reversed)]
+                .push(entry.piece);
+        }
+        inner
+            .into_iter()
+            .all(|((primary, _), [mut along, mut against])| {
+                if held.holds(primary) {
+                    return !along.is_empty() && !against.is_empty();
+                }
+                along.sort_unstable();
+                against.sort_unstable();
+                along == against
+            })
+    }
 }
 
 /// The profile that an Extrude scope stores.
@@ -69,6 +131,7 @@ fn operand_loops(loops: &[&DesignSketchProfileRegion]) -> Vec<Loop> {
                         .curve_secondary_id
                         .map_or(0, |secondary| u64::from(secondary.get())),
                     reversed: member.incidence_flag,
+                    piece: member.incidence_values.map(u32::from),
                 })
                 .collect(),
             outer: !stored.hole,
@@ -87,6 +150,7 @@ fn selection_loops(loops: &[DesignProfileCurveLoop]) -> Vec<Loop> {
                     primary_id: entry.primary_id,
                     secondary_id: entry.secondary_id,
                     reversed: entry.entry_fields[0] == 1,
+                    piece: [entry.entry_fields[1], entry.entry_fields[2]],
                 })
                 .collect(),
             outer: stored.outer,
@@ -284,6 +348,35 @@ impl<'a> HeldCurves<'a> {
     }
 }
 
+impl HeldCurves<'_> {
+    /// The stored rings of `loops`, the exterior one first. `None` when the
+    /// Sketch lacks a curve of a loop.
+    fn rings(&self, loops: &[Loop]) -> Option<Vec<Ring>> {
+        let mut exterior = None;
+        let mut rings = Vec::new();
+        for stored in loops {
+            let ring = stored
+                .entries
+                .iter()
+                .map(|entry| {
+                    let use_ = SketchEntityUse {
+                        entity: self.entity(entry)?,
+                        reversed: entry.reversed,
+                    };
+                    Some((use_, entry.piece))
+                })
+                .collect::<Option<Ring>>()?;
+            if !stored.outer {
+                rings.push(ring);
+            } else if exterior.replace(ring).is_some() {
+                return None;
+            }
+        }
+        rings.insert(0, exterior?);
+        Some(rings)
+    }
+}
+
 /// The stored curves of an exterior loop between two curves that the Sketch
 /// holds.
 struct Run {
@@ -408,6 +501,7 @@ fn chains(
                     primary_id: curve.primary_id,
                     secondary_id: curve.secondary_id,
                     reversed: entered == 1,
+                    piece: [1, 1],
                 });
                 if !exits.contains(&run.after) {
                     open.push((curve.primary_id, Some(exits), path));
@@ -618,6 +712,77 @@ fn enclosed(
         resolution.linear_tolerance,
         resolution.profile_work,
     ))
+}
+
+/// The profile of `scope` with the outline of each region group whose further
+/// regions do not all close. The first region of a group is this outline. The
+/// further regions of every other group state its area. `None` when no group
+/// needs its outline.
+pub(super) fn from_outlines(
+    scope: &DesignParameterScope,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
+) -> Result<Option<PlanarProfileRef>, CodecError> {
+    if scope
+        .extrude_profile()
+        .filter(|operand| operand.planar_region_selection().is_some())
+        .is_some_and(|operand| !own_rings::operand_is_whole(scope, operand, selection))
+    {
+        return Ok(None);
+    }
+    let Some(stored) = StoredProfile::of(scope, selection.groups, selection.profile_curves) else {
+        return Ok(None);
+    };
+    let Some(held) = HeldCurves::of(&stored, selection) else {
+        return Ok(None);
+    };
+    let area = |loops: &[Loop]| match held.rings(loops) {
+        Some(rings) => own_rings::region(&rings, held.sketch, resolution, coincident),
+        None => Ok(None),
+    };
+    let mut areas = Vec::new();
+    let mut outlined = false;
+    for region in &stored.regions {
+        let assumed = resolution.profile_work.assumed_flags();
+        let mut parts = Vec::new();
+        for loops in &region.further {
+            match area(loops)? {
+                Some(part) => parts.push(part),
+                None => {
+                    parts.clear();
+                    break;
+                }
+            }
+        }
+        if !region.is_composed() {
+            return Ok(None);
+        }
+        if parts.is_empty() {
+            // The parts that closed are not used, so neither are their
+            // assumptions.
+            resolution.profile_work.set_assumed_flags(assumed);
+            outlined |= !region.further.is_empty();
+            let outline = if region.leaves_out_inner_curves(&held) {
+                area(&region.first)?
+            } else {
+                None
+            };
+            let Some(outline) = outline else {
+                return Ok(None);
+            };
+            parts.push(outline);
+        }
+        for part in parts {
+            if !areas.contains(&part) {
+                areas.push(part);
+            }
+        }
+    }
+    if !outlined {
+        return Ok(None);
+    }
+    Ok(PlanarProfileRef::sketch_regions(held.sketch.id.clone(), areas).ok())
 }
 
 /// A profile whose absent curves are replaced.

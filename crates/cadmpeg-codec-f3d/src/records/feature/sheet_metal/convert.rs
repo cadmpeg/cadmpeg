@@ -2,6 +2,7 @@
 //! What a design stores about a conversion of a solid to sheet metal.
 
 use crate::records::identity::Located;
+use crate::records::sheet_metal_settings::DesignRuleReliefs;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use serde::{Deserialize, Serialize};
 
@@ -42,7 +43,20 @@ pub(crate) struct DesignConvertRule {
         deserialize_with = "deserialize_k_factor"
     )]
     pub(crate) k_factor: Option<Located<FiniteReal>>,
-    /// Whether the bend radius and the K factor come from a version-0 rule.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_reliefs"
+    )]
+    pub(crate) reliefs: Option<DesignRuleReliefs>,
+    /// The display name of the rule.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_name"
+    )]
+    pub(crate) name: Option<String>,
+    /// Whether the bend radius, the K factor and the reliefs come from a version-0 rule.
     #[serde(default)]
     pub(crate) values_assumed: bool,
 }
@@ -55,5 +69,7 @@ cadmpeg_core::named_optional_field!(
     "bend_radius"
 );
 cadmpeg_core::named_optional_field!(deserialize_k_factor, Located<FiniteReal>, "k_factor");
+cadmpeg_core::named_optional_field!(deserialize_reliefs, DesignRuleReliefs, "reliefs");
+cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
 
 rewrite_native_scalar!(DesignConvertOperation);

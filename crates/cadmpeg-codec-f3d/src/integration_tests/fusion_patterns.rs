@@ -271,6 +271,45 @@ fn each_direction_of_a_rectangular_pattern_reads_its_own_symmetric_byte() {
     }
 }
 
+#[test]
+fn a_direction_two_without_a_picked_entity_reads_from_the_payload() {
+    use crate::loss::F3dLossCode;
+    // Fusion places six holes 10 mm apart over a 50 mm extent, along -y in the
+    // first save and along +y in the second. Direction one has quantity 1 in
+    // the first save, and quantity 3 at zero distance in the second.
+    let files: [(&'static [u8], u32, [f64; 3]); 2] = [
+        (
+            include_bytes!("../../../../corpus/f3d/pattern_unpicked_direction_two.f3d"),
+            1,
+            [0.0, -1.0, 0.0],
+        ),
+        (
+            include_bytes!("../../../../corpus/f3d/pattern_zero_distance_direction_one.f3d"),
+            3,
+            [0.0, 1.0, 0.0],
+        ),
+    ];
+    for (bytes, first_count, second_direction) in files {
+        let ir = decoded(bytes);
+        let pattern = linear_pattern(&ir, "Pat");
+        let first = run(&ir, pattern, "first");
+        assert_eq!(first.direction, X);
+        assert_eq!((first.count, first.pitch), (first_count, 0.0));
+        let second = run(&ir, pattern, "second");
+        assert_eq!(second.direction, Some(second_direction));
+        assert_eq!((second.count, second.pitch), (6, 10.0));
+        assert!(!second.symmetric);
+        let spacing = &pattern["layout"]["value"]["second"]["run"]["spacing"];
+        assert_eq!(spacing["kind"], "span", "{pattern}");
+        assert!(super::corpus_decode(bytes)
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code
+                != F3dLossCode::FeatureRectangularPatternDistanceFormAssumed.kind()));
+    }
+}
+
 /// The Design `BulkStream.dat` member of a Fusion archive, which Fusion
 /// stores with Zstandard.
 fn design_bulk_stream(bytes: &[u8]) -> Vec<u8> {

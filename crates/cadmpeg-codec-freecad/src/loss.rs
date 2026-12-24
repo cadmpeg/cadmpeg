@@ -251,6 +251,9 @@ pub(crate) enum FreecadLossCode {
     /// A sketch relation states a curve for a point whose position the curve
     /// does not store.
     DesignSketchLocusUnplaced,
+    /// A sketch constraint names the center position of a parabola; the
+    /// point there is read as the vertex.
+    DesignSketchLocusAssumed,
     /// A text that a step takes as its profile is a sketch of the curves of
     /// its stored outline. The text and its font are not editable.
     DesignTextOutlineAsCurves,
@@ -381,6 +384,7 @@ impl FreecadLossCode {
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
+            Self::DesignSketchLocusAssumed => "design.sketch-locus-assumed",
             Self::DesignTextOutlineAsCurves => "design.text-outline-as-curves",
             Self::DesignTextOutlineUnstated => "design.text-outline-unstated",
             Self::ProcessOperandNotTransferred => "process.operand-not-transferred",
@@ -485,6 +489,7 @@ impl FreecadLossCode {
             | Self::DesignSketchEntityNative
             | Self::DesignSketchRelationNative
             | Self::DesignSketchLocusUnplaced
+            | Self::DesignSketchLocusAssumed
             | Self::DesignTextOutlineAsCurves
             | Self::DesignTextOutlineUnstated
             | Self::ProcessOperandNotTransferred => Severity::Warning,
@@ -585,6 +590,7 @@ impl FreecadLossCode {
             | Self::DesignSketchEntityNative
             | Self::DesignSketchRelationNative
             | Self::DesignSketchLocusUnplaced
+            | Self::DesignSketchLocusAssumed
             | Self::DesignTextOutlineAsCurves
             | Self::DesignTextOutlineUnstated => LossTaxonomy::FeatureHistoryRetained,
             Self::ProcessOperandNotTransferred => LossTaxonomy::RecordNotTyped,
@@ -732,6 +738,7 @@ mod tests {
                 "design.sketch-entity-native",
                 "design.sketch-relation-native",
                 "design.sketch-locus-unplaced",
+                "design.sketch-locus-assumed",
                 "design.text-outline-as-curves",
                 "design.text-outline-unstated",
                 "process.operand-not-transferred",

@@ -130,7 +130,7 @@ pub(crate) fn loft_groups<'a>(
     })
 }
 
-/// The angles or the knot parameters of the ends of an arc or an open spline.
+/// The angles or the knot parameters of the ends of an arc, an elliptical arc, or an open spline.
 fn spatial_curve_range(geometry: &SpatialSketchGeometry) -> Option<[f64; 2]> {
     match geometry {
         SpatialSketchGeometry::Arc {
@@ -138,6 +138,9 @@ fn spatial_curve_range(geometry: &SpatialSketchGeometry) -> Option<[f64; 2]> {
             end_angle,
             ..
         } => Some([start_angle.get(), end_angle.get()]),
+        SpatialSketchGeometry::Ellipse {
+            range: Some(range), ..
+        } => Some(range.map(cadmpeg_ir::scalar::Angle::get)),
         SpatialSketchGeometry::Nurbs { curve } if !curve.periodic() => {
             let degree = usize::try_from(curve.degree()).ok()?;
             Some([curve.knots()[degree], curve.knots()[curve.pole_count()]])
@@ -146,7 +149,7 @@ fn spatial_curve_range(geometry: &SpatialSketchGeometry) -> Option<[f64; 2]> {
     }
 }
 
-/// The point of an arc or a spline at an angle or a knot parameter.
+/// The point of an arc, an ellipse, or a spline at an angle or a knot parameter.
 fn spatial_curve_point(
     ctx: &DecodeContext<'_>,
     geometry: &SpatialSketchGeometry,
@@ -165,6 +168,21 @@ fn spatial_curve_point(
             Ok(Some(center.translated(
                 reference_direction.scale(at.cos()) + transverse.scale(at.sin()),
                 radius.get(),
+            )))
+        }
+        SpatialSketchGeometry::Ellipse {
+            center,
+            normal,
+            reference_direction,
+            radii,
+            ..
+        } => {
+            let major = *reference_direction.as_raw();
+            let minor = normal.as_raw().cross(major);
+            Ok(Some(center.translated(
+                major.scale(radii.major().get() * at.cos())
+                    + minor.scale(radii.minor().get() * at.sin()),
+                1.0,
             )))
         }
         SpatialSketchGeometry::Nurbs { curve } => Ok(cadmpeg_ir::eval::finite_or_refusal(
@@ -211,6 +229,13 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
                 center,
                 normal,
                 reference_direction,
+                ..
+            }
+            | SpatialSketchGeometry::Ellipse {
+                center,
+                normal,
+                reference_direction,
+                range: None,
                 ..
             } => {
                 let boundary = vec![SpatialSketchEntityUse {

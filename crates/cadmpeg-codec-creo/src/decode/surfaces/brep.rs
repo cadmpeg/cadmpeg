@@ -65,6 +65,7 @@ const POLAR_NEGATIVE_RADIAL_LIMIT: f64 = 1.0e-9;
 const CHORD_ARC_SAMPLE_COUNT: u32 = 16;
 const GEOMETRY_CHART_SAMPLE_COUNT: u32 = 24;
 const EPS_GEOMETRY_CHART_AGREE: f64 = 1.0e-6;
+const EPS_FULL_TURN_AGREE: f64 = 1.0e-10;
 const FACE_REJECTION_SAMPLE_LIMIT: usize = 4;
 
 #[derive(Clone, Copy)]
@@ -4750,6 +4751,19 @@ pub(in super::super) fn transfer_native_brep(
                 }
                 range
             };
+            if range.is_some_and(|range| {
+                (range[1] - range[0]).abs() < std::f64::consts::TAU - EPS_FULL_TURN_AGREE
+            }) && matches!(
+                geometry.solved(),
+                Some(
+                    SolvedCurveGeometry::Circle(_)
+                        | SolvedCurveGeometry::Ellipse(_)
+                        | SolvedCurveGeometry::Parabola(_)
+                        | SolvedCurveGeometry::Hyperbola(_)
+                )
+            ) {
+                bounded_circle_curves.insert(*curve_id);
+            }
             source_carriers.replace_curve_geometry(ctx, candidate, geometry)?;
             range
         } else {
