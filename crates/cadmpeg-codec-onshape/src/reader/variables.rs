@@ -8,7 +8,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use serde_json::Value;
 
 use super::design::{external_definition_id, Sources};
-use super::expression::{self, Definition, Dimension};
+use super::expression::{self, Definition, Dimension, Evaluated};
 use super::history::History;
 use super::parameter::{self, Kind, Parameter, ReferenceProvenance, Row, VariableReferenceScope};
 use super::parameter_usage::ParameterUsage;
@@ -33,7 +33,7 @@ struct TableEntry {
     name: String,
     dimension: Dimension,
     value: f64,
-    expression: String,
+    definition: Definition,
     display_unit: Option<String>,
     description: Option<String>,
     raw_row: Value,
@@ -154,10 +154,7 @@ pub(super) fn load_local_table(
             name: entry.name.clone(),
             dimension: entry.dimension,
             value: Some(entry.value),
-            definition: Definition {
-                expression: entry.expression,
-                dependencies: Vec::new(),
-            },
+            definition: entry.definition,
             kind: Kind::Variable {
                 display_unit: entry.display_unit,
                 description: entry.description,
@@ -267,10 +264,7 @@ pub(super) fn map_reference(
             name: bound_name,
             dimension: entry.dimension,
             value: Some(entry.value),
-            definition: Definition {
-                expression: entry.expression,
-                dependencies: Vec::new(),
-            },
+            definition: entry.definition,
             kind: Kind::Variable {
                 display_unit: entry.display_unit,
                 description: entry.description,
@@ -618,21 +612,20 @@ fn parse_entry(name: String, row: &Value) -> Result<TableEntry, String> {
         .map(str::trim)
         .filter(|s| !s.is_empty());
     let empty_history = History::default();
-    let parse_qty_str = |text: &str,
-                         expected: Option<Dimension>|
-     -> Option<(f64, Dimension, String, Option<String>)> {
-        let cleaned = text.replace(" * ", " ");
-        let dims = match expected {
-            Some(d) => vec![d],
-            None => vec![Dimension::Scalar, Dimension::Length, Dimension::Angle],
-        };
-        for dim in dims {
-            if let Ok(eval) = expression::evaluate(&cleaned, dim, &empty_history) {
-                return Some((eval.value, dim, eval.expression, eval.display_unit));
+    let parse_qty_str =
+        |text: &str, expected: Option<Dimension>| -> Option<(Evaluated, Dimension, String)> {
+            let cleaned = text.replace(" * ", " ");
+            let dims = match expected {
+                Some(d) => vec![d],
+                None => vec![Dimension::Scalar, Dimension::Length, Dimension::Angle],
+            };
+            for dim in dims {
+                if let Ok(evaluated) = expression::evaluate(&cleaned, dim, &empty_history) {
+                    return Some((evaluated, dim, cleaned));
+                }
             }
-        }
-        None
-    };
+            None
+        };
     let expected_dim = match kind_str {
         Some("LENGTH") => Some(Dimension::Length),
         Some("ANGLE") => Some(Dimension::Angle),
@@ -666,7 +659,8 @@ fn parse_entry(name: String, row: &Value) -> Result<TableEntry, String> {
                 },
             ));
         } else if let Some(s) = val.as_str() {
-            resolved = parse_qty_str(s, expected_dim);
+            resolved = parse_qty_str(s, expected_dim)
+                .map(|(found, dim, text)| (found.value, dim, text, found.display_unit));
         } else if let Some(obj) = val.as_object() {
             let num = obj
                 .get("value")
@@ -677,13 +671,13 @@ fn parse_entry(name: String, row: &Value) -> Result<TableEntry, String> {
                 .or_else(|| obj.get("units"))
                 .and_then(Value::as_str);
             if let Some(num) = num {
-                if let Some((factor, dim, canon)) = unit_name.and_then(expression::unit) {
+                if let Some((factor, dim, symbol)) = unit_name.and_then(expression::unit) {
                     if expected_dim.is_none_or(|d| d == dim) {
                         resolved = Some((
                             num * factor,
                             dim,
-                            format!("{num} {canon}"),
-                            Some(canon.to_owned()),
+                            format!("{num} {}", symbol.name()),
+                            Some(symbol.name().to_owned()),
                         ));
                     }
                 } else if expected_dim != Some(Dimension::Length)
@@ -694,9 +688,13 @@ fn parse_entry(name: String, row: &Value) -> Result<TableEntry, String> {
             }
         }
     }
-    let expr_parsed = expr_str.and_then(|s| parse_qty_str(s, expected_dim));
+    let mut computed = false;
     let (value, dimension, fallback_expr, display_unit) = resolved
-        .or(expr_parsed)
+        .or_else(|| {
+            let (found, dim, text) = parse_qty_str(expr_str?, expected_dim)?;
+            computed = found.computed;
+            Some((found.value, dim, text, found.display_unit))
+        })
         .ok_or_else(|| format!("variable {name:?} has no evaluated value in supported units"))?;
     let expression = expr_str.map_or(fallback_expr, str::to_owned);
     let description = row
@@ -727,7 +725,11 @@ fn parse_entry(name: String, row: &Value) -> Result<TableEntry, String> {
         name,
         dimension,
         value,
-        expression,
+        definition: Definition {
+            expression,
+            dependencies: Vec::new(),
+            computed,
+        },
         display_unit,
         description,
         raw_row: Value::Object(raw_row),

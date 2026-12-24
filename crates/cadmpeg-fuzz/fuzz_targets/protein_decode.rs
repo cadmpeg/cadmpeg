@@ -7,7 +7,6 @@ use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     let split = data.len() / 2;
-    let _schema_probe = cadmpeg_protein::has_schemas(&data[..split]);
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     if let Ok((ctx, root)) =

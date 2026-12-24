@@ -77,17 +77,21 @@ fn selection_stream(nested: u32, identity: &[u8], paired: usize) -> Vec<u8> {
 #[test]
 fn a_direction_selection_names_the_identity_of_its_compact_identity_record() {
     use crate::metastream::IndexedRecordOffsets;
-    use std::collections::HashMap;
     let selection = ("5A1BF548-241F-46FD-9FB5-E4B05126EB9D", 1);
     let tracked = ("90055C05-546C-4EE7-B3C9-3DD922AD0C9C", 0);
     let other = ("00112233-4455-4677-8899-AABBCCDDEEFF", 0);
-    let types = |selection, tracked| HashMap::from([(23_u64, selection), (26_u64, tracked)]);
+    let types = |selection, tracked| {
+        crate::design::decode::meta::StreamTypes::from_iter([
+            (23_u64, selection),
+            (26_u64, tracked),
+        ])
+    };
     let compact = |value: u64| {
         let mut bytes = vec![0; 10];
         bytes.extend_from_slice(&value.to_le_bytes());
         bytes
     };
-    let identity = |bytes: Vec<u8>, types: HashMap<u64, (&str, u32)>| {
+    let identity = |bytes: Vec<u8>, types: crate::design::decode::meta::StreamTypes<'_>| {
         let records = IndexedRecordOffsets::build(&bytes);
         super::super::selection_identity(&bytes, &records, &types, 23)
             .map(|identity| (identity.value, identity.offset))

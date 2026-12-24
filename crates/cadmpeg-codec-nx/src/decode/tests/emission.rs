@@ -517,14 +517,6 @@ fn decode_retains_topology_owned_point_at_origin() {
     let point = find(&stream, &[0, 29, 0, 11]).expect("point record");
     put_vec3(&mut stream, point + 16, [0.0, 0.0, 0.0]);
 
-    assert_eq!(
-        cadmpeg_parasolid::xt::carrier::points(
-            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
-            &stream
-        )
-        .len(),
-        1
-    );
     let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
         &stream,
         &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
@@ -620,7 +612,7 @@ fn decode_orders_graph_only_escaped_analytics_before_later_records() {
 }
 
 #[test]
-fn decode_rejects_scanner_geometry_with_an_ambiguous_record_identity() {
+fn decode_rejects_geometry_with_an_ambiguous_record_identity() {
     let mut plane = record(50, 91);
     put_ref(&mut plane, 2, 77);
     plane[18] = b'+';
@@ -630,14 +622,6 @@ fn decode_rejects_scanner_geometry_with_an_ambiguous_record_identity() {
     let mut stream = plane.clone();
     stream.extend(plane);
 
-    assert_eq!(
-        cadmpeg_parasolid::xt::carrier::surfaces(
-            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
-            &stream
-        )
-        .len(),
-        2
-    );
     let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
         &stream,
         &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,

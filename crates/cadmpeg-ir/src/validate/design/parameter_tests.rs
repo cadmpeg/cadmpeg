@@ -31,7 +31,7 @@ use crate::design::parameter::{
 use crate::design::program::{ParameterProgram, ProgramBody, Statement};
 use crate::design::selection::{Anchor, OccurrencePath, Picks, Selection};
 use crate::design::spreadsheet::Spreadsheet;
-use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use crate::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use crate::document::CadIr;
 use crate::ids::ProductDefinitionId;
 use crate::pmi::{FitZone, LimitsAndFits};
@@ -206,15 +206,9 @@ fn values_and_units_follow_the_kind() {
     ir.design.parameters[0].value = Some(ParameterValue::Boolean(true));
     assert_finding(&ir, "does not follow its kind");
     let mut ir = with_width();
-    ir.design.parameters[0].unit = Some(Unit(vec![UnitFactor {
-        symbol: UnitSymbol::Deg,
-        power: 1.try_into().unwrap(),
-    }]));
+    ir.design.parameters[0].unit = Some(Unit::from(UnitSymbol::Deg));
     assert_finding(&ir, "parameter's unit has the quantity");
-    ir.design.parameters[0].unit = Some(Unit(vec![UnitFactor {
-        symbol: UnitSymbol::In,
-        power: 1.try_into().unwrap(),
-    }]));
+    ir.design.parameters[0].unit = Some(Unit::from(UnitSymbol::In));
     assert_no_design_finding(&ir);
 }
 
@@ -833,10 +827,7 @@ fn a_parameter_of_no_kind_states_a_number_and_a_source_expression() {
     assert_finding(&ir, "does not follow its kind None");
     ir.design.parameters[0].value = Some(number(2.0));
 
-    ir.design.parameters[0].unit = Some(Unit(vec![UnitFactor {
-        symbol: UnitSymbol::Mm,
-        power: std::num::NonZeroI8::new(1).unwrap(),
-    }]));
+    ir.design.parameters[0].unit = Some(Unit::from(UnitSymbol::Mm));
     assert_finding(&ir, "states a unit but its kind is no quantity");
     ir.design.parameters[0].unit = None;
 

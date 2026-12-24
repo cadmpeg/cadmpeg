@@ -1153,8 +1153,13 @@ fn an_expression_is_the_size_that_its_dimension_names() {
             let PatternLayout::Circular(layout) = &pattern.layout else {
                 panic!("expected a circular layout")
             };
-            let count = Some(Dimension::Parameter(id("D1")));
-            assert_eq!(layout.angular.spacing, Spacing::Fit { count });
+            assert_eq!(
+                layout.angular.spacing,
+                Spacing::Span {
+                    count: Some(Dimension::Parameter(id("D1"))),
+                    span: Some(Dimension::Parameter(id("D3"))),
+                }
+            );
         },
     );
     bare(

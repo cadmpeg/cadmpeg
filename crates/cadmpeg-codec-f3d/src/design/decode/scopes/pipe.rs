@@ -103,7 +103,7 @@ fn observe_scope(
             }
         } else if pipe::is_point(selected.design_type) {
             observation.point_records.push(id);
-            let types = HashMap::from([(
+            let types = crate::design::decode::meta::StreamTypes::from_iter([(
                 u64::from(id),
                 (
                     selected.design_type.type_guid.as_str(),
@@ -451,7 +451,7 @@ fn read_construction(
         );
     }
     if let Some((id, selected)) = point {
-        let types = HashMap::from([(
+        let types = crate::design::decode::meta::StreamTypes::from_iter([(
             u64::from(id),
             (
                 selected.design_type.type_guid.as_str(),

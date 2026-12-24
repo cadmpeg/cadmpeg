@@ -200,15 +200,13 @@ pub(super) fn circular(
                 seeds,
                 CircularLayout {
                     axis: Construction::new(vec![input(axis, None)], None),
-                    angular: PatternRun {
-                        spacing: Spacing::Span {
+                    angular: PatternRun::new(
+                        Spacing::Span {
                             count: None,
                             span: None,
                         },
-                        sides: None,
-                        seed: None,
-                        increments: Vec::new(),
-                    },
+                        None,
+                    ),
                     radial: None,
                     orientation: None,
                 },
@@ -685,6 +683,12 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
                     direction: Some(plane.normal()),
                     ..Witness::default()
                 });
+                if source.read.is_foreign_origin_plane(source.scope, record) {
+                    source.assume(
+                        F3dLossCode::FeatureMirrorOriginPlaneFrameAssumed,
+                        "the mirror's origin plane is not found as an origin of the mirror's own component; its plane is read in the frame of that component",
+                    );
+                }
             }
             (Some(pick), stored.plane.and_then(solved_plane))
         }
@@ -1069,12 +1073,7 @@ pub(super) fn path(
     }
     let layout = PatternLayout::Path {
         path,
-        run: PatternRun {
-            spacing,
-            sides,
-            seed: None,
-            increments: Vec::new(),
-        },
+        run: PatternRun::new(spacing, sides),
         orientation,
     };
     // Whether a member of a role 0x4 group selects a feature here is assumed.

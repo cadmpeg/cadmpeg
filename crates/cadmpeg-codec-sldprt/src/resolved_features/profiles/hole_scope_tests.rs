@@ -125,6 +125,16 @@ fn a_span_gives_the_wall_type_of_its_one_thin_wall_spec() {
 }
 
 #[test]
+fn a_span_gives_the_closing_word_of_its_one_combine() {
+    let mut exact = ExactProfiles::default();
+    exact.insert_combine_words("lane", vec![(20, 1), (60, 0)]);
+    assert_eq!(exact.combine_word("lane", &(10..50)), Some(1));
+    assert_eq!(exact.combine_word("lane", &(50..80)), Some(0));
+    assert_eq!(exact.combine_word("lane", &(10..80)), None);
+    assert_eq!(exact.combine_word("other", &(10..50)), None);
+}
+
+#[test]
 fn a_macro_feature_takes_the_mesh_of_one_feature_or_holds_its_own() {
     use crate::carchive::reader::MeshSource;
 
@@ -140,4 +150,22 @@ fn a_macro_feature_takes_the_mesh_of_one_feature_or_holds_its_own() {
     assert_eq!(exact.mesh_source("lane", 25), Some(MeshSource::Held));
     assert_eq!(exact.mesh_source("lane", 31), None);
     assert_eq!(exact.mesh_source("lane", 32), None);
+}
+
+#[test]
+fn a_mirror_plane_requires_one_walked_mirror_of_the_name() {
+    use crate::carchive::reader::{WalkedEntity, WalkedMirror};
+
+    let mirror = |name: &str, number| WalkedMirror {
+        name: name.into(),
+        plane: WalkedEntity::Datum(number),
+    };
+    let mut exact = ExactProfiles::default();
+    exact.insert_mirrors("lane", vec![mirror("A", 3), mirror("B", 4), mirror("B", 5)]);
+    assert_eq!(
+        exact.mirror_plane("lane", "A"),
+        Some(&WalkedEntity::Datum(3))
+    );
+    assert_eq!(exact.mirror_plane("lane", "B"), None);
+    assert_eq!(exact.mirror_plane("other", "A"), None);
 }

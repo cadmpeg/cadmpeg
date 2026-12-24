@@ -91,9 +91,13 @@ pub(crate) struct Walk {
     pub(crate) reference_lists: Vec<references::ReferenceList>,
     /// The chamfers read.
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
+    /// Where the closing word of each combine stands, and that word.
+    pub(crate) combine_words: Vec<(usize, u32)>,
     /// The macro features that take the mesh of another feature, with the number of that feature,
     /// and those that hold a mesh of their own.
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
+    /// The body mirrors whose plane names one entity, in stream order.
+    pub(crate) mirrors: Vec<reader::WalkedMirror>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
     pub(crate) starts: Vec<reader::WalkedStart>,
     /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
@@ -465,7 +469,9 @@ fn read<'b>(
         reference_lists,
         thin_walls: r.thin_walls,
         chamfers: r.chamfers,
+        combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,
+        mirrors: r.mirrors,
         starts: r.starts,
         plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,

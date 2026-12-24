@@ -402,6 +402,7 @@ fn a_state_that_omits_a_definition_resolves_its_subtype_ref() {
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("context");
     let header = BinaryHeader {
+        family: cadmpeg_asm::kernel_header::KernelFamily::Asm,
         width: RefWidth::Eight,
         metadata: KernelHeader {
             save_format_version: None,

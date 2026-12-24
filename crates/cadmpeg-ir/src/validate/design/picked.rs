@@ -212,17 +212,15 @@ fn surface_shape<'a>(
     face: &str,
 ) -> Option<(&'a SolvedSurfaceGeometry, bool)> {
     let face = topology.faces.get(face)?;
-    let mut geometry = topology
+    let geometry = topology
         .surfaces
         .get(face.surface.as_str())?
         .geometry
         .solved()?;
-    let mut rigid = true;
-    while let SolvedSurfaceGeometry::Transformed(inner) = geometry {
-        rigid &= inner.transform().is_proper_rigid();
-        geometry = inner.basis();
-    }
-    Some((geometry, rigid))
+    let rigid = geometry
+        .placements()
+        .all(crate::transform::Transform::is_proper_rigid);
+    Some((geometry.unplaced(), rigid))
 }
 
 /// Whether a face is planar. `None` where its surface is not analytic.

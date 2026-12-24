@@ -394,6 +394,7 @@ impl EdgeOperandPlan<'_> {
             .map(|(_, reading, operand, state, edge)| match reading {
                 EdgeReading::OneSideZeroBased => one_side_zero_based_note(&operand, state, edge),
                 EdgeReading::WireReference => crate::loss::F3dLossCode::HistoricalSweepWireReferenceAssumed.note(format!("edge operand {operand} reads wire edge slot {edge} of history state {state} as the sweep path because its persistent references name only that wire edge; the remaining recipe program is not interpreted")),
+                EdgeReading::FirstNamed => first_named_edge_note(&operand, state, edge),
                 EdgeReading::TwoClauseTail => two_clause_tail_note(&operand, state, edge, false),
                 EdgeReading::TwoClauseTailOfOneHistory => {
                     two_clause_tail_note(&operand, state, edge, true)
@@ -558,7 +559,10 @@ pub(super) fn bind_historical_edge_operand<'a>(
             let mut boundaries = FaceBoundaryArena::default();
             let reading =
                 bind_edge_operand_transition(&mut attempt, transition, caches, &mut boundaries)?;
-            if crate::design::edge_resolve::resolved_edge_operand(&attempt).is_some() {
+            // An assumed name leaves the edge to a proof from the plain faces.
+            if reading != EdgeReading::FirstNamed
+                && crate::design::edge_resolve::resolved_edge_operand(&attempt).is_some()
+            {
                 *operand = attempt;
                 face_boundaries.absorb(boundaries);
                 return Ok(reading);
@@ -854,10 +858,30 @@ fn bind_edge_operand_transition<'a>(
                 | crate::design::DesignFeatureFamily::Chamfer
         )
     );
+    // A treatment deletes the edges that it takes, and an edge flange or a hem
+    // can keep its edge as an updated one.
+    let clause_candidates = if is_treatment {
+        operand.transition_deleted_edge_slots.clone()
+    } else if matches!(
+        crate::design::design_feature_family(&scope.kind()),
+        Some(
+            crate::design::DesignFeatureFamily::SheetMetalEdgeFlange
+                | crate::design::DesignFeatureFamily::SheetMetalHem
+        )
+    ) {
+        topology
+            .edges
+            .iter()
+            .copied()
+            .filter(|edge| changed_edges.contains(edge))
+            .collect()
+    } else {
+        Vec::new()
+    };
     // The clauses read each prefix reference as the faces that every Design
     // reference of each of its names joins, then as the faces that all its
     // names join, then as the faces that any of its names joins.
-    if is_treatment {
+    if !clause_candidates.is_empty() {
         let any_name = named_faces(operand);
         let [common, union] = [
             &common_reference_contexts,
@@ -873,14 +897,17 @@ fn bind_edge_operand_transition<'a>(
         let bound = readings.find_map(|(reading, lanes)| {
             let edges = clause_edge_slots(
                 operand,
-                &operand.transition_deleted_edge_slots,
                 &lanes,
+                &clause_candidates,
                 topology,
                 topology_queries,
             );
             (!edges.is_empty()).then_some((reading, edges))
         });
-        if let Some((reading, edges)) = bound {
+        // Several edges are the candidates of a treatment member. A member of
+        // an edge flange or a hem then takes the readings below.
+        if let Some((reading, edges)) = bound.filter(|(_, edges)| is_treatment || edges.len() == 1)
+        {
             if let [edge] = edges[..] {
                 operand.resolved_edge_slot = Some(edge);
                 if reading == 0 {
@@ -1022,7 +1049,7 @@ fn clause_edge<'a>(
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Option<i64> {
     let lanes = named_faces(operand);
-    match clause_edge_slots(operand, &topology.edges, &lanes, topology, topology_queries)[..] {
+    match clause_edge_slots(operand, &lanes, &topology.edges, topology, topology_queries)[..] {
         [edge] => Some(edge),
         _ => None,
     }
@@ -1036,8 +1063,8 @@ fn clause_edge<'a>(
 /// `lanes` gives the faces of each prefix reference.
 fn clause_edge_slots<'a>(
     operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
-    candidates: &[i64],
     lanes: &[BTreeSet<i64>],
+    candidates: &[i64],
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Vec<i64> {
@@ -1047,9 +1074,6 @@ fn clause_edge_slots<'a>(
     let Some(structure) = &operand.recipe_structure else {
         return Vec::new();
     };
-    if candidates.is_empty() {
-        return Vec::new();
-    }
     let names_faces = |ordinal: i32| {
         usize::try_from(ordinal)
             .ok()
@@ -1096,6 +1120,18 @@ pub(crate) fn one_side_zero_based_note(
     ))
 }
 
+/// The note for an edge operand whose recipe names several edges, or marks an
+/// edge as changed and names none, and proves none of them.
+fn first_named_edge_note(
+    operand: &str,
+    state: i64,
+    edge: i64,
+) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::HistoricalEdgeFirstNameAssumed.note(format!(
+        "edge operand {operand} reads edge slot {edge} of history state {state} from the names that its recipe gives the edge; its Design references and the adjacent edges that it names do not prove that this edge is the selected one."
+    ))
+}
+
 /// The note for a `SurfaceExtend` edge operand whose edge the two-clause tail
 /// of its recipe selects. With `one_history`, the edge is of the terminal
 /// state of one of several histories.
@@ -1124,6 +1160,9 @@ pub(super) enum EdgeReading {
     Plain,
     /// The named faces alone select the edge.
     Inferred,
+    /// The recipe names several edges and proves none, or only a negative
+    /// Design reference marks the edge.
+    FirstNamed,
     /// The two values of a one-side recipe read as zero-based ordinals, and
     /// the clause does not match the edge as its face fan.
     OneSideZeroBased,
@@ -1428,7 +1467,16 @@ fn resolve_swept_edge_in_topology<'a>(
         .collect::<Vec<_>>();
     operand.recipe_selectors =
         super::selection::recipe_selector_candidates(operand.recipe_structure.as_ref(), &contexts);
-    operand.resolved_edge_slot = super::own_edge::own_edge(operand, topology, edge_contexts)
+    let own_edges = super::own_edge::own_edges(operand, topology, edge_contexts);
+    let own_edge = super::own_edge::named_edge(
+        &own_edges,
+        &operand.recipe_references,
+        operand.recipe_structure.as_ref(),
+        topology,
+    );
+    operand.resolved_edge_slot = own_edge
+        .filter(|(_, reading)| *reading == EdgeReading::Plain)
+        .map(|(edge, _)| edge)
         .or_else(|| {
             crate::design::edge_resolve::unique_incidence_edge_shared_by_reference_faces(
                 &operand.recipe_selectors,
@@ -1444,12 +1492,24 @@ fn resolve_swept_edge_in_topology<'a>(
             )
         });
     if operand.resolved_edge_slot.is_none() {
-        operand.resolved_edge_slot = unique_open_boundary_recipe_edge(
-            &operand.recipe_references,
-            operand.recipe_structure.as_ref(),
-            topology,
-            edge_contexts,
-        );
+        let named = if own_edges.is_empty() {
+            unique_open_boundary_recipe_edge(
+                &operand.recipe_references,
+                operand.recipe_structure.as_ref(),
+                topology,
+                edge_contexts,
+            )
+        } else {
+            // The faces of the first side can still select one of the edges.
+            own_edge.filter(|_| {
+                crate::design::edge_resolve::resolved_edge_operand(operand)
+                    .is_none_or(|edge| !own_edges.contains(&edge))
+            })
+        };
+        if let Some((edge, reading)) = named {
+            operand.resolved_edge_slot = Some(edge);
+            return Ok(reading);
+        }
     }
     if operand.resolved_edge_slot.is_none() && operand.recipe_structure.is_none() {
         operand.resolved_edge_slot = named_wire_edge(&operand.recipe_references, topology);
@@ -1460,15 +1520,15 @@ fn resolve_swept_edge_in_topology<'a>(
     Ok(EdgeReading::Plain)
 }
 
-/// Resolve a swept/loft edge-recipe operand whose first reference names an
-/// open-sheet boundary edge (incident to a single live face) corroborated by a
-/// face named among the recipe's remaining references.
+/// Resolve a swept/loft edge-recipe operand whose first prefix reference names
+/// an open-sheet boundary edge (incident to a single live face) corroborated by
+/// a face named among the recipe's remaining references.
 pub(super) fn unique_open_boundary_recipe_edge(
     references: &[crate::records::dimensions::DesignRecipeReference],
     structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
     topology: &AsmHistoricalTopology,
     edge_contexts: &super::selection::EdgeContextIndex<'_>,
-) -> Option<i64> {
+) -> Option<(i64, EdgeReading)> {
     let structure = structure?;
     let first_side = structure.sides.first()?;
     if first_side.header_value != 1 && !first_side.scalars.contains(&1) {
@@ -1489,28 +1549,49 @@ pub(super) fn unique_open_boundary_recipe_edge(
     if corroborated_faces.is_empty() {
         return None;
     }
-    let mut candidates = BTreeSet::new();
-    for edge in &first.candidate_edges {
-        let slot = stable_ref(edge.as_str())?;
-        if !topology.edges.contains(&slot) {
-            continue;
+    let free_edges = |reference: &crate::records::dimensions::DesignRecipeReference| {
+        let mut edges = BTreeSet::new();
+        for edge in &reference.candidate_edges {
+            let slot = stable_ref(edge.as_str())?;
+            if !topology.edges.contains(&slot) {
+                continue;
+            }
+            let context = edge_contexts.context(slot);
+            let mut incident_faces = BTreeSet::new();
+            for incident in &context.incident_loops {
+                incident_faces.insert(incident.face_slot);
+            }
+            if incident_faces.len() == 1
+                && incident_faces
+                    .iter()
+                    .all(|face| corroborated_faces.contains(face))
+            {
+                edges.insert(slot);
+            }
         }
-        let context = edge_contexts.context(slot);
-        let mut incident_faces = BTreeSet::new();
-        for incident in &context.incident_loops {
-            incident_faces.insert(incident.face_slot);
-        }
-        if incident_faces.len() == 1
-            && incident_faces
-                .iter()
-                .all(|face| corroborated_faces.contains(face))
-        {
-            candidates.insert(slot);
-        }
+        Some(edges)
+    };
+    let own = super::own_edge::first_operand(references);
+    // A negative Design reference marks what a feature changed and names nothing.
+    let named = own
+        .iter()
+        .filter(|reference| reference.design_reference >= 0)
+        .filter_map(free_edges)
+        .flatten()
+        .collect::<BTreeSet<_>>();
+    if named.is_empty() {
+        let marked = own
+            .iter()
+            .filter_map(free_edges)
+            .flatten()
+            .collect::<BTreeSet<_>>();
+        let edge = super::own_edge::sole(&marked).or_else(|| {
+            let mut marks = own.iter().filter_map(free_edges);
+            super::own_edge::sole(&marks.find(|edges| !edges.is_empty())?)
+        })?;
+        return Some((edge, EdgeReading::FirstNamed));
     }
-    let mut candidates = candidates.into_iter();
-    let edge = candidates.next()?;
-    candidates.next().is_none().then_some(edge)
+    super::own_edge::named_edge(&named, references, Some(structure), topology)
 }
 
 pub(super) fn surface_patch_edge_operand_slot<'a>(

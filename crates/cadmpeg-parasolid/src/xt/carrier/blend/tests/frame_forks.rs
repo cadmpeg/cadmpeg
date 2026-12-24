@@ -7,6 +7,7 @@ use super::super::{
 };
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::UnitVector3;
 
 fn surface(name: &str) -> SurfaceId {
     SurfaceId::mint(format!("test:model:entity#synthetic:{name}")).expect("identity grammar")
@@ -17,7 +18,7 @@ fn frame(x: f64) -> BlendSectionFrame {
     (
         (
             Point3::new(x, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
+            UnitVector3::X_AXIS,
             Vector3::new(0.0, 1.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             1.0,

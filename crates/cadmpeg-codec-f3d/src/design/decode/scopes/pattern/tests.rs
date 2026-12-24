@@ -39,7 +39,7 @@ fn tested_rectangular_pattern_construction(
         records,
         scope,
         parameter_owners,
-        &std::collections::HashMap::new(),
+        &crate::design::decode::meta::StreamTypes::default(),
     )
     .unwrap()
 }
@@ -1760,7 +1760,7 @@ fn rectangular_pattern_payload_distribution_reads_symmetric_and_distance_type() 
             &scope,
             &construction,
             &[direction],
-            &std::collections::HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
         )
     };
 
@@ -1807,7 +1807,7 @@ fn rectangular_pattern_payload_distribution_reads_symmetric_and_distance_type() 
         &scope,
         &construction,
         &[],
-        &std::collections::HashMap::new(),
+        &crate::design::decode::meta::StreamTypes::default(),
     )
     .is_some());
 }
