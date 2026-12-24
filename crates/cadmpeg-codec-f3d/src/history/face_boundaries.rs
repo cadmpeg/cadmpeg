@@ -6,7 +6,7 @@ use super::face_resolution::effective_faces;
 use super::loop_index::LoopIndex;
 use super::topology_cache::TopologyQueryCache;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 fn state_chain_transitions<'a>(
     history: &'a AsmHistory,
@@ -64,6 +64,29 @@ pub(super) fn face_deletions_across_state_chain(
         }
     }
     Some(deleted)
+}
+
+/// The face slots that the transitions of an interval delete and insert.
+pub(super) struct FaceTurnover {
+    pub(super) deleted: BTreeSet<i64>,
+    pub(super) inserted: BTreeSet<i64>,
+}
+
+/// Each face that a transition from the preceding state to `state` deletes or
+/// inserts. A face can be in both sets.
+pub(super) fn face_turnover_across_state_chain(
+    history: &AsmHistory,
+    state: &AsmDeltaState,
+    previous_state_id: i64,
+) -> Option<FaceTurnover> {
+    let mut deleted = BTreeSet::new();
+    let mut inserted = BTreeSet::new();
+    for &index in state_chain_transitions(history, state, previous_state_id)? {
+        let faces = &history.states()[index].transition.as_ref()?.topology.faces;
+        deleted.extend(faces.deleted.iter().copied());
+        inserted.extend(faces.inserted.iter().copied());
+    }
+    Some(FaceTurnover { deleted, inserted })
 }
 
 #[derive(Debug, PartialEq)]
