@@ -2,7 +2,7 @@
 use super::*;
 use crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
 use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
-use crate::test_support::lp_utf16;
+use crate::test_support::{lp_utf16, typed_local_reference};
 
 fn header(out: &mut Vec<u8>, index: u32) {
     out.extend_from_slice(&3u32.to_le_bytes());
@@ -544,6 +544,35 @@ fn occurrence_transfer_requires_typed_context_and_collection_ownership() {
     let mut wrong_type = types();
     wrong_type.insert(8, (COMPONENT_TYPE, 0));
     assert!(exact_occurrence_transfer(&bytes, &records, &scope, &wrong_type).is_none());
+}
+
+#[test]
+fn a_typed_owner_context_names_the_target_owner_of_the_transfer() {
+    for cut in [false, true] {
+        let (mut bytes, scope) = fixture(cut, false, 0);
+        let (mut plain, mut typed) = (Vec::new(), Vec::new());
+        context(&mut plain, 3, 6, 8);
+        header(&mut typed, 3);
+        header(&mut typed, 6);
+        typed_local_reference(&mut typed, 8, OWNER_TYPE);
+        typed_local_reference(&mut typed, 90, CONTEXT_TYPE);
+        header(&mut typed, 6);
+        typed.extend_from_slice(&[0; 8]);
+        typed_local_reference(&mut typed, 3, COMPONENT_TYPE);
+        header(&mut typed, 8);
+        let at = plain.len();
+        assert_eq!(bytes[at..2 * at], plain);
+        bytes.splice(at..2 * at, typed.iter().copied());
+        let start = scope.byte_offset() + u64::try_from(typed.len() - at).unwrap();
+        let scope = parse(&bytes, start, false).unwrap();
+        let records = IndexedRecordOffsets::build(&bytes);
+        let value = exact_occurrence_transfer(&bytes, &records, &scope, &types()).unwrap();
+        assert_eq!(value.target_owner.component, 3);
+        assert_eq!(value.target_owner.context, 6);
+        assert_eq!(value.target_owner.collection, 8);
+        let intent = occurrence_transfer_intent(&bytes, &records, &scope, &types()).unwrap();
+        assert_eq!(intent.target_owner_component_record_index, Some(3));
+    }
 }
 
 #[test]
