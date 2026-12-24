@@ -85,8 +85,8 @@ struct Sources<'a> {
     /// The definition whose collection lists a sketch.
     listed: &'a BTreeMap<SketchId, ProductDefinitionId>,
     implicit_roots: &'a BTreeSet<ProductDefinitionId>,
-    /// What the owner collection of each joint and rigid group names, by scope
-    /// id.
+    /// What the owner collection of each joint, constraint, and rigid group
+    /// names, by scope id.
     joints: &'a HashMap<String, StoredOwner>,
     /// The owner of the history that a scope changes, by scope id.
     changed: &'a BTreeMap<String, HistoryOwner>,
@@ -499,8 +499,8 @@ fn read(
         feature.owner = owners.remove(&feature.scope).flatten();
         // A feature whose changed bodies a later feature consumes has no
         // output body. It belongs to the definition that owns the bodies of
-        // the history that it changes, unless it is a joint or a rigid group,
-        // whose scope names the owner.
+        // the history that it changes, unless it is a joint, a constraint, or a
+        // rigid group, whose scope names the owner.
         let scope = &native.design_parameter_scopes[feature.scope];
         if let (true, Some(owner), Some(holder)) = (
             feature.outputs.is_empty() && !component_context::is_joint(scope),
@@ -520,8 +520,8 @@ fn read(
                 moved.push((index, definition.clone()));
             }
         }
-        // A joint or a rigid group stays in the component that its scope names
-        // and keeps every output body.
+        // A joint, a constraint, or a rigid group stays in the component that its
+        // scope names and keeps every output body.
         let follows_outputs = !component_context::is_joint(scope);
         let owner = feature.owner.as_ref().filter(|_| follows_outputs);
         let owned_bodies = owner.and_then(|owner| {
@@ -635,9 +635,9 @@ fn read(
 ///
 /// An input moves only when it produces and changes no body and every feature that
 /// consumes it already belongs to the new definition. The captured bodies of a
-/// base feature keep their component, and so do a joint, a rigid group, and a
-/// sketch that a collection of another definition lists: the explicit
-/// collection reference outranks consumption.
+/// base feature keep their component, and so do a joint, a constraint, a rigid
+/// group, and a sketch that a collection of another definition lists: the
+/// explicit collection reference outranks consumption.
 fn follow_consumed_inputs(
     features: &mut [Owned],
     native: &F3dNative,
@@ -768,9 +768,9 @@ fn unbound_owner(
 /// record-order bound, and a component edited again after a later component
 /// was created leaves its scopes past that component's naming space. Each
 /// feature scope bound to a history therefore takes the owner of the
-/// history's creating scope when that owner is resolved. A joint or a rigid
-/// group keeps the component that its scope names. Returns the positions of
-/// the scopes it moved.
+/// history's creating scope when that owner is resolved. A joint, a constraint,
+/// or a rigid group keeps the component that its scope names. Returns the
+/// positions of the scopes it moved.
 fn follow_body_histories(
     native: &F3dNative,
     bound: &HashMap<String, String>,
@@ -818,9 +818,9 @@ fn follow_body_histories(
     moved
 }
 
-/// The definition that owns the record `record_index` named `id`: for a joint
-/// or a rigid group, that of the component whose owner collection lists it, and
-/// for another record, that of the last component stored before it.
+/// The definition that owns the record `record_index` named `id`: for a joint, a
+/// constraint, or a rigid group, that of the component whose owner collection
+/// lists it, and for another record, that of the last component stored before it.
 fn resolve(
     native: &F3dNative,
     sources: &Sources<'_>,

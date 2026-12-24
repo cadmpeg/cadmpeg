@@ -22,7 +22,6 @@ fn decoded(bytes: &[u8]) -> DecodeResult {
         F3dLossCode::AssemblyDesignJointUnprojected,
         F3dLossCode::AssemblyOperandDescentUnresolved,
         F3dLossCode::AssemblyGeometricOperandPoseAssumed,
-        F3dLossCode::AssemblyGeometricAngleSenseAssumed,
     ] {
         assert!(!charged(&result, code), "{:?}", code.kind());
     }
@@ -104,6 +103,10 @@ fn a_mate_of_a_displaced_occurrence_names_both_occurrences_and_its_offset() {
     else {
         panic!("a coincident joint: {:?}", joint.kind);
     };
+    assert!(!charged(
+        &result,
+        F3dLossCode::AssemblyGeometricAngleSenseAssumed
+    ));
     let offset = result
         .ir()
         .dimension_value(offset)
@@ -135,4 +138,9 @@ fn an_angle_that_moves_no_occurrence_names_both_occurrences() {
         .expect("the angle");
     assert!(angle.get().abs() < 1e-12);
     assert_eq!(joint.alignment, Some(Alignment::Opposed));
+    // The reference type of the two planar faces is also that of a cylinder.
+    assert!(charged(
+        &result,
+        F3dLossCode::AssemblyGeometricAngleSenseAssumed
+    ));
 }

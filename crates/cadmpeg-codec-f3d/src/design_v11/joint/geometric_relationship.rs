@@ -349,16 +349,19 @@ pub(super) fn project_feature(
             }
             if *word == OPPOSED_AT_ZERO {
                 alignment = Some(Alignment::Opposed);
-                let planar = constraint
+                let faces = constraint
                     .sides
                     .iter()
                     .all(|side| side.point_reference_type == FACE_POINT);
-                if !(planar && scalar.is_literal_zero) {
-                    losses.push(F3dLossCode::AssemblyGeometricAngleSenseAssumed.note(format!(
-                        "feature {} (scope {}): the angle is assumed to be measured from the pose in which the directions of the two operands are opposed",
-                        feature.id, scope.id
-                    )));
-                }
+                let open = if faces && scalar.is_literal_zero {
+                    "; this pose is settled where both faces are planar, and the decoder does not tell a planar face from a cylindrical one"
+                } else {
+                    ""
+                };
+                losses.push(F3dLossCode::AssemblyGeometricAngleSenseAssumed.note(format!(
+                    "feature {} (scope {}): the angle is assumed to be measured from the pose in which the directions of the two operands are opposed{open}",
+                    feature.id, scope.id
+                )));
             } else {
                 losses.push(F3dLossCode::AssemblyGeometricAlignmentNative.note(format!(
                     "feature {} (scope {}): Angle leaves alignment unset; the sense word {word} of the angular relation is unsettled",

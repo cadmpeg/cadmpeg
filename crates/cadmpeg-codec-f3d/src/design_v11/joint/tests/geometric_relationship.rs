@@ -484,14 +484,22 @@ fn occurrences(operation: &FeatureOperation) -> [Option<PickContext>; 2] {
     })
 }
 
-/// A scope that moves neither operand keeps the pick order. A zero angle
-/// between faces holds their outward normals opposed, and needs no assumption.
+/// A scope that moves neither operand keeps the pick order. A zero angle holds
+/// the outward normals of planar faces opposed. The same reference type names
+/// cylindrical faces, so the loss names both, and only there.
 #[test]
 fn a_zero_angle_that_moves_neither_operand_projects_opposed_in_pick_order() {
     let angular = |word| DesignGeometricForm::Angular { word };
     let paths = || [vec![50], vec![30]];
+    let (_, turned) = unmoved(angular(2), 30.0, "deg", paths());
     let (operation, losses) = unmoved(angular(2), 0.0, "deg", paths());
-    assert!(losses.is_empty(), "{losses:?}");
+    for (losses, faces) in [(&losses, true), (&turned, false)] {
+        assert_eq!(
+            crate::test_support::loss_codes(losses),
+            [F3dLossCode::AssemblyGeometricAngleSenseAssumed.kind()]
+        );
+        assert_eq!(losses[0].message.contains("cylindrical"), faces);
+    }
     assert_eq!(
         occurrences(&operation),
         [&["b"][..], &["a"]].map(|path| Some(PickContext::Occurrence(super::path(path))))

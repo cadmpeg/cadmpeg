@@ -127,7 +127,7 @@ pub(crate) fn is_joint(scope: &DesignParameterScope) -> bool {
     )
 }
 
-/// The record index of the component that owns each joint and rigid group of
+/// The record index of the component that owns each joint, constraint, and rigid group of
 /// `scopes`, by scope id; `None` where the paired record of the scope names no
 /// owner collection of one component.
 pub(crate) fn joint_components(

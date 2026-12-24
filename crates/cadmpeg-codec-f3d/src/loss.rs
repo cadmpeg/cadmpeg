@@ -341,7 +341,7 @@ pub(crate) enum F3dLossCode {
     /// An `As-built` scope stated as a rigid group, whose joint record holds no
     /// kind code of a rigid group.
     AssemblyRigidGroupAssumed,
-    /// Joint and rigid-group scopes whose owner collection names no single
+    /// Joint, constraint, and rigid-group scopes whose owner collection names no single
     /// component: their features leave the component out.
     AssemblyJointOwnerUnread,
     /// Rigid groups whose component has no path to each member: the member
@@ -418,9 +418,10 @@ pub(crate) enum F3dLossCode {
     /// Projected GeometricRelationship joint whose normal alignment sense stays
     /// unset because the flip word's Aligned vs Opposed sense is unsettled.
     AssemblyGeometricAlignmentNative,
-    /// An angular GeometricRelationship joint with an angle other than a literal
-    /// zero, or with an operand that is no face, whose angle is assumed to be
-    /// measured from the pose with opposed directions.
+    /// An angular GeometricRelationship joint whose angle is assumed to be
+    /// measured from the pose with opposed directions. That pose is settled for
+    /// a zero angle between planar faces, which the decoder does not tell from
+    /// cylindrical ones.
     AssemblyGeometricAngleSenseAssumed,
     /// A GeometricRelationship operand whose locators store another pose than
     /// its operation table gives before the scope. The table selects the
