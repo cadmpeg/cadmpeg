@@ -197,7 +197,7 @@ fn run_withdrawn(
     group.record_index = 100;
     let end = TravelEnd::Faces {
         group: GROUP.into(),
-        offset,
+        offset: Some(offset),
     };
     let extrusion = extrusion(
         &scopes[1],

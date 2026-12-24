@@ -2,6 +2,7 @@
 //! Admitted placement frames.
 
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::ProperRigidTransform;
 use serde::{Deserialize, Serialize};
 
 /// A finite right-handed orthonormal affine frame.
@@ -12,12 +13,15 @@ pub(crate) struct FiniteFrame(Transform);
 impl TryFrom<[[f64; 4]; 4]> for FiniteFrame {
     type Error = String;
     fn try_from(rows: [[f64; 4]; 4]) -> Result<Self, Self::Error> {
-        (rows[3] == [0.0, 0.0, 0.0, 1.0])
-            .then(|| Transform::affine([rows[0], rows[1], rows[2]]))
-            .flatten()
-            .filter(Transform::is_proper_rigid)
-            .map(Self)
+        Transform::from_matrix(rows)
+            .and_then(ProperRigidTransform::new)
+            .map(Self::from)
             .ok_or_else(|| "frame must be finite, affine, and orthonormal".to_owned())
+    }
+}
+impl From<ProperRigidTransform> for FiniteFrame {
+    fn from(value: ProperRigidTransform) -> Self {
+        Self(value.into())
     }
 }
 impl From<FiniteFrame> for [[f64; 4]; 4] {
