@@ -2,6 +2,8 @@
 //! Edges that edge recipes name by a reference of their own.
 
 use super::one_side_recipes::{bind_recipe, Names};
+use crate::history::own_edge::own_edge;
+use crate::history::selection::EdgeContextIndex;
 use crate::history_records::{
     AsmHistoricalCoedge, AsmHistoricalPersistentSubentityTag, AsmHistoricalRelation,
     AsmHistoricalTopology,
@@ -120,6 +122,9 @@ fn sheet_with_second_names(reference: i64) -> AsmHistoricalTopology {
         .collect::<Vec<_>>();
     topology.persistent_subentity_tags.extend(second);
     topology
+        .persistent_subentity_tags
+        .sort_by_key(|tag| tag.entity_ref);
+    topology
 }
 
 #[test]
@@ -139,19 +144,24 @@ fn a_negative_design_reference_names_no_edge_and_no_face() {
 }
 
 #[test]
-fn two_edges_with_the_names_select_none_of_the_two() {
+fn two_edges_with_the_names_are_no_own_edge() {
     let references: [Names<'_>; 3] = [
         &[("edge", &[50, 60])],
         &[("first", &[50, 60])],
         &[("second", &[50])],
     ];
-    let (edge, _) = selected_in(
-        DesignFeatureKind::Loft,
-        &FREE_EDGE,
-        &references,
-        sheet_with_second_names(60),
-    );
-    assert!(edge.is_none_or(|edge| !FREE.contains(&edge)));
+    let own = |topology: &AsmHistoricalTopology| {
+        let (operand, _) = bind_recipe(
+            DesignFeatureKind::Loft,
+            &FREE_EDGE,
+            &references,
+            topology.clone(),
+            sheet(&[]),
+        );
+        own_edge(&operand, topology, &EdgeContextIndex::new(topology))
+    };
+    assert_eq!(own(&sheet(&[FREE[0]])), Some(FREE[0]));
+    assert_eq!(own(&sheet_with_second_names(60)), None);
 }
 
 #[test]
