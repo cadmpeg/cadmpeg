@@ -227,6 +227,27 @@ fn assumed_helix_axes_are_charged() {
 }
 
 #[test]
+fn curves_that_the_document_lacks_are_charged() {
+    let body = face_body("mystery");
+    let payload = part(&body, &body);
+    let (mut bodies, losses) = classified(&payload);
+    let stats = &mut bodies.brep.as_mut().unwrap().stats;
+    stats.procedural_curve_kinds.insert("intcurve".into(), 2);
+    stats.undecoded_pcurve_kinds.insert("pcurve".into(), 4);
+    stats
+        .other_record_kinds
+        .insert("tcoedge-use-curve-invalid-interval".into(), 5);
+    let decoded = transferred(&payload, bodies, losses);
+    for code in [
+        IronCadLossCode::CurveUndecoded,
+        IronCadLossCode::PcurveUndecoded,
+        IronCadLossCode::UseCurveIntervalInvalid,
+    ] {
+        assert_eq!(count(&decoded.body.losses, code), 1);
+    }
+}
+
+#[test]
 fn part_records_that_do_not_match_the_part_results_are_unbound() {
     let payload = plane_face_body();
     let arena = DecodeArena::new();

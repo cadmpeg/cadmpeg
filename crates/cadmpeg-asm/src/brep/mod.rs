@@ -26,6 +26,7 @@ pub mod geometry;
 pub mod given_up;
 pub mod key_maps;
 mod line_pcurves;
+pub mod loss;
 mod predecode;
 pub mod records;
 mod sheet_components;
@@ -65,7 +66,6 @@ use self::annotations::{
     emit_annotation_records_dense, emit_unknown_annotation_records_dense, AnnotationDenseInputs,
     AnnotationRecord,
 };
-use self::attributes::attribute_owner;
 use self::emit::{
     count_other_records_dense, emit_attributes_dense, emit_carrier_records_dense,
     emit_coedges_dense, emit_containers_dense, emit_edges_dense, emit_faces_dense,
@@ -498,11 +498,11 @@ struct Carriers {
 /// Record indices reached from kept faces by the shell/loop/coedge walk,
 /// grouped by entity kind. Every emit pass filters `records` against these
 /// sets so only reachable entities appear in the output.
+#[cfg(test)]
 #[derive(Default)]
-pub struct Reachable {
+struct Reachable {
     neutral: bool,
-    /// Face slots admitted by the face pass.
-    pub faces: FastSet<i64>,
+    faces: FastSet<i64>,
     loops: FastSet<i64>,
     coedges: FastSet<i64>,
     edges: FastSet<i64>,
@@ -522,7 +522,7 @@ pub struct Reachable {
 /// Wire-edge and free-vertex reachability collected per shell during the
 /// topology walk, consumed when emitting shell containers.
 #[derive(Default)]
-pub struct WireShellTopology {
+struct WireShellTopology {
     wire_edges_by_shell: FastMap<i64, Vec<i64>>,
     free_vertices_by_shell: FastMap<i64, Vec<i64>>,
     saved_free_edges: Vec<i64>,
@@ -1148,13 +1148,7 @@ fn decode_graph_with_workers(
                 format,
             };
             if matches!(purpose, Purpose::Inspect(_)) {
-                emit_unknown_annotation_records_dense(
-                    ctx,
-                    &mut out,
-                    records,
-                    &ann_inputs,
-                    &mut id_cache,
-                )?;
+                emit_unknown_annotation_records_dense(ctx, &mut out, records, &ann_inputs)?;
             } else if keep {
                 let emit = if reach_bits.neutral {
                     emit_annotation_records_dense::<true>
@@ -1210,23 +1204,6 @@ impl AttributeChains {
         }
         target
     }
-}
-
-fn inherited_attribute_target<S: std::hash::BuildHasher>(
-    owner: i64,
-    by_index: &HashMap<i64, &Record, impl std::hash::BuildHasher>,
-    targets: &HashMap<i64, AttributeTarget, S>,
-    chains: &mut AttributeChains,
-) -> Option<AttributeTarget> {
-    chains.resolve(owner, |index| {
-        targets.get(&index).cloned().ok_or_else(|| {
-            let attribute = by_index.get(&index)?;
-            if !attribute.name.ends_with("-attrib") {
-                return None;
-            }
-            attribute_owner(attribute)
-        })
-    })
 }
 
 #[cfg(test)]

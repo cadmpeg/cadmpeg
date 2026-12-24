@@ -448,8 +448,10 @@ pub(super) fn is_known_record_head(head: &str) -> bool {
         || matches!(head, "spline" | "intcurve" | "pcurve")
 }
 
-pub(super) fn is_asm_stream_delimiter(name: &str) -> bool {
-    matches!(name, "Begin-of-ASM-History-Data" | "End-of-ASM-data")
+/// Whether a record of `name` marks the end of the solved records, so that it
+/// states nothing about the model.
+pub(super) fn is_stream_delimiter(name: &str) -> bool {
+    crate::sab::Boundary::of(&[name]).is_some()
 }
 
 pub(super) fn edge_pcurve_parameter_ranges(edge: &Record) -> Option<[[f64; 2]; 2]> {

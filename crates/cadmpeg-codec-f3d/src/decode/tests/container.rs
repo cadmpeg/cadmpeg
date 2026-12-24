@@ -415,9 +415,9 @@ fn decoded_text_brep_facts_keep_text_dialects_and_exclude_binary_routes() {
         let mut scan = crate::container::scan(&ctx, root).unwrap();
         assert_eq!(scan.text_breps.len(), 1);
         let expected_terminator = if terminator == "End-of-ASM-data" {
-            cadmpeg_asm::sat::Terminator::Asm
+            cadmpeg_asm::kernel_header::KernelFamily::Asm
         } else {
-            cadmpeg_asm::sat::Terminator::Acis
+            cadmpeg_asm::kernel_header::KernelFamily::Acis
         };
         assert!(matches!(
             scan.text_breps.get("FusionAssetName[Active]/Breps.BlobParts/BREP0.sat"),

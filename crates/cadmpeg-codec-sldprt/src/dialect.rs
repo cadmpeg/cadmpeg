@@ -197,11 +197,14 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> Result<LayerClassific
             .flatten()
     }));
     let mut layers = DialectLayers::of(host.matched(declaration, storage));
-    let extra =
-        cadmpeg_parasolid::extra_layers(kernels, crate::SldprtCodec::VERIFIED_PARASOLID_GRAMMARS);
+    let report = cadmpeg_parasolid::add_layers(
+        &mut layers,
+        kernels,
+        crate::SldprtCodec::VERIFIED_PARASOLID_GRAMMARS,
+    );
     let mut losses = storage_disagreements(scan);
     losses.extend(outer_version_loss(scan));
-    for message in cadmpeg_parasolid::push_extras(&mut layers, extra) {
+    for message in report.collisions {
         losses.push(SldprtLossCode::DialectLayerCollision.note(message));
     }
     Ok(LayerClassification {

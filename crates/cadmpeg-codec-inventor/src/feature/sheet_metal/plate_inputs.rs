@@ -18,7 +18,8 @@ use cadmpeg_core::CodecError;
 use super::{contour::attachment::selectors_by_token, operands};
 use crate::feature::edge_selection::historical::{self, SelectedEdge};
 use crate::feature::{history_states, FeatureFamily, FeatureInventory};
-use crate::kernel::{ActiveCarrierState, KernelFamily};
+use crate::kernel::ActiveCarrierState;
+use cadmpeg_asm::kernel_header::KernelFamily;
 
 // resource-cap: MAX_PLATE_INPUT_WORK = 4
 const MAX_PLATE_INPUT_WORK: usize = 1 << 21;

@@ -1155,6 +1155,28 @@ fn omitted_use_curve_interval_has_a_sat_loss_code() {
 }
 
 #[test]
+fn curves_that_the_document_lacks_have_sat_loss_codes() {
+    let mut graph = cadmpeg_asm::brep::AsmBrep::default();
+    graph
+        .stats
+        .procedural_curve_kinds
+        .insert("intcurve".into(), 2);
+    graph
+        .stats
+        .undecoded_pcurve_kinds
+        .insert("pcurve".into(), 4);
+    let losses = sphere_losses_with(graph);
+    for (code, start) in [
+        (SatLossCode::GeometryProceduralCurveUndecoded, "2 edge(s) "),
+        (SatLossCode::GeometryPcurveUndecoded, "4 coedge(s) "),
+    ] {
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == code.kind() && loss.message.starts_with(start)));
+    }
+}
+
+#[test]
 fn an_assumed_helix_axis_has_a_sat_loss_code() {
     for (assumed, reported) in [(0, false), (3, true)] {
         let mut graph = cadmpeg_asm::brep::AsmBrep::default();

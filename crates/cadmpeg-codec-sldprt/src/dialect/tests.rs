@@ -162,12 +162,12 @@ fn residual_parasolid_schema_charges_a_dialect_loss_with_no_strict_floor() {
     let kernel = cadmpeg_parasolid::classify_layer(
         cadmpeg_parasolid::OwnedSchemaToken::try_from("SCH_TEST_1_9999")
             .expect("the fixture text is a schema token"),
-        cadmpeg_parasolid::Carrier::new("block@7:body+3".to_owned()),
+        &cadmpeg_parasolid::Carrier::new("block@7:body+3".to_owned()),
         cadmpeg_core::dialect::LayerInstance::Sole,
         SldprtCodec::VERIFIED_PARASOLID_GRAMMARS,
     );
     let layers = DialectLayers::of(host)
-        .with(kernel.into_matched())
+        .with(kernel)
         .expect("distinct dialect layer keys");
     let losses = layers
         .iter()

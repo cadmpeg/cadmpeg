@@ -431,6 +431,9 @@ A decode reports these losses, each with the code `alibre/<code>`:
 | Code | Meaning |
 | --- | --- |
 | `geometry.procedural-surface-fields-unprojected` | A revision-0 blend construction decodes without its native integer and double, calibrated enum, side support kinds, locations and bounds, subtype bounds, fit tolerances, discontinuity arrays, and trailing curve slot and Booleans. One loss counts these constructions. |
+| `geometry.procedural-curve-undecoded` | The curve record of an edge holds no curve that the decoder reads. The edge keeps its vertices and its parameter range and has no curve. One loss counts these edges. |
+| `geometry.procedural-curve-approximated` | An edge whose construction stores no curve has a curve that the decoder fits to the intersection of the two surfaces of the edge. One loss counts these edges. |
+| `geometry.use-curve-interval-invalid` | The parameter interval of a coedge on its own curve is not a valid interval. The coedge has no curve of its own. One loss counts these coedges. |
 | `assembly.member-unavailable` | No component extension opens through the companion source, the source is absent or refuses access, or the stored file name is not a bare name. |
 | `assembly.member-document-mismatch` | The file beside the assembly is a different document than the inclusion references. |
 | `assembly.member-undecoded` | A component file is available and does not decode. |
