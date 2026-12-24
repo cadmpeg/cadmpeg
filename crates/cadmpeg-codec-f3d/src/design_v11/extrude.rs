@@ -1120,7 +1120,7 @@ fn keep_offset(
 /// and the profile normal, where they are not perpendicular.
 fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     const EPS_FACING: f64 = 1e-9;
-    let outward = source.read.outward(source.scope, group)?.unit()?;
+    let outward = Vector3::from(source.read.face_plane(source.scope, group)?.normal);
     let normal: Vector3 = source.read.profile_normal(source.scope)?;
     Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
 }

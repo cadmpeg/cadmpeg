@@ -143,6 +143,8 @@ pub(crate) struct ExactProfiles {
     mesh_sources: HashMap<String, Vec<(u32, crate::carchive::reader::MeshSource)>>,
     /// The chamfers that the walk of each lane read.
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
+    /// The body mirrors that the walk of each lane read.
+    mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     /// What the components of the references of each lane name, with the
     /// position after each, in stream order.
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
@@ -304,6 +306,28 @@ impl ExactProfiles {
         let chamfers = self.chamfers.get(lane)?.iter();
         let mut named = chamfers.filter(|chamfer| chamfer.name == name);
         named.next().filter(|_| named.next().is_none())
+    }
+
+    /// Keep the body mirrors that the walk of the lane `lane` read.
+    pub(crate) fn insert_mirrors(
+        &mut self,
+        lane: &str,
+        mirrors: Vec<crate::carchive::reader::WalkedMirror>,
+    ) {
+        self.mirrors.insert(lane.to_owned(), mirrors);
+    }
+
+    /// The plane of the one body mirror named `name` that the walk of the lane
+    /// `lane` read.
+    pub(crate) fn mirror_plane(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+        let mirrors = self.mirrors.get(lane)?.iter();
+        let mut named = mirrors.filter(|mirror| mirror.name == name);
+        let mirror = named.next().filter(|_| named.next().is_none())?;
+        Some(&mirror.plane)
     }
 
     /// Keep what the components that the walk of the lane `lane` read name.
