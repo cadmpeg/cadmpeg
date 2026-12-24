@@ -70,6 +70,28 @@ fn joint_record_lanes_select_the_joint_kind_and_limits() {
             JointMotion::Slider { axis: FrameAxis::Z },
         ],
     );
+    let names = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| feature.name.as_deref())
+        .collect::<Vec<_>>();
+    for name in [
+        "Rigid 1",
+        "Revolute 2",
+        "Slider 3",
+        "Cylindrical 4",
+        "Pin-Slot 5",
+        "Planar 6",
+        "Ball 7",
+        "Revolute 8",
+        "Slider 9",
+        "Body->Comp1",
+        "Body->Comp10",
+    ] {
+        assert!(names.contains(&name), "{name}: {names:?}");
+    }
     assert!(joints[1].1.is_empty(), "{:?}", joints[1].1);
     let [AxisLimits::Rotation {
         axis: FrameAxis::Z,
