@@ -55,7 +55,7 @@ fn bounding_box_body_lists_end_before_the_mark_and_keep_native_values() {
                 &V::List(vec![V::None; usize::from(count)])
             );
             let snapshot = reader.snapshot();
-            reader.native_body_lists.clear();
+            std::sync::Arc::make_mut(&mut reader.native_body_lists).clear();
             reader.restore(snapshot);
             assert_eq!(reader.native_body_lists.len(), 1);
         });

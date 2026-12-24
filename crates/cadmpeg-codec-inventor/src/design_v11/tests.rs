@@ -620,6 +620,7 @@ fn resolved_feature_options_are_stated_on_the_design_feature() {
     fixture.ir.design.features[0].definition.operation =
         FeatureOperation::SheetMetal(Box::new(cadmpeg_ir::design::ops::sheet_metal::SheetMetal {
             kind: cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind::Refold { bends: None },
+            allowance: None,
             native_options: std::collections::BTreeMap::new(),
             source_settings: std::collections::BTreeMap::new(),
         }));

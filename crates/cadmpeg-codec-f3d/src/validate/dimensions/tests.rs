@@ -188,4 +188,34 @@ fn annotation_after_parameter_uses_its_physical_interval() {
             );
         });
     }
+
+    // The frame ends before the owner, and no parameter or scope precedes it.
+    let unscoped = crate::design::test_support::typed_dimension_frame::unscoped_owner(
+        OWNER,
+        500,
+        dimension.record_index,
+        72,
+    );
+    for (owner, expected) in [(owner, 1), (unscoped, 0)] {
+        let native = crate::native::F3dNative {
+            design_parameters: vec![dimension.clone()],
+            design_parameter_owners: vec![owner],
+            design_parameter_companions: vec![companion.clone()],
+            design_entity_headers: vec![entity.clone()],
+            design_dimension_annotation_frames: vec![frame.clone()],
+            ..Default::default()
+        };
+        crate::test_support::with_decode_context(|decode| {
+            let ir = cadmpeg_ir::CadIr::empty();
+            let ctx = crate::validate::Ctx::new(
+                &ir,
+                &native,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
+            let mut findings = Vec::new();
+            super::validate_dimension_annotation_frames(&ctx, &mut findings);
+            assert_eq!(findings.len(), expected);
+        });
+    }
 }
