@@ -356,7 +356,7 @@ pub(crate) fn project_with_states(
                     presentation_frames: &records.design_dimension_presentation_frames,
                 },
                 &mut Vec::new(),
-            )?;
+            );
             &merged_parameters
         }
     };

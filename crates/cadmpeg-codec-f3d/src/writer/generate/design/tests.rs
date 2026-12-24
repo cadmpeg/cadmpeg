@@ -651,6 +651,22 @@ fn a_reference_cycle_is_written_as_a_cached_value_where_it_is_broken() {
 }
 
 #[test]
+fn a_reference_cycle_is_broken_at_a_parameter_with_a_cached_value() {
+    let mut ir = scoped_cube();
+    ir.design.parameters.extend([
+        parameter("a", "A", neutral(reference("b")), None),
+        parameter("b", "B", neutral(reference("a")), Some(7.0)),
+    ]);
+    let (report, decoded_ir) = write(&ir);
+    assert_length(&decoded_ir, "A", "B", 7.0);
+    assert_length(&decoded_ir, "B", "7 mm", 7.0);
+    assert!(loss(&report, "export/dependency.cycle-broken")
+        .iter()
+        .any(|message| message.contains(parameter_id("b").as_str())
+            && !message.contains(parameter_id("a").as_str())));
+}
+
+#[test]
 fn a_parameter_that_depends_on_a_cycle_keeps_its_expression() {
     let mut ir = scoped_cube();
     ir.design.parameters.extend([

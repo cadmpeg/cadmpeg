@@ -482,8 +482,7 @@ fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native()
                 ..Default::default()
             },
             &mut Vec::new(),
-        )
-        .unwrap();
+        );
         let mut feature = geometric_feature("cylinder", 100);
         feature.id = crate::record_ids::neutral_feature_id(&relationship);
         let mut features = [feature];
