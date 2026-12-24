@@ -55,7 +55,7 @@ fn a_combine_into_a_new_component_belongs_to_that_component() {
 }
 
 /// `bytes` with its one run of `from` replaced by `to`, of the same length.
-fn edited(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+pub(super) fn edited(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     assert_eq!(from.len(), to.len());
     let mut places = bytes
         .windows(from.len())
@@ -69,7 +69,7 @@ fn edited(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 }
 
 /// The bytes of a local reference to `target`.
-fn reference(target: u64) -> Vec<u8> {
+pub(super) fn reference(target: u64) -> Vec<u8> {
     let mut bytes = vec![1];
     bytes.extend(target.to_le_bytes());
     bytes.extend([0; 2]);

@@ -1995,7 +1995,9 @@ impl<'a> Read<'a> {
 
     /// The pick of the plane that the record `record` selects by its entity
     /// identity `identity`, in a feature of `component`, or of the definition
-    /// of the scope: an origin plane of that component, or a work plane.
+    /// of the scope: an origin plane of that component, or a work plane. A
+    /// component without a naming-space UUID stands for the root component of
+    /// the stream.
     pub(super) fn identified_plane(
         &self,
         scope: &'a DesignParameterScope,
@@ -2005,17 +2007,13 @@ impl<'a> Read<'a> {
     ) -> Option<Picked> {
         let stream = native_stream(&scope.id)?;
         let sole = || self.index.origins.get(stream)?.get(&identity).copied();
-        let entity = match component {
+        let entity = match component.and_then(definition_component_uuid) {
             None => sole().or_else(|| self.root_origin_entity(scope, identity)),
-            Some(component) => definition_component_uuid(component)
-                .and_then(|uuid| {
-                    self.index
-                        .component_origins
-                        .get(stream)?
-                        .get(&uuid)?
-                        .get(&identity)
-                        .copied()
-                })
+            Some(uuid) => self
+                .index
+                .component_origins
+                .get(stream)
+                .and_then(|origins| origins.get(&uuid)?.get(&identity).copied())
                 .or_else(sole),
         };
         if let Some(entity @ OriginEntity::Plane(_)) = entity {

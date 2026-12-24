@@ -35,7 +35,6 @@ use crate::records::feature::assembly_features::{
     DesignDerivedInstanceConstruction, DesignPlacedOccurrences,
 };
 use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::design::construction::{
     kinds, Construction, PlaneValue, PostStep, Relation, Subject,
 };
@@ -533,42 +532,6 @@ const EPS_MIRRORED_ORIGIN_MM: f64 = 1.0e-5;
 /// The largest distance between a stored unit axis of a mirrored occurrence
 /// and the reflection of the axis of its seed.
 const EPS_MIRRORED_AXIS: f64 = 1.0e-6;
-
-/// The definition that lists the result of each step that states a component
-/// mirror, by scope id: the assembly that the mirror belongs to (§5.1).
-/// `None` stands for the root definition.
-pub(super) fn mirror_owners<'a>(
-    scopes: &'a [DesignParameterScope],
-    definitions: &[ProductDefinition],
-) -> HashMap<&'a str, Option<ProductDefinitionId>> {
-    let results = scopes
-        .iter()
-        .filter_map(|scope| {
-            let placed = scope.placed_occurrences.as_ref()?;
-            placed.mirror_seed.as_ref()?;
-            let [result] = placed.occurrences.as_slice() else {
-                return None;
-            };
-            Some((result, scope.id.as_str()))
-        })
-        .collect::<HashMap<_, _>>();
-    if results.is_empty() {
-        return HashMap::new();
-    }
-    definitions
-        .iter()
-        .flat_map(|definition| {
-            definition
-                .occurrences
-                .iter()
-                .map(move |occurrence| (occurrence, definition))
-        })
-        .filter_map(|(occurrence, definition)| {
-            let owner = (!definition.is_root()).then(|| definition.id.clone());
-            Some((*results.get(occurrence)?, owner))
-        })
-        .collect()
-}
 
 /// The mirror that a step of a component-mirror item states: its result is
 /// the opposite-hand copy of one seed.

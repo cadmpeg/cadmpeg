@@ -482,18 +482,14 @@ pub(crate) fn project_with_states(
             .iter()
             .map(|(prefix, (definition, _))| (prefix.clone(), definition.clone())),
     );
-    let mirror_owners = place::mirror_owners(scope_records, &ir.model.product_definitions);
     let owners = stored
         .iter()
         .filter_map(|feature| {
-            let owner = match mirror_owners.get(feature.scope.id.as_str()) {
-                Some(owner) => owner.clone()?,
-                None => owning_definition(
-                    &ir.model.product_definitions,
-                    &records.design_component_naming_spaces,
-                    feature.scope,
-                )?,
-            };
+            let owner = owning_definition(
+                &ir.model.product_definitions,
+                &records.design_component_naming_spaces,
+                feature.scope,
+            )?;
             Some((feature.id.clone(), owner))
         })
         .collect::<HashMap<_, _>>();

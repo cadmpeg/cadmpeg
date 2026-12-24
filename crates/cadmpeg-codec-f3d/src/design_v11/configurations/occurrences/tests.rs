@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_ir::design::configuration::DesignConfiguration;
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::feature::FeatureDefinition;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::design::ops::assembly::PlaceSet;
+use cadmpeg_ir::design::ops::assembly::{MirrorComponents, MirrorResult, PlaceSet};
 use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 
 use super::*;
 
@@ -36,17 +38,22 @@ fn feature(key: &str, suppressed: bool, operation: FeatureOperation) -> Feature 
     }
 }
 
+/// The source settings of an item of kind `kind`.
+fn item(kind: &str) -> NativeOptions {
+    NativeOptions::from([(
+        cadmpeg_ir::codec_name!("f3d:item_kind"),
+        NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::text::NonBlankString::new(kind).unwrap(),
+        )),
+    )])
+}
+
 /// The operation of an item of kind `kind` that places `occurrence`.
 fn places(kind: &str, occurrence: &Occurrence) -> FeatureOperation {
     FeatureOperation::PlaceSet(Box::new(PlaceSet {
         occurrences: vec![occurrence.id.clone()],
         native_options: NativeOptions::new(),
-        source_settings: NativeOptions::from([(
-            cadmpeg_ir::codec_name!("f3d:item_kind"),
-            NativeOption::Text(Dimension::Literal(
-                cadmpeg_core::text::NonBlankString::new(kind).unwrap(),
-            )),
-        )]),
+        source_settings: item(kind),
     }))
 }
 
@@ -168,6 +175,34 @@ fn a_row_states_an_occurrence_whose_state_its_cells_change() {
             "a row without a cell"
         );
     }
+}
+
+#[test]
+fn a_row_states_the_copy_of_a_component_mirror_that_it_suppresses() {
+    let copy = occurrence("copy", None);
+    let mirror = feature(
+        "mirror",
+        false,
+        FeatureOperation::MirrorComponents(Box::new(MirrorComponents {
+            seeds: Selection {
+                at: Anchor::Input,
+                picks: Picks::Unread,
+                native: None,
+            },
+            plane: Construction::new(Vec::new(), None),
+            results: vec![MirrorResult {
+                occurrence: copy.id.clone(),
+                orientation: None,
+            }],
+            native_options: NativeOptions::new(),
+            source_settings: item("DerivedInstance"),
+        })),
+    );
+    let occurrences = [copy];
+    assert_eq!(
+        stated(vec![mirror.clone()], &occurrences, &[(&mirror, true)]),
+        (vec![(occurrences[0].id.clone(), Some(true))], 0)
+    );
 }
 
 #[test]
