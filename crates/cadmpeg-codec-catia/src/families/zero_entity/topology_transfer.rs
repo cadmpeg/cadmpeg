@@ -15,7 +15,8 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
+    Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -622,7 +623,6 @@ pub(super) fn transfer_closed_face_topology(
 
         let mut edge_ids = Vec::new();
 
-        let mut coedges_by_support = HashMap::<u32, CoedgeId>::new();
         // Each allocation edge pushes exactly one edge id and the loop has no `continue`,
         // so `edge_ids[i]` is the edge of `allocation_edges[i]` by construction.
         for candidate in allocation_edges {
@@ -683,6 +683,7 @@ pub(super) fn transfer_closed_face_topology(
             edge_ids.push(edge_id);
         }
 
+        let first_coedge = ir.geometry.coedges.len();
         for (run_index, run) in support_runs.iter().enumerate() {
             let face = run.face.as_ref()?;
             let face_id = &face_ids[run_index];
@@ -889,36 +890,20 @@ pub(super) fn transfer_closed_face_topology(
                         return Some(Err(error));
                     }
                     let coedge = Coedge {
-                        id: copied_id!(coedge_id, CoedgeId),
                         owner_loop: copied_id!(loop_id, LoopId),
                         edge: copied_id!(edge_ids[edge_index], EdgeId),
                         radial_next: copied_id!(coedge_id, CoedgeId),
+                        id: coedge_id,
                         sense,
                         pcurves,
                         use_curve,
                     };
                     ir.geometry.coedges.push(coedge);
-                    coedges_by_support.insert(support_record_ordinal, coedge_id);
                 }
             }
         }
 
-        for candidate in allocation_edges {
-            let first = coedges_by_support.get(&candidate.uses[0].support_record_ordinal)?;
-            let second = coedges_by_support.get(&candidate.uses[1].support_record_ordinal)?;
-            let second_copy = copied_id!(second, CoedgeId);
-            ir.geometry
-                .coedges
-                .iter_mut()
-                .find(|coedge| coedge.id == *first)?
-                .radial_next = second_copy;
-            let first_copy = copied_id!(first, CoedgeId);
-            ir.geometry
-                .coedges
-                .iter_mut()
-                .find(|coedge| coedge.id == *second)?
-                .radial_next = first_copy;
-        }
+        radial_rings::link(&mut ir.geometry.coedges[first_coedge..]);
 
         admitted!(annotate(
             annotations,

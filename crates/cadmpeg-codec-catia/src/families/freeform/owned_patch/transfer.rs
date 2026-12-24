@@ -16,8 +16,8 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
-    PcurveUse, Point, Region, Sense, Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
+    LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -1153,6 +1153,7 @@ fn append_component(
         });
     }
     let mut faces = Vec::new();
+    let first_coedge = ir.geometry.coedges.len();
     for patch in patches {
         let face = id!(FaceId, "face", patch.face);
         let ring = id!(LoopId, "loop", patch.face);
@@ -1210,14 +1211,6 @@ fn append_component(
                     "coedge",
                     format_args!("{}:{}", patch.face, side.edge)
                 );
-                let neighbor = edges[&side.edge]
-                    .iter()
-                    .find(|(other, _)| *other != patch.face);
-                let radial_next = if let Some((other, _)) = neighbor {
-                    id!(CoedgeId, "coedge", format_args!("{}:{}", other, side.edge))
-                } else {
-                    id.clone()
-                };
                 admit(
                     cadmpeg_ir::annotations::AnnotationKey::from(&id),
                     side.edge,
@@ -1246,10 +1239,10 @@ fn append_component(
                 .map_err(CodecError::malformed)?;
                 coedges.push(id.clone());
                 ir.geometry.coedges.push(Coedge {
+                    radial_next: id.clone(),
                     id,
                     owner_loop: ring.clone(),
                     edge: id!(EdgeId, "edge", side.edge),
-                    radial_next,
                     sense: sense((side.forward == orders[&(patch.face, side.edge)]) != flip_shell),
                     pcurves: vec![pcurve_use],
                     use_curve: None,
@@ -1278,6 +1271,7 @@ fn append_component(
         });
         faces.push(face);
     }
+    radial_rings::link(&mut ir.geometry.coedges[first_coedge..]);
     for (id, field) in inferred_fields {
         annotations.field_exactness(id, field, Exactness::Inferred)?;
     }
