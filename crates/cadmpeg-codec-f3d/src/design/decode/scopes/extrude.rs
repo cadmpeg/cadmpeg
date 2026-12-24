@@ -8,6 +8,7 @@ pub(crate) mod frame_layouts;
 pub(crate) mod legacy_tail;
 pub(crate) mod place_words;
 pub(crate) mod side_controls;
+pub(crate) mod specified_color;
 pub(crate) mod through_all;
 pub(crate) mod walls;
 
@@ -24,6 +25,7 @@ use crate::layout::class_296_261_legacy_extrude_prefix as class_296_legacy_prefi
 use crate::layout::class_296_261_two_sided_to_faces_extrude_prefix as class_296_two_faces;
 use crate::layout::compact_shifted_extrude_extent_and_table_prefix as compact_extrude_extent;
 use crate::layout::compact_shifted_extrude_prologue as compact_extrude;
+use crate::layout::compact_typed_reference_extrude_anchor_prefix as compact_typed_anchor;
 use crate::layout::current_extrude_non_target_extent_pair as extrude_extent_pair;
 use crate::layout::current_extrude_operation_fields as extrude_fields;
 use crate::layout::current_extrude_shape_target_extent_prefix as extrude_target;
@@ -282,6 +284,32 @@ pub(super) fn exact_extrude_prologue_with_canonical_length(
     .map(|prologue| {
         legacy_tail::with_distance_tail(prologue, bytes, reference_count_at, reference_members)
     })
+}
+
+/// Charge what a decoded prologue leaves out or assumes: the display colour of
+/// its property block, and the prefix byte `1` before an operation at offset 24.
+pub(super) fn decoded_prologue_losses(
+    bytes: &[u8],
+    start: usize,
+    scope: &str,
+    prologue: DesignExtrudePrologue,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let color = specified_color::color(bytes, start).map(|[red, green, blue, alpha]| {
+        crate::loss::F3dLossCode::ExtrudeScopeColorOmitted.note(format!(
+            "Extrude scope {scope} holds the display colour ({red}, {green}, {blue}, {alpha}), which the output does not state."
+        ))
+    });
+    let operation = start.checked_add(offset_24_extrude_prologue::OPERATION);
+    let flag = start.checked_add(offset_24_extrude_prologue::PREFIX_FLAG);
+    let prefix = (matches!(prologue, DesignExtrudePrologue::ReferenceAware { .. })
+        && operation.map(u64_from_index) == Some(prologue.operation_offset())
+        && flag.and_then(|at| flag_byte_at(bytes, at)) == Some(true))
+    .then(|| {
+        crate::loss::F3dLossCode::FeatureExtrudePrefixByteAssumed.note(format!(
+            "Extrude scope {scope} stores the prefix byte 1 before its operation; the fields behind it are assumed to have the meaning that they have behind the byte 0 (DR-4586)."
+        ))
+    });
+    color.into_iter().chain(prefix).collect()
 }
 
 pub(super) fn extrude_prologue_loss(
@@ -589,8 +617,8 @@ fn exact_slotted_extrude_prologue(
     )
 }
 
-/// The current Extrude prologue of a solid one-sided distance that holds an
-/// opaque word in its target-option field. Every other form is tried first. An
+/// The current Extrude prologue of a solid distance that holds an opaque word
+/// in its target-option field. Every other form is tried first. An
 /// operation at offset 23 also starts the frame whose side extents are
 /// adjacent, which stores another field there, so that offset takes no word.
 fn exact_opaque_distance_extrude_prologue(
@@ -650,21 +678,23 @@ impl OpaqueDistanceWordForm {
             && self.start == DesignExtrudeStart::ProfilePlane
             && match (self.direction_face_extend, self.side_extents) {
                 ([1, 2], [1, 0]) => !self.measured,
-                ([2, 2], [1, 1]) => self.typed && word == TYPED_TWO_SIDED_WORD,
-                ([3, 2], [1, 0 | 1]) => self.typed && self.measured,
+                ([2, 2], [1, 1]) => word == TWO_SIDED_WORD,
+                ([3, 2], [1, 0]) => self.typed && self.measured,
+                ([3, 2], [1, 1]) => self.measured,
                 _ => false,
             }
     }
 
-    /// Whether this is a two-sided distance of a typed-reference scope.
-    fn typed_two_sided(self) -> bool {
-        self.typed && self.direction_face_extend[0] == 2 && self.side_extents == [1, 1]
+    /// Whether this is a two-sided distance.
+    fn two_sided(self) -> bool {
+        self.direction_face_extend[0] == 2 && self.side_extents == [1, 1]
     }
 
     /// Whether the word that ends the distance tail of this form is opaque.
     fn stores_opaque_last_word(self) -> bool {
-        self.typed_two_sided()
-            || (self.typed && self.direction_face_extend[0] == 1 && self.side_extents == [1, 0])
+        self.typed
+            && (self.two_sided()
+                || (self.direction_face_extend[0] == 1 && self.side_extents == [1, 0]))
     }
 }
 
@@ -711,9 +741,8 @@ struct PrologueForm {
     opaque_distance_word: bool,
 }
 
-/// The current Extrude prologue in one reference spelling. The typed form
-/// stores the operation fields at offset 22 with no prologue reference, and
-/// its present extent slots are 51-byte typed references.
+/// The current Extrude prologue in one reference spelling. The present extent
+/// slots of the typed form are 51-byte typed references.
 fn exact_current_extrude_prologue_with(
     bytes: &[u8],
     start: usize,
@@ -741,7 +770,17 @@ fn exact_current_extrude_prologue_with(
         return None;
     }
     *failure = "prologue prefix or unique referenced operation";
-    let direct_offset = if typed {
+    let names_construction_group = |at: usize| {
+        crate::bytes::typed_local_reference(bytes, at).is_some_and(|(record_index, guid)| {
+            guid == "2CA5A1CD-C99B-4C9B-91AF-57989148E841"
+                && reference_members.contains(&record_index)
+        })
+    };
+    let direct_offset = if let Some(operation) =
+        specified_color::operation_offset(bytes, start, typed)
+    {
+        operation
+    } else if typed {
         let marker = start.checked_add(shifted_typed::MARKER)?;
         if bytes.get(
             start.checked_add(typed_prologue::ZERO_RUN_11)?
@@ -760,16 +799,20 @@ fn exact_current_extrude_prologue_with(
         } else if bytes.get(start.checked_add(shifted_typed::ZERO_RUN_9)?..marker)? == [0; 9]
             && View::u32_le_at(bytes, marker)? == 1
             && bytes.get(start.checked_add(shifted_typed::ZERO_RUN_2)?) == Some(&0)
-            && crate::bytes::typed_local_reference(
-                bytes,
+            && names_construction_group(
                 start.checked_add(typed_reference_anchor::CONSTRUCTION_GROUP_REFERENCE)?,
             )
-            .is_some_and(|(record_index, guid)| {
-                guid == "2CA5A1CD-C99B-4C9B-91AF-57989148E841"
-                    && reference_members.contains(&record_index)
-            })
         {
             start.checked_add(typed_reference_anchor::LEN)?
+        } else if bytes.get(
+            start.checked_add(compact_typed_anchor::ZERO_RUN_10)?
+                ..start.checked_add(compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE)?,
+        )? == [0; 10]
+            && names_construction_group(
+                start.checked_add(compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE)?,
+            )
+        {
+            start.checked_add(compact_typed_anchor::LEN)?
         } else {
             return None;
         }
@@ -807,9 +850,14 @@ fn exact_current_extrude_prologue_with(
     {
         start.checked_add(compact_extrude::OPERATION)?
     } else if bytes.get(
-        start.checked_add(offset_24_extrude_prologue::ZERO_RUN_13)?
-            ..start.checked_add(offset_24_extrude_prologue::OPERATION)?,
-    ) == Some(&[0; 13])
+        start.checked_add(offset_24_extrude_prologue::ZERO_RUN_12)?
+            ..start.checked_add(offset_24_extrude_prologue::PREFIX_FLAG)?,
+    ) == Some(&[0; 12])
+        && flag_byte_at(
+            bytes,
+            start.checked_add(offset_24_extrude_prologue::PREFIX_FLAG)?,
+        )
+        .is_some()
         && matches!(
             View::u32_le_at(
                 bytes,
@@ -835,9 +883,21 @@ fn exact_current_extrude_prologue_with(
     } else {
         start.checked_add(28)?
     };
-    let reference = if typed && direct_offset == start.checked_add(typed_reference_anchor::LEN)? {
-        let reference_offset =
-            start.checked_add(typed_reference_anchor::CONSTRUCTION_GROUP_REFERENCE)?;
+    let typed_reference = [
+        (
+            typed_reference_anchor::LEN,
+            typed_reference_anchor::CONSTRUCTION_GROUP_REFERENCE,
+        ),
+        (
+            compact_typed_anchor::LEN,
+            compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE,
+        ),
+    ]
+    .into_iter()
+    .find(|(operation, _)| typed && start.checked_add(*operation) == Some(direct_offset))
+    .map(|(_, place)| place);
+    let reference = if let Some(place) = typed_reference {
+        let reference_offset = start.checked_add(place)?;
         let (record_index, _) = crate::bytes::typed_local_reference(bytes, reference_offset)?;
         Some((
             direct_offset,
@@ -1023,7 +1083,9 @@ fn exact_current_extrude_prologue_with(
         && (direct_offset == start.checked_add(compact_extrude::OPERATION)?
             || direct_offset == start.checked_add(shifted_extrude::OPERATION)?)
         && first_side_extent != 1
-        && !(any_direction && direction_face_extend_values[0] == 1 && first_side_extent == 2)
+        && !(any_direction
+            && direction_face_extend_values[0] == 1
+            && matches!(first_side_extent, 2 | 4))
         && !(any_direction
             && direction_face_extend_values[0] == 2
             && first_side_extent == 2
@@ -1190,8 +1252,7 @@ fn exact_current_extrude_prologue_with(
                     byte_offset: u64_from_index(offset),
                 })
         };
-        let typed_last_word = word_form
-            .stores_opaque_last_word()
+        let last_word = (word_form.stores_opaque_last_word() || word_form.two_sided())
             .then(|| {
                 measurement_word_offset(
                     bytes,
@@ -1203,14 +1264,13 @@ fn exact_current_extrude_prologue_with(
             })
             .flatten();
         match (target_option, tail) {
-            (0, tail) => (tail, typed_last_word.and_then(opaque_word)),
+            (0, tail) => (tail, last_word.and_then(opaque_word)),
             (1, Some(tail)) if !typed => (Some(tail), None),
             (1, None) if mixed_to_face_control.is_some() => (None, None),
             (word, tail)
                 if admits_opaque_word
-                    && (!word_form.typed_two_sided()
-                        || typed_last_word.and_then(|at| View::u32_le_at(bytes, at))
-                            == Some(word)) =>
+                    && (!word_form.two_sided()
+                        || last_word.and_then(|at| View::u32_le_at(bytes, at)) == Some(word)) =>
             {
                 (tail, Some(opaque_word(target_option_offset)?))
             }
@@ -1368,8 +1428,8 @@ pub(crate) fn is_tapered_through_all(prologue: DesignExtrudePrologue) -> bool {
 }
 
 /// The target option, and the word that ends the distance tail, of a two-sided
-/// distance Extrude with face-extend option `2` in a typed-reference scope.
-const TYPED_TWO_SIDED_WORD: u32 = 2;
+/// distance Extrude with face-extend option `2`.
+const TWO_SIDED_WORD: u32 = 2;
 
 /// The places of the word that ends the distance tail of a typed-reference
 /// scope, after its first-side extent: with an absent and with a present

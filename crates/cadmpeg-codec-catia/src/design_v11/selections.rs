@@ -286,7 +286,7 @@ impl Reach<'_> {
         field: Field,
         entities: &Anchor,
     ) -> Option<(Anchor, PickTarget)> {
-        if target.external {
+        if target.external || target.withheld {
             return None;
         }
         let sketched = || match target.selected.as_deref() {

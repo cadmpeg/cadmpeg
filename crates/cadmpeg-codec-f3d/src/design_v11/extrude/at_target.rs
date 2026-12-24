@@ -11,6 +11,7 @@ use super::super::body::Source;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::{DesignExtrudeExtent as Form, DesignExtrudePrologue};
 use crate::records::feature::scope::DesignExtrudeScope;
+use crate::records::topology::construction::DesignConstructionOperandGroup;
 
 /// Charge the nonzero target word of a second side behind a distance or
 /// through-all first side, where the profile can meet the target of the side at
@@ -18,6 +19,7 @@ use crate::records::feature::scope::DesignExtrudeScope;
 pub(super) fn charge(
     stored: &DesignExtrudeScope,
     span: Option<&Span<Length>>,
+    group: Option<&DesignConstructionOperandGroup>,
     source: &Source<'_>,
     losses: &mut Vec<LossNote>,
 ) {
@@ -47,7 +49,7 @@ pub(super) fn charge(
     let Limit::ToGeometry { target, .. } = &**start else {
         return;
     };
-    if !is_one_plane(target) {
+    if !is_one_plane(target) || group.is_some_and(|group| source.lacks_limit(group)) {
         losses.push(F3dLossCode::FeatureExtrudeTargetWordAssumed.note(format!(
             "Extrude {} assumes that target word {word} of the second side ends the side at the selected target as word 0 does, and leaves the place unstated where the profile meets the target at several places (DR-329).",
             source.feature
