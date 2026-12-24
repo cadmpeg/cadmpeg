@@ -1514,7 +1514,7 @@ fn generated_embedded_offset_supports_decode_and_write_source_less() {
             expected_context,
             *expected_payload.discontinuity_flag(),
             expected_payload.offsets().get(),
-            None,
+            expected_payload.legacy_cache(),
         )
         .unwrap();
     assert_eq!(

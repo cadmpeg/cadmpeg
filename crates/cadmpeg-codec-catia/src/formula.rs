@@ -2,13 +2,15 @@
 //! Transfer of CATIA named values and their relations to parameters.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::{cache_value, evaluate, EvalError, Value};
-use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral};
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
@@ -194,7 +196,6 @@ pub(crate) fn transfer_parameters<'a>(
                 expression: reading.expression.clone(),
                 inputs: reading.inputs.clone(),
                 checked,
-                dropped_references: reading.dropped_references,
                 records: [
                     Some(relation_entity),
                     Some(expression_entity),
@@ -212,7 +213,14 @@ pub(crate) fn transfer_parameters<'a>(
             .and_then(|entity| drivers.output_counts.get(entity))
             == Some(&1)
     });
-    for output in cyclic(&drivers.definitions) {
+    let cycles = keyed_cycles(
+        drivers
+            .definitions
+            .iter()
+            .map(|(output, definition)| (output, definition.inputs.iter())),
+    );
+    let cyclic = cycles.members().cloned().collect::<Vec<_>>();
+    for output in cyclic {
         drivers.definitions.remove(&output);
     }
 
@@ -229,7 +237,6 @@ pub(crate) fn transfer_parameters<'a>(
     transfer.untransferred_formula_count -= drivers.definitions.len();
     for (output, definition) in std::mem::take(&mut drivers.definitions) {
         transfer.unchecked_formula_count += usize::from(!definition.checked);
-        transfer.dropped_reference_count += definition.dropped_references;
         consumed.extend(
             definition
                 .records
@@ -326,9 +333,6 @@ pub(crate) struct FormulaTransfer {
     pub(crate) unread_set_member_count: usize,
     /// Parameters whose stored number has an assumed unit.
     pub(crate) assumed_unit_count: usize,
-    /// Resolved parameter references in source expressions dropped because their
-    /// byte offset did not slice cleanly.
-    pub(crate) dropped_reference_count: usize,
     pub(crate) legacy: LegacyParameterTransfer,
     pub(crate) consumed_object_records: HashSet<String>,
     /// The expression entities that relations other than formulas select.
@@ -347,8 +351,6 @@ struct Definition<'a> {
     inputs: Vec<ParameterId>,
     /// Its evaluated result is the stored value, or no value is stored.
     checked: bool,
-    /// Resolved parameter references omitted from source expression tokens.
-    dropped_references: usize,
     /// The records that state the formula.
     records: [Option<&'a CatiaEntityRecord>; 3],
 }
@@ -391,7 +393,7 @@ impl Candidates {
         ctx.charge_entities(1, "admit CATIA formula candidate")?;
         let (expression, value) = match value_type.literal(stored) {
             Some((literal, value)) => (Expression::Neutral(Neutral(literal)), Some(value)),
-            None => (source_expression(Vec::new(), Vec::new()), None),
+            None => (Expression::unread(ExpressionDialect::Catia), None),
         };
         self.0.insert(
             id.clone(),
@@ -483,7 +485,7 @@ impl Candidates {
                     _ => None,
                 };
                 parameter.definition =
-                    ParameterDefinition::Expression(source_expression(Vec::new(), Vec::new()));
+                    ParameterDefinition::Expression(Expression::unread(ExpressionDialect::Catia));
                 if let Some(tolerance) = parameter.tolerance.take() {
                     parameter
                         .options
@@ -642,8 +644,6 @@ struct RelationReading {
     inputs: Vec<ParameterId>,
     /// `None` where an operand or a function has no value here.
     result: Option<Value>,
-    /// Resolved parameter references omitted from source expression tokens.
-    dropped_references: usize,
 }
 
 /// The inputs of a relation, and the reading of its expression with them.
@@ -737,80 +737,33 @@ fn read_text(
             (exact.then_some(tree), value)
         }
     };
-    let (expression, dropped_references) = match neutral {
-        Some(tree) => (Expression::Neutral(Neutral(tree)), 0),
-        None => source_text(text, occurrences, symbols),
-    };
+    let expression = neutral.map_or_else(
+        || {
+            let placed = placed_references(occurrences, symbols);
+            Expression::source(ExpressionDialect::Catia, text, placed, [])
+        },
+        |tree| Expression::Neutral(Neutral(tree)),
+    );
     Some(RelationReading {
         expression,
         inputs: read,
         result: value,
-        dropped_references,
     })
 }
 
-fn source_expression(
-    tokens: Vec<ExpressionToken<ParameterRef>>,
-    unplaced: Vec<ParameterRef>,
-) -> Expression {
-    Expression::Source {
-        dialect: ExpressionDialect::Catia,
-        tokens,
-        unplaced,
-    }
-}
-
-/// The text with each symbol of a parameter as a reference. A `Source`
-/// expression holds a text token, so a text that is one symbol stays text and
-/// states its reference unplaced.
-fn source_text(
-    text: &str,
-    occurrences: &[(u64, String)],
-    symbols: &HashMap<&str, &Operand>,
-) -> (Expression, usize) {
-    let (tokens, dropped) = reference_tokens(text, occurrences, symbols);
-    if let [ExpressionToken::Reference(reference)] = tokens.as_slice() {
-        let unplaced = vec![reference.clone()];
-        return (
-            source_expression(vec![ExpressionToken::Text(text.to_owned())], unplaced),
-            dropped,
-        );
-    }
-    (source_expression(tokens, Vec::new()), dropped)
-}
-
-/// `text` as tokens, with each symbol of a parameter as a reference, and the
-/// count of resolved parameter references omitted because their byte offset
-/// did not slice cleanly.
-fn reference_tokens(
-    text: &str,
-    occurrences: &[(u64, String)],
-    symbols: &HashMap<&str, &Operand>,
-) -> (Vec<ExpressionToken<ParameterRef>>, usize) {
-    let mut tokens = Vec::new();
-    let mut at = 0;
-    let mut dropped = 0;
-    for (offset, symbol) in occurrences {
-        let Some(Operand::Parameter(reference, _)) = symbols.get(symbol.as_str()) else {
-            continue;
+/// The parameter that each symbol of a text names, with the byte range of the
+/// symbol. `occurrences` holds each symbol and its byte offset.
+fn placed_references<'a>(
+    occurrences: &'a [(u64, String)],
+    symbols: &'a HashMap<&'a str, &'a Operand>,
+) -> impl Iterator<Item = (Range<usize>, ParameterRef)> + 'a {
+    occurrences.iter().filter_map(|(offset, symbol)| {
+        let Operand::Parameter(reference, _) = symbols.get(symbol.as_str())? else {
+            return None;
         };
-        let Some(before) = usize::try_from(*offset)
-            .ok()
-            .and_then(|start| text.get(at..start))
-        else {
-            dropped += 1;
-            continue;
-        };
-        if !before.is_empty() {
-            tokens.push(ExpressionToken::Text(before.to_owned()));
-        }
-        tokens.push(ExpressionToken::Reference(reference.clone()));
-        at += before.len() + symbol.len();
-    }
-    if let Some(rest) = text.get(at..).filter(|rest| !rest.is_empty()) {
-        tokens.push(ExpressionToken::Text(rest.to_owned()));
-    }
-    (tokens, dropped)
+        let start = usize::try_from(*offset).ok()?;
+        Some((start..start + symbol.len(), reference.clone()))
+    })
 }
 
 /// The native option `catia:<name>`.
@@ -861,40 +814,6 @@ fn agree(stored: &Value, result: &Value) -> bool {
         ) => declared == quantity && agree_numbers(stored.get(), value.get()),
         (stored, result) => stored == result,
     }
-}
-
-/// The outputs that depend on themselves, and those that read one of them.
-fn cyclic(definitions: &BTreeMap<ParameterId, Definition<'_>>) -> Vec<ParameterId> {
-    let mut open = HashMap::new();
-    let mut readers = HashMap::<&ParameterId, Vec<&ParameterId>>::new();
-    let mut settled = Vec::new();
-    for (output, definition) in definitions {
-        let mut driven = 0_usize;
-        for input in &definition.inputs {
-            if definitions.contains_key(input) {
-                readers.entry(input).or_default().push(output);
-                driven += 1;
-            }
-        }
-        if driven == 0 {
-            settled.push(output);
-        } else {
-            open.insert(output, driven);
-        }
-    }
-    while let Some(output) = settled.pop() {
-        for reader in readers.remove(output).into_iter().flatten() {
-            let Some(driven) = open.get_mut(reader) else {
-                continue;
-            };
-            *driven -= 1;
-            if *driven == 0 {
-                open.remove(reader);
-                settled.push(reader);
-            }
-        }
-    }
-    open.into_keys().cloned().collect()
 }
 
 #[derive(Default)]

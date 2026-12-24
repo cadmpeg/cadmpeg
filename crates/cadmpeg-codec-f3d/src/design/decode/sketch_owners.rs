@@ -21,8 +21,8 @@ use crate::layout::sketch_owner_typed_reference as typed_owner_ref;
 use crate::loss::F3dLossCode;
 use crate::native::F3dNative;
 
-use super::property_block::PropertyBlock;
 use super::sketch::SKETCH_CONTAINER_TYPE_GUID;
+use crate::bytes::property_block::PropertyBlock;
 
 const COLLECTION_GUID: &str = "5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF";
 

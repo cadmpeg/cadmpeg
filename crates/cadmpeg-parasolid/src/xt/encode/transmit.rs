@@ -27,6 +27,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::nurbs::arc::{parabola_poles, RationalArc};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::surface_payloads::{
     AxisRevolutionSurfaceConstruction, BlendSurfacePayload, LinearSweepSurfaceConstruction,
@@ -197,9 +198,8 @@ struct PcurveCarrier {
 enum PcurveParameters {
     /// The B-spline keeps the neutral parameter.
     Same,
-    /// A circle, ellipse, or harmonic curve written as `arcs` rational
-    /// quadratic quarter arcs whose knots are the quarter angles from `start`.
-    QuarterArcs { start: f64, arcs: u8 },
+    /// A circle, ellipse, or harmonic curve written on [`quarter_arcs`].
+    QuarterArcs(RationalArc),
 }
 
 impl PcurveParameters {
@@ -207,14 +207,13 @@ impl PcurveParameters {
     fn written(self, value: f64) -> f64 {
         match self {
             Self::Same => value,
-            Self::QuarterArcs { start, arcs } => quarter_arc_parameter(value - start, arcs) + start,
+            Self::QuarterArcs(arcs) => {
+                let [start, end] = arcs.range();
+                arcs.parameter(value.clamp(start, end))
+            }
         }
     }
 }
-
-/// The weight of the corner pole of a rational quadratic quarter arc: the
-/// cosine of half the arc angle.
-const QUARTER_ARC_CORNER_WEIGHT: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
 /// The quarter arcs of one turn of a written harmonic curve.
 const HARMONIC_TURN_ARCS: u8 = 4;
@@ -223,77 +222,11 @@ const HARMONIC_TURN_ARCS: u8 = 4;
 /// use that starts between two quarter angles fits after the quarter below it.
 const HARMONIC_MAXIMUM_ARCS: u8 = 8;
 
-/// The B-spline parameter, measured from the arc start, of the circle angle
-/// `angle` (measured from the arc start, in `[0, arcs · π/2]`) on `arcs`
-/// rational quadratic quarter arcs with quarter-angle knots.
-///
-/// On one quarter arc with local parameter `t`, start pole `(1, 0)`, corner
-/// pole `(1, 1)` of weight `w`, and end pole `(0, 1)`, the point at local
-/// angle `b` satisfies
-/// `(1 - 2w)(cos b - sin b) t² + (2w cos b - (2w - 2) sin b) t - sin b = 0`.
-fn quarter_arc_parameter(angle: f64, arcs: u8) -> f64 {
-    let quarter = std::f64::consts::FRAC_PI_2;
-    let arc = (angle / quarter)
-        .floor()
-        .clamp(0.0, (f64::from(arcs) - 1.0).max(0.0));
-    let local = angle - arc * quarter;
-    let (sine, cosine) = local.sin_cos();
-    let weight = QUARTER_ARC_CORNER_WEIGHT;
-    let square = (1.0 - 2.0 * weight) * (cosine - sine);
-    let linear = 2.0 * weight * cosine - (2.0 * weight - 2.0) * sine;
-    let constant = -sine;
-    let local_parameter = if square == 0.0 {
-        -constant / linear
-    } else {
-        let root = linear
-            .mul_add(linear, -4.0 * square * constant)
-            .max(0.0)
-            .sqrt();
-        let half = -0.5 * (linear + linear.signum() * root);
-        [half / square, constant / half]
-            .into_iter()
-            .filter(|candidate| candidate.is_finite())
-            .min_by(|left, right| {
-                let distance = |value: f64| (value.clamp(0.0, 1.0) - value).abs();
-                distance(*left).total_cmp(&distance(*right))
-            })
-            .unwrap_or(0.0)
-    };
-    (arc + local_parameter.clamp(0.0, 1.0)) * quarter
-}
-
-/// The `2 · arcs + 1` poles and weights of the harmonic curve `center + cos a
-/// cosine + sin a sine` as `arcs` rational quadratic quarter arcs from angle
-/// `start`.
-/// Each quarter arc states its two curve points and the corner pole where their
-/// tangents meet, at `1 / cos(π/4)` along the arc bisector. The curve is the
-/// affine image of the unit circle, so the poles are the affine images of the
-/// unit-circle poles.
-fn quarter_arc_poles(
-    center: [f64; 2],
-    [cosine_axis, sine_axis]: [[f64; 2]; 2],
-    start: f64,
-    arcs: u8,
-) -> Vec<([f64; 2], f64)> {
-    let quarter = std::f64::consts::FRAC_PI_2;
-    (0..=2 * arcs)
-        .map(|step| {
-            let angle = start + quarter * f64::from(step) / 2.0;
-            let (sine, cosine) = angle.sin_cos();
-            let (distance, weight) = if step % 2 == 0 {
-                (1.0, 1.0)
-            } else {
-                (1.0 / QUARTER_ARC_CORNER_WEIGHT, QUARTER_ARC_CORNER_WEIGHT)
-            };
-            (
-                [
-                    center[0] + distance * (cosine * cosine_axis[0] + sine * sine_axis[0]),
-                    center[1] + distance * (cosine * cosine_axis[1] + sine * sine_axis[1]),
-                ],
-                weight,
-            )
-        })
-        .collect()
+/// `arcs` rational quadratic quarter arcs from the angle `start`, on knots
+/// that are the quarter angles.
+fn quarter_arcs(start: f64, arcs: u8) -> Option<RationalArc> {
+    let range = [start, start + std::f64::consts::FRAC_PI_2 * f64::from(arcs)];
+    RationalArc::circular(range, range)
 }
 
 /// The center and the cosine and sine axes of a parameter-space curve
@@ -329,36 +262,6 @@ fn harmonic_pcurve_axes(geometry: &PcurveGeometry) -> Option<([f64; 2], [[f64; 2
         )),
         _ => None,
     }
-}
-
-/// The three poles of the parabola `vertex + t² / (4 focal) x + t y` over the
-/// parameter extent `[first, last]` as one non-rational quadratic Bézier
-/// segment. A polynomial of degree two in `t` is its own Bézier form over any
-/// interval, so the segment keeps the parabola parameter.
-fn parabola_poles(
-    vertex: [f64; 2],
-    [x_axis, y_axis]: [[f64; 2]; 2],
-    focal: f64,
-    [first, last]: [f64; 2],
-) -> [[f64; 2]; 3] {
-    let point = |t: f64| {
-        let axial = t * t / (4.0 * focal);
-        [
-            vertex[0] + axial * x_axis[0] + t * y_axis[0],
-            vertex[1] + axial * x_axis[1] + t * y_axis[1],
-        ]
-    };
-    let half = 0.5 * (last - first);
-    let slope = first / (2.0 * focal);
-    let start = point(first);
-    [
-        start,
-        [
-            start[0] + half * (slope * x_axis[0] + y_axis[0]),
-            start[1] + half * (slope * x_axis[1] + y_axis[1]),
-        ],
-        point(last),
-    ]
 }
 
 impl PcurveCarrier {
@@ -1618,11 +1521,12 @@ fn build_pcurve_carrier(
             let vertex = parabola.vertex().as_raw();
             let x_axis = parabola.x_axis().as_raw();
             let y_axis = parabola.y_axis().as_raw();
+            let along = 0.25 / parabola.focal_distance().get();
             let mut poles = Vec::with_capacity(6);
             for ir_point in parabola_poles(
                 [vertex.u, vertex.v],
-                [[x_axis.u, x_axis.v], [y_axis.u, y_axis.v]],
-                parabola.focal_distance().get(),
+                [along * x_axis.u, along * x_axis.v],
+                [0.5 * y_axis.u, 0.5 * y_axis.v],
                 extent,
             ) {
                 poles.extend(serialized_pcurve_uv(unit_class, sources.profile, ir_point));
@@ -1654,28 +1558,30 @@ fn build_pcurve_carrier(
                         sources.profile.product_label, id
                     ))
                 })?;
-            parameters = PcurveParameters::QuarterArcs { start, arcs };
-            let mut poles = Vec::with_capacity(6 * usize::from(arcs) + 3);
-            for (ir_point, weight) in quarter_arc_poles(center, axes, start, arcs) {
+            let arcs = quarter_arcs(start, arcs).ok_or_else(|| {
+                CodecError::malformed("XT transmit harmonic pcurve has no finite angle range")
+            })?;
+            parameters = PcurveParameters::QuarterArcs(arcs);
+            let mut poles = Vec::new();
+            for pole in arcs.poles() {
+                let weight = pole.weight.get();
                 poles.extend(serialized_pcurve_pole(
                     unit_class,
                     sources.profile,
-                    ir_point,
+                    pole.on(center, axes[0], axes[1]),
                     weight,
                 ));
                 poles.push(weight);
             }
-            let multiplicities = (0..=arcs)
-                .map(|index| {
-                    if index == 0 || index == arcs {
+            let knots: Vec<f64> = arcs.joints().collect();
+            let multiplicities = (0..=arcs.spans())
+                .map(|joint| {
+                    if joint == 0 || joint == arcs.spans() {
                         3_u16
                     } else {
                         2
                     }
                 })
-                .collect();
-            let knots = (0..=arcs)
-                .map(|index| start + quarter * f64::from(index))
                 .collect();
             SerializedPcurve {
                 degree: 2,

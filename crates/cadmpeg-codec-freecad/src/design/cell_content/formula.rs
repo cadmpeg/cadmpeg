@@ -3,7 +3,7 @@
 //! result as `FreeCAD` computes it: the unit rules of its operators and
 //! functions over the kinds of the properties it references.
 
-use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::{unit_word, Cursor, Unit};
 
@@ -41,6 +41,18 @@ pub(crate) enum Kind {
     Text,
     /// A kind that the file does not determine.
     Unknown,
+}
+
+impl Kind {
+    /// The kind of a parameter that holds the result.
+    pub(crate) const fn stated(self) -> Option<ValueKind> {
+        match self {
+            Self::Quantity(quantity) => Some(ValueKind::Quantity(quantity)),
+            Self::Boolean => Some(ValueKind::Boolean),
+            Self::Text => Some(ValueKind::Text),
+            Self::Unknown => None,
+        }
+    }
 }
 
 /// A node of a parsed formula.
@@ -357,6 +369,25 @@ impl<'a> Node<'a> {
         }
     }
 
+    /// The value and the quantity of a number with an optional sign and unit, in
+    /// the canonical unit of the quantity.
+    pub(crate) fn literal(&self) -> Option<(f64, Quantity)> {
+        match self {
+            Node::Number { text, unit } => {
+                let number = text.replace(',', ".").parse::<f64>().ok()?;
+                match unit {
+                    None => Some((number, Quantity::REAL)),
+                    Some(unit) => (!unit.native).then_some((number * unit.scale, unit.quantity)),
+                }
+            }
+            Node::Negate(operand) => operand
+                .literal()
+                .map(|(number, quantity)| (-number, quantity)),
+            Node::Plus(operand) | Node::Group(operand) => operand.literal(),
+            _ => None,
+        }
+    }
+
     /// The value of a node of numbers and constants only.
     fn constant(&self) -> Option<f64> {
         match self {
@@ -389,7 +420,7 @@ fn unit_kind(unit: &Unit) -> Kind {
     if unit.native {
         Kind::Unknown
     } else {
-        Kind::Quantity(unit.quantity())
+        Kind::Quantity(unit.quantity)
     }
 }
 

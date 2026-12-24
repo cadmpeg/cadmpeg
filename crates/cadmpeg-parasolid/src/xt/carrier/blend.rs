@@ -4171,10 +4171,6 @@ fn scalar_bezier_value(controls: &[f64], parameter: f64, domain: [f64; 2]) -> f6
     value
 }
 
-/// The control count up to which a Bezier evaluation runs in a stack buffer.
-const INLINE_BEZIER_CONTROLS: usize = 16;
-
-/// Return the residual distance of homogeneous control values to a parameter on the same span.
 pub(crate) fn homogeneous_residual_distance<const DIMENSION: usize>(
     controls: &[[f64; DIMENSION]],
     parameter: f64,
@@ -4187,7 +4183,7 @@ pub(crate) fn homogeneous_residual_distance<const DIMENSION: usize>(
         .fold(0.0, f64::hypot)
 }
 
-/// The de Casteljau point of the Bezier `controls` at `parameter` of `domain`.
+/// The value of the Bezier `controls` at `parameter` of `domain`.
 fn bezier_control<const DIMENSION: usize>(
     controls: &[[f64; DIMENSION]],
     parameter: f64,
@@ -4195,26 +4191,7 @@ fn bezier_control<const DIMENSION: usize>(
 ) -> [f64; DIMENSION] {
     let fraction = cadmpeg_ir::math::parameter_fraction(parameter, domain[0], domain[1])
         .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
-    let mut inline = [[0.0_f64; DIMENSION]; INLINE_BEZIER_CONTROLS];
-    let mut spilled;
-    let values: &mut [[f64; DIMENSION]] = match inline.get_mut(..controls.len()) {
-        Some(values) => {
-            values.copy_from_slice(controls);
-            values
-        }
-        None => {
-            spilled = controls.to_vec();
-            &mut spilled
-        }
-    };
-    for level in 1..values.len() {
-        for index in 0..values.len() - level {
-            values[index] = std::array::from_fn(|axis| {
-                (1.0 - fraction) * values[index][axis] + fraction * values[index + 1][axis]
-            });
-        }
-    }
-    values[0]
+    cadmpeg_ir::geometry::nurbs::bezier::value(controls, fraction)
 }
 
 fn closest_parameter_candidates(

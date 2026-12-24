@@ -811,6 +811,24 @@ fn assembly_path_admission_checks_class_arity_and_guid_order() {
             assert_eq!(result.is_ok(), valid);
         }
     }
+    for (locator, tag, valid) in [
+        ("363", "386", true),
+        ("378", "359", true),
+        ("378", "386", false),
+        ("363", "359", false),
+    ] {
+        let mut carrier = link.clone();
+        carrier.locator_class_tag = locator.to_owned().try_into().unwrap();
+        let result = DesignAssemblyOperandPath::try_new(
+            carrier,
+            30,
+            tag.to_owned().try_into().unwrap(),
+            300,
+            guids(&[400]),
+            guids(&[500]),
+        );
+        assert_eq!(result.is_ok(), valid, "{locator} {tag}");
+    }
     let path = DesignAssemblyOperandPath::try_new(
         link,
         30,

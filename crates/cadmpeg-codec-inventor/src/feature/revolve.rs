@@ -3,8 +3,9 @@
 
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
@@ -417,118 +418,30 @@ const EPS_FULL_TURN_ANGLE: f64 = 1.0e-12;
 
 /// Distance from the axis, in sketch units, at or below which a profile
 /// point lies on the axis.
-pub(crate) const EPS_AXIS_SIDE: f64 = 1.0e-7;
+const EPS_AXIS_SIDE: f64 = 1.0e-7;
 /// Largest component of the axis direction along the sketch normal.
 const EPS_AXIS_DIRECTION_NORMAL: f64 = 1.0e-9;
 /// Largest distance of the axis origin from the sketch plane, in sketch units.
 const EPS_AXIS_PLANE_OFFSET: f64 = 1.0e-6;
 
-/// A revolve axis in the coordinates of its profile sketch.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct SketchAxis {
-    origin: [f64; 2],
-    direction: [f64; 2],
-}
-
-impl SketchAxis {
-    /// The axis in the sketch plane, or `None` when the axis does not lie in
-    /// that plane or the sketch is unplaced.
-    pub(crate) fn in_sketch(sketch: &ReadSketch, axis: &Axis) -> Option<Self> {
-        let axes = &sketch.axes;
-        let (frame_origin, normal, u) = (axes.origin.get(), axes.normal.get(), axes.u_axis.get());
-        let normal = unit([normal.x, normal.y, normal.z])?;
-        let u = unit([u.x, u.y, u.z])?;
-        let v = [
-            normal[1] * u[2] - normal[2] * u[1],
-            normal[2] * u[0] - normal[0] * u[2],
-            normal[0] * u[1] - normal[1] * u[0],
-        ];
-        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let direction = axis.direction.get();
-        let direction = unit([direction.x, direction.y, direction.z])?;
-        let origin = axis.origin.get();
-        let offset = [
-            origin.x - frame_origin.x,
-            origin.y - frame_origin.y,
-            origin.z - frame_origin.z,
-        ];
-        if dot(direction, normal).abs() > EPS_AXIS_DIRECTION_NORMAL
-            || dot(offset, normal).abs() > EPS_AXIS_PLANE_OFFSET
-        {
-            return None;
-        }
-        Some(Self {
-            origin: [dot(offset, u), dot(offset, v)],
-            direction: [dot(direction, u), dot(direction, v)],
-        })
-    }
-
-    /// Signed distance of a sketch point from the axis, scaled by the in-plane
-    /// length of the axis direction.
-    fn side(&self, point: [f64; 2]) -> f64 {
-        self.direction[0] * (point[1] - self.origin[1])
-            - self.direction[1] * (point[0] - self.origin[0])
-    }
-
-    /// The exact range of [`Self::side`] over one profile curve, or `None` for
-    /// a curve kind this predicate does not evaluate. The side is linear in the
-    /// point, so a circle spans `side(center) ± radius * |direction|`, and an
-    /// arc spans its endpoint values plus each extreme its sweep passes.
-    fn side_range(&self, curve: &PlanarCurve) -> Option<(f64, f64)> {
-        let span =
-            (self.direction[0] * self.direction[0] + self.direction[1] * self.direction[1]).sqrt();
-        match curve {
-            PlanarCurve::Line { start, end } => {
-                let (a, b) = (self.side([start.u, start.v]), self.side([end.u, end.v]));
-                Some((a.min(b), a.max(b)))
-            }
-            PlanarCurve::Circle { center, radius } => {
-                let middle = self.side([center.u, center.v]);
-                let reach = radius.get() * span;
-                Some((middle - reach, middle + reach))
-            }
-            PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            } => {
-                let start = start.get();
-                let mut sweep = end.get() - start;
-                if sweep <= 0.0 {
-                    sweep += std::f64::consts::TAU;
-                }
-                let middle = self.side([center.u, center.v]);
-                let reach = radius.get() * span;
-                // side(center + r(cos t, sin t)) = middle + reach * sin(t - phase).
-                let phase = self.direction[1].atan2(self.direction[0]);
-                let at = |angle: f64| middle + reach * (angle - phase).sin();
-                let (a, b) = (at(start), at(start + sweep));
-                let (mut low, mut high) = (a.min(b), a.max(b));
-                let passes =
-                    |extreme: f64| (extreme - start).rem_euclid(std::f64::consts::TAU) <= sweep;
-                if passes(phase + std::f64::consts::FRAC_PI_2) {
-                    high = middle + reach;
-                }
-                if passes(phase - std::f64::consts::FRAC_PI_2) {
-                    low = middle - reach;
-                }
-                Some((low, high))
-            }
-            _ => None,
-        }
-    }
-}
-
-fn unit(vector: [f64; 3]) -> Option<[f64; 3]> {
-    let norm = vector.iter().map(|c| c * c).sum::<f64>().sqrt();
-    (norm.is_finite() && norm > 0.0).then(|| vector.map(|c| c / norm))
+/// The distance from `axis` in the coordinates of its profile sketch, or
+/// `None` when the axis does not lie in the sketch plane or the sketch is
+/// unplaced.
+fn distance_from_axis(sketch: &ReadSketch, axis: &Axis) -> Option<LinearForm> {
+    let axes = &sketch.axes;
+    let frame = FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis)?;
+    let direction = axis.direction.get().unit()?;
+    let normal = Vector3::from(frame.z_axis);
+    let offset = axis.origin.get().vector_from(axes.origin.get());
+    (direction.dot(normal).abs() <= EPS_AXIS_DIRECTION_NORMAL
+        && offset.dot(normal).abs() <= EPS_AXIS_PLANE_OFFSET)
+        .then(|| LinearForm::toward_normal(&frame, axis.origin.get(), direction))
 }
 
 /// Whether the revolve profile has points on both sides of its axis. `None`
 /// when the profile form, a profile curve, or the axis placement is outside
-/// what this predicate evaluates: whole-loop regions of lines, arcs, and
-/// circles about an axis in the sketch plane.
+/// what this predicate evaluates: whole-loop regions about an axis in the
+/// sketch plane, of curves with a [`LinearForm::side`].
 pub(crate) fn profile_crosses_axis<'a>(
     profile: &ProfileRead,
     axis: &Axis,
@@ -542,19 +455,18 @@ pub(crate) fn profile_crosses_axis<'a>(
     else {
         return None;
     };
-    let axis = SketchAxis::in_sketch(sketch(id)?, axis)?;
-    let (mut negative, mut positive) = (false, false);
+    let distance = distance_from_axis(sketch(id)?, axis)?;
+    let mut profile = Side::On;
     for region in regions {
         let RegionRead::Loops { outer, holes, .. } = region else {
             return None;
         };
         for member in outer.iter().chain(holes.iter().flatten()) {
-            let (low, high) = axis.side_range(entity(member)?.curve.planar.as_ref()?)?;
-            negative |= low < -EPS_AXIS_SIDE;
-            positive |= high > EPS_AXIS_SIDE;
+            let curve = entity(member)?.curve.planar.as_ref()?;
+            profile = profile.and(distance.side(curve, EPS_AXIS_SIDE)?);
         }
     }
-    Some(negative && positive)
+    Some(profile == Side::Both)
 }
 
 #[cfg(test)]

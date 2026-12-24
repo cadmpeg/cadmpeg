@@ -1289,6 +1289,19 @@ impl Loop {
             .chain(anchored.iter().flat_map(|use_| use_.pcurves.iter()))
     }
 
+    /// Removes each parameter-space image of a boundary vertex that `keep`
+    /// refuses.
+    pub fn retain_vertex_pcurves(&mut self, mut keep: impl FnMut(&PcurveUse) -> bool) {
+        match &mut self.boundary {
+            LoopBoundary::Vertex { pcurves, .. } => pcurves.retain(keep),
+            LoopBoundary::Ring(ring) => {
+                for use_ in &mut ring.vertex_uses {
+                    use_.pcurves.retain(&mut keep);
+                }
+            }
+        }
+    }
+
     /// Iterates over boundary vertices with their optional ring anchor and pcurves.
     pub fn vertex_occurrences(
         &self,
@@ -1498,6 +1511,9 @@ impl From<IncreasingParameterInterval> for ParameterInterval {
 pub struct IncreasingParameterInterval([f64; 2]);
 
 impl IncreasingParameterInterval {
+    /// One turn, `[0, 2π]`.
+    pub const TURN: Self = Self([0.0, std::f64::consts::TAU]);
+
     /// Order finite endpoints without testing their already admitted finiteness.
     pub fn from_finite_endpoints(endpoints: crate::units::FiniteVector<2>) -> Option<Self> {
         (endpoints[0] < endpoints[1]).then_some(Self(endpoints.get()))

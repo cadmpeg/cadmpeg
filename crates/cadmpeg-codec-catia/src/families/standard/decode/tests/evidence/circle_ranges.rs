@@ -39,6 +39,7 @@ fn native_support_pcurve_midpoint_selects_an_unwitnessed_circle_branch() {
             crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(cylinder.clone()),
             crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(cylinder),
         ],
+        charts: <[_; 2]>::default(),
         pcurves: [pcurve.clone(), pcurve],
         parameter_range: [0.0, 1.5 * std::f64::consts::PI],
     };
