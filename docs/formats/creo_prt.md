@@ -3257,14 +3257,15 @@ first row is endpoint A and the last row is endpoint B:
 | `0..1` | Endpoint in face `F0` parameter space |
 | `2..3` | Endpoint in face `F1` parameter space |
 
-Intermediate rows are samples between the endpoints. The path binds to the
-same `F0`/`F1` faces as the topology row. In the chart of a cone whose stored
-half angle is negative, each sample changes the sign of `u` and `v` in the same
-way as an endpoint. The array stores complete double-precision values. A path
-whose endpoints do not agree in the two charts within `1e-7` of their coordinate
-scale gives no endpoint witness. A complete legacy curve namespace
-uses the same half-edge successor, vertex-orbit, face-loop, and carrier
-admission rules as the binary `crv_array` namespace.
+Intermediate rows are samples between the endpoints. Where they exist, the chord
+between the endpoints is not the path. The path binds to the same `F0`/`F1`
+faces as the topology row. In the chart of a cone whose stored half angle is
+negative, `u` and `v` of each sample change sign in the same way as at an
+endpoint. The array stores complete double-precision values. A path whose
+endpoints do not agree in the two charts within `1e-7` of their coordinate scale
+gives no endpoint witness. A complete legacy curve namespace uses the same
+half-edge successor, vertex-orbit, face-loop, and carrier admission rules as the
+binary `crv_array` namespace.
 
 The angular literal tokens in an endpoint chart are `11` positive pi,
 `12` positive pi/2, `13` positive 2*pi, `14` positive 3*pi/2, `15` negative

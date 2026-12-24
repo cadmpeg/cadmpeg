@@ -132,6 +132,28 @@ fn one_plane_pcurve_fixture() -> (crate::container::ContainerScan<'static>, CadI
 }
 
 #[test]
+fn an_interior_sample_refutes_the_chord_between_stored_endpoints() {
+    let transferred_with = |samples: Vec<[[f64; 2]; 2]>| {
+        let (mut scan, mut ir) = one_plane_pcurve_fixture();
+        scan.curves
+            .two_chart_pcurves
+            .push(crate::curve::TwoChartPcurveSamples {
+                curve_id: 7,
+                faces: [10, 0],
+                samples,
+                offset: 0,
+            });
+        let transferred =
+            transfer_carriers(&scan, &mut ir, &mut cadmpeg_ir::AnnotationBuilder::new());
+        transferred.len()
+    };
+    let sample = |uv: [f64; 2]| [uv; 2];
+    let [first, last] = [[1.0, 2.0], [3.0, 4.0]].map(sample);
+    assert_eq!(transferred_with(vec![first, sample([2.0, 3.0]), last]), 1);
+    assert_eq!(transferred_with(vec![first, sample([2.0, 3.5]), last]), 0);
+}
+
+#[test]
 fn unresolved_plane_chart_keeps_envelope_geometry_out_of_endpoint_evidence() {
     let (mut scan, ir) = one_plane_pcurve_fixture();
     let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();

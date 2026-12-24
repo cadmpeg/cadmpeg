@@ -113,7 +113,7 @@ pub(crate) struct LegacyGeometryScan {
     /// Complete visible curve topology rows from the legacy `crv_array`
     /// namespace.
     pub(crate) topology_rows: Vec<CurveTopologyRow>,
-    /// The `crv_pnt_arr` paths that store two samples, their endpoints.
+    /// The endpoints of every `crv_pnt_arr` path, as the record stores them.
     pub(crate) pcurves: Vec<PcurveEndpoints>,
     /// The `crv_pnt_arr` paths that store samples between their endpoints, in
     /// the charts of the emitted carriers.
@@ -230,7 +230,7 @@ fn curve_namespace(
             continue;
         };
         if let Some(path) = curve_samples(curve_object, &row, real_fields) {
-            if let [first, last] = path.samples.as_slice() {
+            if let [first, interior @ .., last] = path.samples.as_slice() {
                 pcurves.push(PcurveEndpoints {
                     curve_id: row.id,
                     faces: row.faces,
@@ -238,8 +238,9 @@ fn curve_namespace(
                     face_1_endpoints: [first[1], last[1]],
                     offset: path.offset,
                 });
-            } else {
-                two_chart_pcurves.push(path);
+                if !interior.is_empty() {
+                    two_chart_pcurves.push(path);
+                }
             }
         }
         topology_rows.push(row);

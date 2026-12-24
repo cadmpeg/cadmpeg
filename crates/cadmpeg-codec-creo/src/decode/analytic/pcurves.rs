@@ -1859,7 +1859,20 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
             }
             Ok(false)
         };
-        for pcurve in &scan.curves.pcurves {
+        // The endpoints of a sampled path state no chord carrier.
+        let sampled_curve_ids: BTreeSet<u32> = scan
+            .curves
+            .two_chart_pcurves
+            .iter()
+            .filter(|path| path.samples.len() > 2)
+            .map(|path| path.curve_id)
+            .collect();
+        for pcurve in scan
+            .curves
+            .pcurves
+            .iter()
+            .filter(|pcurve| !sampled_curve_ids.contains(&pcurve.curve_id))
+        {
             let endpoint_sets = canonicalized_pcurve_endpoints(
                 scan,
                 pcurve.faces,

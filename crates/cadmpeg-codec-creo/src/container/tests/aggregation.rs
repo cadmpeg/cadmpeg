@@ -67,10 +67,12 @@ fn legacy_curve_samples_reach_the_two_chart_paths() {
         [8, 9, 10, 11],
     ]))
     .curves;
-    assert!(
-        curves.pcurves.is_empty(),
-        "an interior sample refutes the chord between the endpoints"
-    );
+    assert!(curves.stores_interior_samples(21));
+    let [pcurve] = curves.pcurves.as_slice() else {
+        panic!("one endpoint pair expected");
+    };
+    assert_eq!(pcurve.face_0_endpoints, [[0.0, 1.0], [8.0, 9.0]]);
+    assert_eq!(pcurve.face_1_endpoints, [[2.0, 3.0], [10.0, 11.0]]);
     let [path] = curves.two_chart_pcurves.as_slice() else {
         panic!("one sampled path expected");
     };
@@ -89,7 +91,7 @@ fn legacy_curve_samples_reach_the_two_chart_paths() {
 fn legacy_curve_with_two_samples_stores_its_endpoints() {
     let curves =
         crate::container::scan_bytes_ok(legacy_curve_fixture(&[[0, 1, 2, 3], [4, 5, 6, 7]])).curves;
-    assert!(curves.two_chart_pcurves.is_empty());
+    assert!(curves.two_chart_pcurves.is_empty() && !curves.stores_interior_samples(21));
     let [pcurve] = curves.pcurves.as_slice() else {
         panic!("one endpoint pair expected");
     };
