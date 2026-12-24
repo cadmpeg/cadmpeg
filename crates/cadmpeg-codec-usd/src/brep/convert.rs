@@ -24,7 +24,7 @@ mod torus_band;
 
 /// The most rational quadratic spans of one arc.
 // resource-cap: MAX_ARC_SPANS = N
-pub(super) const MAX_ARC_SPANS: u32 = 4096;
+pub(super) const MAX_ARC_SPANS: u32 = 1 << 16;
 /// Relative slack of a parameter box over the parameters it holds.
 const BOX_MARGIN: f64 = 1e-6;
 /// Relative difference within which an arc sweep is a full turn.

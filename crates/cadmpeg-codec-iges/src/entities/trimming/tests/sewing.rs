@@ -386,6 +386,44 @@ fn single_box_type_144_with_102_126_curves_and_pcurve_only_face_sews_into_one_so
     );
 }
 
+/// A half disk and a half cone over it share an arc of 180 degrees. The arc has
+/// its joint where it runs farthest along Y, and no scan sample is there.
+#[test]
+fn faces_that_share_an_arc_are_sewn_at_its_farthest_point() {
+    let child = |entity_type, label, parameters: &str| {
+        entity(entity_type, 0, label, "00010000", parameters.into())
+    };
+    let entities = [
+        child(108, "PLANE", "108,0,0,1,0,0,0,0,0,0;"),
+        child(100, "ARC", "100,0,0,0,20,0,-20,0;"),
+        child(110, "CHORD", "110,-20,0,0,20,0,0;"),
+        child(102, "DISKRIM", "102,2,3,5;"),
+        child(142, "DISKBND", "142,0,1,0,7,2;"),
+        entity(144, 0, "DISK", "00000000", "144,1,1,0,9;".into()),
+        child(110, "AXIS", "110,0,0,0,0,0,1;"),
+        child(110, "SIDE", "110,20,0,0,0,0,100;"),
+        child(120, "CONE", "120,13,15,0,3.141592653589793;"),
+        child(100, "ARC", "100,0,0,0,20,0,-20,0;"),
+        child(110, "UP", "110,-20,0,0,0,0,100;"),
+        child(110, "DOWN", "110,0,0,100,20,0,0;"),
+        child(102, "CONERIM", "102,3,19,21,23;"),
+        child(142, "CONEBND", "142,0,17,0,25,2;"),
+        entity(144, 0, "SHELL", "00000000", "144,17,1,0,27;".into()),
+    ];
+
+    let result = decode(owned_test_file(&entities));
+
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.faces.len(), 2, "{:#?}", result.report().losses);
+    assert_eq!(geometry.bodies.len(), 1);
+    let shared = geometry
+        .coedges
+        .iter()
+        .filter(|coedge| coedge.radial_next != coedge.id)
+        .count();
+    assert_eq!(shared, 4, "each half of the arc has two uses");
+}
+
 #[test]
 fn open_trimmed_surfaces_remain_sheet_bodies() {
     // Case A: single trimmed face remains 1 open sheet body.

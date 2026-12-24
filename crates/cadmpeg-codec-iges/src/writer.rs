@@ -18,7 +18,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::edge_ranges::open_edge_ranges;
 use cadmpeg_ir::codec::write::required_edge_ends;
-use cadmpeg_ir::codec::write::solved_form_pcurves::with_redrawn_pcurves;
+use cadmpeg_ir::codec::write::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};
 use cadmpeg_ir::codec::write::{
     output_empty, record_invalid, ArenaCoverage, ArenaDisposition, ArenaDispositions, ExportBody,
     NativeDispositions, WritePath,
@@ -734,7 +734,7 @@ fn synthesize(
     let mut range_losses = Vec::new();
     let ranged = state_open_edge_ranges(ctx, resolved.as_ref(), &mut range_losses)?;
     let ranged = covered_uses::covered_pcurve_uses(ranged.as_ref());
-    let ranged =
+    let (ranged, undrawn) =
         with_redrawn_pcurves(EvaluationAdmission::Write(ctx), ranged).map_err(CodecError::from)?;
     let brep = has_brep_topology(ranged.as_ref());
     let dissimilar = placement::dissimilar_supports(ranged.as_ref());
@@ -764,6 +764,10 @@ fn synthesize(
     let mut losses = partial_losses;
     losses.extend(metadata_losses);
     losses.extend(range_losses);
+    losses.extend(
+        undrawn_message("IGES", &undrawn)
+            .map(|message| IgesLossCode::WriterPcurveOmitted.note(message)),
+    );
     losses.extend(omitted_pcurves);
     losses.extend(unbounded_losses);
     losses.extend(placement_losses);

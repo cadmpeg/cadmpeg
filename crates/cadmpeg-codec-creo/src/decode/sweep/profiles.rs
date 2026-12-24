@@ -207,7 +207,7 @@ pub(in super::super) fn circular_pcurve(
         refusal.note(
             format_args!("creo circular pcurve record for {record}"),
             &format_args!(
-                "the arc span needs more than {MAX_CIRCULAR_PCURVE_SEGMENTS} quarter-turn segments"
+                "the arc is empty or needs more than {MAX_CIRCULAR_PCURVE_SEGMENTS} quarter-turn segments"
             ),
         );
         return None;

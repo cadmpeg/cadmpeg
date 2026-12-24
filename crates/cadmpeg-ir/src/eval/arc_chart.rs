@@ -8,9 +8,7 @@
 //! in the coordinates of the construction goes through the [`ArcChart`] of the
 //! surface before it is put on the spline, or it leaves the edge that it bounds.
 
-use super::{
-    admission::EvaluationAdmission, decode::pcurve_uv, finite_or_refusal, record_u_interval,
-};
+use super::{admission::EvaluationAdmission, decode::pcurve_uv, finite_or_refusal};
 use crate::codec::write::approximation::follow_curve;
 use crate::geometry::nurbs::arc::RationalArc;
 use crate::geometry::nurbs::NurbsSurface;
@@ -35,6 +33,9 @@ const FIT: f64 = 1.0e-6;
 /// The largest difference between a knot or a weight of a spline and that of an
 /// arc that the spline states, relative to the knot domain and to the weight.
 const SAME_ARC: f64 = 1.0e-9;
+/// The extent below which the values of a curve along a coordinate are the same
+/// but for rounding, relative to the largest of them.
+const LEVEL: f64 = 1.0e-6;
 /// The steps at which the extent of a curve without poles is read.
 const OUTLINE_STEPS: u32 = 32;
 
@@ -191,7 +192,8 @@ impl SweptCoordinate {
 struct Lane {
     /// The smallest and the largest pole.
     ends: [f64; 2],
-    /// The length of one radian along an arc, and the extent otherwise.
+    /// The length of one radian along an arc. Otherwise the extent, or the
+    /// smallest one that is not rounding.
     scale: f64,
 }
 
@@ -223,7 +225,8 @@ impl ArcChart {
             return Self::default();
         };
         let profile = |directrix: &CurveId, states: Option<[f64; 2]>| SweptCoordinate {
-            runs: record_u_interval(construction.record_bounds())
+            runs: construction
+                .directrix_carrier_interval()
                 .map(|interval| interval.map(FiniteReal::get)),
             states,
             is_angle: curve(directrix)
@@ -345,7 +348,7 @@ impl ArcChart {
     /// [`Self::restate`] for the part `range` of a curve of any kind.
     ///
     /// A spline keeps its knot domain, and a line that stays a line is not
-    /// bounded.
+    /// bounded. Any other curve without a range has no image.
     ///
     /// # Errors
     ///
@@ -354,12 +357,13 @@ impl ArcChart {
         &self,
         admission: EvaluationAdmission<'_, '_>,
         source: &PcurveGeometry,
-        [start, end]: [f64; 2],
+        range: Option<[f64; 2]>,
     ) -> Result<Option<PcurveGeometry>, ResourceLimit> {
         let nurbs = match source {
-            PcurveGeometry::Nurbs { nurbs } => {
-                self.restate(admission, nurbs.clone(), [start, end])?
-            }
+            PcurveGeometry::Nurbs { nurbs } => match range.or_else(|| knot_domain(nurbs)) {
+                Some(range) => self.restate(admission, nurbs.clone(), range)?,
+                None => None,
+            },
             PcurveGeometry::Line(line) => {
                 let [origin, direction] = [*line.origin().as_raw(), *line.direction().as_raw()];
                 let at = |parameter: f64| {
@@ -378,6 +382,9 @@ impl ArcChart {
                         .ok()
                         .map(PcurveGeometry::Line));
                 }
+                let Some([start, end]) = range else {
+                    return Ok(None);
+                };
                 let poles = PcurveNurbsPoles::Polynomial {
                     points: vec![at(start), at(end)],
                 };
@@ -387,6 +394,9 @@ impl ArcChart {
                 }
             }
             _ => {
+                let Some([start, end]) = range else {
+                    return Ok(None);
+                };
                 let mut uv = |parameter: f64| {
                     let point = finite_or_refusal(pcurve_uv(admission, source, parameter))?;
                     Ok(point.map(|point| self.rescale(point.get())))
@@ -464,7 +474,8 @@ impl ArcChart {
                 .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], value| {
                     [low.min(value), high.max(value)]
                 });
-            let extent = ends[1] - ends[0];
+            let [low, high] = ends;
+            let extent = (high - low).max(LEVEL * low.abs().max(high.abs()));
             let radian = self.arcs[axis]
                 .as_slice()
                 .iter()
