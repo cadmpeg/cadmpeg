@@ -8,9 +8,9 @@
 //! relations from those rows. Each design record keeps the id of the
 //! decoded record it restates.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::design::sketch_curve::SketchLocus;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::FrameValue;
@@ -19,6 +19,7 @@ use cadmpeg_ir::design::construction::{
     PostStep, Relation, ScalarDimension, SourceMode, Subject,
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::curve_points::CurvePoints;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, LinkState, OperationFamily};
@@ -37,15 +38,12 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, PrincipalEntity,
     Selection,
 };
+use cadmpeg_ir::design::stated_relation::{CurvePoint, SketchLocus};
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
 use crate::design::sketch_curve::ReadEntity;
 use crate::design::stored::StoredParameter;
@@ -355,11 +353,7 @@ pub(super) fn project(
             .collect(),
         stateless: features
             .iter()
-            .filter(|feature| {
-                feature.definition.operation.cannot_change_state()
-                    || texts.sketch(&feature.id).is_some()
-                    || matches!(feature.suppressed, Some(Dimension::Literal(true)))
-            })
+            .filter(|feature| feature.is_stateless() || texts.sketch(&feature.id).is_some())
             .map(|feature| feature.id.clone())
             .collect(),
         placing: features
@@ -467,8 +461,24 @@ fn sketch(
         loci.extend(ends_measured(constraint, &by_id));
     }
     // A `FreeCAD` sketch stores the points of its curves in the curves.
-    let points = CurvePoints::of(scope.ctx, &loci, &by_id)?;
-    let minted = points.entities(&record.id);
+    let mut points = CurvePoints::new(
+        entities
+            .iter()
+            .map(|entity| (&entity.id, entity.planar.as_ref().map(Cow::Borrowed))),
+    );
+    for entity in &entities {
+        // A parabola has no center: its center position is its vertex.
+        if let Some(PlanarCurve::Parabola { vertex, .. }) = &entity.planar {
+            points.name(
+                &entity.id,
+                CurvePoint::Center,
+                *vertex,
+                DefiningRole::Native(cadmpeg_core::nonblank_literal!("fcstd:parabola_vertex")),
+            );
+        }
+    }
+    points.locate(scope.ctx, loci.iter().map(SketchLocus::place))?;
+    let minted = points.minted(&record.id).collect::<Vec<_>>();
     let view = View {
         entities: entities
             .iter()
@@ -774,7 +784,7 @@ fn ends_measured(
 struct View<'a> {
     entities: BTreeMap<&'a SketchEntityId, &'a ReadEntity>,
     minted: BTreeSet<SketchEntityId>,
-    points: &'a CurvePoints,
+    points: &'a CurvePoints<'a>,
     roles: &'a BTreeMap<SketchEntityId, Vec<EntityRole<Planar>>>,
 }
 
@@ -809,7 +819,7 @@ impl View<'_> {
         match &operand.target {
             OperandTarget::Frame(entity) => Some(Operand::Frame(*entity)),
             OperandTarget::Locus(SketchLocus::Entity(id)) => Some(Operand::Entity(id.clone())),
-            OperandTarget::Locus(locus) => self.points.operand(locus),
+            OperandTarget::Locus(locus) => self.located(locus),
             OperandTarget::Unresolved(_) => None,
         }
     }
@@ -824,11 +834,19 @@ impl View<'_> {
 
     /// The point entity at the start or the end of the line `line`.
     fn end(&self, line: &SketchEntityId, end: bool) -> Option<Operand<Planar>> {
-        self.points.operand(&if end {
-            SketchLocus::End(line.clone())
+        let end = if end {
+            CurvePoint::End
         } else {
-            SketchLocus::Start(line.clone())
-        })
+            CurvePoint::Start
+        };
+        self.located(&SketchLocus::point(line.clone(), end))
+    }
+
+    /// The point entity at the point of a curve that `locus` names.
+    fn located(&self, locus: &SketchLocus) -> Option<Operand<Planar>> {
+        let (curve, point) = locus.place();
+        let (entity, _) = self.points.at(curve, point?)?;
+        Some(Operand::Entity(entity.clone()))
     }
 
     /// Whether `operand` names a point on a curve that stores no position
@@ -837,7 +855,7 @@ impl View<'_> {
         match &operand.target {
             OperandTarget::Locus(
                 locus @ (SketchLocus::Start(_) | SketchLocus::End(_) | SketchLocus::Center(_)),
-            ) => self.points.operand(locus).is_none(),
+            ) => self.located(locus).is_none(),
             _ => false,
         }
     }
@@ -2249,293 +2267,6 @@ fn model_operand(at: &Anchor, text: String) -> Operand<Planar> {
             .map_or(Picks::Unread, Picks::Named),
         native: None,
     }))
-}
-
-/// The points at the start, end, or center of a curve that the constraints
-/// of one sketch name: the point entity there, else a point minted for the
-/// locus. A `FreeCAD` sketch stores no separate point records.
-struct CurvePoints {
-    by_locus: HashMap<SketchLocus, usize>,
-    points: Vec<HeldPoint>,
-}
-
-struct HeldPoint {
-    locus: SketchLocus,
-    entity: SketchEntityId,
-    position: FinitePoint2,
-    minted: bool,
-    role: DefiningRole,
-}
-
-impl CurvePoints {
-    /// The points of `loci` on `entities`. An `Entity` locus names its
-    /// entity and mints no point. The decode session's resource refusal
-    /// ends a NURBS evaluation.
-    fn of(
-        ctx: &DecodeContext<'_>,
-        loci: &[SketchLocus],
-        entities: &HashMap<&SketchEntityId, &ReadEntity>,
-    ) -> Result<Self, ResourceLimit> {
-        let mut by_locus = HashMap::new();
-        let mut points = Vec::<HeldPoint>::new();
-        for locus in loci {
-            let Some(role) = point_role(locus) else {
-                continue;
-            };
-            if by_locus.contains_key(locus) {
-                continue;
-            }
-            let Some(held) = hold(ctx, locus, role, entities)? else {
-                continue;
-            };
-            by_locus.insert(locus.clone(), points.len());
-            points.push(held);
-        }
-        Ok(Self { by_locus, points })
-    }
-
-    /// The point entity that `locus` names.
-    fn operand(&self, locus: &SketchLocus) -> Option<Operand<Planar>> {
-        self.points
-            .get(*self.by_locus.get(locus)?)
-            .map(|point| Operand::Entity(point.entity.clone()))
-    }
-
-    /// The minted point entities of the sketch `sketch`.
-    fn entities(&self, sketch: &SketchId) -> Vec<SketchEntity<Planar>> {
-        self.points
-            .iter()
-            .filter(|point| point.minted)
-            .map(|point| SketchEntity {
-                id: point.entity.clone(),
-                sketch: sketch.clone(),
-                definition: EntityDefinition::Free(PlanarCurve::Point(point.position)),
-                roles: vec![EntityRole {
-                    of: locus_curve(&point.locus).clone(),
-                    role: point.role.clone(),
-                }],
-                construction: None,
-                centerline: None,
-                native: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-                native_ref: None,
-            })
-            .collect()
-    }
-}
-
-/// The role of the point `locus` names, where it names a start, an end, or
-/// a center.
-fn point_role(locus: &SketchLocus) -> Option<DefiningRole> {
-    match locus {
-        SketchLocus::Start(_) => Some(DefiningRole::Start),
-        SketchLocus::End(_) => Some(DefiningRole::End),
-        SketchLocus::Center(_) => Some(DefiningRole::Center),
-        SketchLocus::Entity(_) => None,
-    }
-}
-
-/// The curve a locus lies on.
-fn locus_curve(locus: &SketchLocus) -> &SketchEntityId {
-    match locus {
-        SketchLocus::Entity(id)
-        | SketchLocus::Start(id)
-        | SketchLocus::End(id)
-        | SketchLocus::Center(id) => id,
-    }
-}
-
-/// The point `locus` names: the point entity when the curve is a point,
-/// else a point minted at the closed-form position, where the curve has a
-/// point there and no entity holds the minted id.
-fn hold(
-    ctx: &DecodeContext<'_>,
-    locus: &SketchLocus,
-    role: DefiningRole,
-    entities: &HashMap<&SketchEntityId, &ReadEntity>,
-) -> Result<Option<HeldPoint>, ResourceLimit> {
-    let curve_id = locus_curve(locus);
-    let Some(curve_entity) = entities.get(curve_id) else {
-        return Ok(None);
-    };
-    if let Some(PlanarCurve::Point(position)) = curve_entity.planar.as_ref() {
-        return Ok(Some(HeldPoint {
-            locus: locus.clone(),
-            entity: curve_id.clone(),
-            position: *position,
-            minted: false,
-            role,
-        }));
-    }
-    let Some(position) = point_on(ctx, curve_entity.planar.as_ref(), locus)? else {
-        return Ok(None);
-    };
-    let name = match role {
-        DefiningRole::Start => "start",
-        DefiningRole::End => "end",
-        DefiningRole::Center => "center",
-        _ => return Ok(None),
-    };
-    // A parabola has no center: its center position is its vertex.
-    let vertex = matches!(role, DefiningRole::Center)
-        && matches!(curve_entity.planar, Some(PlanarCurve::Parabola { .. }));
-    let role = if vertex {
-        DefiningRole::Native(cadmpeg_core::nonblank_literal!("fcstd:parabola_vertex"))
-    } else {
-        role
-    };
-    let entity = SketchEntityId::mint(format!("{}:{}", curve_id.as_str(), name))
-        .ok()
-        .filter(|id| !entities.contains_key(id));
-    Ok(entity.map(|entity| HeldPoint {
-        locus: locus.clone(),
-        entity,
-        position,
-        minted: true,
-        role,
-    }))
-}
-
-/// The position of the point `locus` names on `curve`.
-fn point_on(
-    ctx: &DecodeContext<'_>,
-    curve: Option<&PlanarCurve>,
-    locus: &SketchLocus,
-) -> Result<Option<FinitePoint2>, ResourceLimit> {
-    let Some(curve) = curve else {
-        return Ok(None);
-    };
-    match curve {
-        PlanarCurve::Nurbs(curve) => nurbs_end(ctx, curve, locus),
-        _ => Ok(closed_form_position(curve, locus)),
-    }
-}
-
-/// The point of a NURBS curve at the end of its knot domain that `locus`
-/// names.
-fn nurbs_end(
-    ctx: &DecodeContext<'_>,
-    curve: &PcurveNurbs,
-    locus: &SketchLocus,
-) -> Result<Option<FinitePoint2>, ResourceLimit> {
-    let poles = curve.pole_rows();
-    let knots = curve.knots().as_slice();
-    let Some(parameter) =
-        cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(curve.degree(), knots, poles.count())
-            .and_then(|domain| locus_parameter(locus, domain.endpoints()))
-    else {
-        return Ok(None);
-    };
-    let points = poles.raw_points();
-    let weights = poles.weights();
-    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
-        ctx,
-        curve.degree(),
-        knots,
-        &points,
-        weights.as_deref(),
-        parameter,
-    ))
-}
-
-/// The parameter of the end of a curve that `locus` names, of the curve
-/// whose parameter range is `[start, end]`.
-fn locus_parameter(locus: &SketchLocus, [start, end]: [f64; 2]) -> Option<f64> {
-    match locus {
-        SketchLocus::Start(_) => Some(start),
-        SketchLocus::End(_) => Some(end),
-        SketchLocus::Entity(_) | SketchLocus::Center(_) => None,
-    }
-}
-
-/// The position of the point `locus` names on `curve`, a curve whose points
-/// have a closed form. The major-axis direction stores `[cos, sin]` of the
-/// axis angle.
-fn closed_form_position(curve: &PlanarCurve, locus: &SketchLocus) -> Option<FinitePoint2> {
-    let at = |origin: &FinitePoint2, [x, y]: [f64; 2]| {
-        FinitePoint2::new(Point2 {
-            u: origin.u + x,
-            v: origin.v + y,
-        })
-    };
-    let rotated = |axis: UnitVector2, [x, y]: [f64; 2]| {
-        let [cos, sin] = axis.get();
-        [x * cos - y * sin, x * sin + y * cos]
-    };
-    match (curve, locus) {
-        (PlanarCurve::Line { start, .. }, SketchLocus::Start(_)) => Some(*start),
-        (PlanarCurve::Line { end, .. }, SketchLocus::End(_)) => Some(*end),
-        (
-            PlanarCurve::Circle { center, .. }
-            | PlanarCurve::Arc { center, .. }
-            | PlanarCurve::Ellipse { center, .. }
-            | PlanarCurve::Hyperbola { center, .. },
-            SketchLocus::Center(_),
-        ) => Some(*center),
-        (PlanarCurve::Parabola { vertex, .. }, SketchLocus::Center(_)) => Some(*vertex),
-        (
-            PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            },
-            _,
-        ) => {
-            let (sin, cos) = locus_parameter(locus, [start.get(), end.get()])?.portable_sin_cos();
-            at(center, [radius.get() * cos, radius.get() * sin])
-        }
-        (
-            PlanarCurve::Ellipse {
-                center,
-                major,
-                radii,
-                range: Some([start, end]),
-            },
-            _,
-        ) => {
-            let (sin, cos) = locus_parameter(locus, [start.get(), end.get()])?.portable_sin_cos();
-            at(
-                center,
-                rotated(*major, [radii[0].get() * cos, radii[1].get() * sin]),
-            )
-        }
-        (
-            PlanarCurve::Hyperbola {
-                center,
-                major,
-                radii,
-                range: Some([start, end]),
-            },
-            _,
-        ) => {
-            let parameter = locus_parameter(locus, [start.get(), end.get()])?;
-            at(
-                center,
-                rotated(
-                    *major,
-                    [
-                        radii[0].get() * parameter.portable_cosh(),
-                        radii[1].get() * parameter.portable_sinh(),
-                    ],
-                ),
-            )
-        }
-        (
-            PlanarCurve::Parabola {
-                vertex,
-                axis,
-                focal,
-                range: Some([start, end]),
-            },
-            _,
-        ) => {
-            let y = locus_parameter(locus, [start.get(), end.get()])?;
-            at(vertex, rotated(*axis, [y * y / (4.0 * focal.get()), y]))
-        }
-        _ => None,
-    }
 }
 
 #[cfg(test)]

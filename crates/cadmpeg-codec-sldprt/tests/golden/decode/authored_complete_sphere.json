@@ -101,7 +101,7 @@
             {
               "parameter_range": [
                 0.0,
-                6.283185307179586
+                3.141592653589793
               ],
               "pcurve": "sldprt:brep:pcurve#sphere-seam-face:0"
             }
@@ -277,12 +277,12 @@
         {
           "geometry": {
             "direction": {
-              "u": 1.0,
+              "u": -1.0,
               "v": 0.0
             },
             "kind": "line",
             "origin": {
-              "u": 0.0,
+              "u": 3.141592653589793,
               "v": 1.5707963267948966
             }
           },
@@ -291,7 +291,7 @@
             "form": {
               "parameter_range": [
                 0.0,
-                6.283185307179586
+                3.141592653589793
               ]
             },
             "kind": "general"

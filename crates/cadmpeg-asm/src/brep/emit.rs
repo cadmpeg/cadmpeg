@@ -35,7 +35,7 @@ use crate::nurbs::proc_surface::{
 use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::sab::{Record, Token};
 use cadmpeg_ir::attributes::AttributeTarget;
-use cadmpeg_ir::eval::edge_range::canonical_conic_range;
+use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance};
 use cadmpeg_ir::geometry::blends::{
     BlendCrossSection, BlendRadiusLaw, BlendSupport, RollingBallConstruction,
     RollingBallRadiusSelector, RollingBallSide, RollingBallSideExtension, RollingBallSupportCurve,
@@ -57,7 +57,10 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex};
+use cadmpeg_ir::topology::{
+    Body, Coedge, Edge, Face, IncreasingParameterInterval, Loop, Point, Region, Sense, Shell,
+    Vertex,
+};
 use cadmpeg_ir::unknown::UnknownRecord;
 
 const SAVED_EDGE_BODY_ORIGIN: cadmpeg_ir::ids::IdentityComponent =
@@ -177,7 +180,6 @@ use super::{id, FastSet, Reachable};
 use super::{AsmBrep, Carriers, FastMap, WireShellTopology};
 use cadmpeg_core::graph::follow;
 use std::ops::ControlFlow;
-const EPS_EMIT_EMIT_EDGES_E9: f64 = 1.0e-9;
 /// Largest distance, relative to the knot magnitude and at least absolute,
 /// by which a tolerant-coedge interval end may fall outside the knot domain
 /// of its embedded curve and still name that domain end.
@@ -4398,8 +4400,8 @@ pub(super) fn emit_edges_dense(
                     .map(|cp| (cp, records[cp].as_ref()))
                 {
                     if view.kinds[c_pos] == RecordKind::Ellipse {
-                        range =
-                            canonical_conic_range(range, EPS_EMIT_EMIT_EDGES_E9).unwrap_or(range);
+                        let seam = seam_allowance(IncreasingParameterInterval::TURN);
+                        range = canonical_conic_range(range, seam).unwrap_or(range);
                     } else if view.kinds[c_pos] == RecordKind::Straight {
                         let scale = straight_parameter_scale(curve_record);
                         range = range.map(|parameter| parameter * (scale * LEN_TO_MM));

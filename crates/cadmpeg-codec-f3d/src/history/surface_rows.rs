@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Plane, cylinder and cone rows of the faces of one historical state.
 
-use super::blend_spine::unique_rows;
+use super::topology_rows::unique_rows;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalTopology,
@@ -28,10 +28,15 @@ pub(crate) struct StateRows<'a> {
 impl<'a> StateRows<'a> {
     pub(crate) fn new(topology: &'a AsmHistoricalTopology) -> Self {
         Self {
-            bindings: unique_rows(&topology.face_surfaces, |row| (row.entity, row)),
-            planes: unique_rows(&topology.surface_planes, |row| (row.surface, row)),
-            cylinders: unique_rows(&topology.surface_cylinders, |row| (row.surface, row)),
-            cones: unique_rows(&topology.surface_cones, |row| (row.surface, row)),
+            bindings: unique_rows(topology.face_surfaces.iter().map(|row| (row.entity, row))),
+            planes: unique_rows(topology.surface_planes.iter().map(|row| (row.surface, row))),
+            cylinders: unique_rows(
+                topology
+                    .surface_cylinders
+                    .iter()
+                    .map(|row| (row.surface, row)),
+            ),
+            cones: unique_rows(topology.surface_cones.iter().map(|row| (row.surface, row))),
         }
     }
 

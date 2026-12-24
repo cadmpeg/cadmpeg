@@ -787,6 +787,126 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
     ));
 }
 
+/// The placement of the plane nests one level deeper than the session allows.
+#[test]
+fn mapped_pcurve_ends_keep_the_resource_refusal_of_the_surface() {
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_recursion_depth = 1;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let surface_id = SurfaceId::mint("test:model:surface#placed").expect("identity grammar");
+    let plane = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface {
+        id: surface_id.clone(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+            cadmpeg_ir::geometry::PlacedSurface::try_new(
+                Box::new(SolvedSurfaceGeometry::Plane(plane)),
+                cadmpeg_ir::transform::Transform::identity(),
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    });
+    let line = PcurveGeometry::Line(
+        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 0.0),
+        )
+        .unwrap(),
+    );
+    let index = cadmpeg_ir::index::ModelIndex::build(&ir);
+    assert!(matches!(
+        super::mapped_pcurve_ends(&index, &surface_id, &(line, [0.0, 1.0]), &ctx),
+        Err(cadmpeg_core::CodecError::ResourceLimit(limit))
+            if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
+    ));
+}
+
+/// The ends of a pcurve on a closed edge agree with both directions; a point
+/// inside it tells which one a `SENSE=2` collection takes.
+#[test]
+fn a_reversed_closed_boundary_takes_the_direction_of_its_pcurve() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let curve_id = CurveId::mint("test:model:curve#circle").expect("identity grammar");
+    let surface_id = SurfaceId::mint("test:model:surface#plane").expect("identity grammar");
+    let (normal, u_axis) = (Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface {
+        id: surface_id.clone(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                normal,
+                u_axis,
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    });
+    ir.geometry.curves.push(Curve {
+        parameter_range: None,
+        id: curve_id.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                normal,
+                u_axis,
+                2.0,
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    });
+    let vertex = VertexId::mint("test:model:vertex#seam").expect("identity grammar");
+    let edge = Edge {
+        id: EdgeId::mint("test:model:edge#circle").expect("identity grammar"),
+        carrier: cadmpeg_ir::topology::EdgeCarrier::new(
+            Some(curve_id),
+            Some([0.0, std::f64::consts::TAU]),
+        )
+        .unwrap(),
+        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
+        tolerance: None,
+    };
+    let seam = cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0)).unwrap();
+    let index = cadmpeg_ir::index::ModelIndex::build(&ir);
+    for (v_axis, expected) in [
+        (1.0, super::PcurveDirection::ModelCurve),
+        (-1.0, super::PcurveDirection::Traversal),
+    ] {
+        let pcurve = PcurveGeometry::Circle(
+            cadmpeg_ir::geometry::pcurve::CirclePcurve::try_new(
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(0.0, v_axis),
+                2.0,
+            )
+            .unwrap(),
+        );
+        let (_, _, _, direction) = super::select_boundary_edge_from_resolved(
+            vec![(&edge, seam, seam)],
+            &index,
+            super::BoundaryMatch {
+                surface_id: &surface_id,
+                pcurves: &[(pcurve, [0.0, std::f64::consts::TAU])],
+                sense: Sense::Reversed,
+                tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
+                parameter_curves_authoritative: true,
+            },
+            &ctx,
+        )
+        .expect("the closed edge agrees with its pcurve");
+        assert_eq!(direction, expected, "v axis {v_axis}");
+    }
+}
+
 #[test]
 fn decode_commits_a_large_batch_of_trimmed_surfaces_without_quadratic_growth() {
     let trimmed_count = 1_000;

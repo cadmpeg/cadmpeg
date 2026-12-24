@@ -2,7 +2,7 @@
 #![allow(clippy::indexing_slicing)]
 use super::*;
 use cadmpeg_core::json;
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, PI};
 
 fn point(id: &str, x: f64, y: f64) -> Value {
     json!({"jsonType":"BTSketchPointInfo","sketchEntityType":"skPoint","sketchEntityId":id,

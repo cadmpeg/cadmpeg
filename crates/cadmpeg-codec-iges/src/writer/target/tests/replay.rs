@@ -269,5 +269,8 @@ fn encode_reports_a_digest_mismatch_as_a_declined_patch() {
         WritePath::Synthesized { .. }
     ));
     let reason = declined_reason(&plan, "an edited model must decline the patch");
-    assert!(reason.contains("digest"), "{reason}");
+    assert!(
+        reason.contains("changed after the decode of its IGES source image"),
+        "{reason}"
+    );
 }

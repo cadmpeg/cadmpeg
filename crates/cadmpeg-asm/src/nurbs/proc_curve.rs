@@ -3,13 +3,10 @@
 
 use crate::analytic;
 use crate::kernel_header::RefWidth;
-use crate::nurbs::blend::{
-    decode_optional_rolling_ball_surface, decode_rolling_ball_side, optional_rolling_ball_surface,
-    surface_ranges,
-};
+use crate::nurbs::blend::{optional_rolling_ball_surface, surface_ranges};
 use crate::nurbs::core::{
-    curve_block, owned_curve_cache_resolving_refs, owned_surface_cache_resolving_refs,
-    solved_curve_block, surface_block, take_curve_block, take_surface_block,
+    curve_block, located_early_close_projection, owned_curve_cache_resolving_refs,
+    owned_surface_cache_resolving_refs, solved_curve_and_next, surface_block, take_curve_block,
 };
 use crate::nurbs::pcurve::{pcurve_block_with_end, take_pcurve_block};
 use crate::nurbs::proc_surface::{
@@ -18,8 +15,7 @@ use crate::nurbs::proc_surface::{
 };
 use crate::nurbs::reader::{
     decode_nullable, normalized, take_bool, take_double_payload, take_float_array_payloads,
-    take_native_ident, take_native_string, take_native_vec3, take_range_value, take_tagged_int,
-    Nullable, LEN_TO_MM,
+    take_native_ident, take_native_vec3, take_tagged_int, Nullable, LEN_TO_MM,
 };
 use crate::nurbs::subtypes::{
     find_owned_intcurve_subtype, find_owned_subtype_marker, subtype_span,
@@ -28,10 +24,10 @@ use crate::nurbs::support_chart::SupportChart;
 use crate::nurbs::toks::{Cur, SubtypeTable};
 use crate::sab::Token;
 use cadmpeg_ir::eval::nurbs_domain_knots;
+use cadmpeg_ir::geometry::isoline::Isoline;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
-use cadmpeg_ir::geometry::{
-    nurbs::NurbsCurve, pcurve::PcurveNurbs, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
+use cadmpeg_ir::geometry::{pcurve::PcurveNurbs, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveI64;
 
@@ -1010,9 +1006,12 @@ fn procedural_curve_recursive(
     let compound = (present & B_COMPOUND != 0)
         .then(|| compound_definition(toks))
         .flatten();
-    let (_, cache_scope) = crate::nurbs::toks::cache_scope_from_owned(toks, &owned)?;
-    if let Some((curve, end)) = solved_curve_block(cache_scope) {
-        let cache_fit_tolerance = match cache_scope.get(end) {
+    let projection = (present & B_PROJECTION != 0)
+        .then(|| located_early_close_projection(toks))
+        .flatten();
+    let place = projection.or_else(|| crate::nurbs::toks::cache_scope_from_owned(toks, &owned))?;
+    if let Some((curve, next)) = solved_curve_and_next(toks, place) {
+        let cache_fit_tolerance = match next {
             Some(Token::Double(value)) => Some(*value * LEN_TO_MM),
             _ => None,
         };
@@ -1131,6 +1130,10 @@ fn procedural_curve_recursive(
             construction,
             cache_fit_tolerance,
         }));
+    }
+    if projection.is_some() {
+        // The curves that it refers to are its source and those of its supports.
+        return None;
     }
     for index in crate::nurbs::toks::subtype_refs(toks) {
         if !seen.insert(index) {
@@ -1503,12 +1506,6 @@ pub fn spring_patch_layout(bytes: &[u8], int_width: RefWidth) -> Option<SpringPa
     })
 }
 
-/// Writable radius-law payloads in a rolling-ball blend surface subtype.
-pub struct RollingBallPatchLayout {
-    /// Byte offsets of the two radius-law doubles.
-    pub radii: [usize; 2],
-}
-
 /// Writable leading fields in a translational-extrusion surface subtype.
 pub struct ExtrusionPatchLayout {
     /// Byte offsets of the two parameter-interval doubles.
@@ -1656,57 +1653,6 @@ pub fn extrusion_patch_layout(bytes: &[u8], int_width: RefWidth) -> Option<Extru
         direction,
         native_position,
     })
-}
-
-/// Locate the rolling-ball radius pair by walking both supports and the slice curve.
-pub fn rolling_ball_patch_layout(
-    bytes: &[u8],
-    int_width: RefWidth,
-) -> Option<Result<RollingBallPatchLayout, cadmpeg_core::decode::ResourceLimit>> {
-    let names: [&[u8]; 6] = [
-        b"rb_blend_spl_sur",
-        b"rbblnsur",
-        b"pipe_spl_sur",
-        b"pipesur",
-        b"sss_blend_spl_sur",
-        b"sssblndsur",
-    ];
-    let (start, name_len) = find_owned_subtype_marker(bytes, &names, int_width)
-        .map(|(start, name)| (start, name.len()))?;
-    let span = subtype_span(bytes, start, int_width)?.bytes();
-    let payload_start = name_len + 3;
-    let radii = (|| {
-        let mut position = payload_start;
-        take_tagged_int(span, &mut position, 0x04, int_width)?;
-        for _ in 0..2 {
-            match decode_rolling_ball_side(span, &mut position, int_width)? {
-                Ok(_) => {}
-                Err(limit) => return Some(Err(limit)),
-            }
-        }
-        take_curve_block(span, &mut position, int_width)?;
-        Some(Ok([
-            start + take_double_payload(span, &mut position)?,
-            start + take_double_payload(span, &mut position)?,
-        ]))
-    })()
-    .or_else(|| {
-        let mut position = payload_start;
-        for _ in 0..2 {
-            take_native_string(span, &mut position, int_width)?;
-            let support_kind = take_native_ident(span, &mut position)?;
-            if !matches!(support_kind.as_str(), "plane" | "sphere" | "cone" | "torus") {
-                return None;
-            }
-            take_surface_block(span, &mut position, int_width)?;
-        }
-        take_curve_block(span, &mut position, int_width)?;
-        Some(Ok([
-            start + take_double_payload(span, &mut position)?,
-            start + take_double_payload(span, &mut position)?,
-        ]))
-    })?;
-    Some(radii.map(|radii| RollingBallPatchLayout { radii }))
 }
 
 /// Embedded cache-first base curve: a direct NURBS block, an analytic
@@ -2071,7 +2017,7 @@ fn embedded_surface_curve(
         .or_else(|| cache_first_surface_curve(ctx, toks, position, family, table))
 }
 
-/// Decode a form-2 `par_int_cur` scope into the curve it denotes.
+/// Decode a form-1 or form-2 `par_int_cur` scope into the curve it denotes.
 ///
 /// Form 2 replaces the solved cache and its fit tolerance with a bool-gated
 /// curve interval and a closed-form enum; the members from the supports onward
@@ -2079,59 +2025,11 @@ fn embedded_surface_curve(
 /// occupied support surface restricted to the parameter curve in the matching
 /// slot.
 ///
-/// Only a pcurve that holds one surface parameter constant across the support's
-/// whole domain in the other is decoded: that restriction is exactly a NURBS
-/// curve of the support's degree over the support's knot vector. Any other
-/// pcurve denotes a curve a NURBS cache can only approximate, so it is refused.
-pub fn decode_par_int_cur_isoline(
-    scope: &[u8],
-    int_width: RefWidth,
-) -> Option<Result<NurbsCurve, cadmpeg_core::decode::ResourceLimit>> {
-    let names: [&[u8]; 2] = [b"par_int_cur", b"parcur"];
-    let (start, name) = find_owned_subtype_marker(scope, &names, int_width)?;
-    let mut position = start + name.len() + 3;
-    (take_tagged_int(scope, &mut position, 0x04, int_width)? > 0).then_some(())?;
-    (take_tagged_int(scope, &mut position, 0x15, int_width)? == 2).then_some(())?;
-    take_range_value(scope, &mut position)?;
-    take_range_value(scope, &mut position)?;
-    take_tagged_int(scope, &mut position, 0x15, int_width)?;
-    let supports = [
-        decode_optional_rolling_ball_surface(scope, &mut position, int_width)?
-            .value()
-            .map(|support| support.surface),
-        decode_optional_rolling_ball_surface(scope, &mut position, int_width)?
-            .value()
-            .map(|support| support.surface),
-    ];
-    let pcurves = [
-        decode_nullable_embedded_pcurve(scope, &mut position, int_width)?.value(),
-        decode_nullable_embedded_pcurve(scope, &mut position, int_width)?.value(),
-    ];
-    // The support-slot selector puts the parametric support and its parameter
-    // curve in the same slot and nulls the other; a support without its pcurve,
-    // or two occupied slots, is not this construction.
-    let occupied: Vec<usize> = (0..2)
-        .filter(|slot| supports[*slot].is_some() || pcurves[*slot].is_some())
-        .collect();
-    let [slot] = occupied.as_slice() else {
-        return None;
-    };
-    let (Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(support))), Some(pcurve)) =
-        (&supports[*slot], &pcurves[*slot])
-    else {
-        return None;
-    };
-    surface_isoline_along(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        support,
-        pcurve,
-    )
-    .transpose()
-}
-
-/// Decode a form-1 or form-2 `par_int_cur` scope into the curve it denotes.
-/// Token-space counterpart of [`decode_par_int_cur_isoline`], extended with
-/// analytic support isolines and planar linear pcurves.
+/// Only a pcurve that holds one surface parameter constant is decoded, over the
+/// whole domain of a spline support in the other parameter: that restriction is
+/// exactly a NURBS curve of the support's degree over the support's knot vector.
+/// Any other pcurve denotes a curve a NURBS cache can only approximate, so it is
+/// refused. A linear pcurve on a plane is exact too.
 pub(crate) fn par_int_cur_isoline(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scope: &[Token],
@@ -2393,9 +2291,9 @@ pub(crate) fn conic_edge_arc(angles: [f64; 2], domain: [f64; 2]) -> Option<Ratio
     RationalArc::circular(angles, domain).filter(|arc| arc.spans() <= CONIC_EDGE_QUARTER_TURNS)
 }
 
-/// Exact 3D curve of a linear 2-pole pcurve along an analytic surface (plane
-/// line, or constant-parameter ruling / circle / ellipse on cylinder, cone,
-/// sphere, or torus).
+/// Exact 3D curve of a linear 2-pole pcurve along an analytic surface: a line
+/// of a plane, or a ruling, circle or ellipse of a cylinder, cone, sphere or
+/// torus along which one parameter is constant.
 pub(crate) fn analytic_surface_isoline_along(
     support: &SolvedSurfaceGeometry,
     pcurve: &PcurveNurbs,
@@ -2407,185 +2305,38 @@ pub(crate) fn analytic_surface_isoline_along(
     let start = poles.point_at(0)?.get();
     let end = poles.point_at(1)?.get();
     let domain = [*pcurve.knots().first()?, *pcurve.knots().last()?];
-    if !(domain[0].is_finite() && domain[1].is_finite() && domain[0] < domain[1]) {
-        return None;
+    if let SolvedSurfaceGeometry::Plane(plane) = support {
+        return exact_line_nurbs(plane.point(start), plane.point(end), domain);
     }
-    match support {
-        SolvedSurfaceGeometry::Plane(plane) => {
-            let u_axis = *plane.frame().reference().as_raw();
-            let v_axis = plane.frame().axis().as_raw().cross(u_axis);
-            let origin = plane.origin().get();
-            let at = |u: f64, v: f64| {
-                Point3::new(
-                    origin.x + u * u_axis.x + v * v_axis.x,
-                    origin.y + u * u_axis.y + v * v_axis.y,
-                    origin.z + u * u_axis.z + v * v_axis.z,
-                )
-            };
-            exact_line_nurbs(at(start.u, start.v), at(end.u, end.v), domain)
+    let v_scale = match support {
+        SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => {
+            start.v.abs().max(end.v.abs()).max(1.0)
         }
-        SolvedSurfaceGeometry::Cylinder(cyl) => {
-            let axis = *cyl.frame().axis().as_raw();
-            let ref_dir = *cyl.frame().reference().as_raw();
-            let v_dir = axis.cross(ref_dir);
-            let r = cyl.radius().get();
-            let origin = cyl.origin().get();
-            if agree(start.u, end.u, std::f64::consts::TAU) {
-                let (su, cu) = start.u.sin_cos();
-                let at = |v: f64| {
-                    Point3::new(
-                        origin.x + r * (cu * ref_dir.x + su * v_dir.x) + v * axis.x,
-                        origin.y + r * (cu * ref_dir.y + su * v_dir.y) + v * axis.y,
-                        origin.z + r * (cu * ref_dir.z + su * v_dir.z) + v * axis.z,
-                    )
-                };
-                exact_line_nurbs(at(start.v), at(end.v), domain)
-            } else if agree(start.v, end.v, start.v.abs().max(end.v.abs()).max(1.0)) {
-                let center = Point3::new(
-                    origin.x + start.v * axis.x,
-                    origin.y + start.v * axis.y,
-                    origin.z + start.v * axis.z,
-                );
-                let major = Vector3::new(r * ref_dir.x, r * ref_dir.y, r * ref_dir.z);
-                let minor = Vector3::new(r * v_dir.x, r * v_dir.y, r * v_dir.z);
-                conic_edge_arc([start.u, end.u], domain)?
-                    .curve(center, major, minor)
-                    .ok()
-            } else {
-                None
-            }
+        _ => std::f64::consts::TAU,
+    };
+    let (fixed, at, travel) = if agree(start.u, end.u, std::f64::consts::TAU) {
+        (SurfaceParameterAxis::U, start.u, [start.v, end.v])
+    } else if agree(start.v, end.v, v_scale) {
+        (SurfaceParameterAxis::V, start.v, [start.u, end.u])
+    } else {
+        return None;
+    };
+    let isoline = Isoline::of(support, fixed, at)?;
+    match isoline {
+        Isoline::Line { .. } => {
+            exact_line_nurbs(isoline.point(travel[0]), isoline.point(travel[1]), domain)
         }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            let axis = *cone.frame().axis().as_raw();
-            let ref_dir = *cone.frame().reference().as_raw();
-            let v_dir = axis.cross(ref_dir);
-            let origin = cone.origin().get();
-            let tan_half = cone.half_angle().get().tan();
-            let base_r = cone.radius().get();
-            let ratio = cone.ratio().get();
-            if agree(start.u, end.u, std::f64::consts::TAU) {
-                let (su, cu) = start.u.sin_cos();
-                let at = |v: f64| {
-                    let lr = base_r + v * tan_half;
-                    Point3::new(
-                        origin.x + lr * (cu * ref_dir.x + ratio * su * v_dir.x) + v * axis.x,
-                        origin.y + lr * (cu * ref_dir.y + ratio * su * v_dir.y) + v * axis.y,
-                        origin.z + lr * (cu * ref_dir.z + ratio * su * v_dir.z) + v * axis.z,
-                    )
-                };
-                exact_line_nurbs(at(start.v), at(end.v), domain)
-            } else if agree(start.v, end.v, start.v.abs().max(end.v.abs()).max(1.0)) {
-                let lr = base_r + start.v * tan_half;
-                let center = Point3::new(
-                    origin.x + start.v * axis.x,
-                    origin.y + start.v * axis.y,
-                    origin.z + start.v * axis.z,
-                );
-                let major = Vector3::new(lr * ref_dir.x, lr * ref_dir.y, lr * ref_dir.z);
-                let minor = Vector3::new(
-                    lr * ratio * v_dir.x,
-                    lr * ratio * v_dir.y,
-                    lr * ratio * v_dir.z,
-                );
-                conic_edge_arc([start.u, end.u], domain)?
-                    .curve(center, major, minor)
-                    .ok()
-            } else {
-                None
-            }
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => {
-            let axis = *sphere.frame().axis().as_raw();
-            let ref_dir = *sphere.frame().reference().as_raw();
-            let v_dir = axis.cross(ref_dir);
-            let r = sphere.radius().get();
-            let center = sphere.center().get();
-            if agree(start.u, end.u, std::f64::consts::TAU) {
-                let (su, cu) = start.u.sin_cos();
-                let radial = Vector3::new(
-                    r * (cu * ref_dir.x + su * v_dir.x),
-                    r * (cu * ref_dir.y + su * v_dir.y),
-                    r * (cu * ref_dir.z + su * v_dir.z),
-                );
-                let minor = Vector3::new(r * axis.x, r * axis.y, r * axis.z);
-                conic_edge_arc([start.v, end.v], domain)?
-                    .curve(center, radial, minor)
-                    .ok()
-            } else if agree(start.v, end.v, std::f64::consts::PI) {
-                let (sv, cv) = start.v.sin_cos();
-                let ring_r = r * cv;
-                let ring_center = Point3::new(
-                    center.x + r * sv * axis.x,
-                    center.y + r * sv * axis.y,
-                    center.z + r * sv * axis.z,
-                );
-                let major =
-                    Vector3::new(ring_r * ref_dir.x, ring_r * ref_dir.y, ring_r * ref_dir.z);
-                let minor = Vector3::new(ring_r * v_dir.x, ring_r * v_dir.y, ring_r * v_dir.z);
-                conic_edge_arc([start.u, end.u], domain)?
-                    .curve(ring_center, major, minor)
-                    .ok()
-            } else {
-                None
-            }
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            let (u0, v0, u1, v1) = if torus.parameter_frame_reversed() {
-                (
-                    start.u + std::f64::consts::PI,
-                    std::f64::consts::PI - start.v,
-                    end.u + std::f64::consts::PI,
-                    std::f64::consts::PI - end.v,
-                )
-            } else {
-                (start.u, start.v, end.u, end.v)
-            };
-            let axis = *torus.frame().axis().as_raw();
-            let ref_dir = *torus.frame().reference().as_raw();
-            let v_dir = axis.cross(ref_dir);
-            let center = torus.center().get();
-            let major_r = torus.major_radius().get();
-            let minor_r = torus.minor_radius().get();
-            if agree(u0, u1, std::f64::consts::TAU) {
-                let (su, cu) = u0.sin_cos();
-                let radial_unit = Vector3::new(
-                    cu * ref_dir.x + su * v_dir.x,
-                    cu * ref_dir.y + su * v_dir.y,
-                    cu * ref_dir.z + su * v_dir.z,
-                );
-                let tube_center = Point3::new(
-                    center.x + major_r * radial_unit.x,
-                    center.y + major_r * radial_unit.y,
-                    center.z + major_r * radial_unit.z,
-                );
-                let major = Vector3::new(
-                    minor_r * radial_unit.x,
-                    minor_r * radial_unit.y,
-                    minor_r * radial_unit.z,
-                );
-                let minor = Vector3::new(minor_r * axis.x, minor_r * axis.y, minor_r * axis.z);
-                conic_edge_arc([v0, v1], domain)?
-                    .curve(tube_center, major, minor)
-                    .ok()
-            } else if agree(v0, v1, std::f64::consts::TAU) {
-                let (sv, cv) = v0.sin_cos();
-                let ring_r = major_r + minor_r * cv;
-                let ring_center = Point3::new(
-                    center.x + minor_r * sv * axis.x,
-                    center.y + minor_r * sv * axis.y,
-                    center.z + minor_r * sv * axis.z,
-                );
-                let major =
-                    Vector3::new(ring_r * ref_dir.x, ring_r * ref_dir.y, ring_r * ref_dir.z);
-                let minor = Vector3::new(ring_r * v_dir.x, ring_r * v_dir.y, ring_r * v_dir.z);
-                conic_edge_arc([u0, u1], domain)?
-                    .curve(ring_center, major, minor)
-                    .ok()
-            } else {
-                None
-            }
-        }
-        _ => None,
+        Isoline::Conic {
+            center,
+            frame,
+            semiaxes: [first, second],
+        } => conic_edge_arc(travel, domain)?
+            .curve(
+                center,
+                frame.reference().as_raw().scale(first),
+                frame.binormal().as_raw().scale(second),
+            )
+            .ok(),
     }
 }
 
@@ -2649,8 +2400,7 @@ fn surface_isoline_along(
     support: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     pcurve: &PcurveNurbs,
 ) -> Result<Option<NurbsCurve>, cadmpeg_core::decode::ResourceLimit> {
-    use cadmpeg_ir::eval::IsolineDirection;
-    let Some((direction, at)) = (|| {
+    let Some((fixed, at)) = (|| {
         let poles = pcurve.pole_rows();
         (pcurve.degree() == 1 && poles.count() == 2 && poles.weight_at(0).is_none())
             .then_some(())?;
@@ -2659,20 +2409,10 @@ fn surface_isoline_along(
         let domain = [*pcurve.knots().first()?, *pcurve.knots().last()?];
         let u_domain = [*support.u_knots().first()?, *support.u_knots().last()?];
         let v_domain = [*support.v_knots().first()?, *support.v_knots().last()?];
-        let (direction, at, free_domain, travel) = if agree(start.u, end.u, width(u_domain)) {
-            (
-                IsolineDirection::ConstantU,
-                start.u,
-                v_domain,
-                [start.v, end.v],
-            )
+        let (fixed, at, free_domain, travel) = if agree(start.u, end.u, width(u_domain)) {
+            (SurfaceParameterAxis::U, start.u, v_domain, [start.v, end.v])
         } else if agree(start.v, end.v, width(v_domain)) {
-            (
-                IsolineDirection::ConstantV,
-                start.v,
-                u_domain,
-                [start.u, end.u],
-            )
+            (SurfaceParameterAxis::V, start.v, u_domain, [start.u, end.u])
         } else {
             return None;
         };
@@ -2685,11 +2425,11 @@ fn surface_isoline_along(
             && agree(free_domain[0], domain[0], scale)
             && agree(free_domain[1], domain[1], scale))
         .then_some(())?;
-        Some((direction, at))
+        Some((fixed, at))
     })() else {
         return Ok(None);
     };
-    cadmpeg_ir::eval::nurbs_surface_isoline(admission, support, direction, at)
+    cadmpeg_ir::eval::nurbs_surface_isocurve(admission, support, fixed, at)
 }
 
 /// Span of a parameter domain.
@@ -3344,7 +3084,7 @@ fn decode_embedded_surface(
     position: &mut usize,
     int_width: RefWidth,
 ) -> Option<SurfaceGeometry> {
-    decode_embedded_surface_fields(bytes, position, int_width, false).map(|support| support.surface)
+    crate::nurbs::toks::read_payload(bytes, position, int_width, embedded_surface)
 }
 
 /// Decode one embedded analytic or spline support surface.
@@ -3471,30 +3211,6 @@ fn embedded_surface_fields(cur: &mut Cur<'_>, preserve_ranges: bool) -> Option<E
         surface,
         chart,
         ranges,
-    })
-}
-
-/// [`embedded_surface_with_ranges`] over the bytes at `position`, advanced
-/// past the support.
-pub(super) fn decode_embedded_surface_with_ranges(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-) -> Option<(SurfaceGeometry, [[Option<f64>; 2]; 2])> {
-    decode_embedded_surface_fields(bytes, position, int_width, true)
-        .map(|support| (support.surface, support.ranges))
-}
-
-/// [`embedded_surface_fields`] over the bytes at `position`, advanced past the
-/// support.
-fn decode_embedded_surface_fields(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-    preserve_ranges: bool,
-) -> Option<EmbeddedSupport> {
-    crate::nurbs::toks::read_payload(bytes, position, int_width, |cur| {
-        embedded_surface_fields(cur, preserve_ranges)
     })
 }
 

@@ -320,7 +320,7 @@ fn a_reversed_use_runs_the_pcurve_backward() {
 fn a_shift_moves_the_angles_by_whole_turns() {
     let edge = tilted_arc(5.0, 0.0, 1, [0.0, 1.0]);
     let mut projection = Projection::new(&edge, &cylinder(), 1e-9).expect("a projection");
-    projection.shift(-1.0);
+    projection.shift(-std::f64::consts::TAU);
     let [start, end] = projection.ends();
     assert!((start.u + TAU).abs() < 1e-12 && (end.u - 1.0 + TAU).abs() < 1e-12);
     let (u, v) = projection.hull();

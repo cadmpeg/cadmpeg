@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical bounds and the historical body index.
 
-use super::topology_cache::FaceBoundaries;
-use super::topology_rows::KeyedRows;
+use crate::history_records::face_points::FaceBoundaries;
+use crate::history_records::keyed_rows::KeyedRows;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 
 /// The keyed rows that decide the solidity and extent of one state's bodies.

@@ -12,7 +12,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FiniteVector3;
 use roxmltree::Node;
 
-use crate::facts::{codec_name, text_option};
+use crate::facts::codec_name;
 use crate::native::parse_bool;
 
 /// How a field of a record stores its value.
@@ -129,15 +129,15 @@ fn value(node: Node<'_, '_>, form: Form) -> Option<NativeOption> {
         Form::Text => None,
         Form::Vector => return vector(node),
         Form::Texts => {
-            return node
+            let texts = node
                 .children()
                 .filter(Node::is_element)
-                .map(|item| text_option(item.attribute("value").unwrap_or_default()))
-                .collect::<Option<Vec<_>>>()
-                .map(NativeOption::List);
+                .map(|item| NativeOption::text(item.attribute("value").unwrap_or_default()))
+                .collect();
+            return Some(NativeOption::List(texts));
         }
     };
-    typed.or_else(|| text_option(text))
+    typed.or_else(|| Some(NativeOption::text(text)))
 }
 
 fn vector(node: Node<'_, '_>) -> Option<NativeOption> {
@@ -147,7 +147,7 @@ fn vector(node: Node<'_, '_>) -> Option<NativeOption> {
         .zip(z)
         .and_then(|((x, y), z)| FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }))
         .map(NativeOption::Vector)
-        .or_else(|| text_option(&texts.join(" ")))
+        .or_else(|| Some(NativeOption::text(texts.join(" "))))
 }
 
 #[cfg(test)]

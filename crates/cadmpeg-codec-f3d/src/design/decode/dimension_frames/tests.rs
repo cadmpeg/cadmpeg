@@ -1186,7 +1186,7 @@ fn dimension_annotation_interval_of_zero_bytes_has_no_frames() {
         42,
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(STREAM, stored).unwrap();
     zip.write_all(&[0; 58]).unwrap();

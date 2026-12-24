@@ -281,6 +281,46 @@ fn the_state_index_gives_the_oldest_state_of_each_source_in_both_reference_width
     }
 }
 
+#[test]
+fn a_walk_gives_the_states_from_the_newest_to_the_oldest_that_it_is_asked_for() {
+    let width = RefWidth::Eight;
+    let bytes = carrier(width, Break::default());
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
+    let Framing::Framed(framed) = frame_chain(&ctx, &bytes, width).expect("frame") else {
+        panic!("the chain frames");
+    };
+    let Prepared::Ready(chain) = prepare(&ctx, &framed, &bytes, width, None).expect("prepare")
+    else {
+        panic!("the chain closes");
+    };
+    let Reading::Read(index) = index_chain(&chain, 44, MAX_STATE_SCAN_WORK) else {
+        panic!("the chain reads");
+    };
+    let closed = Closed::new(*chain, index);
+    let visited = |oldest| {
+        let mut states = Vec::new();
+        let walked = closed.walk_back_to(oldest, |state| {
+            states.push((state.ordinal, state.view.state_id));
+            Ok(())
+        });
+        assert_eq!(walked.expect("walk"), Walked::All);
+        states
+    };
+    assert_eq!(visited(0), [(2, 13), (1, 12), (0, 11)]);
+    assert_eq!(visited(1), [(2, 13), (1, 12)]);
+
+    let mut seen = 0;
+    let walked = closed.walk_back_to(0, |_| {
+        seen += 1;
+        Err(Cut::Bounded)
+    });
+    assert_eq!((walked.expect("walk"), seen), (Walked::Bounded, 1));
+    let refused = closed.walk_back_to(0, |_| Err(CodecError::malformed("a state").into()));
+    assert!(matches!(refused, Err(CodecError::Malformed(_))));
+}
+
 /// The fixture of [`carrier`] where the tag of source 6 leaves the middle
 /// state and an archived copy of it is live again in the oldest state.
 fn returning_tag_carrier(width: RefWidth) -> Vec<u8> {

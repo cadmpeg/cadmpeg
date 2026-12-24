@@ -31,7 +31,6 @@ mod layout;
 mod loss;
 mod mutation;
 mod native;
-mod parallel;
 mod persistence;
 mod placement;
 mod process;
@@ -42,8 +41,8 @@ mod writer;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, Product, View};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
@@ -52,16 +51,19 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded, FormatId};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::ids::UnknownId;
-use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::native::{NativeConvertError, NativeNamespace, NativeToken};
 use cadmpeg_ir::process::toolpath::ToolpathContent;
 use cadmpeg_ir::report::{
-    check::{Check, Finding},
+    check::{Check, Finding, RuleName},
     Severity as FindingSeverity,
 };
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::ContainerSummary;
 
 use native::EntryFacts as _;
+
+const NATIVE_RECORDS: RuleName = cadmpeg_ir::rule_name!("freecad/lib.native-records");
 
 /// The decode note of a `Geometry` decode, which keeps of the `fcstd` native
 /// records only those the model names.
@@ -162,64 +164,58 @@ fn validate_native(
     let Some(namespace) = ir.native.own(token) else {
         return Ok(Vec::new());
     };
-    macro_rules! arena {
-        ($read:expr) => {
-            match $read {
-                Ok(records) => records,
-                Err(cadmpeg_ir::native::NativeConvertError::Resource(error))
-                    if matches!(error, CodecError::ResourceLimit(_)) =>
-                {
-                    return Err(error)
-                }
-                Err(error) => {
-                    return Ok(vec![finding(Check::NativeLinks, error.to_string(), None)]);
-                }
-            }
-        };
+    match native_findings(ctx, namespace, ir) {
+        Ok(findings) => Ok(findings),
+        Err(error) => {
+            Ok(vec![error.into_finding(
+                NATIVE_RECORDS,
+                "FCStd native records are invalid",
+            )?])
+        }
     }
-    let objects = arena!(namespace.arena_as_for_decode::<native::ObjectRecord>(ctx, "objects"));
+}
+
+fn native_findings(
+    ctx: &DecodeContext<'_>,
+    namespace: &NativeNamespace,
+    ir: &CadIr,
+) -> Result<Vec<Finding>, NativeConvertError> {
+    let objects = namespace.arena_as_for_decode::<native::ObjectRecord>(ctx, "objects")?;
     if ir.scope() == DecodeDepth::Geometry.scope() {
-        arena!(native::entry_read::read_entries(ctx, namespace));
+        native::entry_read::read_entries(ctx, namespace)?;
         return Ok(object_findings(&objects));
     }
-    let properties =
-        arena!(namespace.arena_as_for_decode::<native::PropertyRecord>(ctx, "properties"));
-    let extensions =
-        arena!(namespace.arena_as_for_decode::<native::ExtensionRecord>(ctx, "extensions"));
-    let entries = arena!(native::entry_read::read_entries(ctx, namespace))
+    let properties = namespace.arena_as_for_decode::<native::PropertyRecord>(ctx, "properties")?;
+    let extensions = namespace.arena_as_for_decode::<native::ExtensionRecord>(ctx, "extensions")?;
+    let entries = native::entry_read::read_entries(ctx, namespace)?
         .into_iter()
         .map(|(entry, _)| entry)
         .collect::<Vec<_>>();
-    let physical =
-        arena!(namespace.arena_as_for_decode::<native::ArchiveSpan>(ctx, "physical_ledger"));
-    let logical =
-        arena!(namespace.arena_as_for_decode::<native::LogicalSpan>(ctx, "logical_ledger"));
+    let physical = namespace.arena_as_for_decode::<native::ArchiveSpan>(ctx, "physical_ledger")?;
+    let logical = namespace.arena_as_for_decode::<native::LogicalSpan>(ctx, "logical_ledger")?;
     let coverage_records =
-        arena!(namespace.arena_as_for_decode::<native::ByteCoverageRecord>(ctx, "byte_coverage"));
+        namespace.arena_as_for_decode::<native::ByteCoverageRecord>(ctx, "byte_coverage")?;
     let mut string_table_records =
-        arena!(namespace.arena_as_for_decode::<native::StringTableRecord>(ctx, "string_tables"));
+        namespace.arena_as_for_decode::<native::StringTableRecord>(ctx, "string_tables")?;
     string_table_records.sort_by_key(|left| left.index);
-    let string_tables = arena!(native::StringTables::try_from(string_table_records));
+    let string_tables = native::StringTables::try_from(string_table_records)?;
     let string_tables = string_tables.as_slice();
-    let element_maps =
-        arena!(namespace
-            .arena_as_for_decode::<native::element_map::ElementMapRecord>(ctx, "element_maps"));
-    let gui_providers =
-        arena!(namespace
-            .arena_as_for_decode::<native::GuiViewProviderRecord>(ctx, "gui_view_providers"));
+    let element_maps = namespace
+        .arena_as_for_decode::<native::element_map::ElementMapRecord>(ctx, "element_maps")?;
+    let gui_providers = namespace
+        .arena_as_for_decode::<native::GuiViewProviderRecord>(ctx, "gui_view_providers")?;
     let gui_documents =
-        arena!(namespace.arena_as_for_decode::<native::GuiDocumentRecord>(ctx, "gui_documents"));
+        namespace.arena_as_for_decode::<native::GuiDocumentRecord>(ctx, "gui_documents")?;
     let gui_properties =
-        arena!(namespace.arena_as_for_decode::<native::GuiPropertyRecord>(ctx, "gui_properties"));
+        namespace.arena_as_for_decode::<native::GuiPropertyRecord>(ctx, "gui_properties")?;
     let product_nodes =
-        arena!(namespace.arena_as_for_decode::<native::ProductNodeRecord>(ctx, "product_nodes"));
-    let joints = arena!(namespace.arena_as_for_decode::<native::joint::JointRecord>(ctx, "joints"));
-    let drawings = arena!(namespace.arena_as_for_decode::<native::DrawingRecord>(ctx, "drawings"));
-    let annotations = arena!(
-        namespace.arena_as_for_decode::<native::SemanticAnnotationRecord>(ctx, "annotations")
-    );
+        namespace.arena_as_for_decode::<native::ProductNodeRecord>(ctx, "product_nodes")?;
+    let joints = namespace.arena_as_for_decode::<native::joint::JointRecord>(ctx, "joints")?;
+    let drawings = namespace.arena_as_for_decode::<native::DrawingRecord>(ctx, "drawings")?;
+    let annotations =
+        namespace.arena_as_for_decode::<native::SemanticAnnotationRecord>(ctx, "annotations")?;
     let attachments =
-        arena!(namespace.arena_as_for_decode::<native::AttachmentRecord>(ctx, "attachments"));
+        namespace.arena_as_for_decode::<native::AttachmentRecord>(ctx, "attachments")?;
     let mut findings = object_findings(&objects);
     let object_ids = objects
         .iter()
@@ -249,15 +245,7 @@ fn validate_native(
         .map(|object| (object.id().as_str(), object))
         .collect::<HashMap<_, _>>();
     let applications_match =
-        match application::matches_native(ctx, namespace, &objects, &properties, &entries) {
-            Ok(matches) => matches,
-            Err(cadmpeg_ir::native::NativeConvertError::Resource(CodecError::ResourceLimit(
-                limit,
-            ))) => {
-                return Err(CodecError::ResourceLimit(limit));
-            }
-            Err(error) => return Ok(vec![finding(Check::NativeLinks, error.to_string(), None)]),
-        };
+        application::matches_native(ctx, namespace, &objects, &properties, &entries)?;
     if !applications_match {
         findings.push(finding(
             Check::PayloadIntegrity,
@@ -776,7 +764,7 @@ fn finding(check: Check, message: impl Into<String>, entity: Option<String>) -> 
     Finding {
         related: Vec::new(),
         check,
-        rule: cadmpeg_ir::rule_name!("freecad/lib.native-records"),
+        rule: NATIVE_RECORDS,
         severity: FindingSeverity::Error,
         message: message.into(),
         entity,
@@ -837,22 +825,13 @@ impl CodecBackend for FcstdCodec {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         prefix: cadmpeg_core::decode::View<'_>,
     ) -> Result<Confidence, cadmpeg_core::CodecError> {
-        let prefix = prefix.window();
-        if !prefix.starts_with(b"PK\x03\x04") {
-            if cadmpeg_container::ArchiveSnapshot::footer_lists(ctx, prefix, |name| {
-                name == "Document.xml"
-            })? {
-                return Ok(Confidence::Medium);
-            }
-            return Ok(Confidence::No);
-        }
-        if container::has_document_markers(ctx, prefix)? {
-            Ok(Confidence::High)
-        } else if contains(prefix, b"Document.xml") {
-            Ok(Confidence::Medium)
-        } else {
-            Ok(Confidence::Low)
-        }
+        container::confidence(ctx, prefix.window())
+    }
+
+    fn is_package(members: &[&str]) -> bool {
+        members
+            .iter()
+            .any(|name| container::is_document_member(name))
     }
 
     fn inspect_impl(
@@ -1411,15 +1390,18 @@ impl CodecBackend for FcstdCodec {
                 );
             }
             drop(topology_occurrences);
-            for part in element_maps_given_up {
-                scan.losses
-                    .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-            }
-            if let Some(part) = gui_graph.given_up.take() {
-                gui_graph
-                    .losses
-                    .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-            }
+            scan.losses.extend(GivenUpPart::commit_all(
+                element_maps_given_up,
+                ctx,
+                &mut ir,
+                &mut source_fidelity,
+            )?);
+            gui_graph.losses.extend(GivenUpPart::commit_all(
+                gui_graph.given_up.take(),
+                ctx,
+                &mut ir,
+                &mut source_fidelity,
+            )?);
             gui_losses = std::mem::take(&mut gui_graph.losses);
             ctx.admit_entities(
                 cadmpeg_core::decode::u64_from_index(ir.entity_count()),
@@ -1454,7 +1436,7 @@ impl CodecBackend for FcstdCodec {
                         entry.add_reference(owner)?;
                     }
                 }
-                native.set_arena_forked(ctx, "entries", &archived, 1)?;
+                native.set_arena_forked(ctx, Schedule::default(), "entries", &archived, 1)?;
                 native.set_arena(ctx, "gui_documents", &gui_graph.documents)?;
                 native.set_arena(ctx, "gui_view_providers", &gui_graph.providers)?;
                 native.set_arena(ctx, "gui_properties", &gui_graph.properties)?;

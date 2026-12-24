@@ -5442,7 +5442,9 @@
     "codec_digests": {},
     "content_digest": "8019b14d882ca1a146e530c4ef1ae98a7830bacf49b561409eb153825b28f14b",
     "decode_digest": "a77d718d911a05cf8911a331ba59c05118d1d065a41df9ff8a8a87d479b2fb25",
-    "file_digests": {},
+    "file_digests": {
+      "alibre:xref:product-definition#m0": "c29e5781a594201b8ed4eec4768f6a99489d66891d4c02eb6428476c020f6f73"
+    },
     "retained_records": {},
     "unrepresented": []
   }

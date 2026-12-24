@@ -41,10 +41,10 @@ const ATTRIBUTE_PARAMS: &str = "parameter_records";
 
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
     let source = Source::open(ctx, root)?;
-    let classification = source.classify();
+    let (matched, dialect_loss) = source.classify();
     let audit = source.audit_blobs(ctx)?;
     let mut losses = source.opening_losses();
-    losses.extend(classification.loss());
+    losses.extend(dialect_loss);
     losses.extend(audit.losses);
     // An earlier format is upgraded to the current one before its history
     // decodes; a document whose format tag is not a design format keeps its
@@ -86,7 +86,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         )),
     }
     let mut ir = CadIr::decoded(SourceMeta::classified(
-        DialectLayers::of(classification.into_matched()),
+        DialectLayers::of(matched),
         attributes,
     ));
     let mut annotations = Annotations::default();
@@ -160,10 +160,6 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                     Vec::new(),
                 )],
             )?;
-            source_fidelity.codec_digests.insert(
-                cadmpeg_core::nonblank_const!(crate::writer::DOCUMENT_DIGEST),
-                crate::writer::document_digest(ctx, &ir)?,
-            );
         }
     }
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));

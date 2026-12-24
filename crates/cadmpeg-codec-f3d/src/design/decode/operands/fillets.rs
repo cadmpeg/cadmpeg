@@ -339,12 +339,8 @@ pub(crate) fn decode_fillet_radius_groups(
             asymmetric_offsets("EdgeOffset1"),
             asymmetric_offsets("EdgeOffset2"),
         );
-        if owned_parameters.len() == 3 {
-            if let ([offset_one], [offset_two], [weight]) = (
-                offset_one.as_slice(),
-                offset_two.as_slice(),
-                weights.as_slice(),
-            ) {
+        if weights.len() <= 1 && owned_parameters.len() == 2 + weights.len() {
+            if let ([offset_one], [offset_two]) = (offset_one.as_slice(), offset_two.as_slice()) {
                 push_fillet_radius_group(
                     &mut out,
                     stream,
@@ -354,7 +350,7 @@ pub(crate) fn decode_fillet_radius_groups(
                         offset_one_parameter_record_index: *offset_one,
                         offset_two_parameter_record_index: *offset_two,
                     },
-                    Some(weight.record_index),
+                    weights.first().map(|parameter| parameter.record_index),
                 );
                 continue;
             }

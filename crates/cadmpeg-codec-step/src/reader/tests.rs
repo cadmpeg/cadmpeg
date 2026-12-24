@@ -283,8 +283,8 @@ fn byte_accounting_reads_past_a_record_with_metadata_only_literals() {
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(input, &arena, &policy)
         .expect("context");
     for record in exchange.records().values() {
-        let mut lexer = crate::lex::Lexer::new(input, &ctx);
-        lexer.set_literal_admission(crate::lex::LiteralAdmission::Metadata);
+        let mut lexer = crate::parse::exchange_lexer(input, &ctx);
+        lexer.set_literal_admission(cadmpeg_ir::part21::lex::LiteralAdmission::Metadata);
         lexer.seek(record.span.start);
         let mut end = record.span.start;
         while end < record.span.end {

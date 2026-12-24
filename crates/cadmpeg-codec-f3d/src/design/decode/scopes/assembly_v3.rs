@@ -3,13 +3,14 @@
 
 pub(super) mod separate_joint;
 
-use super::assembly_operand_paths::{exact_assembly_operand_paths, StreamTypes};
+use super::assembly_operand_paths::exact_assembly_operand_paths;
 use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
 use crate::bytes::{local_reference_target, lp_ascii_filtered_view};
 use crate::design::assembly::{
     path_has_wrapper_gap, variable_reference_assembly_generation, AssemblyScopeGeneration,
 };
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
+use crate::design::decode::meta::StreamTypes;
 use crate::ids::native_stream;
 use crate::layout::assembly_version_five_scope as five;
 use crate::layout::assembly_version_four_connector_prefix as four_connector;

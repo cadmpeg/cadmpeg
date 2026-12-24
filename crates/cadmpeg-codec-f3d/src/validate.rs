@@ -12,6 +12,7 @@
 use crate::{history, ids, native, records};
 use assembly::{validate_component_occurrences, validate_joint_activations};
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
@@ -515,18 +516,13 @@ pub(crate) fn validate_native_with_source(
         native::F3dNative::load_with_options(decode, namespace, may_omit_arenas)
             .map(|native| (native, Vec::new()))
     };
-    let (native, skipped) = match loaded.map_err(CodecError::from) {
+    let (native, skipped) = match loaded {
         Ok(native) => native,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok(vec![Finding {
-                rule: cadmpeg_ir::rule_name!("f3d/validate.fusion-native-namespace-does-not-match"),
-                related: Vec::new(),
-                check: Check::NativeLinks,
-                severity: Severity::Error,
-                message: "Fusion native namespace does not match the expected arena shape".into(),
-                entity: None,
-            }]);
+        Err(error) => {
+            return Ok(vec![error.into_finding(
+                cadmpeg_ir::rule_name!("f3d/validate.fusion-native-namespace-does-not-match"),
+                "Fusion native namespace does not match the expected arena shape",
+            )?]);
         }
     };
     let mut findings = validate_loaded(decode, token, ir, &native, compacted_with_source)?;
@@ -827,31 +823,18 @@ fn validate_loaded(
     if !compacted_with_source {
         groups.extend_from_slice(full_only_groups);
     }
-    let workers = cadmpeg_core::parallelism();
-    let mut done = 0;
-    if !ir.fragment && workers > 1 {
-        let indexes = &ctx.indexes;
-        let results = decode.fork_each(workers, &groups, |local, group| {
-            let ctx = Ctx {
-                decode: local,
-                token,
-                indexes: std::sync::Arc::clone(indexes),
-            };
-            let mut findings = Vec::new();
-            group(&ctx, &mut findings).ok()?;
-            Some(findings)
-        });
-        for result in results {
-            if !decode.commit_fork(&result) {
-                break;
-            }
-            findings.extend(result.value);
-            done += 1;
-        }
-    }
-    for group in &groups[done..] {
+    let schedule = Schedule::at_once(cadmpeg_core::parallelism()).when(!ir.fragment);
+    let found = decode.try_map_ordered_with(schedule, &groups, |decode, group| {
+        let ctx = Ctx {
+            decode,
+            token,
+            indexes: std::sync::Arc::clone(&ctx.indexes),
+        };
+        let mut findings = Vec::new();
         group(&ctx, &mut findings)?;
-    }
+        Ok::<_, CodecError>(findings)
+    })?;
+    findings.extend(found.into_iter().flatten());
     Ok(findings)
 }
 

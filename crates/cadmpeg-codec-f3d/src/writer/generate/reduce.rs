@@ -53,6 +53,7 @@ use cadmpeg_ir::units::binding_allowance;
 use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
+use crate::design_v11::configurations::rebase::rebased_features;
 use crate::loss::F3dLossCode;
 
 use super::design::{Culprit, RecordFailure};
@@ -440,9 +441,7 @@ impl<'a> Reduction<'a> {
     /// Design record is, the document holds the scope, and no fallback has
     /// dropped it.
     pub(super) fn writes_neutral_design(&self) -> bool {
-        !self.writes_design()
-            && !self.neutral_dropped
-            && super::design::root_scope(&self.ir).is_some()
+        !self.writes_design() && !self.neutral_dropped && self.ir.root_scope().is_some()
     }
 
     /// Whether a fallback dropped the root definition's design scope.
@@ -1593,6 +1592,16 @@ impl<'a> Reduction<'a> {
         }
     }
 
+    /// Write no native Design record from here on. A native Design states
+    /// the features of the state it stores; the Design stream written from
+    /// the neutral records stores the state of the active row (f3d.md §1.2).
+    fn leave_native_design(&mut self) {
+        self.design_dropped = true;
+        if let Some(rebased) = rebased_features(&self.ir) {
+            self.ir = Cow::Owned(rebased);
+        }
+    }
+
     /// W1 for the Design stream: drop every native record the B-rep stream is
     /// not written from. The neutral records written only from them go too.
     fn drop_native_design(&mut self, reason: &str) -> bool {
@@ -1613,14 +1622,13 @@ impl<'a> Reduction<'a> {
             self.regenerated_parameters.extend(records);
         }
         let rewritten = self.remove_native_arenas(|arena| regenerated.contains(&arena));
-        let configurations = !self.neutral_dropped && super::design::root_scope(&self.ir).is_some();
+        let configurations = !self.neutral_dropped && self.ir.root_scope().is_some();
         let dropped = self.remove_native_arenas(|arena| {
             !(BREP_ARENAS.contains(&arena) || configurations && arena == "design_configurations")
         });
         let progressed = !dropped.is_empty() || !rewritten.is_empty();
-
-        self.design_dropped |= progressed;
         if progressed {
+            self.leave_native_design();
             for arena in regenerated {
                 self.native
                     .arena("f3d", arena, NativeDisposition::Regenerated);
@@ -1692,7 +1700,7 @@ impl<'a> Reduction<'a> {
     /// scope arenas when it writes the root definition's design scope.
     fn neutral_regenerated_arenas(&self) -> Vec<&'static str> {
         let mut arenas = NEUTRAL_DESIGN_ARENAS.to_vec();
-        if !self.neutral_dropped && super::design::root_scope(&self.ir).is_some() {
+        if !self.neutral_dropped && self.ir.root_scope().is_some() {
             arenas.extend(NEUTRAL_SCOPE_ARENAS);
         }
         arenas
@@ -1794,7 +1802,7 @@ impl<'a> Reduction<'a> {
         self.drop_design_stream(&format!(
             "of the Design stream, because the generator writes the design's timeline, rolled back before {first}, from its neutral records in the {form} form"
         ));
-        self.design_dropped = true;
+        self.leave_native_design();
     }
 
     fn write_sketches_beside_empty_native(&mut self) {
@@ -1805,10 +1813,10 @@ impl<'a> Reduction<'a> {
             .is_some_and(|namespace| namespace.arenas().values().all(Vec::is_empty));
         if self.writes_design()
             && empty
-            && super::design::root_scope(&self.ir).is_some()
+            && self.ir.root_scope().is_some()
             && (!self.ir.design.sketches.is_empty() || !self.ir.design.spatial_sketches.is_empty())
         {
-            self.design_dropped = true;
+            self.leave_native_design();
         }
     }
 
@@ -1818,7 +1826,9 @@ impl<'a> Reduction<'a> {
         if !self.writes_design() || !super::design::states_timeline(&self.ir) {
             return;
         }
-        let timeline = super::design::plan(&self.ir, self.missing_states, &self.fallback)
+        let rebased = rebased_features(&self.ir);
+        let ir = rebased.as_ref().unwrap_or(&self.ir);
+        let timeline = super::design::plan(ir, self.missing_states, &self.fallback)
             .ok()
             .flatten()
             .is_some_and(|plan| plan.writes_timeline() || plan.writes_features());
@@ -1869,9 +1879,10 @@ impl<'a> Reduction<'a> {
     /// fallback ends its run at a feature that `earlier` does not: the
     /// bodies outside that state are not written.
     fn hold(&mut self, earlier: &super::design::Fallback) -> Result<(), CodecError> {
-        let Some(scope) = super::design::root_scope_at(&self.ir) else {
+        let Some(scope) = self.ir.root_scope() else {
             return Ok(());
         };
+        let definition = scope.definition.clone();
         let Some(held) = super::design::held_state(
             &self.ir,
             scope,
@@ -1902,7 +1913,16 @@ impl<'a> Reduction<'a> {
             .iter()
             .map(|body| body.as_str().to_owned())
             .collect::<Vec<_>>();
-        self.ir.to_mut().design.scopes[scope].current = vec![held.state];
+        if let Some(scope) = self
+            .ir
+            .to_mut()
+            .design
+            .scopes
+            .iter_mut()
+            .find(|scope| scope.definition == definition)
+        {
+            scope.current = vec![held.state];
+        }
         let kept = kept.iter().map(String::as_str).collect();
         self.retain_reporting_bodies(&kept, &dropped, &reason)
     }
@@ -1943,17 +1963,17 @@ impl<'a> Reduction<'a> {
         if self.ir.native.own(self.token).is_none() {
             return false;
         }
-        let configurations = !self.neutral_dropped && super::design::root_scope(&self.ir).is_some();
+        let configurations = !self.neutral_dropped && self.ir.root_scope().is_some();
         if configurations {
             let dropped = self.remove_native_arenas(|arena| arena != "design_configurations");
             if dropped.is_empty() {
                 return false;
             }
-            self.design_dropped = true;
+            self.leave_native_design();
             self.native.drop_records("f3d", &format!("because the source-less generator cannot write the document with them ({reason})"), dropped);
             return true;
         }
-        self.design_dropped = true;
+        self.leave_native_design();
         let namespace = self
             .ir
             .to_mut()
@@ -2390,7 +2410,7 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
 /// every curve the source reads from one sketch that the writer writes with
 /// `fallback`, each with the native record of that sketch.
 fn stored_sketch_shapes(ir: &CadIr, fallback: &super::design::Fallback) -> Vec<(String, String)> {
-    let Some(scope) = super::design::root_scope(ir) else {
+    let Some(scope) = ir.root_scope() else {
         return Vec::new();
     };
     let geometry = &ir.geometry;
@@ -2477,21 +2497,10 @@ fn split_shells(geometry: &mut cadmpeg_ir::document::Topology, shells: &BTreeSet
 /// A hyphenated GUID allocated from `id`: the first 16 bytes of its SHA-256.
 fn allocated_guid(id: &str) -> String {
     use sha2::Digest as _;
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let digest = sha2::Sha256::digest(id.as_bytes());
-    let hex = digest[..16]
-        .iter()
-        .flat_map(|byte| [byte >> 4, byte & 0x0f])
-        .map(|nibble| char::from(DIGITS[usize::from(nibble)]))
-        .collect::<String>();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    )
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    cadmpeg_core::text::guid_text(bytes)
 }
 
 fn mentions(value: &Value, removed: &BTreeSet<String>) -> bool {

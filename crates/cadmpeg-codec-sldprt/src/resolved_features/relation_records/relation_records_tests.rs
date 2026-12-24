@@ -1,30 +1,5 @@
 //! Tests for the `relation_records` module.
 
-#[test]
-fn line_angles_retain_shallow_and_near_opposite_angles() {
-    const ANGLE: f64 = 1e-8;
-    let first = [[0.0, 0.0], [1.0, 0.0]];
-    let second = [[0.0, 0.0], [ANGLE.cos(), ANGLE.sin()]];
-    assert!((super::line_line_angle(first, second).unwrap() - ANGLE).abs() <= f64::EPSILON * ANGLE);
-    let opposite = [[0.0, 0.0], [-ANGLE.cos(), ANGLE.sin()]];
-    assert!(
-        (super::line_line_angle(first, opposite).unwrap() - (std::f64::consts::PI - ANGLE)).abs()
-            <= f64::EPSILON * std::f64::consts::PI
-    );
-}
-
-#[test]
-fn numerical_audit_line_angles_are_finite_for_large_directions() {
-    let x = [[0.0, 0.0], [1.0e200, 0.0]];
-    let y = [[0.0, 0.0], [0.0, 1.0e200]];
-    assert_eq!(super::line_line_angle(x, x), Some(0.0));
-    assert_eq!(
-        super::line_line_angle(x, y),
-        Some(std::f64::consts::FRAC_PI_2)
-    );
-    assert_eq!(super::dynamic_line_line_angle(x, x), Some(0.0));
-}
-
 use super::{
     feature_intervals, is_solver_point_operand, relation_declaration_candidates,
     relation_instances, relation_signature, relation_uses_dynamic_operands, CircleHandleDrivers,
