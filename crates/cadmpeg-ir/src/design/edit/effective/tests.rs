@@ -11,12 +11,13 @@ use crate::design::configuration::{
     OccurrenceOverride, Overrides,
 };
 use crate::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
+use crate::design::dimension::Dimension;
 use crate::design::evaluation::{CurrentState, EvaluationStatus};
-use crate::design::feature::FeatureOperation;
+use crate::design::feature::{FeatureOperation, OperationFamily};
 use crate::design::ids::ConfigurationId;
 use crate::design::ops::assembly::{Place, PlaceSet};
 use crate::design::ops::body::{Combine, NewComponent};
-use crate::design::options::NativeOptions;
+use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::refs::ConfigurationRef;
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::design::scope::{DesignScope, OccurrenceDesign};
@@ -1311,6 +1312,34 @@ fn a_later_placement_creates_nothing() {
     }));
     let document = with_history(vec![place(1), set], containers());
     assert_eq!(absent(&document), [occurrence(2), occurrence(3)]);
+}
+
+#[test]
+fn a_cut_and_paste_creates_nothing() {
+    let cut = |key| {
+        let FeatureOperation::Place(mut cut) = place(key) else {
+            panic!("expected a placement")
+        };
+        cut.source_settings.insert(
+            crate::codec_name!("f3d:item_kind"),
+            NativeOption::Text(Dimension::Literal(NonBlankString::new("CutPaste").unwrap())),
+        );
+        FeatureOperation::Place(cut)
+    };
+    let absent_before = |operations, key| {
+        let containers = vec![ordered(
+            1,
+            vec![member(1), member(2)],
+            Some(Rollback::Before(member(key))),
+        )];
+        absent(&with_history(operations, containers))
+    };
+    // The creating feature is not stated.
+    let native = || FeatureOperation::unresolved(OperationFamily::Place);
+    assert!(absent_before(vec![native(), cut(1)], 2).is_empty());
+    assert!(absent_before(vec![native(), cut(1)], 1).is_empty());
+    assert!(absent_before(vec![place(1), cut(1)], 2).is_empty());
+    assert_eq!(absent_before(vec![place(1), cut(1)], 1), [occurrence(1)]);
 }
 
 #[test]

@@ -25,6 +25,7 @@ use super::records::Records;
 use crate::design::features::{composed_name_loss, stored_name};
 use crate::ids::native_stream;
 use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
+use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::design::construction::{kinds, Construction, PostStep};
 use cadmpeg_ir::design::ops::assembly::PlacementBase;
 
@@ -245,6 +246,13 @@ pub(super) fn creations(
             }
         }
     }
+    unbind_first_moves(
+        containers,
+        &by_feature,
+        &scopes,
+        |id| candidates.get(id).map(|(_, _, _, occurrence)| occurrence),
+        &mut moves,
+    );
     drop(by_feature);
     for feature in features {
         let Some((_, group, _, occurrence)) = candidates.get(&feature.id) else {
@@ -266,6 +274,54 @@ pub(super) fn creations(
         feature.native_ref = cadmpeg_ir::native::native_record_id(group.id.clone());
     }
     moves
+}
+
+/// Removes each binding of a `CutPaste` after the rollback whose occurrence no
+/// earlier member names. The item that creates the occurrence is then not
+/// read, and the first `Place` that names an occurrence states that it creates
+/// it (§6.7).
+fn unbind_first_moves<'a>(
+    containers: &[Container],
+    features: &HashMap<&FeatureId, &Feature>,
+    scopes: &HashMap<&str, &'a DesignParameterScope>,
+    created: impl Fn(&FeatureId) -> Option<&'a OccurrenceId>,
+    moves: &mut HashMap<FeatureId, OccurrenceId>,
+) {
+    for container in containers {
+        let Container::Ordered {
+            members,
+            rollback: Some(rollback),
+            ..
+        } = container
+        else {
+            continue;
+        };
+        let Some(built) = rollback.built(members).map(<[Member]>::len) else {
+            continue;
+        };
+        let mut named = HashSet::new();
+        for (at, member) in members.iter().enumerate() {
+            let Member::Feature(id) = member else {
+                continue;
+            };
+            named.extend(created(id).cloned());
+            let placed = features
+                .get(id)
+                .and_then(|feature| scopes.get(feature.native_ref.as_ref()?.as_str()))
+                .and_then(|scope| scope.placed_occurrences.as_ref());
+            if let Some(placed) = placed {
+                named.extend(placed.occurrences.iter().cloned());
+            }
+            let Some(moved) = moves.get(id) else {
+                continue;
+            };
+            if at < built || named.contains(moved) {
+                named.insert(moved.clone());
+            } else {
+                moves.remove(id);
+            }
+        }
+    }
 }
 
 /// Give each item that pastes or cuts one occurrence the name that Fusion

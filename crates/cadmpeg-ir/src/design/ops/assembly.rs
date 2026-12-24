@@ -23,9 +23,11 @@ use serde::{Deserialize, Serialize};
 use super::body::ScaleFactors;
 use super::shared::{Joint, PatternLayout};
 use crate::design::construction::{kinds, Construction};
-use crate::design::feature::FeatureOperation;
+use crate::design::dimension::Dimension;
+use crate::design::feature::{Feature, FeatureOperation};
+use crate::design::ids::FeatureId;
 use crate::design::names::InstanceIndex;
-use crate::design::options::NativeOptions;
+use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::selection::{OccurrencePath, OrderedSelection, SetSelection};
 use crate::ids::OccurrenceId;
 
@@ -71,6 +73,52 @@ pub(crate) fn named_occurrences(
         }
         _ => None,
     }
+}
+
+/// Whether the operation moves an occurrence that exists before it: a Fusion
+/// cut-and-paste, which its item kind names (§6.7).
+fn moves(operation: &FeatureOperation) -> bool {
+    let FeatureOperation::Place(place) = operation else {
+        return false;
+    };
+    matches!(
+        place.source_settings.get(&crate::codec_name!("f3d:item_kind")),
+        Some(NativeOption::Text(Dimension::Literal(kind))) if kind.as_str() == "CutPaste"
+    )
+}
+
+/// The features that create each occurrence (§6.7, Existence): of the
+/// features that name it, those of the first [`Namer`]. The first `Placement`
+/// in order creates the occurrence, so it exists where any of them is built.
+/// A cut-and-paste creates nothing. An occurrence that no other feature names
+/// is absent.
+pub(crate) fn creating_features(features: &[Feature]) -> BTreeMap<&OccurrenceId, Vec<&FeatureId>> {
+    let mut named: BTreeMap<&OccurrenceId, (Namer, Vec<&FeatureId>)> = BTreeMap::new();
+    for feature in features {
+        let operation = &feature.definition.operation;
+        if moves(operation) {
+            continue;
+        }
+        let Some((namer, occurrences)) = named_occurrences(operation) else {
+            continue;
+        };
+        for occurrence in occurrences {
+            let (creating, ids) = named
+                .entry(occurrence)
+                .or_insert_with(|| (namer, Vec::new()));
+            if namer < *creating {
+                *creating = namer;
+                ids.clear();
+            }
+            if namer == *creating {
+                ids.push(&feature.id);
+            }
+        }
+    }
+    named
+        .into_iter()
+        .map(|(occurrence, (_, ids))| (occurrence, ids))
+        .collect()
 }
 
 /// The placement of one occurrence, where the source orders a component's

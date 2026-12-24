@@ -10,7 +10,7 @@ use super::{
 use crate::design::container::Container;
 use crate::design::evaluation::StateBase;
 use crate::design::ids::{ContainerId, EvaluationId, FeatureId, ParameterId};
-use crate::design::ops::assembly::{named_occurrences, Namer};
+use crate::design::ops::assembly::creating_features;
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::document::Design;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
@@ -115,8 +115,9 @@ impl CadIr {
     /// The occurrences that do not exist in the document's current state: the
     /// rollback of a container excludes the feature that creates them (§6.7,
     /// Existence). An unstated rollback excludes no feature. An occurrence
-    /// that no feature creates, or that a member of an unordered container
-    /// creates, exists.
+    /// that no stated feature creates, or that a member of an unordered
+    /// container creates, exists: a cut-and-paste moves an occurrence and
+    /// creates none.
     #[must_use]
     pub fn rolled_back_occurrences(&self) -> BTreeSet<&OccurrenceId> {
         let cutoffs = rollback_cutoffs(&self.design);
@@ -129,33 +130,19 @@ impl CadIr {
             return BTreeSet::new();
         }
         let history = History::new(&self.design);
-        // How the creating feature names each occurrence, and whether one that
-        // names it so is built.
-        let mut created: BTreeMap<&OccurrenceId, (Namer, bool)> = BTreeMap::new();
-        for feature in &self.design.features {
-            let Some((namer, occurrences)) = named_occurrences(&feature.definition.operation)
-            else {
-                continue;
-            };
-            let built = history
-                .path(&Member::Feature(feature.id.clone()))
+        let built = |feature: &FeatureId| {
+            history
+                .path(&Member::Feature(feature.clone()))
                 .is_none_or(|path| {
                     path.last()
                         .is_some_and(|step| step.order == ContainerOrder::Unordered)
                         || !rolled_back(path, &cutoffs)
-                });
-            for occurrence in occurrences {
-                let (creating, exists) = created.entry(occurrence).or_insert((namer, built));
-                if namer < *creating {
-                    (*creating, *exists) = (namer, built);
-                } else if namer == *creating {
-                    *exists |= built;
-                }
-            }
-        }
-        created
+                })
+        };
+        creating_features(&self.design.features)
             .into_iter()
-            .filter_map(|(occurrence, (_, exists))| (!exists).then_some(occurrence))
+            .filter(|(_, creating)| !creating.iter().any(|feature| built(feature)))
+            .map(|(occurrence, _)| occurrence)
             .collect()
     }
 }
