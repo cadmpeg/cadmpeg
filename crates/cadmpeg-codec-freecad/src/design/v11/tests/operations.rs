@@ -85,7 +85,7 @@ fn native_features_keep_their_values_and_charge_an_unheld_support() {
     assert!(!base.contains_key("fcstd:Unsupported"));
     assert_eq!(
         json::to_value(&base["fcstd:Axis"]).unwrap(),
-        json::json!({"kind": "vector", "value": {"x": 0.0, "y": 0.0, "z": 2.0}})
+        cadmpeg_core::json!({"kind": "vector", "value": {"x": 0.0, "y": 0.0, "z": 2.0}})
     );
     let cut = |count| NativeOption::Integer(Dimension::Literal(count));
     assert_eq!(base["fcstd:Cuts"], NativeOption::List(vec![cut(3), cut(5)]));
