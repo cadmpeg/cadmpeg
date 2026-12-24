@@ -1058,7 +1058,6 @@ fn drop_pre_state_records(records: &mut Records) {
     records.design_face_source_groups = Vec::new();
     records.design_profile_curve_selections = Vec::new();
     records.design_fillet_radius_groups = Vec::new();
-    records.design_surface_trim_operations = Vec::new();
     records.design_placement_constructions = Vec::new();
     records.design_sketch_placements = Vec::new();
     records.sketch_curve_identities = Vec::new();

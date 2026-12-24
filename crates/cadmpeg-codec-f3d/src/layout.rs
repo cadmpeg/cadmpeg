@@ -11939,6 +11939,36 @@ pub(crate) mod path_pattern_start {
     pub(crate) const START_PARAMETER: usize = 25;
 }
 
+/// Byte offsets for the `surface_trim_scope_header` record.
+///
+/// Spec §3.1. Record length 21 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed header.
+/// ```
+pub(crate) mod surface_trim_scope_header {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 21;
+    /// Offset of `zero_run` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `property_flag` (`u8`). Spec §3.1.
+    pub(crate) const PROPERTY_FLAG: usize = 20;
+}
+
+/// Byte offsets for the `surface_trim_piece_list_prefix` record.
+///
+/// Spec §3.1. Record length 25 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed header. The marked recipe references follow the prefix.
+/// ```
+pub(crate) mod surface_trim_piece_list_prefix {
+    /// Offset of `zero_run` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `piece_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const PIECE_COUNT: usize = 21;
+}
+
 /// Byte offsets for the `surface_trim_cell_table_prefix` record.
 ///
 /// Spec §3.1. Record length 25 B.

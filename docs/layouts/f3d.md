@@ -13243,6 +13243,39 @@ Unstated regions:
 - `58..66` (8 B): The specification states no field in this range.
 - `70..197` (127 B): The specification states no field in this range.
 
+## `surface_trim_scope_header`
+
+Spec §3.1 · layout: byte offsets · size: 21 B
+
+Offsets are relative to the primary indexed header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/surface_trim.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | nine zero bytes at offsets 11 through 19 after the scope's indexed header |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 after the scope's indexed header |
+| 20 | 1 | `property_flag` | `u8` | little | spec | a presence byte at offset 20 of the scope |
+
+## `surface_trim_piece_list_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 25 B
+
+Offsets are relative to the primary indexed header. The marked recipe references follow the prefix.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/surface_trim.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | ten zero bytes at offset 11 of the list |
+| 21 | 4 | `piece_count` | `u32` | little | spec | the u32 number of its pieces at offset 21 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
+
 ## `surface_trim_cell_table_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 25 B
