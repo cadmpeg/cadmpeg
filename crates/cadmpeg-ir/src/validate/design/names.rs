@@ -25,10 +25,12 @@ use crate::design::ops::shared::{
 };
 use crate::design::options::SymmetricMeasure;
 use crate::design::refs::{EntityRef, Evaluated};
-use crate::design::selection::{PickTarget, Picks};
+use crate::design::selection::{OrderedSelection, PickTarget, Picks};
 use crate::report::check::Finding;
 
 use super::index::{DesignIndex, StateAt};
+use super::ops::picks;
+use super::records::DesignRecords;
 use super::resolved::Arena;
 use super::states::States;
 use super::Held;
@@ -351,7 +353,9 @@ fn check_instance(index: &DesignIndex<'_>, name: &TopoName, at: &str, findings: 
         None => None,
         Some(FeatureOperation::Unresolved { .. } | FeatureOperation::Native { .. }) => None,
         Some(FeatureOperation::Pattern(pattern)) => match &pattern.instances {
-            PatternInstances::Implicit(_) => valid_pattern_index(&pattern.layout, instance),
+            PatternInstances::Implicit(_) => {
+                valid_pattern_index(&index.records, &pattern.layout, instance)
+            }
             PatternInstances::Members(_) => Some(false),
         },
         Some(FeatureOperation::TransformBodies(transform)) => match &transform.mode {
@@ -385,41 +389,24 @@ fn check_instance(index: &DesignIndex<'_>, name: &TopoName, at: &str, findings: 
 }
 
 /// Whether `instance` is an instance index of an implicit pattern of
-/// `layout` (§6.5, part 10 "Design"): one coordinate per run present, not
-/// all zeros, each in its run's coordinate range where the run's counts are
-/// literal, and a zero coordinate under a literal `seed_only: true`. `None`
-/// where the layout's instance set is not stated here.
-fn valid_pattern_index(layout: &PatternLayout, instance: &InstanceIndex) -> Option<bool> {
-    let coordinates = &instance.0;
-    let index = layout_coordinates(layout)?;
-    if coordinates.len() != index.coordinates.len()
-        || coordinates.iter().all(|coordinate| *coordinate == 0)
-    {
-        return Some(false);
-    }
-    let (in_range, seed_only) = index.checks(coordinates);
-    Some(in_range && seed_only)
-}
-
-/// Whether an instance index of `layout` that has one coordinate per run
-/// lies in each run's coordinate range, and whether, under a literal
-/// `seed_only: true` of a two-run `Linear` layout or stage, it has a zero
-/// coordinate there (§6.5, part 10 "Patterns"). `None` where the layout does
-/// not state its runs or the index has another number of coordinates.
-pub(super) fn index_in_runs(
+/// `layout` (§6.5, part 10 "Design"). `None` where the layout's instance set
+/// is not stated here.
+fn valid_pattern_index(
+    records: &DesignRecords<'_>,
     layout: &PatternLayout,
     instance: &InstanceIndex,
-) -> Option<(bool, bool)> {
-    let coordinates = &instance.0;
-    let index = layout_coordinates(layout)?;
-    if coordinates.len() != index.coordinates.len() {
-        return None;
-    }
-    Some(index.checks(coordinates))
+) -> Option<bool> {
+    let expected = layout_coordinates(records, layout)?;
+    Some(
+        instance.0.iter().any(|coordinate| *coordinate != 0)
+            && expected.counts(instance)
+            && expected.in_range(instance)
+            && expected.seed_only(instance),
+    )
 }
 
 /// The coordinates an instance index of a layout has.
-struct LayoutCoordinates<'a> {
+pub(super) struct LayoutCoordinates<'a> {
     /// One per run, in index order.
     coordinates: Vec<Coordinate<'a>>,
     /// The position of the first coordinate of each two-run `Linear` with a
@@ -428,18 +415,31 @@ struct LayoutCoordinates<'a> {
 }
 
 impl LayoutCoordinates<'_> {
-    /// Whether each of `coordinates` lies in its run's range, and whether
-    /// each literal `seed_only: true` finds a zero coordinate. `coordinates`
-    /// holds one value per run.
-    fn checks(&self, coordinates: &[i32]) -> (bool, bool) {
-        let in_range = coordinates
+    /// Whether `instance` has one coordinate per run.
+    pub(super) fn counts(&self, instance: &InstanceIndex) -> bool {
+        instance.0.len() == self.coordinates.len()
+    }
+
+    /// Whether each coordinate of `instance` lies in its run's range.
+    pub(super) fn in_range(&self, instance: &InstanceIndex) -> bool {
+        instance
+            .0
             .iter()
             .zip(&self.coordinates)
-            .all(|(value, coordinate)| coordinate.admits(i64::from(*value)));
-        let seed_only = self.seed_only.iter().all(|&first| {
-            coordinates[first] == 0 || coordinates.get(first + 1).is_some_and(|value| *value == 0)
-        });
-        (in_range, seed_only)
+            .all(|(value, coordinate)| coordinate.admits(i64::from(*value)))
+    }
+
+    /// Whether `instance` has a zero coordinate under each literal
+    /// `seed_only: true`.
+    pub(super) fn seed_only(&self, instance: &InstanceIndex) -> bool {
+        self.seed_only.iter().all(|&first| {
+            instance
+                .0
+                .iter()
+                .skip(first)
+                .take(2)
+                .any(|value| *value == 0)
+        })
     }
 }
 
@@ -512,12 +512,21 @@ impl LayoutCoordinates<'_> {
     }
 }
 
-/// The coordinates of an instance index of `layout`, in declaration order.
-/// `None` where the layout does not state its runs.
-fn layout_coordinates(layout: &PatternLayout) -> Option<LayoutCoordinates<'_>> {
+/// The coordinates of an instance index of `layout`, in declaration order:
+/// under `Follow`, those of the followed pattern. `None` where the layout does
+/// not state its runs. No pattern follows a follower, so one step reaches the
+/// pattern that states them.
+pub(super) fn layout_coordinates<'l, 'a: 'l>(
+    records: &DesignRecords<'a>,
+    layout: &'l PatternLayout,
+) -> Option<LayoutCoordinates<'l>> {
     let mut found = LayoutCoordinates {
         coordinates: Vec::new(),
         seed_only: Vec::new(),
+    };
+    let layout = match layout {
+        PatternLayout::Follow(followed) => followed_layout(records, followed)?,
+        layout => layout,
     };
     match layout {
         PatternLayout::Linear(linear) => found.linear(linear),
@@ -543,6 +552,7 @@ fn layout_coordinates(layout: &PatternLayout) -> Option<LayoutCoordinates<'_>> {
         PatternLayout::Table(table) => found.coordinates.push(Coordinate::Row(table)),
         PatternLayout::Mirror(_) => found.mirror(),
         PatternLayout::Scale(scale) => found.scale(scale),
+        PatternLayout::Chain(_) => found.coordinates.push(Coordinate::ANY),
         PatternLayout::Composite(stages) => {
             for stage in stages {
                 match stage {
@@ -554,11 +564,31 @@ fn layout_coordinates(layout: &PatternLayout) -> Option<LayoutCoordinates<'_>> {
                 }
             }
         }
-        PatternLayout::Follow(_) | PatternLayout::Chain(_) | PatternLayout::Native(_) => {
-            return None
-        }
+        PatternLayout::Follow(_) | PatternLayout::Native(_) => return None,
     }
     Some(found)
+}
+
+/// The layout of the pattern a `Follow` picks, where it picks one feature
+/// of this definition that states a pattern operation.
+fn followed_layout<'a>(
+    records: &DesignRecords<'a>,
+    followed: &OrderedSelection,
+) -> Option<&'a PatternLayout> {
+    let [pick] = picks::named(followed)? else {
+        return None;
+    };
+    let PickTarget::Feature(target) = &pick.target else {
+        return None;
+    };
+    if pick.context.is_some() {
+        return None;
+    }
+    match &records.features.get(target.as_str())?.definition.operation {
+        FeatureOperation::Pattern(pattern) => Some(&pattern.layout),
+        FeatureOperation::ComponentPattern(pattern) => Some(&pattern.layout),
+        _ => None,
+    }
 }
 
 /// The coordinate range of a run whose count, and seed where `sides` reads
@@ -595,7 +625,7 @@ fn sided_coordinate<'a, Q>(
     seed: Option<i64>,
     on_path: bool,
 ) -> Coordinate<'a> {
-    let Some(last) = spacing_count(spacing).map(|count| i64::from(count) - 1) else {
+    let Some(last) = literal_count(spacing).map(|count| i64::from(count) - 1) else {
         return Coordinate::ANY;
     };
     match sides {
@@ -614,7 +644,7 @@ fn sided_coordinate<'a, Q>(
         }
         Some(RunSides::Symmetric { .. }) => Coordinate::between(-last, last),
         Some(RunSides::Reverse(reverse)) => seed.map_or(Coordinate::ANY, |seed| {
-            let low = spacing_count(reverse).map(|count| (1 - i64::from(count)).min(-seed));
+            let low = literal_count(reverse).map(|count| (1 - i64::from(count)).min(-seed));
             Coordinate::Range(low, Some(last - seed))
         }),
         None if on_path => Coordinate::Range(None, seed.map(|seed| last.max(seed))),
@@ -622,23 +652,32 @@ fn sided_coordinate<'a, Q>(
     }
 }
 
-/// A spacing's count, the seed included, where it is literal.
-fn spacing_count<Q>(spacing: &Spacing<Q>) -> Option<u32> {
+/// The count that a spacing states as a dimension, the seed included.
+pub(super) fn stated_count<Q>(spacing: &Spacing<Q>) -> Option<&Dimension<u32>> {
     match spacing {
         Spacing::Pitch { count, .. } | Spacing::Span { count, .. } | Spacing::Fit { count } => {
-            count.as_ref().and_then(Dimension::literal)
+            count.as_ref()
         }
         Spacing::UpTo {
             fill: Some(UpToFill::Count(count)),
             ..
-        } => count.literal(),
-        Spacing::List(spacings) => u32::try_from(spacings.len()).ok()?.checked_add(1),
-        Spacing::PitchSpan { .. }
+        } => Some(count),
+        Spacing::List(_)
+        | Spacing::PitchSpan { .. }
         | Spacing::UpTo {
             fill: None | Some(UpToFill::Pitch(_)),
             ..
         }
         | Spacing::Native(_) => None,
+    }
+}
+
+/// A spacing's count, the seed included, where it is literal or a `List`
+/// gives it.
+pub(super) fn literal_count<Q>(spacing: &Spacing<Q>) -> Option<u32> {
+    match spacing {
+        Spacing::List(spacings) => u32::try_from(spacings.len()).ok()?.checked_add(1),
+        _ => stated_count(spacing)?.literal(),
     }
 }
 

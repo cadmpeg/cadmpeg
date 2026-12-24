@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid feature parameter forms.
 use super::{
-    axis_construction, boolean, bound, features, picks, signed, Angle, BTreeMap, Cause,
-    Construction, ConstructionInput, Context, Dimension, FeatureOperation, InputReference,
-    InputRole, Length, NativeOptions, OnshapeLossCode, Reading, Refusal, Relation, Source, Subject,
+    axis_construction, boolean, bound, features, picks, signed, Angle, Cause, Construction,
+    ConstructionInput, Context, Dimension, FeatureOperation, Length, NativeOptions,
+    OnshapeLossCode, Reading, Refusal, Source,
 };
 use cadmpeg_ir::design::ops::body::{
     DeleteBodies, Pattern, PatternInstances, PatternSeeds, Retention, TransformBodies,
@@ -175,22 +175,7 @@ pub(super) fn mirror(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     };
     let selected = mirror_plane_picks(source, context)?;
     let resolved = mirror_plane(source, context).ok();
-    let plane = Construction {
-        inputs: vec![ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Coincident,
-            }),
-            reference: Some(InputReference::Picks(selected)),
-            value: None,
-            reversed: None,
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved,
-        resolved_in: BTreeMap::new(),
-    };
+    let plane = Construction::new(vec![ConstructionInput::coincident(selected)], resolved);
     Ok(FeatureOperation::Pattern(Box::new(Pattern {
         seeds,
         layout: PatternLayout::Mirror(MirrorLayout {

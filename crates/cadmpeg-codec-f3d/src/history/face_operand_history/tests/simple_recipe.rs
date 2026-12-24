@@ -32,10 +32,10 @@ fn simple_recipe_faces(
         entity_kind: AsmHistoricalEntityKind::Face,
         entity_ref: face,
         selector: 1,
-        token,
+        token: token.into(),
         token_integer: 0,
         discriminator: 0,
-        design_references: vec![reference],
+        design_references: vec![reference].into(),
         ordinal: 0,
     };
     let mut previous = tetrahedron_topology();

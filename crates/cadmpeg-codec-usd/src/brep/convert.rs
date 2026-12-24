@@ -1503,17 +1503,26 @@ fn inverse(surface: &AnalyticSurface, point: V3, guide: [f64; 2]) -> Option<[f64
         let turns = ((near - angle) / std::f64::consts::TAU).round();
         angle + turns * std::f64::consts::TAU
     };
+    let param = |position: usize| surface.params.get(position).copied();
+    // A section of negative radius has at `u` the point opposite to the one
+    // that a positive radius has there.
+    let side = match surface.kind {
+        SurfaceKind::Cone => 1.0_f64.copysign(param(0)? + dz * param(1)?.portable_tan()),
+        SurfaceKind::Cylinder | SurfaceKind::Sphere => 1.0_f64.copysign(param(0)?),
+        _ => 1.0,
+    };
     let u = if on_axis(surface, point) {
         guide[0]
     } else {
-        branch(dy.portable_atan2(dx), guide[0])
+        branch((side * dy).portable_atan2(side * dx), guide[0])
     };
     Some(match surface.kind {
         SurfaceKind::Cylinder | SurfaceKind::Cone => [u, dz],
-        SurfaceKind::Sphere => [u, dz.portable_atan2(radial)],
+        SurfaceKind::Sphere => [u, (side * dz).portable_atan2(radial)],
         SurfaceKind::Torus => {
-            let major = *surface.params.first()?;
-            [u, branch(dz.portable_atan2(radial - major), guide[1])]
+            let tube = 1.0_f64.copysign(param(1)?);
+            let (across, along) = (tube * (radial - param(0)?), tube * dz);
+            [u, branch(along.portable_atan2(across), guide[1])]
         }
         SurfaceKind::Plane | SurfaceKind::Extrusion | SurfaceKind::Revolution => return None,
     })

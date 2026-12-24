@@ -1557,6 +1557,28 @@ therefore apply no phase. Curve replicas and spatial offsets inherit the
 phase; the source STEP record is unchanged. A trimmed ellipse runs on its local
 parameter, so a trim nested on it applies no phase.
 
+ISO 10303-42 defines the point of an `OFFSET_CURVE_3D` as
+`C(t) + d (V × T) / |V × T|`, where `C(t)` is the basis curve, `T` its tangent,
+`V` the `ref_direction` and `d` the signed `distance`. The offset curve has the
+parameter of its basis curve.
+
+CADIR decision: the offset of a line is a line, and the offset of a circle about
+`V` is a circle about the same axis whose radius is smaller by `d` where `V`
+points along the axis and larger by `d` where it points against it. An offset by
+zero is its basis curve. The IR stores that carrier.
+
+CADIR decision: the offset of any other basis keeps its rule, and has as solved
+carrier a cubic B-spline with the parameter of the basis, fitted within a share
+of the linear tolerance of the document. The construction states the distance
+that the fit reached. The fit follows the full turn of an ellipse and the knot
+domain of a spline, and divides each span of the spline until it meets the
+tolerance. There is no solved carrier when the basis has no bounded domain (a
+parabola or a hyperbola), when the offset jumps at a corner of the basis, or when
+the work for the fits of the file is spent, which adds a `step/decode.warning`
+loss. The offset is then evaluated through its basis curve, and a
+`CURVE_REPLICA` or a `TRIMMED_CURVE` of it is too. A trim of it takes its
+parameter selects, because a Cartesian select needs a solved carrier.
+
 ISO 10303-42 defines `TRIMMED_CURVE` as a selected portion of an unchanged
 basis curve. Trim selects are parameter values, Cartesian points, or both.
 Cartesian selects on lines, circles, and ellipses resolve through the basis
@@ -2779,10 +2801,9 @@ point-style semantics. Empty and NULL style assignments leave appearance
 unchanged. Independent effective styles on one face or body retain every
 appearance binding. `SURFACE_STYLE_TRANSPARENT` in a
 `SURFACE_STYLE_RENDERING_WITH_PROPERTIES` sets the neutral alpha to
-`1 - transparency`; zero is opaque and one is fully transparent. The neutral
-scalar color is
-set only when those styles produce one distinct color; conflicting colors
-leave it unset and produce a metadata loss. A direct `STYLED_ITEM` or
+`1 - transparency`; zero is opaque and one is fully transparent. The first
+binding on a face or body gives its color. Styles with conflicting colors
+produce a metadata loss. A direct `STYLED_ITEM` or
 `OVER_RIDING_STYLED_ITEM` still owns its curve, point, or surface target when
 the assignment has no resolvable colour. `INVISIBILITY` targeting a styled item
 sets `visible=false` on every appearance binding for that styled-item identity;
@@ -2859,26 +2880,27 @@ CADIR decision: the scalar surface projection ranks the side policy before
 color. Independent effective styled items without an override relation have
 equal scalar rank. The projection does not use source instance order or alpha
 to choose between different RGB colors. Equal-rank candidates with different
-RGB colors leave the scalar color unset, retain every source style through its
-appearance binding, and produce `presentation.conflicting-scalar-colors`.
+RGB colors retain every source style through its appearance binding, and
+produce `presentation.conflicting-scalar-colors`.
 Where one `STYLED_ITEM` holds equal-rank candidates with different RGB
 colors, that styled item gives up with `record.undecoded`.
 When equal-rank candidates have the same RGB color, the projection retains the
 lower alpha so a rendering transparency property is not lost beside an opaque
-fill color. Independent effective styled items retain separate appearance
+fill color. The display color of the face or body states it where the first
+binding does not. Independent effective styled items retain separate appearance
 bindings.
 
-CADIR export decision: the STEP writer projects one body or face appearance
-target to one `STYLED_ITEM` style only when every eligible binding for that
-target has the same write projection: base RGBA color, `COLOUR_RGB` name, and
-binding visibility. Equivalent duplicate bindings coalesce and all of their
-binding identities count as written. Distinct projections have no format
-precedence. Report-mode export omits every style selected from the conflicting
-bindings for that target and records `appearance.binding-target-conflict`
-with the target and binding identities. An unconflicted body style may still
-transfer through the normal body-to-face projection. Strict export rejects the
-non-empty loss report. The writer does not select a binding from model order,
-aggregate order, or first occurrence.
+CADIR export decision: the STEP writer gives each face the colour that
+`CadIr::effective_display_color` resolves for it outside a placed instance: the
+statement on the face, else that on its body, else that on the definition that
+owns the body. On one of them the display colour stands before a binding, and
+the first binding stands before the later ones. The `COLOUR_RGB` name is that of
+the appearance with this colour. A binding with another base colour or another
+name is not written, and `appearance.binding-target-conflict` names it with its
+target. A binding with a `path` or a `state` holds in one placed instance or one
+state only. The writer styles no single instance, so it does not write such a
+binding, and `appearance.binding-instance-omitted` names it. A styled item is
+hidden where any binding on its face or on the body hides it.
 
 Visibility remains binding-level and does not change visibility on a shared
 geometry carrier. The writer emits binding-specific `INVISIBILITY` records for
@@ -3004,7 +3026,8 @@ an explicit nominal. One `lower limit` item and one `upper limit` item supply
 absolute lower and upper limits, in compatible measure units. The lower limit
 is at most the upper limit. Limit values are not signed deviations from a
 nominal. CADIR decision: the deviation of a limit is the shortest decimal that
-gives the limit when it is added to the nominal. The bounds are independent of the nominal. Multiple items with the
+gives the limit when it is added to the nominal. Equal limits state no tolerance
+and stay native. The bounds are independent of the nominal. Multiple items with the
 same role are ambiguous. An incomplete pair does not define limits. An unnamed
 measure supplies a nominal only when it is the sole measure outside the limit
 items. Aggregate order and entity identity do not assign measure roles.
@@ -3209,7 +3232,11 @@ does not add a shape-aspect target. Its subtypes are `ANGULARITY_TOLERANCE`,
 `TOTAL_RUNOUT_TOLERANCE`. A simple instance of one of these subtypes lists the
 four inherited `GEOMETRIC_TOLERANCE` attributes and then `datum_system` as its
 fifth attribute. Another tolerance kind references a datum system only through
-a `GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE` partial in a complex instance. The defined-unit and defined-area-unit
+a `GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE` partial in a complex instance. CADIR
+decision: a `DATUM_SYSTEM` with a compartment whose datum does not transfer is
+given up. A tolerance that names datums and no datum system of the document
+transfers without a datum system, states `unstated: members`, and reports
+`pmi.datum-system-unresolved`. The defined-unit and defined-area-unit
 partials state their unit sizes and area shape, and a modifier aggregate its
 enumerators. CADIR decision: an enumerator of AP242 is the arm of its name, in
 any letter case, and another one is a `Native` name.
@@ -3432,7 +3459,8 @@ numeric lower and upper
 deviations, or the form variance, zone variance, grade, and source fields of
 `LIMITS_AND_FITS`. A `TOLERANCE_VALUE` whose `lower_bound` exceeds its
 `upper_bound` holds the upper deviation in `lower_bound` and the lower
-deviation in `upper_bound`. ISO 10303-47 `plus_minus_tolerance` UR1 makes
+deviation in `upper_bound`. CADIR decision: two equal deviations state no
+tolerance and stay native. ISO 10303-47 `plus_minus_tolerance` UR1 makes
 `toleranced_dimension` unique.
 CADIR decision: the reader reads `PLUS_MINUS_TOLERANCE` records in instance
 order. A tolerance that the dimension cannot hold beside the tolerance it
@@ -3538,7 +3566,9 @@ An `ANNOTATION_CURVE_OCCURRENCE` in a view whose item, or the one member of the
 `ELLIPSE`, a `POLYLINE`, a B-spline curve, or a `TRIMMED_CURVE` of a `LINE`, a
 `CIRCLE`, or an `ELLIPSE` transfers as a curve of the view; so does a
 `TRIMMED_CURVE` whose parameters take in the whole of a B-spline curve. Its
-points are in the view's length unit and divided by the view's scale. An
+points are in the view's length unit and divided by the view's scale. A
+`TRIMMED_CURVE` of a circle or an ellipse whose two trims are at one point of
+it is the complete curve. An
 ellipse whose second semi-axis is the longer has its major axis a quarter turn
 on. A view with no camera draws at scale one. Any other curve stays opaque. CADIR
 decision: an occurrence that transfers as a curve of a view is no presentation

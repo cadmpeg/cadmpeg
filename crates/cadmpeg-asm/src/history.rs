@@ -739,7 +739,7 @@ pub fn decode_record_archive(
     bytes: &[u8],
     width: RefWidth,
 ) -> Result<Option<RecordArchiveFrames>, CodecError> {
-    decode_record_archive_with_preframed::<std::collections::hash_map::RandomState>(
+    decode_record_archive_with_preframed::<cadmpeg_ir::index::FastBuildHasher>(
         ctx, states, bytes, width, None,
     )
 }
@@ -1408,7 +1408,7 @@ pub fn frame_history_chain(
     bytes: &[u8],
     width: RefWidth,
 ) -> Result<ChainFraming, CodecError> {
-    frame_history_chain_inner(ctx, bytes, width, None)
+    frame_history_chain_inner::<cadmpeg_ir::index::FastBuildHasher>(ctx, bytes, width, None)
 }
 
 /// Variant of [`frame_history_chain`] that also returns the framed [`Record`]
@@ -1424,11 +1424,29 @@ pub fn frame_history_chain_with_preframed(
     Ok((framing, preframed))
 }
 
-fn frame_history_chain_inner(
+/// Variant of [`frame_history_chain_with_preframed`] storing preframed records
+/// in a map using [`cadmpeg_ir::index::FastBuildHasher`].
+pub fn frame_history_chain_with_preframed_fast(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     width: RefWidth,
-    mut preframed: Option<&mut HashMap<usize, Record>>,
+) -> Result<
+    (
+        ChainFraming,
+        HashMap<usize, Record, cadmpeg_ir::index::FastBuildHasher>,
+    ),
+    CodecError,
+> {
+    let mut preframed = HashMap::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
+    let framing = frame_history_chain_inner(ctx, bytes, width, Some(&mut preframed))?;
+    Ok((framing, preframed))
+}
+
+fn frame_history_chain_inner<S: std::hash::BuildHasher>(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    width: RefWidth,
+    mut preframed: Option<&mut HashMap<usize, Record, S>>,
 ) -> Result<ChainFraming, CodecError> {
     let offsets = delta_state_offsets(bytes);
     let Some(&start) = offsets.first() else {

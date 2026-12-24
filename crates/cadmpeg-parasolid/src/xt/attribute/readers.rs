@@ -13,11 +13,11 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::printable::PrintableString;
 use cadmpeg_core::CodecError;
 
-use crate::pointer::read_at as read_xmt;
+use crate::pointer::{self, read_at as read_xmt};
 use crate::records::node_type;
 use crate::records::PrimaryRecords;
 use crate::xmt::{NonNullXmt, XmtTarget};
-use crate::xt::grouping::group_pairs;
+use crate::xt::stream::{self, DescriptionKind, TransmitForm, NODE_SEQUENCE_TERMINATOR};
 
 use super::attribute_action::AttributeAction;
 use super::attribute_field::AttributeField;
@@ -116,6 +116,25 @@ pub struct Entity51Record {
     pub trailing_references: EntityReferences,
 }
 
+impl Entity51Record {
+    /// Every reference of the record: the five leading ones, then the
+    /// trailing ones.
+    pub fn references(&self) -> impl Iterator<Item = u32> + '_ {
+        self.leading_references
+            .iter()
+            .chain(self.trailing_references.values())
+            .copied()
+    }
+
+    /// Whether `other` states the same fields, at any offset.
+    fn states_the_fields_of(&self, other: &Self) -> bool {
+        self.sequence == other.sequence
+            && self.definition_xmt == other.definition_xmt
+            && self.leading_references == other.leading_references
+            && self.trailing_references == other.trailing_references
+    }
+}
+
 /// One counted type-99 attribute field-name record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldNamesRecord {
@@ -127,6 +146,59 @@ pub struct FieldNamesRecord {
     pub xmt: NonNullXmt,
     /// Ordered stream-local character or Unicode value references.
     pub name_xmts: NameReferences,
+}
+
+/// The records of one family after each identity is settled.
+pub(super) struct Settled<T> {
+    /// One record for each identity whose records all state the same fields.
+    pub(super) records: Vec<T>,
+    /// Every record of an identity that states more than one set of fields.
+    pub(super) conflicting: Vec<T>,
+}
+
+/// Settles each identity of `records` on its first record, or on none when
+/// its records differ under `same`.
+pub(super) fn settle<T>(
+    records: Vec<T>,
+    identity: impl Fn(&T) -> u32,
+    same: impl Fn(&T, &T) -> bool,
+) -> Settled<T> {
+    let mut first = BTreeMap::<u32, (usize, bool)>::new();
+    for (index, record) in records.iter().enumerate() {
+        let (held, agree) = first.entry(identity(record)).or_insert((index, true));
+        *agree &= *held == index || same(&records[*held], record);
+    }
+    let mut settled = Settled {
+        records: Vec::new(),
+        conflicting: Vec::new(),
+    };
+    for (index, record) in records.into_iter().enumerate() {
+        match first.get(&identity(&record)) {
+            Some((held, true)) if *held == index => settled.records.push(record),
+            Some((_, true)) => {}
+            _ => settled.conflicting.push(record),
+        }
+    }
+    settled
+}
+
+/// The type-81 records settled by identity.
+pub(super) fn settled_entities(records: Vec<Entity51Record>) -> Settled<Entity51Record> {
+    settle(
+        records,
+        |record| u32::from(record.xmt),
+        Entity51Record::states_the_fields_of,
+    )
+}
+
+/// The type-99 records of the identities that state one name list.
+pub(super) fn settled_field_names(records: Vec<FieldNamesRecord>) -> Vec<FieldNamesRecord> {
+    settle(
+        records,
+        |record| u32::from(record.xmt),
+        |held, record| held.name_xmts == record.name_xmts,
+    )
+    .records
 }
 
 /// The node sequence of a stream that a terminator ends.
@@ -180,17 +252,17 @@ pub fn referenced_value_record_offsets(bytes: &[u8]) -> Vec<usize> {
     value_offsets(bytes, terminated_nodes(bytes).as_ref())
 }
 
-/// Locate the value records that unique owners reference.
+/// Locate the value records that settled owners reference.
 ///
-/// An identity that frames more than one value record, or more than one
-/// owning record, is a historical sequence rather than a snapshot and names
-/// no value here.
+/// An identity whose value records, or whose owning records, differ is a
+/// historical sequence rather than a snapshot and names no value here.
 fn value_offsets(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>) -> Vec<usize> {
     let references = referenced_value_xmts(bytes, primary);
     value_offsets_with_references(bytes, primary, &references)
 }
 
-/// Locate the unique value-record offsets of one reference set.
+/// Locate the value record of each identity in one reference set. An identity
+/// whose records state different values has none.
 fn value_offsets_with_references(
     bytes: &[u8],
     primary: Option<&PrimaryRecords<'_>>,
@@ -212,8 +284,14 @@ fn value_offsets_with_references(
     }
     candidates
         .into_values()
-        .filter(|positions| positions.len() == 1)
-        .flatten()
+        .filter_map(|positions| {
+            let (first, copies) = positions.split_first()?;
+            let value = || value_records::stored_value(bytes, *first);
+            copies
+                .iter()
+                .all(|copy| value_records::stored_value(bytes, *copy) == value())
+                .then_some(*first)
+        })
         .collect()
 }
 
@@ -230,7 +308,7 @@ const VALUE_NODE_TYPES: [u16; 9] = [
     node_type::UNICODE_VALUES,
 ];
 
-/// Collect the identities that unique owners reference.
+/// Collect the identities that settled owners reference.
 pub fn referenced_value_xmts(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>) -> BTreeSet<u32> {
     let referenced_lists = attribute_definitions_in(bytes, primary)
         .into_iter()
@@ -238,53 +316,27 @@ pub fn referenced_value_xmts(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>)
         .map(u32::from)
         .collect::<BTreeSet<_>>();
     referenced_xmts(
-        &entity_51_records_in(bytes, primary),
-        &field_names_records_in(bytes, primary),
+        &settled_entities(entity_51_records_in(bytes, primary)).records,
+        &settled_field_names(field_names_records_in(bytes, primary)),
         &referenced_lists,
     )
 }
 
-/// Collect the identities that the unique records of `entities` and the
-/// admitted unique lists of `field_names` reference.
+/// Collect the identities that the settled `entities` and the referenced lists
+/// among the settled `field_names` reference.
 pub(super) fn referenced_xmts(
     entities: &[Entity51Record],
     field_names: &[FieldNamesRecord],
     referenced_lists: &BTreeSet<u32>,
 ) -> BTreeSet<u32> {
-    let mut referenced = BTreeSet::new();
-    let entities = group_pairs(
-        entities
-            .iter()
-            .map(|record| (u32::from(record.xmt), record)),
-    );
-    for records in entities.into_values() {
-        if records.len() != 1 {
-            continue;
-        }
-        for record in records {
-            referenced.extend(record.trailing_references.values().iter().copied());
-        }
-    }
-    let field_names = group_pairs(
-        field_names
-            .iter()
-            .map(|record| (u32::from(record.xmt), record)),
-    );
-    for (xmt, records) in field_names {
-        if !referenced_lists.contains(&xmt) || records.len() != 1 {
-            continue;
-        }
-        for record in records {
-            referenced.extend(
-                record
-                    .name_xmts
-                    .as_slice()
-                    .iter()
-                    .map(|xmt| u32::from(*xmt)),
-            );
-        }
-    }
-    referenced
+    let values = entities
+        .iter()
+        .flat_map(|record| record.trailing_references.values().iter().copied());
+    let names = field_names
+        .iter()
+        .filter(|record| referenced_lists.contains(&u32::from(record.xmt)))
+        .flat_map(|record| record.name_xmts.as_slice().iter().copied().map(u32::from));
+    values.chain(names).collect()
 }
 
 /// Decode counted type-99 attribute field-name records.
@@ -360,8 +412,9 @@ pub fn entity_51_records_in(
 pub(super) struct ScannedEntity51 {
     /// The decoded records in stream order.
     pub(super) records: Vec<Entity51Record>,
-    /// The offsets of the headers that frame no decoded record.
-    pub(super) refused: Vec<usize>,
+    /// The offset and the stated identity of each header that frames no
+    /// decoded record.
+    pub(super) refused: Vec<(usize, NonNullXmt)>,
 }
 
 /// Scan the framed type-81 records of a payload without a terminator.
@@ -370,73 +423,38 @@ pub(super) fn scanned_entity_51(bytes: &[u8]) -> ScannedEntity51 {
     let mut refused = Vec::new();
     let mut offset = 0;
     while offset < bytes.len() {
-        let Some(frame) = entity_51_frame_at(bytes, offset) else {
+        let Some(header) = entity_51_header_at(bytes, offset) else {
             offset += 1;
             continue;
         };
-        if let Some(record) = entity_51_record_from_frame(bytes, frame) {
-            let Some(next) = frame.next_offset() else {
-                break;
-            };
+        let xmt = header.xmt;
+        let framed = entity_51_frame(bytes, offset, header).and_then(|frame| {
+            let next = frame.next_offset()?;
+            Some((entity_51_record_from_frame(bytes, &frame)?, next))
+        });
+        if let Some((record, next)) = framed {
             records.push(record);
             offset = next;
         } else {
-            refused.push(offset);
+            refused.push((offset, xmt));
             offset += 1;
         }
     }
     ScannedEntity51 { records, refused }
 }
 
-/// The XMTs of type-81 records that the stream frames and the decoder omits.
-///
-/// In a terminated node sequence these are the `ATTRIBUTE` nodes without a
-/// decoded record. Elsewhere they are the type-81 headers whose references do
-/// not frame to a decoded record of that XMT.
-pub fn omitted_entity_51_xmts(bytes: &[u8]) -> BTreeSet<u32> {
-    omitted_entity_51_xmts_in(bytes, terminated_nodes(bytes).as_ref())
-}
-
-/// [`omitted_entity_51_xmts`] over the stream's already framed node sequence,
-/// when it ends at its terminator.
-pub fn omitted_entity_51_xmts_in(
-    bytes: &[u8],
-    primary: Option<&PrimaryRecords<'_>>,
-) -> BTreeSet<u32> {
-    let primary = primary.filter(|primary| primary.is_terminated());
-    let decoded = entity_51_records_in(bytes, primary)
-        .into_iter()
-        .map(|record| u32::from(record.xmt))
-        .collect::<BTreeSet<_>>();
-    let framed = match &primary {
-        Some(primary) => primary
-            .nodes()
-            .filter(|node| node.kind() == node_type::ATTRIBUTE)
-            .map(|node| node.index())
-            .collect::<BTreeSet<_>>(),
-        None => (0..bytes.len())
-            .filter_map(|offset| entity_51_header_at(bytes, offset))
-            .map(|header| u32::from(header.xmt))
-            .collect(),
-    };
-    framed.difference(&decoded).copied().collect()
-}
-
-#[derive(Clone, Copy)]
 struct Entity51Frame {
     offset: usize,
     end: usize,
-    xmt: NonNullXmt,
-    sequence: NonZeroU32,
-    definition_xmt: u32,
-    references_at: usize,
-    reference_count: usize,
-    shared_terminal: bool,
+    header: Entity51Header,
+    prefixed: bool,
 }
 
 impl Entity51Frame {
-    fn next_offset(self) -> Option<usize> {
-        if self.shared_terminal {
+    /// The first offset where the next record can start. The last byte of a
+    /// prefixed lane can also be the first byte of the next tag.
+    fn next_offset(&self) -> Option<usize> {
+        if self.prefixed {
             self.end.checked_sub(1)
         } else {
             Some(self.end)
@@ -453,18 +471,6 @@ struct Entity51Header {
     reference_count: usize,
 }
 
-/// The stream-local identity a type-81 record states at `offset`, read
-/// whether or not the rest of its header admits.
-pub(super) fn entity_51_xmt_at(bytes: &[u8], offset: usize) -> Option<u32> {
-    let mut at = offset.checked_add(2)?;
-    (bytes.get(offset..at) == Some(&[0x00, 0x51])).then_some(())?;
-    if bytes.get(at) == Some(&0xff) {
-        at += 1;
-    }
-    at = at.checked_add(4)?;
-    read_xmt(bytes, &mut at).filter(|xmt| *xmt > 1)
-}
-
 fn entity_51_header_at(bytes: &[u8], offset: usize) -> Option<Entity51Header> {
     let mut at = offset.checked_add(2)?;
     (bytes.get(offset..at) == Some(&[0x00, 0x51])).then_some(())?;
@@ -477,7 +483,10 @@ fn entity_51_header_at(bytes: &[u8], offset: usize) -> Option<Entity51Header> {
     let sequence = NonZeroU32::new(View::u32_be_at(bytes, at)?)?;
     at += 4;
     let definition_xmt = read_xmt(bytes, &mut at)?;
-    (1..=0x20).contains(&flags).then_some(())?;
+    // A value lane can hold 81 and then 0. The owner tells a record without
+    // fields from such a lane.
+    let states_an_owner = || read_xmt(bytes, &mut { at }).is_some_and(|owner| owner > 1);
+    (flags <= 0x20 && (flags > 0 || states_an_owner())).then_some(())?;
     Some(Entity51Header {
         xmt,
         sequence,
@@ -487,36 +496,31 @@ fn entity_51_header_at(bytes: &[u8], offset: usize) -> Option<Entity51Header> {
     })
 }
 
-fn entity_51_frame_at(bytes: &[u8], offset: usize) -> Option<Entity51Frame> {
-    let header = entity_51_header_at(bytes, offset)?;
-    let mut at = header.references_at;
-    let (end, shared_terminal) = entity_51_reference_end(bytes, &mut at, header.reference_count)?;
+fn entity_51_frame(bytes: &[u8], offset: usize, header: Entity51Header) -> Option<Entity51Frame> {
+    let (end, prefixed) =
+        entity_51_reference_end(bytes, header.references_at, header.reference_count)?;
     Some(Entity51Frame {
         offset,
         end,
-        xmt: header.xmt,
-        sequence: header.sequence,
-        definition_xmt: header.definition_xmt,
-        references_at: header.references_at,
-        reference_count: header.reference_count,
-        shared_terminal,
+        header,
+        prefixed,
     })
 }
 
-fn entity_51_record_from_frame(bytes: &[u8], frame: Entity51Frame) -> Option<Entity51Record> {
-    let mut at = frame.references_at;
-    let prefixed = frame.shared_terminal;
+fn entity_51_record_from_frame(bytes: &[u8], frame: &Entity51Frame) -> Option<Entity51Record> {
+    let header = &frame.header;
+    let mut at = header.references_at;
     let mut leading_references = [0; 5];
     for reference in &mut leading_references {
-        if prefixed {
+        if frame.prefixed {
             matches!(bytes.get(at), Some(0 | 1)).then_some(())?;
             at += 1;
         }
         *reference = read_xmt(bytes, &mut at)?;
     }
     let mut trailing = Vec::new();
-    for _ in 5..frame.reference_count {
-        if prefixed {
+    for _ in 5..header.reference_count {
+        if frame.prefixed {
             matches!(bytes.get(at), Some(0 | 1)).then_some(())?;
             at += 1;
         }
@@ -525,40 +529,103 @@ fn entity_51_record_from_frame(bytes: &[u8], frame: Entity51Frame) -> Option<Ent
     Some(Entity51Record {
         offset: frame.offset,
         byte_len: frame.end - frame.offset,
-        xmt: frame.xmt,
-        sequence: frame.sequence,
-        definition_xmt: frame.definition_xmt,
+        xmt: header.xmt,
+        sequence: header.sequence,
+        definition_xmt: header.definition_xmt,
         leading_references,
         trailing_references: EntityReferences::new(trailing).ok()?,
     })
 }
 
-fn entity_51_reference_end(bytes: &[u8], at: &mut usize, count: usize) -> Option<(usize, bool)> {
-    // A plain reference with a high byte of one also starts with the prefix
-    // byte, so a byte that cannot be a prefix makes the run plain. Running out
-    // of bytes still rejects the record.
-    let prefixed_end = || -> Option<Option<usize>> {
-        if bytes.get(*at) != Some(&1) {
-            return Some(None);
+/// Why a reference lane does not read in one form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LaneFault {
+    /// The bytes end inside the lane.
+    Cut,
+    /// The lane holds a byte that the form does not admit.
+    Invalid,
+}
+
+/// The end of the `count` references at `start` in one form.
+fn reference_lane_end(
+    bytes: &[u8],
+    start: usize,
+    count: usize,
+    prefixed: bool,
+) -> Result<usize, LaneFault> {
+    let mut at = start;
+    let prefix = |at: &mut usize, least: u8| match bytes.get(*at) {
+        _ if !prefixed => Ok(()),
+        Some(byte) if (least..=1).contains(byte) => {
+            *at += 1;
+            Ok(())
         }
-        let mut prefixed_at = *at;
-        for _ in 0..count {
-            if !matches!(bytes.get(prefixed_at)?, 0 | 1) {
-                return Some(None);
-            }
-            prefixed_at += 1;
-            read_xmt(bytes, &mut prefixed_at)?;
-        }
-        Some(matches!(bytes.get(prefixed_at)?, 0 | 1).then_some(prefixed_at + 1))
+        Some(_) => Err(LaneFault::Invalid),
+        None => Err(LaneFault::Cut),
     };
-    if let Some(end) = prefixed_end()? {
-        *at = end;
-        return Some((end, true));
+    for ordinal in 0..count {
+        prefix(&mut at, u8::from(ordinal == 0))?;
+        if read_xmt(bytes, &mut at).is_none() {
+            let left = bytes.get(at..).map_or(0, <[u8]>::len);
+            return Err(if left < pointer::TWO_WORD_LEN {
+                LaneFault::Cut
+            } else {
+                LaneFault::Invalid
+            });
+        }
     }
-    for _ in 0..count {
-        read_xmt(bytes, at)?;
+    prefix(&mut at, 0)?;
+    Ok(at)
+}
+
+/// The end of a type-81 reference lane, and whether the lane has the prefixed
+/// form (`parasolid.md` §7).
+fn entity_51_reference_end(bytes: &[u8], start: usize, count: usize) -> Option<(usize, bool)> {
+    let plain = reference_lane_end(bytes, start, count, false);
+    let prefixed = reference_lane_end(bytes, start, count, true);
+    match (plain, prefixed) {
+        (Ok(plain), Err(LaneFault::Invalid)) => Some((plain, false)),
+        (Ok(plain), Err(LaneFault::Cut)) => starts_a_record(bytes, plain).then_some((plain, false)),
+        (Err(_), Ok(prefixed)) => Some((prefixed, true)),
+        (Ok(plain), Ok(prefixed)) => {
+            let plain_joins = starts_a_record(bytes, plain);
+            let prefixed_joins =
+                starts_a_record(bytes, prefixed) || starts_a_record(bytes, prefixed - 1);
+            let is_prefixed = if plain_joins == prefixed_joins {
+                !names_plain_pointers(bytes)
+            } else {
+                prefixed_joins
+            };
+            Some(if is_prefixed {
+                (prefixed, true)
+            } else {
+                (plain, false)
+            })
+        }
+        (Err(_), Err(_)) => None,
     }
-    Some((*at, false))
+}
+
+/// Whether the tag of a known node type, the terminator, or the end of the
+/// bytes is at `at`.
+fn starts_a_record(bytes: &[u8], at: usize) -> bool {
+    match bytes.get(at..) {
+        Some([]) => true,
+        Some([0, tag, ..]) if node_type::name(u16::from(*tag)).is_some() => true,
+        Some(rest) => rest == NODE_SEQUENCE_TERMINATOR,
+        None => false,
+    }
+}
+
+/// Whether the transmit description names a stream that stores its pointers
+/// without a prefix (`parasolid.md` §1).
+fn names_plain_pointers(bytes: &[u8]) -> bool {
+    stream::read(bytes, TransmitForm::Transmit).is_some_and(|header| {
+        matches!(
+            stream::description_kind(header.description),
+            DescriptionKind::Partition | DescriptionKind::Plain
+        )
+    })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -568,7 +635,8 @@ pub(super) struct AttributeIdentifier<'a> {
     pub(super) name: PrintableString<&'a str>,
 }
 
-/// Index type-79 identifiers by XMT; a repeated XMT indexes no identifier.
+/// Index type-79 identifiers by XMT; an XMT that states different names indexes
+/// no identifier.
 ///
 /// Candidate names overlap, but a name is printable ASCII and every tag starts
 /// with a zero byte, so a name check stops before the next candidate's tag.
@@ -599,7 +667,10 @@ pub(super) fn attribute_identifiers(
                     entry.insert(Some(identifier));
                 }
                 std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    *entry.get_mut() = None;
+                    let held = entry.get().as_ref();
+                    if held.is_some_and(|held| held.name != identifier.name) {
+                        *entry.get_mut() = None;
+                    }
                 }
             }
         }
@@ -626,11 +697,9 @@ pub fn attribute_definitions_in<'a>(
     if let Some(primary) = primary {
         return attribute_nodes::definitions(bytes, primary);
     }
-    scanned_attribute_definitions(
-        bytes,
-        &definition_prefixes(bytes),
-        &attribute_identifiers(bytes),
-    )
+    let identifiers = attribute_identifiers(bytes);
+    let scan = scanned_definition_prefixes(bytes, &identifiers);
+    scanned_attribute_definitions(bytes, &scan.prefixes, &identifiers)
 }
 
 /// The scanned type-80 declarations whose identifier and extent resolve.
@@ -696,15 +765,39 @@ pub(super) struct DefinitionPrefix {
     pub(super) flags_at: usize,
 }
 
-/// Scan the extent-independent fields of every type-80 declaration.
-pub(super) fn definition_prefixes(bytes: &[u8]) -> Vec<DefinitionPrefix> {
-    (0..bytes.len())
-        .filter_map(|offset| definition_prefix_at(bytes, offset))
-        .collect()
+/// The scanned type-80 declarations of a stream before their extents.
+pub(super) struct ScannedDefinitionPrefixes {
+    /// The extent-independent fields of each declaration in stream order.
+    pub(super) prefixes: Vec<DefinitionPrefix>,
+    /// The offset and the stated identity of each declaration with a later
+    /// field that does not read.
+    pub(super) refused: Vec<(usize, NonNullXmt)>,
 }
 
-/// Read the extent-independent fields of a scanned type-80 declaration.
-fn definition_prefix_at(bytes: &[u8], offset: usize) -> Option<DefinitionPrefix> {
+/// Scan the extent-independent fields of every type-80 declaration.
+pub(super) fn scanned_definition_prefixes(
+    bytes: &[u8],
+    identifiers: &BTreeMap<u32, Option<AttributeIdentifier<'_>>>,
+) -> ScannedDefinitionPrefixes {
+    let mut prefixes = Vec::new();
+    let mut refused = Vec::new();
+    for offset in 0..bytes.len() {
+        match definition_prefix_at(bytes, offset, identifiers) {
+            Some(Ok(prefix)) => prefixes.push(prefix),
+            Some(Err(xmt)) => refused.push((offset, xmt)),
+            None => {}
+        }
+    }
+    ScannedDefinitionPrefixes { prefixes, refused }
+}
+
+/// Read the extent-independent fields of a scanned type-80 declaration, or the
+/// identity of a declaration with a later field that does not read.
+fn definition_prefix_at(
+    bytes: &[u8],
+    offset: usize,
+    identifiers: &BTreeMap<u32, Option<AttributeIdentifier<'_>>>,
+) -> Option<Result<DefinitionPrefix, NonNullXmt>> {
     let mut at = offset.checked_add(2)?;
     (bytes.get(offset..at) == Some(&[0x00, 0x50])).then_some(())?;
     if bytes.get(at) == Some(&0xff) {
@@ -715,25 +808,31 @@ fn definition_prefix_at(bytes: &[u8], offset: usize) -> Option<DefinitionPrefix>
     let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
     let next_definition_xmt = XmtTarget::from_wire(read_xmt(bytes, &mut at)?);
     let identifier_xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
-    let type_id = NonZeroU32::new(View::u32_be_at(bytes, at)?)?;
-    at += 4;
-    let mut action_codes = [AttributeAction::Code0; 8];
-    for (action, byte) in action_codes.iter_mut().zip(bytes.get(at..at + 8)?) {
-        *action = AttributeAction::try_from(*byte).ok()?;
-    }
-    at += 8;
-    let field_names_xmt = XmtTarget::from_wire(read_xmt(bytes, &mut at)?);
-    Some(DefinitionPrefix {
-        offset,
-        field_count,
-        xmt,
-        next_definition_xmt,
-        identifier_xmt,
-        type_id,
-        action_codes,
-        field_names_xmt,
-        flags_at: at,
-    })
+    let mut prefix = || -> Option<DefinitionPrefix> {
+        let type_id = NonZeroU32::new(View::u32_be_at(bytes, at)?)?;
+        at += 4;
+        let mut action_codes = [AttributeAction::Code0; 8];
+        for (action, byte) in action_codes.iter_mut().zip(bytes.get(at..at + 8)?) {
+            *action = AttributeAction::try_from(*byte).ok()?;
+        }
+        at += 8;
+        let field_names_xmt = XmtTarget::from_wire(read_xmt(bytes, &mut at)?);
+        Some(DefinitionPrefix {
+            offset,
+            field_count,
+            xmt,
+            next_definition_xmt,
+            identifier_xmt,
+            type_id,
+            action_codes,
+            field_names_xmt,
+            flags_at: at,
+        })
+    };
+    // The tag value also occurs inside other records. A known identifier tells
+    // a declaration from them.
+    let known = identifiers.contains_key(&u32::from(identifier_xmt));
+    prefix().map(Ok).or(known.then_some(Err(xmt)))
 }
 
 /// Read one owner-flag extent and the field codes that follow it.
@@ -764,8 +863,10 @@ fn definition_extent(
 /// has no self-contained extent.
 #[must_use]
 pub(crate) fn attribute_record_end(bytes: &[u8], offset: usize) -> Option<usize> {
-    if let Some(frame) = entity_51_frame_at(bytes, offset) {
-        return frame.next_offset();
+    if let Some(header) = entity_51_header_at(bytes, offset) {
+        if let Some(frame) = entity_51_frame(bytes, offset, header) {
+            return frame.next_offset();
+        }
     }
     let tag = *bytes.get(offset.checked_add(1)?)?;
     let width = match tag {
@@ -793,3 +894,6 @@ fn attribute_definition_boundary(bytes: &[u8], offset: usize) -> bool {
         .and_then(|end| bytes.get(offset..end))
         .is_some_and(|tag| tag[0] == 0 && (0x4f..=0x63).contains(&tag[1]))
 }
+
+#[cfg(test)]
+mod tests;
