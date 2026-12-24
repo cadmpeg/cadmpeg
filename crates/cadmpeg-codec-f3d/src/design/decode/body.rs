@@ -2775,6 +2775,15 @@ mod tests {
                 [(350, expected)],
                 "cluster {cluster} row {row:?} expected {expected}"
             );
+            let typed = selected.map(|selected| BodyConsumer {
+                typed_references: true,
+                ..selected
+            });
+            assert_eq!(
+                bindings_with_consumer(&[(0, 350, row)], container, cluster, typed),
+                [(350, expected)],
+                "typed references, cluster {cluster} row {row:?} expected {expected}"
+            );
         }
     }
 

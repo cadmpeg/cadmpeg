@@ -654,13 +654,18 @@ pub(super) fn entities_of(meta: &MetaStream, selected: impl Fn(&str) -> bool) ->
 }
 
 /// The scope among `owners` that owns a selection record: the record ends
-/// with a local reference to it.
+/// with a local reference to it, in the plain or the inline-typed spelling.
 fn owner(bytes: &[u8], frame: PrimaryRecordFrame, owners: &HashSet<u64>) -> Option<u64> {
-    let mut cursor = frame.member_end.checked_sub(LOCAL_REFERENCE_LEN)?;
-    take_reference(bytes, &mut cursor)
-        .and_then(crate::bytes::Reference::into_local)
-        .map(|(owner, _)| owner)
-        .filter(|owner| owners.contains(owner) && cursor == frame.member_end)
+    [LOCAL_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN]
+        .into_iter()
+        .find_map(|width| {
+            let mut cursor = frame
+                .member_end
+                .checked_sub(width)
+                .filter(|start| *start >= frame.start)?;
+            let (owner, _) = take_reference(bytes, &mut cursor)?.into_local()?;
+            (cursor == frame.member_end && owners.contains(&owner)).then_some(owner)
+        })
 }
 
 /// The references of a browser node: its hidden flag, its body entity, and

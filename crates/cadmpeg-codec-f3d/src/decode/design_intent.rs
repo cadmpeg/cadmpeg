@@ -95,6 +95,9 @@ pub(super) struct DesignGeometry<'a> {
     pub(super) assets: &'a [Asset],
     pub(super) tolerances: &'a Tolerances,
     pub(super) persistent_subentity_tags: &'a [PersistentSubentityTag],
+    /// The face tag groups of the bodies outside the current model that carry
+    /// a name of a current face.
+    pub(super) replaced_subentity_tags: &'a [PersistentSubentityTag],
     pub(super) path: DesignPath,
 }
 
@@ -1763,21 +1766,24 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &sketches.entities,
         ),
     );
-    let (targets, target_losses) = crate::history::extrude_target::bind(
-        &extrusions,
-        &sketches.planar,
-        &mut crate::history::extrude_target::Inputs {
-            groups: &design.design_construction_operand_groups,
-            operands: &mut design.design_face_operands,
-            own_names: &mut own_names,
-            histories: &design.asm_histories,
-            scope_histories: &scope_histories,
-            linear_tolerance: geometry.tolerances.linear.get(),
-            angular_tolerance: geometry.tolerances.angular.get(),
-        },
-    )?;
+    let mut limits = crate::history::extrude_target::Inputs {
+        groups: &design.design_construction_operand_groups,
+        operands: &mut design.design_face_operands,
+        own_names: &mut own_names,
+        histories: &design.asm_histories,
+        scope_histories: &scope_histories,
+        linear_tolerance: geometry.tolerances.linear.get(),
+        angular_tolerance: geometry.tolerances.angular.get(),
+    };
+    let bound_faces = crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits);
+    let (targets, target_losses) =
+        crate::history::extrude_target::bind(&extrusions, &sketches.planar, &mut limits)?;
     losses.extend(crate::history::face_operand_history::OwnNameFace::charge(
         &own_names,
+        &design.design_face_operands,
+    ));
+    losses.extend(crate::history::limit_face::BoundFace::charge(
+        &bound_faces,
         &design.design_face_operands,
     ));
     losses.extend(target_losses);
@@ -1912,6 +1918,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &scope_histories,
         ctx,
     )?;
+    crate::history::feature_outputs::state_inserted_body_kinds(
+        &mut design.design_parameter_scopes,
+        &design.asm_histories,
+        &scope_histories,
+    );
     if matches!(geometry.path, DesignPath::Geometry) {
         crate::history::discard_projection_caches(&mut design.asm_histories);
     }
@@ -2922,6 +2933,13 @@ fn extend_related_design_records(
                 &mut face_operands,
                 recipes,
                 subentity_tags,
+            );
+            crate::design::decode::operands::operand_candidates::bind_past_datum_faces(
+                &mut face_operands,
+                scopes,
+                &scope_histories,
+                recipes,
+                (subentity_tags, geometry.replaced_subentity_tags),
             );
             Ok((face_operands, face_operand_losses))
         })();

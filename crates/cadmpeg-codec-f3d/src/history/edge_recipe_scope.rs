@@ -25,12 +25,15 @@ pub(super) struct Index<'a> {
     recipes: FastMap<&'a str, Option<i64>>,
     tags: FastMap<(Option<&'a str>, i64), Vec<TaggedFace<'a>>>,
     discriminated: HashSet<&'a str>,
+    /// The faces of the bodies outside the current model.
+    past: HashSet<&'a str>,
 }
 
 impl<'a> Index<'a> {
     pub(super) fn new(sources: Sources<'a>) -> Self {
         let mut index = Self {
             discriminated: crate::records::sketch_links::discriminated_attributes(sources.tags),
+            past: crate::records::sketch_links::past_faces(sources.tags),
             ..Self::default()
         };
         for operand in sources.operands {
@@ -93,9 +96,10 @@ impl<'a> Index<'a> {
             && tags.all(|(tag, _)| self.discriminated.contains(tag.attribute_id()))
     }
 
-    /// The faces of the edge recipes of `scope` that name their B-rep. The
-    /// faces that only attributes with a nonzero discriminator supply count
-    /// where there are no others.
+    /// The faces of the edge recipes of `scope` that name their B-rep, those
+    /// of bodies outside the current model included. The faces that only
+    /// attributes with a nonzero discriminator supply count where there are no
+    /// others.
     fn qualified_faces(&self, scope: &DesignParameterScope) -> Vec<&'a FaceId> {
         let mut faces = Vec::new();
         let mut discriminated = Vec::new();
@@ -151,7 +155,10 @@ impl<'a> Index<'a> {
         histories: &[&'h AsmHistory],
     ) -> Option<&'h AsmHistory> {
         scope.previous_history_state_id()?;
-        let faces = self.qualified_faces(scope);
+        let mut faces = self.qualified_faces(scope);
+        if faces.iter().any(|face| !self.past.contains(face.as_str())) {
+            faces.retain(|face| !self.past.contains(face.as_str()));
+        }
         faces.first()?;
         let mut matches = histories.iter().copied().filter(|history| {
             historical_brep_source(&history.id).is_some_and(|source| {
