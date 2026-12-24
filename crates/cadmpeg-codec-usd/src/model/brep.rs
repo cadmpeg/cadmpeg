@@ -1191,7 +1191,7 @@ impl super::Builder<'_, '_, '_, '_> {
         else {
             self.tallies
                 .binding_drops
-                .insert(format!("{}: {target}", prim.path));
+                .insert(format!("{}: material {target}", prim.path));
             return Ok(());
         };
         self.bind_surface(

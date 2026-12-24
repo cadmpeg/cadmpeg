@@ -934,42 +934,14 @@ fn segment_parallel_stored_states_matches_serial_with_live_patch_and_fallback() 
     };
     let bytes = scale.history_smbh();
     let (current, wanted) = head_bodies_and_states(&bytes);
-    assert!(wanted.len() >= 16);
+    // Enough states for the parallel walk.
+    assert!(wanted.len() >= 24);
 
     let run = |workers: usize, max_recursion_depth: u64| {
         let mut policy = DecodePolicy::default();
         policy.limits.max_recursion_depth = max_recursion_depth;
         crate::test_support::with_decode_policy(&policy, |ctx| {
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let blob = blob(&bytes);
-            let header = cadmpeg_asm::asm_header::parse(blob.bytes).unwrap();
-            let (states, cached) = super::super::decode_unbound(
-                ctx,
-                blob.bytes,
-                blob.stream,
-                blob.width,
-                blob.history_boundary,
-                workers,
-            )
-            .unwrap()
-            .unwrap();
             let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
-            let decoder = super::StateDecoder {
-                prefix: "",
-                blob: &blob,
-                header: &header.metadata,
-                carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(&cached.subtypes),
-                archive: &cached.archive,
-                tolerances: &reader.tolerances,
-                budget: &reader.work,
-                table: std::cell::RefCell::default(),
-                patch: std::cell::RefCell::default(),
-                prior: std::cell::RefCell::default(),
-                sequence: std::cell::Cell::new(0),
-                unit_workers: 1,
-                last: std::cell::RefCell::default(),
-                shadow: std::cell::Cell::new(None),
-            };
             let held = HeadBodies {
                 prefix: "",
                 current: &current,
@@ -978,31 +950,11 @@ fn segment_parallel_stored_states_matches_serial_with_live_patch_and_fallback() 
                 unnamed: false,
                 unconsumed: &BTreeSet::new(),
             };
-            let _ = arena;
             let mut sink = Releasing::default();
-            if workers > 1 {
-                reader
-                    .read_parallel(
-                        ctx,
-                        &super::ParallelInput {
-                            states: &states,
-                            active_count: cached.active_count,
-                            archived_ids: &cached.archived_ids,
-                            subtypes: &cached.subtypes,
-                        },
-                        (&decoder, &held, &wanted),
-                        &mut sink,
-                        workers,
-                    )
-                    .expect("no ceiling")
-                    .expect("parallel read ok");
-            } else {
-                reader
-                    .read(ctx, &blob, &held, &wanted, &mut sink)
-                    .expect("no ceiling")
-                    .expect("serial read ok");
-            }
-            let _ = decoder;
+            reader
+                .read_with_workers(ctx, &blob(&bytes), &held, &wanted, &mut sink, workers)
+                .expect("no ceiling")
+                .expect("history read");
             sink.states
                 .into_iter()
                 .map(|(want, records)| (want, records.map(StateRecords::stated)))
@@ -1290,6 +1242,60 @@ fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wa
         let expected = run(1, budget);
         for workers in [2, 4, 8] {
             assert_eq!(run(workers, budget), expected);
+        }
+    }
+}
+
+#[test]
+fn each_state_after_a_refused_head_state_gives_the_same_reason() {
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 36,
+        bodies: 36,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    // Enough states for the parallel walk.
+    assert!(wanted.len() >= 24);
+    let read = |wanted: &BTreeSet<Want>, workers: usize, work: usize| {
+        crate::test_support::with_decode_context(|ctx| {
+            let reader = StateReader::new(Tolerances::default(), work);
+            let held = HeadBodies {
+                prefix: "",
+                current: &current,
+                keys: &BTreeSet::new(),
+                ordinal_keys: false,
+                unnamed: false,
+                unconsumed: &BTreeSet::new(),
+            };
+            let mut sink = Collected::default();
+            reader
+                .read_with_workers(ctx, &blob(&bytes), &held, wanted, &mut sink, workers)
+                .expect("no ceiling")
+                .expect("history read");
+            let reasons = sink
+                .0
+                .into_iter()
+                .map(|(_, records)| records.err())
+                .collect::<Vec<_>>();
+            (reasons, reader.work.consumed())
+        })
+    };
+    // Work for the table of the head, and none for the states.
+    let (_, head) = read(&BTreeSet::new(), 1, MAX_STATE_WORK);
+    for workers in [1, 4] {
+        let (reasons, _) = read(&wanted, workers, head);
+        assert_eq!(reasons.len(), wanted.len());
+        assert_eq!(
+            reasons[0].as_deref(),
+            Some("the state work bound is reached")
+        );
+        for reason in &reasons[1..] {
+            assert_eq!(
+                reason.as_deref(),
+                Some("a later state is not read (the state work bound is reached)")
+            );
         }
     }
 }

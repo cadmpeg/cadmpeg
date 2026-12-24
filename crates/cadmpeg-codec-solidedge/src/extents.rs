@@ -9,6 +9,7 @@
 
 mod combined;
 mod open_side;
+mod sheet_cut;
 
 use std::collections::BTreeMap;
 
@@ -1188,6 +1189,18 @@ pub(crate) fn project(
                     limit_note,
                 } = extrude(cluster, types, &object, end, &run)?;
                 losses.extend(limit_note);
+                if function == crate::features::SHEET_CUTOUT_FUNCTION {
+                    let shift = (profiles.len() - 1) * crate::sketches::LOFT_SECTION_STRIDE;
+                    losses.extend(sheet_cut::state(
+                        cluster,
+                        types,
+                        &object,
+                        end + shift,
+                        ir,
+                        &id,
+                        &mut operation,
+                    ));
+                }
                 combined = combined::read(ir, &id, &profiles, &sketches);
                 let side = if combined.is_some() {
                     Ok((BTreeMap::new(), open_side::Assumed::default()))
