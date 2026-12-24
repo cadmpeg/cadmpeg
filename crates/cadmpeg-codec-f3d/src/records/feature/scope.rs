@@ -1300,8 +1300,8 @@ pub(crate) struct DesignParameterScope {
     /// body ids are not known is left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) unbound_outputs: Vec<cadmpeg_ir::ids::BodyId>,
-    /// The history of the feature's states is an inference from the faces and
-    /// edges that the feature selects.
+    /// Several histories hold the feature's states, and the one that the
+    /// decoder reads is an inference.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) history_inferred: bool,
     /// The product definition that owns the feature.
