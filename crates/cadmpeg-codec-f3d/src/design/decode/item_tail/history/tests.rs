@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::{COMPANION_TYPE_GUID, RESULTS_TYPE_GUID, TIMESTAMPS_TYPE_GUID};
-use super::{read, scope_records, AssumedBlocks, Block, ScopeBlocks};
+use super::{assumed, read, scope_records, Block, ScopeBlocks};
 use crate::design::decode::meta::decode_feature_timelines;
 use crate::design::test_support::design_type;
 use crate::records::entity_header::DesignTimelineItemHistory;
+use crate::test_support::item_history::timeline;
 use crate::test_support::record_archive::RecordArchive;
 use crate::test_support::zip_fixture::with_scan;
 use crate::test_support::{lp_utf16, optional_reference};
 
-const SCOPE: &str = super::SCOPE_BASE_TYPE_GUID;
+const SCOPE: &str = super::OPERATION_BASE_TYPE_GUID;
 const KEY: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const TARGET_TYPE: &str = "074F9459-89C2-4B7D-8AB4-DCE67AE944FE";
 const CLASS: &str = "D3DC9613-9714-4DBE-99C4-0A76DB3327F1";
@@ -85,7 +86,7 @@ impl Stored<'_> {
 }
 
 #[test]
-fn the_version_of_the_scope_base_type_gives_the_zeros_after_the_key() {
+fn the_version_of_the_operation_base_type_gives_the_zeros_after_the_key() {
     let row = |version| design_type(SCOPE, None, version, "Fusion", vec![]);
     let zeros = |types: &[_]| {
         ScopeBlocks::new(types)
@@ -99,7 +100,6 @@ fn the_version_of_the_scope_base_type_gives_the_zeros_after_the_key() {
         assert_eq!(zeros(&[row(version)]), None, "{version}");
     }
     assert_eq!(zeros(&[row(4), row(4)]), None);
-    assert_eq!(zeros(&[design_type(SCOPE, None, 4, "Body", vec![])]), None);
 }
 
 #[test]
@@ -201,7 +201,7 @@ fn a_block_ends_at_the_state_bytes_and_keeps_its_fixed_members() {
 }
 
 #[test]
-fn scope_records_are_the_records_of_the_types_that_reach_the_scope_base() {
+fn scope_records_are_the_records_of_the_types_that_reach_the_operation_base() {
     let mut table = vec![design_type(CLASS, Some(MIDDLE), 3, "Fusion", vec![7, 8])];
     assert!(scope_records(&table).is_empty());
     table.push(design_type(MIDDLE, Some(SCOPE), 1, "Fusion", vec![9]));
@@ -235,11 +235,10 @@ fn each_assumed_form_of_a_block_charges_a_loss() {
                 design_type(SCOPE, None, version, "Fusion", vec![]),
                 design_type(CLASS, Some(SCOPE), 3, "Fusion", vec![7]),
             ]);
-            let mut assumed = AssumedBlocks::default();
             let head = stored(other).bytes(zeros);
-            assert!(blocks.history(7, &head, None, &mut assumed).is_some());
-            assert!(blocks.history(8, &head, None, &mut assumed).is_none());
-            let losses = assumed.losses("Design/BulkStream.dat");
+            assert!(blocks.history(8, &head, None).is_none());
+            let read = blocks.history(7, &head, None).unwrap();
+            let losses = assumed(&[timeline("f3d:Design/BulkStream.dat", vec![(7, read)])]);
             assert_eq!(
                 losses.len(),
                 usize::from(layout.is_some()) + usize::from(other)
@@ -293,12 +292,13 @@ fn a_timeline_item_states_the_history_of_its_block() {
         state: u32::MAX,
         ..stored.clone()
     };
-    let history = |scope_base_version, state| {
+    let history = |operation_base_version, state| {
         Some(DesignTimelineItemHistory {
-            scope_base_version,
+            operation_base_version,
             state,
             associated_scopes: vec![9],
             previous_state: Some(4),
+            other_references: false,
         })
     };
     let item = u64::from(RECORD);

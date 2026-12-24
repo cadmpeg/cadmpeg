@@ -3,8 +3,8 @@
 //! give to the walk.
 
 use super::super::{
-    contest, item_states_assumed, unplaced_items, usable, without_unplaced, ItemTail, Refusal,
-    Unused,
+    contest, item_states_assumed, resolve_items, unplaced_items, usable, without_unplaced,
+    ItemTail, Refusal, Unused,
 };
 use super::*;
 
@@ -355,4 +355,94 @@ fn an_assumed_state_of_an_item_record_charges_a_loss() {
         derive.contains("assumed to change no history") && derive.contains("DR-4533"),
         "{derive}"
     );
+}
+
+#[test]
+fn a_derive_without_a_state_takes_the_one_gap_of_a_history_or_holds_it() {
+    let design = design(&["a", "b"], "b", Vec::new());
+    for (states, kind, moves, item_left) in [
+        (&[1, 5, 7][..], bound(0, 7, Some(5)), Moves::Yes, false),
+        (&[1, 5][..], Kind::NoState, Moves::Holds, true),
+    ] {
+        let stored = [Stored {
+            name: "BREP.x",
+            states,
+        }];
+        let histories = histories(&stored);
+        let heads = [states.last().copied()];
+        let (mut entries, _) = walk(
+            &design,
+            vec![bound(0, 5, Some(1)), bound(0, 5, Some(5))],
+            &stored,
+        );
+        let derive = &mut entries[1];
+        derive.kind = Kind::Tailless;
+        derive.role = Role::Derive;
+        derive.moves = Moves::Yes;
+        derive.derives = true;
+        derive.item = Some(item(false));
+        let inferred = resolve_items(&mut entries, &heads, &histories);
+        assert_eq!(entries[1].kind, kind);
+        assert_eq!(entries[1].moves, moves);
+        assert_eq!(entries[1].item.is_some(), item_left);
+        assert_eq!(inferred.len(), usize::from(!item_left));
+        assert!(inferred
+            .iter()
+            .all(|(_, why)| why.contains("a timeline item record that stores no state id")));
+    }
+}
+
+#[test]
+fn an_item_record_gives_a_derive_an_open_state_and_an_inert_item_none() {
+    let mut design = design(&["a", "b"], "b", Vec::new());
+    for (feature, kind) in design
+        .ir
+        .design
+        .features
+        .iter_mut()
+        .zip(["ExternalDerived", "Ground"])
+    {
+        feature.definition.operation = FeatureOperation::Native {
+            kind: cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind)
+                .unwrap(),
+            marker: None,
+            native_options: cadmpeg_ir::design::names::NativeOptions::new(),
+            source_settings: cadmpeg_ir::design::names::NativeOptions::new(),
+        };
+    }
+    let histories = histories(&TWO[..1]);
+    let tails = Tails::from([
+        ((STREAM, 10), tail(Some(item(false)), None, false)),
+        ((STREAM, 11), tail(Some(item(true)), Some(2), false)),
+    ]);
+    let fidelity = no_fidelity();
+    let pairs = std::collections::HashMap::new();
+    let shared_ids =
+        super::SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
+    crate::test_support::with_decode_context(|ctx| {
+        let reader = Reader {
+            workers: 1,
+            projected_ends: 0,
+            ctx,
+            ir: &design.ir,
+            fidelity: &fidelity,
+            scope: &design.scope,
+            tails: &tails,
+            pairs: &pairs,
+            bindings: &[],
+            body_states: &BTreeSet::new(),
+            shared_ids: &shared_ids,
+            digests: crate::design_v11::states::DigestCache::default(),
+            losses: &mut Vec::new(),
+            head_consumed: &mut std::collections::BTreeMap::new(),
+        };
+        let read = |position: usize| {
+            let member = &design.scope.members[position];
+            let entry = reader.entry(member, (position, None), &histories, None);
+            let entry = entry.unwrap().unwrap();
+            (entry.kind, entry.item, entry.stateless)
+        };
+        assert_eq!(read(0), (Kind::Tailless, Some(item(false)), false));
+        assert_eq!(read(1), (Kind::NoState, None, true));
+    });
 }

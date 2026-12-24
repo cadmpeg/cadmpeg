@@ -10,36 +10,28 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::{
-    DesignTimelineItemHistory, ScopeBaseVersion, SegmentTypeData, DESIGN_MODULE_FUSION,
+    operation_base_version, DesignFeatureTimeline, DesignTimelineItemHistory, OperationBaseVersion,
+    SegmentTypeData, OPERATION_BASE_TYPE_GUID,
 };
 use crate::records::feature::scope_layout::sole;
 
-const SCOPE_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
 const KEY_UNITS: usize = 36;
 const TEXT_UNITS: usize = 256;
 
 /// The blocks of one Design stream.
 pub(super) struct ScopeBlocks {
-    /// The version of the scope base type. `None` where the type table gives
+    /// The version of the operation base type. `None` where the type table gives
     /// no one version with known members.
-    layout: Option<ScopeBaseVersion>,
-    /// The records whose types have the scope base type in their chain of
+    layout: Option<OperationBaseVersion>,
+    /// The records whose types have the operation base type in their chain of
     /// base types.
     records: HashSet<u64>,
 }
 
 impl ScopeBlocks {
     pub(super) fn new(types: &[SegmentTypeData]) -> Self {
-        let version = sole(types.iter().filter(|row| {
-            row.module == DESIGN_MODULE_FUSION
-                && row
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(SCOPE_BASE_TYPE_GUID)
-        }))
-        .map(|row| row.version);
         Self {
-            layout: version.and_then(ScopeBaseVersion::new),
+            layout: operation_base_version(types).and_then(OperationBaseVersion::new),
             records: scope_records(types),
         }
     }
@@ -52,23 +44,12 @@ impl ScopeBlocks {
         item: u64,
         head: &[u8],
         previous_state: Option<u32>,
-        assumed: &mut AssumedBlocks,
     ) -> Option<DesignTimelineItemHistory> {
         let layout = self.layout.filter(|_| self.records.contains(&item))?;
         let block = read(head, layout.key_zeros)?;
-        if let Some(form) = layout.assumed {
-            let (_, items) = assumed
-                .versions
-                .entry(layout.version)
-                .or_insert_with(|| (form, Vec::new()));
-            items.push(item);
-        }
-        if block.other_references {
-            assumed.references.push(item);
-        }
         let mut named = HashSet::from([item]);
         Some(DesignTimelineItemHistory {
-            scope_base_version: layout.version,
+            operation_base_version: layout.version,
             state: block.state,
             associated_scopes: block
                 .associated
@@ -76,15 +57,27 @@ impl ScopeBlocks {
                 .filter(|record| self.records.contains(record) && named.insert(*record))
                 .collect(),
             previous_state,
+            other_references: block.other_references,
         })
     }
+}
+
+/// What the decoder assumes of the blocks of the items of `timelines`.
+pub(crate) fn assumed(timelines: &[DesignFeatureTimeline]) -> Vec<LossNote> {
+    timelines
+        .iter()
+        .flat_map(|timeline| {
+            let stream = crate::ids::native_stream(timeline.id()).unwrap_or_default();
+            AssumedBlocks::of(timeline).losses(stream)
+        })
+        .collect()
 }
 
 /// The items of one timeline whose blocks the decoder reads on an assumption
 /// (DR-4533).
 #[derive(Default)]
-pub(super) struct AssumedBlocks {
-    /// By version of the scope base type, the layout that the decoder assumes
+struct AssumedBlocks {
+    /// By version of the operation base type, the layout that the decoder assumes
     /// and the items.
     versions: BTreeMap<u32, (&'static str, Vec<u64>)>,
     /// The items whose reference lists hold a null reference or a reference
@@ -93,7 +86,28 @@ pub(super) struct AssumedBlocks {
 }
 
 impl AssumedBlocks {
-    pub(super) fn losses(self, stream: &str) -> Vec<LossNote> {
+    fn of(timeline: &DesignFeatureTimeline) -> Self {
+        let mut out = Self::default();
+        for item in timeline.item_tails() {
+            let Some(history) = &item.history else {
+                continue;
+            };
+            let layout = OperationBaseVersion::new(history.operation_base_version);
+            if let Some((version, form)) = layout.and_then(|it| Some((it.version, it.assumed?))) {
+                let (_, items) = out
+                    .versions
+                    .entry(version)
+                    .or_insert_with(|| (form, Vec::new()));
+                items.push(item.record_index);
+            }
+            if history.other_references {
+                out.references.push(item.record_index);
+            }
+        }
+        out
+    }
+
+    fn losses(self, stream: &str) -> Vec<LossNote> {
         let blocks = |items: &[u64]| {
             let items = items.iter().map(u64::to_string).collect::<Vec<_>>();
             format!(
@@ -123,7 +137,7 @@ impl AssumedBlocks {
 }
 
 /// The entities of the types of `types` whose chain of base types holds the
-/// scope base type.
+/// operation base type.
 fn scope_records(types: &[SegmentTypeData]) -> HashSet<u64> {
     let mut derived = HashMap::<String, Vec<&SegmentTypeData>>::new();
     for row in types {
@@ -135,7 +149,7 @@ fn scope_records(types: &[SegmentTypeData]) -> HashSet<u64> {
         }
     }
     let mut records = HashSet::new();
-    let mut bases = vec![SCOPE_BASE_TYPE_GUID.to_owned()];
+    let mut bases = vec![OPERATION_BASE_TYPE_GUID.to_owned()];
     while let Some(base) = bases.pop() {
         for row in derived.remove(&base).unwrap_or_default() {
             records.extend(row.entities.values().copied());

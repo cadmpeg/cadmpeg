@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{u64_from_index, View};
-use cadmpeg_ir::report::loss::LossNote;
 
 use crate::bytes::{lp_utf16_bounded_view_no_control, take_reference, Reference};
 use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;
@@ -14,7 +13,7 @@ use crate::records::body_ownership::roster::OWNER_GUID;
 use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail};
 use crate::records::feature::scope::DesignScopeTailFlags;
 
-mod history;
+pub(crate) mod history;
 mod pin;
 
 const RESULTS_TYPE_GUID: &str = "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA";
@@ -96,14 +95,9 @@ impl<'a> ItemTails<'a> {
     }
 
     /// The stored state of each item of `timeline` whose record ends with an
-    /// item tail, in item order, and what the decoder assumes of them.
-    pub(super) fn of(
-        &self,
-        timeline: &DesignFeatureTimeline,
-        stream: &str,
-    ) -> (Vec<DesignTimelineItemTail>, Vec<LossNote>) {
-        let mut assumed = history::AssumedBlocks::default();
-        let tails = timeline
+    /// item tail, in item order.
+    pub(super) fn of(&self, timeline: &DesignFeatureTimeline) -> Vec<DesignTimelineItemTail> {
+        timeline
             .frame()
             .items()
             .iter()
@@ -113,15 +107,13 @@ impl<'a> ItemTails<'a> {
                 Some(DesignTimelineItemTail {
                     record_index: item.value,
                     history: self.bytes.get(start..tail.state).and_then(|head| {
-                        self.blocks
-                            .history(item.value, head, tail.previous_state, &mut assumed)
+                        self.blocks.history(item.value, head, tail.previous_state)
                     }),
                     flags: tail.flags,
                     parameter_owner_record_indices: self.parameter_owners(item.value),
                 })
             })
-            .collect();
-        (tails, assumed.losses(stream))
+            .collect()
     }
 
     /// The parameter owners that the ordered reference table of `item` names:

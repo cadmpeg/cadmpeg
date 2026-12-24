@@ -30,10 +30,11 @@ fn item_tail(
             record_index: ITEM,
             flags: tail_flags([false; 2], false, false),
             history: Some(DesignTimelineItemHistory {
-                scope_base_version: 3,
+                operation_base_version: 3,
                 state,
                 associated_scopes: associated.to_vec(),
                 previous_state: Some(3),
+                other_references: false,
             }),
             parameter_owner_record_indices: Vec::new(),
         }])
@@ -104,10 +105,11 @@ fn a_scope_that_two_items_associate_gives_neither_a_state() {
         record_index,
         flags: tail_flags([false; 2], false, false),
         history: Some(DesignTimelineItemHistory {
-            scope_base_version: 4,
+            operation_base_version: 4,
             state,
             associated_scopes: vec![20],
             previous_state: None,
+            other_references: false,
         }),
         parameter_owner_record_indices: Vec::new(),
     };

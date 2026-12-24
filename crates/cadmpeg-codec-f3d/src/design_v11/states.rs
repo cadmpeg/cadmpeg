@@ -1189,6 +1189,35 @@ fn storing(histories: &[History<'_>], state: i64) -> usize {
         .count()
 }
 
+/// [`resolve`], where an external derive whose record stores no state takes a
+/// gap as an item with no scope tail does, and holds every history where it
+/// takes none.
+fn resolve_items(
+    entries: &mut [Entry<'_>],
+    heads: &[Option<i64>],
+    histories: &[History<'_>],
+) -> Vec<(usize, String)> {
+    let open = (0..entries.len())
+        .filter(|&index| {
+            let entry = &entries[index];
+            entry.derives && entry.item.is_some() && entry.kind == Kind::Tailless
+        })
+        .collect::<Vec<_>>();
+    let inferred = resolve(entries, heads, histories);
+    for index in open {
+        let entry = &mut entries[index];
+        if entry.kind == Kind::Tailless {
+            entry.role = entry.role.settled(Some(false));
+            entry.kind = Kind::NoState;
+            entry.moves = Moves::of(entry.role, &entry.kind, !histories.is_empty());
+        } else {
+            // The gap gives the state, and not the record.
+            entry.item = None;
+        }
+    }
+    inferred
+}
+
 /// Why an item whose parameter scope binds the state `state` of the history
 /// `contested` of `histories`, which another item also binds, lies in none of
 /// them by that binding.
@@ -1313,6 +1342,9 @@ fn resolve(
                     contested: Some(contested),
                     ..
                 } => contested_binding(histories, *contested, state),
+                _ if entries[index].item.is_some() => {
+                    "its timeline item record binds none of them".to_owned()
+                }
                 _ => "its parameter scope binds none of them".to_owned(),
             };
             out.push((
@@ -1349,6 +1381,8 @@ fn resolve(
                     let stream = histories[history].blob.stream;
                     let stores = if entries[*one].deletes() {
                         "a scope tail that stores no state id"
+                    } else if entries[*one].item.is_some() {
+                        "a timeline item record that stores no state id"
                     } else {
                         "no scope tail"
                     };
@@ -1986,7 +2020,7 @@ fn placed(
 fn item_states_assumed(definition: &ProductDefinitionId, entries: &[Entry<'_>]) -> Vec<LossNote> {
     entries
         .iter()
-        .filter(|entry| !entry.stateless && entry.state_of == StateOf::Item)
+        .filter(|entry| entry.state_of == StateOf::Item)
         .filter_map(|entry| {
             let text = match (entry.unused, entry.item) {
                 (Some(unused), _) => format!(
@@ -2001,11 +2035,11 @@ fn item_states_assumed(definition: &ProductDefinitionId, entries: &[Entry<'_>]) 
                     unused.refusal.reason()
                 ),
                 (None, Some(ItemTail { associated: true })) => format!(
-                    "the one scope with a history state that the timeline item record of feature {} associates with it, and that no other item record that the decoder reads associates, is assumed to commit the state of the item",
+                    "the one scope with a history state that the timeline item record of feature {} associates with it, and that no other such item without a parameter scope associates, is assumed to commit the state of the item",
                     entry.feature
                 ),
                 (None, Some(_)) if entry.derives && entry.moves == Moves::Holds => format!(
-                    "the external derive {} stores no history state and associates no scope with one; it is assumed to change no history, as a derive of components alone",
+                    "the external derive {} stores no history state and associates no scope outside the timeline with one; it is assumed to change no history, as a derive of components alone",
                     entry.feature
                 ),
                 _ => return None,
@@ -2800,7 +2834,7 @@ impl<'r> Reader<'r, '_> {
                 }
             }
             contest(&mut entries, &histories);
-            let inferred = resolve(&mut entries, &heads, &histories);
+            let inferred = resolve_items(&mut entries, &heads, &histories);
             Ok((entries, (others, inferred)))
         })?;
         mark_current(&mut entries, &heads, &others, end);
@@ -3002,13 +3036,18 @@ impl<'r> Reader<'r, '_> {
             return Ok(None);
         };
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
-        let stored = self.tails.get(&(stream.as_str(), *record));
+        let stateless = stateless || role == Role::Inert;
+        let stored = self
+            .tails
+            .get(&(stream.as_str(), *record))
+            .filter(|tail| !stateless || tail.item.is_none());
         let (tail, unused) = match usable(stored, role, histories, refused) {
             Ok(tail) => (Some(tail), None),
             Err(unused) => (None, unused),
         };
         let derives = role == Role::Derive;
-        let role = role.settled(tail.map(|tail| tail.state.is_some()));
+        let open = derives && tail.is_some_and(|tail| tail.item.is_some() && tail.state.is_none());
+        let role = role.settled(tail.filter(|_| !open).map(|tail| tail.state.is_some()));
         let stateless = stateless || role == Role::Inert;
         let deleted_in = tail
             .filter(|tail| role == Role::Delete && tail.state.is_none())
@@ -3019,6 +3058,7 @@ impl<'r> Reader<'r, '_> {
             }
             None if matches!(role, Role::Assembly | Role::Inert) => Kind::NoState,
             None => Kind::Tailless,
+            Some(_) if open => Kind::Tailless,
             Some((_, None)) => Kind::NoState,
             Some((tail, Some(state))) if tail.flags.is_some_and(|flags| flags.no_result) => {
                 Kind::Unresolved(format!(

@@ -527,10 +527,26 @@ pub(crate) struct DesignTimelineItemTail {
     pub(crate) parameter_owner_record_indices: Vec<u64>,
 }
 
+/// The operation base type, the base type of the feature scopes.
+pub(crate) const OPERATION_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
+
+/// The version of the operation base type, where `types` has one row for it.
+pub(crate) fn operation_base_version<'a>(
+    types: impl IntoIterator<Item = &'a SegmentTypeData>,
+) -> Option<u32> {
+    let mut rows = types.into_iter().filter(|row| {
+        row.type_guid
+            .as_str()
+            .eq_ignore_ascii_case(OPERATION_BASE_TYPE_GUID)
+    });
+    let version = rows.next()?.version;
+    rows.next().is_none().then_some(version)
+}
+
 /// The members of a feature scope base block that depend on the version of the
-/// scope base type (`f3d.md` §3.1, "Feature scope base block").
+/// operation base type (`f3d.md` §3.1, "Feature scope base block").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ScopeBaseVersion {
+pub(crate) struct OperationBaseVersion {
     pub(crate) version: u32,
     /// The zero bytes between the occurrence key and the reference count.
     pub(crate) key_zeros: usize,
@@ -538,7 +554,7 @@ pub(crate) struct ScopeBaseVersion {
     pub(crate) assumed: Option<&'static str>,
 }
 
-impl ScopeBaseVersion {
+impl OperationBaseVersion {
     /// `None` for a version whose members are not known.
     pub(crate) fn new(version: u32) -> Option<Self> {
         let (key_zeros, assumed) = match version {
@@ -562,8 +578,8 @@ impl ScopeBaseVersion {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignTimelineItemHistory {
-    /// The version of the scope base type, which selects the block layout.
-    pub(crate) scope_base_version: u32,
+    /// The version of the operation base type, which selects the block layout.
+    pub(crate) operation_base_version: u32,
     /// The state after the item, where the item commits one.
     #[serde(
         default,
@@ -581,6 +597,10 @@ pub(crate) struct DesignTimelineItemHistory {
         deserialize_with = "deserialize_item_previous_state"
     )]
     pub(crate) previous_state: Option<u32>,
+    /// A reference list of the block holds a null reference or one with a
+    /// type GUID.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) other_references: bool,
 }
 
 #[cfg(test)]
@@ -657,13 +677,12 @@ impl DesignFeatureTimeline {
                     "timeline.item_tails must name items of the timeline in item order".into(),
                 );
             }
-            if tail
-                .history
-                .as_ref()
-                .is_some_and(|history| ScopeBaseVersion::new(history.scope_base_version).is_none())
-            {
+            if tail.history.as_ref().is_some_and(|history| {
+                OperationBaseVersion::new(history.operation_base_version).is_none()
+            }) {
                 return Err(
-                    "timeline.item_tails must name a known version of the scope base type".into(),
+                    "timeline.item_tails must name a known version of the operation base type"
+                        .into(),
                 );
             }
         }

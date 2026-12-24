@@ -204,3 +204,43 @@ fn non_history_design_deduplicates_duplicate_scope_envelopes() {
         assert_eq!(non_history.design_parameter_scopes.len(), 1);
     });
 }
+
+#[test]
+fn only_an_item_that_keeps_its_own_tail_names_an_assumed_block() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use crate::test_support::item_history::{timeline, PLAIN_FLAGS};
+    const STREAM: &str = "f3d:Design/BulkStream.dat";
+    let history = || crate::records::entity_header::DesignTimelineItemHistory {
+        operation_base_version: 3,
+        state: Some(5),
+        associated_scopes: Vec::new(),
+        previous_state: None,
+        other_references: true,
+    };
+    let named = |scoped: &[u32]| {
+        let mut timelines = [timeline(STREAM, vec![(10, history()), (11, history())])];
+        let scopes = scoped
+            .iter()
+            .map(|record| {
+                let id = format!("{STREAM}:design-parameter-scope#{record}");
+                let mut scope =
+                    DesignParameterScope::empty(&id, DesignFeatureKind::Extrude, *record);
+                scope.tail_flags = Some(PLAIN_FLAGS);
+                scope
+            })
+            .collect::<Vec<_>>();
+        super::drop_scope_tails(&mut timelines, &scopes)
+            .into_iter()
+            .map(|loss| loss.message)
+            .collect::<Vec<_>>()
+    };
+    let [layout, references] = <[String; 2]>::try_from(named(&[])).unwrap();
+    assert!(layout.contains("items 10, 11 of"), "{layout}");
+    assert!(references.contains("items 10, 11 of"), "{references}");
+    let kept = named(&[10]);
+    assert_eq!(kept.len(), 2);
+    for message in kept {
+        assert!(message.contains("items 11 of"), "{message}");
+    }
+    assert!(named(&[10, 11]).is_empty());
+}

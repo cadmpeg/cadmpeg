@@ -5,6 +5,7 @@ use crate::layout::{
     captured_position_matrix as matrix, captured_position_prefix as prefix,
     captured_position_row as row, captured_position_suffix as suffix, captured_position_v4 as v4,
 };
+use crate::records::entity_header::OperationBaseVersion;
 use crate::records::identity::Located;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -66,10 +67,12 @@ impl From<DesignPositionVersion> for u32 {
 /// segment.
 pub(crate) fn suffix_zero_counts(operation_base: Option<u32>) -> &'static [usize] {
     const LONG: usize = suffix::ZERO_TAIL_VALUE.len();
-    if operation_base == Some(1) {
-        &[1, LONG]
-    } else {
-        &[LONG]
+    match operation_base
+        .and_then(OperationBaseVersion::new)
+        .map(|layout| layout.key_zeros)
+    {
+        Some(1) => &[1, LONG],
+        _ => &[LONG],
     }
 }
 

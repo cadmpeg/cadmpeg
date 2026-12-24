@@ -72,7 +72,7 @@ fn state_losses(class: &'static str, record: &[u8]) -> [Vec<String>; 2] {
 }
 
 /// The messages of each of `codes` in the decode of that design, where the
-/// scope base type has the version `version`.
+/// operation base type has the version `version`.
 fn losses_of<const N: usize>(
     version: u32,
     (class, record): (&'static str, &[u8]),

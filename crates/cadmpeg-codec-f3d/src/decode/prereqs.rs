@@ -121,7 +121,11 @@ pub(super) struct ProductPrereqs {
 }
 
 /// Keep in `timelines` only the item states that no scope of `scopes` states.
-fn drop_scope_tails(timelines: &mut [DesignFeatureTimeline], scopes: &[DesignParameterScope]) {
+/// Gives what the decoder assumes of the states left.
+fn drop_scope_tails(
+    timelines: &mut [DesignFeatureTimeline],
+    scopes: &[DesignParameterScope],
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let stated = scopes
         .iter()
         .filter(|scope| scope.tail_flags.is_some())
@@ -132,12 +136,13 @@ fn drop_scope_tails(timelines: &mut [DesignFeatureTimeline], scopes: &[DesignPar
             ))
         })
         .collect::<std::collections::HashSet<_>>();
-    for timeline in timelines {
+    for timeline in timelines.iter_mut() {
         let Some(stream) = crate::ids::native_stream(timeline.id()).map(str::to_owned) else {
             continue;
         };
         timeline.drop_item_tails(|record| stated.contains(&(stream.as_str(), record)));
     }
+    crate::design::decode::item_tail::history::assumed(timelines)
 }
 
 impl ProductPrereqs {
@@ -531,7 +536,7 @@ fn read(
     let design_feature_timelines = match design_feature_timelines_result {
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Ok(mut timelines) => {
-            drop_scope_tails(&mut timelines, &design_parameter_scopes);
+            design_record_losses.extend(drop_scope_tails(&mut timelines, &design_parameter_scopes));
             Ok(timelines)
         }
         other => other,
