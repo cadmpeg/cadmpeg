@@ -357,9 +357,8 @@ fn nurbs_surface_local_exact<'a>(
     })
 }
 
-/// [`nurbs_surface_local`] as [`fast_nurbs`] forms it, with the exact path's
-/// charges paid at once; `None` leaves the evaluation, uncharged, to the
-/// exact path.
+/// [`nurbs_surface_local`] as [`fast_nurbs`] forms it, with its work paid at
+/// once; `None` leaves the evaluation, uncharged, to the exact path.
 fn fast_nurbs_surface_local<'a>(
     scratch: &decode::Scratch<'_, '_>,
     surface: &'a NurbsSurface,
@@ -629,8 +628,7 @@ impl NurbsSurfaceLocal<'_> {
     }
 
     /// The first partials as [`fast_nurbs`] forms them at a point it formed,
-    /// with the exact path's charges for them paid at once; `None` charges
-    /// nothing.
+    /// with their work paid at once; `None` charges nothing.
     fn fast_first(&self, scratch: &decode::Scratch<'_, '_>) -> Option<[[FiniteReal; 3]; 2]> {
         if matches!(self.base, LocalBase::Exact(_)) || !fast_nurbs::enabled() {
             return None;
@@ -690,8 +688,8 @@ pub(super) fn nurbs_surface_jet_with_hint(
 }
 
 /// [`nurbs_surface_jet`] as [`fast_nurbs`] forms it, each order it accepts
-/// with the exact path's charges paid at once; `None` leaves the
-/// evaluation, uncharged, to the exact path.
+/// with its work paid at once; `None` leaves the evaluation, uncharged, to
+/// the exact path.
 fn fast_nurbs_surface_jet(
     scratch: &decode::Scratch<'_, '_>,
     surface: &NurbsSurface,

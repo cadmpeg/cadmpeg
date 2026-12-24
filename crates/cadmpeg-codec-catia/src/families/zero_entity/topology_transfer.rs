@@ -1496,10 +1496,8 @@ mod tests {
             Point3::new(0.0, 1.0, 0.0),
         ];
         let mut runs = vec![run(10, 1, points, false), run(11, 4, points, true)];
-        runs[1].supports[1].model_parameters = Some(crate::test_support::test_b5::finite_pair([
-            0.0,
-            std::f64::consts::FRAC_PI_2,
-        ]));
+        runs[1].supports[1].model_parameters =
+            Some(crate::test_support::test_b5::finite_pair([0.0, 2.0]));
         let curve_ids = runs
             .iter()
             .flat_map(|run| run.supports.iter())
@@ -1531,15 +1529,14 @@ mod tests {
                     .expect("test endpoints")
                     .map(FinitePoint3::get);
                 let geometry = if support.record_ordinal == 5 {
-                    CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-                        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                            points[0],
-                            Vector3::new(0.0, 0.0, 1.0),
-                            Vector3::new(1.0, 0.0, 0.0),
-                            1.0,
-                            1.0,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
+                        cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
+                            points[1],
+                            Vector3::new(0.0, 0.0, -1.0),
+                            Vector3::new(-1.0, 0.0, 0.0),
+                            0.25,
                         )
-                        .expect("valid EllipseCurve fixture"),
+                        .expect("valid ParabolaCurve fixture"),
                     ))
                 } else {
                     CurveGeometry::Solved(SolvedCurveGeometry::Line(
