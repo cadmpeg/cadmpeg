@@ -894,8 +894,8 @@ pub(crate) enum SldprtLossCode {
     /// whose name is neither `Depth` nor `D1`.
     DesignExtrudeDepthAssumed,
     /// Extrudes whose Boolean operation is the subtraction that form code 1
-    /// of their `moICE_c` object states on most objects; objects that add
-    /// material also store that code.
+    /// or 5 of their `moICE_c` object states on most objects; objects that
+    /// add material can also store those codes.
     DesignExtrudeOperationAssumed,
     /// Extrudes that start on their profile plane where no start object of
     /// their feature-input object has its written form.
