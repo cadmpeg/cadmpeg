@@ -5,8 +5,10 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ops::shared::Limit;
+use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
 use cadmpeg_ir::design::ops::swept::{
-    Guide, Loft, LoftShape, Rib, Section, SectionForm, SectionShape, SpineLimits, Sweep,
+    Guide, Loft, LoftShape, Rib, RibGrowth, Section, SectionForm, SectionShape, SpineLimits, Sweep,
     SweepControls, SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
@@ -16,18 +18,23 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picks, Selection,
 };
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::units::UnitVector3;
 
 use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::profile;
+use super::datum::resolved;
 use super::picks::{named, text};
-use super::sizes::LENGTH;
+use super::sizes::{ANGLE, LENGTH};
 use super::{Out, Reader};
 use crate::classification::{classify, FeatureClass};
 use crate::history::classify::matches_alnum_ascii;
+use crate::history::extrude_direction::{points, Curve};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::lofts::MIN_SECTIONS;
+use crate::resolved_features::transforms::Frame;
 
 /// A Boolean explicitly named by the feature's history record.
 pub(super) enum SourceBoolean {
@@ -639,11 +646,245 @@ pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The wall of a rib as the points of its thickness dimension place it
+/// against the plane of its sketch.
+#[derive(Debug, Clone, PartialEq)]
+enum RibWall {
+    /// The thickness lies in the sketch plane, so the wall grows along the
+    /// normal of that plane.
+    InPlane,
+    /// The thickness lies along the normal of the sketch plane, on both sides
+    /// of the plane or on the one `side` of it.
+    Across { side: Option<WallSide> },
+}
+
+/// Where the points `start` and `end`, in millimetres, place the wall of a rib
+/// whose sketch has the frame `frame`. The normal of the frame states the
+/// outer side.
+fn rib_wall(start: Point3, end: Point3, (origin, normal, _): Frame) -> Option<RibWall> {
+    let normal = normal.get();
+    let normal = normal.scale(normal.norm().recip());
+    let span = end.vector_from(start);
+    let across = span.dot(normal);
+    if across.abs() <= EPS_RIB_POINTS {
+        return Some(RibWall::InPlane);
+    }
+    if span.cross(normal).norm() > EPS_RIB_POINTS {
+        return None;
+    }
+    let [start, end] = [start, end].map(|point| point.vector_from(origin.get()).dot(normal));
+    let side = if (start + end).abs() <= EPS_RIB_POINTS {
+        None
+    } else if start.abs().min(end.abs()) <= EPS_RIB_POINTS {
+        Some(if start + end > 0.0 {
+            WallSide::Outside
+        } else {
+            WallSide::Inside
+        })
+    } else {
+        return None;
+    };
+    Some(RibWall::Across { side })
+}
+
+/// The millimetres in a metre, the unit of the points of a dimension.
+const MM_PER_M: f64 = 1000.0;
+
+/// The largest distance, in millimetres, of a point of a thickness dimension
+/// from the place that it is read to have.
+const EPS_RIB_POINTS: f64 = 1.0e-6;
+
+/// The points, in millimetres, between which the thickness dimension `name` of
+/// a rib is measured, where every lane that writes them holds the same ones.
+fn rib_points(reader: &Reader<'_>, name: &str) -> Option<[Point3; 2]> {
+    let mut lanes = reader
+        .context
+        .read
+        .measured(reader.record, name)
+        .into_iter()
+        .map(|(start, end)| {
+            [start, end].map(|[x, y, z]| Point3::new(x * MM_PER_M, y * MM_PER_M, z * MM_PER_M))
+        });
+    let first = lanes.next()?;
+    lanes
+        .all(|[start, end]| {
+            start.distance(first[0]) <= EPS_RIB_POINTS && end.distance(first[1]) <= EPS_RIB_POINTS
+        })
+        .then_some(first)
+}
+
+/// The direction of the line `entity`, on a sketch with the frame `frame`,
+/// where the points `start` and `end` of the thickness dimension of a rib are
+/// measured across it: the dimension is measured at the middle of a line of
+/// the rib's sketch, square to it. One of the points, or the middle of both,
+/// is the middle of that line.
+fn rib_line(
+    frame: Frame,
+    entity: &SketchEntity<Planar>,
+    [start, end]: [Point3; 2],
+) -> Option<Vector3> {
+    if entity.construction == Some(true) {
+        return None;
+    }
+    let curve @ Curve::Line(..) = super::extrude::curve(entity)? else {
+        return None;
+    };
+    let [first, last, middle] = <[Point3; 3]>::try_from(points(frame, &[curve])?).ok()?;
+    let line = last.vector_from(first);
+    let span = end.vector_from(start);
+    let square = line.dot(span).abs() <= EPS_RIB_POINTS * line.norm();
+    let at_middle = [start, start.translated(span, 0.5), end]
+        .iter()
+        .any(|place| place.distance(middle) <= EPS_RIB_POINTS);
+    (square && at_middle && line.norm() > 0.0).then(|| line.scale(line.norm().recip()))
+}
+
+/// The one sketch before the rib with a line across which the points
+/// `measured` of its thickness dimension lie.
+fn rib_measured_sketch(reader: &Reader<'_>, measured: [Point3; 2]) -> Option<SketchId> {
+    let context = reader.context;
+    let mut found: Option<&SketchId> = None;
+    for entity in context.entities {
+        if found == Some(&entity.sketch) {
+            continue;
+        }
+        let Some(frame) = context.stored.get(&entity.sketch).and_then(|s| s.frame) else {
+            continue;
+        };
+        if rib_line(frame, entity, measured).is_none() {
+            continue;
+        }
+        let mut features = context
+            .sketch_of
+            .iter()
+            .filter(|(_, sketch)| **sketch == entity.sketch)
+            .map(|(feature, _)| feature);
+        if !features
+            .any(|feature| context.order.get(feature) < context.order.get(&reader.feature.id))
+        {
+            continue;
+        }
+        if found.is_some() {
+            return None;
+        }
+        found = Some(&entity.sketch);
+    }
+    found.cloned()
+}
+
+/// The thickness and the growth of a rib of the sketch `sketch`. The points
+/// `measured` of the thickness dimension give the side of the sketch plane that
+/// the wall lies on. The middle of those points lies on the open face of the
+/// wall, so the face that the solid stores there, square to the line of the
+/// sketch, gives the side of the curves that the wall grows to: against the
+/// outward normal of that face.
+fn rib_thickness(
+    reader: &mut Reader<'_>,
+    sketch: Option<&SketchId>,
+    measured: Option<[Point3; 2]>,
+) -> (Thickness, Option<RibGrowth>) {
+    let value = reader.size(&LENGTH, PositiveLength::new, "the thickness of a rib");
+    let context = reader.context;
+    let frame = sketch.and_then(|sketch| context.stored.get(sketch)?.frame);
+    let length = value.as_ref().and_then(|value| {
+        let value = match value {
+            Dimension::Literal(value) => Dimension::Literal(Length::new(value.get())?),
+            Dimension::Parameter(parameter) => Dimension::Parameter(parameter.clone()),
+            Dimension::Negated(_) => return None,
+        };
+        reader.amount(&value)
+    });
+    let placed = measured.zip(frame).and_then(|([start, end], frame)| {
+        let span = end.vector_from(start);
+        let held = length.is_none_or(|length| (span.norm() - length.get()).abs() <= EPS_RIB_POINTS);
+        let wall = rib_wall(start, end, frame).filter(|_| held)?;
+        Some(((wall, start.translated(span, 0.5)), frame))
+    });
+    let unplaced = |value| Thickness::OneSide { value, side: None };
+    let Some(((wall, middle), frame)) = placed else {
+        reader.unread("the side of the sketch plane that the wall of a rib lies on");
+        reader.unread("the direction of a rib");
+        return (unplaced(value), None);
+    };
+    let (_, normal, _) = frame;
+    let normal = normal.get();
+    let normal = normal.scale(normal.norm().recip());
+    let line = sketch.zip(measured).and_then(|(sketch, measured)| {
+        context
+            .entities
+            .iter()
+            .filter(|entity| entity.sketch == *sketch)
+            .find_map(|entity| rib_line(frame, entity, measured))
+    });
+    let across = matches!(wall, RibWall::Across { .. });
+    let outward = context.solid.outward(middle, |outward| {
+        let along = outward.dot(normal).abs();
+        if across {
+            let square = line.is_some_and(|line| outward.dot(line).abs() <= EPS_RIB_FACE);
+            along <= EPS_RIB_FACE && square
+        } else {
+            along >= 1.0 - EPS_RIB_FACE
+        }
+    });
+    let growth = outward
+        .and_then(|outward| UnitVector3::new(outward.scale(-1.0)))
+        .map(|direction| RibGrowth::Along(resolved(direction)));
+    if growth.is_some() {
+        reader.inferred("definition.operation.value.growth");
+    } else {
+        reader.unread("the side of its curves that a rib grows to");
+    }
+    match wall {
+        RibWall::InPlane => {
+            reader.unread("the side of its curves that the wall of a rib lies on");
+            (unplaced(value), Some(growth.unwrap_or(RibGrowth::Normal)))
+        }
+        RibWall::Across { side } => {
+            let thickness = match (side, value) {
+                (None, Some(value)) => Thickness::Symmetric(value),
+                (side, value) => Thickness::OneSide { value, side },
+            };
+            (thickness, Some(growth.unwrap_or(RibGrowth::InPlane)))
+        }
+    }
+}
+
+/// How far from exact the cosine between the open face of a rib's wall and the
+/// normal of the sketch plane can lie.
+const EPS_RIB_FACE: f64 = 1.0e-8;
+
+/// The draft angle of a rib: its one angle dimension.
+fn rib_draft(reader: &mut Reader<'_>) -> Option<Dimension<Angle>> {
+    let mut names = reader.dimensions();
+    names.retain(|name| reader.holds(name, &ANGLE));
+    let draft = match names[..] {
+        [] => return None,
+        [name] => reader.named_size(name, &ANGLE, Angle::new),
+        _ => None,
+    };
+    reader.unread(if draft.is_some() {
+        "the sense of the draft of a rib and the end that its thickness is stated at"
+    } else {
+        "the draft of a rib"
+    });
+    draft
+}
+
+/// The operation of a rib. No record of it holds an extent: a rib fills the
+/// space between its curves and the material that it meets.
 pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
-    let profile = reader
-        .profile_sketch()
-        .map(|sketch| Reader::picked(PickTarget::Sketch(sketch)));
-    reader.unread("the side, the direction and the extent of a rib");
+    let measured = reader
+        .size_name()
+        .and_then(|name| rib_points(&reader, name));
+    let sketch = reader.profile_sketch().or_else(|| {
+        let sketch = rib_measured_sketch(&reader, measured?)?;
+        reader.inferred("definition.operation.value.profile");
+        Some(sketch)
+    });
+    let (thickness, growth) = rib_thickness(&mut reader, sketch.as_ref(), measured);
+    let draft = rib_draft(&mut reader);
+    let profile = sketch.map(|sketch| Reader::picked(PickTarget::Sketch(sketch)));
+    reader.inferred("definition.operation.value.extent");
     let boolean = match source_boolean(reader.record) {
         Some(SourceBoolean::NewBody) => Some(Boolean::NewBody),
         Some(SourceBoolean::Apply(op)) => Some(Boolean::Apply {
@@ -661,14 +902,11 @@ pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
     };
     FeatureOperation::Rib(Box::new(Rib {
         profile: profile.unwrap_or_else(|| reader.unread_picks("the sketch of a rib")),
-        thickness: Some(Thickness::OneSide {
-            value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a rib"),
-            side: None,
-        }),
-        growth: None,
+        thickness: Some(thickness),
+        growth,
         flipped: None,
-        extent: None,
-        draft: None,
+        extent: Some(Limit::Next),
+        draft,
         thickness_at: None,
         root_fillet: None,
         extend_profile: None,

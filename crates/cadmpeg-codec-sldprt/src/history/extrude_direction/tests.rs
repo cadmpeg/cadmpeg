@@ -316,3 +316,20 @@ fn a_covered_profile_states_no_entry() {
     let off = [(4.0, 4.0), (16.0, 4.0), (16.0, 6.0), (4.0, 6.0)];
     assert_eq!(evidence.entry(&cut(1.0, off)), None);
 }
+
+/// A point in one face states the outward normal of that face. A point on an
+/// edge of two admitted faces, one inside the solid and one in no admitted
+/// face state none.
+#[test]
+fn the_face_at_a_point_states_the_outward_normal() {
+    let ir = model();
+    let evidence = Evidence::new(&ir.geometry, &ir.model.tessellations);
+    let up = Vector3::new(0.0, 0.0, 1.0);
+    let at = |x, z| evidence.outward(Point3::new(x, 5.0, z), |_| true);
+    assert_eq!(at(5.0, 10.0), Some(up));
+    assert_eq!(at(5.0, 0.0), Some(up.scale(-1.0)));
+    assert_eq!(at(10.0, 10.0), None);
+    assert_eq!(at(5.0, 5.0), None);
+    let across = |normal: Vector3| normal.dot(up).abs() < 0.5;
+    assert_eq!(evidence.outward(Point3::new(5.0, 5.0, 10.0), across), None);
+}

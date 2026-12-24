@@ -1367,8 +1367,9 @@ pub(crate) const EXTRUDE: &[&str] = &[
     "moCut_c",
 ];
 
-/// The extrusions, revolves and helices whose one profile feature among their
-/// block's children is their profile. For a helix it is the sketch of its circle.
+/// The extrusions, revolves, helices and ribs whose one profile feature among
+/// their block's children is their profile. For a helix it is the sketch of its
+/// circle, and for a rib the sketch of its curves.
 pub(crate) const PROFILE_OWNERS: &[&str] = &[
     "moExtrusion_c",
     "moExtruThin_c",
@@ -1377,6 +1378,7 @@ pub(crate) const PROFILE_OWNERS: &[&str] = &[
     "moRevolution_c",
     "moRevCut_c",
     "moHelix_c",
+    "moRib_c",
 ];
 
 /// Three i32 -12345.
