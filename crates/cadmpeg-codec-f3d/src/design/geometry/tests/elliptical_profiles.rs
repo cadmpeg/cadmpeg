@@ -220,6 +220,75 @@ fn an_elliptical_arc_and_its_osculating_circle_order_by_the_side_they_leave_to()
     }
 }
 
+/// A spline from (10, 0) to (30, 0) and the line back.
+fn spline_loop(id: &SketchId) -> Vec<SketchEntity> {
+    let spline = PcurveNurbs::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(10.0, 0.0),
+            Point2::new(20.0, -10.0),
+            Point2::new(30.0, 0.0),
+        ],
+        None::<Vec<f64>>,
+        false,
+    )
+    .unwrap();
+    vec![
+        SketchEntity::new(
+            SketchEntityId::mint("synthetic:test:id#spline").unwrap(),
+            id.clone(),
+            SketchGeometry::Curve(PlanarCurve::Nurbs(spline)),
+        ),
+        line_entity(id, "synthetic:test:id#back", (30.0, 0.0), (10.0, 0.0)),
+    ]
+}
+
+/// The upper half of the ellipse around `center` with the horizontal radius
+/// `radius`.
+fn upper_arc(id: &SketchId, center: (f64, f64), radius: f64) -> SketchEntity {
+    ellipse(
+        id,
+        "synthetic:test:id#arc",
+        center,
+        [1.0, 0.0],
+        [radius, 5.0],
+        Some([0.0, PI]),
+    )
+}
+
+#[test]
+fn an_elliptical_arc_with_a_free_end_leaves_a_spline_loop() {
+    let id = sketch_id();
+    let mut entities = spline_loop(&id);
+    let alone = profiles_of(&id, &entities).profiles;
+    assert_eq!(alone.len(), 1);
+    entities.push(upper_arc(&id, (0.0, 0.0), 10.0));
+    assert_eq!(profiles_of(&id, &entities).profiles, alone);
+}
+
+#[test]
+fn a_line_with_a_free_end_leaves_a_spline_loop() {
+    let id = sketch_id();
+    let mut entities = spline_loop(&id);
+    let alone = profiles_of(&id, &entities).profiles;
+    entities.push(line_entity(
+        &id,
+        "synthetic:test:id#tail",
+        (30.0, 0.0),
+        (40.0, 5.0),
+    ));
+    assert_eq!(profiles_of(&id, &entities).profiles, alone);
+}
+
+#[test]
+fn a_spline_loop_that_an_elliptical_arc_divides_is_no_loop() {
+    let id = sketch_id();
+    let mut entities = spline_loop(&id);
+    entities.push(upper_arc(&id, (20.0, 0.0), 10.0));
+    assert!(profiles_of(&id, &entities).profiles.is_empty());
+}
+
 fn full(id: &SketchId, name: &str, center: (f64, f64), radii: [f64; 2]) -> SketchEntity {
     ellipse(
         id,

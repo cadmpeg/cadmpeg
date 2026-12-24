@@ -19,7 +19,7 @@ use cadmpeg_core::decode::AtomicWorkPool;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::matching;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain};
+use cadmpeg_ir::design::regions::chains::{bounds_area, chains, loops, Chain, Link};
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
@@ -8452,18 +8452,19 @@ pub(super) fn closed_sketch_profiles<'a>(
             SketchGeometry::Curve(PlanarCurve::Line { .. })
         )
     };
+    let profile_of = |links: &[Link]| {
+        links
+            .iter()
+            .map(|link| SketchEntityUse {
+                entity: edges[link.curve].0.id().clone(),
+                reversed: link.reversed,
+            })
+            .collect::<Vec<_>>()
+    };
     for chain in chains(&edge_nodes) {
         let component = match chain {
             Chain::Closed(links) if bounds_area(&links, is_line) => {
-                profiles.push(
-                    links
-                        .into_iter()
-                        .map(|link| SketchEntityUse {
-                            entity: edges[link.curve].0.id().clone(),
-                            reversed: link.reversed,
-                        })
-                        .collect(),
-                );
+                profiles.push(profile_of(&links));
                 continue;
             }
             Chain::Closed(links) | Chain::Open(links) => {
@@ -8484,6 +8485,18 @@ pub(super) fn closed_sketch_profiles<'a>(
             )
         });
         if !lines_and_arcs {
+            let ends = component
+                .iter()
+                .map(|edge| edge_nodes[*edge])
+                .collect::<Vec<_>>();
+            for mut links in loops(&ends).closed {
+                for link in &mut links {
+                    link.curve = component[link.curve];
+                }
+                if bounds_area(&links, is_line) {
+                    profiles.push(profile_of(&links));
+                }
+            }
             continue;
         }
         let mut pruned = component.clone();
