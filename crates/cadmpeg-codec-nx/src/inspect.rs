@@ -191,12 +191,13 @@ pub(super) fn summarize(scan: &decode::Scan) -> Result<ContainerSummary, CodecEr
 
     notes.extend(storage_notes);
     let container_kind = classification.container_kind();
-    let (dialects, dialect_losses) = classification.into_report_parts();
+    let (dialects, mut losses) = classification.into_report_parts();
+    losses.extend(scan.container.deviation_losses());
     Ok(ContainerSummary::classified(
         dialects,
         container_kind,
         entries,
-        dialect_losses,
+        losses,
         notes,
     ))
 }

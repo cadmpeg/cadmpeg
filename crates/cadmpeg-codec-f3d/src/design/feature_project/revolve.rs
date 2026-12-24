@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Revolve projection and revolve axis binding.
 
-use crate::design::decode::operands::entity_selections::entity_selection_matches_curve;
 use crate::design::feature_project::unique_feature_match;
-use crate::design::geometry::sketch_geometry_parameter_range;
+use crate::design::geometry::{line_or_arc_point, sketch_geometry_parameter_range};
+use crate::design::sketch_curves::CurveName;
 use crate::design::sketches::SketchGeometry;
 use crate::ids;
 use crate::ids::native_stream;
@@ -278,9 +278,7 @@ fn revolve_profile_sample_points(
     geometry: &SketchGeometry,
     piece: Option<[f64; 2]>,
 ) -> Vec<cadmpeg_ir::math::Point2> {
-    use cadmpeg_ir::math::Point2;
-
-    let SketchGeometry::Curve(curve) = geometry else {
+    let Some(curve) = geometry.curve() else {
         return Vec::new();
     };
     if let (PlanarCurve::Circle { center, .. }, None) = (curve, piece) {
@@ -289,22 +287,9 @@ fn revolve_profile_sample_points(
     let Some([start, end]) = piece.or_else(|| sketch_geometry_parameter_range(geometry)) else {
         return Vec::new();
     };
-    let point = |at: f64| match curve {
-        PlanarCurve::Line { start, end } => Some(Point2::new(
-            start.u + at * (end.u - start.u),
-            start.v + at * (end.v - start.v),
-        )),
-        PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. } => {
-            Some(Point2::new(
-                center.u + radius.get() * at.cos(),
-                center.v + radius.get() * at.sin(),
-            ))
-        }
-        _ => None,
-    };
     [start, (start + end) * 0.5, end]
         .into_iter()
-        .filter_map(point)
+        .filter_map(|parameter| line_or_arc_point(curve, parameter))
         .collect()
 }
 
@@ -478,16 +463,11 @@ pub(super) fn resolve_sketch_axis_selection(
             && operand.group_member_ordinal == 0
             && operand.record_index() == axis_member
     }))?;
-    let owner_reference = u32::try_from(selection.primary_identity).ok()?;
     let placement = unique_feature_match(placements.iter().filter(|placement| {
         native_stream(&placement.id) == Some(stream)
             && placement.entity_id.suffix() == selection.primary_identity
     }))?;
-    let curve = unique_feature_match(curve_identities.iter().filter(|curve| {
-        native_stream(&curve.id) == Some(stream)
-            && curve.owner_reference == Some(owner_reference)
-            && entity_selection_matches_curve(selection, curve)
-    }))?;
+    let curve = CurveName::of_selection(stream, selection)?.sole_of(curve_identities)?;
     let SketchCurveGeometry::Line {
         start, direction, ..
     } = curve.geometry.as_ref()?

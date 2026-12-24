@@ -3,7 +3,7 @@
 //! patch a retained F3D archive in place.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Cursor, Write};
+use std::io::Write;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -16,6 +16,7 @@ use crate::decode;
 use crate::loss::F3dLossCode;
 use crate::writer::primitives::f3d_native;
 use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
+use cadmpeg_ir::codec::write::edits::DesignEdit;
 use cadmpeg_ir::report::loss::LossNote;
 pub(crate) mod design;
 pub(crate) mod edits;
@@ -24,14 +25,14 @@ pub(super) mod parameters;
 pub(crate) mod records;
 mod user_knots;
 use edits::{
-    assumed_body_display_loss, validate_act_appearance_bindings, validate_act_entity_edits,
-    validate_act_guid_edits, validate_act_link_edits, validate_act_registry_channel_edits,
-    validate_body_color_edits, validate_body_member_edits, validate_body_native_key_edits,
-    validate_body_transform_edits, validate_body_visibility_edits, validate_coedge_sense_edits,
-    validate_configuration_edits, validate_construction_recipe_edits,
-    validate_creation_timestamp_edits, validate_curve_edits, validate_design_type_edits,
-    validate_edge_continuity_edits, validate_edge_ownership_edits, validate_edge_range_edits,
-    validate_entity_header_edits, validate_face_color_edits, validate_face_sense_edits,
+    assumed_body_display_loss, edited_bodies, edited_faces, validate_act_appearance_bindings,
+    validate_act_entity_edits, validate_act_guid_edits, validate_act_link_edits,
+    validate_act_registry_channel_edits, validate_body_member_edits,
+    validate_body_native_key_edits, validate_body_transform_edits, validate_body_visibility_edits,
+    validate_coedge_sense_edits, validate_color_edits, validate_configuration_edits,
+    validate_construction_recipe_edits, validate_creation_timestamp_edits, validate_curve_edits,
+    validate_design_type_edits, validate_edge_continuity_edits, validate_edge_ownership_edits,
+    validate_edge_range_edits, validate_entity_header_edits, validate_face_sense_edits,
     validate_face_sidedness_edits, validate_history_state_edits, validate_lost_edge_edits,
     validate_material_assignment_appearances, validate_material_assignment_edits,
     validate_pcurve_edits, validate_persistent_reference_edits, validate_procedural_curve_edits,
@@ -53,8 +54,8 @@ use records::{
 
 /// Apply supported semantic edits to a retained F3D archive.
 ///
-/// `source_image` must match the F3D source represented by `target`. The
-/// function validates changed topology, geometry, design, sketch, history, and
+/// `source` must be the F3D source represented by `target`. The function
+/// validates changed topology, geometry, design, sketch, history, and
 /// appearance fields before patching records. Unsupported edits return
 /// [`CodecError::NotImplemented`], except those of the design, which the
 /// patch leaves as the archive stores them and returns. The configuration
@@ -67,20 +68,17 @@ use records::{
 /// in this process, from this binary, which is the only setting in which
 /// [`decode::document_local_sha256`] means anything; the comparison is bitwise
 /// because the question is whether an unsupported field moved at all.
-pub(crate) fn write_semantic(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+pub(crate) fn write_semantic<'c: 'a, 'a>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'c>,
     token: NativeToken,
     target: &CadIr,
-    source_image: &[u8],
+    source: &super::KeptArchive<'a>,
     writer: &mut dyn Write,
     notes: &mut Vec<String>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<design::Dropped>, CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let source = &ctx.with_arena(&arena, |ctx| {
-        super::RetainedArchive::read(ctx, token, source_image)
-    })?;
-    let baseline = &source.decoded;
+) -> Result<Vec<DesignEdit>, CodecError> {
+    let baseline = source.decoded(ctx, token)?;
+    let scan = source.scan(ctx)?;
     let mut projected_target =
         (baseline.ir().geometry.points != target.geometry.points).then(|| target.clone());
     if let Some(target) = &mut projected_target {
@@ -124,15 +122,19 @@ pub(crate) fn write_semantic(
     } else {
         parameters::active_edits(target, baseline.ir())
     };
+    let rebased_edits = rebased.as_ref().map(|rebased| {
+        let mut edits = design::parameter_edits(&baseline.ir().design, &rebased.ir.design);
+        edits.retain(|edit| {
+            edit.parameter()
+                .is_none_or(|parameter| !design::leaves_out(&dropped, &parameter.id))
+        });
+        edits
+    });
     let parameter_edits = parameters::Parameters::plan(
         ctx,
-        source_image,
-        source,
-        rebased
-            .as_ref()
-            .map(|rebased| design::parameter_edits(&baseline.ir().design, &rebased.ir.design))
-            .as_deref()
-            .unwrap_or(&edits),
+        source.bytes(),
+        baseline,
+        rebased_edits.as_deref().unwrap_or(&edits),
         baseline_native.as_ref(),
     )?;
     if let Some(rebased) = &mut rebased {
@@ -308,18 +310,14 @@ pub(crate) fn write_semantic(
         },
     )?;
     validate_act_appearance_bindings(natives, baseline.ir(), target)?;
-    let body_transform_edits =
-        validate_body_transform_edits(&baseline.ir().geometry.bodies, &target.geometry.bodies)?;
-    let body_visibility_edits = validate_body_visibility_edits(natives, baseline.ir(), target)?;
+    let bodies = edited_bodies(baseline.ir(), target)?;
+    let faces = edited_faces(baseline.ir(), target)?;
+    let body_transform_edits = validate_body_transform_edits(&bodies)?;
+    let body_visibility_edits = validate_body_visibility_edits(natives, &bodies)?;
     table_losses.extend(assumed_body_display_loss(&body_visibility_edits));
     let body_native_key_edits = validate_body_native_key_edits(natives)?;
     let transform_hint_edits = validate_transform_hint_edits(natives)?;
-    let mut entity_color_edits =
-        validate_body_color_edits(&baseline.ir().geometry.bodies, &target.geometry.bodies)?;
-    entity_color_edits.extend(validate_face_color_edits(
-        &baseline.ir().geometry.faces,
-        &target.geometry.faces,
-    )?);
+    let entity_color_edits = validate_color_edits(&bodies, &faces)?;
     let mut edge_range_edits =
         validate_edge_range_edits(&baseline.ir().geometry.edges, &target.geometry.edges)?;
     // IR line-edge parameters are millimeter arc lengths; the native stream
@@ -354,11 +352,11 @@ pub(crate) fn write_semantic(
             range[1] += shift;
         }
     }
-    let face_sense_edits = validate_face_sense_edits(natives, baseline.ir(), target)?;
+    let face_sense_edits = validate_face_sense_edits(natives, &faces);
     let coedge_sense_edits =
         validate_coedge_sense_edits(&baseline.ir().geometry.coedges, &target.geometry.coedges)?;
     let history_state_edits = validate_history_state_edits(natives, |histories| {
-        crate::history::restore_state_children(ctx, &source.scan, histories)
+        crate::history::restore_state_children(ctx, scan, histories)
     })?;
     let creation_timestamp_edits = validate_creation_timestamp_edits(natives)?;
     let edge_continuity_edits = validate_edge_continuity_edits(natives)?;
@@ -537,7 +535,8 @@ pub(crate) fn write_semantic(
         != decode::document_local_sha256(ctx, &stated)?
     {
         return Err(CodecError::NotImplemented(
-            "modified F3D IR contains edits beyond supported point, line, and plane carriers"
+            "the document has an edit outside its design, in a record or a field that the F3D \
+             patch does not write"
                 .into(),
         ));
     }
@@ -570,7 +569,7 @@ pub(crate) fn write_semantic(
                 .any(|item| item.id.as_str().starts_with("f3d:brep/"));
         if qualified
             || matches!(
-                source.scan.kind,
+                scan.kind,
                 crate::container::F3dContainerKind::MultiDocument { .. }
             )
         {
@@ -739,167 +738,123 @@ pub(crate) fn write_semantic(
         })
         .collect::<BTreeMap<_, _>>();
 
-    let mut archive = zip::ZipArchive::new(Cursor::new(source_image)).map_err(|error| {
-        CodecError::malformed(format_args!("retained F3D ZIP is invalid: {error}"))
-    })?;
-    let output = Cursor::new(Vec::new());
-    let mut zip = zip::ZipWriter::new(output);
     let mut patched_protein_appearances = BTreeSet::new();
-    for index in 0..archive.len() {
-        let entry = archive.by_index_raw(index).map_err(|error| {
-            CodecError::malformed(format_args!("invalid F3D ZIP entry: {error}"))
-        })?;
-        let name = entry
-            .name()
-            .map_err(|error| {
-                CodecError::malformed(format_args!("invalid ZIP entry name: {error}"))
-            })?
-            .into_owned();
-        let compression = entry.compression();
-        let options = crate::zip_write::file_options(compression);
-        let expanded = source
-            .scan
-            .rewrite_member(&name, &entry, ctx.per_expand_allowance())?;
-        if entry.is_dir() {
-            if !expanded.is_empty() {
-                return Err(CodecError::NotImplemented(format!(
-                    "ZIP directory {name} carries a payload"
-                )));
+    let patch_member =
+        |name: &str, bytes: &mut Vec<u8>, notes: &mut Vec<String>| -> Result<(), CodecError> {
+            parameter_edits.rewrite_index(name, bytes);
+            if let Some(cage) = user_knot_edits.remove(name) {
+                *bytes = crate::tsm::user_knots::rewrite(ctx, name, bytes, &cage)?;
             }
-            if compression == zip::CompressionMethod::ZSTD {
-                zip.raw_copy_file(entry).map_err(|error| {
-                    CodecError::malformed(format_args!("cannot copy ZIP directory {name}: {error}"))
-                })?;
-            } else {
-                zip.add_directory(name, options).map_err(|error| {
-                    CodecError::malformed(format_args!("cannot write F3D directory: {error}"))
-                })?;
+            if let Some(configuration) = configuration_edits.get(name) {
+                bytes.clone_from(configuration);
             }
-            continue;
-        }
-        drop(entry);
-        let mut bytes = expanded.to_vec();
-        parameter_edits.rewrite_index(&name, &mut bytes);
-        if let Some(cage) = user_knot_edits.remove(&name) {
-            bytes = crate::tsm::user_knots::rewrite(ctx, &name, &bytes, &cage)?;
-        }
-        if let Some(configuration) = configuration_edits.get(&name) {
-            bytes.clone_from(configuration);
-        }
-        if active_brep.is_some_and(|active| &name == active) {
-            patch_geometry(
-                &mut bytes,
-                &geometry::GeometryEdits {
-                    positions: &positions,
-                    lines: &lines,
-                    conics: &conics,
-                    degenerate_curves: &degenerate_curves,
-                    planes: &planes,
-                    spheres: &spheres,
-                    tori: &tori,
-                    cones: &cones,
-                    body_transforms: &body_transform_edits,
-                    entity_colors: &entity_color_edits,
-                    edge_ranges: &edge_range_edits,
-                    face_senses: &face_sense_edits,
-                    coedge_senses: &coedge_sense_edits,
-                    procedural_surface_edits: &extrusion_direction_edits,
-                    nurbs_surfaces: &nurbs_surface_edits,
-                    nurbs_curves: &nurbs_curve_edits,
-                    pcurves: &pcurve_edits,
-                    procedural_curve_edits: &procedural_curve_edits,
-                    procedural_surface_fits: &procedural_surface_fit_edits,
-                    creation_timestamps: &creation_timestamp_edits,
-                    edge_continuities: &edge_continuity_edits,
-                    vertex_ownerships: &vertex_ownership_edits,
-                    face_sidedness: &face_sidedness_edits,
-                    tolerant_edges: &tolerant_edge_edits,
-                    tolerant_vertices: &tolerant_vertex_edits,
-                },
-            )?;
-            patch_transform_hints(&mut bytes, &transform_hint_edits)?;
-            patch_tolerant_coedge_parameters(&mut bytes, &tolerant_coedge_edits)?;
-            patch_wire_topologies(&mut bytes, &wire_topology_edits)?;
-            patch_edge_ownerships(&mut bytes, &edge_ownership_edits)?;
-            patch_body_native_keys(&mut bytes, &body_native_key_edits.asm)?;
-            if let Some(edits) = history_state_edits.get(&name) {
-                patch_history_states(&mut bytes, edits)?;
-            }
-        } else {
-            if name.ends_with(".protein") && !protein_appearance_edits.is_empty() {
-                let protein = crate::materials::protein_source(ctx, &source.scan, &name)?;
-                let (patched_bytes, patched_guids) = crate::materials::patch_protein_source(
-                    &protein,
-                    &protein_appearance_edits,
-                    notes,
-                    ctx,
+            if active_brep.is_some_and(|active| name == active) {
+                patch_geometry(
+                    bytes,
+                    &geometry::GeometryEdits {
+                        positions: &positions,
+                        lines: &lines,
+                        conics: &conics,
+                        degenerate_curves: &degenerate_curves,
+                        planes: &planes,
+                        spheres: &spheres,
+                        tori: &tori,
+                        cones: &cones,
+                        body_transforms: &body_transform_edits,
+                        entity_colors: &entity_color_edits,
+                        edge_ranges: &edge_range_edits,
+                        face_senses: &face_sense_edits,
+                        coedge_senses: &coedge_sense_edits,
+                        procedural_surface_edits: &extrusion_direction_edits,
+                        nurbs_surfaces: &nurbs_surface_edits,
+                        nurbs_curves: &nurbs_curve_edits,
+                        pcurves: &pcurve_edits,
+                        procedural_curve_edits: &procedural_curve_edits,
+                        procedural_surface_fits: &procedural_surface_fit_edits,
+                        creation_timestamps: &creation_timestamp_edits,
+                        edge_continuities: &edge_continuity_edits,
+                        vertex_ownerships: &vertex_ownership_edits,
+                        face_sidedness: &face_sidedness_edits,
+                        tolerant_edges: &tolerant_edge_edits,
+                        tolerant_vertices: &tolerant_vertex_edits,
+                    },
                 )?;
-                bytes = patched_bytes;
-                patched_protein_appearances.extend(patched_guids);
+                patch_transform_hints(bytes, &transform_hint_edits)?;
+                patch_tolerant_coedge_parameters(bytes, &tolerant_coedge_edits)?;
+                patch_wire_topologies(bytes, &wire_topology_edits)?;
+                patch_edge_ownerships(bytes, &edge_ownership_edits)?;
+                patch_body_native_keys(bytes, &body_native_key_edits.asm)?;
+                if let Some(edits) = history_state_edits.get(name) {
+                    patch_history_states(bytes, edits)?;
+                }
+            } else {
+                if name.ends_with(".protein") && !protein_appearance_edits.is_empty() {
+                    let protein = crate::materials::protein_source(ctx, scan, name)?;
+                    let (patched_bytes, patched_guids) = crate::materials::patch_protein_source(
+                        &protein,
+                        &protein_appearance_edits,
+                        notes,
+                        ctx,
+                    )?;
+                    *bytes = patched_bytes;
+                    patched_protein_appearances.extend(patched_guids);
+                }
+                if let Some(edits) = sketch_point_edits.get(name) {
+                    patch_sketch_points(bytes, edits)?;
+                }
+                if let Some(edits) = sketch_curve_edits.get(name) {
+                    patch_sketch_curves(bytes, edits)?;
+                }
+                if let Some(edits) = sketch_relation_edits.get(name) {
+                    patch_sketch_relations(bytes, edits)?;
+                }
+                if let Some(edits) = persistent_reference_edits.get(name) {
+                    patch_persistent_references(bytes, edits)?;
+                }
+                if let Some(edits) = construction_recipe_edits.get(name) {
+                    patch_construction_recipes(bytes, edits)?;
+                }
+                if let Some(edits) = body_member_edits.get(name) {
+                    patch_body_members(bytes, edits)?;
+                }
+                if let Some(edits) = body_visibility_edits.get(name) {
+                    patch_body_visibilities(bytes, edits)?;
+                }
+                if let Some(edits) = body_native_key_edits.design.get(name) {
+                    patch_design_body_keys(bytes, edits)?;
+                }
+                if let Some(edits) = entity_header_edits.get(name) {
+                    patch_entity_headers(bytes, edits)?;
+                }
+                if let Some(edits) = design_type_edits.get(name) {
+                    patch_design_types(bytes, edits)?;
+                }
+                if let Some(edits) = lost_edge_edits.get(name) {
+                    patch_lost_edge_references(bytes, edits)?;
+                }
+                if let Some(edits) = material_assignment_edits.get(name) {
+                    patch_material_assignments(bytes, edits)?;
+                }
+                if let Some(edits) = act_guid_edits.get(name) {
+                    patch_act_guids(bytes, edits)?;
+                }
+                if let Some(edits) = act_link_edits.get(name) {
+                    patch_act_links(bytes, edits)?;
+                }
+                if let Some(edits) = act_entity_edits.get(name) {
+                    patch_act_entities(bytes, edits)?;
+                }
             }
-            if let Some(edits) = sketch_point_edits.get(&name) {
-                patch_sketch_points(&mut bytes, edits)?;
-            }
-            if let Some(edits) = sketch_curve_edits.get(&name) {
-                patch_sketch_curves(&mut bytes, edits)?;
-            }
-            if let Some(edits) = sketch_relation_edits.get(&name) {
-                patch_sketch_relations(&mut bytes, edits)?;
-            }
-            if let Some(edits) = persistent_reference_edits.get(&name) {
-                patch_persistent_references(&mut bytes, edits)?;
-            }
-            if let Some(edits) = construction_recipe_edits.get(&name) {
-                patch_construction_recipes(&mut bytes, edits)?;
-            }
-            if let Some(edits) = body_member_edits.get(&name) {
-                patch_body_members(&mut bytes, edits)?;
-            }
-            if let Some(edits) = body_visibility_edits.get(&name) {
-                patch_body_visibilities(&mut bytes, edits)?;
-            }
-            if let Some(edits) = body_native_key_edits.design.get(&name) {
-                patch_design_body_keys(&mut bytes, edits)?;
-            }
-            if let Some(edits) = entity_header_edits.get(&name) {
-                patch_entity_headers(&mut bytes, edits)?;
-            }
-            if let Some(edits) = design_type_edits.get(&name) {
-                patch_design_types(&mut bytes, edits)?;
-            }
-            if let Some(edits) = lost_edge_edits.get(&name) {
-                patch_lost_edge_references(&mut bytes, edits)?;
-            }
-            if let Some(edits) = material_assignment_edits.get(&name) {
-                patch_material_assignments(&mut bytes, edits)?;
-            }
-            if let Some(edits) = act_guid_edits.get(&name) {
-                patch_act_guids(&mut bytes, edits)?;
-            }
-            if let Some(edits) = act_link_edits.get(&name) {
-                patch_act_links(&mut bytes, edits)?;
-            }
-            if let Some(edits) = act_entity_edits.get(&name) {
-                patch_act_entities(&mut bytes, edits)?;
-            }
-        }
-        parameter_edits.rewrite_bulk(&name, &mut bytes)?;
-        if compression == zip::CompressionMethod::ZSTD {
-            crate::zip_write::write_zstd_member(
-                &mut zip,
-                &mut archive,
-                index,
-                expanded,
-                &bytes,
-                notes,
-            )?;
-            continue;
-        }
-        zip.start_file(name, options).map_err(|error| {
-            CodecError::malformed(format_args!("cannot write F3D entry: {error}"))
-        })?;
-        zip.write_all(&bytes)?;
-    }
+            parameter_edits.rewrite_bulk(name, bytes)
+        };
+    let output = crate::zip_write::rewrite(
+        ctx,
+        source.bytes(),
+        "F3D",
+        notes,
+        |name, entry| scan.rewrite_member(name, entry),
+        patch_member,
+    )?;
     if !user_knot_edits.is_empty() {
         return Err(CodecError::NotImplemented(
             "one or more edited T-spline surfaces have no writable TSM member".into(),
@@ -910,10 +865,6 @@ pub(crate) fn write_semantic(
             "one or more edited F3D appearances have no writable Protein carrier".into(),
         ));
     }
-    let output = zip
-        .finish()
-        .map_err(|error| CodecError::malformed(format_args!("cannot finish F3D ZIP: {error}")))?
-        .into_inner();
     parameter_edits.verify(ctx, token, &output, table_target, &mut table_losses)?;
     parameter_edits.stale_losses(target, &mut table_losses);
     if let Some(tables) = tables {

@@ -6,8 +6,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NameKind, TopoName};
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
+use cadmpeg_ir::design::ops::shared::Span;
+use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeOption};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, Targets,
 };
@@ -103,30 +103,19 @@ impl Bodies {
             }) => (self.cut_target(targets.as_ref(), owner)?, true),
             _ => return Err(unsupported("Extrude requires NewBody or Cut")),
         };
-        let reversed = match &extrude.direction {
-            Some(ExtrudeDirection::ProfileNormal { reversed: None }) => false,
-            Some(ExtrudeDirection::ProfileNormal {
-                reversed: Some(Dimension::Literal(reversed)),
-            }) => *reversed,
-            _ => {
-                return Err(unsupported(
-                    "Extrude requires a fixed profile-normal direction",
-                ))
-            }
-        };
-        if !matches!(extrude.origin, None | Some(ExtrudeOrigin::ProfilePlane)) {
-            return Err(unsupported("Extrude origin must be the profile plane"));
-        }
-        if extrude.draft.is_some() {
-            return Err(unsupported("Extrude draft is unsupported"));
-        }
-        if extrude.fit.is_some()
-            || !matches!(extrude.outside, None | Some(Dimension::Literal(false)))
-            || extrude.sheet_cut.is_some()
-        {
+        let Some(Dimension::Literal(reversed)) = extrude.normal_reversal() else {
             return Err(unsupported(
-                "Extrude fit, outside, or sheet cut is unsupported",
+                "Extrude requires a fixed profile-normal direction",
             ));
+        };
+        if let Some(option) = extrude.options().next() {
+            return Err(unsupported(match option {
+                ExtrudeOption::Origin => "Extrude origin must be the profile plane",
+                ExtrudeOption::Draft => "Extrude draft is unsupported",
+                ExtrudeOption::Fit | ExtrudeOption::Outside | ExtrudeOption::SheetCut => {
+                    "Extrude fit, outside, or sheet cut is unsupported"
+                }
+            }));
         }
         // One loop has no inner wires. These selectors cannot affect the admitted profile.
         let unsupported_option =
@@ -150,16 +139,14 @@ impl Bodies {
                 return Err(unsupported("Extrude loop nesting rule is unsupported"))
             }
         };
-        let length = match &extrude.span {
-            Some(Span::Between { start, end }) => match (start.as_ref(), end.as_ref()) {
-                (Limit::AtOrigin, Limit::Amount(amount)) => parameters.length(amount)?,
-                _ => {
-                    return Err(unsupported(
-                        "Extrude requires one blind length from the origin",
-                    ))
-                }
-            },
+        let (length, against) = match &extrude.span {
             Some(Span::Symmetric { .. }) => return Err(unsupported("symmetric Extrude span")),
+            Some(span) => {
+                let (amount, against) = span.one_sided().ok_or_else(|| {
+                    unsupported("Extrude requires one blind length from the origin")
+                })?;
+                (parameters.length(amount)?, against)
+            }
             None => return Err(unsupported("missing Extrude span")),
         };
         if length.mm <= 0.0 {
@@ -170,7 +157,7 @@ impl Bodies {
             body,
             Sweep {
                 length,
-                reversed: reversed ^ cut,
+                reversed: reversed ^ against ^ cut,
                 allow_multi_face,
             },
         ))
@@ -281,7 +268,43 @@ impl Sweep {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_ir::design::ops::shared::Limit;
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
     use cadmpeg_test_support::design;
+
+    /// An unstated direction is the profile normal, and an amount on the
+    /// start side is the same material against it.
+    #[test]
+    fn the_direction_defaults_to_the_normal_and_follows_the_side_of_the_span() {
+        let ir = design::cube();
+        let parameters =
+            Parameters::lower(&[], &ir.design.scopes[0].definition, &mut Vec::new()).unwrap();
+        let mut pad = design::extrusion(design::sketch_id("Profile"), Boolean::NewBody, 10.0);
+        let along = pad.span.clone().expect("a span");
+        let Span::Between { start, end } = along.clone() else {
+            panic!("a blind span");
+        };
+        let turned = Span::Between {
+            start: end,
+            end: start,
+        };
+        assert!(matches!(&turned, Span::Between { end, .. } if **end == Limit::AtOrigin));
+        for (stated, span, reversed) in [
+            (None, along.clone(), false),
+            (None, turned.clone(), true),
+            (Some(true), along, true),
+            (Some(true), turned, false),
+        ] {
+            pad.direction = stated.map(|reversed| ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(reversed)),
+            });
+            pad.span = Some(span);
+            let (_, sweep) = Bodies::default()
+                .lower(&design::feature_id("Pad"), None, &pad, &parameters)
+                .unwrap();
+            assert_eq!(sweep.reversed, reversed);
+        }
+    }
 
     #[test]
     fn a_cut_uses_the_selected_body_and_inverts_the_profile_sense() {

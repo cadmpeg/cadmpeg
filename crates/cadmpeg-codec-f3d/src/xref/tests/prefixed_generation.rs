@@ -12,6 +12,7 @@ use crate::test_support::component_insert_fixture::unbound_matrix_insert;
 use crate::test_support::{
     local_reference, lp_ascii, lp_utf16, typed_cross_document_reference, typed_local_reference,
 };
+use cadmpeg_test_support::losses::given_up_stream;
 
 const ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
 const MATRIX: [[f64; 4]; 4] = [
@@ -865,6 +866,41 @@ fn a_derive_source_is_charged_by_the_poses_of_its_own_instances() {
             assert!(message.starts_with("xref root.f3d: "), "{message}");
         }
     }
+}
+
+/// The unreadable scalar of a work axis is a part that the scope of the axis
+/// contains, not the document.
+#[test]
+fn a_derive_source_with_a_given_up_part_of_a_scope_is_merged_with_its_losses() {
+    let source =
+        crate::test_support::zip_fixture::f3d_with_work_axis(&[], "source", true, &[], false);
+    let decoded = decode(crate::test_support::assembly_fixture::f3z_archive(
+        "top.f3d",
+        &[("top.f3d", &deriving_document()), ("root.f3d", &source)],
+    ));
+    let unreadable = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.to_string() == "decode/record.unreadable")
+        .collect::<Vec<_>>();
+    assert_eq!(unreadable.len(), 1, "{unreadable:?}");
+    assert!(
+        unreadable[0].message.starts_with("xref root.f3d: "),
+        "{unreadable:?}"
+    );
+    let stream = given_up_stream(unreadable[0], decoded.source_fidelity());
+    assert!(crate::ids::member_key(stream).is_some(), "{stream}");
+    // The derive names the merged document, not an external one beside it.
+    assert!(decoded
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .all(|definition| !matches!(
+            definition.storage,
+            cadmpeg_ir::products::Storage::External(_)
+        )));
 }
 
 #[test]

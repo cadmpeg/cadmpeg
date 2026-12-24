@@ -2,6 +2,7 @@
 //! Fillet set records that a parameter-owned `Fillet` scope names in its prefix.
 
 use super::fixed_parameters::DesignFixedFilletParameters;
+use crate::records::topology::fillet::{DesignFilletMidpoint, DesignFilletRadiusLaw};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(
@@ -292,6 +293,53 @@ impl DesignFilletSetLaw {
                     (station.position_owner_record_index, "MidParams"),
                 ]
             }))
+    }
+
+    /// The radius law of the parameters that the owners of this law own, where
+    /// `parameter` gives the parameter record of an owner record.
+    pub(crate) fn radius_law(
+        &self,
+        parameter: impl Fn(u32) -> Option<u32>,
+    ) -> Option<DesignFilletRadiusLaw> {
+        Some(match self {
+            Self::Constant {
+                radius_owner_record_index,
+            } => DesignFilletRadiusLaw::Constant {
+                radius_parameter_record_index: parameter(*radius_owner_record_index)?,
+            },
+            Self::Chordal {
+                chord_length_owner_record_index,
+            } => DesignFilletRadiusLaw::Chordal {
+                chord_length_parameter_record_index: parameter(*chord_length_owner_record_index)?,
+            },
+            Self::Asymmetric {
+                offset_one_owner_record_index,
+                offset_two_owner_record_index,
+                reversed: _,
+            } => DesignFilletRadiusLaw::Asymmetric {
+                offset_one_parameter_record_index: parameter(*offset_one_owner_record_index)?,
+                offset_two_parameter_record_index: parameter(*offset_two_owner_record_index)?,
+            },
+            Self::Variable {
+                start_radius_owner_record_index,
+                end_radius_owner_record_index,
+                middle,
+            } => DesignFilletRadiusLaw::Variable {
+                start_radius_parameter_record_index: parameter(*start_radius_owner_record_index)?,
+                end_radius_parameter_record_index: parameter(*end_radius_owner_record_index)?,
+                middle: middle
+                    .iter()
+                    .map(|station| {
+                        Some(DesignFilletMidpoint {
+                            radius_parameter_record_index: parameter(
+                                station.radius_owner_record_index,
+                            )?,
+                            parameter_record_index: parameter(station.position_owner_record_index)?,
+                        })
+                    })
+                    .collect::<Option<_>>()?,
+            },
+        })
     }
 }
 

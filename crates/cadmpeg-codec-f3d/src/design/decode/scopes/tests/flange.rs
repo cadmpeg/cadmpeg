@@ -59,7 +59,6 @@ fn decode_edge_flange(
         paired_class_tag,
         references,
     )
-    .expect("decode the exact edge flange operation")
     .expect(form)
 }
 
@@ -580,7 +579,6 @@ fn edge_flange_scope_refuses_a_frame_whose_group_operand_is_absent() {
             "258",
             &references,
         )
-        .expect("decode the exact edge flange operation")
         .is_none()
     );
 }
@@ -650,7 +648,6 @@ fn edge_flange_scope_refuses_a_to_object_frame_with_a_table_reference_pair() {
             "258",
             &[201, 204, 207, 218, 221, 224, 240, 243, 251, 254, 270],
         )
-        .expect("decode the exact edge flange operation")
         .is_none()
     );
 }
@@ -974,7 +971,6 @@ fn legacy_edge_flange_result_table_rejects_each_duplicate_without_heap_growth() 
             "258",
             &references,
         )
-        .expect("decode the exact edge flange operation")
     };
     assert!(decode(&frame.bytes).is_some());
     for ordinal in 1..5 {

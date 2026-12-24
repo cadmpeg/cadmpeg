@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, PmiTarget};
 use cadmpeg_ir::references::InstanceTarget;
 
@@ -13,6 +14,22 @@ pub(super) struct AnnotationDraft {
     pub(super) targets: Vec<InstanceTarget<PmiTarget>>,
     pub(super) visible: Option<bool>,
     pub(super) definition: PmiDefinition,
+}
+
+impl AnnotationDraft {
+    pub(super) fn annotation(self, id: PmiId) -> PmiAnnotation {
+        PmiAnnotation {
+            unstated: None,
+            id,
+            name: self.name.filter(|value| !value.is_empty()),
+            targets: self.targets,
+            visible: self.visible,
+            definition: self.definition,
+            native_ref: None,
+            native_options: cadmpeg_ir::design::options::NativeOptions::new(),
+            source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
+        }
+    }
 }
 
 /// An index minted by insertion into the PMI arena.
@@ -41,17 +58,7 @@ impl Annotations {
         draft: AnnotationDraft,
     ) -> AnnotationIndex {
         let index = AnnotationIndex(ir.model.pmi.len());
-        ir.model.pmi.push(PmiAnnotation {
-            unstated: None,
-            id: super::pmi_id(id),
-            name: draft.name.filter(|value| !value.is_empty()),
-            targets: draft.targets,
-            visible: draft.visible,
-            definition: draft.definition,
-            native_ref: None,
-            native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-            source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-        });
+        ir.model.pmi.push(draft.annotation(super::pmi_id(id)));
         self.indices.insert(id, index);
         index
     }

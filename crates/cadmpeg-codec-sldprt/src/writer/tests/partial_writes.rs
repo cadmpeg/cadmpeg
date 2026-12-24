@@ -10,7 +10,7 @@ use cadmpeg_ir::geometry::analytic::{ConeSurface, ParabolaCurve};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
 use cadmpeg_ir::geometry::legacy_cache::CacheContract;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
+use cadmpeg_ir::geometry::surface_payloads::{BlendSurfacePayload, LinearSweepSurfaceConstruction};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
@@ -222,6 +222,48 @@ fn a_construction_carrier_the_encoder_cannot_write_leaves_out_no_body() {
         let mut ir = cube.clone();
         state_blend(&mut ir, cone_on(plane, ratio), spine);
         assert_eq!(encode_decode(&ir).geometry.faces.len(), 6);
+    }
+}
+
+/// Two sheet bodies. The second lies on a sweep that has no solved surface, and
+/// only the sweep names the swept curve. The first lies on a cone that the
+/// encoder has a record for where `writable`.
+fn sheets_beside_a_sweep(writable: bool) -> CadIr {
+    let mut ir = two_sheets(10.0);
+    let [first, second] = [0, 1].map(|face| ir.geometry.faces[face].surface.clone());
+    let mut directrix = ir.geometry.curves[0].clone();
+    directrix.id = CurveId::mint("other:model:curve#directrix").unwrap();
+    let construction = ProceduralSurfaceId::mint("other:model:sweep#0").unwrap();
+    let sweep =
+        LinearSweepSurfaceConstruction::try_new(directrix.id.clone(), Vector3::new(0.3, 0.5, 0.8))
+            .unwrap();
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        ProceduralSurfaceDefinition::LinearSweep(sweep),
+        None,
+    ));
+    ir.geometry.curves.push(directrix);
+    for surface in &mut ir.geometry.surfaces {
+        if surface.id == second {
+            surface.geometry = SurfaceGeometry::Procedural {
+                construction: construction.clone(),
+                cache: None,
+            };
+        } else if surface.id == first && !writable {
+            surface.geometry = cone_on(&surface.geometry, 0.5);
+        }
+    }
+    ir.finalize();
+    ir
+}
+
+#[test]
+fn a_body_on_a_sweep_keeps_the_swept_curve_when_another_body_is_left_out() {
+    for (writable, bodies) in [(true, 2), (false, 1)] {
+        let ir = sheets_beside_a_sweep(writable);
+        let decoded = encode_decode(&ir);
+        assert_eq!(decoded.geometry.bodies.len(), bodies, "{writable}");
+        assert_eq!(decoded.geometry.faces.len(), bodies, "{writable}");
     }
 }
 

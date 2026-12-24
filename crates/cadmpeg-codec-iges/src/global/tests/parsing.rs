@@ -7,9 +7,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use super::{point_file_with_field, report_code_count, strict_options, valid_global_fields};
+use crate::card::write::FreeFormat;
 use crate::loss::IgesLossCode;
 use crate::test_support::test_cards::{
-    card, fixed_ascii_with_global, fixed_ascii_with_global_cards, CARD_DATA_COLUMNS,
+    card, fixed_ascii_with_global, fixed_ascii_with_global_cards, laid_out, CARD_DATA_COLUMNS,
     CARD_LINE_BYTES,
 };
 use crate::test_support::test_curves_and_surfaces::{point_file, point_file_with_global};
@@ -469,7 +470,7 @@ fn global_real_accepts_a_d_exponent() {
 #[test]
 fn global_layout_fits_a_short_section_in_one_card() {
     assert_eq!(
-        crate::global::layout_global_cards(b"1H,,1H;,;")
+        laid_out(FreeFormat::Global, b"1H,,1H;,;", (b',', b';'))
             .unwrap()
             .len(),
         1

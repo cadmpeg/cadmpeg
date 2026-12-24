@@ -1440,8 +1440,12 @@ fn a_sketch_point_frame_matches_no_curve_and_names_no_topology_identity() {
         construction: None,
         fixed: None,
     };
-    assert!(!super::super::entity_selections::entity_selection_matches_curve(&point, &curve));
-    assert!(super::super::entity_selections::entity_selection_matches_curve(&pair, &curve));
+    let names_curve = |operand: &DesignEntitySelectionOperand| {
+        crate::design::sketch_curves::CurveName::of_selection("f3d:Design/BulkStream.dat", operand)
+            .is_some_and(|name| name.names(&curve))
+    };
+    assert!(!names_curve(&point));
+    assert!(names_curve(&pair));
 }
 
 #[test]

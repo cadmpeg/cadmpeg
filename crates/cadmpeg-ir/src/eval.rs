@@ -14,6 +14,7 @@
 
 use crate::math::portable::Portable;
 use std::cmp::Ordering;
+use std::ops::Range;
 use surface_local::{
     nurbs_surface_first_order, nurbs_surface_first_order_with_hint,
     nurbs_surface_foot_jet_with_hint as nurbs_surface_foot_jet_local_with_hint, nurbs_surface_jet,
@@ -21,6 +22,7 @@ use surface_local::{
 };
 
 use crate::geometry::helix::HelixCurveConstruction;
+use crate::geometry::isoline::{Isoline, IsolineCurve};
 use crate::geometry::laws::{LawExpression, LawFormula};
 use crate::geometry::nurbs::bezier::{homogeneous_spans, positive_controls, split_into};
 use crate::geometry::nurbs::bounds::speed_bound_by;
@@ -30,6 +32,7 @@ use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::sweep_surfaces::SweepSurfaceLayout;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+use crate::math::period::{nearest_lift, nearest_turn};
 use crate::math::sum::{scaled_ratio_products, ExactSignedSum};
 use crate::math::{product_quotient, scaled_sinh_cosh};
 use crate::math::{Point2, Point3, Vector3};
@@ -66,11 +69,17 @@ pub mod decode;
 /// The parameter range of an edge on its curve.
 pub mod edge_range;
 
+/// The point and the tangent that describe an edge.
+pub mod edge_sample;
+
 /// Polynomial B-spline approximation of native helix paths.
 pub mod helix_nurbs;
 
 /// Circular sections of a rolling-ball jet.
 pub mod jet_section;
+
+/// The step from a point to two surface conditions and a plane.
+pub mod normal_pair;
 
 mod analytic_partials;
 mod basis;
@@ -78,8 +87,11 @@ mod bezier;
 pub(crate) mod composition_bounds;
 mod contact_track;
 mod depth;
+pub mod end_order;
 mod fast_nurbs;
-mod model_surface_point;
+/// Nearest-point search on a curve or surface from a seed.
+pub mod foot;
+pub(crate) mod model_surface_point;
 mod near_point;
 pub mod nurbs_projection;
 /// Cubic B-spline approximation of planar offsets.
@@ -108,6 +120,9 @@ pub use basis::{differentiate_window_const, SpanBasis};
 use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use jet_section::rolling_ball_jet_section;
+use model_surface_point::{
+    model_surface_jet, model_surface_with_base, offset_surface_jet, SurfaceOrder,
+};
 use near_point::{nurbs_surface_point_with_hint, refine_nurbs_surface_parameters};
 use polyline::{polyline_point, polyline_samples, polyline_tangent};
 use rational::{finite_lanes, Homogeneous};
@@ -118,7 +133,6 @@ const DEFAULT_NURBS_SURFACE_INVERSION_WORK: usize = 1_000_000;
 
 const EPS_EVAL_SPATIAL_POINTS_ARE_REFLECTIONS_E12: f64 = 1.0e-12;
 const EPS_EVAL_SPATIAL_POINTS_ARE_REFLECTIONS_E9: f64 = 1.0e-9;
-const EPS_EVAL_REFINE_NURBS_SURFACE_PARAMETERS_E12: f64 = 1.0e-12;
 const EPS_EVAL_MODEL_CURVE_PARAMETER_NEAR_POINT_WITH_TOLERANCE_E12: f64 = 1.0e-12;
 const EPS_EVAL_SWEEP_PROFILE_FRAME_ALIGNMENT_E9: f64 = 1.0e-9;
 
@@ -313,6 +327,17 @@ struct RationalBezierSurfacePatch {
     controls: Vec<[f64; 4]>,
 }
 
+impl RationalBezierSurfacePatch {
+    /// Moves the origin of the controls to `point`.
+    fn make_relative_to(&mut self, point: Point3) {
+        for control in &mut self.controls {
+            for (axis, coordinate) in [point.x, point.y, point.z].into_iter().enumerate() {
+                control[axis] -= control[3] * coordinate;
+            }
+        }
+    }
+}
+
 struct SurfacePatchQueueEntry {
     lower_bound: f64,
     diameter: f64,
@@ -355,17 +380,33 @@ fn rational_surface_patches_with_budget(
     if !budget.charge() {
         return None;
     }
+    rational_surface_patches_of_poles(surface, 0..surface.u_count(), 0..surface.v_count())
+}
+
+/// The patches of the knot spans on which no poles act but those in the rows
+/// `u_poles` and the columns `v_poles`.
+fn rational_surface_patches_of_poles(
+    surface: &NurbsSurface,
+    u_poles: Range<usize>,
+    v_poles: Range<usize>,
+) -> Option<Vec<RationalBezierSurfacePatch>> {
     let u_degree = usize::try_from(surface.u_degree()).ok()?;
     let v_degree = usize::try_from(surface.v_degree()).ok()?;
-    let u_count = surface.u_count();
-    let v_count = surface.v_count();
+    let u_count = u_poles.len();
+    let v_count = v_poles.len();
     if u_degree >= u_count || v_degree >= v_count {
         return None;
     }
+    let u_knots = surface
+        .u_knots()
+        .get(u_poles.start..=u_poles.end + u_degree)?;
+    let v_knots = surface
+        .v_knots()
+        .get(v_poles.start..=v_poles.end + v_degree)?;
     let mut points = Vec::new();
     let mut weights = surface.weight(0, 0).is_some().then(Vec::new);
-    for u in 0..u_count {
-        for v in 0..v_count {
+    for u in u_poles.clone() {
+        for v in v_poles.clone() {
             let point = surface.pole(u, v)?;
             points.push(point);
             if let Some(weights) = &mut weights {
@@ -376,14 +417,18 @@ fn rational_surface_patches_with_budget(
     }
     let homogeneous_controls = positive_controls(&points, weights.as_deref())?;
     // Every row and column has the same active knot intervals.
-    let u_domains = surface.u_knots().active_spans(u_degree, u_count)?;
-    let v_domains = surface.v_knots().active_spans(v_degree, v_count)?;
+    let u_domains = surface
+        .u_knots()
+        .active_spans(u_poles.start + u_degree, u_poles.end)?;
+    let v_domains = surface
+        .v_knots()
+        .active_spans(v_poles.start + v_degree, v_poles.end)?;
     let mut u_spans_by_v = Vec::new();
     for v in 0..v_count {
         let controls: Vec<_> = (0..u_count)
             .map(|u| homogeneous_controls[u * v_count + v])
             .collect();
-        let spans = homogeneous_spans(u_degree, surface.u_knots(), &controls)?;
+        let spans = homogeneous_spans(u_degree, u_knots, &controls)?;
 
         u_spans_by_v.push(spans);
     }
@@ -399,7 +444,7 @@ fn rational_surface_patches_with_budget(
             let controls: Vec<_> = (0..v_count)
                 .map(|v| u_spans_by_v[v][u_span].controls[u_control])
                 .collect();
-            let spans = homogeneous_spans(v_degree, surface.v_knots(), &controls)?;
+            let spans = homogeneous_spans(v_degree, v_knots, &controls)?;
 
             v_spans_by_u.push(spans);
         }
@@ -438,11 +483,41 @@ fn rational_surface_residual_patches(
         if !budget.charge() {
             return None;
         }
-        for control in &mut patch.controls {
-            for (axis, coordinate) in [point.x, point.y, point.z].into_iter().enumerate() {
-                control[axis] -= control[3] * coordinate;
-            }
+        patch.make_relative_to(point);
+    }
+    Some(patches)
+}
+
+/// The patches of [`rational_surface_residual_patches`] without those whose
+/// poles show that they stay farther than `reach` from `point`. `None` where a
+/// weight that acts on the surface is not positive.
+///
+/// The surface is split only on the knot spans that stay, and each one costs
+/// as much work as it has poles, so the work slice also bounds the memory.
+fn rational_surface_residual_patches_near(
+    surface: &NurbsSurface,
+    point: Point3,
+    reach: f64,
+    budget: &WorkBudget,
+) -> Option<Vec<RationalBezierSurfacePatch>> {
+    if !point.is_finite() {
+        return None;
+    }
+    let u_order = usize::try_from(surface.u_degree()).ok()? + 1;
+    let v_order = usize::try_from(surface.v_degree()).ok()? + 1;
+    let mut patches = Vec::new();
+    for [u, v] in pole_hull_bounds::spans_near(surface, point, reach, budget)? {
+        if !budget.charge_by(u_order * v_order) {
+            return None;
         }
+        patches.extend(rational_surface_patches_of_poles(
+            surface,
+            u..u + u_order,
+            v..v + v_order,
+        )?);
+    }
+    for patch in &mut patches {
+        patch.make_relative_to(point);
     }
     Some(patches)
 }
@@ -808,7 +883,18 @@ fn complete_nurbs_surface_starts(
     const MAX_PATCHES: usize = 1_000_000;
     const STACK_PATCH_CONTROLS: usize = 16;
 
-    let Some(mut patches) = rational_surface_residual_patches(surface, point, budget) else {
+    let requested_tolerance = match fit_tolerance {
+        Some(tolerance) if tolerance.is_finite() && tolerance >= 0.0 => tolerance,
+        Some(_) => return Ok(None),
+        None => 0.0,
+    };
+    let patches = match fit_tolerance {
+        Some(tolerance) => {
+            rational_surface_residual_patches_near(surface, point, tolerance, budget)
+        }
+        None => rational_surface_residual_patches(surface, point, budget),
+    };
+    let Some(patches) = patches else {
         return Ok(None);
     };
     let mut coordinate_scale = 1.0_f64;
@@ -827,12 +913,22 @@ fn complete_nurbs_surface_starts(
             }
         }
     }
-    let requested_tolerance = match fit_tolerance {
-        Some(tolerance) if tolerance.is_finite() && tolerance >= 0.0 => tolerance,
-        Some(_) => return Ok(None),
-        None => 0.0,
-    };
     let distance_tolerance = requested_tolerance.max(256.0 * f64::EPSILON * coordinate_scale);
+    // A patch whose control hull lies beyond the tolerance has no fitting
+    // parameter. The allowance covers the rounding of the residual controls.
+    let reach = fit_tolerance.map_or(f64::INFINITY, |tolerance| {
+        let magnitude = [point.x, point.y, point.z]
+            .into_iter()
+            .fold(coordinate_scale, |largest, value| largest.max(value.abs()));
+        tolerance + 256.0 * f64::EPSILON * magnitude
+    });
+    let mut near = Vec::with_capacity(patches.len());
+    for patch in patches {
+        let bounds = rational_patch_distance_bounds_with_budget(&patch, budget);
+        if bounds.is_none_or(|(lower_bound, _)| lower_bound <= reach) {
+            near.push((patch, bounds));
+        }
+    }
     let distance_from = |position: FinitePoint3| {
         let distance = (position.x - point.x)
             .portable_hypot(position.y - point.y)
@@ -896,7 +992,7 @@ fn complete_nurbs_surface_starts(
         };
     let mut best_distance = f64::INFINITY;
     let mut best_upper_parameters = Vec::new();
-    let mut initial_uppers = Vec::with_capacity(patches.len());
+    let mut initial_uppers = Vec::with_capacity(near.len());
     {
         let mut consider_upper =
             |(parameters, distance): (FinitePoint2, f64)| -> Result<(), ResourceLimit> {
@@ -926,7 +1022,7 @@ fn complete_nurbs_surface_starts(
                 consider_upper(candidate)?;
             }
         }
-        for patch in &patches {
+        for (patch, _) in &near {
             let Some(candidate) =
                 refined_upper(center(patch), patch.u_domain.into(), patch.v_domain.into())?
             else {
@@ -946,10 +1042,8 @@ fn complete_nurbs_surface_starts(
     }
     let mut queue = BinaryHeap::new();
     let mut sequence = 0usize;
-    for (patch, upper) in patches.drain(..).zip(initial_uppers) {
-        let Some((lower_bound, diameter)) =
-            rational_patch_distance_bounds_with_budget(&patch, budget)
-        else {
+    for ((patch, bounds), upper) in near.into_iter().zip(initial_uppers) {
+        let Some((lower_bound, diameter)) = bounds else {
             return Ok(None);
         };
         queue.push(SurfacePatchQueueEntry {
@@ -961,7 +1055,6 @@ fn complete_nurbs_surface_starts(
         });
         sequence += 1;
     }
-    drop(patches);
     let mut terminal = Vec::<(FinitePoint2, f64)>::new();
     let mut examined = 0usize;
     while let Some(entry) = queue.pop() {
@@ -1174,8 +1267,10 @@ fn solve_nurbs_surface_parameter(
             }
         }
     }
+    // The block above has settled the seed of a fit.
+    let start = seed.filter(|_| fit_tolerance.is_none());
     let Some(starts) =
-        complete_nurbs_surface_starts(ctx, surface, point, seed, fit_tolerance, budget)?
+        complete_nurbs_surface_starts(ctx, surface, point, start, fit_tolerance, budget)?
     else {
         return Ok(None);
     };
@@ -1714,6 +1809,9 @@ pub fn nurbs_pcurve_parameter_domain(
 // resource-cap: MAX_NURBS_SEARCH_INTERVALS = 4
 pub const MAX_NURBS_SEARCH_INTERVALS: usize = 512;
 const MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS: usize = 12;
+/// The gap in millimeters that rounding leaves between a point and its place on a
+/// curve.
+const MODEL_CURVE_FOOT_ROUNDING: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
 struct NurbsSearchWindow<'a> {
@@ -1721,13 +1819,11 @@ struct NurbsSearchWindow<'a> {
     boundaries: &'a [FiniteReal],
 }
 
-/// Find a parameter witness whose NURBS curve point lies within `tolerance` of
-/// `point`, searching finite knot spans in proximity to `seed`.
-///
-/// Interval rejection uses a rational-curve speed bound, so skipped intervals
-/// cannot contain an admissible witness. The returned parameter is always
-/// forward-evaluated within `tolerance`; `None` also covers malformed input or
-/// exhaustion of the bounded certified search.
+/// The parameter of the foot of `point` on a NURBS curve where that foot lies
+/// within `tolerance`, the one that [`nurbs_curve_witness_near_point`] leads
+/// to. A witness at an end of the domain is returned as it is, so that an end of
+/// the curve stays that end. So is a witness that only rounding holds off `point`,
+/// so that a vertex on a knot stays on it.
 pub fn nurbs_curve_parameter_near_point(
     ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
@@ -1747,6 +1843,78 @@ pub fn nurbs_curve_parameter_near_point(
 
 /// [`nurbs_curve_parameter_near_point`] with an admitted tolerance and seed.
 fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
+    ctx: &DecodeContext<'_>,
+    curve: &NurbsCurve,
+    point: Point3,
+    tolerance: NonNegativeLength,
+    seed: FiniteReal,
+) -> Result<Option<FiniteReal>, ResourceLimit> {
+    let (Some(witness), Some(domain)) = (
+        nurbs_curve_witness(ctx, curve, point, tolerance, seed)?,
+        nurbs_curve_parameter_domain(curve),
+    ) else {
+        return Ok(None);
+    };
+    if domain.endpoints().contains(&witness.get()) {
+        return Ok(Some(witness));
+    }
+    let search = foot::FootSearch {
+        axes: [foot::FootAxis::Within(domain.into())],
+        steps: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
+        trials: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
+        reach: MODEL_CURVE_FOOT_ROUNDING,
+    };
+    let foot = foot::curve_foot(&search, point, witness, |parameter| {
+        let position = decode::nurbs_curve_point_at(ctx, curve, parameter.get());
+        let Some(point) = finite_or_refusal(position)? else {
+            return Ok(None);
+        };
+        let scratch = decode::Scratch::new(ctx);
+        let tangent = scratch.settle(nurbs_curve_poles_derivative_unsettled(
+            &scratch,
+            curve.degree(),
+            curve.knots(),
+            CurvePoles::Rows(curve.pole_rows()),
+            parameter,
+            CurveDerivative::First,
+        ));
+        Ok::<_, ResourceLimit>(Some(foot::FootJet {
+            point,
+            partials: finite_or_refusal(tangent)?.map(|tangent| [tangent]),
+        }))
+    })?;
+    Ok(Some(
+        foot.filter(|foot| foot.distance <= tolerance.get())
+            .map_or(witness, |foot| foot.parameters[0]),
+    ))
+}
+
+/// Find a parameter witness whose NURBS curve point lies within `tolerance` of
+/// `point`, searching finite knot spans in proximity to `seed`. The witness is
+/// the first such place that the search meets. It is not the nearest one.
+///
+/// Interval rejection uses a rational-curve speed bound, so skipped intervals
+/// cannot contain an admissible witness. The returned parameter is always
+/// forward-evaluated within `tolerance`; `None` also covers malformed input or
+/// exhaustion of the bounded certified search.
+pub fn nurbs_curve_witness_near_point(
+    ctx: &DecodeContext<'_>,
+    curve: &NurbsCurve,
+    point: Point3,
+    tolerance: f64,
+    seed: f64,
+) -> Result<Option<FiniteReal>, CodecError> {
+    let Some(tolerance) = NonNegativeLength::new(tolerance) else {
+        return Ok(None);
+    };
+    let Some(seed) = FiniteReal::new(seed) else {
+        return Ok(None);
+    };
+    nurbs_curve_witness(ctx, curve, point, tolerance, seed).map_err(Into::into)
+}
+
+/// [`nurbs_curve_witness_near_point`] with an admitted tolerance and seed.
+fn nurbs_curve_witness(
     ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
     point: Point3,
@@ -2769,37 +2937,31 @@ fn finite_vector([x, y, z]: [FiniteReal; 3]) -> FiniteVector3 {
     FiniteVector3::from_components(x, y, z)
 }
 
-/// The parametric direction a surface isoline holds fixed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IsolineDirection {
-    /// `u` is fixed; the curve runs along `v` in the surface's `v` parameter.
-    ConstantU,
-    /// `v` is fixed; the curve runs along `u` in the surface's `u` parameter.
-    ConstantV,
-}
-
-/// The isoline of `surface` at `at` in `direction`, as an exact NURBS curve.
-///
-/// A tensor-product surface restricted to a constant parameter in one direction
-/// is a NURBS curve of the free direction's degree over the free direction's
-/// knot vector, whose poles are the fixed direction's pole rows blended by the
-/// basis at `at`. The result is exact, not a fit; its parameter is the
-/// surface's own parameter in the free direction.
-pub fn nurbs_surface_isoline<'ctx, 'arena: 'ctx>(
+/// The curve of a plane, of an analytic surface of revolution or of a spline
+/// surface on which the parameter `fixed` is `at`. A line starts at the
+/// parameter `line_start`. Another kind of surface has no closed form.
+pub fn surface_isocurve<'ctx, 'arena: 'ctx>(
     admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
-    surface: &NurbsSurface,
-    direction: IsolineDirection,
+    surface: &SolvedSurfaceGeometry,
+    fixed: SurfaceParameterAxis,
     at: f64,
-) -> Result<Option<NurbsCurve>, ResourceLimit> {
-    let fixed_axis = match direction {
-        IsolineDirection::ConstantU => SurfaceParameterAxis::U,
-        IsolineDirection::ConstantV => SurfaceParameterAxis::V,
-    };
-    nurbs_surface_isocurve(admission, surface, fixed_axis, at)
+    line_start: f64,
+) -> Result<Option<IsolineCurve>, ResourceLimit> {
+    if let SolvedSurfaceGeometry::Nurbs(surface) = surface {
+        let curve = nurbs_surface_isocurve(admission, surface, fixed, at)?;
+        return Ok(curve
+            .map(SolvedCurveGeometry::Nurbs)
+            .map(IsolineCurve::on_surface_parameter));
+    }
+    Ok(Isoline::of(surface, fixed, at).and_then(|isoline| isoline.curve(line_start)))
 }
 
 /// Extract the exact rational NURBS curve obtained by fixing one parameter of
 /// a tensor-product NURBS surface.
+///
+/// The curve has the degree and the knots of the surface along the other
+/// parameter, so its parameter is that surface parameter. Its poles are the
+/// pole rows of the surface blended by the basis at the fixed parameter.
 pub fn nurbs_surface_isocurve<'ctx, 'arena: 'ctx>(
     admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
     surface: &NurbsSurface,
@@ -3080,6 +3242,18 @@ impl SurfacePartials<FinitePoint3, FiniteVector3> {
             dv: self.dv.get(),
         }
     }
+
+    /// The derivative of the point as the parameters move along `direction`:
+    /// the tangent of a pcurve lifted through the surface. A derivative past
+    /// the finite range has no value.
+    #[must_use]
+    pub fn along(self, direction: FinitePoint2) -> Option<FiniteVector3> {
+        FiniteVector3::new(Vector3::new(
+            self.du.x * direction.u + self.dv.x * direction.v,
+            self.du.y * direction.u + self.dv.y * direction.v,
+            self.du.z * direction.u + self.dv.z * direction.v,
+        ))
+    }
 }
 
 /// Point, first partials, and optional approximate binary64 second partials
@@ -3189,10 +3363,8 @@ impl SurfaceJet {
     }
 }
 
-/// The highest partial order a carrier walk evaluates. A walk of the first
-/// order leaves the second partials of a support no offset reads unevaluated,
-/// and they read as having no value.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// The highest partial order an analytic surface evaluates.
+#[derive(Clone, Copy)]
 enum PartialOrder {
     First,
     Second,
@@ -4119,7 +4291,7 @@ fn model_curve_differential_by_id_inner(
                 }
                 definition => {
                     if let (Some(offset), None) =
-                        (definition.plane_offset(), curve.geometry.solved())
+                        (definition.plane_offset(), curve.geometry.read_cache())
                     {
                         return projected_curve::offset_differential(
                             admission, index, offset, parameter,
@@ -4207,7 +4379,7 @@ fn model_curve_differential_point_by_id_inner(
                 }
                 definition => {
                     if let (Some(offset), None) =
-                        (definition.plane_offset(), curve.geometry.solved())
+                        (definition.plane_offset(), curve.geometry.read_cache())
                     {
                         return projected_curve::offset_point(admission, index, offset, parameter);
                     }
@@ -4874,14 +5046,12 @@ fn model_curve_point_by_id_inner(
         return crate::eval::decode::curve_point(admission, &curve.geometry, parameter);
     };
     match procedural.definition() {
-        ProceduralCurveDefinition::Projection(payload)
-            if curve.geometry.solved_cache().is_none() =>
-        {
+        ProceduralCurveDefinition::Projection(payload) if curve.geometry.read_cache().is_none() => {
             projected_curve::projection_point(admission, index, payload, parameter)
         }
         definition @ (ProceduralCurveDefinition::Offset(_)
         | ProceduralCurveDefinition::SpatialOffset(_))
-            if curve.geometry.solved_cache().is_none() =>
+            if curve.geometry.read_cache().is_none() =>
         {
             let offset = definition
                 .plane_offset()
@@ -4907,7 +5077,7 @@ fn model_curve_point_by_id_inner(
         ProceduralCurveDefinition::SurfaceCurve {
             family: crate::geometry::surface_curves::SurfaceCurveFamily::Parametric { context, .. },
             ..
-        } if curve.geometry.solved_cache().is_none() => {
+        } if curve.geometry.read_cache().is_none() => {
             let mut sides = context
                 .sides()
                 .iter()
@@ -5113,7 +5283,7 @@ fn model_curve_parameter_near_point_with_tolerance(
             _ => {}
         }
     }
-    if let Some(cache) = curve.geometry.solved_cache() {
+    if let Some(cache) = curve.geometry.read_cache() {
         let Some(seed) = FiniteReal::new(seed) else {
             return Ok(None);
         };
@@ -5195,114 +5365,25 @@ fn model_curve_parameter_near_point_with_tolerance(
                 (denominator.is_finite() && denominator > 0.0)
                     .then(|| offset.dot(tangent) / denominator)
             }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => {
-                analytic_surface_parameters(&surface.geometry, point)
-                    .map(Point2::from)
-                    .and_then(|mut uv| {
-                        if direction.v == 0.0 && direction.u != 0.0 {
-                            let expected = origin.u + direction.u * seed;
-                            uv.u += ((expected - uv.u) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.u - origin.u) / direction.u)
-                        } else if direction.u == 0.0
-                            && direction.v != 0.0
-                            && matches!(
-                                surface.geometry.solved(),
-                                Some(SolvedSurfaceGeometry::Torus(_))
-                            )
-                        {
-                            let expected = origin.v + direction.v * seed;
-                            uv.v += ((expected - uv.v) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.v - origin.v) / direction.v)
-                        } else if direction.u == 0.0 && direction.v != 0.0 {
-                            Some((uv.v - origin.v) / direction.v)
-                        } else {
-                            None
-                        }
-                    })
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => {
-                analytic_surface_parameters(&surface.geometry, point)
-                    .map(Point2::from)
-                    .and_then(|mut uv| {
-                        if direction.v == 0.0 && direction.u != 0.0 {
-                            let expected = origin.u + direction.u * seed;
-                            uv.u += ((expected - uv.u) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.u - origin.u) / direction.u)
-                        } else if direction.u == 0.0
-                            && direction.v != 0.0
-                            && matches!(
-                                surface.geometry.solved(),
-                                Some(SolvedSurfaceGeometry::Torus(_))
-                            )
-                        {
-                            let expected = origin.v + direction.v * seed;
-                            uv.v += ((expected - uv.v) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.v - origin.v) / direction.v)
-                        } else if direction.u == 0.0 && direction.v != 0.0 {
-                            Some((uv.v - origin.v) / direction.v)
-                        } else {
-                            None
-                        }
-                    })
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => {
-                analytic_surface_parameters(&surface.geometry, point)
-                    .map(Point2::from)
-                    .and_then(|mut uv| {
-                        if direction.v == 0.0 && direction.u != 0.0 {
-                            let expected = origin.u + direction.u * seed;
-                            uv.u += ((expected - uv.u) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.u - origin.u) / direction.u)
-                        } else if direction.u == 0.0
-                            && direction.v != 0.0
-                            && matches!(
-                                surface.geometry.solved(),
-                                Some(SolvedSurfaceGeometry::Torus(_))
-                            )
-                        {
-                            let expected = origin.v + direction.v * seed;
-                            uv.v += ((expected - uv.v) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.v - origin.v) / direction.v)
-                        } else if direction.u == 0.0 && direction.v != 0.0 {
-                            Some((uv.v - origin.v) / direction.v)
-                        } else {
-                            None
-                        }
-                    })
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => {
-                analytic_surface_parameters(&surface.geometry, point)
-                    .map(Point2::from)
-                    .and_then(|mut uv| {
-                        if direction.v == 0.0 && direction.u != 0.0 {
-                            let expected = origin.u + direction.u * seed;
-                            uv.u += ((expected - uv.u) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.u - origin.u) / direction.u)
-                        } else if direction.u == 0.0
-                            && direction.v != 0.0
-                            && matches!(
-                                surface.geometry.solved(),
-                                Some(SolvedSurfaceGeometry::Torus(_))
-                            )
-                        {
-                            let expected = origin.v + direction.v * seed;
-                            uv.v += ((expected - uv.v) / std::f64::consts::TAU).round()
-                                * std::f64::consts::TAU;
-                            Some((uv.v - origin.v) / direction.v)
-                        } else if direction.u == 0.0 && direction.v != 0.0 {
-                            Some((uv.v - origin.v) / direction.v)
-                        } else {
-                            None
-                        }
-                    })
-            }
+            SurfaceGeometry::Solved(
+                solved @ (SolvedSurfaceGeometry::Cylinder(_)
+                | SolvedSurfaceGeometry::Cone(_)
+                | SolvedSurfaceGeometry::Sphere(_)
+                | SolvedSurfaceGeometry::Torus(_)),
+            ) => analytic_surface_parameters(&surface.geometry, point)
+                .map(Point2::from)
+                .and_then(|uv| {
+                    let [u_period, v_period] = solved.parameter_periods();
+                    if direction.v == 0.0 && direction.u != 0.0 {
+                        let expected = origin.u + direction.u * seed;
+                        Some((nearest_lift(uv.u, expected, u_period) - origin.u) / direction.u)
+                    } else if direction.u == 0.0 && direction.v != 0.0 {
+                        let expected = origin.v + direction.v * seed;
+                        Some((nearest_lift(uv.v, expected, v_period) - origin.v) / direction.v)
+                    } else {
+                        None
+                    }
+                }),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) => {
                 let (fixed_axis, fixed_parameter, varying_origin, varying_scale) =
                     if direction.u == 0.0 && direction.v != 0.0 {
@@ -5502,9 +5583,7 @@ fn subset_parameter_near_point(
     let parameter = local(parameter.get());
     let period = edge_range::model_curve_period(index, subset.source())
         .map(|period| period.upper() - period.lower());
-    let next = period.map_or(parameter, |period| {
-        parameter + ((seed - parameter) / period).round() * period
-    });
+    let next = nearest_lift(parameter, seed, period);
     let places = match period {
         Some(period) if !(0.0..=span).contains(&next) => {
             [Some(next), Some(next - period), Some(next + period)]
@@ -5585,11 +5664,7 @@ fn direct_curve_parameter_near_point(
             }
             SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
                 let canonical = edge_range::conic_angle(geometry, point)?;
-                FiniteReal::new(
-                    canonical
-                        + ((seed.get() - canonical) / std::f64::consts::TAU).round()
-                            * std::f64::consts::TAU,
-                )?
+                FiniteReal::new(nearest_turn(canonical, seed.get(), std::f64::consts::TAU))?
             }
             SolvedCurveGeometry::Parabola(parabola_curve) => {
                 let vertex = parabola_curve.vertex().get();
@@ -6425,6 +6500,10 @@ pub fn surface_second_partials_solved<'ctx, 'arena: 'ctx>(
 
 /// Evaluate a surface carrier against the caller's index of its model, which
 /// supplies its construction and child carriers.
+///
+/// This is the surface as its solved geometry states it. A carrier without
+/// solved geometry is evaluated as [`model_surface_point_by_id`] evaluates its
+/// construction.
 pub fn model_surface_point(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
@@ -6432,98 +6511,9 @@ pub fn model_surface_point(
     u: f64,
     v: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
-    admission.within_model(|admission| model_surface_point_inner(admission, index, geometry, u, v))
-}
-
-fn model_surface_point_inner(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'_>,
-    geometry: &SurfaceGeometry,
-    u: f64,
-    v: f64,
-) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
-    let _depth =
-        ModelEvaluationDepthGuard::enter(admission).map_err(EvaluationFailure::ResourceLimit)?;
-    if let Some(cache) = geometry.solved_cache() {
-        return crate::eval::decode::surface_point_solved(admission, cache, u, v);
-    }
-    let Some(construction) = geometry.procedural_construction() else {
-        return crate::eval::decode::surface_point(admission, geometry, u, v);
-    };
-    let procedural = index
-        .procedural_surface_construction(construction.as_str(), admission)
-        .map_err(EvaluationFailure::from)?
-        .ok_or(EvaluationFailure::NoValue)?;
-    let carrier_interval = procedural.directrix_carrier_interval();
-    match procedural.definition() {
-        ProceduralSurfaceDefinition::Extrusion(definition_payload) => model_native_extrusion_point(
-            admission,
-            index,
-            definition_payload,
-            carrier_interval,
-            u,
-            v,
-        ),
-        ProceduralSurfaceDefinition::LinearSweep(definition_payload) => {
-            model_linear_sweep_point(admission, index, definition_payload, u, v)
-        }
-        ProceduralSurfaceDefinition::Revolution(definition_payload) => {
-            model_native_revolution_point(
-                admission,
-                index,
-                definition_payload,
-                carrier_interval,
-                u,
-                v,
-            )
-        }
-        ProceduralSurfaceDefinition::AxisRevolution(definition_payload) => {
-            model_axis_revolution_point(
-                admission,
-                index,
-                definition_payload.directrix(),
-                definition_payload.axis_origin().get(),
-                definition_payload.axis_direction(),
-                u,
-                v,
-            )
-        }
-        ProceduralSurfaceDefinition::Ruled { first, second, .. } => {
-            model_ruled_surface_jet(admission, index, first, second, u, v).map(|jet| jet.point)
-        }
-        ProceduralSurfaceDefinition::Sum(definition_payload) => {
-            model_sum_surface_jet(admission, index, definition_payload, u, v).map(|jet| jet.point)
-        }
-        ProceduralSurfaceDefinition::Sweep(definition_payload) => {
-            let construction = definition_payload
-                .native()
-                .as_deref()
-                .ok_or(EvaluationFailure::NoValue)?;
-            cacheless_law_sweep_point(
-                admission,
-                index,
-                definition_payload.profile(),
-                definition_payload.spine(),
-                construction,
-                u,
-                v,
-            )
-            .and_then(admit_point)
-        }
-        ProceduralSurfaceDefinition::VariableBlend(definition_payload) => {
-            cacheless_variable_blend_point(admission, index, definition_payload, u, v)
-                .and_then(admit_point)
-        }
-        ProceduralSurfaceDefinition::Blend(definition_payload) => {
-            cacheless_constant_rolling_ball_point(admission, index, definition_payload, u, v)
-                .map_err(|failure| failure.map(|()| UNREACHED_POINT))
-                .and_then(admit_point)
-        }
-        ProceduralSurfaceDefinition::RollingBallJet(_) => {
-            rolling_ball_jet_point(procedural.definition(), u, v)
-        }
-        _ => Err(EvaluationFailure::NoValue),
-    }
+    admission.within_model(|admission| {
+        model_surface_point::model_carrier_point(admission, index, geometry, u, v)
+    })
 }
 
 /// The point of a linear sweep: the directrix point displaced by `v` along
@@ -7722,13 +7712,6 @@ fn cacheless_constant_rolling_ball_first_order(
 ) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
     let section = cacheless_constant_rolling_ball_section(admission, index, payload, u, v)
         .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
-    constant_rolling_ball_first_order(&section, u)
-}
-
-fn constant_rolling_ball_first_order(
-    section: &ConstantRollingBallSection,
-    u: f64,
-) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
     circular_arc_first_order(
         section.center,
         section.center_tangent,
@@ -8015,14 +7998,16 @@ impl<'index, 'ir> ModelSurfaceEvaluator<'index, 'ir> {
         v: f64,
     ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
         admission.within_model(|admission| {
-            model_surface_point::model_surface_point_by_id_inner(
+            model_surface_jet(
                 admission,
                 self.index,
                 self.id,
                 u,
                 v,
+                SurfaceOrder::Point,
                 Some(&self.selected),
             )
+            .map(|jet| jet.point)
         })
     }
 
@@ -8034,40 +8019,17 @@ impl<'index, 'ir> ModelSurfaceEvaluator<'index, 'ir> {
         v: f64,
     ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
         admission.within_model(|admission| {
-            model_surface_first_order_selected(
+            model_surface_jet(
                 admission,
                 self.index,
                 self.id,
                 u,
                 v,
+                SurfaceOrder::First,
                 Some(&self.selected),
             )
-            .and_then(SurfaceFirstOrder::partials)
+            .and_then(|jet| jet.first_order().partials())
         })
-    }
-}
-
-fn selected_surface<'ir>(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'ir>,
-    id: &crate::ids::SurfaceId,
-    selected: Option<&crate::index::SurfaceLookup<'ir>>,
-) -> Result<Option<&'ir crate::geometry::Surface>, admission::EvaluationRefusal> {
-    match selected {
-        Some(selected) => selected.surface(&admission).map(Some),
-        None => index.surfaces(id.as_str(), admission),
-    }
-}
-
-fn selected_procedural_surface<'ir>(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'ir>,
-    id: &crate::ids::SurfaceId,
-    selected: Option<&crate::index::SurfaceLookup<'ir>>,
-) -> Result<Option<&'ir crate::geometry::ProceduralSurface>, admission::EvaluationRefusal> {
-    match selected {
-        Some(selected) => selected.procedural(&admission),
-        None => index.procedural_surface_for_surface(id.as_str(), admission),
     }
 }
 
@@ -8080,20 +8042,22 @@ pub fn model_surface_point_by_id(
     v: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
     admission.within_model(|admission| {
-        model_surface_point::model_surface_point_by_id_inner(admission, index, surface, u, v, None)
+        model_surface_jet(admission, index, surface, u, v, SurfaceOrder::Point, None)
+            .map(|jet| jet.point)
     })
 }
 
-/// Evaluate an arena-selected direct, trimmed, or uniform-offset surface and
-/// its exact first partial derivatives, or report why they have no finite
-/// value.
+/// Evaluate an arena-selected surface and its exact first partial
+/// derivatives, or report why they have no finite value.
 ///
-/// Subsets map the support parameterization through a linear local domain;
-/// offsets follow the support's oriented normal. The recursive carrier walk
-/// preserves both contracts before evaluating the final point and partials.
-/// The point fails as [`model_surface_point_by_id`]'s arms state; at a finite
-/// point, first partials without a value, or outside the finite range, fail
-/// the evaluation, carrying the point.
+/// This is the surface that [`model_surface_point_by_id`] evaluates: a
+/// subset maps the support parameterization through a linear local domain,
+/// and an offset follows the support's oriented normal. A construction that
+/// evaluates the point and both partials states them; one that does not
+/// leaves them to its current cache. The point fails as
+/// [`model_surface_point_by_id`]'s arms state; at a finite point, first
+/// partials without a value, or outside the finite range, fail the
+/// evaluation, carrying the point.
 pub fn model_surface_partials_by_id(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
@@ -8102,400 +8066,9 @@ pub fn model_surface_partials_by_id(
     v: f64,
 ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     admission.within_model(|admission| {
-        model_surface_first_order_by_id(admission, index, surface, u, v)
-            .and_then(SurfaceFirstOrder::partials)
+        model_surface_jet(admission, index, surface, u, v, SurfaceOrder::First, None)
+            .and_then(|jet| jet.first_order().partials())
     })
-}
-
-/// The point and first partials of an arena surface, the first partials
-/// with their own outcome, or why the point has none.
-///
-/// A cacheless blend or sweep whose point and first partials both have
-/// values is evaluated with the selected admission policy.
-/// Otherwise one with a current cache falls back to the cache: the cache's
-/// complete evaluation wins, then an evaluation with a point, the cacheless
-/// one first; of two failures, the cacheless one outside the finite range
-/// wins.
-fn model_surface_first_order_by_id(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'_>,
-    surface: &crate::ids::SurfaceId,
-    u: f64,
-    v: f64,
-) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
-    model_surface_first_order_selected(admission, index, surface, u, v, None)
-}
-
-fn model_surface_first_order_selected<'ir>(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'ir>,
-    surface: &crate::ids::SurfaceId,
-    u: f64,
-    v: f64,
-    selected: Option<&crate::index::SurfaceLookup<'ir>>,
-) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
-    let _depth =
-        ModelEvaluationDepthGuard::enter(admission).map_err(EvaluationFailure::ResourceLimit)?;
-    let cacheless = match selected_procedural_surface(admission, index, surface, selected)
-        .map_err(EvaluationFailure::from)?
-        .map(crate::geometry::ProceduralSurface::definition)
-    {
-        Some(ProceduralSurfaceDefinition::Blend(definition_payload)) => {
-            definition_payload.native().map(|native| {
-                (
-                    cacheless_constant_rolling_ball_first_order(
-                        admission,
-                        index,
-                        definition_payload,
-                        u,
-                        v,
-                    ),
-                    revision_surface_tail_has_current_cache(&native.cache),
-                )
-            })
-        }
-        Some(ProceduralSurfaceDefinition::VariableBlend(definition_payload)) => {
-            let construction = definition_payload.construction();
-            Some((
-                cacheless_variable_blend_first_order(admission, index, definition_payload, u, v),
-                variable_blend_has_current_cache(construction),
-            ))
-        }
-        Some(ProceduralSurfaceDefinition::Sweep(definition_payload)) => {
-            definition_payload.native().as_deref().map(|construction| {
-                (
-                    cacheless_law_sweep_first_order(
-                        admission,
-                        index,
-                        definition_payload.profile(),
-                        definition_payload.spine(),
-                        construction,
-                        u,
-                        v,
-                    ),
-                    sweep_has_current_cache(construction),
-                )
-            })
-        }
-        _ => None,
-    };
-    let cached = || {
-        model_surface_jet_selected(
-            admission,
-            index,
-            surface,
-            u,
-            v,
-            PartialOrder::First,
-            selected,
-        )
-        .map(SurfaceJet::first_order)
-    };
-    let complete = |order: &Result<SurfaceFirstOrder, EvaluationFailure<Point3>>| match order {
-        Ok(order) => match &order.first {
-            Ok(_) => Ok(true),
-            Err(EvaluationFailure::WorkExhausted) => Err(EvaluationFailure::WorkExhausted),
-            Err(EvaluationFailure::ResourceLimit(limit)) => {
-                Err(EvaluationFailure::ResourceLimit(*limit))
-            }
-            Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(())) => Ok(false),
-        },
-        Err(EvaluationFailure::WorkExhausted) => Err(EvaluationFailure::WorkExhausted),
-        Err(EvaluationFailure::ResourceLimit(limit)) => {
-            Err(EvaluationFailure::ResourceLimit(*limit))
-        }
-        Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => Ok(false),
-    };
-    let Some((cacheless, has_current_cache)) = cacheless else {
-        return cached();
-    };
-    if complete(&cacheless)? || !has_current_cache {
-        return cacheless;
-    }
-    let cached = cached();
-    if complete(&cached)? {
-        return cached;
-    }
-    match (cacheless, cached) {
-        (Ok(order), _) | (Err(_), Ok(order)) => Ok(order),
-        (Err(cacheless), Err(cached)) => Err(match cacheless {
-            EvaluationFailure::NonFinite(_) => cacheless,
-            EvaluationFailure::NoValue => cached,
-            EvaluationFailure::WorkExhausted => EvaluationFailure::WorkExhausted,
-            EvaluationFailure::ResourceLimit(limit) => EvaluationFailure::ResourceLimit(limit),
-        }),
-    }
-}
-
-fn model_surface_second_partials_by_id(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'_>,
-    surface: &crate::ids::SurfaceId,
-    u: f64,
-    v: f64,
-) -> Result<SurfaceSecondPartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
-    admission.within_model(|admission| {
-        model_surface_jet_by_id(admission, index, surface, u, v, PartialOrder::Second)
-            .and_then(SurfaceJet::second_partials)
-    })
-}
-
-/// The point with the partials of an arena surface through its carrier walk
-/// up to `order`, each order with its own outcome, or why the point has
-/// none. An offset's point reads its support's first partials and its first
-/// partials read the support's second.
-fn model_surface_jet_by_id(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'_>,
-    surface: &crate::ids::SurfaceId,
-    u: f64,
-    v: f64,
-    order: PartialOrder,
-) -> Result<SurfaceJet, EvaluationFailure<Point3>> {
-    model_surface_jet_selected(admission, index, surface, u, v, order, None)
-}
-
-fn model_surface_jet_selected<'ir>(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'ir>,
-    surface: &crate::ids::SurfaceId,
-    u: f64,
-    v: f64,
-    order: PartialOrder,
-    selected: Option<&crate::index::SurfaceLookup<'ir>>,
-) -> Result<SurfaceJet, EvaluationFailure<Point3>> {
-    let mapping = model_surface_mapping_selected(admission, index, surface, u, v, order, selected)?;
-    let jet = if mapping.offset_distance == 0.0 {
-        mapping.base
-    } else {
-        offset_surface_jet(mapping.base, mapping.offset_distance)?
-    };
-    let reversed = |vector: FiniteVector3, reversed: bool| {
-        if reversed {
-            vector.negated()
-        } else {
-            vector
-        }
-    };
-    let [u_reversed, v_reversed] = mapping.reversed;
-    Ok(SurfaceJet {
-        point: jet.point,
-        first: jet
-            .first
-            .map(|[du, dv]| [reversed(du, u_reversed), reversed(dv, v_reversed)]),
-        second: jet
-            .second
-            .map(|[duu, duv, dvv]| [duu, reversed(duv, u_reversed != v_reversed), dvv]),
-    })
-}
-
-/// A surface's carrier walk to its direct support: the support's jet at the
-/// mapped support coordinates, the offset from it, and the directions the
-/// mapping reverses.
-#[derive(Clone, Copy)]
-struct SurfaceMapping {
-    /// The direct support's jet at the mapped support coordinates.
-    base: SurfaceJet,
-    /// Signed distance from `base` to the evaluated surface.
-    offset_distance: f64,
-    /// Whether the support's `u` and `v` run against the evaluated `u` and
-    /// `v`.
-    reversed: [bool; 2],
-    /// Support normal orientation relative to the direct base normal.
-    orientation: f64,
-}
-
-/// The carrier walk of an arena surface to its direct support at `(u, v)`,
-/// with the support's partials up to `order` and one order more below an
-/// offset, or why its point has none.
-fn model_surface_mapping(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'_>,
-    surface: &crate::ids::SurfaceId,
-    u: f64,
-    v: f64,
-    order: PartialOrder,
-) -> Result<SurfaceMapping, EvaluationFailure<Point3>> {
-    model_surface_mapping_selected(admission, index, surface, u, v, order, None)
-}
-
-fn model_surface_mapping_selected<'ir>(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'ir>,
-    surface: &crate::ids::SurfaceId,
-    u: f64,
-    v: f64,
-    order: PartialOrder,
-    selected: Option<&crate::index::SurfaceLookup<'ir>>,
-) -> Result<SurfaceMapping, EvaluationFailure<Point3>> {
-    let depth_guard =
-        ModelEvaluationDepthGuard::enter(admission).map_err(EvaluationFailure::ResourceLimit)?;
-    let no_value = EvaluationFailure::NoValue;
-    admission.model_step()?;
-    let carrier = selected_surface(admission, index, surface, selected)
-        .map_err(EvaluationFailure::from)?
-        .ok_or(no_value)?;
-    if !depth_guard.bind(
-        ModelEvaluationIdentity::Surface(std::ptr::from_ref(carrier)),
-        admission,
-    ) {
-        return Err(no_value);
-    }
-    let procedural = selected_procedural_surface(admission, index, surface, selected)
-        .map_err(EvaluationFailure::from)?;
-    let carrier_interval =
-        procedural.and_then(crate::geometry::ProceduralSurface::directrix_carrier_interval);
-    let direct = |base: SurfaceJet| SurfaceMapping {
-        base,
-        offset_distance: 0.0,
-        reversed: [false, false],
-        orientation: 1.0,
-    };
-    match procedural.map(crate::geometry::ProceduralSurface::definition) {
-        Some(ProceduralSurfaceDefinition::AxisRevolution(definition_payload)) => {
-            model_axis_revolution_jet(
-                admission,
-                index,
-                definition_payload.directrix(),
-                definition_payload.axis_origin().get(),
-                definition_payload.axis_direction(),
-                u,
-                v,
-            )
-            .map(direct)
-        }
-        Some(ProceduralSurfaceDefinition::Extrusion(definition_payload)) => {
-            model_native_extrusion_jet(admission, index, definition_payload, carrier_interval, u, v)
-                .map(direct)
-        }
-        Some(ProceduralSurfaceDefinition::LinearSweep(definition_payload)) => {
-            model_linear_sweep_jet(admission, index, definition_payload, u, v).map(direct)
-        }
-        Some(ProceduralSurfaceDefinition::Revolution(definition_payload)) => {
-            model_native_revolution_jet(
-                admission,
-                index,
-                definition_payload,
-                carrier_interval,
-                u,
-                v,
-            )
-            .map(direct)
-        }
-        Some(ProceduralSurfaceDefinition::Ruled { first, second, .. }) => {
-            model_ruled_surface_jet(admission, index, first, second, u, v).map(direct)
-        }
-        Some(ProceduralSurfaceDefinition::Sum(definition_payload)) => {
-            model_sum_surface_jet(admission, index, definition_payload, u, v).map(direct)
-        }
-        Some(ProceduralSurfaceDefinition::CurveBounded { support, .. }) => {
-            model_surface_mapping(admission, index, support, u, v, order)
-        }
-        Some(ProceduralSurfaceDefinition::Replica { source, transform }) => {
-            model_surface_mapping(admission, index, source, u, v, order).and_then(|source| {
-                let base = if source.offset_distance == 0.0 {
-                    source.base
-                } else {
-                    offset_surface_jet(source.base, source.offset_distance)?
-                };
-                Ok(SurfaceMapping {
-                    base: placed_jet(*transform, Ok(base))?,
-                    offset_distance: 0.0,
-                    reversed: source.reversed,
-                    orientation: source.orientation * transform.orientation().ok_or(no_value)?,
-                })
-            })
-        }
-        Some(ProceduralSurfaceDefinition::Subset(definition_payload)) => {
-            let support = definition_payload.support();
-            let parameter_ranges = definition_payload
-                .parameter_ranges()
-                .map(crate::geometry::procedural_curves::DirectedParameterRange::finite_endpoints);
-            let u_sense = definition_payload.u_sense();
-            let v_sense = definition_payload.v_sense();
-            subset_support_parameters_with_derivatives(u, v, parameter_ranges, *u_sense, *v_sense)
-                .ok_or(no_value)
-                .and_then(|(support_u, support_v, u_derivative, v_derivative)| {
-                    let support = model_surface_mapping(
-                        admission, index, support, support_u, support_v, order,
-                    )?;
-                    let [u_reversed, v_reversed] = support.reversed;
-                    Ok(SurfaceMapping {
-                        base: support.base,
-                        offset_distance: support.offset_distance,
-                        reversed: [
-                            u_reversed != (u_derivative < 0.0),
-                            v_reversed != (v_derivative < 0.0),
-                        ],
-                        orientation: support.orientation * u_derivative * v_derivative,
-                    })
-                })
-        }
-        Some(ProceduralSurfaceDefinition::ParallelOffset(payload)) => model_surface_mapping(
-            admission,
-            index,
-            payload.support(),
-            u,
-            v,
-            PartialOrder::Second,
-        )
-        .map(|support| SurfaceMapping {
-            offset_distance: support.offset_distance
-                + payload.distance().get() * support.orientation,
-            ..support
-        }),
-        Some(ProceduralSurfaceDefinition::Offset(payload)) => model_surface_mapping(
-            admission,
-            index,
-            payload.support(),
-            u,
-            v,
-            PartialOrder::Second,
-        )
-        .map(|support| SurfaceMapping {
-            offset_distance: support.offset_distance
-                + payload.distance().get() * support.orientation,
-            ..support
-        }),
-        _ => match order {
-            PartialOrder::First => surface_first_order(admission, &carrier.geometry, u, v)
-                .map(SurfaceFirstOrder::without_second),
-            PartialOrder::Second => surface_jet(admission, &carrier.geometry, u, v),
-        }
-        .map(direct),
-    }
-}
-
-fn subset_support_parameters_with_derivatives(
-    u: f64,
-    v: f64,
-    parameter_ranges: [[FiniteReal; 2]; 2],
-    u_sense: Option<bool>,
-    v_sense: Option<bool>,
-) -> Option<(f64, f64, f64, f64)> {
-    let (support_u, u_derivative) = subset_parameter(parameter_ranges[0], u, u_sense)?;
-    let (support_v, v_derivative) = subset_parameter(parameter_ranges[1], v, v_sense)?;
-    Some((support_u, support_v, u_derivative, v_derivative))
-}
-
-/// Map a subset parameter onto its support: the support parameter and the
-/// derivative sign. The range endpoints are finite and distinct, so the span
-/// is not zero. A sense against the range direction runs the support
-/// parameter away from the range, where it can leave the finite range; the
-/// support evaluation then reports that evaluation.
-fn subset_parameter(
-    range: [FiniteReal; 2],
-    parameter: f64,
-    sense: Option<bool>,
-) -> Option<(f64, f64)> {
-    let [start, end] = range.map(FiniteReal::get);
-    let span = (end - start).abs();
-    if !parameter.is_finite() || parameter < 0.0 || parameter > span {
-        return None;
-    }
-    let agrees = sense.unwrap_or(end >= start);
-    let derivative = if agrees { 1.0 } else { -1.0 };
-    Some((start + derivative * parameter, derivative))
 }
 
 /// The point and first partials of a signed normal offset, from the
@@ -8514,77 +8087,6 @@ pub fn offset_surface_partials(
     )?
     .first_order()
     .partials()
-}
-
-/// The jet of the offset by `distance` along the unit normal of `base`, or
-/// why its point has none. The offset point reads the base's first partials,
-/// and its first partials read the base's second. A distance or normal
-/// outside the finite range reaches no coordinate; a zero normal has no
-/// direction. The second partials are the base's.
-fn offset_surface_jet(
-    base: SurfaceJet,
-    distance: f64,
-) -> Result<SurfaceJet, EvaluationFailure<Point3>> {
-    let unreached = EvaluationFailure::NonFinite(UNREACHED_POINT);
-    if !distance.is_finite() {
-        return Err(unreached);
-    }
-    let [du, dv] = FiniteVector3::raw_array(
-        base.first
-            .map_err(|failure| failure.map(|()| UNREACHED_POINT))?,
-    );
-    let normal_vector = du.cross(dv);
-    let normal_magnitude = normal_vector.norm();
-    if !normal_magnitude.is_finite() {
-        return Err(unreached);
-    }
-    if normal_magnitude == 0.0 {
-        return Err(EvaluationFailure::NoValue);
-    }
-    let normal = Vector3::new(
-        normal_vector.x / normal_magnitude,
-        normal_vector.y / normal_magnitude,
-        normal_vector.z / normal_magnitude,
-    );
-    let base_point = base.point.get();
-    let point = admit_point(Point3::new(
-        base_point.x + distance * normal.x,
-        base_point.y + distance * normal.y,
-        base_point.z + distance * normal.z,
-    ))?;
-    let unit_normal_derivative = |derivative: Vector3| {
-        let normal_component =
-            normal.x * derivative.x + normal.y * derivative.y + normal.z * derivative.z;
-        Vector3::new(
-            (derivative.x - normal_component * normal.x) / normal_magnitude,
-            (derivative.y - normal_component * normal.y) / normal_magnitude,
-            (derivative.z - normal_component * normal.z) / normal_magnitude,
-        )
-    };
-    let first = base.second.and_then(|second| {
-        let [duu, duv, dvv] = FiniteVector3::raw_array(second);
-        let normal_u =
-            unit_normal_derivative(vector_sum(&[(1.0, duu.cross(dv)), (1.0, du.cross(duv))]));
-        let normal_v =
-            unit_normal_derivative(vector_sum(&[(1.0, duv.cross(dv)), (1.0, du.cross(dvv))]));
-        admit_lanes([
-            Vector3::new(
-                du.x + distance * normal_u.x,
-                du.y + distance * normal_u.y,
-                du.z + distance * normal_u.z,
-            ),
-            Vector3::new(
-                dv.x + distance * normal_v.x,
-                dv.y + distance * normal_v.y,
-                dv.z + distance * normal_v.z,
-            ),
-        ])
-    });
-    Ok(SurfaceJet {
-        point,
-        first,
-        second: base.second,
-    })
 }
 
 /// `(end - start) / (domain_end - domain_start)` over exact differences. An
@@ -8905,6 +8407,12 @@ fn pcurve_uv_differential(
             .iter()
             .all(|(wrapper, _)| matches!(wrapper, Wrapper::Trimmed));
     let mut evaluated = pcurve_uv_unsettled(scratch, current, parameter, point_only);
+    if let PcurveGeometry::Nurbs { nurbs } = current {
+        if nurbs.periodic() {
+            evaluated =
+                evaluated.and_then(|within| advance_by_periods(scratch, nurbs, parameter, within));
+        }
+    }
     if let Some(refusal) = scratch.refused() {
         return Some(PcurveEvaluation::refused(refusal));
     }
@@ -8924,6 +8432,87 @@ fn pcurve_uv_differential(
         Some(refusal) => Some(PcurveEvaluation::refused(refusal)),
         None => evaluated,
     }
+}
+
+/// Part of a coordinate by which the ends of a periodic pcurve that closes in
+/// the parameter plane differ through rounding.
+const EPS_PERIODIC_PCURVE_CLOSURE: f64 = 1.0e-9;
+
+/// `evaluated`, which a periodic pcurve has at `parameter` mapped into its knot
+/// domain, moved to `parameter`. A pcurve that goes around a periodic surface
+/// closes on the surface only. In the parameter plane each period of the pcurve
+/// ends a period of the surface after its start.
+fn advance_by_periods(
+    scratch: &decode::Scratch<'_, '_>,
+    nurbs: &crate::geometry::pcurve::PcurveNurbs,
+    parameter: FiniteReal,
+    mut evaluated: PcurveEvaluation,
+) -> Option<PcurveEvaluation> {
+    use crate::geometry::pcurve::PcurveNurbsPoles;
+
+    let Ok(point) = evaluated.point else {
+        return Some(evaluated);
+    };
+    let poles = nurbs.pole_rows();
+    let (knots, count) = (nurbs.knots(), poles.count());
+    let degree = usize::try_from(nurbs.degree()).ok()?;
+    let within = canonical_periodic_parameter(knots, degree, count, true, parameter)?;
+    if within == parameter {
+        return Some(evaluated);
+    }
+    let [start, end] =
+        [degree, count].map(|index| knots.get(index).copied().and_then(FiniteReal::new));
+    let (start, end) = (start?, end?);
+    let weights = match poles {
+        PcurveNurbsPoles::Polynomial { .. } => None,
+        PcurveNurbsPoles::Rational { points } => {
+            Some(scratch.collect(points.iter().map(|pole| Some(pole.weight.get())))?)
+        }
+    };
+    let pole = |index: usize| {
+        match poles {
+            PcurveNurbsPoles::Polynomial { points } => points.get(index).copied(),
+            PcurveNurbsPoles::Rational { points } => points.get(index).map(|pole| pole.point),
+        }
+        .map(planar_pole)
+    };
+    let mut ends = [[0.0; 2]; 2];
+    for (corner, parameter) in ends.iter_mut().zip([start, end]) {
+        let reached = nurbs_pcurve_point_with(
+            scratch,
+            nurbs.degree(),
+            knots,
+            count,
+            pole,
+            weights.as_deref(),
+            parameter,
+        );
+        *corner = match reached {
+            Ok(point) => point.get().into(),
+            Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => {
+                return Some(evaluated)
+            }
+            Err(EvaluationFailure::WorkExhausted) => {
+                return Some(PcurveEvaluation::refused(EvaluationRefusal::WorkExhausted))
+            }
+            Err(EvaluationFailure::ResourceLimit(limit)) => {
+                return Some(PcurveEvaluation::refused(limit))
+            }
+        };
+    }
+    let turns = ((parameter.get() - within.get()) / (end.get() - start.get())).round();
+    let moved = |coordinate: f64, axis: usize| {
+        let [first, last] = [ends[0][axis], ends[1][axis]];
+        let step = last - first;
+        if step.abs() <= EPS_PERIODIC_PCURVE_CLOSURE * first.abs().max(last.abs()) {
+            coordinate
+        } else {
+            coordinate + turns * step
+        }
+    };
+    let moved = Point2::new(moved(point.get().u, 0), moved(point.get().v, 1));
+    evaluated.point = FinitePoint2::new(moved).ok_or(moved);
+    Some(evaluated)
 }
 
 fn transform_pcurve_evaluation(

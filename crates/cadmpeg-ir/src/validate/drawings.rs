@@ -6,7 +6,7 @@
 use super::record_finding;
 use crate::document::CadIr;
 use crate::drawings::{Drawing, DrawingDefinition, DrawingId, Placed};
-use crate::index::identities::{BorrowedIdentities, IdentitySet};
+use crate::index::identities::BorrowedIdentities;
 use crate::pmi::PmiTarget;
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::graph::keyed_cycles;
 
-pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &mut Vec<Finding>) {
+pub(super) fn check_drawings(ir: &CadIr, findings: &mut Vec<Finding>) {
     if ir.model.drawings.is_empty() {
         return;
     }
@@ -53,16 +53,6 @@ pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &m
         let lists = |items: &[Placed], listed: fn(&Drawing) -> bool| {
             items.iter().all(|item| accepts(&item.drawing, listed))
         };
-        if drawing
-            .native_ref
-            .as_ref()
-            .is_some_and(|native| !all_ids.contains(native.as_str()))
-        {
-            error(crate::rule!(
-                "drawings.native-ref-unresolved",
-                "drawing native reference names no record"
-            ));
-        }
         if drawing
             .assets
             .iter()
@@ -254,9 +244,8 @@ mod tests {
     }
 
     fn flagged(ir: &CadIr) -> Vec<String> {
-        let ids = crate::index::identities::BorrowedIdentities::<()>::new();
         let mut findings = Vec::new();
-        check_drawings(ir, &ids, &mut findings);
+        check_drawings(ir, &mut findings);
         findings
             .into_iter()
             .map(|finding| finding.entity.unwrap_or_default())
@@ -458,13 +447,12 @@ mod tests {
     }
 
     #[test]
-    fn a_native_reference_names_a_record_and_an_asset_an_asset() {
+    fn an_asset_of_a_drawing_names_an_asset() {
         let mut ir = CadIr::empty();
         let mut stated = drawing("view", view());
-        stated.native_ref = Some(crate::ids::Identity::new("test:source:object#gone").unwrap());
         stated.assets = vec![crate::assets::AssetId::mint("test:model:drawing#view").unwrap()];
         ir.model.drawings = vec![stated];
-        assert_eq!(flagged(&ir).len(), 2);
+        assert_eq!(flagged(&ir), ["test:model:drawing#view"]);
     }
 
     #[test]

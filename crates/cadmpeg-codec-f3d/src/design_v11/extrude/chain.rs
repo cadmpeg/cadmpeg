@@ -6,8 +6,8 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::WallSide;
-use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::units::FinitePoint2;
 
 /// The distance in sketch units within which two solved curve ends join.
 const JOIN_TOLERANCE: f64 = 1e-9;
@@ -27,45 +27,37 @@ struct Piece {
 }
 
 fn piece(curve: &PlanarCurve) -> Option<Piece> {
-    match curve {
-        PlanarCurve::Line { start, end } => {
-            let (start, end) = (start.get(), end.get());
-            Some(Piece {
-                start,
-                end,
-                swept: start.u * end.v - end.u * start.v,
-                length: (end.u - start.u).hypot(end.v - start.v),
-            })
-        }
+    let [start, end] = curve.ends()?.map(FinitePoint2::get);
+    let (swept, length) = match curve {
+        PlanarCurve::Line { .. } => (
+            start.u * end.v - end.u * start.v,
+            (end.u - start.u).hypot(end.v - start.v),
+        ),
         PlanarCurve::Arc {
             center,
             radius,
-            start,
-            end,
+            start: from,
+            end: to,
         } => {
-            let (center, radius) = (center.get(), radius.get());
-            let at = |angle: f64| {
-                let (sin, cos) = angle.portable_sin_cos();
-                Point2 {
-                    u: center.u + radius * cos,
-                    v: center.v + radius * sin,
-                }
-            };
-            let mut sweep = (end.get() - start.get()).rem_euclid(TAU);
+            let radius = radius.get();
+            let mut sweep = (to.get() - from.get()).rem_euclid(TAU);
             if sweep == 0.0 {
                 sweep = TAU;
             }
-            let (start, end) = (at(start.get()), at(end.get()));
-            Some(Piece {
-                start,
-                end,
-                swept: radius * radius * sweep + center.u * (end.v - start.v)
+            (
+                radius * radius * sweep + center.u * (end.v - start.v)
                     - center.v * (end.u - start.u),
-                length: radius * sweep,
-            })
+                radius * sweep,
+            )
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(Piece {
+        start,
+        end,
+        swept,
+        length,
+    })
 }
 
 fn joins(a: Point2, b: Point2) -> bool {

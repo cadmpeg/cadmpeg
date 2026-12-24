@@ -16,9 +16,7 @@ use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
 
-use super::super::{
-    native_flag, native_integer, native_option, native_text, text_value, transfer_parameters,
-};
+use super::super::{native_flag, native_integer, native_option, native_text, transfer_parameters};
 use crate::decode::ModelingGraphScope;
 use crate::loss::CatiaLossCode;
 use crate::native::named_records::NamedRecords;
@@ -98,7 +96,7 @@ fn a_parameter_set_admits_each_value_with_its_stated_name_and_permitted_values()
     assert!(states(bore, native_text("parameter_set", "Sizes")));
     let grade = parameter(&decoded, "Grade");
     assert_eq!(grade.value, Some(ParameterValue::Text("B".to_owned())));
-    let texts = ["A", "B"].map(|text| text_value(text).unwrap()).to_vec();
+    let texts = ["A", "B"].map(NativeOption::text).to_vec();
     assert!(states(
         grade,
         native_option("permitted_values", NativeOption::List(texts))

@@ -3,6 +3,7 @@
 //!
 //! Design-intent decoding reads [`ProductPrereqs`] and never writes it.
 
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 
 use crate::container::{self, BrepFacts, ContainerScan};
@@ -265,7 +266,8 @@ fn decode_history_index(
     scan: &ContainerScan,
 ) -> Result<Vec<crate::history_records::AsmHistory>, CodecError> {
     let breps = container::history_breps(scan).collect::<Vec<_>>();
-    let headers = crate::history::map_headers(&breps, |brep| {
+    let headers = Schedule::default().map(breps.len(), |at| {
+        let brep = &breps[at];
         if let Some(cached) = &brep.cached_history_header {
             return Ok(match cached {
                 container::CachedHistoryHeader::Decoded(index) => Some(index.history(&brep.name)),

@@ -3956,13 +3956,13 @@ direction against a curve that does not repeat. Such an edge leaves out the
 faces that use it. A face that uses a ranged edge is written where each trim
 that the writer writes for it from a pcurve lies within the trim tolerance
 of its edge curve and of its coedge's vertices: the largest of the face,
-edge and pcurve fit tolerances. A written plane trim that is not the exact
-projection of its edge is charged `export:record.invalid`. A face with a
-trim beyond the trim tolerance or outside the parameter domain of its NURBS
-surface, a singular trim that leaves its vertex, or a trim that cannot be
-measured, is left out, with the edge and the finding
-(`writer.record-omitted`). The edges that only such faces use stay
-unranged where every other ranged edge keeps its range.
+edge and pcurve fit tolerances. A face with a trim beyond the trim
+tolerance or outside the parameter domain of its NURBS surface, a singular
+trim that leaves its vertex, or a trim that cannot be measured, is left out,
+with the edge and the finding (`writer.record-omitted`). The edges that only
+such faces use stay unranged where every other ranged edge keeps its range.
+A face without a ranged edge is written with such a trim, and the trim is
+charged `export:record.invalid`.
 
 ### 15.3 Trim
 
@@ -4024,41 +4024,41 @@ serialized coincident 3D vertex and does not invent a pcurve. A slit loop
 invalid; CADIR retains its raw enumeration only when the remaining typed
 references and ring invariants are admissible.
 
+The semantic writer runs each trim the way of its coedge, so that the trims of
+a loop meet end to start. Where the uses of a coedge state an interval, the
+trim runs as the interval does. A pcurve whose uses state no interval runs from
+its coedge's start, whatever interval its record states: such a use takes that
+interval in either direction. On an edge whose ends are two different vertices,
+it takes the direction in which the sum of the distances from the end images to
+the coedge's start and end vertices is less than half the sum in the other
+direction. On another edge, it takes the direction in which the image of the
+point an eighth of the pcurve's domain from its start lies at less than half
+the distance from the edge curve point an eighth of the edge's range from the
+end that the coedge leaves as from the point an eighth from the other end.
+Where neither direction is so decided, the trim runs as the pcurve does. A
+pcurve on a plane that runs against its coedge gives way to the projection of
+its edge.
+
 The semantic writer writes the trims of a face on a cylinder, cone, sphere,
 torus, or NURBS surface periodic in a direction, also under a placement, in
 that surface's parameters. The period of an angle is 2π, and that of a NURBS
 direction is its knot domain. This applies to each loop of two or more trims
-where each coedge's pcurve is rebuilt from its own uses, on a face whose
-trims include no pcurve projected from its edge, and where the trims do not
-meet in those parameters as the pcurves state them. The writer runs each
-pcurve whose uses state no interval from its coedge's start, whatever
-interval its record states: such a use takes that interval in either
-direction. On an edge whose ends are two different vertices, it takes the
-direction in which the sum of the distances from the end images to the
-coedge's start and end vertices is less than half the sum in the other
-direction. On another edge, it takes the direction in which the image of the
-point an eighth of the pcurve's domain from its start lies at less than half
-the distance from the edge curve point an eighth of the edge's range from
-the end that the coedge leaves as from the point an eighth from the other
-end. Each pcurve after the first then moves by whole periods to start where
-the one before it ends. Trims meet where they differ by at most `1e-6` times
-the larger of the period and 1 in a periodic parameter, and by at most
-`1e-6` in another. In boundary order, each loop that closes so then moves as
-a whole by the whole number of periods nearest the difference between the
-middle of the control-point bounds of the face's other stated trims and of
-the loops moved before it, and the middle of its own bounds. A loop with no
-such trims does not move. The writer keeps the moved trims where the control
-points of all trims of the face then span at most the period times
-`1 + 1e-12` in each periodic parameter, the bound of a written periodic
-patch. It writes a loop as stated where a direction is not decided or where
-the loop does not close, and every loop of the face as stated where the
-trims span more. Where the stated trims of the face span more than that
-bound, the writer keeps the moved trims only where each trim, run through
-the surface, lies within a tolerance of its edge curve at the samples of its
-knot spans and of its coedge's start and end vertices at its ends. That
-tolerance is the larger of the face's write tolerance, the edge's tolerance,
-and the fit tolerance of the coedge's pcurves. Otherwise it writes the face's
-trims as stated.
+where each coedge's pcurve is rebuilt from its own uses, on a face whose trims
+include no pcurve projected from its edge, and where the trims do not meet in
+those parameters. Each trim after the first moves by whole periods to start
+where the one before it ends. Trims meet where they differ by at most `1e-6`
+times the larger of the period and 1 in a periodic parameter, and by at most
+`1e-6` in another. In boundary order, each loop that closes so then moves as a
+whole by the whole number of periods nearest the difference between the middle
+of the control-point bounds of the face's other stated trims and of the loops
+moved before it, and the middle of its own bounds. A loop with no such trims
+does not move. The writer keeps the moved trims where the control points of all
+trims of the face then span at most the period times `1 + 1e-12` in each
+periodic parameter, the bound of a written periodic patch. It does not move the
+trims of a loop where a direction is not decided or where the loop does not
+close, nor those of any loop of the face where the trims span more. A move by
+whole periods keeps the image of a trim on the surface, so a trim that misses
+its edge is reported as it is on a loop that does not move.
 
 On a torus face, not under a placement, whose boundary is two loops of
 one trim each, where each trim is a ring, the two rings bound two bands of
@@ -4067,9 +4067,7 @@ ring is a stated pcurve whose ends differ by 2π in `u` and whose control
 points lie at the `v` of its start, each within `1e-6` times 2π. The face
 lies to the left of each ring in `(u, v)` where its sense is forward, and
 to the right where it is reversed. The writer takes each ring's direction
-along its coedge as the trims of a loop take it above: from the interval
-its use states, or, where its uses state none, from the image of the point
-an eighth of its domain from its start. A ring that runs toward increasing
+along its coedge as above. A ring that runs toward increasing
 `u` on a forward face, or toward decreasing `u` on a reversed face, has the
 face toward increasing `v` and is the lower ring; the other ring is the
 upper ring. One ring whose direction is decided fixes both. The upper ring

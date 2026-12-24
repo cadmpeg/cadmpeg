@@ -42,6 +42,7 @@ fn decoded_unknown_limit_error(
                 annotations: cadmpeg_ir::Annotations::default(),
                 unknowns: vec![unknown],
                 history: crate::native::operation::History::default(),
+                given_up: Vec::new(),
             },
             &mut 0,
         ) {

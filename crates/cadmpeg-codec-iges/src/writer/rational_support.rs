@@ -16,6 +16,7 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -655,7 +656,7 @@ fn face_images(
         }
         let mut images = Vec::new();
         let mut travel = [0.0; 2];
-        let mut exit: Option<Point2> = None;
+        let mut walk = LoopWalk::new(periodic.map(|periodic| periodic.then_some(TAU)));
         for (position, pcurve_use) in uses.into_iter().enumerate() {
             let mut image = match exact_image(ends, index, pcurve_use, circular)? {
                 Ok(image) => image,
@@ -669,21 +670,8 @@ fn face_images(
             travel[0] += sign * (image.end.u - image.start.u);
             travel[1] += sign * (image.end.v - image.start.v);
             if position < chain {
-                if let Some(exit) = exit {
-                    let [entry, _] = image.traversed();
-                    let turns = |periodic: bool, entry: f64, exit: f64| {
-                        if periodic {
-                            ((exit - entry) / TAU).round() * TAU
-                        } else {
-                            0.0
-                        }
-                    };
-                    image.shift(Point2::new(
-                        turns(periodic[0], entry.u, exit.u),
-                        turns(periodic[1], entry.v, exit.v),
-                    ));
-                }
-                exit = Some(image.traversed()[1]);
+                let joint = walk.step(image.traversed().map(Into::into));
+                image.shift(joint.shift.into());
             }
             images.push(image);
         }
@@ -1097,9 +1085,6 @@ fn restated_support(
             )
         }
         RevolvedProfile::Circular { offset, radius } => {
-            if radius <= 0.0 {
-                return None;
-            }
             let arc = turn_arc([v_start, v_end])?;
             (
                 VProfile {

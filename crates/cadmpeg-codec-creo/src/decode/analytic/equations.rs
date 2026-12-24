@@ -3,13 +3,19 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::analytic::{ConeSurface, LineCurve};
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
+use cadmpeg_ir::geometry::section::{
+    plane_cone, plane_cylinder, plane_plane, CylinderSection, CylinderSectionLimits,
+};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::planar::line_circle_intersections;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::units::UnitVector3;
 
 use crate::decode::quadratic::{cancellation_bound, real_roots, Coefficient, QuadraticRoots};
-use crate::vecmath::{dot, normalize};
+use crate::vecmath::{dot, normalize, unit_direction};
 
 use super::planes::point_on_carrier;
 
@@ -19,6 +25,13 @@ const EPS_PARAM_UNIQUE: f64 = 1.0e-7;
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
+/// Largest sine of the angle between two planes that are parallel.
+const EPS_PARALLEL_PLANES_SINE: f64 = 1.0e-9;
+/// Largest sine of the angle between the normal of a plane and an axis that
+/// the plane is perpendicular to: their cosine is within `1e-10` of one. The
+/// section of a cone is then a circle that is off the cone by at most this sine
+/// times the slope of the cone and the radius of the circle.
+const EPS_PERPENDICULAR_SINE: f64 = 1.414_213_562_373_095e-5;
 
 const F64_EXPONENT_MASK: u64 = 0x7ff0_0000_0000_0000;
 
@@ -28,12 +41,49 @@ pub(in crate::decode) struct PlaneEquation {
     pub(in crate::decode) normal: [f64; 3],
 }
 
+impl PlaneEquation {
+    /// A point of the plane and its unit normal.
+    pub(in crate::decode) fn directed(self) -> Option<(Point3, UnitVector3)> {
+        Some((Point3::from(self.origin), unit_direction(self.normal)?))
+    }
+
+    /// The line in which two planes meet, unless they are parallel.
+    pub(in crate::decode) fn line_with(self, other: Self) -> Option<LineCurve> {
+        plane_plane(
+            self.directed()?,
+            other.directed()?,
+            EPS_PARALLEL_PLANES_SINE,
+        )
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::decode) struct CylinderEquation {
     pub(in crate::decode) origin: [f64; 3],
     pub(in crate::decode) axis: [f64; 3],
     pub(in crate::decode) ref_direction: [f64; 3],
     pub(in crate::decode) radius: f64,
+}
+
+impl CylinderEquation {
+    /// The section by a plane, and the direction of the axis.
+    pub(in crate::decode) fn section(
+        self,
+        plane: PlaneEquation,
+    ) -> Option<(CylinderSection, UnitVector3)> {
+        let axis = unit_direction(self.axis)?;
+        let section = plane_cylinder(
+            plane.directed()?,
+            (Point3::from(self.origin), axis),
+            self.radius,
+            CylinderSectionLimits {
+                parallel: EPS_ORTHO,
+                perpendicular: EPS_PERPENDICULAR_SINE,
+                contact: EPS_AGREE,
+            },
+        )?;
+        Some((section, axis))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -53,8 +103,7 @@ impl ConeEquation {
     /// it makes the quadric the cylinder of `radius`, which every consumer here evaluates.
     /// This is a wider domain than [`crate::surface::ApexConeHalfAngle`], which admits
     /// the half angle of an apex cone record, where a zero angle leaves the axis line and no
-    /// surface. A consumer that needs a nonzero slope states that itself, as `plane_cone_conic`
-    /// does.
+    /// surface. A consumer that needs a nonzero slope states that itself.
     pub(in crate::decode) fn new(
         origin: [f64; 3],
         axis: [f64; 3],
@@ -100,6 +149,20 @@ impl ConeEquation {
     pub(in crate::decode) const fn half_angle(self) -> f64 {
         self.half_angle
     }
+
+    /// The conic in which a plane that misses the apex cuts the cone.
+    pub(in crate::decode) fn section(self, plane: PlaneEquation) -> Option<SolvedCurveGeometry> {
+        let cone = ConeSurface::try_new(
+            Point3::from(self.origin),
+            *unit_direction(self.axis)?.as_raw(),
+            *unit_direction(self.ref_direction)?.as_raw(),
+            self.radius,
+            self.ratio,
+            self.half_angle,
+        )
+        .ok()?;
+        plane_cone(plane.directed()?, &cone, EPS_PERPENDICULAR_SINE)
+    }
 }
 
 pub(in crate::decode) fn circular_cone(cone: ConeEquation) -> bool {
@@ -141,6 +204,82 @@ impl CarrierEquation {
             Self::Sphere(_) => "sphere",
             Self::Torus(_) => "torus",
         }
+    }
+
+    /// The distance from `point`, positive outside, and the radius that a
+    /// relative tolerance is a part of. On a cone it is the radius at the
+    /// height of the point or at the origin of the cone, the larger one: at the
+    /// apex the first is zero. A plane has none.
+    pub(in crate::decode) fn distance_and_radius(
+        self,
+        point: [f64; 3],
+    ) -> Option<(f64, Option<f64>)> {
+        let point = Point3::from(point);
+        let form = |origin: [f64; 3], axis: UnitVector3, reference: [f64; 3], profile| {
+            let reference = axis.perpendicular_part(reference.into());
+            let x = unit_direction(reference.into()).unwrap_or_else(|| axis.derived_reference());
+            let (x, z) = (*x.as_raw(), *axis.as_raw());
+            RevolvedForm {
+                origin: origin.into(),
+                x,
+                y: z.cross(x),
+                z,
+                profile,
+            }
+        };
+        let (form, radius) = match self {
+            Self::Plane(plane) => {
+                let (origin, normal) = plane.directed()?;
+                let distance = point.vector_from(origin).dot(*normal.as_raw());
+                return Some((distance, None));
+            }
+            Self::Cylinder(cylinder) => {
+                let profile = RevolvedProfile::Ruled {
+                    radius: cylinder.radius,
+                    slope: 0.0,
+                    ratio: 1.0,
+                };
+                let axis = unit_direction(cylinder.axis)?;
+                (
+                    form(cylinder.origin, axis, cylinder.ref_direction, profile),
+                    cylinder.radius,
+                )
+            }
+            Self::Cone(cone) => {
+                let profile = RevolvedProfile::Ruled {
+                    radius: cone.radius,
+                    slope: cone.half_angle.tan(),
+                    ratio: cone.ratio,
+                };
+                let axis = unit_direction(cone.axis)?;
+                let form = form(cone.origin, axis, cone.ref_direction, profile);
+                let height = point.vector_from(form.origin).dot(form.z);
+                (form, form.radius_at(height).abs().max(cone.radius))
+            }
+            Self::Sphere(sphere) => {
+                let profile = RevolvedProfile::Circular {
+                    offset: 0.0,
+                    radius: sphere.radius,
+                };
+                let axis = UnitVector3::Z_AXIS;
+                (
+                    form(sphere.center, axis, sphere.ref_direction, profile),
+                    sphere.radius,
+                )
+            }
+            Self::Torus(torus) => {
+                let profile = RevolvedProfile::Circular {
+                    offset: torus.major_radius,
+                    radius: torus.minor_radius,
+                };
+                let axis = unit_direction(torus.axis)?;
+                (
+                    form(torus.center, axis, torus.ref_direction, profile),
+                    torus.minor_radius.max(torus.major_radius),
+                )
+            }
+        };
+        Some((form.signed_distance(point)?, Some(radius)))
     }
 }
 
@@ -327,44 +466,16 @@ pub(in crate::decode) fn solve_planes(planes: &[PlaneEquation]) -> Option<[f64; 
     None
 }
 
-pub(in crate::decode) fn plane_intersection_line(
-    first: PlaneEquation,
-    second: PlaneEquation,
-) -> Option<([f64; 3], [f64; 3])> {
-    let direction = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(first.normal)
-            .cross(cadmpeg_ir::math::Vector3::from(second.normal)),
-    );
-    let denominator = dot(direction, direction);
-    if denominator <= 1e-18 {
-        return None;
-    }
-    let first_distance = dot(first.normal, first.origin);
-    let second_distance = dot(second.normal, second.origin);
-    let second_cross_direction = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(second.normal)
-            .cross(cadmpeg_ir::math::Vector3::from(direction)),
-    );
-    let direction_cross_first = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(direction)
-            .cross(cadmpeg_ir::math::Vector3::from(first.normal)),
-    );
-    let origin = std::array::from_fn(|index| {
-        (first_distance * second_cross_direction[index]
-            + second_distance * direction_cross_first[index])
-            / denominator
-    });
-    Some((origin, normalize(direction)?))
-}
-
 pub(super) fn intersect_two_planes_with_quadric(
     first: PlaneEquation,
     second: PlaneEquation,
     carrier: CarrierEquation,
 ) -> Vec<[f64; 3]> {
-    let Some((line_origin, direction)) = plane_intersection_line(first, second) else {
+    let Some(line) = first.line_with(second) else {
         return Vec::new();
     };
+    let line_origin = <[f64; 3]>::from(line.origin().get());
+    let direction = <[f64; 3]>::from(*line.direction().as_raw());
     let Some(quadric) = carrier_quadric(carrier) else {
         return Vec::new();
     };
@@ -1361,9 +1472,11 @@ pub(in crate::decode) fn intersect_two_planes_with_torus(
     second: PlaneEquation,
     torus: TorusEquation,
 ) -> Result<Vec<[f64; 3]>, CodecError> {
-    let Some((line_origin, direction)) = plane_intersection_line(first, second) else {
+    let Some(line) = first.line_with(second) else {
         return Ok(Vec::new());
     };
+    let line_origin = <[f64; 3]>::from(line.origin().get());
+    let direction = <[f64; 3]>::from(*line.direction().as_raw());
     let Some(axis) = normalize(torus.axis) else {
         return Ok(Vec::new());
     };
@@ -1512,194 +1625,6 @@ pub(in crate::decode) fn circle_parameters(
         [center.x, center.y, center.z],
         [axis.x, axis.y, axis.z],
         radius,
-    ))
-}
-
-pub(in crate::decode) fn plane_cone_conic(
-    plane: PlaneEquation,
-    cone: ConeEquation,
-) -> Option<(CurveGeometry, &'static str)> {
-    let normal = normalize(plane.normal)?;
-    let axis = normalize(cone.axis)?;
-    let x_axis = normalize(cone.ref_direction)?;
-    let slope = cone.half_angle.tan();
-    if slope <= EPS_NEAR_ZERO || cone.radius < 0.0 || dot(axis, x_axis).abs() > EPS_ORTHO {
-        return None;
-    }
-    let y_axis = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(x_axis)),
-    );
-    let alignment = dot(normal, axis);
-    let plane_u = normalize(std::array::from_fn(|index| {
-        axis[index] - alignment * normal[index]
-    }))?;
-    let plane_v = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(plane_u)),
-    ))?;
-    let relative: [f64; 3] = std::array::from_fn(|index| plane.origin[index] - cone.origin[index]);
-    let coordinates = |vector: [f64; 3]| {
-        [
-            dot(vector, x_axis),
-            dot(vector, y_axis) / cone.ratio,
-            dot(vector, axis),
-        ]
-    };
-    let origin = coordinates(relative);
-    let u_coordinates = coordinates(plane_u);
-    let v_coordinates = coordinates(plane_v);
-    let origin_radius = cone.radius + slope * origin[2];
-    let quadratic = |first: [f64; 3], second: [f64; 3]| {
-        first[0].mul_add(
-            second[0],
-            first[1] * second[1] - slope * slope * first[2] * second[2],
-        )
-    };
-    let linear = |direction: [f64; 3]| {
-        2.0 * (origin[0].mul_add(
-            direction[0],
-            origin[1] * direction[1] - origin_radius * slope * direction[2],
-        ))
-    };
-    let quadratic_uu = quadratic(u_coordinates, u_coordinates);
-    let quadratic_uv = quadratic(u_coordinates, v_coordinates);
-    let quadratic_vv = quadratic(v_coordinates, v_coordinates);
-    let linear_u_source = linear(u_coordinates);
-    let linear_v_source = linear(v_coordinates);
-    let constant = origin[0].mul_add(
-        origin[0],
-        origin[1] * origin[1] - origin_radius * origin_radius,
-    );
-    let angle = 0.5 * (2.0 * quadratic_uv).atan2(quadratic_uu - quadratic_vv);
-    let (sine, cosine) = angle.sin_cos();
-    let first_direction =
-        std::array::from_fn::<_, 3, _>(|index| cosine * plane_u[index] + sine * plane_v[index]);
-    let second_direction =
-        std::array::from_fn::<_, 3, _>(|index| -sine * plane_u[index] + cosine * plane_v[index]);
-    let first_quadratic = quadratic_uu * cosine * cosine
-        + 2.0 * quadratic_uv * cosine * sine
-        + quadratic_vv * sine * sine;
-    let second_quadratic = quadratic_uu * sine * sine - 2.0 * quadratic_uv * cosine * sine
-        + quadratic_vv * cosine * cosine;
-    let first_linear = linear_u_source * cosine + linear_v_source * sine;
-    let second_linear = -linear_u_source * sine + linear_v_source * cosine;
-    let opposite_signs = first_quadratic.is_sign_negative() != second_quadratic.is_sign_negative();
-    let keep_first = if opposite_signs {
-        first_quadratic.is_sign_negative()
-    } else {
-        first_quadratic.abs() <= second_quadratic.abs()
-    };
-    let (quadratic_u, quadratic_v, linear_u, linear_v, principal_u, principal_v) = if keep_first {
-        (
-            first_quadratic,
-            second_quadratic,
-            first_linear,
-            second_linear,
-            first_direction,
-            second_direction,
-        )
-    } else {
-        (
-            second_quadratic,
-            first_quadratic,
-            second_linear,
-            first_linear,
-            second_direction,
-            first_direction,
-        )
-    };
-    let coefficient_scale = quadratic_u
-        .abs()
-        .max(quadratic_v.abs())
-        .max(linear_u.abs())
-        .max(linear_v.abs())
-        .max(constant.abs())
-        .max(1.0);
-    let point = |u_parameter: f64, v_parameter: f64| {
-        Point3::new(
-            plane.origin[0] + u_parameter * principal_u[0] + v_parameter * principal_v[0],
-            plane.origin[1] + u_parameter * principal_u[1] + v_parameter * principal_v[1],
-            plane.origin[2] + u_parameter * principal_u[2] + v_parameter * principal_v[2],
-        )
-    };
-    let axis_vector = Vector3::from(normal);
-    if quadratic_u.abs() <= EPS_NEAR_ZERO * coefficient_scale {
-        if linear_u.abs() <= EPS_NEAR_ZERO * coefficient_scale {
-            return None;
-        }
-        let vertex_v = -linear_v / (2.0 * quadratic_v);
-        let shifted_constant = constant - linear_v * linear_v / (4.0 * quadratic_v);
-        let vertex_u = -shifted_constant / linear_u;
-        let opening = -linear_u / quadratic_v;
-        if opening.abs() <= EPS_NEAR_ZERO || !opening.is_finite() {
-            return None;
-        }
-        let direction = principal_u.map(|value| value * opening.signum());
-        return Some((
-            CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
-                cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
-                    point(vertex_u, vertex_v),
-                    axis_vector,
-                    Vector3::from(direction),
-                    opening.abs() / 4.0,
-                )
-                .ok()?,
-            )),
-            "plane_cone_parabola",
-        ));
-    }
-    let center_u = -linear_u / (2.0 * quadratic_u);
-    let center_v = -linear_v / (2.0 * quadratic_v);
-    let shifted_constant = constant
-        - linear_u * linear_u / (4.0 * quadratic_u)
-        - linear_v * linear_v / (4.0 * quadratic_v);
-    let value_scale = shifted_constant.abs().max(coefficient_scale).max(1.0);
-    if shifted_constant.abs() <= EPS_NEAR_ZERO * value_scale {
-        return None;
-    }
-    let center = point(center_u, center_v);
-    if quadratic_u > 0.0 {
-        if shifted_constant >= 0.0 {
-            return None;
-        }
-        let u_radius = (-shifted_constant / quadratic_u).sqrt();
-        let v_radius = (-shifted_constant / quadratic_v).sqrt();
-        let (ellipse, _) = cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_semiaxes(
-            center,
-            axis_vector,
-            Vector3::from(principal_u),
-            [u_radius, v_radius],
-        )
-        .ok()?;
-        return Some((
-            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)),
-            "plane_cone_ellipse",
-        ));
-    }
-    let (major_direction, major_radius, minor_radius) = if shifted_constant > 0.0 {
-        (
-            principal_u,
-            (shifted_constant / -quadratic_u).sqrt(),
-            (shifted_constant / quadratic_v).sqrt(),
-        )
-    } else {
-        (
-            principal_v,
-            (-shifted_constant / quadratic_v).sqrt(),
-            (-shifted_constant / -quadratic_u).sqrt(),
-        )
-    };
-    Some((
-        CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(
-            cadmpeg_ir::geometry::analytic::HyperbolaCurve::try_new(
-                center,
-                axis_vector,
-                Vector3::from(major_direction),
-                major_radius,
-                minor_radius,
-            )
-            .ok()?,
-        )),
-        "plane_cone_hyperbola",
     ))
 }
 

@@ -87,11 +87,10 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use super::tree::Timeline;
 use crate::design_read::parameters::Parameter;
+use crate::equation::{self, Naming, ParameterNames};
 use crate::history::literals::{conic_rho_number, dimension_display};
 use crate::history::parameters::eval::exact_integer_f64;
-use crate::history::parameters::{
-    expression_identifier_tokens, native_parameter_is_length, parse_native_parameter_literal,
-};
+use crate::history::parameters::{native_parameter_is_length, parse_native_parameter_literal};
 use crate::history::project::{
     neutral_feature_id, neutral_parameter_id, projected_parameter_names,
 };
@@ -979,9 +978,9 @@ impl<'a> Entries<'a> {
     /// Read each parameter from `readings`, which hold what no operand states.
     pub(super) fn hold(&mut self, readings: &Readings<'_>) {
         self.length_unit = readings.length_unit;
-        let aliases = Aliases::new(&self.list);
+        let names = parameter_names(&self.list);
         let held = self.list.iter().map(|entry| {
-            let reading = read(entry, &aliases, readings, None);
+            let reading = read(entry, &names, readings, None);
             let value = (!self.configuration_only.contains(&entry.id))
                 .then_some(reading.value)
                 .flatten()
@@ -1100,7 +1099,7 @@ impl<'a> Entries<'a> {
         readings: &Readings<'_>,
         values: &crate::design_read::ConfigurationValues,
     ) -> Vec<LossNote> {
-        let aliases = Aliases::new(&self.list);
+        let names = parameter_names(&self.list);
         let mut uncached = NamedCount::default();
         let mut refused = NamedCount::default();
         let unvalued = parameters
@@ -1110,7 +1109,7 @@ impl<'a> Entries<'a> {
             .collect::<HashSet<_>>();
         for entry in &self.list {
             if !unvalued.contains(&entry.id)
-                || named_parameters(entry.text, entry.owner.as_ref(), &aliases).is_empty()
+                || named_parameters(entry.text, entry.owner.as_ref(), &names).is_empty()
             {
                 continue;
             }
@@ -1198,11 +1197,11 @@ impl<'a> Entries<'a> {
         scope: &ProductDefinitionId,
         readings: &Readings<'_>,
     ) -> (Vec<DesignParameter>, Vec<LossNote>, Vec<ParameterId>) {
-        let aliases = Aliases::new(&self.list);
+        let names = parameter_names(&self.list);
         let mut read_entries = self
             .list
             .iter()
-            .map(|entry| read(entry, &aliases, readings, None))
+            .map(|entry| read(entry, &names, readings, None))
             .collect::<Vec<_>>();
         if let Some(places) = readings
             .length_places
@@ -1210,7 +1209,7 @@ impl<'a> Entries<'a> {
         {
             for (entry, reading) in self.list.iter().zip(&mut read_entries) {
                 if readings.confirmed.contains(&entry.id) {
-                    *reading = read(entry, &aliases, readings, Some(places));
+                    *reading = read(entry, &names, readings, Some(places));
                 }
             }
         }
@@ -1494,7 +1493,7 @@ fn entries<'a>(
 pub(crate) fn without_own_name<'a>(text: &'a str, names: &[Option<&str>]) -> &'a str {
     let trimmed = text.trim_end();
     for name in names.iter().flatten().filter(|name| !name.is_empty()) {
-        let quoted = format!("\"{}\"", name.replace('"', "\"\""));
+        let quoted = equation::quoted(name);
         let unit = LITERAL_UNITS
             .iter()
             .any(|(unit, _)| name.eq_ignore_ascii_case(unit));
@@ -1710,7 +1709,7 @@ fn with_conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>, reading: Reading
 /// `None` leaves every dimension unrounded.
 fn read(
     entry: &Entry<'_>,
-    aliases: &Aliases,
+    names: &ParameterNames,
     readings: &Readings<'_>,
     places: Option<u32>,
 ) -> Reading {
@@ -1735,7 +1734,7 @@ fn read(
             unvalued: None,
         };
     }
-    let named = named_parameters(text, entry.owner.as_ref(), aliases);
+    let named = named_parameters(text, entry.owner.as_ref(), names);
     let references = !named.is_empty();
     let shown = Shown::of(text);
     let bare = shown.map(|shown| shown.number);
@@ -2422,7 +2421,7 @@ fn literal(text: &str, user: bool) -> Option<(Node<ParameterRef>, ValueKind, Par
 fn named_parameters(
     text: &str,
     owner: Option<&FeatureId>,
-    aliases: &Aliases,
+    names: &ParameterNames,
 ) -> Vec<(Range<usize>, ParameterRef)> {
     let reference = |parameter: &ParameterId| ParameterRef {
         target: RefTarget::Parameter(parameter.clone()),
@@ -2433,107 +2432,41 @@ fn named_parameters(
     if is_text(text) {
         let name = text.trim();
         let start = text.len() - text.trim_start().len();
-        return aliases
+        return names
             .resolve(name, owner)
             .map(|parameter| (start..start + name.len(), reference(parameter)))
             .into_iter()
             .collect();
     }
-    expression_identifier_tokens(text)
-        .unwrap_or_default()
-        .iter()
-        .filter(|identifier| !identifier.is_syntax())
-        .filter_map(|identifier| {
-            let parameter = aliases.resolve(identifier.value(), owner)?;
-            let end = text.len() - identifier.following().len();
-            Some((end - identifier.raw().len()..end, reference(parameter)))
+    equation::names(text)
+        .into_iter()
+        .flatten()
+        .filter_map(|name| {
+            let parameter = names.resolve(&name.text, owner)?;
+            Some((name.at, reference(parameter)))
         })
         .collect()
 }
 
-/// The names by which an expression reaches a parameter: `name@feature`
-/// anywhere, a dimension's bare name within its own feature, and a global
-/// variable's name anywhere. A name that reaches two parameters resolves to
-/// none.
-struct Aliases {
-    qualified: HashMap<String, Option<ParameterId>>,
-    local: HashMap<(FeatureId, String), Option<ParameterId>>,
-    global: HashMap<String, Option<ParameterId>>,
-}
-
-impl Aliases {
-    fn new(entries: &[Entry<'_>]) -> Self {
-        fn insert<K: Eq + std::hash::Hash>(
-            map: &mut HashMap<K, Option<ParameterId>>,
-            key: K,
-            id: &ParameterId,
-        ) {
-            map.entry(key)
-                .and_modify(|existing| {
-                    if existing.as_ref() != Some(id) {
-                        *existing = None;
-                    }
-                })
-                .or_insert_with(|| Some(id.clone()));
-        }
-        let mut aliases = Self {
-            qualified: HashMap::new(),
-            local: HashMap::new(),
-            global: HashMap::new(),
-        };
-        for entry in entries {
-            let name = entry.name.as_str().to_owned();
-            if let Some(alias) = entry
-                .feature
-                .dimension_properties
-                .get(&name)
-                .and_then(|properties| properties.get("EquationId"))
-            {
-                if alias.contains('@') {
-                    insert(&mut aliases.qualified, alias.clone(), &entry.id);
-                } else {
-                    if !entry.feature.name.is_empty() {
-                        insert(
-                            &mut aliases.qualified,
-                            format!("{alias}@{}", entry.feature.name),
-                            &entry.id,
-                        );
-                    }
-                    match &entry.owner {
-                        Some(owner) => insert(
-                            &mut aliases.local,
-                            (owner.clone(), alias.clone()),
-                            &entry.id,
-                        ),
-                        None => insert(&mut aliases.global, alias.clone(), &entry.id),
-                    }
-                }
-            }
-            match &entry.owner {
-                Some(owner) => {
-                    if !entry.feature.name.is_empty() {
-                        let qualified = format!("{name}@{}", entry.feature.name);
-                        insert(&mut aliases.qualified, qualified, &entry.id);
-                    }
-                    insert(&mut aliases.local, (owner.clone(), name), &entry.id);
-                }
-                None => insert(&mut aliases.global, name, &entry.id),
-            }
-        }
-        aliases
+/// The names by which the texts of `entries` reach their parameters.
+fn parameter_names(entries: &[Entry<'_>]) -> ParameterNames {
+    let mut names = ParameterNames::default();
+    for entry in entries {
+        let properties = entry.feature.dimension_properties.get(entry.name.as_str());
+        names.insert(
+            &entry.id,
+            &Naming {
+                name: entry.name.as_str(),
+                equation_id: properties
+                    .and_then(|properties| properties.get("EquationId"))
+                    .map(String::as_str),
+                feature: entry.owner.as_ref(),
+                feature_name: Some(entry.feature.name.as_str()).filter(|name| !name.is_empty()),
+                global: entry.owner.is_none(),
+            },
+        );
     }
-
-    fn resolve(&self, name: &str, owner: Option<&FeatureId>) -> Option<&ParameterId> {
-        if let Some(found) = self.qualified.get(name) {
-            return found.as_ref();
-        }
-        if let Some(found) =
-            owner.and_then(|owner| self.local.get(&(owner.clone(), name.to_owned())))
-        {
-            return found.as_ref();
-        }
-        self.global.get(name)?.as_ref()
-    }
+    names
 }
 
 mod holders;
