@@ -699,9 +699,9 @@ option `2`, and side extents `[1, 0]`.
 
 ### DR-292. Mesh Design record words
 
-**Question.** What do the mesh-GUID bytes at offsets 21 through 31, the mesh-body prefix words, and the remaining mesh-operation member fields store?
+**Question.** What do the mesh-GUID bytes at offsets 21 through 31, the prefix words of a flagged or version-6 mesh body, and the remaining mesh-operation member fields store?
 
-**Known.** The mesh-GUID record carries eleven bytes. A mesh body carries one prefix word; a flagged mesh body carries two. The operation member references a mesh body. The operation scope frame can also store marked same-segment references to the mesh-GUID records of geometry states, the state that the operation makes before the states that it takes, at frame positions that vary. The decoder lists every reference in the scope frame that names a mesh-GUID record with a reciprocal entry name among the inputs of the operation. The decoder retains the words and the operation source records and reports `mesh.guid-bytes-uninterpreted`, `mesh.body-words-native`, and `mesh.operation-records-native`.
+**Known.** The mesh-GUID record carries eleven bytes. `f3d.md` §3.1 gives the meaning of the prefix word of a version-7 body without the flag byte. A version-6 body carries one prefix word; a flagged mesh body carries two. The operation member references a mesh body. The operation scope frame can also store marked same-segment references to the mesh-GUID records of geometry states, the state that the operation makes before the states that it takes, at frame positions that vary. The decoder lists every reference in the scope frame that names a mesh-GUID record with a reciprocal entry name among the inputs of the operation. The decoder retains the words and the operation source records and reports `mesh.guid-bytes-uninterpreted`, `mesh.body-words-native`, and `mesh.operation-records-native`.
 
 **Need.** A design saved after individual body insert, move, and scale operations establishes the meanings of these fields. A controlled mesh operation establishes the remaining member fields.
 
@@ -709,11 +709,11 @@ option `2`, and side extents `[1, 0]`.
 
 ### DR-293. Mesh face-group registry value
 
-**Question.** What does the mesh face-group registry value count?
+**Question.** What does the mesh face-group registry value state?
 
-**Known.** A face-group channel lists key and GUID entries. The decoder retains field 9 and all entries, uses the triangle selectors, and reports `mesh.face-groups-assumed` when the count differs or a group has no triangles.
+**Known.** `f3d.md` §1.1.2 "Registry field 9 is a u32 value" gives its value, `1`, which is not the number of groups. A face-group channel lists key and GUID entries. The decoder retains field 9 and all entries and uses the triangle selectors. It reports `mesh.face-groups-assumed` for another value and for a group without triangles.
 
-**Need.** A controlled face-group edit establishes the meaning of field 9.
+**Need.** A container whose field 9 has another value.
 
 **Conflict.** None.
 
@@ -927,11 +927,11 @@ option `2`, and side extents `[1, 0]`.
 
 ### DR-4274. Numbering of a selection with one identity
 
-**Question.** Does an entity-selection member with a sole identity state whether that identity names a Design object (a Sketch curve, a `WorkPlane`, a `WorkPoint` or an origin entity) or an entity of the shape history?
+**Question.** Does an entity-selection member with a sole identity, whose identity record has no registration of type `90055C05-546C-4EE7-B3C9-3DD922AD0C9C` version `0`, state whether that identity names a Design object (a Sketch curve, a `WorkPlane`, a `WorkPoint` or an origin entity) or an entity of the shape history?
 
-**Known.** `f3d.md` §3.1 gives edge selections whose sole identity resolves through history to one edge of the preceding topology. A sole identity can also name a Sketch curve by its record index, a `WorkPlane` or a `WorkPoint` by the record index before its scope, or an origin entity. The Design stream and the shape history have separate numberings, so one number can name an object of each.
+**Known.** `f3d.md` §3.1 gives edge selections whose sole identity resolves through history to one edge of the preceding topology. A sole identity can also name a Sketch curve by its record index, a `WorkPlane` or a `WorkPoint` by the record index before its scope, or an origin entity. The Design stream and the shape history have separate numberings, so one number can name an object of each. An identity record of that type names a record of the Design stream.
 
-**Need.** A save whose member selects a Design object and a save whose member selects an edge, each with a sole identity that both numberings contain, to show the bytes that tell them apart.
+**Need.** A save whose identity record of a sole identity has another type, with a member that selects a Design object and a member that selects an edge.
 
 **Conflict.** None.
 
@@ -1721,17 +1721,17 @@ The first closing reference run identifies a direct contained child by its local
 
 **Note.** The leading elements stay in the source frame with `xref.placement-metadata-native`. A null leading element with a discriminator other than `0xFFFFFFFF` keeps the placement and charges `xref.placement-leading-null-discriminator-assumed`. A leading target whose entity, source occurrence identity, or type GUID differs from the last target keeps the last element's placement and charges `xref.placement-leading-target-differs-assumed` (`f3d.md` §1.4).
 
-### DR-100. Rigid-group operand forms and root identities
+### DR-100. Rigid-group operand forms
 
-**Question.** Which native identities do the two identity GUIDs of a zero-count root operand path name? What does the payload of the two- or three-byte field before the final ordinary-tail reference mean? Is there a separate selector for the optional tail reference?
+**Question.** What does the payload of the two- or three-byte field before the final ordinary-tail reference mean? Is there a separate selector for the optional tail reference?
 
 **Known.** The typed root operand path stores a zero count, the zero root key, a zero word, u64 value 1, two ordered identity GUIDs, u32 value 2, and an eight-byte zero tail. The complete frame is 277 bytes. `f3d.md` "Assembly operands" defines every member locator form, null or nonnull, for versions 2, 3 and 5. A separate 181-byte version-2 pathless locator has a nonzero construction reference and discriminator 0; it is not a member locator. The ordinary-tail field has the byte sequences `00 00`, `01 01`, `01 00 00`, and `01 01 01`. Tag 0 starts a two-byte field; tag 1 starts a two-byte or a three-byte field. The optional reference slot is absent, a null reference of one zero byte, or an eleven-byte local reference, independently of the field width. The reader selects the slot form and the field width by unique exact closure. The ordinary-prologue byte at offset 20 is property-block presence. The canonical form stores 0 and no count; the alternate form stores 1 and a zero u32 property count at offset 21. The alternate block is present and empty. A zero separator follows it. The alternate form has its pathless reference at offset 26, its member count at offset 41, and its first member reference at offset 45; later fields shift by four bytes. Both prologues use the same ordinary tail grammar.
 
-**Need.** The meaning of the variable-width field payload, and a separate optional-reference selector if one exists. An explicit join from each identity GUID to its owning native record or document context.
+**Need.** The meaning of the variable-width field payload, and a separate optional-reference selector if one exists.
 
 **Conflict.** None.
 
-**Note.** The zero-count path selects the component that owns the scope. Its identity GUIDs remain native.
+**Note.** The zero-count path selects the component that owns the scope. The native record keeps its identity GUIDs.
 
 ### DR-4317. Placement of the component origin in a rigid group
 
@@ -2126,14 +2126,6 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Note.** The scope and ordered references remain native.
 
-### DR-877. Split tool extension in other property forms
-
-**Question.** How is the splitting-tool extension Boolean encoded when the property block is absent or populated?
-
-**Known.** The empty-property form places the Boolean before a u32 one and a nullable local reference. The absent-property form has the same lane after the presence byte. The decoder reads that lane as the Boolean and reports `feature.split-tool-extension-assumed`. An unrecognized prefix reports `feature.split-tool-extension-unresolved`.
-
-**Need.** Matched extension-on and extension-off saves with absent and populated property blocks.
-
 ### DR-878. Split face-tool groups with alternative face recipes
 
 **Question.** Which splitting surfaces do a role-`0x0000000900000000` group with multiple `[0, −1]` recipes and a single-member group with a `[0, 0]` recipe select?
@@ -2386,7 +2378,7 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Question.** Does the flag byte of the compact fillet set form encode tangent chain, does that form store curvature continuity, and what do the flag byte after the zero byte of the current flag run and the compact flag-run form encode?
 
-**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives their positions and admitted values. The decoder stores the flag of the compact form as the set's `tangent_chain`, reads no curvature continuity in that form, and stores `rolling_ball_corner = true` for the compact flag run, whose first byte is `01`. The decoder admits the compact run `01 01`; a compact frame can store `01 00` in its place. The byte after the compact run's `01 01` is zero. The decoder reads a nonzero value there as padding and reports `feature.fillet-padding-assumed`. The flag byte of the current flag run is `0` or `1`, and sets with tangent chain on and off occur with `1`. The decoder reads the same list for both values and reports `feature.fillet-run-flag-unread` for `0`.
+**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives their positions and admitted values. The decoder stores the flag of the compact form as the set's `tangent_chain`, reads no curvature continuity in that form, and stores `rolling_ball_corner = true` for the compact flag run, whose first byte is `01`. The decoder admits the compact run `01 01`; a compact frame can store `01 00` in its place. The byte after the compact run's `01 01` is zero. The byte after the flag byte of the current flag run is also zero. The decoder does not read a nonzero value there and reports `feature.fillet-padding-assumed`. The flag byte of the current flag run is `0` or `1`, and sets with tangent chain on and off occur with `1`. The decoder reads the same list for both values and reports `feature.fillet-run-flag-unread` for `0`.
 
 **Need.** Compact Fillet saves with tangent chain off, with curvature continuity, and with setback corners. Two saves of one Fillet that differ only in the flag byte of the current flag run.
 
@@ -2411,16 +2403,6 @@ Bounded-face Chamfer members are tracked in DR-481.
 **Need.** The continuity that the Fillet dialog shows for a two-offset set with each value, and a two-offset set whose section is curvature continuous.
 
 **Note.** The decoder states no section profile for a two-offset set and charges `feature.fillet-set-flag-assumed` for each value. The native record keeps the byte.
-
-### DR-4212B. Padding bytes of the current Fillet set form
-
-**Question.** What do the four bytes after the `Radius` owner reference and the four bytes after the `TangencyWeight` owner reference of a current-form Fillet set store, and what do the last nine bytes of the current flag run store?
-
-**Known.** `f3d.md` §3.1 "The current set form stores ten zero bytes" and "A parameter-owned `Fillet` scope names its fillet sets in a prefix" give their positions. The compact form leaves unset the four bytes after each of the same two references and the last eight bytes of its flag run. The nine bytes of the current flag run store zeros, 16-byte-aligned addresses, text fragments, or one nonzero byte `80`.
-
-**Need.** Current-form Fillets that store nonzero bytes there, with their settings.
-
-**Note.** The decoder reads the bytes of a set and of the current flag run as padding and reports `feature.fillet-padding-assumed` when one of them is nonzero.
 
 ### DR-460. Chamfer set entries, fixed byte, and auxiliary record
 
@@ -3309,9 +3291,9 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** Which Loft settings do the first three of the four prefix flag bytes, the fourth of them and a stored end condition in a scope type version other than `9`, the head words of an end condition, the condition values above `5`, the reference after the six bytes, the last four of the six bytes between the rail list and that reference of the `Loft` scope body, and the first two of those bytes in the three-flag forms select, and what does the section record `N` of a section-list entry store?
 
-**Known.** `f3d.md` §3.1 "The `Loft` scope body starts after the result-operation u32" gives the field order, the end conditions, and six condition values. The four standard-prefix flag bytes at offsets 25 through 28 can all be `01` in a new-body Loft whose output body is a sheet body. The first head word is `-1`, `0`, or `1`. The third head word is `0` in a Loft with the default edge alignment and `2` in a Loft whose start alignment is Align Edges. The container generation that omits the condition stores no other condition. Its scope type version `8` has the compact form with four flag bytes, and version `7` has three flag bytes. The decoder leaves a condition of another value, a point condition of a profile section, a profile condition of a point section, an omitted condition, or the condition of an end whose owner reference the scope does not list unstated with `feature.design-operand-omitted`, and it reports a third head word other than `0`, and the merge setting of the three-flag forms, with the same code. A section record `N` stores an indexed header, 18 zero bytes, a reference to the scope, a reference to group `N+1`, and a u32 word. The decoder reads the rail list and the section list (emitting `feature.loft-lists-unresolved` when the section records are empty), takes construction-operand group `N+1` as the section group of section-list entry `N`, projects `ROLE_0X21` point sections as `start`/`end`, keeps the other fields in the scope bytes, and projects the Loft with ruled false and linearize false. In the standard and compact forms it states closed from the closed flag and the body form from the solid flag of `f3d.md` §3.1. In the three-flag forms, and when the solid flag stores another value or an output body or the result operation contradicts it, the design states the body form when all result bodies have the same solid or sheet kind, or when a non-new-body operation requires solid bodies. It reports `feature.sweep-result-mode-inferred` for that reading. When it passes over a solid flag, the note names that flag. A closed flag of another value leaves closed unstated.
+**Known.** `f3d.md` §3.1 "The `Loft` scope body starts after the result-operation u32" gives the field order, the end conditions, and six condition values. The four standard-prefix flag bytes at offsets 25 through 28 can all be `01` in a new-body Loft whose output body is a sheet body. The first head word is `-1`, `0`, or `1`. The third head word is `0` in a Loft with the default edge alignment and `2` in a Loft whose start alignment is Align Edges. The container generation that omits the condition stores no other condition. Its scope type version `8` has the compact form with four flag bytes, and version `7` has three flag bytes. The decoder leaves a condition of another value, a point condition of a profile section, a profile condition of a point section, an omitted condition, or the condition of an end whose owner reference the scope does not list unstated with `feature.design-operand-omitted`, and it reports a third head word other than `0`, and the merge setting of the three-flag forms, with the same code. A section record `N` stores an indexed header, 18 zero bytes, a reference to the scope, a reference to group `N+1`, and a u32 word. The decoder reads the rail list and the section list (emitting `feature.loft-lists-unresolved` when the section records are empty), takes construction-operand group `N+1` as the section group of section-list entry `N`, projects `ROLE_0X21` point sections as `start`/`end`, keeps the other fields in the scope bytes, and projects the Loft with ruled false and linearize false. In the standard and compact forms it states closed from the closed flag and the body form from the solid flag of `f3d.md` §3.1. In the three-flag forms the result bodies give the body form. When the solid flag stores another value, or an output body or the result operation contradicts it, the design states the body form of the result bodies and reports `feature.sweep-result-mode-inferred` with that flag. It reports the same code when no result body is resolved and a non-new-body operation requires solid bodies. A closed flag of another value leaves closed unstated.
 
-**Need.** A save of a version-`8` `Loft` scope without the tangent-edge merge, saves of one `Loft` from a body edge that set each edge alignment at each end, saves that change one guide setting, ruled, and linearize one at a time, and saves of a three-flag `Loft` that change closed and solid, each recording the scope body.
+**Need.** A save of a version-`8` `Loft` scope without the tangent-edge merge, saves of one `Loft` from a body edge that set each edge alignment at each end, saves that change one guide setting, ruled, and linearize one at a time, and saves of a three-flag `Loft` that change closed, each recording the scope body.
 
 **Conflict.** None.
 
@@ -3607,9 +3589,9 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-373. Mesh body and collection-owner payload fields
 
-**Question.** What do the further mesh-body reference slot, and the remaining mesh-body, mesh-wrapper, and collection-owner payload fields mean?
+**Question.** What do the further mesh-body reference slot, the remaining fields of a version-6 or flagged mesh body, the mesh-wrapper payload, and the u32 before the component colour of a collection owner mean? Which form have the collection owners of the versions before `23`?
 
-**Known.** A version-6 body stores placement matrices, graph references, a display name, and additional bytes. Fifteen bytes separate the second presence byte and its payload from the first presentation envelope. A body can store a zero byte in its feature-scope slot and a reference in its further reference slot. The decoder reads a zero byte in the further slot and rejects other bodies. The collection owner stores a named collection reference and other fields. A mesh wrapper can continue after its fixed prefix. The decoder retains these bytes.
+**Known.** A version-6 body stores placement matrices, graph references, a display name, and additional bytes. `f3d.md` §3.1 gives the complete frame of a version-7 body without the flag byte and of a version-23 collection owner. A body can store a zero byte in its feature-scope slot and a reference in its further reference slot. The decoder reads a zero byte in the further slot and rejects other bodies. A mesh wrapper can continue after its fixed prefix. The decoder retains the frames of these records.
 
 **Need.** Controlled saves that vary one body or collection-owner property at a time and identify the remaining fields.
 
@@ -4317,7 +4299,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Question.** What assigns section semantics to the role-`0x43` group, and what distinguishes a profile carrier from its separate selection group? Which source control encodes linearization?
 
-**Known.** Sweep scopes carry a role-`0x43` group before a path group, or a profile carrier with a path and guide-face group without a separate selection group. Complete homogeneous output bindings establish the result family when the source operation is known. A two-lane Sweep, a six-lane Sweep of another prologue or of other bytes after its result operation, and a six-lane Sweep whose solid flag stores another value or that an output body or the result operation contradicts, takes its result family by inference with `feature.sweep-result-mode-inferred`, which preserves a known Boolean operation.
+**Known.** Sweep scopes carry a role-`0x43` group before a path group, or a profile carrier with a path and guide-face group without a separate selection group. Complete homogeneous output bindings establish the result family of a two-lane Sweep, and of a six-lane Sweep of another prologue or of other bytes after its result operation. A six-lane Sweep whose solid flag stores another value or that an output body or the result operation contradicts, and a Sweep without a solid flag and without a resolved result body, takes its result family by inference with `feature.sweep-result-mode-inferred`, which preserves a known Boolean operation.
 
 **Need.** Controlled changes of the section representation, region membership and linearization, with the remaining selections and scalar values held fixed.
 
@@ -4483,11 +4465,11 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-4471. Assumed frame parts, joint list and flags of a captured Position
 
-**Question.** Are the prefix, the joints, the rows, the suffix and the operand-path locators of versions 4 and 5 laid out as the decoder reads them? Does a set flag byte of a Position prefix always add a u32 zero? Does a set flag byte of a row change the row? Does an inline type GUID in a row reference of version 6 only move the rest of the row? Can one scope have row references with and without an inline type GUID? Can a reference of a joint or of a freedom name a record of a different segment or of a different document, and can it store an inline type GUID? Which u32 before the rows is the joint count of version 6, and which field order does a version-6 joint have? Does version 1 of the operation base type always end the suffix with one zero byte? Which record has the version-4 row at offset 99 without a joint list before it? What do the flag byte of the prefix, the flag byte of a row, and the values of a listed joint state? Do the records after a Position scope without ordered references belong to the parameter companion before that scope when a construction recipe or a typed dimension frame is among them? Can an annotated dimension frame follow a parameter and such a scope? Can such a scope lie between the records of an edge selection? Which place has such a scope in a stream without a timeline? Can such a scope store a history state? Which envelope is live when a record has envelopes with and without ordered references?
+**Question.** Which records do the rows and the joints of a scope name whose targets have another type than the operand-path locator or the joint record? Does a set flag byte of a row change the row? Does an inline type GUID in a row reference of version 6 only move the rest of the row? Can one scope have row references with and without an inline type GUID? Can a reference of a joint or of a freedom name a record of a different segment or of a different document, and can it store an inline type GUID? Which u32 before the rows is the joint count of version 6, and which field order does a version-6 joint have? Does version 1 of the operation base type always end the suffix with one zero byte? Which record has the version-4 row at offset 99 without a joint list before it? What do the flag byte of the prefix, the flag byte of a row, and the values of a listed joint state? Do the records after a Position scope without ordered references belong to the parameter companion before that scope when a construction recipe or a typed dimension frame is among them? Can an annotated dimension frame follow a parameter and such a scope? Can such a scope lie between the records of an edge selection? Which place has such a scope in a stream without a timeline? Can such a scope store a history state? Which envelope is live when a record has envelopes with and without ordered references?
 
-**Known.** The decoder takes one reading for each of these frame parts, which `f3d.md` §3.1 "A Position scope has type GUID" gives. It keeps the reading only when the parts that it reads end at the reference count, and reports `feature.position-frame-assumed`. For version 6 it takes the second of the two u32 before the rows as the joint count, and the joint order of version 5. For a version-4 scope of 319 bytes before its reference count whose prefix it does not read, it keeps the row at offset 99 and leaves the prefix unread. The decoder does not end the payload of a parameter companion at a Position scope with an empty ordered-reference table when a construction recipe or a typed dimension frame follows the scope before the next record that ends a payload: the payload continues to that record. It reports `parameter.companion-payload-assumed` for each stream with such a payload. It passes the scope in the same way when it looks for an annotated dimension frame after a parameter, and reports `dimension.frame-interval-assumed`, and when it searches for the edge recipe of the last member of a construction group, and reports `feature.edge-operand-interval-assumed`. In a stream without a timeline it gives such a scope no place and reports `feature.position-order-assumed`. It does not read an empty table in a scope that stores a history state; the record reports `feature.position-envelope-unparsed`. Of envelopes of one record it keeps those with ordered references and reports `feature.scope-envelope-superseded`. A scope that has row references with and without an inline type GUID stays unread and reports `feature.position-envelope-unparsed`. The files under `corpus/` have only version-6 records with both flag bytes 0, an empty ordered-reference table, without joints, and with references without an inline type GUID. The native records keep each value of a prefix that is read. The design operation states the record index and the matrix of each row, not the flags or the joints, and reports `feature.native-value-omitted`.
+**Known.** The decoder takes one reading for each of these frame parts, which `f3d.md` §3.1 "A Position scope has type GUID" gives. It keeps the reading only when the parts that it reads end at the reference count, and reports `feature.position-frame-assumed` for the parts that §3.1 lists. For version 6 it takes the second of the two u32 before the rows as the joint count, and the joint order of version 5. For a version-4 scope of 319 bytes before its reference count whose prefix it does not read, it keeps the row at offset 99 and leaves the prefix unread. The decoder does not end the payload of a parameter companion at a Position scope with an empty ordered-reference table when a construction recipe or a typed dimension frame follows the scope before the next record that ends a payload: the payload continues to that record. It reports `parameter.companion-payload-assumed` for each stream with such a payload. It passes the scope in the same way when it looks for an annotated dimension frame after a parameter, and reports `dimension.frame-interval-assumed`, and when it searches for the edge recipe of the last member of a construction group, and reports `feature.edge-operand-interval-assumed`. In a stream without a timeline it gives such a scope no place and reports `feature.position-order-assumed`. It does not read an empty table in a scope that stores a history state; the record reports `feature.position-envelope-unparsed`. Of envelopes of one record it keeps those with ordered references and reports `feature.scope-envelope-superseded`. A scope that has row references with and without an inline type GUID stays unread and reports `feature.position-envelope-unparsed`. The files under `corpus/` have only version-6 records with both flag bytes 0, an empty ordered-reference table, without joints, and with references without an inline type GUID. The native records keep each value of a prefix that is read. The design operation states the record index and the matrix of each row, not the flags or the joints, and reports `feature.native-value-omitted`.
 
-**Need.** Captures without joints in scopes of class versions 4 and 5, with the row matrices and the paths of the row locators compared with the occurrence poses and paths that Fusion states. A version-6 capture whose references store an inline type GUID. A capture with a set row flag in version 6. Controlled captures after one driven joint of each motion type, with the joint value set to a known number, in scopes of class versions 4, 5, and 6. A capture with a set prefix flag in each version. A capture in a segment whose operation base type has version 1. A version-4 record of 319 bytes before its reference count whose prefix is not a joint list with its rows. Compare the freedom code and the last f64 with the motion type and the driven value. Capture once with a joint limit set and once with a locked joint. Compare the flag bytes of a capture that the user makes with one that a joint edit makes. A sketch dimension that Fusion writes after a capture, with the parameter that it governs. A capture that Fusion writes between the records of an edge selection.
+**Need.** A version-6 capture whose references store an inline type GUID. A capture with a set row flag in version 6. Controlled captures after one driven joint of each motion type, with the joint value set to a known number, in scopes of class versions 4, 5, and 6. A capture with a set prefix flag in each version. A capture in a segment whose operation base type has version 1. A version-4 record of 319 bytes before its reference count whose prefix is not a joint list with its rows. Compare the freedom code and the last f64 with the motion type and the driven value. Capture once with a joint limit set and once with a locked joint. Compare the flag bytes of a capture that the user makes with one that a joint edit makes. A sketch dimension that Fusion writes after a capture, with the parameter that it governs. A capture that Fusion writes between the records of an edge selection.
 
 **Conflict.** None.
 
@@ -4520,26 +4502,6 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Need.** Controlled saves that vary one enabled axis, one limit, or one rest position at a time and retain all joint and motion lanes. Distinguish the authored owner values from enabled solver limits for combined freedoms.
 
 **Note.** The neutral relation uses the decoded adjacent joint motion with a fixed relation fallback. `assembly.additional-owner-motion-assumed` names the assumption that the added owner-to-motion interpretation remains native. The feature retains each source parameter expression under `parameter:NAME` in its source properties. The native scope retains the counted references, owners, and evaluated values.
-
-### DR-507. Extended version-three Assemble tail reference
-
-**Question.** What constraint or solver role does the additional version-three tail reference select?
-
-**Known.** The extra nonnull reference follows the first tail reference and selects type `074F9459-89C2-4B7D-8AB4-DCE67AE944FE`, version 1. The tail consumes its complete bounded scope. Its two flag bytes and the adjacent joint retain their independent fields. The native alignment retains the extra target and marker offset.
-
-**Need.** Controlled saves that vary the referenced object while preserving the joint, connectors, owner values, and motion record. Establish whether the target changes the joint's enabled constraints or solver membership.
-
-**Note.** The neutral relation uses the decoded joint motion with a fixed fallback. `assembly.extended-tail-assumed` names the assumption that the additional tail reference adds no further neutral constraint. Source parameter expressions remain under `parameter:NAME` in feature source properties. A JointOrigin coordinate system supplied by an extended-tail connector retains its source references and parameter expressions. The connector and origin share their stream, target index, transform, and transform location.
-
-### DR-508. Typed spelling of the extended Assemble tail
-
-**Question.** Does the extra typed tail reference impose a different relation role from its plain spelling?
-
-**Known.** A standard typed scope tail has three 51-byte references with inline type GUIDs. The extended tail adds a fourth reference after the first. A uniform 51-byte width shifts the previous-history word and each later field by 51 bytes. The additional target's inline GUID agrees with its registered type.
-
-**Need.** Controlled saves that preserve the same extended-tail target and joint while changing the reference spelling. Establish the additional reference's type-directed relation role.
-
-**Note.** `assembly.extended-typed-tail-assumed` names the assumption that the added reference uses the common typed spelling and retains the plain spelling's role. `assembly.extended-tail-assumed` separately names the neutral constraint assumption. Both source forms retain their target, marker offset, and source expressions.
 
 ### DR-553. Treatment recipe references with empty preceding face lanes
 

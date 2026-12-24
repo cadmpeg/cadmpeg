@@ -1478,9 +1478,12 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
             .into_iter()
             .chain(guide),
         );
-        let sweep = |stated: Stated| {
+        let sweep = |stated: Stated, inferred: bool| {
             assert_eq!(stated.marked, !guided);
-            assert!(stated.noted(F3dLossCode::FeatureSweepResultModeInferred));
+            assert_eq!(
+                stated.noted(F3dLossCode::FeatureSweepResultModeInferred),
+                inferred
+            );
             let FeatureOperation::Sweep(sweep) = stated.operation else {
                 panic!("expected a sweep")
             };
@@ -1488,7 +1491,7 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
         };
         let stated = document.stated();
         assert!(stated.lost("the target bodies"));
-        let joined = sweep(stated);
+        let joined = sweep(stated, true);
         let SweepSection::Profile(profile) = &joined.section else {
             panic!("expected a profile")
         };
@@ -1509,7 +1512,7 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
         document.records.design_parameter_scopes[0]
             .input_states
             .push(state(1, Vec::new()));
-        let first = sweep(document.stated());
+        let first = sweep(document.stated(), true);
         assert_eq!(first.output.boolean, Some(Boolean::NewBody));
 
         let sheet: cadmpeg_ir::topology::Body =
@@ -1519,7 +1522,10 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
             .unwrap();
         document.records.design_parameter_scopes[0].output_bodies = vec![sheet.id.clone()];
         document.ir.geometry.bodies.push(sheet);
-        assert_eq!(sweep(document.stated()).output.body, Some(BodyForm::Sheet));
+        assert_eq!(
+            sweep(document.stated(), false).output.body,
+            Some(BodyForm::Sheet)
+        );
     }
 }
 

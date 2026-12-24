@@ -2684,6 +2684,7 @@ impl<'a> F3dDecodeSession<'a> {
             &component_inserts,
             &prereqs.design_joint_motions,
             &occurrence_paths,
+            &prereqs.design_component_naming_spaces,
         );
         self.report
             .losses

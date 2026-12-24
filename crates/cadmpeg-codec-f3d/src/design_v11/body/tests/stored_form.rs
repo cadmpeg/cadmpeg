@@ -175,13 +175,25 @@ fn a_solid_flag_over_mixed_or_unusable_bodies_leaves_the_body_form_unstated() {
 }
 
 #[test]
-fn a_sweep_without_a_solid_flag_infers_its_body_form() {
-    let stated = swept(DesignExtrudeOperation::NewBody, None, Made::Sheet);
-    assert_eq!(body(&stated), Some(BodyForm::Sheet));
-    assert!(inferred(&stated).is_some_and(
-        |note| note.ends_with("the body form follows the bodies that the feature makes.")
-    ));
-    let unstated = swept(DesignExtrudeOperation::NewBody, None, Made::Nothing);
-    assert_eq!(body(&unstated), None);
-    assert_eq!(inferred(&unstated), None);
+fn a_sweep_without_a_solid_flag_has_the_body_form_of_the_bodies_that_it_makes() {
+    use DesignExtrudeOperation::{Join, NewBody};
+    for (operation, made, expected) in [
+        (NewBody, Made::Sheet, BodyForm::Sheet),
+        (NewBody, Made::Solid, BodyForm::Solid),
+        (Join, Made::Sheet, BodyForm::Sheet),
+        (Join, Made::Solid, BodyForm::Solid),
+    ] {
+        let stated = swept(operation, None, made);
+        assert_eq!(body(&stated), Some(expected), "{operation:?} {made:?}");
+        assert_eq!(inferred(&stated), None, "{operation:?} {made:?}");
+    }
+    let joined = swept(Join, None, Made::Nothing);
+    assert_eq!(body(&joined), Some(BodyForm::Solid));
+    assert!(inferred(&joined)
+        .is_some_and(|note| note.ends_with("the body form follows the result operation.")));
+    for made in [Made::Nothing, Made::Mixed, Made::General] {
+        let unstated = swept(NewBody, None, made);
+        assert_eq!(body(&unstated), None, "{made:?}");
+        assert_eq!(inferred(&unstated), None, "{made:?}");
+    }
 }
