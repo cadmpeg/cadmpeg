@@ -581,7 +581,7 @@ fn a_member_that_names_another_listed_sketch_withholds_only_its_own_feature() {
         profile_of(13),
         selections::named(
             Anchor::Input,
-            vec![selections::picked(PickTarget::Sketch(sketch.id.clone()))]
+            vec![Picked::new(PickTarget::Sketch(sketch.id.clone()))]
         )
         .unwrap()
     );
