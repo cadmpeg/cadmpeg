@@ -543,7 +543,7 @@ fn writer_round_trips_every_exact_step_pcurve_family(
             .unwrap(),
         ),
         PcurveGeometry::Parabola(
-            cadmpeg_ir::geometry::pcurve::ParabolaPcurve::try_new(
+            cadmpeg_ir::geometry::pcurve::ParabolaPcurve::with_curve_parameter(
                 Point2::new(2.0, 3.0),
                 x_axis,
                 y_axis,

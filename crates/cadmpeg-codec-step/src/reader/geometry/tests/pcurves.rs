@@ -912,3 +912,35 @@ fn free_surface_curve_keeps_its_three_dimensional_basis_reachable() {
     );
     assert_carrier_reachable(result.ir(), "step:data:curve#83");
 }
+
+/// ISO 10303-42 gives the point `C + F(u²x + 2uy)` of a parabola at `u`. A trim
+/// or an edge range counts in that `u`.
+#[test]
+fn a_parabola_pcurve_keeps_the_parameter_of_the_file() {
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
+        "ENDSEC;\nEND-ISO-10303-21;",
+        "#69=PCURVE('',#28,#70);\n#70=DEFINITIONAL_REPRESENTATION('',(#71),#50);\n#71=PARABOLA('',#72,3.);\n#72=AXIS2_PLACEMENT_2D('',#73,#74);\n#73=CARTESIAN_POINT('',(1.,2.));\n#74=DIRECTION('',(0.,1.));\nENDSEC;\nEND-ISO-10303-21;",
+    );
+    let decoded = decode_source(source);
+
+    let pcurve = decoded
+        .ir()
+        .geometry
+        .pcurves
+        .iter()
+        .find(|pcurve| pcurve.id.as_str() == "step:data:pcurve#69")
+        .expect("the parabola");
+    for (u, [x, y]) in [(0.0, [1.0, 2.0]), (0.5, [-2.0, 2.75]), (2.0, [-11.0, 14.0])] {
+        let point = cadmpeg_ir::eval::decode::pcurve_uv(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &pcurve.geometry,
+            u,
+        )
+        .expect("a point of the parabola");
+        assert!(
+            (point.u - x).abs() < EPS_PCURVE_PARAMETERS
+                && (point.v - y).abs() < EPS_PCURVE_PARAMETERS,
+            "{point:?} at {u}, not {x}, {y}"
+        );
+    }
+}

@@ -13,7 +13,7 @@ use cadmpeg_ir::geometry::{
     nurbs::{
         arc::RationalArc, NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3,
     },
-    pcurve::PcurveGeometry,
+    pcurve::{ParabolaPcurve, PcurveGeometry},
     placement, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
 use cadmpeg_ir::math::portable::Portable;
@@ -29,6 +29,8 @@ use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 const EPS_OPERATOR_SIMILARITY: f64 = 2.0e-10;
 const EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E10: f64 = 1.0e-10;
 const EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E12: f64 = 1.0e-12;
+/// The largest relative deviation from the frame that a placement record gives.
+const EPS_CONIC_FRAME: f64 = 1.0e-9;
 
 pub(crate) fn surface_is_supported(surface: &SolvedSurfaceGeometry) -> bool {
     surface.placements().all(states_similarity)
@@ -295,6 +297,16 @@ fn transformation_operator_2d(e: &mut impl StepEmit, transform: Transform2) -> O
     }))
 }
 
+/// The focal distance of the `PARABOLA` record that has the points of
+/// `parabola` at the same parameters. The record has `F(u²x + 2uy)` with `y` a
+/// quarter turn from `x`. `None` for a parabola with another parameter.
+fn step_focal_distance(parabola: &ParabolaPcurve) -> Option<f64> {
+    let (x, y) = (parabola.x_axis(), parabola.y_axis());
+    let half = 0.5 / parabola.focal_distance().get();
+    let gap = (y.u + half * x.v).hypot(y.v - half * x.u);
+    (gap <= EPS_CONIC_FRAME * y.u.hypot(y.v)).then(|| 0.5 * half * x.u.hypot(x.v))
+}
+
 /// Emit a two-dimensional curve for use inside a `PCURVE` representation.
 ///
 /// `Transformed`, `Trimmed` and `Offset` each hold their basis inline in a
@@ -357,13 +369,13 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
         PcurveGeometry::Parabola(parabola_pcurve) => {
             let vertex = parabola_pcurve.vertex();
             let x_axis = parabola_pcurve.x_axis();
-            let focal_distance = parabola_pcurve.focal_distance();
+            let focal_distance = step_focal_distance(parabola_pcurve)?;
             let placement = axis2_placement_2d(e, vertex.get(), x_axis.get())?;
             e.emit_entity("PARABOLA", |out| {
                 out.push_str("'',");
                 push_ref(out, placement);
                 out.push(',');
-                Emitter::push_real(out, focal_distance.get());
+                Emitter::push_real(out, focal_distance);
             })
         }
         PcurveGeometry::Hyperbola(hyperbola_pcurve) => {

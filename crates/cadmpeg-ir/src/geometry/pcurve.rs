@@ -978,6 +978,25 @@ impl ParabolaPcurve {
         })
     }
 
+    /// The parabola `vertex + focal_distance·(t²·x + 2t·y)` for two directions
+    /// of length one. A [`ParabolaCurve`](crate::geometry::analytic::ParabolaCurve)
+    /// has these points at the same `t`. The axes hold the factors that the
+    /// equation of a pcurve does not have.
+    pub fn with_curve_parameter(
+        vertex: Point2,
+        x: Point2,
+        y: Point2,
+        focal_distance: f64,
+    ) -> Result<Self, &'static str> {
+        let speed = 2.0 * focal_distance;
+        Self::try_new(
+            vertex,
+            Point2::new(speed * speed * x.u, speed * speed * x.v),
+            Point2::new(speed * y.u, speed * y.v),
+            focal_distance,
+        )
+    }
+
     /// Return the vertex.
     #[must_use]
     pub const fn vertex(&self) -> &FinitePoint2 {
