@@ -465,3 +465,51 @@ fn sketch_points_tied_to_the_model_name_its_vertex_and_edge() {
     let [vertex, _] = relations(&sketch_on_model("near", "straight", 0.011));
     assert_eq!(vertex["kind"], "native");
 }
+
+#[test]
+fn a_midpoint_of_a_point_and_a_model_edge_stays_native() {
+    for (local, external) in [
+        ("localEntity2", "externalEntity1"),
+        ("localEntity1", "externalEntity2"),
+    ] {
+        let decoded = |midpoint: bool| {
+            let bytes = sketch_on_model("near", "straight", 0.01);
+            crate::test_support::review::decode(&crate::test_support::review::edit(
+                &bytes,
+                |path, response| {
+                    if path.ends_with("features.json") {
+                        let mut operands = vec![
+                            json!({"parameterId":local,"value":"middle"}),
+                            json!({"parameterId":external,"queries":[
+                                {"queryString":"","deterministicIds":["straight"]}]}),
+                        ];
+                        if midpoint {
+                            operands.push(json!({"parameterId":"localMidpoint","value":"corner"}));
+                        }
+                        response["features"][2]["constraints"] = json!([
+                            {"constraintType":"MIDPOINT","entityId":"on-middle","parameters":operands}
+                        ]);
+                    }
+                },
+            ))
+        };
+        for (midpoint, kind) in [(false, "midpoint"), (true, "native")] {
+            let result = decoded(midpoint);
+            let unsupported = result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.to_string() == "onshape/sketch.constraint-not-supported");
+            assert_eq!(unsupported, midpoint, "{:?}", result.report().losses);
+            let wire = crate::test_support::review::wire(&result);
+            let relation = &wire["design"]["sketch_constraints"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"].as_str().unwrap().contains("on-middle"))
+                .unwrap()["relation"];
+            assert_eq!(relation["kind"], kind, "{external}: {relation}");
+            crate::test_support::review::validate(result);
+        }
+    }
+}

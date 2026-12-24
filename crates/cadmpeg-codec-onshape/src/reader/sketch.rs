@@ -1157,8 +1157,9 @@ fn constraint_row(
             }
         }
         "MIDPOINT"
-            if parameter(constraint, "externalEntity1").is_ok()
-                || parameter(constraint, "externalEntity2").is_ok() =>
+            if parameter(constraint, "localMidpoint").is_err()
+                && (parameter(constraint, "externalEntity1").is_ok()
+                    || parameter(constraint, "externalEntity2").is_ok()) =>
         {
             let (external, local) = if parameter(constraint, "externalEntity1").is_ok() {
                 ("externalEntity1", "localEntity2")
