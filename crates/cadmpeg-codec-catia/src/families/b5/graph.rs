@@ -20,6 +20,7 @@ use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, PositiveAngle, PositiveLength, PositiveReal,
 };
 use cadmpeg_ir::topology::{IncreasingParameterInterval, Sense};
+use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::{
     FinitePoint3, FiniteVector, FiniteVector3, OrthonormalFrame3, UnitVector3,
     COINCIDENCE_TOLERANCE,
@@ -5487,12 +5488,9 @@ fn lift_pcurve_endpoints(
                             )
                         }
                     };
-                    rotate_about_axis(
-                        point,
-                        coordinates(*axis_origin),
-                        components(axis_direction),
-                        v / angular_scale.get(),
-                    )
+                    Turn::new(*axis_direction, v / angular_scale.get())
+                        .point(axis_origin.get(), Point3::from(point))
+                        .into()
                 }))
             }
             B5Surface::Nurbs(_) => None,
@@ -5503,26 +5501,6 @@ fn lift_pcurve_endpoints(
             FinitePoint3::new(Point3::from(end))?,
         ])
     })())
-}
-
-fn rotate_about_axis(point: [f64; 3], origin: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
-    let relative = [
-        point[0] - origin[0],
-        point[1] - origin[1],
-        point[2] - origin[2],
-    ];
-    let cross_term = Vector3::from(axis).cross(Vector3::from(relative)).into();
-    let dot = axis[0] * relative[0] + axis[1] * relative[1] + axis[2] * relative[2];
-    add(
-        origin,
-        add(
-            scale(relative, angle.cos()),
-            add(
-                scale(cross_term, angle.sin()),
-                scale(axis, dot * (1.0 - angle.cos())),
-            ),
-        ),
-    )
 }
 
 /// A class-`19` circle or class-`1a` ellipse pcurve: the point at parameter `t`
