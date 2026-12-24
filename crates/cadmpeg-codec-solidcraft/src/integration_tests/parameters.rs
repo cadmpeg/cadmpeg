@@ -173,3 +173,34 @@ fn a_native_function_keeps_its_reference_and_text() {
     );
     assert_eq!(replayed(&bytes, TargetRequest::Inherit), bytes);
 }
+
+#[test]
+fn a_reference_with_no_place_in_the_text_is_stated_as_unplaced() {
+    let mut document = box_document("solidcraft/87");
+    document["params"] = json!([
+        {"name":"Depth", "expr":"10 mm", "unit":"mm", "model":false},
+        {"name":"w", "expr":"hypot(2Depth; 5 mm)", "unit":"mm", "model":false}
+    ]);
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let decoded = SolidcraftCodec
+        .decode(&mut Cursor::new(&bytes), &full())
+        .unwrap();
+    let ParameterDefinition::Expression(Expression::Source {
+        tokens, unplaced, ..
+    }) = &parameter(decoded.ir(), "w").definition
+    else {
+        panic!("hypot has no neutral function");
+    };
+    assert_eq!(
+        tokens,
+        &[ExpressionToken::Text("hypot(2Depth; 5 mm)".to_owned())]
+    );
+    assert_eq!(
+        unplaced,
+        &[ParameterRef {
+            target: RefTarget::Parameter(parameter(decoded.ir(), "Depth").id.clone()),
+            through: None,
+        }]
+    );
+    assert_eq!(replayed(&bytes, TargetRequest::Inherit), bytes);
+}

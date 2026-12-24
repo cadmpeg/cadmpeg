@@ -7,14 +7,13 @@
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
+use cadmpeg_ir::attributes::SourceAttribute;
 use cadmpeg_ir::document::{CadIr, SourceMeta, Topology};
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
-use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::{AnnotationBuilder, StreamName, UnknownRecord};
-use cadmpeg_parasolid::records::node_type::{ATTRIBUTE, FACE, REAL_VALUES};
-use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::records::PrimaryRecords;
+use cadmpeg_parasolid::xt::attribute::{attribute_facts_with_primary, AttributeUnresolved};
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
@@ -28,30 +27,30 @@ use cadmpeg_parasolid::xt::policy::{
     XtProjectionSite,
 };
 use cadmpeg_parasolid::xt::stream::{description_kind, DescriptionKind, TransmitForm};
+use cadmpeg_parasolid::xt::transfer::attribute::{
+    attach_attributes, stream_attributes, StreamAttributes,
+};
 use cadmpeg_parasolid::xt::{XtKind, XtOrigin, XtStream};
 use cadmpeg_parasolid::Carrier;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::loss::IronCadLossCode;
 
 /// Identity format of the entities that the transmit decode mints.
 const BUILDER_FORMAT: &str = "ironcad:";
 
-/// Identifier of the system colour attribute definition.
-const COLOUR: &[u8] = b"SDL/TYSA_COLOUR";
-
-/// Identity prefix of the faces that the transmit decode mints.
-const BUILDER_FACE: &str = "ironcad:brep:face#";
-
-/// The B-rep arenas, loss texts, and given-up parts of one decoded transmit.
+/// The B-rep arenas, attributes, loss texts, and given-up parts of one decoded
+/// transmit.
 #[derive(Debug, Default)]
 pub(crate) struct TransmitGeometry {
     /// Bodies, topology, and carriers in millimetres.
     pub(crate) geometry: Topology,
     /// Records that retain the transmit bytes of untyped carriers.
     pub(crate) unknowns: Vec<UnknownRecord>,
-    /// The text of each withheld or assumed record of the transmit.
-    pub(crate) losses: Vec<String>,
+    /// The attributes of the bodies and of their topology.
+    pub(crate) attributes: Vec<SourceAttribute>,
+    /// The code and the text of the loss of each withheld or assumed record.
+    pub(crate) losses: Vec<(IronCadLossCode, String)>,
     /// The parts of the transmit the decode gives up.
     pub(crate) given_up: Vec<GivenUpPart>,
 }
@@ -94,20 +93,7 @@ pub(crate) fn decode(
         "IronCAD neutral Parasolid transmit",
     )?;
     let name = cadmpeg_ir::stream_name!("ironcad:").with_suffix(stream);
-    let mut decoded = transmit(ctx, &neutral, &name)?;
-    let colours = face_colours(&neutral)?;
-    for face in &mut decoded.geometry.faces {
-        if face.color.is_some() {
-            continue;
-        }
-        face.color = face
-            .id
-            .as_str()
-            .strip_prefix(BUILDER_FACE)
-            .and_then(|index| index.parse::<u32>().ok())
-            .and_then(|index| colours.get(&index).copied());
-    }
-    Ok(decoded)
+    transmit(ctx, &neutral, &name)
 }
 
 /// Decodes the bodies of one neutral-binary transmit (`parasolid.md` §1)
@@ -156,6 +142,8 @@ fn transmit(
         name: name.clone(),
         admitted_entities: 0,
         retained: false,
+        attributes: Vec::new(),
+        unresolved: Vec::new(),
     };
     let mut xt_host = XtHost {
         profiles: PROFILES,
@@ -223,10 +211,18 @@ fn transmit(
         decoded.stats.counts.intersection_rejections,
     ));
     losses.extend(completion_messages(completion));
+    let partial = losses
+        .into_iter()
+        .map(|text| (IronCadLossCode::ParasolidBodyPartial, text));
+    let unresolved = host.unresolved.iter().map(|fact| {
+        let code = IronCadLossCode::ParasolidAttributeUnresolved;
+        (code, fact.message())
+    });
     Ok(TransmitGeometry {
         geometry: decoded.ir.geometry,
         unknowns: decoded.unknowns,
-        losses,
+        attributes: decoded.ir.model.attributes,
+        losses: partial.chain(unresolved).collect(),
         given_up,
     })
 }
@@ -318,6 +314,10 @@ struct TransmitHost {
     admitted_entities: u64,
     /// Whether an unknown record already retains the transmit bytes.
     retained: bool,
+    /// The attribute records of the transmit, until they attach.
+    attributes: Vec<StreamAttributes>,
+    /// The attribute records and fields that do not resolve.
+    unresolved: Vec<AttributeUnresolved>,
 }
 
 impl XtHostHooks for TransmitHost {
@@ -346,8 +346,13 @@ impl XtHostHooks for TransmitHost {
     fn extract_native(
         &mut self,
         _ctx: &DecodeContext<'_>,
-        _parsed: &mut ParsedStreams<'_>,
+        parsed: &mut ParsedStreams<'_>,
     ) -> Result<(), CodecError> {
+        for (index, stream) in parsed.iter() {
+            let facts = attribute_facts_with_primary(stream.source, parsed.primary(index))?;
+            self.attributes
+                .push(stream_attributes(&stream.graph, index, facts));
+        }
         Ok(())
     }
 
@@ -358,10 +363,20 @@ impl XtHostHooks for TransmitHost {
     fn attach_native(
         &mut self,
         _ctx: &DecodeContext<'_>,
-        _ir: &mut CadIr,
-        _annotations: &mut AnnotationBuilder,
+        ir: &mut CadIr,
+        annotations: &mut AnnotationBuilder,
         _unknowns: &mut Vec<UnknownRecord>,
     ) -> Result<(), CodecError> {
+        let unresolved = attach_attributes(
+            ir,
+            annotations,
+            PROFILES,
+            &BTreeMap::from([(0, "s0".to_owned())]),
+            std::mem::take(&mut self.attributes),
+            &BTreeMap::new(),
+        )?;
+        self.unresolved
+            .extend(unresolved.into_iter().map(|(_, fact)| fact));
         Ok(())
     }
 
@@ -393,49 +408,6 @@ impl XtHostHooks for TransmitHost {
     }
 }
 
-/// The colour of each FACE node whose attribute chain holds a
-/// `SDL/TYSA_COLOUR` attribute (`parasolid.md` §6), keyed by node index.
-fn face_colours(neutral: &[u8]) -> Result<BTreeMap<u32, Color>, CodecError> {
-    let Some(primary) = PrimaryRecords::read(neutral)? else {
-        return Ok(BTreeMap::new());
-    };
-    let nodes: BTreeMap<u32, Node<'_>> = primary.nodes().map(|node| (node.index(), node)).collect();
-    let mut colours = BTreeMap::new();
-    for face in nodes.values().filter(|node| node.kind() == FACE) {
-        let mut next = face.pointer("attributes_features");
-        let mut visited = BTreeSet::new();
-        while let Some(index) = next.filter(|index| visited.insert(*index)) {
-            let Some(attribute) = nodes.get(&index).filter(|node| node.kind() == ATTRIBUTE) else {
-                break;
-            };
-            if let Some(colour) = colour(&nodes, attribute) {
-                colours.insert(face.index(), colour);
-                break;
-            }
-            next = attribute.pointer("next");
-        }
-    }
-    Ok(colours)
-}
-
-/// The RGB colour of `attribute` when its definition is the system colour.
-fn colour(nodes: &BTreeMap<u32, Node<'_>>, attribute: &Node<'_>) -> Option<Color> {
-    let definition = nodes.get(&attribute.pointer("definition")?)?;
-    let identifier = nodes.get(&definition.pointer("identifier")?)?;
-    if identifier.chars("string")?.as_slice() != COLOUR {
-        return None;
-    }
-    let field = attribute.pointer_list("fields")?;
-    let values = nodes
-        .get(field.first()?)
-        .filter(|node| node.kind() == REAL_VALUES)?
-        .reals("values")?;
-    let [r, g, b] = values.as_slice() else {
-        return None;
-    };
-    Color::new(*r, *g, *b, 1.0)
-}
-
 /// Moves every identity of `decoded` into the `ironcad` namespace, under
 /// `namespace` when the scene holds more than one part result.
 pub(crate) fn qualify(
@@ -451,10 +423,12 @@ pub(crate) fn qualify(
     let TransmitGeometry {
         geometry,
         unknowns,
+        attributes,
         losses,
         mut given_up,
     } = decoded;
     let geometry = geometry.rewrite_identities(ctx, &mut map)?;
+    let attributes = attributes.rewrite_identities(ctx, &mut map)?;
     let mut unknowns = unknowns.rewrite_identities(ctx, &mut map)?;
     map.finish()?;
     for link in unknowns.iter_mut().flat_map(UnknownRecord::links_mut) {
@@ -471,6 +445,7 @@ pub(crate) fn qualify(
     Ok(TransmitGeometry {
         geometry,
         unknowns,
+        attributes,
         losses,
         given_up,
     })

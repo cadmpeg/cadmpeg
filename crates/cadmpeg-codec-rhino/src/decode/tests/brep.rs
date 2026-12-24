@@ -3,11 +3,12 @@
 use super::super::decode_pcurves;
 use super::ObjectDisplay;
 use super::{
-    append_record_links, brep_free_vertex_indices, face_components, line_nurbs,
-    region_shell_groups_without_records, source_shaped_plane_brep, stage_brep, with_expand_bytes,
-    ArchiveVersion, Body, BodyKind, BrepDraft, BrepTransferInput, BrepTransferKind, CadIr, Curve,
-    CurveGeometry, MillimeterScale, NativeUnknownRecord, PcurveGeometry, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, SourceObjectAssociation, Surface, UnknownId,
+    append_line_payload, append_record_links, brep_free_vertex_indices, child, face_components,
+    line_nurbs, region_shell_groups_without_records, source_shaped_plane_brep, stage_brep,
+    with_expand_bytes, ArchiveVersion, Body, BodyKind, BrepDraft, BrepTransferInput,
+    BrepTransferKind, CadIr, Curve, CurveGeometry, MillimeterScale, NativeUnknownRecord,
+    PcurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SourceObjectAssociation, Surface,
+    UnknownId,
 };
 use crate::loss::RhinoLossCode;
 
@@ -737,6 +738,80 @@ fn brep_mesh_cache_stages_one_tessellation() {
     })
     .expect("mesh cache fits service limits");
     assert_eq!(staged.draft.model().tessellations.len(), 1);
+}
+
+#[test]
+fn a_trim_on_a_revolution_keeps_its_source_angle() {
+    let (mut data, mut raw) = source_shaped_plane_brep();
+    let start = data.len();
+    data.extend(crate::surfaces::tests::valid_revolution_payload(0x20));
+    raw.surfaces.slots = vec![Some(child(crate::surfaces::REV_SURFACE, start..data.len()))];
+    let corners = [[4.0, 6.0], [9.0, 6.0], [4.0, 8.0]];
+    for (index, slot) in raw.c2.slots.iter_mut().enumerate() {
+        let [from, to] = [corners[index], corners[(index + 1) % 3]];
+        let line = append_line_payload(&mut data, [from[0], from[1], 0.0], [to[0], to[1], 0.0], 2);
+        let slot = slot.as_mut().expect("a C2 child");
+        slot.source_range = line.clone();
+        slot.class_data_range = line;
+    }
+    let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate the Brep");
+    let association = SourceObjectAssociation {
+        geometry_role: None,
+        format: cadmpeg_ir::codec_id!("rhino"),
+        object_id: cadmpeg_core::text::NonBlankString::new("revolution-brep".to_string())
+            .expect("nonempty source identity"),
+        instance_path: Vec::new(),
+    };
+    let staged = with_expand_bytes(&data, |expand| {
+        stage_brep(BrepTransferInput {
+            expand,
+            data: &data,
+            archive: ArchiveVersion::V5,
+            writer_version: Some(200_206_180),
+            brep: &brep,
+            key: "revolution",
+            association: &association,
+            display: &ObjectDisplay::default(),
+            scale: MillimeterScale::IDENTITY,
+            mesh_budget: &mut crate::mesh::MeshBudget::new(),
+        })
+    })
+    .expect("stage the Brep");
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.geometry = staged.draft.geometry().clone();
+    let model = cadmpeg_ir::index::ModelIndex::build(&ir);
+    let geometry = &ir.geometry;
+    assert_eq!(geometry.pcurves.len(), 3, "{:?}", staged.warnings);
+    // The profile runs from x = 2 to x = 3 over [6, 8] and turns about the
+    // z direction through (1, 2, 3) from 0.25 to 1.25 over [4, 9].
+    let source_point = |[u, v]: [f64; 2]| {
+        let (sin, cos) = (0.25 + (u - 4.0) / 5.0).sin_cos();
+        let (x, y) = (2.0 + (v - 6.0) / 2.0 - 1.0, -2.0);
+        cadmpeg_ir::math::Point3::new(1.0 + x * cos - y * sin, 2.0 + x * sin + y * cos, 0.0)
+    };
+    for (index, pcurve) in geometry.pcurves.iter().enumerate() {
+        let [from, to] = [corners[index], corners[(index + 1) % 3]];
+        for fraction in [0.0, 0.2, 0.5, 0.9, 1.0] {
+            let uv = cadmpeg_ir::eval::decode::pcurve_uv(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                &pcurve.geometry,
+                fraction,
+            )
+            .expect("pcurve point");
+            let point = cadmpeg_ir::eval::model_surface_point_by_id(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                &model,
+                &geometry.surfaces[0].id,
+                uv.u,
+                uv.v,
+            )
+            .expect("surface point");
+            let source =
+                std::array::from_fn(|axis| from[axis] + fraction * (to[axis] - from[axis]));
+            let gap = point.get().vector_from(source_point(source)).norm();
+            assert!(gap < 1.0e-5, "trim {index} at {fraction}: {gap}");
+        }
+    }
 }
 
 #[test]

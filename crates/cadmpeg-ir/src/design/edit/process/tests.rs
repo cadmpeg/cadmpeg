@@ -285,10 +285,7 @@ fn state_status(document: &CadIr, key: u32) -> EvaluationStatus {
 fn literal(value: f64) -> super::super::Literal {
     super::super::Literal::Number {
         value: real(value),
-        unit: crate::design::units::Unit(vec![crate::design::units::UnitFactor {
-            symbol: crate::design::units::UnitSymbol::Mm,
-            power: std::num::NonZeroI8::new(1).unwrap(),
-        }]),
+        unit: crate::design::units::Unit::from(crate::design::units::UnitSymbol::Mm),
     }
 }
 

@@ -9,9 +9,9 @@ use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm}
 use crate::layout::sketch_typed_compact_member_head as typed_compact;
 use cadmpeg_core::container::ContainerRole;
 
-use super::property_block::PropertyBlock;
 use super::record::{DesignRecord, GivenUpFrame, RecordFrame};
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::property_block::PropertyBlock;
 use crate::bytes::{f64s_at, take_matrix_rows, take_reference, Reference};
 use crate::container::ContainerScan;
 use crate::design::decode::entity_offsets::EntityOffsets;
@@ -4320,6 +4320,7 @@ fn decode_sketch_curve_identities_with_frames(
     let mut unread_members = 0usize;
     let mut open_construction = 0usize;
     let mut unread_fixed = 0usize;
+    let mut other_colour = [0_usize; 2];
     let mut out = Vec::new();
     for frame in frames {
         let payload = &bytes[frame.start..frame.end];
@@ -4440,6 +4441,10 @@ fn decode_sketch_curve_identities_with_frames(
         if !analytic && fixed == Some(true) {
             unread_fixed += 1;
         }
+        if analytic && members.is_some_and(|members| members.fixed && !members.fixed_colour) {
+            let circular = matches!(geometry, Some(SketchCurveGeometry::Arc { .. }));
+            other_colour[usize::from(circular)] += 1;
+        }
         let Some(geometry_offset) = super::record::recover_frame(
             u32::try_from(geometry_offset)
                 .map_err(|_| CodecError::malformed("f3d sketch curve geometry offset exceeds u32")),
@@ -4484,6 +4489,25 @@ fn decode_sketch_curve_identities_with_frames(
         losses.push(F3dLossCode::SketchFixedLineUnprojected.note(format!(
             "{unread_fixed} sketch curve(s) in {scope} store the fixed byte `1` but are neither circular curves nor lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."
         )));
+    }
+    for (code, count, what) in [
+        (
+            F3dLossCode::SketchFixedLineAssumed,
+            other_colour[0],
+            "sketch line(s)",
+        ),
+        (
+            F3dLossCode::SketchFixedArcAssumed,
+            other_colour[1],
+            "circular sketch curve(s)",
+        ),
+    ] {
+        if count != 0 {
+            let scope = ids::native_scope(stream);
+            losses.push(code.note(format!(
+                "{count} {what} in {scope} store the fixed byte `1` and a display colour other than the colour that f3d.md §3.1 gives for a fixed curve; each is read as a fixed curve."
+            )));
+        }
     }
     if open_construction != 0 {
         losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(
@@ -4968,7 +4992,12 @@ enum CurveConstruction {
 struct SketchCurveMembers {
     construction: CurveConstruction,
     fixed: bool,
+    /// Whether the display colour is that of a fixed curve.
+    fixed_colour: bool,
 }
+
+/// The display colour of a fixed curve.
+const FIXED_CURVE_COLOUR: [f32; 3] = [0.0, 0.4, 0.0];
 
 /// The version of the segment's sketch-curve base type, which selects the
 /// layout of the base members of every curve in the segment.
@@ -5091,6 +5120,9 @@ fn sketch_curve_members(
     Some(SketchCurveMembers {
         construction,
         fixed: head[layout.fixed] == 1,
+        fixed_colour: [members_end::RED, members_end::GREEN, members_end::BLUE]
+            .map(|channel| View::f32_le_at(end, channel))
+            == FIXED_CURVE_COLOUR.map(Some),
     })
 }
 

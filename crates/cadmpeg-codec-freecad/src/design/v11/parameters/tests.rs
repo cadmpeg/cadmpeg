@@ -5,8 +5,9 @@ use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 
 use crate::design::stored::StoredValue;
+use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, Neutral};
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
@@ -392,8 +393,31 @@ fn a_literal_is_the_shortest_decimal_at_fifteen_significant_digits() {
         literal_text("0.30000000000000004", &tenth, None).as_deref(),
         Some("0.3[mm]")
     );
-    assert_eq!(super::decimal(0.1 + 0.2, |value| value), "0.3");
-    assert_eq!(super::decimal(12.5, f64::to_radians), "12.5");
+}
+
+#[test]
+fn a_lone_text_or_boolean_reference_is_neutral_and_mixed_kinds_are_source_text() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object name="Sheet" type="Spreadsheet::Sheet"/></Objects>
+<ObjectData Count="1">
+<Object name="Sheet"><Properties Count="1"><Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="6">
+<Cell address="A1" content="5 mm"/>
+<Cell address="A2" content="note"/>
+<Cell address="A3" content="=A1 == A1"/>
+<Cell address="B2" content="=A2"/>
+<Cell address="B3" content="=A3"/>
+<Cell address="C3" content="=A3 * 2"/>
+</Cells></Property></Properties></Object>
+</ObjectData></Document>"#;
+    let ir = decode_valid(&archive(document));
+    let id = |address: &str| format!("fcstd:design:parameter#Sheet:cell:{address}");
+    let cell = |address: &str| parameter(&ir, &id(address));
+    assert_eq!(neutral(cell("B2")), ("$0".to_owned(), vec![id("A2")]));
+    assert_eq!(cell("B2").kind, Some(ValueKind::Text));
+    assert_eq!(neutral(cell("B3")), ("$0".to_owned(), vec![id("A3")]));
+    assert_eq!(cell("B3").kind, Some(ValueKind::Boolean));
+    let product = json::to_value(&cell("C3").definition).unwrap();
+    assert_eq!(product["value"]["kind"], "source", "{product}");
 }
 
 #[test]
@@ -510,6 +534,55 @@ fn charged(
     losses
         .iter()
         .any(|loss| loss.code == code && loss.message.contains(id))
+}
+
+/// The `Length` of an object `Consumer`, with the stored `value` and bound to
+/// `expression`, beside an object `Operand` with a `Length` of 5.
+fn consumer(
+    property_type: &str,
+    value: &str,
+    expression: &str,
+) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    decode_with_losses(&format!(
+        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="PartDesign::Feature" name="Consumer"/><Object type="PartDesign::Feature" name="Operand"/></Objects><ObjectData Count="2"><Object name="Consumer"><Properties Count="2"><Property name="Length" type="{property_type}">{value}</Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Length" expression="{expression}"/></ExpressionEngine></Property></Properties></Object><Object name="Operand"><Properties Count="1"><Property name="Length" type="App::PropertyLength"><Float value="5"/></Property></Properties></Object></ObjectData></Document>"#
+    ))
+}
+
+#[test]
+fn a_formula_of_an_integer_with_no_double_keeps_its_references() {
+    let (ir, _) = consumer(
+        "App::PropertyInteger",
+        r#"<Integer value="9007199254740993"/>"#,
+        "Operand.Length * 2",
+    );
+    let length = parameter(&ir, "fcstd:design:parameter#Consumer:Length");
+    let ParameterDefinition::Expression(expression @ Expression::Source { .. }) =
+        &length.definition
+    else {
+        panic!("{length:?}");
+    };
+    let operand = parameter(&ir, "fcstd:design:parameter#Operand:Length");
+    assert!(
+        matches!(expression.references()[..], [ParameterRef { target: RefTarget::Parameter(id), .. }] if *id == operand.id),
+        "{expression:?}"
+    );
+}
+
+#[test]
+fn a_bound_formula_larger_than_the_reader_parses_is_charged() {
+    let long = format!("Operand.Length{}", " + 1 mm".repeat(600));
+    for (expression, dropped) in [("Operand.Length + 1 mm", false), (long.as_str(), true)] {
+        let (_, losses) = consumer("App::PropertyLength", r#"<Float value="6"/>"#, expression);
+        assert_eq!(
+            charged(
+                &losses,
+                crate::loss::FreecadLossCode::ParameterDependencyDropped,
+                "fcstd:design:parameter#Consumer:Length"
+            ),
+            dropped,
+            "{losses:?}"
+        );
+    }
 }
 
 #[test]

@@ -206,6 +206,127 @@ fn part_member_with_states() -> EditableDecodeResult {
     composed
 }
 
+/// The items with an evaluation, and the messages of the unread states, of an
+/// archive whose member `part.f3d` has a timeline of a PCB item and a later
+/// feature. The component of the item has one scope, whose state follows the
+/// first state of its history. With `held`, that first state holds a body.
+fn member_with_created_component(held: bool) -> (Vec<String>, Vec<String>) {
+    use crate::records::feature::component_item::{DesignComponentItem, COLLECTION_REFERENCE};
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use crate::records::identity::Located;
+    use crate::test_support::reverse_normal::{timeline, STREAM};
+    use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
+
+    let smbh =
+        crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_insert_history_smbh();
+    let history = crate::history_records::framing::HistoryHeaderIndex::read(
+        &smbh,
+        cadmpeg_asm::kernel_header::RefWidth::Eight,
+        0,
+    )
+    .expect("the history reads")
+    .history("FusionAssetName[Active]/Breps.BlobParts/BREP.synthetic.smbh");
+    let first = history
+        .states()
+        .iter()
+        .find(|state| state.state_id == 1)
+        .expect("the first state")
+        .id
+        .clone();
+    let part = crate::test_support::zip_fixture::f3d_with_smbh_and_protein(&smbh);
+    let root = f3d_without_brep("assembly-design", "root.f3d", &[("part.f3d", XREF_ROLE)]);
+    let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("part.f3d", &part)]);
+    let arena = DecodeArena::new();
+    let (ctx, view) =
+        DecodeContext::from_root_bytes(&archive, &arena, &DecodePolicy::default()).unwrap();
+    let session = crate::F3dCodec.open_archive(&ctx, view).unwrap();
+    let mut members = session
+        .members()
+        .iter()
+        .map(|member| session.decode_member(member.id()).unwrap())
+        .collect::<Vec<_>>();
+    let part = members
+        .iter_mut()
+        .find(|member| member.id() == "part.f3d")
+        .unwrap();
+    part.walk.scope_histories.insert(
+        format!("{STREAM}:design-parameter-scope#102"),
+        history.id.clone(),
+    );
+    if held {
+        part.walk.body_states.insert(first);
+    }
+    let decoded = part.decoded.as_mut().unwrap().as_mut().unwrap();
+    let scopes = [(101, 2), (102, 1)].map(|(record, previous)| {
+        let mut scope = DesignParameterScope::empty(
+            &format!("{STREAM}:design-parameter-scope#{record}"),
+            DesignFeatureKind::BaseFeature,
+            record,
+        );
+        scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(2);
+                draft.previous_history_state_id = Some(previous);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        if record == 102 {
+            scope.component_item = Some(DesignComponentItem {
+                item: Located {
+                    value: 50,
+                    offset: 0,
+                },
+                collection: Located {
+                    value: 40,
+                    offset: scope.paired_byte_offset() + u64_from_index(COLLECTION_REFERENCE + 1),
+                },
+            });
+        }
+        scope
+    });
+    let namespace = decoded
+        .ir
+        .native
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
+    namespace
+        .set_arena(&ctx, "design_parameter_scopes", &scopes)
+        .unwrap();
+    namespace
+        .set_arena(&ctx, "design_feature_timelines", &[timeline(&[50, 101])])
+        .unwrap();
+    let composed =
+        EditableDecodeResult::from(session.compose(members, &Default::default()).unwrap());
+    let evaluated = composed
+        .ir()
+        .design
+        .evaluations
+        .iter()
+        .map(|evaluation| evaluation.id.as_str().to_owned())
+        .collect();
+    let unread = composed
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::F3dLossCode::HistoryStateUnread.kind())
+        .map(|loss| loss.message.clone())
+        .collect();
+    (evaluated, unread)
+}
+
+#[test]
+fn a_created_component_of_a_member_whose_first_state_holds_a_body_is_not_placed() {
+    let of_item = |found: &[String]| found.iter().any(|id| id.ends_with("after-50"));
+    let (evaluated, unread) = member_with_created_component(false);
+    assert!(of_item(&evaluated), "{evaluated:?}");
+    assert!(unread.is_empty(), "{unread:#?}");
+    let (evaluated, unread) = member_with_created_component(true);
+    assert!(!of_item(&evaluated), "{evaluated:?}");
+    assert!(
+        unread.iter().any(|message| message.contains("50")),
+        "{unread:#?}"
+    );
+}
+
 #[test]
 fn a_member_scope_keeps_evaluations_when_an_owned_body_has_no_stored_state() {
     let mut composed = part_member_with_states();

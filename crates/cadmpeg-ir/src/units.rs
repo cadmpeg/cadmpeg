@@ -1156,6 +1156,15 @@ impl OrthonormalFrame3 {
             cross.z / length,
         ))
     }
+    /// Turn the frame a quarter turn about its axis: the binormal becomes the
+    /// second direction.
+    #[must_use]
+    pub fn quarter_turn(self) -> Self {
+        Self {
+            axis: self.axis,
+            reference: self.binormal(),
+        }
+    }
     /// Borrow the admitted first direction. A caller that moves it into
     /// another model object keeps the unit-length guarantee and performs no
     /// new admission.

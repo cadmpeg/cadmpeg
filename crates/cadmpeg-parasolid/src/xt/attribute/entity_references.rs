@@ -51,11 +51,11 @@ pub struct EntityReferences {
 impl EntityReferences {
     /// Build the collection from its trailing reference values.
     pub fn new(values: Vec<u32>) -> Result<Self, &'static str> {
-        if !(1..=MAX_TRAILING_REFERENCE_COUNT).contains(&values.len()) {
-            return Err("trailing_references: must contain 1 through 32 references");
+        let refused = "trailing_references: must contain at most 32 references";
+        if values.len() > MAX_TRAILING_REFERENCE_COUNT {
+            return Err(refused);
         }
-        let count = u32::try_from(values.len())
-            .map_err(|_| "trailing_references: must contain 1 through 32 references")?;
+        let count = u32::try_from(values.len()).map_err(|_| refused)?;
         Ok(Self { values, count })
     }
     /// Iterate the field position and reference value pairs.
@@ -104,5 +104,14 @@ mod tests {
             .fields()
             .map(|(position, _)| position.reference_ordinal());
         assert!(positions.eq(5..=36));
+    }
+
+    #[test]
+    fn a_record_holds_no_through_32_trailing_references() {
+        for count in [0, 1, 32] {
+            let references = EntityReferences::new(vec![10; count]).unwrap();
+            assert_eq!(references.values().len(), count);
+        }
+        assert!(EntityReferences::new(vec![10; 33]).is_err());
     }
 }

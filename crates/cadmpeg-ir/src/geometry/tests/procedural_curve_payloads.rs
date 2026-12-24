@@ -267,8 +267,14 @@ fn silhouette_admission_requires_a_nondegenerate_light_direction_and_finite_draf
     };
     let cast_surface = SurfaceId::mint("synthetic:test:surface#cast").unwrap();
     let silhouette = |kind, light_direction| {
-        SilhouetteCurveConstruction::try_new(context(), kind, cast_surface.clone(), light_direction)
-            .map(ProceduralCurveDefinition::Silhouette)
+        SilhouetteCurveConstruction::try_new(
+            context(),
+            kind,
+            cast_surface.clone(),
+            light_direction,
+            None,
+        )
+        .map(ProceduralCurveDefinition::Silhouette)
     };
     let valid = silhouette(
         SilhouetteKind::Taper {
