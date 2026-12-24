@@ -73,8 +73,8 @@ impl ScopeRecords {
     }
 }
 
-/// An operand group, its identity wrapper, its item-tail companion and its
-/// record-timestamp table.
+/// An operand group, its identity wrapper, and the two records after it: its
+/// record-timestamp table and its item-tail companion.
 #[derive(Clone, Debug)]
 pub(in crate::writer::generate::design) struct GroupRecords {
     pub(in crate::writer::generate::design) record: u32,
@@ -90,15 +90,15 @@ impl GroupRecords {
     ) -> Result<Self, CodecError> {
         Ok(Self {
             record: take(types::OPERAND_GROUP)?,
-            wrapper: take(types::PLACEMENT_TRACKING_FLAG)?,
-            companion: take(types::ITEM_TAIL_COMPANION)?,
             stamps: take(types::RECORD_TIMESTAMPS)?,
+            companion: take(types::ITEM_TAIL_COMPANION)?,
+            wrapper: take(types::PLACEMENT_TRACKING_FLAG)?,
         })
     }
 }
 
-/// The start record, its selection identity, its item-tail companion and
-/// its record-timestamp table.
+/// The start record, its selection identity, and the two records after it:
+/// its record-timestamp table and its item-tail companion.
 #[derive(Clone, Debug)]
 pub(in crate::writer::generate::design) struct StartRecords {
     pub(in crate::writer::generate::design) record: u32,
@@ -115,9 +115,9 @@ impl StartRecords {
     ) -> Result<Self, CodecError> {
         Ok(Self {
             record: take(row)?,
-            identity: take(types::SELECTION_IDENTITY)?,
-            companion: take(types::ITEM_TAIL_COMPANION)?,
             stamps: take(types::RECORD_TIMESTAMPS)?,
+            companion: take(types::ITEM_TAIL_COMPANION)?,
+            identity: take(types::SELECTION_IDENTITY)?,
         })
     }
 }

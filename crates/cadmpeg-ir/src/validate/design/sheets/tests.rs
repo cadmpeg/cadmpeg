@@ -52,6 +52,7 @@ fn selection<O: crate::design::selection::MemberOrder>(index: u32) -> Selection<
 fn sheet(kind: SheetMetalKind) -> FeatureOperation {
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }))
