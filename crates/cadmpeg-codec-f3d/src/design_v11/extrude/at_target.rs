@@ -13,15 +13,17 @@ use super::super::body::Source;
 use crate::design::decode::scopes::extrude::place_words::settles_target_words;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignExtrudeScope;
+use crate::records::topology::construction::DesignConstructionOperandGroup;
 
 const NEAREST: u32 = 1;
 const FARTHEST: u32 = 2;
 
 /// State for each target of `span` whether its side ends at the farthest place.
-/// The side `last` ends the span.
+/// The side `last` ends the span, and the sides `at_body` end at a body.
 pub(super) fn state(
     stored: &DesignExtrudeScope,
     last: usize,
+    at_body: [bool; 2],
     span: &mut Option<Span<Length>>,
     source: &Source<'_>,
     losses: &mut Vec<LossNote>,
@@ -41,15 +43,15 @@ pub(super) fn state(
     let settled = settles_target_words(prologue, source.scope.has_typed_references());
     let mut assumed = Vec::new();
     for (side, limit, word, known) in [
-        ("first", first, words.first, &[NEAREST, FARTHEST][..]),
-        ("second", second, words.second, &[NEAREST][..]),
+        ("first", first, words.first, !at_body[0]),
+        ("second", second, words.second, false),
     ] {
         let (Limit::ToGeometry { target, far, .. }, Some(word)) = (&mut **limit, word) else {
             continue;
         };
         let farthest = word == FARTHEST;
         *far = Some(Dimension::Literal(farthest));
-        let stated = settled && known.contains(&word);
+        let stated = settled && known && matches!(word, NEAREST | FARTHEST);
         if !stated && !is_one_plane(target) {
             let place = if farthest { "farthest" } else { "nearest" };
             assumed.push(format!(
@@ -64,6 +66,21 @@ pub(super) fn state(
             assumed.join(" and ")
         )));
     }
+}
+
+/// Whether a member of the target `group` is a whole-body recipe.
+pub(super) fn names_a_body(
+    group: Option<&DesignConstructionOperandGroup>,
+    source: &Source<'_>,
+) -> bool {
+    group.is_some_and(|group| {
+        group.members().iter().any(|member| {
+            source
+                .read
+                .body_recipe(source.scope, member.value)
+                .is_some()
+        })
+    })
 }
 
 /// Whether `target` is one plane face. The profile meets it at one place.

@@ -3,6 +3,7 @@
 
 use super::direction_to_target::with_plane;
 use super::*;
+use crate::design_v11::hole::tests::body_recipe;
 use crate::records::feature::extrude::DesignExtrudeTargetWords;
 
 const ASSUMED: F3dLossCode = F3dLossCode::FeatureExtrudeTargetWordAssumed;
@@ -42,15 +43,15 @@ fn the_target_word_selects_the_nearest_or_the_farthest_place() {
 }
 
 #[test]
-fn each_side_has_its_own_place() {
-    for (first, second, assumed) in [(1, 1, false), (2, 1, false), (1, 2, true)] {
+fn each_side_has_its_own_place_and_the_second_is_assumed() {
+    for (first, second) in [(1, 1), (2, 1), (1, 2)] {
         let targets = [end(1, 120, 121), end(2, 130, 131)];
         let document = document(to(DesignExtrudeExtent::TwoSidedToFaces)).groups(targets);
         let stated = worded(document, Some(first), Some(second));
         let (start, end) = limits(&stated);
         assert_eq!(far(start), Some(second == 2));
         assert_eq!(far(end), Some(first == 2));
-        assert_eq!(charged(&stated, ASSUMED), assumed, "{first} {second}");
+        assert!(charged(&stated, ASSUMED), "{first} {second}");
     }
 }
 
@@ -75,6 +76,22 @@ fn a_distance_side_leaves_the_word_to_the_target_side() {
     let (start, end) = limits(&stated);
     assert_eq!(far(start), Some(false));
     assert_eq!(end, &Limit::Amount(parameter(0)));
+    assert!(charged(&stated, ASSUMED));
+}
+
+#[test]
+fn the_place_in_a_body_target_is_assumed() {
+    for (word, farthest) in [(1, false), (2, true)] {
+        let mut document =
+            document(to(DesignExtrudeExtent::OneSidedToFace)).groups([end(1, 120, 121)]);
+        document
+            .records
+            .design_body_recipe_operands
+            .push(body_recipe(121, 1, &[1]));
+        let stated = worded(document, Some(word), None);
+        assert_eq!(far(limits(&stated).1), Some(farthest), "{word}");
+        assert!(charged(&stated, ASSUMED), "{word}");
+    }
 }
 
 #[test]
