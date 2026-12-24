@@ -36,11 +36,7 @@ pub(crate) fn decode(
     ));
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
     let mut fidelity = SourceFidelity::new(Sha256Digest::digest(root.window()));
-    body.losses.extend(
-        snapshot.deviations().map(|deviation| {
-            SolidEdgeLossCode::ContainerNoncanonical.note(deviation.description())
-        }),
-    );
+    body.losses.extend(container::deviation_losses(&snapshot));
     let mut stored_bodies = brep::StoredBodies::default();
     let mut design_bodies = Vec::new();
     let mut stored_resolutions = std::collections::BTreeMap::new();

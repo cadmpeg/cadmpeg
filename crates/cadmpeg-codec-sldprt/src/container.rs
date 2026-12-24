@@ -11,9 +11,7 @@ use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, Ve
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_container::compound::{
-    CompoundDeviation, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot,
-};
+use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSnapshot};
 use cadmpeg_container::compression::{
     explode_dcl_owned, inflate_deflate_owned, inflate_zlib_member_owned,
 };
@@ -900,22 +898,10 @@ fn compound_streams_with_workers(
     max_workers: usize,
 ) -> Result<CompoundStreams, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
-    let mut compound = CompoundStreams::default();
-    for deviation in snapshot.deviations() {
-        let stream = deviation
-            .stream()
-            .and_then(|id| snapshot.stream_by_id(id))
-            .map(cadmpeg_container::compound::CompoundStreamEntry::path);
-        match (deviation, stream) {
-            (CompoundDeviation::StreamChainBroken(_), _) => {}
-            (_, Some(path)) => compound
-                .noncanonical
-                .push(format!("{path}: {}", deviation.description())),
-            (_, None) => compound
-                .noncanonical
-                .push(deviation.description().to_owned()),
-        }
-    }
+    let mut compound = CompoundStreams {
+        noncanonical: snapshot.deviation_notes(|_| true).collect(),
+        ..CompoundStreams::default()
+    };
     let stream_entries: Vec<_> = snapshot
         .entries()
         .iter()

@@ -158,6 +158,9 @@ cadmpeg_ir::loss_codes! {
     OffsetStoreControlUntyped => ("container.offset-store-control-untyped", Warning, RecordNotTyped),
     /// A named container stream is retained byte-exact without typed fields.
     ContainerStreamOpaque => ("container.stream-opaque", Info, RecordNotTyped),
+    /// The compound file of a legacy part uses an admitted noncanonical encoding,
+    /// or the chain of a stream other than the part cannot be followed.
+    ContainerNoncanonical => ("container.noncanonical", Warning, NoncanonicalSourceSyntax),
     /// A classified non-Parasolid stream was not transferred.
     NonParasolidStreamOmitted => ("stream.non-parasolid-omitted", Info, PassthroughRecordOmitted),
     /// Assembly `.prt` has no inline geometry; children live in external parts.
@@ -263,10 +266,11 @@ cadmpeg_ir::loss_codes! {
 
 impl NxLossCode {
     /// The strict floor `siemens_nx.md` §10 states: a `res_linear` that breaks
-    /// the rule of `parasolid.md` §4 pins Warning.
+    /// the rule of `parasolid.md` §4, and a compound file that breaks the rules
+    /// of its format, pin Warning.
     const fn strict_floor(self) -> Option<Severity> {
         match self {
-            Self::BodyResolutionInvalid => Some(Severity::Warning),
+            Self::BodyResolutionInvalid | Self::ContainerNoncanonical => Some(Severity::Warning),
             _ => None,
         }
     }
@@ -724,6 +728,7 @@ mod tests {
                 "sketch.native-semantics",
                 "container.offset-store-control-untyped",
                 "container.stream-opaque",
+                "container.noncanonical",
                 "stream.non-parasolid-omitted",
                 "assembly.components-external",
                 "assembly.occurrences-unresolved",
