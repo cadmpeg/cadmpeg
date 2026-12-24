@@ -305,7 +305,9 @@ pub(super) fn remaining(ir: &CadIr) -> BTreeMap<String, usize> {
         .filter_map(|root| ir.design.containers.iter().find(|row| row.id() == root))
         .flat_map(|container| match container {
             Container::Unordered { members, .. } => members.iter(),
-            other @ Container::Ordered { .. } => panic!("a group of joints, found {other:?}"),
+            other @ (Container::Ordered { .. } | Container::Unstated { .. }) => {
+                panic!("a group of joints, found {other:?}")
+            }
         })
         .filter_map(|member| match member {
             Member::Feature(id) => ir.design.features.iter().find(|row| row.id == *id),
