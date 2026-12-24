@@ -2,6 +2,7 @@
 //! The components that the termination groups of an Extrude name
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
 use cadmpeg_core::container::ContainerRole;
@@ -66,10 +67,11 @@ pub(crate) fn read(
         let Some(stream) = native_stream(&group.id) else {
             continue;
         };
-        if !readers.contains_key(stream) {
-            readers.insert(stream, Reader::open(scan, stream)?);
-        }
-        let Some(Some(reader)) = readers.get(stream) else {
+        let reader = match readers.entry(stream) {
+            Entry::Occupied(held) => held.into_mut(),
+            Entry::Vacant(slot) => slot.insert(Reader::open(scan, stream)?),
+        };
+        let Some(reader) = reader else {
             continue;
         };
         let scope = group.scope_record_index;

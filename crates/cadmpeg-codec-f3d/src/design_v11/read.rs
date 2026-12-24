@@ -1667,7 +1667,7 @@ impl<'a> Read<'a> {
                         configuration: None,
                     },
                     own,
-                    target: Some(target.path).filter(|path| !path.0.is_empty()),
+                    target: (!target.path.0.is_empty()).then_some(target.path),
                 },
             })
         };

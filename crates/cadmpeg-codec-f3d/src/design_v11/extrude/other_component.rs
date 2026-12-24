@@ -62,10 +62,8 @@ pub(super) fn state(
         cadmpeg_ir::codec_name!("f3d:Side2TargetPlacement"),
     ][side]
         .clone();
-    if let Some(frame) = Some(picked)
-        .filter(Transform::is_proper_rigid)
-        .and_then(frame)
-    {
+    let frame = picked.is_proper_rigid().then(|| frame(picked)).flatten();
+    if let Some(frame) = frame {
         native_options.insert(key, NativeOption::Frame(frame));
     }
     source
