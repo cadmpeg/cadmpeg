@@ -573,7 +573,9 @@ fn read_displaced(
     });
     let records = IndexedRecordOffsets::build(&bytes);
     let scope = scope_over(&members);
-    let types = types.into_iter().collect::<crate::design::decode::meta::StreamTypes<'_>>();
+    let types = types
+        .into_iter()
+        .collect::<crate::design::decode::meta::StreamTypes<'_>>();
     let source = View::over_retained(&bytes);
     let relationship = read(source, &records, &scope, &types)?;
     let losses = pose_losses(source, &records, &scope, &types, &relationship);
