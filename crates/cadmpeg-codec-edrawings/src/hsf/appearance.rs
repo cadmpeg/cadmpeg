@@ -224,14 +224,27 @@ struct Emitter {
     admitted: u64,
 }
 
-/// Decoded face plane and boundary loops for matching shell triangles.
+/// Decoded face plane, 3D bounding box, and boundary loops for matching shell triangles.
 struct FaceGeom {
+    ir_index: usize,
     id: FaceId,
     origin: [f64; 3],
     normal: [f64; 3],
     u_axis: [f64; 3],
     v_axis: [f64; 3],
+    bbox_min: [f64; 3],
+    bbox_max: [f64; 3],
     loops: Vec<Vec<[f64; 2]>>,
+}
+
+/// Precomputed topology index so multi-body face matching stays linear.
+struct GeometryIndex {
+    body_faces: BTreeMap<String, Vec<usize>>,
+    face_loops: BTreeMap<String, Vec<usize>>,
+    vertices: BTreeMap<String, [f64; 3]>,
+    edges: BTreeMap<String, (String, String)>,
+    coedges: BTreeMap<String, (String, cadmpeg_ir::topology::Sense)>,
+    surfaces: BTreeMap<String, ([f64; 3], [f64; 3])>,
 }
 
 /// One texture reference ready to attach to an appearance.
@@ -275,6 +288,14 @@ pub(super) fn apply(
 
     // Track resolved body appearance per library body index so occurrence
     // bindings know whether an override actually differs from the body.
+    let body_indices: BTreeMap<String, usize> = ir
+        .geometry
+        .bodies
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.id.as_str().to_owned(), i))
+        .collect();
+    let mut geom_index: Option<GeometryIndex> = None;
     let mut body_resolved: BTreeMap<usize, ResolvedAppearance> = BTreeMap::new();
     let mut body_has_diff_subs: BTreeMap<usize, bool> = BTreeMap::new();
     let mut reduced_sub_faces = 0_usize;
@@ -319,13 +340,10 @@ pub(super) fn apply(
             body_layers,
             body_tex.iter().map(|t| t.texture_ref.clone()).collect(),
         );
-        if let Some(body) = ir
-            .geometry
-            .bodies
-            .iter_mut()
-            .find(|b| b.id == build.body_id)
-        {
-            body.color = resolved_body.base_color;
+        if let Some(&bi) = body_indices.get(build.body_id.as_str()) {
+            if let Some(body) = ir.geometry.bodies.get_mut(bi) {
+                body.color = resolved_body.base_color;
+            }
         }
         if resolved_body.base_color.is_some()
             || resolved_body.name.is_some()
@@ -398,6 +416,9 @@ pub(super) fn apply(
             .any(|(_, res, _)| res.base_color != resolved_body.base_color);
 
         if needs_face_or_mesh_colours || needs_mesh_textures {
+            if needs_face_or_mesh_colours && geom_index.is_none() {
+                geom_index = Some(GeometryIndex::build(ir));
+            }
             let details = BodyDetails {
                 tree: inputs.tree,
                 build,
@@ -406,6 +427,7 @@ pub(super) fn apply(
                 subs: &sub_resolved,
                 assign_colours: needs_face_or_mesh_colours,
                 assign_textures: needs_mesh_textures,
+                geom_index: geom_index.as_ref(),
             };
             let (reduced, mesh) = apply_body_details(ctx, &details, ir, &mut emitter)?;
             if reduced > 0 {
@@ -1556,6 +1578,7 @@ struct BodyDetails<'a, 't> {
     subs: &'t [(&'t SubSegmentInfo, ResolvedAppearance, Vec<ResolvedTexture>)],
     assign_colours: bool,
     assign_textures: bool,
+    geom_index: Option<&'t GeometryIndex>,
 }
 
 /// Applies sub-segment colours (to faces when unambiguous, else to a display
@@ -1574,6 +1597,7 @@ fn apply_body_details(
         subs,
         assign_colours,
         assign_textures,
+        geom_index,
     } = *details;
     let default_tex = body_tex.first().map(|t| t.asset_id.clone());
 
@@ -1639,7 +1663,10 @@ fn apply_body_details(
         if triangles.is_empty() {
             return Ok((failed_sub_slots.max(1), None));
         }
-        let faces = collect_body_faces(ir, &build.body_id);
+        let faces = match geom_index {
+            Some(gidx) => collect_body_faces(ir, gidx, &build.body_id),
+            None => Vec::new(),
+        };
         match match_colours_to_faces(&faces, &positions, &triangles, &tri_colours) {
             Some(face_colours) if failed_sub_slots == 0 => {
                 // Bind matched faces directly to their sub-segment appearance.
@@ -1649,11 +1676,11 @@ fn apply_body_details(
                         by_sub_colour.entry(colour_key(c)).or_insert(res);
                     }
                 }
-                for (face_id, colour) in face_colours {
+                for (ir_index, face_id, colour) in face_colours {
                     if Some(colour) == body_app.base_color {
                         continue;
                     }
-                    if let Some(face) = ir.geometry.faces.iter_mut().find(|f| f.id == face_id) {
+                    if let Some(face) = ir.geometry.faces.get_mut(ir_index) {
                         face.color = Some(colour);
                     }
                     if let Some(resolved) = by_sub_colour.get(&colour_key(colour)) {
@@ -1760,111 +1787,163 @@ fn apply_body_details(
     Ok((reduced, Some(tess)))
 }
 
-fn collect_body_faces(ir: &CadIr, body_id: &BodyId) -> Vec<FaceGeom> {
-    let regions: BTreeSet<&str> = ir
-        .geometry
-        .regions
-        .iter()
-        .filter(|r| &r.body == body_id)
-        .map(|r| r.id.as_str())
-        .collect();
-    let shells: BTreeSet<&str> = ir
-        .geometry
-        .shells
-        .iter()
-        .filter(|s| regions.contains(s.region.as_str()))
-        .map(|s| s.id.as_str())
-        .collect();
-    let points: BTreeMap<&str, [f64; 3]> = ir
-        .geometry
-        .points
-        .iter()
-        .map(|p| {
-            let v = p.position().get();
-            (p.id.as_str(), [v.x, v.y, v.z])
-        })
-        .collect();
-    let vertices: BTreeMap<&str, [f64; 3]> = ir
-        .geometry
-        .vertices
-        .iter()
-        .filter_map(|v| Some((v.id.as_str(), *points.get(v.point.as_str())?)))
-        .collect();
-    let edges: BTreeMap<&str, (&str, &str)> = ir
-        .geometry
-        .edges
-        .iter()
-        .filter_map(|e| {
-            let ends = e.ends.as_ref()?;
-            Some((e.id.as_str(), (ends.start.as_str(), ends.end.as_str())))
-        })
-        .collect();
-    let coedges: BTreeMap<&str, (&str, cadmpeg_ir::topology::Sense)> = ir
-        .geometry
-        .coedges
-        .iter()
-        .map(|c| (c.id.as_str(), (c.edge.as_str(), c.sense)))
-        .collect();
-    let surfaces: BTreeMap<&str, ([f64; 3], [f64; 3])> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .filter_map(|s| match &s.geometry {
-            SurfaceGeometry::Solved(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(plane)) => {
-                let o = plane.origin().get();
-                let n = *plane.frame().axis().as_raw();
-                Some((s.id.as_str(), ([o.x, o.y, o.z], [n.x, n.y, n.z])))
+impl GeometryIndex {
+    fn build(ir: &CadIr) -> Self {
+        let region_to_body: BTreeMap<&str, &str> = ir
+            .geometry
+            .regions
+            .iter()
+            .map(|r| (r.id.as_str(), r.body.as_str()))
+            .collect();
+        let shell_to_body: BTreeMap<&str, &str> = ir
+            .geometry
+            .shells
+            .iter()
+            .filter_map(|s| Some((s.id.as_str(), *region_to_body.get(s.region.as_str())?)))
+            .collect();
+        let mut body_faces: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (fi, face) in ir.geometry.faces.iter().enumerate() {
+            if let Some(&body_id) = shell_to_body.get(face.shell.as_str()) {
+                body_faces.entry(body_id.to_owned()).or_default().push(fi);
             }
-            _ => None,
-        })
-        .collect();
+        }
+        let mut face_loops: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (li, loop_rec) in ir.geometry.loops.iter().enumerate() {
+            face_loops
+                .entry(loop_rec.face.as_str().to_owned())
+                .or_default()
+                .push(li);
+        }
+        let points: BTreeMap<String, [f64; 3]> = ir
+            .geometry
+            .points
+            .iter()
+            .map(|p| {
+                let v = p.position().get();
+                (p.id.as_str().to_owned(), [v.x, v.y, v.z])
+            })
+            .collect();
+        let vertices: BTreeMap<String, [f64; 3]> = ir
+            .geometry
+            .vertices
+            .iter()
+            .filter_map(|v| Some((v.id.as_str().to_owned(), *points.get(v.point.as_str())?)))
+            .collect();
+        let edges: BTreeMap<String, (String, String)> = ir
+            .geometry
+            .edges
+            .iter()
+            .filter_map(|e| {
+                let ends = e.ends.as_ref()?;
+                Some((
+                    e.id.as_str().to_owned(),
+                    (ends.start.as_str().to_owned(), ends.end.as_str().to_owned()),
+                ))
+            })
+            .collect();
+        let coedges: BTreeMap<String, (String, cadmpeg_ir::topology::Sense)> = ir
+            .geometry
+            .coedges
+            .iter()
+            .map(|c| {
+                (
+                    c.id.as_str().to_owned(),
+                    (c.edge.as_str().to_owned(), c.sense),
+                )
+            })
+            .collect();
+        let surfaces: BTreeMap<String, ([f64; 3], [f64; 3])> = ir
+            .geometry
+            .surfaces
+            .iter()
+            .filter_map(|s| match &s.geometry {
+                SurfaceGeometry::Solved(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
+                    plane,
+                )) => {
+                    let o = plane.origin().get();
+                    let n = *plane.frame().axis().as_raw();
+                    Some((s.id.as_str().to_owned(), ([o.x, o.y, o.z], [n.x, n.y, n.z])))
+                }
+                _ => None,
+            })
+            .collect();
+        Self {
+            body_faces,
+            face_loops,
+            vertices,
+            edges,
+            coedges,
+            surfaces,
+        }
+    }
+}
 
-    let mut out = Vec::new();
-    for face in ir
-        .geometry
-        .faces
-        .iter()
-        .filter(|f| shells.contains(f.shell.as_str()))
-    {
-        let Some(&(origin, normal)) = surfaces.get(face.surface.as_str()) else {
+fn collect_body_faces(ir: &CadIr, gidx: &GeometryIndex, body_id: &BodyId) -> Vec<FaceGeom> {
+    let Some(indices) = gidx.body_faces.get(body_id.as_str()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(indices.len());
+    for &ir_index in indices {
+        let Some(face) = ir.geometry.faces.get(ir_index) else {
+            continue;
+        };
+        let Some(&(origin, normal)) = gidx.surfaces.get(face.surface.as_str()) else {
             continue;
         };
         let (u_axis, v_axis) = plane_basis(normal);
+        let mut bbox_min = [f64::INFINITY; 3];
+        let mut bbox_max = [f64::NEG_INFINITY; 3];
         let mut loops = Vec::new();
-        for loop_rec in ir.geometry.loops.iter().filter(|l| l.face == face.id) {
-            let LoopBoundary::Ring(ring) = &loop_rec.boundary else {
-                continue;
-            };
-            let mut poly = Vec::new();
-            for coedge_id in ring.coedges() {
-                let Some(&(edge_id, sense)) = coedges.get(coedge_id.as_str()) else {
+        if let Some(loop_indices) = gidx.face_loops.get(face.id.as_str()) {
+            for &li in loop_indices {
+                let Some(loop_rec) = ir.geometry.loops.get(li) else {
                     continue;
                 };
-                let Some(&(start_v, end_v)) = edges.get(edge_id) else {
+                let LoopBoundary::Ring(ring) = &loop_rec.boundary else {
                     continue;
                 };
-                let vid = match sense {
-                    cadmpeg_ir::topology::Sense::Forward => start_v,
-                    cadmpeg_ir::topology::Sense::Reversed => end_v,
-                };
-                if let Some(&pt) = vertices.get(vid) {
-                    let rel = [pt[0] - origin[0], pt[1] - origin[1], pt[2] - origin[2]];
-                    poly.push([dot(rel, u_axis), dot(rel, v_axis)]);
+                let mut poly = Vec::new();
+                for coedge_id in ring.coedges() {
+                    let Some((edge_id, sense)) = gidx.coedges.get(coedge_id.as_str()) else {
+                        continue;
+                    };
+                    let Some((start_v, end_v)) = gidx.edges.get(edge_id.as_str()) else {
+                        continue;
+                    };
+                    let vid = match sense {
+                        cadmpeg_ir::topology::Sense::Forward => start_v,
+                        cadmpeg_ir::topology::Sense::Reversed => end_v,
+                    };
+                    if let Some(&pt) = gidx.vertices.get(vid.as_str()) {
+                        for k in 0..3 {
+                            bbox_min[k] = bbox_min[k].min(pt[k]);
+                            bbox_max[k] = bbox_max[k].max(pt[k]);
+                        }
+                        let rel = [pt[0] - origin[0], pt[1] - origin[1], pt[2] - origin[2]];
+                        poly.push([dot(rel, u_axis), dot(rel, v_axis)]);
+                    }
+                }
+                if poly.len() >= 3 {
+                    loops.push(poly);
                 }
             }
-            if poly.len() >= 3 {
-                loops.push(poly);
-            }
+        }
+        if loops.is_empty() {
+            continue;
         }
         out.push(FaceGeom {
+            ir_index,
             id: face.id.clone(),
             origin,
             normal,
             u_axis,
             v_axis,
+            bbox_min: bbox_min.map(|v| v - FACE_PLANE_TOL_MM),
+            bbox_max: bbox_max.map(|v| v + FACE_PLANE_TOL_MM),
             loops,
         });
     }
+    out.sort_by(|a, b| a.bbox_min[0].total_cmp(&b.bbox_min[0]));
     out
 }
 
@@ -1875,7 +1954,13 @@ fn match_colours_to_faces(
     positions: &[Point3],
     triangles: &[[u32; 3]],
     tri_colours: &[Option<Color>],
-) -> Option<Vec<(FaceId, Color)>> {
+) -> Option<Vec<(usize, FaceId, Color)>> {
+    let mut prefix_max_x = Vec::with_capacity(faces.len());
+    let mut running = f64::NEG_INFINITY;
+    for face in faces {
+        running = running.max(face.bbox_max[0]);
+        prefix_max_x.push(running);
+    }
     let mut assigned: Vec<Option<Color>> = vec![None; faces.len()];
     for (tri, colour) in triangles.iter().zip(tri_colours) {
         let Some(colour) = *colour else {
@@ -1901,8 +1986,21 @@ fn match_colours_to_faces(
             continue;
         }
         let tri_n = [n_raw[0] / n_len, n_raw[1] / n_len, n_raw[2] / n_len];
+        let upper = faces.partition_point(|f| f.bbox_min[0] <= c[0]);
         let mut matched = None;
-        for (fi, face) in faces.iter().enumerate() {
+        for fi in (0..upper).rev() {
+            if prefix_max_x[fi] < c[0] {
+                break;
+            }
+            let face = &faces[fi];
+            if c[0] > face.bbox_max[0]
+                || c[1] < face.bbox_min[1]
+                || c[1] > face.bbox_max[1]
+                || c[2] < face.bbox_min[2]
+                || c[2] > face.bbox_max[2]
+            {
+                continue;
+            }
             if dot(tri_n, face.normal).abs() < FACE_NORMAL_COS {
                 continue;
             }
@@ -1936,7 +2034,7 @@ fn match_colours_to_faces(
         faces
             .iter()
             .zip(assigned)
-            .filter_map(|(f, c)| Some((f.id.clone(), c?)))
+            .filter_map(|(f, c)| Some((f.ir_index, f.id.clone(), c?)))
             .collect(),
     )
 }
