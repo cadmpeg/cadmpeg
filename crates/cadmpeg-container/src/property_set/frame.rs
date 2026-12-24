@@ -299,7 +299,7 @@ pub enum NamePadding {
 /// The entries of a dictionary: a property identifier and its name.
 ///
 /// The iteration ends with the first entry that does not read.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub struct Dictionary<'a> {
     cursor: View<'a>,
     code_page: u16,

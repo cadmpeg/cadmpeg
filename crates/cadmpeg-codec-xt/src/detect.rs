@@ -69,7 +69,7 @@ pub(crate) fn preamble_metadata(
             ordinal += 1;
             name = format!("{key}#{ordinal}");
         }
-        insert_text(&mut attributes, name, entry.value, &mut losses);
+        insert_text(&mut attributes, &name, entry.value, &mut losses);
     }
     (attributes, losses)
 }
@@ -78,7 +78,7 @@ pub(crate) fn preamble_metadata(
 /// what the attribute does not keep of it.
 pub(crate) fn insert_text(
     attributes: &mut BTreeMap<String, String>,
-    name: String,
+    name: &str,
     stored: &[u8],
     losses: &mut Vec<LossNote>,
 ) {
@@ -89,7 +89,7 @@ pub(crate) fn insert_text(
              byte sequence that does not decode"
         )));
     }
-    if cadmpeg_core::text::insert_attribute_text(attributes, name.clone(), &text) {
+    if cadmpeg_core::text::insert_attribute_text(attributes, name.to_owned(), &text) {
         losses.push(XtLossCode::HeaderMetadataNoncanonical.note(format!(
             "the control characters in the text of source attribute `{name}` are not \
              transferred"

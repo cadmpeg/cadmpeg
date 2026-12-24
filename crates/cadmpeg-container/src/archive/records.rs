@@ -10,10 +10,10 @@ use crate::layout::{
 };
 
 /// The bytes of a record of `length` bytes that starts with `signature`.
-fn signed<'bytes>(bytes: &'bytes [u8], signature: &[u8; 4], length: usize) -> Option<&'bytes [u8]> {
+fn signed<'bytes>(bytes: &'bytes [u8], signature: [u8; 4], length: usize) -> Option<&'bytes [u8]> {
     bytes
         .get(..length)
-        .filter(|record| record.starts_with(signature))
+        .filter(|record| record.starts_with(&signature))
 }
 
 /// Which extra field a 32-bit value of all ones refers to.
@@ -73,7 +73,7 @@ pub(crate) struct MemberExtent {
 impl CentralHeader {
     /// Reads the fixed part of the header at the start of `bytes`.
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
-        let record = signed(bytes, b"PK\x01\x02", central_header::LEN)?;
+        let record = signed(bytes, *b"PK\x01\x02", central_header::LEN)?;
         Some(Self {
             flags: View::u16_le_at(record, central_header::FLAGS)?,
             method: View::u16_le_at(record, central_header::COMPRESSION)?,
@@ -152,7 +152,7 @@ impl LocalHeader {
 
     /// Reads the fixed part of the header at the start of `bytes`.
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
-        let record = signed(bytes, &Self::SIGNATURE, local_header::LEN)?;
+        let record = signed(bytes, Self::SIGNATURE, local_header::LEN)?;
         Some(Self {
             flags: View::u16_le_at(record, local_header::FLAGS)?,
             method: View::u16_le_at(record, local_header::COMPRESSION)?,
@@ -193,7 +193,7 @@ impl LocalHeader {
 
 /// Length of the directory signature at the start of `bytes`, with its data.
 pub(crate) fn directory_signature_len(bytes: &[u8]) -> Option<usize> {
-    let record = signed(bytes, b"PK\x05\x05", digital_signature::LEN)?;
+    let record = signed(bytes, *b"PK\x05\x05", digital_signature::LEN)?;
     let data = View::u16_le_at(record, digital_signature::DATA_LENGTH)?;
     Some(digital_signature::LEN + usize::from(data))
 }
@@ -213,7 +213,7 @@ pub(crate) struct EndRecord {
 impl EndRecord {
     /// Reads the fixed part of the record at the start of `bytes`.
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
-        let record = signed(bytes, b"PK\x05\x06", end_record::LEN)?;
+        let record = signed(bytes, *b"PK\x05\x06", end_record::LEN)?;
         Some(Self {
             disk: View::u16_le_at(record, end_record::DISK)?,
             directory_disk: View::u16_le_at(record, end_record::DIRECTORY_DISK)?,
@@ -242,7 +242,7 @@ pub(crate) struct Zip64Locator {
 impl Zip64Locator {
     /// Reads the record at the start of `bytes`.
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
-        let record = signed(bytes, b"PK\x06\x07", zip64_locator::LEN)?;
+        let record = signed(bytes, *b"PK\x06\x07", zip64_locator::LEN)?;
         Some(Self {
             record_disk: View::u32_le_at(record, zip64_locator::END_RECORD_DISK)?,
             record_position: View::u64_le_at(record, zip64_locator::END_RECORD_POSITION)?,
@@ -265,7 +265,7 @@ pub(crate) struct Zip64End {
 impl Zip64End {
     /// Reads the fixed part of the record at the start of `bytes`.
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
-        let record = signed(bytes, b"PK\x06\x06", zip64_end::LEN)?;
+        let record = signed(bytes, *b"PK\x06\x06", zip64_end::LEN)?;
         Some(Self {
             disk: View::u32_le_at(record, zip64_end::DISK)?,
             directory_disk: View::u32_le_at(record, zip64_end::DIRECTORY_DISK)?,
@@ -279,7 +279,7 @@ impl Zip64End {
     /// Length of the record at the start of `bytes`, from its signature and
     /// its size field.
     pub(crate) fn stated_len(bytes: &[u8]) -> Option<u64> {
-        let record = signed(bytes, b"PK\x06\x06", zip64_end::PRODUCER_VERSION)?;
+        let record = signed(bytes, *b"PK\x06\x06", zip64_end::PRODUCER_VERSION)?;
         View::u64_le_at(record, zip64_end::RECORD_SIZE)?.checked_add(
             cadmpeg_core::decode::u64_from_index(zip64_end::PRODUCER_VERSION),
         )

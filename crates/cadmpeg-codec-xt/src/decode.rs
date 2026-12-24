@@ -95,7 +95,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     if let Some(header) = read_transmit_header(stream, TransmitForm::Transmit) {
         insert_text(
             &mut attributes,
-            "transmit_description".to_owned(),
+            "transmit_description",
             header.description,
             &mut losses,
         );

@@ -89,7 +89,7 @@ fn local_members(prefix: &[u8]) -> impl Iterator<Item = LocalMember<'_>> {
         let name = String::from_utf8_lossy(rest.get(header.name())?);
         let data = rest.get(header.len()..).unwrap_or_default();
         let has_size =
-            !header.has_wide_sizes() && !(header.has_descriptor() && header.compressed == 0);
+            !(header.has_wide_sizes() || header.has_descriptor() && header.compressed == 0);
         let size = if has_size {
             index_from_u32(header.compressed)
         } else {
