@@ -169,11 +169,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DR-1006. Coordinate System construction inputs and frame ownership
 
-**Question.** How do the construction references of a `JointOrigin` or `CoordinateSystem` frame select its origin and axes, and which space contains a `JointOrigin` frame?
+**Question.** Which part of a `JointOrigin` or `CoordinateSystem` frame does each of its inputs set, and which space contains a `JointOrigin` frame?
 
-**Known.** `f3d.md` §3.1 "A `JointOrigin` scope owns one coordinate frame" defines admitted scope matrices and assembly operand frames. The separate placement-carrier grammar follows §3.1 "A version-2 `JointOrigin` scope can store its solved frame". A JointOrigin can have a 333-byte version-2 scope with nine ordered references. Its first reference names a 389-byte version-8 placement carrier with reference type 20 and four value references. The carrier stores a rigid matrix and a scope backlink. The carrier translation can lie outside the model-space z extent of the body: translation (172.435358383, 15.303201895, 38.907575495) millimetres occurs with body end planes at z = 0 and 14 millimetres. The decoder keeps this scope native with `feature.coordinate-system-frame-unresolved`. `f3d.md` §3.1 "A `CoordinateSystem` scope stores its solved frame" gives the frame of a scope whose input is a vertex or a planar face with base axes along the component axes. The decoder reads a `CoordinateSystem` carrier with three or four inputs by the layout of the carriers with one and two inputs, and charges `feature.coordinate-system-input-count-assumed`. It reads no frame from a `CoordinateSystem` carrier with the identity marker `1`. No source shows a joint scope that stores another matrix for a `JointOrigin` whose carrier stores the identity marker `1`. For such an origin the decoder does not apply the marker: the frame is the one that the `Assemble` scopes give when they agree on the matrix and on the construction reference, or it stays unresolved. One matrix in another record of the scope references also has priority over the marker. When the resulting frame is not the identity, or there is none, the decoder charges `assembly.joint-origin-identity-marker-discarded`. Admitted solved frames transfer to v11 datum frames. The construction record that a frame stores is the pick of its one projected input, which has no role; a frame that stores none has an unread input. The input references of a version-16 carrier after its count stay in the source. The scope references are the native options `f3d:reference:N`, and the parameters are the parameters that the feature owns. Each admitted frame charges `feature.coordinate-system-construction-native`.
+**Known.** `f3d.md` §3.1 "A `JointOrigin` scope owns one coordinate frame" defines admitted scope matrices and assembly operand frames. The separate placement-carrier grammar follows §3.1 "A version-2 `JointOrigin` scope can store its solved frame". A JointOrigin can have a 333-byte version-2 scope with nine ordered references. Its first reference names a 389-byte version-8 placement carrier with reference type 20 and four value references. The carrier stores a rigid matrix and a scope backlink. The carrier translation can lie outside the model-space z extent of the body: translation (172.435358383, 15.303201895, 38.907575495) millimetres occurs with body end planes at z = 0 and 14 millimetres. The decoder keeps this scope native with `feature.coordinate-system-frame-unresolved`. `f3d.md` §3.1 "A `CoordinateSystem` scope stores its solved frame" gives the frame of a scope whose input is a vertex or a planar face with base axes along the component axes. The decoder reads a `CoordinateSystem` carrier with three or four inputs by the layout of the carriers with one and two inputs, and charges `feature.coordinate-system-input-count-assumed`. It reads no frame from a `CoordinateSystem` carrier with the identity marker `1`. No source shows a joint scope that stores another matrix for a `JointOrigin` whose carrier stores the identity marker `1`. For such an origin the decoder does not apply the marker: the frame is the one that the `Assemble` scopes give when they agree on the matrix and on the construction reference, or it stays unresolved. One matrix in another record of the scope references also has priority over the marker. When the resulting frame is not the identity, or there is none, the decoder charges `assembly.joint-origin-identity-marker-discarded`. Admitted solved frames transfer to v11 datum frames. `f3d.md` §3.1 "**Inputs of a datum.**" gives the entity that each input reference of a version-16 carrier names. Each of these references is one projected input without a role. The decoder compares a face with the stored geometry of a frame by the infinite plane of the face, in the space of its component. For an occurrence that a placement moves within that plane, the input names the face of the component and states no occurrence. For another carrier the construction record that the frame stores is the pick of its one projected input, which has no role; a frame that stores none has an unread input. The scope references are the native options `f3d:reference:N`, and the parameters are the parameters that the feature owns. Each admitted frame charges `feature.coordinate-system-construction-native`.
 
-**Need.** Saves of a Coordinate System at the component origin, on an inclined face, on an edge, with picked axes, and with three and four inputs, with the API origin and axes of each. A save of a joint on a Joint Origin at the component origin, with the stored operand matrix. Bind the carrier frame, occurrence space, input roles, offset signs, and axis flags of a `JointOrigin` to final geometry.
+**Need.** Saves of a Coordinate System at the component origin, on an inclined face, on an edge, with picked axes, and with three and four inputs, with the API origin and axes of each. A save of a joint on a Joint Origin at the component origin, with the stored operand matrix. A save of a Joint Origin on a face of an occurrence that is moved within the plane of that face. Bind the carrier frame, occurrence space, input roles, offset signs, and axis flags of a `JointOrigin` to final geometry.
 
 ### DR-817. Silhouette Split direction selection
 
@@ -279,15 +279,15 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DR-319. WorkAxis point-and-direction construction rules
 
-**Question.** How do nonzero point parameters, `refType` values, and carrier inputs determine the authored axis construction? How do the marked references of a legacy two-point carrier relate to the scope members? Which payload follows a nonzero carrier leading-block byte, and which registered type identities select the legacy fixed carrier and support layouts?
+**Question.** How do nonzero point parameters, `refType` values, and carrier inputs determine the authored axis construction? How do the marked references of a legacy two-point carrier relate to the scope members? Which payload follows a nonzero carrier leading-block byte, and which registered type identities select the legacy fixed carrier and support layouts? Which entity does a datum input select when several entities carry the names of its recipe and agree with the stored geometry of the datum?
 
-**Known.** `f3d.md` §3.1 describes the legacy and version 1 and 4 carrier layouts. In the corroborated legacy pattern, the marked carrier references name the scope members at indices 2 and 4 in that order. The corroborated `refType` 12 pattern has zero point parameters and two inputs that resolve to point-data records in endpoint order. In both patterns, the first endpoint agrees with the stored origin and the second agrees with the origin plus the displacement. For `refType` 18, the decoder states the first input `Whole` `Perpendicular` and the second `Whole` `Coincident` when the run holds exactly two inputs read in full, an inline input class matches its slot, the first input stores no point, and a point that the second input stores lies at the stored origin. Otherwise the roles stay unknown. The decoder does not resolve the face or the class of a reference without an inline class, so it charges `feature.work-axis-normal-at-point-roles-assumed`. `f3d.md` §3.1 gives the `refType` 19 rule, whose one input is the face, and the point parameters of that rule on a planar face of a solid body whose sense agrees with its surface, a `forward_v` plane with a unit `u_vec`. On a `refType` 8 axis whose edge has the sense of its curve, the stored `direction` points from the start of the edge to its end. Readable stored line components project independently into a checked datum axis. Counted property and reference runs retain their readable prefixes and declared arity. Unknown input roles remain absent. Literal parameter expressions and source options remain source facts. Detached parameter owners retain their source definitions without a canonical scope binding.
+**Known.** `f3d.md` §3.1 describes the legacy and version 1 and 4 carrier layouts. In the corroborated legacy pattern, the marked carrier references name the scope members at indices 2 and 4 in that order. The corroborated `refType` 12 pattern has zero point parameters and two inputs that resolve to point-data records in endpoint order. In both patterns, the first endpoint agrees with the stored origin and the second agrees with the origin plus the displacement. For `refType` 18, the decoder states the first input `Whole` `Perpendicular` and the second `Whole` `Coincident` when the run holds exactly two inputs read in full, an inline input class matches its slot, the first input stores no point, and a point that the second input stores lies at the stored origin. Otherwise the roles stay unknown. The roles are assumed, so the decoder charges `feature.work-axis-normal-at-point-roles-assumed`. `f3d.md` §3.1 gives the `refType` 19 rule, whose one input is the face, and the point parameters of that rule on a planar face of a solid body whose sense agrees with its surface, a `forward_v` plane with a unit `u_vec`. On a `refType` 8 axis whose edge has the sense of its curve, the stored `direction` points from the start of the edge to its end. Readable stored line components project independently into a checked datum axis. Counted property and reference runs retain their readable prefixes and declared arity. Unknown input roles remain absent. Literal parameter expressions and source options remain source facts. Detached parameter owners retain their source definitions without a canonical scope binding.
 
-**Need.** Controlled designs that vary each construction rule other than `refType` 6, 8, 12, 16, and 19, each nonzero point parameter, operand path, property lane and leading-block payload independently, with independently measured solved axes. A `refType` 19 axis on a non-planar face, on a planar face of a surface body, on a planar face whose sense is opposite to its surface, and on a plane with a non-unit `u_vec` or with `reverse_v`. Registered legacy carrier and support type identities for each fixed layout. A `refType` 8 axis on an edge whose sense is opposite to the sense of its curve. A `refType` 16 axis with the XY or YZ origin plane, with an origin plane as the first input, and with a `WorkPlane` as an input.
+**Need.** Controlled designs that vary each construction rule other than `refType` 6, 8, 12, 16, and 19, each nonzero point parameter, operand path, property lane and leading-block payload independently, with independently measured solved axes. A `refType` 19 axis on a non-planar face, on a planar face of a surface body, on a planar face whose sense is opposite to its surface, and on a plane with a non-unit `u_vec` or with `reverse_v`. Registered legacy carrier and support type identities for each fixed layout. A `refType` 8 axis on an edge whose sense is opposite to the sense of its curve. A `refType` 16 axis with the XY or YZ origin plane, with an origin plane as the first input, and with a `WorkPlane` as an input. A datum on each of several faces in one plane, and on each of several edges on one line, that an earlier feature splits.
 
 **Conflict.** In a two-point reading, carrier inputs can fail to resolve as points, and resolved points can disagree with the separately stored line. In either case, readable points retain unknown roles and a named assumption identifies use of the stored line. Independently eligible legacy and registered sibling carriers remain separate readings. Competition leaves the neutral construction unresolved.
 
-**Note.** Nonzero point parameters retain a named stored-line assumption and unknown rules retain `feature.work-axis-rule-unassigned`. `refType` 16 states both inputs `Whole` `Coincident`, `refType` 8 its input `Whole` `Coincident`, `refType` 6 its input `Whole` `AxisOf`, and `refType` 19 its input `Whole` `Perpendicular`, when the carrier states its stored line with zero point parameters (with any point parameters for `refType` 19), a zero leading-block byte, and no damaged member, and its complete run holds that many distinct same-segment inputs read in full, each without an inline class other than the recipe selection and none naming a point-data record of the carrier. These charge `feature.work-axis-input-roles-unchecked`: an input without an inline class is assumed to be a recipe selection, and the inputs are not resolved to check the roles against the stored line. The authored construction semantics of the other rules remain unassigned. `feature.work-axis-leading-block-layout-assumed` retains the prior bounded one-byte leading-block reading. `feature.work-axis-unsupported-version-legacy-layout-assumed` distinguishes an unsupported modern revision from an unregistered legacy carrier. `feature.work-axis-legacy-layout-assumed` identifies fixed-layout admission independently of dynamic class spellings. Direct WorkAxis edge-recipe and registered face-recipe binding through entering states charges `feature.datum-referenced-face-assumed`, `feature.datum-recipe-assumed`, or `feature.datum-element-unresolved` when an input stays native. Partial carriers retain actual unreadable-part records and source images; endpoint tolerance is an explicitly reported hypothesis.
+**Note.** Nonzero point parameters retain a named stored-line assumption and unknown rules retain `feature.work-axis-rule-unassigned`. `refType` 16 states both inputs `Whole` `Coincident`, `refType` 8 its input `Whole` `Coincident`, `refType` 6 its input `Whole` `AxisOf`, and `refType` 19 its input `Whole` `Perpendicular`, when the carrier states its stored line with zero point parameters (with any point parameters for `refType` 19), a zero leading-block byte, and no damaged member, and its complete run holds that many distinct same-segment inputs read in full, each without an inline class other than the recipe selection and none naming a point-data record of the carrier. These charge `feature.work-axis-input-roles-unchecked` when an input names no entity, or several, that agree with the stored line: an input without an inline class is assumed to be a recipe selection. The authored construction semantics of the other rules remain unassigned. `feature.work-axis-leading-block-layout-assumed` retains the prior bounded one-byte leading-block reading. `feature.work-axis-unsupported-version-legacy-layout-assumed` distinguishes an unsupported modern revision from an unregistered legacy carrier. `feature.work-axis-legacy-layout-assumed` identifies fixed-layout admission independently of dynamic class spellings. The binding of WorkAxis inputs through entering states charges `feature.datum-referenced-face-assumed`, `feature.datum-recipe-assumed`, or `feature.datum-element-unresolved` when an input stays native. Partial carriers retain actual unreadable-part records and source images; endpoint tolerance is an explicitly reported hypothesis.
 
 ### DR-284. Compact sketch-profile tail flags
 
@@ -1724,7 +1724,19 @@ The first closing reference run identifies a direct contained child by its local
 
 **Conflict.** None.
 
-**Note.** The zero-count path selects the current document root. Its identity GUIDs remain native.
+**Note.** The zero-count path selects the component that owns the scope. Its identity GUIDs remain native.
+
+### DR-4317. Placement of the component origin in a rigid group
+
+**Question.** In which occurrence does the origin of the component that owns a rigid group stand, where several occurrences place the component and no single one of them holds other members of the group?
+
+**Known.** The zero-count path of the origin names no occurrence. The decoder assumes the first occurrence with the identity world pose. Without such an occurrence, it assumes the first occurrence, and the origin gives the other members no pose. In a member design of an archive, the origin gives the other members no pose in either case. The decoder charges `assembly.rigid-group-origin-unplaced` in both cases.
+
+**Need.** A rigid group of a component that connects its origin and a part, with the part then moved out of the component and the component placed a second time. Compare the pose of the part with the two placements.
+
+**Conflict.** None.
+
+**Note.** None.
 
 ### DR-4277. Kind codes of an as-built joint record without freedoms
 
@@ -2041,6 +2053,8 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Need.** A producer-generated radial TSM must retain a deleted domain slot at `p` and map a live element with raw slot `q > p`. The raw-slot prediction is `q`; the compact-index prediction after one deletion is `q-1`. Saving must preserve the deleted slot to separate these predictions. A controlled radial export with a nondefault sweep must establish the sweep-to-angle rule.
 
+**Note.** Pairs without a neutral correspondence report `tspline.radial-map-unresolved`.
+
 ### SM-02. Unfold controls and Refold association
 
 **Question.** Which authored controls establish the Unfold selection slots, all-bends flag, settings-reference layout and Refold source association?
@@ -2058,6 +2072,16 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 **Need.** A controlled Bend with a changed stationary region and a document-rule radius change, and one with its bend relief off.
 
 **Note.** The decoder takes the angle of each line from its bend-line record. Where a scope has no bend-line records that read, or they disagree with the reference table, it takes the angle from the owner that follows the line group in the table and reports `feature.bend-line-owner-order-assumed`. The native record keeps the control bytes and the position of each line. The position is the `zone` of the neutral Bend; a Bend whose lines store different positions or a position above 2, or whose bend-line records do not read, has no zone and reports `feature.design-operand-omitted`.
+
+### DR-4156. ConvertToSheetMetal faces, body and rule
+
+**Question.** Is the second face of a `ConvertToSheetMetal` scope the one opposite the face that stays in place, at the sheet thickness? Which stored link names the body and the sheet-metal rule of the conversion? Which face stays in place when the point pick and the first face group select different faces?
+
+**Known.** `f3d.md` §3.1 "A `ConvertToSheetMetal` scope turns a solid" gives the ordered references and the rule that a conversion makes. Optional slot 0 of the settings record of a later sheet-metal feature names the conversion scope. That settings record names the rule of the later feature, which can be a rule that the design took after the conversion.
+
+**Need.** One design with two conversions of bodies of different thickness, with the second face and the rule of each body. One design whose sheet-metal rule changes between a conversion and a later flange, with the rule of the conversion after the change.
+
+**Note.** The decoder keeps the second face in the source setting `f3d:convert_second_face` and leaves the body unread. It takes the face of the first group as the face that stays in place, and reports `feature.convert-face-order-assumed` when the point pick does not repeat its recipe. It takes the one rule whose name ends in `(Convert)` as the rule of the one conversion, states the thickness of that rule as the thickness of the conversion, and reports `feature.convert-rule-assumed`. Where the design holds several conversions or several such rules, the name of a rule does not read, or a settings record that names the conversion names another rule, it leaves the rule and the thickness unstated and reports `feature.design-operand-omitted`.
 
 ### DR-160. EdgeFlange corner controls
 
@@ -2134,6 +2158,16 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 **Conflict.** None.
 
 **Note.** The face operand record is validated as a frame. The Split operation keeps its existing projection rules.
+
+### TS-08. T-spline sharp lists outside the settled form
+
+**Question.** Does `100edges` list creases in a cage whose `end-conditions` value is not `SUBD_CREASES`? What does the limit surface do at a `100verts` vertex with zero or one crease edge?
+
+**Known.** `f3d.md` §1.1.1 "Topology uses zero-based indices in record order" defines both lists under `SUBD_CREASES`. A `MULTIPLE_KNOTS` cage states sharp edges as zero knot intervals. The decoder reads each edge of `100edges` as a crease and each vertex of `100verts` as a corner in both forms.
+
+**Need.** A `MULTIPLE_KNOTS` cage with a creased interior edge, with its stored limit B-rep. A `SUBD_CREASES` cage whose interior vertex is creased alone, with its stored limit B-rep.
+
+**Note.** `tspline.sharp-list-assumed` reports the edges and vertices that take this reading.
 
 ### TS-07. T-spline cage decode-failure taxonomy
 
@@ -2463,15 +2497,15 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 ### DR-125. Counted face-target recipe without a unique historical face
 
-**Question.** Which counted bounded-face recipe clauses select a termination face when persistent references retain several preceding support faces?
+**Question.** Which face does a counted bounded-face recipe of a one-sided termination select when prefix operand zero names several faces of the preceding state and no stored cap agrees with one of them, or when a stored cap agrees with a face that operand zero does not name?
 
-**Known.** A termination group identifies the face operand. The operand retains its counted recipe nodes, ordered prefix references, and state-local support contexts. A unique preceding face or convergent support context supplies a historical selection.
+**Known.** A termination group identifies the face operand. The operand retains its counted recipe nodes, ordered prefix references, and state-local support contexts. A unique preceding face or convergent support context supplies a historical selection. `f3d.md` §3.1 "**Own face of a bounded-face recipe.**" gives the operand that names the face, and "For a one-sided face termination, the named faces of the recipe" gives the order of the readings. A split of the target gives its fragments one name, and the nodes can name faces around the target that the preceding state does not hold.
 
-**Need.** Controlled face-target selections that vary the selected planar face while the body topology and other prefix references remain fixed.
+**Need.** Controlled face-target selections of one fragment of a face that an earlier feature splits, for each fragment, and of a face whose boundary changes after the selection. The body topology and the other prefix references remain fixed.
 
 **Conflict.** None.
 
-**Note.** Candidate membership, planar support, and absence of changed faces do not by themselves identify a selected face.
+**Note.** Candidate membership, planar support, and absence of changed faces do not by themselves identify a selected face. A one-sided termination without a stored cap in agreement takes the own face, else the named face that the most nodes bind an edge of, and reports `feature.face-recipe-own-name-assumed`. Where such faces are equal and have no common plane, it takes the face of the candidate rules and reports `feature.extrude-target-candidate-assumed`. A two-sided termination takes the own face without a comparison with the stored caps. DR-335 tracks the choice between named faces for the other members.
 
 A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
@@ -2687,7 +2721,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Need.** The role of a segment that opens with `[-1, -1, 1]`; the binding of an empty prefix lane to a preceding face; the directional or topology-entry rule that distinguishes repeated edge matches; and the ordinal and fragment rule for the mismatched prefix fan. Independent selections that vary these controls must distinguish the possible bindings.
 
-**Note.** The decoder tries `resolve_every_name` before falling back to surface delete-face history sets and bounded face-history candidates. A member stays native when no complete face boundary in the preceding topology binds its recipe uniquely: a node has no parsed clause structure, a node's root or other-face lane holds no face with a complete boundary, a node matches several edges of one boundary, an endpoint clause matches no fan or corner walk at its vertex, or two faces bind every node. The group then retains its native identity and reports `feature.design-operand-native`.
+**Note.** The decoder tries `resolve_every_name` before falling back to surface delete-face history sets and bounded face-history candidates. A member that these rules leave without a face takes the own face of its recipe when the transition deletes that face (`f3d.md` §3.1 "**Own face of a bounded-face recipe.**"). Any other member stays native when no complete face boundary in the preceding topology binds its recipe uniquely: a node has no parsed clause structure, a node's root or other-face lane holds no face with a complete boundary, a node matches several edges of one boundary, an endpoint clause matches no fan or corner walk at its vertex, or two faces bind every node. The group then retains its native identity and reports `feature.design-operand-native`.
 
 ### DR-262. Faces of transition-inferred Extrude face profiles
 
@@ -2705,7 +2739,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Question.** Which faces does an `Extrude` bounded-face operand select when its recipe nodes have no unique topology binding?
 
-**Known.** The nodes of a bounded-face recipe name, by prefix-operand ordinal, faces around the boundary of the recipe's face. Without a unique binding, the decoder selects faces with the candidate and support rules of `f3d.md` §3.1 that follow the alternate-selector proof, and tests the selection unless the grouped Design-reference intersection holds a face or the operand has alternate-selector candidates. The test takes the prefix operands that the nodes with a parsed clause structure name, by root, first prelude value and fan values, or every prefix operand when no node has a parsed structure, as naming faces around the selected face's boundary; a node without a parsed structure, or one that names an ordinal outside the operands, names none. Such an operand supplies the preceding-topology faces that its references with a nonnegative Design reference name; it contradicts nothing when a negative reference of it names a face, when another reference names no face, when a named face lies outside the preceding topology, or when a named face has no rebuilt boundary. The selection fails when every selected face has a rebuilt boundary and the selection shares no boundary vertex with the faces of one operand. A failing selection is withdrawn. The legacy start and termination candidate rule then gives the operand only a face that is not withdrawn and shares a boundary vertex with every such operand. The profile-group carrier rule pairs each member with the face of the same position in increasing stable face-slot order; it takes no face set that holds a face withdrawn from one of its members, or that pairs a withdrawn member with a face that does not share a boundary vertex with every such operand of that member. Each refused face or face set reports `feature.face-operand-fallback-contradicted`. The sketch-plane start and termination rules of the same scope can still select any candidate face, the withdrawn one included.
+**Known.** The nodes of a bounded-face recipe name, by prefix-operand ordinal, faces around the boundary of the recipe's face. The own face of a start or termination recipe (`f3d.md` §3.1 "**Own face of a bounded-face recipe.**") replaces a fallback face. Without a unique binding and without an own face, the decoder selects faces with the candidate and support rules of `f3d.md` §3.1 that follow the alternate-selector proof, and tests the selection unless the grouped Design-reference intersection holds a face or the operand has alternate-selector candidates. The test takes the prefix operands that the nodes with a parsed clause structure name, by root, first prelude value and fan values, or every prefix operand when no node has a parsed structure, as naming faces around the selected face's boundary; a node without a parsed structure, or one that names an ordinal outside the operands, names none. Such an operand supplies the preceding-topology faces that its references with a nonnegative Design reference name; it contradicts nothing when a negative reference of it names a face, when another reference names no face, when a named face lies outside the preceding topology, or when a named face has no rebuilt boundary. The selection fails when every selected face has a rebuilt boundary and the selection shares no boundary vertex with the faces of one operand. A failing selection is withdrawn. The legacy start and termination candidate rule then gives the operand only a face that is not withdrawn and shares a boundary vertex with every such operand. The profile-group carrier rule pairs each member with the face of the same position in increasing stable face-slot order; it takes no face set that holds a face withdrawn from one of its members, or that pairs a withdrawn member with a face that does not share a boundary vertex with every such operand of that member. Each refused face or face set reports `feature.face-operand-fallback-contradicted`. The sketch-plane start and termination rules of the same scope can still select any candidate face, the withdrawn one included.
 
 **Need.** The node grammar and the empty-lane binding of DR-170, so that each recipe binds its own face.
 
@@ -3800,13 +3834,13 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-### DR-330. Shell table references outside the face-group members
+### DR-330. Shell table references outside the body and removed-face groups and the walls
 
-**Question.** What does an ordered reference of a compact, marked, or counted `Shell` scope name when it is neither the face group, the wall scalar, nor a member of the face group?
+**Question.** What does an ordered reference of a `Shell` scope name when it is neither the body group, a removed-face group, a member of one of these groups, nor a wall scalar?
 
-**Known.** `f3d.md` §3.1 "A u32 group count, that many marked group references" states that in the compact, marked, and counted prefixes the remaining ordered references are the members of the face group. The decoder projects such a `Shell` from its wall slot and face group and reports `feature.shell-table-members-assumed` with the remaining references and the group members.
+**Known.** `f3d.md` §3.1 "A u32 group count, that many marked group references" states that in the compact, marked, and counted prefixes the remaining ordered references are the members of the face group. The decoder projects such a `Shell` from its wall slot and face group and reports `feature.shell-table-members-assumed` with the group. In the cornered prefix, the ordered references are the groups, their members, and the wall scalars. The decoder projects a cornered `Shell` with ordered references outside its body and removed-face groups, their members, and the wall scalars from those groups and its wall slots, and reports the same loss with those references. A group that does not close in the group grammar and a group of another role are among them. An empty removed-face selection stays where the frame names a body group that closes.
 
-**Need.** A `Shell` scope whose remaining ordered references differ from its face-group members, with the result body that shows whether those references change the walls.
+**Need.** A `Shell` scope with an ordered reference outside its body and removed-face groups, their members, and its wall scalars, with the result body that shows whether those references change the walls.
 
 **Conflict.** None.
 
@@ -4002,11 +4036,11 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 ### DR-329. Extrude second-side face control
 
-**Question.** What does the byte after the second-side extent of a distance-to-face Extrude control?
+**Question.** What does the byte after the second-side extent of a distance-to-face Extrude control? Does the target word after the offset reference of a face target select between several places where the profile meets the target?
 
-**Known.** A two-sided distance-to-face extent stores byte `0` or `1` after its second-side extent. The decoder retains the byte in the native extent, reads byte `1` with the face termination of byte `0`, and reports `feature.extrude-face-control-assumed`.
+**Known.** A two-sided distance-to-face extent stores byte `0` or `1` after its second-side extent. The decoder retains the byte in the native extent, reads byte `1` with the face termination of byte `0`, and reports `feature.extrude-face-control-assumed`. The target word can be `0` or `1`. On a plane face, which the profile meets at one place, the side ends at that place with both values. On another target, the decoder reads both values as the selected target. The decoder retains the word of each target side in the native scope. It reports `feature.extrude-target-word-assumed` with the value for a nonzero word of a second side behind a distance or through-all first side, where the target is not one plane face. The neutral limit leaves unstated which of several places of the target ends the side.
 
-**Need.** Distance-to-face Extrudes that differ only in the second-side control.
+**Need.** Distance-to-face Extrudes that differ only in the second-side control. Extrudes to a curved face that the profile meets twice, one that ends at the first place and one at the last, each with its target word.
 
 **Conflict.** None.
 
@@ -4194,9 +4228,11 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 ### DR-335. Extrude bounded-face programs across boundary changes
 
-**Question.** Which stored relations bind an `Extrude` start or termination recipe when its node run covers an earlier boundary or a prefix operand has an empty face lane in the preceding topology?
+**Question.** Which face does a bounded-face recipe of an earlier boundary select when several preceding faces carry the names of its own face, or when no face of the history of its feature carries them?
 
-**Known.** A two-sided termination stores two bounded-face recipes with the same Design reference. One program has five nodes, of which four have a parsed two-clause structure. The other has four parsed two-clause nodes; its first prefix operand names a face slot whose preceding loop has eight edges. Its aggregate candidate lane contains four side faces. A further termination program has eight parsed nodes and two empty prefix-face lanes. Two further programs have five nodes each, including a node with one side clause, which binds a closed boundary edge (`f3d.md` §3.1). Their remaining candidates include several preceding faces.
+**Known.** `f3d.md` §3.1 "**Own face of a bounded-face recipe.**" gives the reading of a recipe that covers an earlier boundary, by the names of prefix operand zero. The decoder assumes that a face keeps these names across a boundary change, and that the named face which agrees with more nodes and complete names than each other named face is the selected face. Two named faces can bind the same nodes, or one can bind a node that the other does not while the other repeats a name in full. Every prefix operand of a recipe can have an empty face lane in the history of its feature while the face tags of another history of the document carry the names of these operands. The selected face is then a face of a body of another component.
+
+A two-sided termination stores two bounded-face recipes with the same Design reference. One program has five nodes, of which four have a parsed two-clause structure. The other has four parsed two-clause nodes; its first prefix operand names a face slot whose preceding loop has eight edges. Its aggregate candidate lane contains four side faces. A further termination program has eight parsed nodes and two empty prefix-face lanes. Two further programs have five nodes each, including a node with one side clause, which binds a closed boundary edge (`f3d.md` §3.1). Their remaining candidates include several preceding faces.
 
 A start group with one bounded-face member can have a recipe of two one-clause nodes and three prefix operands. The middle operand names a face through a positive Design reference and token `6`. The first and third operands have negative Design references and empty face lanes. The selected-face candidate and historical support lanes are empty.
 
@@ -4215,11 +4251,11 @@ The 13-node member has one empty prefix-face lane. The 62-node member has 63 pre
 
 The selected historical slots of an extent group can have zero or several model face identities in the BREP source of the bound ASM history. Such a slot keeps its native pick and historical witness. The decoder assumes that a historical slot selects the unique model face with that slot in the BREP source of the bound ASM history. It applies this assumption to bounded-face extent picks and selected-face start picks, retains their native identities and historical witnesses, and charges `history.face-slot-identity-assumed`. The relation between these slots and model faces requires a state-qualified identity proof.
 
-**Need.** The mapping of a saved boundary edge to a chain of preceding edges, and the binding of empty prefix-face lanes (DR-170). Independent selections before and after a boundary split must distinguish a selected face from its adjacent faces.
+**Need.** An `Extrude` that starts at one of two faces with the same names, saved before and after an earlier item changes the boundary of each face, with the names of operand zero and the tags of both faces. For a face of another component, the state of the history of that component in which the recipe resolves. The binding of empty prefix-face lanes (DR-170).
 
 **Conflict.** None.
 
-**Note.** These start and termination groups retain their native identities when the candidate, support, complete-loop, and plane proofs remain unresolved.
+**Note.** A selection by the names of operand zero reports `feature.face-recipe-own-name-assumed`. The other start and termination groups retain their native identities when the candidate, support, complete-loop, and plane proofs remain unresolved.
 
 A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
@@ -4945,25 +4981,31 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** The decoder reads the cylinder members, the counted reference and the matrix, and keeps the other references in the ordered reference table.
 
-### DR-596. BoundaryFill cell geometry
+### DR-596. BoundaryFill cell on recompute
 
-**Question.** Which boundaries define each selected-cell record?
+**Question.** By which rule does a recompute choose the cell that it keeps? What do the first u32 and the side byte of the record state?
 
-**Known.** The scope names the selected cells in an ordered reference list. The selected-cell type differs from the body-region group type. The sole body-recipe member of a role-`0x0000000500000000` group whose two optional references are present can store an empty persistent-reference table. Such a member names no face from which a boundary of the group follows.
+**Known.** `f3d.md` §3.1 gives the record, which describes the selected cell. With two overlapping solid tools `A` and `B`, a record of `A` ∩ `B` and a record of `A` − `B` each occur with the result body `A` ∩ `B` and with the result body `A` − `B`. The lists, the first u32, and the face names of the record are equal in both cases. A design whose record and result body are both `A` − `B` can recompute to `A` ∩ `B`. The first u32 has the values `1` and `2`. For a plane whose normal is `+Z`, side `0` is the cell above the plane and side `1` is the cell below it.
 
-**Need.** A relationship between each selected-cell record and the set of body and plane boundaries that enclose it.
+**Need.** The stored value that differs between two saves with equal records and different result bodies, or evidence that no stored value does, and a save with a cell on each side of a plane with a reversed normal.
 
-**Note.** The decoder retains the cell identities and reports `feature.design-operand-native`. An unavailable cell list and body-region partition report `feature.design-operand-omitted`.
+**Note.** The decoder states each cell as the number of its selected-cell record and reports `feature.design-operand-native`. An unread cell list reports `feature.design-operand-omitted`.
 
 ### DR-597. BoundaryFill tool bindings
 
-**Question.** How do the group and plane lists select neutral tools?
+**Question.** Which tools does a `BoundaryFill` scope name when its operand lists do not read? What does a group state that neither list names? Which tools and cells do the groups of the 413-byte scope select? Which body does a body group name when its member stores an empty persistent-reference table?
 
-**Known.** A role-4 group at the start of the scope reference table contains ordered body-recipe members. The prefix stores separate group and plane lists.
+**Known.** Every group that the two lists name is a tool. The scope prefix starts with the operation word; the body-group list, the plane-tool list, the settings reference and the cell list follow it, and the removal form puts two more lists and a removal byte in front of the body-group list.
 
-**Need.** A same-state identity join for the plane selectors and an assignment for each body-group reference outside the role-4 group.
+A 413-byte `BoundaryFill` scope has eight ordered references. Reference zero is a group with role `0x0000000400000000` that counts two members, the body-recipe records of references one and two in that order. References three and five are groups with role `0x0000000500000000`; each counts one member, the body-recipe record of references four and six respectively. Reference seven is the settings record. The fill has two solid result bodies.
 
-**Note.** Role-`0x4` body members and plane tools combine into `tools`. Absent plane entries report `feature.design-operand-omitted`, and unresolved neutral tool selections report `feature.design-operand-native`.
+A role-`0x4` group at the start of the ordered-reference table can thus hold body-recipe members, where a plane group of the plane-tool list holds one direct selection. A role-`0x5` group holds one body-recipe member in the 413-byte scope and in a scope whose lists read. The member stores a persistent-reference table, and its candidate faces select a body of the state before the fill. In a scope whose lists read, that body is a tool. The sole body-recipe member of a body group whose two optional references are present can store an empty persistent-reference table. Such a member names no face that identifies its body.
+
+**Conflict.** The 413-byte scope has as many role-`0x5` groups as result bodies, which pairs each group with one kept cell. The role-`0x5` groups of a scope whose lists read are body tools, and its cells are selected-cell records outside the ordered-reference table.
+
+**Need.** A save of the 413-byte form with two kept cells, and a second save that keeps one of the two cells with the same tools: compare the role-`0x5` groups and their members. The operand-list layout of the scopes that do not read, the use of a group outside the lists, and the body that each `body_recipe_data` identity of a member with an empty table names.
+
+**Note.** The decoder reads the members of every group that no read list names as tools and reports `feature.boundary-fill-tools-assumed`. For unread lists, it does not state whether cells that touch merge. A null list entry reports `feature.design-operand-omitted`, and a tool without a neutral selection reports `feature.design-operand-native`.
 
 ### DR-598. BoundaryFill Boolean targets and control words
 
@@ -5081,17 +5123,17 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Conflict.** None.
 
-### DR-1094. Default name of a construction feature
+### DR-1094. Default names in the language of the session
 
-**Question.** Which name does the timeline give a `WorkPlane`, `WorkAxis`, or `WorkPoint` feature whose scope stores no display name and no label?
+**Question.** Which words does the timeline show in the default name of a construction feature, a joint origin, a coordinate system, a joint, a rigid group, a motion link, a constraint set, and a pasted occurrence in a session of another language than English, and where does a motion link store a name that the user gives it?
 
-**Known.** The scope stores its kind spelling and its family-local feature ordinal. The type GUID selects the family, and the kind spelling is `WorkAxis`, `WorkPoint`, or a spelling in the authoring language such as `Plan de construction` or `Axe de construction`. A French application session shows `Plan1`, `Axe1`, and `Point1` for scopes of ordinal 1 with the spellings `Plan de construction`, `Axe de construction`, and `WorkPoint`, and `Axe1` for a scope of ordinal 1 that stores `WorkAxis`. Each shown name differs from the kind spelling followed by the ordinal.
+**Known.** `f3d.md` "**Names of timeline items.**" gives the stored ordinals and the English words. The scope of a construction feature stores its kind spelling, which is `WorkAxis`, `WorkPoint`, or a spelling in the authoring language such as `Plan de construction` or `Axe de construction`. A French application session shows `Plan1`, `Axe1`, and `Point1` for scopes of ordinal 1 with the spellings `Plan de construction`, `Axe de construction`, and `WorkPoint`, and `Axe1` for a scope of ordinal 1 that stores `WorkAxis`. Joint kind codes `3`, `5`, `9`, and `10` have no known word.
 
-**Need.** Save one offset plane, one two-plane axis, and one three-plane point without renaming them, once in an English application session and once in a French session. Read the timeline names of each save in both sessions, and compare the scope records of the two saves.
+**Need.** Open one design with each of these items under its default name in an English and in a French session, and read the timeline names in both. Rename one motion link, save, and compare its relation record with the save before the change.
 
 **Conflict.** None.
 
-**Note.** The decoder names the feature with the kind spelling directly followed by the ordinal and charges `feature.construction-name-composed`.
+**Note.** The decoder composes the name with the English word. A joint whose kind code has no known word, and any of these items whose record does not follow its grammar, takes the kind spelling directly followed by the feature ordinal. Every composed name of these items charges `feature.construction-name-composed`.
 
 ### DR-1194. Straight edge parameter retention after vertex changes
 
@@ -5260,12 +5302,12 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Conflict.** None.
 
-### DR-4065Q. Untyped T-spline record kinds and unresolved radial symmetry pairs
+### DR-4065Q. T-spline symmetry with several isolated pairs
 
-**Question.** What are the binary layout and semantics of untyped T-spline cage records such as `105isolate`, and how do radial symmetry pair identifiers map unambiguously to cage topology?
+**Question.** How does a T-spline cage state several isolated face pairs, and what does `105isolate` hold in a radial symmetry block (`105sym 1`)?
 
-**Known.** When parsing `.tsm` cages inside `TSplines.BlobParts`, the decoder encounters record kinds without typed semantics (including `105isolate`) and retains them untyped. Radial symmetry records can also carry identifiers that match no unambiguous pair of cage topology elements.
+**Known.** `f3d.md` §1.1.1 "A `105sym 0` record starts one cage-symmetry block" gives the record of one isolated face pair in a correspondence block. A cage whose symmetry is cleared has no `105` record.
 
-**Need.** Controlled Form saves that enable and disable `Isolate` on a T-spline body and that apply radial symmetry across odd and even fold counts, comparing the raw `.tsm` record stream bytes before and after each change.
+**Need.** A Form save of a T-spline body with a mirror symmetry and Isolate Symmetry on two face pairs, and one with a circular symmetry and Isolate Symmetry on one face, each compared with the save before the change.
 
-**Note.** Untyped records report `tspline.record-untyped` and unresolved radial correspondences report `tspline.radial-map-unresolved`.
+**Note.** The decoder retains `105isolate` as an untyped record and reports `tspline.record-untyped`.
