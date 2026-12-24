@@ -7,6 +7,7 @@ use crate::history_records::states::{insert_scope_history_binding, StateLookup};
 use crate::history_records::AsmHistory;
 use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
+use crate::records::feature::derived_base::derived_base_results;
 use crate::records::feature::scope::DesignParameterScope;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -80,18 +81,27 @@ pub(crate) fn bind_scope_histories(
     let edge_index = std::cell::OnceCell::new();
     let mut resolved = HashMap::<String, String>::new();
     let mut inferred_scopes = HashSet::<String>::new();
+    let mut unconfirmed = Vec::new();
     for (scope, candidates) in &candidates {
+        let group = bindings
+            .get(&crate::ids::member_key(&scope.id))
+            .map_or(&[][..], Vec::as_slice);
+        let selected = super::scope_identities::history(scope, candidates.iter().copied())
+            .filter(|_| candidates.len() > 1);
+        if let Some(history) = selected {
+            insert_scope_history_binding(&mut resolved, &scope.id, &history.id);
+            continue;
+        }
+        if !confirms_results(scope, group, candidates) {
+            unconfirmed.push(scope.id.as_str());
+        }
         if candidates.len() == 1 {
             insert_scope_history_binding(&mut resolved, &scope.id, &candidates[0].id);
             continue;
         }
-        if let Some(history) = super::scope_identities::history(scope, candidates.iter().copied()) {
-            insert_scope_history_binding(&mut resolved, &scope.id, &history.id);
-            continue;
-        }
         let occurrence = crate::ids::member_key(&scope.id);
-        let group = bindings.get(&occurrence).map_or(&[][..], Vec::as_slice);
         if let Some(history_id) = stored_result_history(scope, group, candidates)
+            .or_else(|| derived_result_history(scope, group, candidates))
             .or_else(|| combine_body_node_history(scope, group, candidates))
         {
             insert_scope_history_binding(&mut resolved, &scope.id, history_id);
@@ -166,6 +176,13 @@ pub(crate) fn bind_scope_histories(
         );
         if !grouped && !consumed {
             break;
+        }
+    }
+    for scope in unconfirmed {
+        if let Some(history) = resolved.get(scope) {
+            losses.push(crate::loss::F3dLossCode::DerivedBaseHistoryAssumed.note(format!(
+                "scope {scope}: it is taken to commit its states to {history}, and the Design body map does not name the BREP blob of that history for each of its saved result bodies."
+            )));
         }
     }
     resolved
@@ -350,6 +367,30 @@ fn bind_producers_of_consumed_states(
     bound
 }
 
+/// Whether the body map does not contradict that one of `candidates` is the
+/// history of the saved result bodies of `scope`: of several candidates it
+/// names one for them all, and it names no other blob than that of a sole
+/// candidate for any of them.
+fn confirms_results(
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    body_bindings: &[&crate::records::bodies::DesignBodyBinding],
+    candidates: &[&AsmHistory],
+) -> bool {
+    let results = derived_base_results(scope);
+    if results.is_empty() {
+        return true;
+    }
+    let [sole] = candidates else {
+        return derived_result_history(scope, body_bindings, candidates).is_some();
+    };
+    let results = results.into_iter().collect::<HashSet<_>>();
+    let source = historical_brep_source(&sole.id);
+    body_bindings
+        .iter()
+        .filter(|binding| results.contains(&binding.entity_suffix))
+        .all(|binding| binding.blob_name().strip_prefix("BREP.") == source)
+}
+
 /// The one candidate history whose BREP blob holds a body suffix binding.
 fn unique_suffix_history<'h>(
     body_bindings: &[&crate::records::bodies::DesignBodyBinding],
@@ -372,6 +413,23 @@ fn unique_suffix_history<'h>(
     matching.next().is_none().then_some(history.id.as_str())
 }
 
+/// The one candidate history whose BREP blob holds each of the body suffixes
+/// `suffixes`.
+fn suffixes_history<'h>(
+    suffixes: impl Iterator<Item = u64>,
+    body_bindings: &[&crate::records::bodies::DesignBodyBinding],
+    candidates: &[&'h AsmHistory],
+) -> Option<&'h str> {
+    let referenced_histories = suffixes
+        .map(|suffix| unique_suffix_history(body_bindings, suffix, candidates))
+        .collect::<Option<Vec<&str>>>()?;
+    let &history_id = referenced_histories.first()?;
+    referenced_histories
+        .iter()
+        .all(|&candidate| candidate == history_id)
+        .then_some(history_id)
+}
+
 /// The one candidate history whose BREP blob holds every stored result body
 /// of a Base Feature scope.
 fn stored_result_history<'h>(
@@ -380,15 +438,25 @@ fn stored_result_history<'h>(
     candidates: &[&'h AsmHistory],
 ) -> Option<&'h str> {
     let construction = scope.base_feature_construction()?;
-    let referenced_histories = construction
-        .body_entity_suffixes()
-        .map(|suffix| unique_suffix_history(body_bindings, suffix, candidates))
-        .collect::<Option<Vec<&str>>>()?;
-    let &history_id = referenced_histories.first()?;
-    referenced_histories
-        .iter()
-        .all(|&candidate| candidate == history_id)
-        .then_some(history_id)
+    suffixes_history(
+        construction.body_entity_suffixes(),
+        body_bindings,
+        candidates,
+    )
+}
+
+/// The one candidate history whose BREP blob holds every saved result body of
+/// a derived base scope.
+fn derived_result_history<'h>(
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    body_bindings: &[&crate::records::bodies::DesignBodyBinding],
+    candidates: &[&'h AsmHistory],
+) -> Option<&'h str> {
+    suffixes_history(
+        derived_base_results(scope).into_iter(),
+        body_bindings,
+        candidates,
+    )
 }
 
 /// The one candidate history whose BREP blob holds every body node referenced
@@ -408,18 +476,6 @@ fn combine_body_node_history<'h>(
                 .iter()
                 .filter_map(|tool| tool.body_node.as_ref()),
         )
-        .map(|node| u64::from(node.body_entity_suffix))
-        .collect::<Vec<_>>();
-    if suffixes.is_empty() {
-        return None;
-    }
-    let referenced_histories = suffixes
-        .into_iter()
-        .map(|suffix| unique_suffix_history(body_bindings, suffix, candidates))
-        .collect::<Option<Vec<&str>>>()?;
-    let &history_id = referenced_histories.first()?;
-    referenced_histories
-        .iter()
-        .all(|&candidate| candidate == history_id)
-        .then_some(history_id)
+        .map(|node| u64::from(node.body_entity_suffix));
+    suffixes_history(suffixes, body_bindings, candidates)
 }

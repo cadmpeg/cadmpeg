@@ -286,6 +286,7 @@ pub(crate) fn rows(ir: &cadmpeg_ir::CadIr) -> Vec<crate::design::configurations:
         &crate::design::parameters::Inputs {
             parameters: &native.design_parameters,
             owners: &native.design_parameter_owners,
+            companions: &native.design_parameter_companions,
             scopes,
             ordinals: ordinals.clone(),
             ..Default::default()
@@ -462,6 +463,7 @@ impl Natives {
             &crate::design::parameters::Inputs {
                 parameters: &native.design_parameters,
                 owners: &native.design_parameter_owners,
+                companions: &native.design_parameter_companions,
                 scopes: &native.design_parameter_scopes,
                 ordinals: crate::design::features::ordinals(
                     &native.design_parameter_scopes,

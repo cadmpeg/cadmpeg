@@ -64,6 +64,7 @@ macro_rules! stated {
     };
 }
 
+mod axis_line;
 mod bend;
 mod bend_wall;
 mod binder;
@@ -131,6 +132,7 @@ pub(crate) struct DesignObjects<'a> {
 struct DesignReferenceGraph<'a> {
     objects: &'a HashMap<&'a str, &'a ObjectRecord>,
     properties_by_owner: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
+    shapes: &'a axis_line::Shapes<'a>,
 }
 
 /// What [`transfer`] read.
@@ -202,10 +204,6 @@ pub(crate) fn transfer(
         .rev()
         .map(|e| (e.name(), e.data()))
         .collect::<HashMap<_, _>>();
-    let reference_graph = DesignReferenceGraph {
-        objects: &by_id,
-        properties_by_owner: &properties_by_owner,
-    };
     let names = Names::new(objects, properties);
     let mut parent_by_member = HashMap::new();
     for body in objects.iter().filter(|object| is_body(&object.type_name)) {
@@ -261,6 +259,19 @@ pub(crate) fn transfer(
         &parent_by_member,
         &attachment_owners,
     )?;
+    let shapes = axis_line::Shapes::new(
+        ir,
+        properties,
+        payloads,
+        topology,
+        &parent_map,
+        (&feature_ordinals, &in_cycle),
+    );
+    let reference_graph = DesignReferenceGraph {
+        objects: &by_id,
+        properties_by_owner: &properties_by_owner,
+        shapes: &shapes,
+    };
     let profile_dependencies = preceding_profile_feature_dependencies(
         objects,
         &properties_by_owner,
@@ -283,9 +294,8 @@ pub(crate) fn transfer(
         references: reference_graph,
         pattern: pattern::Sources {
             features: &feature_ids,
-            objects: &by_id,
             index: &patterns,
-            properties_by_owner: &properties_by_owner,
+            references: reference_graph,
             entries: &entries,
         },
         parent_map: &parent_map,
@@ -609,7 +619,7 @@ fn read_operation(
             extrude::read(ctx, kind, id, owned, links, normal)?.map(Read::Extrude)
         }
         kind if is_revolution(kind) => {
-            revolve::read(ctx, kind, id, owned, links)?.map(Read::Revolve)
+            revolve::read(ctx, kind, id, owned, links, references)?.map(Read::Revolve)
         }
         "PartDesign::Thickness" | "Part::Thickness" => {
             dressup::read_thickness(ctx, kind, owned, links)?.map(Read::Thickness)
@@ -1826,6 +1836,16 @@ fn sketch_attributes(carrier: Option<roxmltree::Node<'_, '_>>) -> BTreeMap<Strin
     attributes
 }
 
+/// The id of the entity of the `Geometry` record at `index`, from zero.
+fn sketch_entity_id(object: &ObjectRecord, index: usize) -> Result<SketchEntityId, CodecError> {
+    SketchEntityId::mint(design_identity_text(
+        "sketch-entity",
+        object,
+        format_args!(":{}", index + 1),
+    ))
+    .map_err(CodecError::malformed)
+}
+
 fn parse_sketch(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
@@ -1877,12 +1897,7 @@ fn parse_sketch(
                 None => sketch_geometry(&native_kind, &attributes, losses)?,
             };
             read_entities.push(ReadEntity::curve(
-                SketchEntityId::mint(design_identity_text(
-                    "sketch-entity",
-                    object,
-                    format_args!(":{}", index + 1),
-                ))
-                .map_err(CodecError::malformed)?,
+                sketch_entity_id(object, index)?,
                 curve,
                 is_construction_geometry(node),
                 Some(geometry.id.clone()),
@@ -4247,13 +4262,38 @@ fn enumeration_label(
     Ok(selected.map(ToOwned::to_owned))
 }
 
+/// The axis that property `name` states: a vector, a frame axis, or the line
+/// that its link selects.
 fn axis_reference(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
-    objects: &HashMap<&str, &ObjectRecord>,
-    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
+    references: DesignReferenceGraph<'_>,
+    edges: axis_line::Edges,
+) -> Result<Option<axis_line::ReadAxis>, CodecError> {
+    if let Some((origin, direction)) = frame_axis_reference(ctx, properties, name, references)? {
+        return Ok(Some(axis_line::ReadAxis {
+            origin,
+            direction,
+            pick: operand::ReadLinePick::None,
+        }));
+    }
+    let property = required!(property(properties, name));
+    axis_line::selected_axis(ctx, property, references, edges)
+}
+
+/// The vector or the frame axis that property `name` states.
+fn frame_axis_reference(
+    ctx: &DecodeContext<'_>,
+    properties: &[&PropertyRecord],
+    name: &str,
+    references: DesignReferenceGraph<'_>,
 ) -> Result<Option<(Point3, cadmpeg_ir::units::UnitVector3)>, CodecError> {
+    let DesignReferenceGraph {
+        objects,
+        properties_by_owner,
+        ..
+    } = references;
     if let Some(direction) = vector_property(ctx, properties, name)? {
         return Ok(Some((
             Point3::new(0.0, 0.0, 0.0),

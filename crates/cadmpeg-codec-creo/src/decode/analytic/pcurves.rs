@@ -27,8 +27,9 @@ use super::super::surfaces::intersection_resolve::{
 use super::super::surfaces::intersections::carrier_intersection_curve;
 use super::carriers::{placed_carriers, surface_carrier};
 use super::edges::{
-    orient_periodic_conic_edge_carrier, periodic_conic_edge_parameter_range,
-    periodic_conic_edge_parameter_range_containing, point_pair_alignments,
+    orient_periodic_conic_edge_carrier, orient_periodic_conic_edge_carrier_within,
+    periodic_conic_edge_parameter_range, periodic_conic_edge_parameter_range_containing,
+    point_pair_alignments,
 };
 use super::equations::{CarrierEquation, PlaneEquation};
 use super::pcurve_geometry::revolved_curve_pcurve;
@@ -2785,7 +2786,7 @@ pub(in crate::decode) fn sampled_pcurve_periodic_conic_parameter_range(
     ) else {
         return Ok(None);
     };
-    orient_periodic_conic_edge_carrier(ctx, geometry, candidate, points)
+    orient_periodic_conic_edge_carrier_within(ctx, geometry, candidate, points, EPS_STORED_SAMPLE)
 }
 
 fn oriented_native_pcurve_endpoints(

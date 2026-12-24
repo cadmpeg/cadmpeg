@@ -142,6 +142,8 @@ pub(crate) struct ExactProfiles {
     /// The macro features of each lane that take the mesh of another feature,
     /// with the number of that feature, and those that hold a mesh.
     mesh_sources: HashMap<String, Vec<(u32, crate::carchive::reader::MeshSource)>>,
+    /// The closing words of the combines of each lane, with the place of each.
+    combine_words: HashMap<String, Vec<(usize, u32)>>,
     /// The chamfers that the walk of each lane read.
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
     /// The body mirrors that the walk of each lane read.
@@ -172,6 +174,13 @@ pub(crate) struct ExactProfiles {
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
     /// The suppression flag fields the walk of each lane read.
     pub(crate) flag_fields: HashMap<String, super::suppression::WalkedFields>,
+}
+
+/// The word of the one entry of `words` whose place lies in `span`.
+fn one_word(words: &[(usize, u32)], span: &std::ops::Range<usize>) -> Option<u32> {
+    let mut held = words.iter().filter(|(at, _)| span.contains(at));
+    let (_, word) = held.next()?;
+    held.next().is_none().then_some(*word)
 }
 
 impl ExactProfiles {
@@ -261,10 +270,17 @@ impl ExactProfiles {
 
     /// The wall type of the one thin wall spec in `span` of the lane `lane`.
     pub(crate) fn thin_wall(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
-        let walls = self.thin_walls.get(lane)?.iter();
-        let mut walls = walls.filter(|(at, _)| span.contains(at));
-        let (_, wall) = walls.next()?;
-        walls.next().is_none().then_some(*wall)
+        one_word(self.thin_walls.get(lane)?, span)
+    }
+
+    /// Keep the closing words of the combines of the lane `lane`.
+    pub(crate) fn insert_combine_words(&mut self, lane: &str, words: Vec<(usize, u32)>) {
+        self.combine_words.insert(lane.to_owned(), words);
+    }
+
+    /// The closing word of the one combine in `span` of the lane `lane`.
+    pub(crate) fn combine_word(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
+        one_word(self.combine_words.get(lane)?, span)
     }
 
     /// Keep where the macro features of the lane `lane` take a mesh from.

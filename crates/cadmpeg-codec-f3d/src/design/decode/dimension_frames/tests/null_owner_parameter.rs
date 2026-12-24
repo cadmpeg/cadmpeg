@@ -220,7 +220,8 @@ fn read(between: &[u8]) -> Reading {
         stream_lengths: &stream_lengths,
     };
     let bound = bind_parameter_companion_payloads(companions.to_vec(), &inputs);
-    let assumed = companions_past_a_parameter(&bound, &inputs);
+    let bounds = super::super::CompanionBounds::new(&parameters, &owners, &[], &[]);
+    let assumed = companions_past_a_parameter(&bound, &bounds);
     Reading {
         group_companions: groups
             .iter()

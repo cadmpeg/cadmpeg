@@ -24,7 +24,7 @@ use super::coil::bind_coil_extent_from_parameters;
 use super::coil::exact_coil_discriminators;
 use super::coil::exact_coil_placement;
 use super::coil::exact_long_coil_transform;
-use super::combine::{exact_combine_operation, MiddleLists};
+use super::combine::{exact_combine_operation, ListForm};
 use super::component_constructions::bind_component_pattern_occurrences;
 use super::component_constructions::component_insert_construction;
 use super::component_constructions::exact_copy_paste_component_operation;
@@ -1191,12 +1191,11 @@ fn decode_header_chunk(
                 )));
         }
         {
-            let middle_lists = MiddleLists::of(&scope, class_types);
             let construction = exact_combine_operation(
                 bytes,
                 records,
                 &scope,
-                (stream_types, middle_lists),
+                (stream_types, ListForm::of(&scope, class_types)),
                 losses,
             )?;
             if let scope::DesignScopePayloadMut::Combine(slot) = scope.payload_mut() {

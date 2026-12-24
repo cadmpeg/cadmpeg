@@ -69,6 +69,7 @@ pub(crate) mod chamfer_blends;
 pub(crate) mod combine_tools;
 mod compact;
 pub(crate) mod compact_lineage;
+pub(crate) mod datum_faces;
 mod delete_face;
 mod edge_bounded_face;
 mod edge_continuity;

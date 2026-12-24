@@ -363,6 +363,9 @@ pub(crate) enum F3dLossCode {
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
     AssemblyJointStateNative,
+    /// Rigid groups whose motion record stores the light-bulb byte `0`, read as
+    /// the light bulb of the group by the rule of a joint.
+    AssemblyRigidGroupLightBulbAssumed,
     /// Occurrences without a stated grounding, because their document has a
     /// pin feature whose occurrence stays native, or a pin on an occurrence
     /// inside a linked design, whose grounding does not include the pin.
@@ -410,6 +413,12 @@ pub(crate) enum F3dLossCode {
     /// Joint motion records whose members do not follow the member grammar.
     /// Their freedom entries are found by their bytes.
     AssemblyJointMotionRecordAssumed,
+    /// Joint motion records without a joint among their parents whose base level
+    /// names no joint that is read, or one for which they store different
+    /// freedoms or states. Also joint motion records that store a limit, a
+    /// freedom value or a state for a joint of another document. The freedoms
+    /// and the state of these records are not read.
+    AssemblyJointMotionRecordUnbound,
     /// Projected Design assembly joints whose operand paths carry occurrence
     /// identity pairs of unknown effect on the joint, retained natively.
     AssemblyOperandPathPairsNative,
@@ -1002,6 +1011,10 @@ pub(crate) enum F3dLossCode {
     /// A fillet with no bound history takes the one history, among several
     /// that hold its state pair, in which every edge group resolves.
     HistoricalEdgeHistoryInferred,
+    /// A derived base scope takes a history among several that neither its
+    /// persistent identities select nor the body map names for all its saved
+    /// result bodies, or a sole history where the body map names another blob.
+    DerivedBaseHistoryAssumed,
     /// A scope takes the unique history whose blob agrees with its edge recipe faces.
     HistoricalEdgeRecipeHistoryInferred,
     /// A body-recipe operand takes an assumed history: the unique one whose BREP
@@ -1105,9 +1118,15 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeShapeTargetOrdinalAssumed,
     FeatureExtrudeOpaqueDistanceWordAssumed,
     FeatureExtrudeStartFaceAbsentAssumed,
-    /// An Extrude assumes the travel reading of its stored start-face offset.
+    /// An Extrude states the offset of a start face that is not a plane across
+    /// the travel as a distance along the travel, or the offset of a start plane
+    /// that is not known to be parallel to the profile plane along the normal of
+    /// the plane, or states no travel direction for the offset of a start face, or
+    /// starts at a face that does not have the frame of its profile sketch.
     FeatureExtrudeStartOffsetDirectionAssumed,
-    /// An Extrude reads the offset of a target along the outward normal of the target face.
+    /// An Extrude reads the offset of a target plane that is not known to face along
+    /// the profile normal along the normal of the plane, or states the offset of a
+    /// target face where the direction that its sign is relative to is open.
     FeatureExtrudeTargetOffsetAssumed,
     /// The places of the start and the targets of an Extrude do not settle its direction (DR-461).
     FeatureExtrudeTargetDirectionAssumed,
@@ -1982,6 +2001,7 @@ impl F3dLossCode {
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyMotionLinkDirectionAssumed => "assembly.motion-link-direction-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
+            Self::AssemblyRigidGroupLightBulbAssumed => "assembly.rigid-group-light-bulb-assumed",
             Self::AssemblyOccurrencePinNative => "assembly.occurrence-pin-native",
             Self::AssemblyOccurrencePinStateAssumed => "assembly.occurrence-pin-state-assumed",
             Self::AssemblyOccurrencePinFrameNative => "assembly.occurrence-pin-frame-native",
@@ -1996,6 +2016,7 @@ impl F3dLossCode {
             Self::AssemblyJointOffsetAssumed => "assembly.joint-offset-assumed",
             Self::AssemblyJointDriveNative => "assembly.joint-drive-native",
             Self::AssemblyJointMotionRecordAssumed => "assembly.joint-motion-record-assumed",
+            Self::AssemblyJointMotionRecordUnbound => "assembly.joint-motion-record-unbound",
             Self::AssemblyOperandPathPairsNative => "assembly.operand-path-pairs-native",
             Self::AssemblyRootPathIdentitiesNative => "assembly.root-path-identities-native",
             Self::AssemblyOperandDescentAmbiguous => "assembly.operand-descent-ambiguous",
@@ -2364,6 +2385,7 @@ impl F3dLossCode {
                 "history.edge-face-member-changed-face-assumed"
             }
             Self::HistoricalEdgeHistoryInferred => "history.edge-history-inferred",
+            Self::DerivedBaseHistoryAssumed => "history.derived-base-history-assumed",
             Self::HistoricalEdgeRecipeHistoryInferred => "history.edge-recipe-history-inferred",
             Self::HistoricalBodyRecipeHistoryInferred => "history.body-recipe-history-inferred",
             Self::HistoricalFilletEdgeAmbiguous => "history.fillet-edge-ambiguous",
@@ -3157,6 +3179,7 @@ impl F3dLossCode {
             | Self::AssemblyJointOffsetAssumed
             | Self::AssemblyJointDriveNative
             | Self::AssemblyJointMotionRecordAssumed
+            | Self::AssemblyJointMotionRecordUnbound
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
@@ -3169,6 +3192,7 @@ impl F3dLossCode {
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyMotionLinkDirectionAssumed
             | Self::AssemblyJointStateNative
+            | Self::AssemblyRigidGroupLightBulbAssumed
             | Self::AssemblyOccurrencePinNative
             | Self::AssemblyOccurrencePinStateAssumed
             | Self::AssemblyOccurrencePinFrameNative
@@ -3386,6 +3410,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
             | Self::HistoricalEdgeHistoryInferred
+            | Self::DerivedBaseHistoryAssumed
             | Self::HistoricalEdgeRecipeHistoryInferred
             | Self::HistoricalBodyRecipeHistoryInferred
             | Self::BodyRecipeSerializationFormAssumed
@@ -4108,6 +4133,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
             | Self::HistoricalEdgeHistoryInferred
+            | Self::DerivedBaseHistoryAssumed
             | Self::HistoricalEdgeRecipeHistoryInferred
             | Self::HistoricalBodyRecipeHistoryInferred
             | Self::BodyRecipeSerializationFormAssumed
@@ -4350,6 +4376,7 @@ impl F3dLossCode {
             | Self::AssemblyJointOffsetAssumed
             | Self::AssemblyJointDriveNative
             | Self::AssemblyJointMotionRecordAssumed
+            | Self::AssemblyJointMotionRecordUnbound
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
@@ -4362,6 +4389,7 @@ impl F3dLossCode {
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyMotionLinkDirectionAssumed
             | Self::AssemblyJointStateNative
+            | Self::AssemblyRigidGroupLightBulbAssumed
             | Self::AssemblyOccurrencePinNative
             | Self::AssemblyOccurrencePinStateAssumed
             | Self::AssemblyOccurrencePinFrameNative
@@ -4765,6 +4793,7 @@ mod tests {
                 "assembly.rigid-group-component-omitted",
                 "assembly.rigid-group-origin-unplaced",
                 "assembly.joint-state-native",
+                "assembly.rigid-group-light-bulb-assumed",
                 "assembly.occurrence-pin-native",
                 "assembly.occurrence-pin-state-assumed",
                 "assembly.occurrence-pin-frame-native",
@@ -4779,6 +4808,7 @@ mod tests {
                 "assembly.joint-offset-assumed",
                 "assembly.joint-drive-native",
                 "assembly.joint-motion-record-assumed",
+                "assembly.joint-motion-record-unbound",
                 "assembly.operand-path-pairs-native",
                 "assembly.root-path-identities-native",
                 "assembly.operand-descent-ambiguous",
@@ -5034,6 +5064,7 @@ mod tests {
                 "history.edge-continuity-assumed-sharp",
                 "history.edge-face-member-changed-face-assumed",
                 "history.edge-history-inferred",
+                "history.derived-base-history-assumed",
                 "history.edge-recipe-history-inferred",
                 "history.body-recipe-history-inferred",
                 "history.fillet-edge-ambiguous",

@@ -59,6 +59,7 @@ fn parameters(decoded: &DecodeResult) -> Vec<crate::design::parameters::Paramete
         &crate::design::parameters::Inputs {
             parameters: &native.design_parameters,
             owners: &native.design_parameter_owners,
+            companions: &native.design_parameter_companions,
             scopes: &native.design_parameter_scopes,
             ordinals: crate::design::features::ordinals(
                 &native.design_parameter_scopes,

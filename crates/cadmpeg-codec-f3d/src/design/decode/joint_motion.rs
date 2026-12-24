@@ -23,7 +23,7 @@ use crate::records::feature::joint_motion::{
     DesignJointActivation, DesignJointFreedomWord, DesignJointInstance, DesignJointLimitLanes,
     DesignJointMotion, DesignJointRest,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::ScopeJoint;
 use crate::records::identity::Located;
 use cadmpeg_core::container::ContainerRole;
@@ -76,10 +76,16 @@ struct EntryRecord {
 #[derive(Clone, Copy, PartialEq)]
 enum EntrySource {
     /// By the grammar of a registered motion record, which names `joint` and
-    /// states `activation`.
+    /// states `activation`. `unparented` marks a record without a joint among
+    /// its parents, whose base level names `joint`, `external` one that names a
+    /// joint of another document, and `state_unread` one whose state is not
+    /// read.
     Grammar {
         joint: Option<u32>,
+        unparented: bool,
+        external: bool,
         activation: Option<DesignJointActivation>,
+        state_unread: bool,
     },
     /// By a search for the bytes of an entry.
     Search,
@@ -131,6 +137,12 @@ pub(crate) struct JointMotions {
     pub(crate) unbound: Vec<SkippedMotion>,
     /// The registered motion records that do not follow the member grammar.
     pub(crate) ungrammatical: Vec<SkippedMotion>,
+    /// The registered motion records that bind no joint and that no other
+    /// record replaces.
+    pub(crate) unnamed: Vec<SkippedMotion>,
+    /// The registered motion records that store a state, a limit or a freedom
+    /// value for a joint of another document.
+    pub(crate) external: Vec<SkippedMotion>,
 }
 
 /// A motion record that is not read whole.
@@ -145,8 +157,6 @@ pub(crate) struct SkippedMotion {
 struct AsBuiltJoints<'a> {
     types: crate::design::decode::meta::StreamTypes<'a>,
     joints: HashSet<u32>,
-    /// The record indices of the stream's `AsBuilt` scopes.
-    scopes: HashSet<u32>,
     /// The scope of each joint record that an `Assemble` scope states at
     /// another index than the one before it.
     separate: HashMap<u32, u32>,
@@ -191,14 +201,6 @@ pub(crate) fn decode_joint_motions(
         let as_built = AsBuiltJoints {
             types: super::meta::stream_types_by_entity(types, &entry.name),
             joints,
-            scopes: scopes
-                .iter()
-                .filter(|scope| {
-                    crate::ids::native_stream(&scope.id) == Some(stream.as_str())
-                        && scope.kind() == DesignFeatureKind::AsBuilt
-                })
-                .map(|scope| scope.record_index)
-                .collect(),
             separate: scopes
                 .iter()
                 .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
@@ -217,6 +219,8 @@ pub(crate) fn decode_joint_motions(
         };
         out.unbound.extend(skipped(decoded.unbound));
         out.ungrammatical.extend(skipped(decoded.ungrammatical));
+        out.unnamed.extend(skipped(decoded.unnamed));
+        out.external.extend(skipped(decoded.external));
         out.motions.extend(decoded.motions);
     }
     out.motions.sort_by(|a, b| a.id.cmp(&b.id));
@@ -231,6 +235,39 @@ pub(crate) fn motion_record_loss(ungrammatical: &[SkippedMotion]) -> Option<Loss
             "{} joint motion record(s) do not follow the member grammar; the freedoms, and the joint kind, are those of the entries found by their bytes, and a freedom that is driven or limited can be missing: {}",
             ungrammatical.len(),
             ungrammatical
+                .iter()
+                .map(|record| format!("{}#{}", record.stream, record.record_index))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    })
+}
+
+/// The loss of the registered motion records without a joint among their
+/// parents whose base level names no joint, or one for which they store
+/// different values.
+pub(crate) fn unnamed_motion_loss(unnamed: &[SkippedMotion]) -> Option<LossNote> {
+    (!unnamed.is_empty()).then(|| {
+        F3dLossCode::AssemblyJointMotionRecordUnbound.note(format!(
+            "{} joint motion record(s) have no joint among their parents, and their base level names no joint that is read, or one for which such records store different freedoms or states; their freedoms, suppression, lock, and light bulb are not read: {}",
+            unnamed.len(),
+            unnamed
+                .iter()
+                .map(|record| format!("{}#{}", record.stream, record.record_index))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    })
+}
+
+/// The loss of the registered motion records that store a state, a limit or a
+/// freedom value for a joint of another document.
+pub(crate) fn external_motion_loss(external: &[SkippedMotion]) -> Option<LossNote> {
+    (!external.is_empty()).then(|| {
+        F3dLossCode::AssemblyJointMotionRecordUnbound.note(format!(
+            "{} joint motion record(s) store a limit, a freedom value, a lock, a suppression, a light bulb that is off, or an unknown state for a joint of another document; the values of these records are not read: {}",
+            external.len(),
+            external
                 .iter()
                 .map(|record| format!("{}#{}", record.stream, record.record_index))
                 .collect::<Vec<_>>()
@@ -311,6 +348,12 @@ struct StreamMotions {
     unbound: Vec<u32>,
     /// The index of each registered motion record outside the member grammar.
     ungrammatical: Vec<u32>,
+    /// The index of each registered motion record that binds no joint and that
+    /// no other record replaces.
+    unnamed: Vec<u32>,
+    /// The index of each registered motion record that stores a state, a
+    /// limit or a freedom value for a joint of another document.
+    external: Vec<u32>,
 }
 
 /// The motions of one stream. `assemble_scopes` names the decoded
@@ -325,6 +368,7 @@ fn decode_stream(
     // A record ends at the next indexed header of any record.
     let record_end = |start: usize| records.next_offset(start + 1).unwrap_or(bytes.len());
     let (mut by_record, ungrammatical) = registered_records(bytes, records, &record_end, as_built);
+    let (unnamed, external) = take_unnamed(&mut by_record);
     // A registered record is read by its grammar and is not searched.
     let registered: crate::history_records::fast_map::FastSet<usize> =
         by_record.iter().map(|record| record.start).collect();
@@ -430,33 +474,32 @@ fn decode_stream(
         if searched && entries.is_empty() {
             continue;
         }
-        let as_built_joint = as_built_motion_joint(bytes, &motion, &entries, as_built);
-        let joint = as_built_joint.or_else(|| {
-            match source {
-                EntrySource::Grammar { joint, .. } => joint,
-                EntrySource::Search => {
-                    motion_joint(bytes, records, &record_end, assemble_scopes, &motion)
-                }
-            }
-            .filter(|joint| !as_built.joints.contains(joint))
+        let joint = as_built_motion_joint(bytes, &motion, &entries, as_built).or_else(|| {
+            let (joint, unparented) = match source {
+                EntrySource::Grammar {
+                    joint, unparented, ..
+                } => (joint, unparented),
+                EntrySource::Search => (
+                    motion_joint(bytes, records, &record_end, assemble_scopes, &motion),
+                    false,
+                ),
+            };
+            // The base level names the joint of a compact `As-built` scope too.
+            joint.filter(|joint| unparented || !as_built.joints.contains(joint))
         });
-        // The state of the record belongs to the joint of an `Assemble` scope or
-        // of a compact `As-built` scope.
+        // The state of the record belongs to the joint of an `Assemble` or
+        // `As-built` scope.
         let activation = match source {
             EntrySource::Grammar { activation, .. } => activation,
             EntrySource::Search => None,
         }
         .filter(|_| {
-            as_built_joint.is_some()
-                || joint
-                    .and_then(|joint| {
-                        let separate = as_built.separate.get(&joint).copied();
-                        separate.or_else(|| joint.checked_add(1))
-                    })
-                    .is_some_and(|scope| {
-                        assemble_scopes.get(&scope) == Some(&true)
-                            && !as_built.scopes.contains(&scope)
-                    })
+            joint
+                .and_then(|joint| {
+                    let separate = as_built.separate.get(&joint).copied();
+                    separate.or_else(|| joint.checked_add(1))
+                })
+                .is_some_and(|scope| assemble_scopes.get(&scope) == Some(&true))
         });
         let Some(joint_index) = joint else {
             // A partner record repeats the entries and names a scope.
@@ -562,7 +605,86 @@ fn decode_stream(
         motions: out,
         unbound,
         ungrammatical,
+        unnamed,
+        external,
     }
+}
+
+/// The freedom codes and the state that a motion record stores.
+type StoredValues = (Vec<u32>, Option<(Option<bool>, bool, bool)>);
+
+/// The lock, the suppression, and the light bulb of `activation`.
+fn state_values(activation: Option<DesignJointActivation>) -> Option<(Option<bool>, bool, bool)> {
+    activation.map(|activation| {
+        (
+            activation.locked.map(|lock| lock.value),
+            activation.suppressed.value,
+            activation.light_bulb.value,
+        )
+    })
+}
+
+/// Settle the joint of each registered record without a joint among its
+/// parents. Such a record binds no joint where a record with a joint parent
+/// names the same one, or where the records without one store different codes or
+/// states for it. Give the index of each record that is left without a joint
+/// and has no record with a joint parent in its place, and then of each record
+/// that stores a state, a limit or a freedom value for a joint of another
+/// document.
+fn take_unnamed(records: &mut [EntryRecord]) -> (Vec<u32>, Vec<u32>) {
+    let mut parented: HashSet<u32> = HashSet::new();
+    let mut copies: HashMap<u32, (StoredValues, bool)> = HashMap::new();
+    for record in records.iter() {
+        let EntrySource::Grammar {
+            joint: Some(joint),
+            unparented,
+            activation,
+            ..
+        } = record.source
+        else {
+            continue;
+        };
+        if !unparented {
+            parented.insert(joint);
+            continue;
+        }
+        let codes = record.entries.iter().map(|entry| entry.code.value);
+        let values: StoredValues = (codes.collect(), state_values(activation));
+        copies
+            .entry(joint)
+            .and_modify(|(first, agree)| *agree &= *first == values)
+            .or_insert((values, true));
+    }
+    let mut unnamed = Vec::new();
+    let mut outside = Vec::new();
+    for record in records {
+        let EntrySource::Grammar {
+            joint,
+            unparented: true,
+            external,
+            activation,
+            state_unread,
+        } = &mut record.source
+        else {
+            continue;
+        };
+        let replaced = joint.is_some_and(|named| parented.contains(&named));
+        *joint =
+            joint.filter(|named| !replaced && copies.get(named).is_some_and(|(_, agree)| *agree));
+        if *external {
+            let stated = record.entries.iter().any(|entry| {
+                entry.locked.value || entry.word.value.is_some() || entry.word.maximum.is_some()
+            }) || *state_unread
+                || activation
+                    .is_some_and(|state| state.suppressed.value || !state.light_bulb.value);
+            if stated {
+                outside.push(record.index);
+            }
+        } else if joint.is_none() && !replaced {
+            unnamed.push(record.index);
+        }
+    }
+    (unnamed, outside)
 }
 
 /// Keep the first of several motion records that name one joint and store the
@@ -578,15 +700,7 @@ fn merge_instances(motions: &mut Vec<DesignJointMotion>) {
             .map(|code| code.value)
             .collect::<Vec<_>>()
     };
-    let state = |motion: &DesignJointMotion| {
-        motion.activation.map(|activation| {
-            (
-                activation.locked.map(|lock| lock.value),
-                activation.suppressed.value,
-                activation.light_bulb.value,
-            )
-        })
-    };
+    let state = |motion: &DesignJointMotion| state_values(motion.activation);
     let mut by_joint: HashMap<u32, Vec<usize>> = HashMap::new();
     for (index, motion) in motions.iter().enumerate() {
         by_joint
@@ -666,7 +780,10 @@ fn registered_records(
                 entries: motion.entries,
                 source: EntrySource::Grammar {
                     joint: motion.joint,
+                    unparented: motion.unparented,
+                    external: motion.external,
                     activation: motion.activation,
+                    state_unread: motion.state_unread,
                 },
             }),
         }
