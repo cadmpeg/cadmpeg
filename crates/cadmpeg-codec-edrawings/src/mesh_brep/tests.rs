@@ -1347,17 +1347,16 @@ fn fast_hasher_spreads_power_of_two_spaced_cells() {
 }
 
 #[test]
-fn regions_build_handles_curved_growing_strip_without_quadratic_regrows() {
-    // Chain of K triangles connected across shared edges: triangle 0 lies flat
-    // at z = 0 with tight angular slack, while triangles 1..K have small
-    // altitude (loose slack) and increasing area, tilted along the chain axis
-    // by 0.003 rad within |z| <= 0.0009 mm. Triangle 0 claims the whole chain
-    // in its first growth, then each largest triangle rejects all earlier
-    // triangles and claims only itself.
+fn regions_build_isolates_seed_after_max_regrows() {
+    // Chain of K triangle pairs connected across shared edges: triangle 0 lies
+    // flat at z = 0, while each following pair has uniform width 0.3 mm,
+    // strictly increasing height and area, and alternating z in {0, 0.0009} mm
+    // so triangle 0 initially reaches the whole strip while each largest
+    // triangle rejects triangle 0 and claims only its own end of the strip.
     let k = 600_usize;
     let mut positions: Positions = Vec::new();
     let mut triangles: Triangles = Vec::new();
-    // Large flat anchor triangle 0 along x = [0, 0.3], y = [0, 10].
+    // Flat anchor triangle 0 along x = [0, 0.3], y = [0, 10].
     positions.push([0.0, 0.0, 0.0]);
     positions.push([0.0, 10.0, 0.0]);
     positions.push([0.3, 0.0, 0.0]);
@@ -1367,7 +1366,7 @@ fn regions_build_handles_curved_growing_strip_without_quadratic_regrows() {
     let mut prev_b = 2_u32;
     for i in 1..=k {
         let i_f = f64::from(u32::try_from(i).unwrap());
-        let x = 0.3 + i_f * 0.3;
+        let x = i_f * 0.3;
         let len = 10.0 + i_f * 0.01;
         let z_a = if i % 2 == 1 { 0.000_9 } else { 0.0 };
         let z_b = if i % 2 == 1 { 0.0 } else { 0.000_9 };
@@ -1383,50 +1382,93 @@ fn regions_build_handles_curved_growing_strip_without_quadratic_regrows() {
     let welded = weld::weld(&positions, &triangles, 1.0e-6).unwrap();
     let mesh = super::mesh::Mesh::build(welded, &triangles, None).unwrap();
     let adj = super::adjacency::build(&mesh.tris).unwrap();
-    let t0 = std::time::Instant::now();
     let regions = super::regions::build(&mesh, &adj.twin).unwrap();
-    let elapsed = t0.elapsed();
     assert!(!regions.list.is_empty());
     // Every triangle must be assigned to a region and stay intact.
     assert!(regions.region_of.iter().all(|&r| r != super::geom::NONE));
-    assert!(
-        elapsed < std::time::Duration::from_millis(50),
-        "regions::build took {elapsed:?} on {k}-segment strip ({} regions)",
-        regions.list.len()
+    // After MAX_SEED_REGROWS (8) misses on triangle 0, each miss created one
+    // region before triangle 0 became its own single-triangle region.
+    let expected_prior_regions = 8_u32;
+    let seed_region = regions.region_of[0];
+    assert_eq!(seed_region, expected_prior_regions);
+    let prior_regions = regions
+        .region_of
+        .iter()
+        .copied()
+        .filter(|&r| r < seed_region)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        prior_regions.len(),
+        usize::try_from(expected_prior_regions).unwrap()
+    );
+    assert_eq!(
+        regions
+            .region_of
+            .iter()
+            .filter(|&&r| r == seed_region)
+            .count(),
+        1
     );
 }
 
 #[test]
-fn douglas_peucker_handles_worst_case_sawtooth_chain_in_bounded_time() {
-    let n = 4_000_usize;
-    let mut positions: Positions = Vec::with_capacity(n);
-    for i in 0..n {
-        let i_f = f64::from(u32::try_from(i).unwrap());
-        let y = if i % 2 == 0 { 100.0 - 0.01 * i_f } else { 0.0 };
-        positions.push([i_f, y, 0.0]);
-    }
-    let chain: Vec<u32> = (0..n).map(index).collect();
-    let mut keep = vec![false; n];
-    keep[0] = true;
-    keep[n - 1] = true;
-    let mesh = super::mesh::Mesh {
-        pos: positions,
-        tris: Vec::new(),
-        groups: Vec::new(),
-        normal: Vec::new(),
-        area: Vec::new(),
-        min_cos: Vec::new(),
-        dropped: 0,
-        signed_volume: 0.0,
+fn douglas_peucker_keeps_tail_after_reaching_evaluation_budget() {
+    let run = |tooth_end: usize| {
+        let n = 4_000_usize;
+        let mut positions: Positions = Vec::with_capacity(n);
+        for i in 0..n {
+            let i_f = f64::from(u32::try_from(i).unwrap());
+            let y = if (1..=tooth_end).contains(&i) && i % 2 == 1 {
+                100.0 - 0.01 * i_f
+            } else {
+                0.0
+            };
+            positions.push([i_f, y, 0.0]);
+        }
+        let chain: Vec<u32> = (0..n).map(index).collect();
+        let mut keep = vec![false; n];
+        keep[0] = true;
+        keep[n - 1] = true;
+        let mesh = super::mesh::Mesh {
+            pos: positions,
+            tris: Vec::new(),
+            groups: Vec::new(),
+            normal: Vec::new(),
+            area: Vec::new(),
+            min_cos: Vec::new(),
+            dropped: 0,
+            signed_volume: 0.0,
+        };
+        let mut stack = Vec::new();
+        super::simplify::douglas_peucker(&mesh, &chain, &mut keep, &mut stack).unwrap();
+        keep
     };
-    let mut stack = Vec::new();
-    let t0 = std::time::Instant::now();
-    super::simplify::douglas_peucker(&mesh, &chain, &mut keep, &mut stack).unwrap();
-    let elapsed = t0.elapsed();
-    // Every vertex on the alternating sawtooth exceeds tolerance and stays kept.
-    assert!(keep.iter().all(|&k| k));
+
+    // 200 alternating tooth and valley points before a straight y = 0 tail
+    // need ~200 * 3,900 evaluations without a cap, exceeding the 64 * n =
+    // 256,000 budget so the straight tail stays kept.
+    let bounded_tooth_end = 200_usize;
+    let bounded = run(bounded_tooth_end);
     assert!(
-        elapsed < std::time::Duration::from_millis(50),
-        "douglas_peucker took {elapsed:?} on {n}-point sawtooth"
+        bounded[bounded_tooth_end + 1..bounded.len() - 1]
+            .iter()
+            .all(|&k| k),
+        "expected straight tail to stay kept after reaching the evaluation budget"
     );
+
+    // Control: with 10 tooth and valley points, evaluations stay below the
+    // budget, so the teeth stay kept and the straight tail is dropped.
+    let control_tooth_end = 10_usize;
+    let control = run(control_tooth_end);
+    assert!(
+        control[..=control_tooth_end].iter().all(|&k| k),
+        "expected control tooth and valley vertices to stay kept"
+    );
+    assert!(
+        control[control_tooth_end + 1..control.len() - 1]
+            .iter()
+            .all(|&k| !k),
+        "expected control straight tail to be dropped"
+    );
+    assert!(control[control.len() - 1]);
 }

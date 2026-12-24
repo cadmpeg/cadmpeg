@@ -780,8 +780,11 @@ fn duplicate_display_state_names_do_not_collide_with_explicit_suffix() {
 }
 
 #[test]
-fn many_repeated_config_and_state_names_finish_in_linear_time() {
-    let count = 5_000_usize;
+fn repeated_config_and_state_names_disambiguate_within_two_seconds() {
+    // UniqueKeyTable is private and produces identical keys with or without
+    // per-name suffix tracking, so this size keeps linear work far below 2 s
+    // and quadratic suffix probing far above 2 s.
+    let count = 12_000_usize;
     let mut s = Stream::new();
     s.open("config0")
         .open("displaystates")
@@ -845,8 +848,14 @@ fn many_repeated_config_and_state_names_finish_in_linear_time() {
         .iter()
         .map(|c| c.id.as_str())
         .collect();
+    let arrangement_ids: std::collections::HashSet<_> = ir
+        .design
+        .arrangements
+        .iter()
+        .map(|a| a.id.as_str())
+        .collect();
     assert_eq!(config_ids.len(), count);
-    assert_eq!(ir.design.arrangements.len(), count);
+    assert_eq!(arrangement_ids.len(), count);
     assert!(
         elapsed < std::time::Duration::from_secs(2),
         "repeated naming took {elapsed:?} for {count} entries"
