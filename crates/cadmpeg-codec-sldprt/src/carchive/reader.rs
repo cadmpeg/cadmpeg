@@ -11,6 +11,8 @@ use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
+use super::declaration::declaration_at;
+use super::word::{word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::archive::clipped;
 use crate::layout::stream_end_trailer;
 
@@ -379,31 +381,16 @@ const IN_PLACE_PLANE: u32 = u32::MAX;
 /// The word that opens a class declaration (`ff ff`).
 const NEW_CLASS_WORD: u16 = 0xffff;
 
-/// Bit 15 of a class tag word.
-const CLASS_TAG_BIT: u16 = 0x8000;
-
-/// A word at or above this value, without bit 15, is data inside a body, not the start of a pointer.
-const DATA_WORD_FLOOR: u16 = 0x1000;
-
 /// A word below this value after a class tag is a count, a flag or a null pointer, whatever the map counter is. A
-/// word from here up to [`DATA_WORD_FLOOR`] names an object only where it is below the map counter.
+/// word from here up to the first [`Word::Data`] names an object only where it is below the map counter.
 const FIELD_WORD_CEILING: u16 = 0x100;
 
 /// The class whose body opens with a u32 mark: the PMARK id that the record names, a number that has no relation to
 /// the map counter.
 const MARK_RECORD_CLASS: &str = "moPMarkRecord_c";
 
-/// The bytes that open an MFC `CString`: the marker of a named object's name after the class tag.
-const CSTRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
-
 /// The length of a class tag word.
 const TAG_LEN: usize = 2;
-
-/// The word that opens a long class tag or a long back-reference; a u32 follows it.
-const LONG_TAG_WORD: u16 = 0x7fff;
-
-/// The bit of that u32 that a long class tag sets.
-const LONG_CLASS_TAG_BIT: u32 = 0x8000_0000;
 
 /// The bytes of a long class tag or a long back-reference.
 const LONG_TAG_LEN: usize = 6;
@@ -427,38 +414,11 @@ enum PassedIndices {
     Unread,
 }
 
-/// The length of a class declaration's fixed head: `ff ff`, the schema u16 and the name length u16.
-const DECLARATION_HEAD: usize = 6;
-
 /// The end of the name of an identity hop's class.
 const HOP_CLASS_SUFFIX: &str = "IdRep_c";
 
 /// The class of the identity inside a hop.
 const HOP_IDENTITY_CLASS: &str = "moFR_c";
-
-/// The shortest class name a declaration carries.
-const SHORTEST_CLASS_NAME: usize = 3;
-
-/// The longest class name a declaration carries.
-const LONGEST_CLASS_NAME: usize = 0x3f;
-
-/// The end of the class declaration that starts at `at` and ends at or before `to`, or `None` where the bytes at `at`
-/// are not a declaration: the head, then a name of identifier characters whose length the head states.
-fn skipped_declaration_end(bytes: &[u8], at: usize, to: usize) -> Option<usize> {
-    let length = usize::from(View::u16_le_at(bytes, at + DECLARATION_HEAD - TAG_LEN)?);
-    if !(SHORTEST_CLASS_NAME..=LONGEST_CLASS_NAME).contains(&length) {
-        return None;
-    }
-    let end = at.checked_add(DECLARATION_HEAD)?.checked_add(length)?;
-    if end > to {
-        return None;
-    }
-    bytes
-        .get(at + DECLARATION_HEAD..end)?
-        .iter()
-        .all(|&byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        .then_some(end)
-}
 
 /// The object pointer that ends an `sgSketch` tail and names the sketch's
 /// plane (`docs/formats/sldprt.md` §2.3).
@@ -1414,6 +1374,34 @@ impl<'b> Reader<'b> {
         self.stop_chamfer = None;
     }
 
+    /// What `read` gives, or the stop of `read` with the reader where it was,
+    /// so that the caller can read another form there. A stop by the budget or
+    /// the nesting depth is no sign of another form: it ends the walk, also
+    /// with the reader where it was.
+    pub(crate) fn attempt<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> Res<T>,
+    ) -> Res<Result<T, Stop>> {
+        let snapshot = self.snapshot();
+        let stop = match read(self) {
+            Ok(value) => return Ok(Ok(value)),
+            Err(stop) => stop,
+        };
+        self.restore(snapshot);
+        match stop {
+            Stop::Refused(_) | Stop::DepthLimit => Err(stop),
+            _ => Ok(Err(stop)),
+        }
+    }
+
+    /// What `read` gives, with the reader where it was.
+    pub(crate) fn look_ahead<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        let snapshot = self.snapshot();
+        let seen = read(self);
+        self.restore(snapshot);
+        seen
+    }
+
     pub(crate) fn profile_recovery_reader(&self) -> Self {
         let mut reader = Self::new(self.ctx, self.b, self.p, HashMap::new(), 0, self.ver);
         reader.restore(self.snapshot());
@@ -1765,8 +1753,9 @@ impl<'b> Reader<'b> {
 
     /// Gives the map indices that the bytes of `from..to` take. Every class declaration there takes two (the class
     /// and the object it opens) and adds its class to the known classes. A class tag of a known class opens an
-    /// object, and takes one index, when the word after it can start the object's body ([`Reader::opens_object`]):
-    /// the decision that `crate::archive` makes where a body has no length.
+    /// object, and takes one index, when the word after it can start the object's body ([`Reader::opens_object`]).
+    /// `crate::archive` decides from the bodies that a class declares and repeats, since it reads by no rule and its
+    /// counter can be wrong.
     fn count_skipped(&mut self, from: usize, to: usize) -> Res<()> {
         self.check_depth_stop()?;
         let bytes = self.b;
@@ -1774,12 +1763,11 @@ impl<'b> Reader<'b> {
         while at + TAG_LEN <= to {
             let word = View::u16_le_at(bytes, at).ok_or(Stop::End(at))?;
             if word == NEW_CLASS_WORD {
-                if let Some(end) = skipped_declaration_end(bytes, at, to) {
-                    let class: Arc<str> = bytes[at + DECLARATION_HEAD..end]
-                        .iter()
-                        .map(|&byte| char::from(byte))
-                        .collect::<String>()
-                        .into();
+                let declaration = declaration_at(bytes, at)
+                    .filter(|found| found.is_distinct() && found.body() <= to);
+                if let Some(declaration) = declaration {
+                    let end = declaration.body();
+                    let class: Arc<str> = declaration.name.into();
                     self.ctx
                         .retain_bytes(
                             u64_from_index(class.len()),
@@ -1826,26 +1814,29 @@ impl<'b> Reader<'b> {
     /// the map counter), a count or a flag (a number below [`FIELD_WORD_CEILING`]), the tag of a class that the map
     /// holds (a nested object), a class declaration, or the `CString` of a named object. An identity hop opens with a
     /// back-reference of any size to its owner, and its `moFR_c` follows. A `moPMarkRecord_c` opens
-    /// with its mark, a number of any size, so a number below [`DATA_WORD_FLOOR`] follows its tag whatever the
+    /// with its mark, a number of any size, so a [`Word::Small`] follows its tag whatever the
     /// counter is. Any other word is data that only looks like a tag: a tag word is followed by a class that exists,
     /// so a word with bit 15 set that names none, or a number that no object index can hold, cannot follow an
     /// object's tag.
     fn opens_object(&self, at: usize, class: &str, next: u16) -> bool {
-        if next & CLASS_TAG_BIT == 0 {
-            return next < FIELD_WORD_CEILING
-                || (next < DATA_WORD_FLOOR
-                    && (class == MARK_RECORD_CLASS || u32::from(next) < self.counter))
-                || (class.ends_with(HOP_CLASS_SUFFIX)
-                    && u32::from(next) < self.counter
-                    && self
-                        .tagged_class_at(at + 2 * TAG_LEN)
-                        .is_some_and(|inner| &**inner == HOP_IDENTITY_CLASS));
+        let counted = u32::from(next) < self.counter;
+        match word_at(self.b, at + TAG_LEN) {
+            Word::End => false,
+            Word::Declaration => {
+                declaration_at(self.b, at + TAG_LEN).is_some_and(|found| found.is_distinct())
+            }
+            Word::String => true,
+            Word::Tag => self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT)),
+            word @ (Word::Small | Word::Data) => {
+                next < FIELD_WORD_CEILING
+                    || (word == Word::Small && (class == MARK_RECORD_CLASS || counted))
+                    || (counted
+                        && class.ends_with(HOP_CLASS_SUFFIX)
+                        && self
+                            .tagged_class_at(at + 2 * TAG_LEN)
+                            .is_some_and(|inner| &**inner == HOP_IDENTITY_CLASS))
+            }
         }
-        if next == NEW_CLASS_WORD {
-            return skipped_declaration_end(self.b, at + TAG_LEN, self.b.len()).is_some();
-        }
-        self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT))
-            || self.eq(at + TAG_LEN, &CSTRING_MARKER)
     }
 
     /// Gives no class to a class tag above its declaration's index, so a walk that tests a

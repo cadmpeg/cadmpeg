@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read a stored profile that names curves its Sketch no longer holds.
 
-use super::own_rings::{self, Coincident, Ring};
+use super::own_rings::{self, sole_region, Coincident, Ring};
 use super::{
     native_stream, DesignOperandRole, DesignParameterScope, ScopedExtrudeProfileResolution,
     SketchCurveSelectionResolution,
@@ -10,7 +10,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::operands::tracked_curves::{bind_tracked_curves, TrackedCurve};
 use crate::design::extrusions::{AbsentProfileCurves, Extrusion};
 use crate::design::geometry::{arrangement_regions_matching_member_rings, ProfileGeometryWork};
-use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
+use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::loss::F3dLossCode;
 use crate::records::sketch_geometry::SketchCurveIdentity;
@@ -21,7 +21,6 @@ use crate::records::topology::entity_selection::{
 use crate::records::topology::sketch_profile::DesignSketchProfileRegion;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -710,56 +709,13 @@ fn enclosed(
     {
         return Ok(None);
     }
-    let [SketchProfileRegion::Trimmed {
-        outer_boundary,
-        hole_boundaries,
-    }] = selected.regions.as_slice()
-    else {
-        return Ok(None);
-    };
-    let (Some(outer), Some(holes)) = (
-        whole_curve(outer_boundary),
-        hole_boundaries
-            .iter()
-            .map(|hole| whole_curve(hole))
-            .collect::<Option<Vec<_>>>(),
-    ) else {
-        return Ok(None);
-    };
-    // A piece that ends between two cuts of the complete Sketch has no
-    // neutral fragment.
-    if resolution
-        .profile_work
-        .trimmed_sketch_region(
-            held.sketch,
-            resolution.entities,
-            &outer,
-            &holes,
-            resolution.linear_tolerance,
-        )
-        .is_none()
-    {
-        return Ok(None);
-    }
-    Ok(SketchProfileRegion::trimmed(outer, holes).ok())
-}
-
-/// `ring`, with one use of the whole curve when one closed curve makes the
-/// ring. The arrangement divides such a curve where no curve cuts it.
-fn whole_curve(ring: &[SketchProfileBoundaryUse]) -> Option<Vec<SketchProfileBoundaryUse>> {
-    let first = ring.first()?;
-    if ring.len() == 1 || ring.iter().any(|use_| use_.entity != first.entity) {
-        return Some(ring.to_vec());
-    }
-    let ends = ring
-        .iter()
-        .flat_map(|use_| use_.parameter_range.endpoints());
-    let low = ends.clone().fold(f64::INFINITY, f64::min);
-    let high = ends.fold(f64::NEG_INFINITY, f64::max);
-    Some(vec![SketchProfileBoundaryUse {
-        parameter_range: DirectedParameterRange::new([low, high]).ok()?,
-        ..first.clone()
-    }])
+    Ok(sole_region(
+        &selected.regions,
+        held.sketch,
+        resolution.entities,
+        resolution.linear_tolerance,
+        resolution.profile_work,
+    ))
 }
 
 /// The profile of `scope` with the outline of each region group whose further

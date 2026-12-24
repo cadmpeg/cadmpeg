@@ -16,7 +16,7 @@ use super::parameters::{node_references, references};
 use super::records::DesignRecords;
 use super::records::MemberKey;
 use super::selections::check_path;
-use super::walk::{Collect, ExpressionPlace, Walk};
+use super::walk::Expressions;
 use crate::design::configuration::ParameterOverride;
 use crate::design::dimension::{ParamRef, ParameterRef, RefTarget};
 use crate::design::edit::{check_types, kind_type, ExpressionSite, Type};
@@ -27,6 +27,7 @@ use crate::design::parameter::{ParameterDefinition, ParameterOwner};
 use crate::design::program::{ProgramBody, Statement};
 use crate::design::selection::{Anchor, Picks, StepRef};
 use crate::design::units::ValueKind;
+use crate::design::walk::{ExpressionPlace, Walk};
 use crate::process::groups::ProcessDefinition;
 use crate::products::Storage;
 use crate::report::check::Finding;
@@ -129,9 +130,9 @@ pub(super) fn check_expressions(
             scope: None,
             parameter_value: false,
         };
-        let mut walked = Collect::new(ctx);
-        rule.walk(&mut walked)?;
-        for (place, expression) in walked.expressions {
+        let mut walked = Expressions::default();
+        rule.walk(ctx, &mut walked)?;
+        for (place, expression) in walked.0 {
             let expected = place_kind(place);
             let site = Site {
                 kind: expected.as_ref(),
@@ -579,10 +580,10 @@ fn check_feature_expressions(
     feature: &Feature,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
-    let mut walked = Collect::new(ctx);
-    feature.definition.operation.walk(&mut walked)?;
+    let mut walked = Expressions::default();
+    feature.definition.operation.walk(ctx, &mut walked)?;
     let entity = feature.id.as_str();
-    for (place, expression) in walked.expressions {
+    for (place, expression) in walked.0 {
         let expected = place_kind(place);
         let base = Site {
             entity,

@@ -9,26 +9,18 @@
 //! which knows that type.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU32;
 
-use cadmpeg_core::text::NonBlankString;
-use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value as Json;
 
 use super::records::{DesignRecords, MemberKey};
 use super::walk::BoundDimension;
 use super::Held;
-use crate::design::dimension::Dimension;
+use crate::design::dimension::{Bound, Dimension};
 use crate::design::ops::sketch::{RadialMeasure, SketchConstraint, SketchRelation, SketchSpace};
-use crate::design::options::Hand;
 use crate::design::parameter::{ParameterDefinition, ParameterValue};
-use crate::design::units::{PositiveArea, Quantity, ValueKind};
+use crate::design::units::ValueKind;
 use crate::report::check::Finding;
-use crate::scalar::{
-    Angle, FiniteReal, Fraction, InteriorAngle, Length, NonNegativeLength, NonZeroLength,
-    NonZeroReal, PositiveLength, PositiveReal, SlopeAngle,
-};
 
 /// One parameter a dimension binds, with the record that holds it.
 struct Binding<'a> {
@@ -324,51 +316,6 @@ fn design_targets(wire: &Json) -> Vec<String> {
         }
     }
     found
-}
-
-/// The value type of a dimension: the kind a parameter it binds has, whether
-/// `Negated` applies to it, and the values it admits.
-pub(super) trait Bound: DeserializeOwned {
-    /// The value type's name in a finding.
-    const NAME: &'static str;
-    /// Whether the value type is a quantity, a Boolean, or an integer, which
-    /// `Negated` may bind.
-    const NEGATABLE: bool;
-    /// The kind a bound parameter has.
-    fn kind() -> ValueKind;
-}
-
-macro_rules! bound {
-    ($($type:ty => $name:literal, $negatable:literal, $kind:expr;)*) => {$(
-        impl Bound for $type {
-            const NAME: &'static str = $name;
-            const NEGATABLE: bool = $negatable;
-            fn kind() -> ValueKind {
-                $kind
-            }
-        }
-    )*};
-}
-
-bound! {
-    Length => "length", true, ValueKind::Quantity(Quantity::LENGTH);
-    NonZeroLength => "nonzero length", true, ValueKind::Quantity(Quantity::LENGTH);
-    PositiveLength => "positive length", true, ValueKind::Quantity(Quantity::LENGTH);
-    NonNegativeLength => "nonnegative length", true, ValueKind::Quantity(Quantity::LENGTH);
-    Angle => "angle", true, ValueKind::Quantity(Quantity::ANGLE);
-    SlopeAngle => "slope angle", true, ValueKind::Quantity(Quantity::ANGLE);
-    InteriorAngle => "interior angle", true, ValueKind::Quantity(Quantity::ANGLE);
-    FiniteReal => "real", true, ValueKind::Quantity(Quantity::REAL);
-    NonZeroReal => "nonzero real", true, ValueKind::Quantity(Quantity::REAL);
-    PositiveReal => "positive real", true, ValueKind::Quantity(Quantity::REAL);
-    Fraction => "fraction", true, ValueKind::Quantity(Quantity::REAL);
-    PositiveArea => "positive area", true, ValueKind::Quantity(Quantity::AREA);
-    bool => "Boolean", true, ValueKind::Boolean;
-    i64 => "integer", true, ValueKind::Integer;
-    u32 => "count", false, ValueKind::Integer;
-    NonZeroU32 => "nonzero count", false, ValueKind::Integer;
-    NonBlankString => "text", false, ValueKind::Text;
-    Hand => "hand", false, ValueKind::Text;
 }
 
 /// A dimension's value type, with the dimension's type parameter erased.

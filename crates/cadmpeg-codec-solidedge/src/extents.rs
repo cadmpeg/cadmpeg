@@ -1109,13 +1109,8 @@ fn first_feature(listed: &[Listed]) -> Option<u32> {
 
 /// A protrusion that no feature precedes creates the part's first body.
 fn create_body(operation: &mut FeatureOperation) {
-    let output = match operation {
-        FeatureOperation::Extrude(extrude) => &mut extrude.output,
-        FeatureOperation::Revolve(revolve) => &mut revolve.output,
-        FeatureOperation::Sweep(sweep) => &mut sweep.output,
-        FeatureOperation::HelicalSweep(sweep) => &mut sweep.output,
-        FeatureOperation::Loft(loft) => &mut loft.output,
-        _ => return,
+    let Some(output) = operation.solid_output_mut() else {
+        return;
     };
     if matches!(
         output.boolean,
