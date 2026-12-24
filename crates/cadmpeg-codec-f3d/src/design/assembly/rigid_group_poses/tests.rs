@@ -462,10 +462,7 @@ fn a_superseded_component_path_leaves_the_member_to_its_group() {
         let mut joints = [joint_pair(
             "g-0",
             &scope_id,
-            connector(
-                Operand::root(super::ZERO_GUID.into(), Vec::new()),
-                group_frame,
-            ),
+            connector(Operand::root(ZERO_GUID.into(), Vec::new()), group_frame),
             connector(
                 Operand::occurrence(occ_id("a"), "a".into(), Vec::new()),
                 locator,
