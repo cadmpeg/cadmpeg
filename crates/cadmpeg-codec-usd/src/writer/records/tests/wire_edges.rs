@@ -149,18 +149,53 @@ fn a_spline_edge_with_no_range_runs_between_its_vertices() {
     assert!(near(points[8], [5.0, 0.0, 0.0]), "{points:?}");
 }
 
-#[test]
-fn a_placed_line_runs_between_its_vertices() {
-    let lift = Transform::affine([
+/// The placement that moves a point by 5 along z.
+fn lift() -> Transform {
+    Transform::affine([
         [1.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],
         [0.0, 0.0, 1.0, 5.0],
     ])
-    .expect("transform");
+    .expect("transform")
+}
+
+#[test]
+fn a_periodic_spline_edge_across_the_seam_is_written_whole() {
+    let corners = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0]];
+    let square = || {
+        SolvedCurveGeometry::Nurbs(
+            NurbsCurve::from_lanes(
+                1,
+                vec![-1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0],
+                corners.map(|[x, y]| Point3::new(x, y, 0.0)).to_vec(),
+                None,
+                true,
+            )
+            .expect("spline"),
+        )
+    };
+    let placed = SolvedCurveGeometry::Transformed(
+        PlacedCurve::try_new(Box::new(square()), lift()).expect("placement"),
+    );
+    for (geometry, z) in [(square(), 0.0), (placed, 5.0)] {
+        // The edge runs from the last side of the square to the first.
+        let ir = wire_edge(
+            geometry,
+            &[Point3::new(0.0, 2.0, z), Point3::new(2.0, 0.0, z)],
+        );
+        let points = read_back(&ir);
+        for (at, [x, y]) in corners.into_iter().enumerate() {
+            assert!(near(points[2 * at], [x, y, z]), "{points:?}");
+        }
+    }
+}
+
+#[test]
+fn a_placed_line_runs_between_its_vertices() {
     let line =
         LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).expect("line");
     let placed =
-        PlacedCurve::try_new(Box::new(SolvedCurveGeometry::Line(line)), lift).expect("placement");
+        PlacedCurve::try_new(Box::new(SolvedCurveGeometry::Line(line)), lift()).expect("placement");
     let ir = wire_edge(
         SolvedCurveGeometry::Transformed(placed),
         &[Point3::new(1.0, 0.0, 5.0), Point3::new(3.0, 0.0, 5.0)],

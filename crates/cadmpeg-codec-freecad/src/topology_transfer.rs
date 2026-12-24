@@ -2912,7 +2912,7 @@ fn occt_subset_local_range(
         .and_then(|source| source.geometry.solved());
     let period = source
         .and_then(SolvedCurveGeometry::period)
-        .map(|period| period.endpoints()[1] - period.endpoints()[0])
+        .map(|period| period.upper() - period.lower())
         .filter(|period| period.is_finite());
     // The subset's range is on the source's own parameter, which is not the
     // file's for a parabola.

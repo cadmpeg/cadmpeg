@@ -3353,13 +3353,20 @@ fn curve_nurbs(
     let whole = geometry
         .closed_traversal_range()
         .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
-    let range = range.or(whole);
+    let mut basis = geometry;
+    while let SolvedCurveGeometry::Transformed(placed) = basis {
+        basis = placed.basis();
+    }
+    let range = match (basis, range, whole) {
+        (SolvedCurveGeometry::Nurbs(nurbs), Some([start, end]), Some([low, high]))
+            if nurbs.periodic() && (start < low || high < end) =>
+        {
+            whole
+        }
+        _ => range.or(whole),
+    };
     match geometry {
         SolvedCurveGeometry::Nurbs(nurbs) => {
-            let [low, high] = whole?;
-            let range = range
-                .filter(|[start, end]| !nurbs.periodic() || (low <= *start && *end <= high))
-                .unwrap_or([low, high]);
             let points: Vec<_> = nurbs
                 .control_points()
                 .iter()
@@ -3374,7 +3381,7 @@ fn curve_nurbs(
                 knots: nurbs.knots().as_slice().to_vec(),
                 weights,
                 degree: nurbs.degree(),
-                range,
+                range: range?,
             })
         }
         SolvedCurveGeometry::Line(line) => {
