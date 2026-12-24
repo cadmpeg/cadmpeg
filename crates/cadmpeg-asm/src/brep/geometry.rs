@@ -163,7 +163,10 @@ pub(super) fn is_analytic_curve(head: &str) -> bool {
 /// The second value states that the native normal opposes the normal `Su × Sv`
 /// of the decoded carrier, so the face sense folds that reversal in. `Su × Sv`
 /// of a torus points away from the tube center for either minor-radius sign,
-/// and a negative minor radius points the native normal toward that center.
+/// except on the inner sheet of a self-intersecting torus, where it points
+/// toward that center. A negative major radius smaller than the minor radius
+/// selects the inner sheet. A negative minor radius points the native normal
+/// toward the tube center.
 /// `Su × Sv` of a negative-radius sphere already points toward its center.
 pub fn decode_surface(rec: &Record) -> Option<(SolvedSurfaceGeometry, bool)> {
     decode_surface_carrier(rec, &collect_carrier(rec))
@@ -252,7 +255,7 @@ fn decode_surface_carrier(rec: &Record, c: &Carrier) -> Option<(SolvedSurfaceGeo
                     PositiveLength::new(major.abs() * LEN_TO_MM)?,
                     NonZeroLength::new(minor * LEN_TO_MM)?,
                 )),
-                minor < 0.0,
+                (minor < 0.0) != (major < 0.0 && major.abs() < minor.abs()),
             ))
         }
         _ => None,
