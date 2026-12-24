@@ -503,6 +503,7 @@ pub(crate) fn operation_text(operation: &FeatureOperation) -> String {
         FeatureOperation::Combine(..) => "combine".to_owned(),
         FeatureOperation::Split(..) => "split".to_owned(),
         FeatureOperation::DeleteBodies(..) => "delete_bodies".to_owned(),
+        FeatureOperation::ReverseBodies(..) => "reverse_bodies".to_owned(),
         FeatureOperation::Extract(..) => "extract".to_owned(),
         FeatureOperation::TransformBodies(..) => "transform_bodies".to_owned(),
         FeatureOperation::Flex(..) => "flex".to_owned(),
