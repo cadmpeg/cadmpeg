@@ -2871,7 +2871,26 @@
       },
       "kind": "classified"
     },
-    "losses": [],
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "csg.solid-unsynthesized",
+            "kind": "geometry_not_transferred",
+            "namespace": "iges"
+          }
+        },
+        "message": "IGES entity type 180 form 1 is a constructed solid and has no body",
+        "provenance": {
+          "format": "iges",
+          "offset": 4941,
+          "stream": "iges",
+          "tag": "directory_entry:D59"
+        },
+        "severity": "warning"
+      }
+    ],
     "notes": [
       "entities=32",
       "entity.110.form.0=6",
@@ -3134,7 +3153,7 @@
         {
           "outcome": {
             "kind": "retained",
-            "note": "native record retained; semantic projection emitted",
+            "note": "native record retained; semantic projection emitted with an attributed loss",
             "target": "iges:entity:directory#59"
           },
           "source": "D59"

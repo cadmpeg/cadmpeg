@@ -4,15 +4,14 @@
 //! streams).
 //!
 //! Use [`decode_detailed`] to decode asset records while collecting per-record
-//! rejections, [`has_schemas`] to probe a ZIP archive cheaply, [`framing`] for
-//! paged logical-record assembly, [`property`] for typed property carriers,
+//! rejections, [`SchemaCatalog::load`] to parse the schemas alone, [`framing`]
+//! for paged logical-record assembly, [`property`] for typed property carriers,
 //! and [`appearance`] for neutral material and texture projection.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::{Cursor, Read};
 
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ExpandSpec, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
@@ -61,35 +60,6 @@ fn take_lp_utf8_capped(bytes: &[u8], at: &mut usize, max: usize) -> Option<Strin
     let value = std::str::from_utf8(bytes.get(start..end)?).ok()?.to_owned();
     *at = end;
     Some(value)
-}
-
-fn read_entry_bounded(
-    ctx: &DecodeContext<'_>,
-    entry: &mut impl Read,
-    declared_size: u64,
-) -> Result<Vec<u8>, CodecError> {
-    if declared_size > MAX_SCHEMA_BYTES {
-        return Err(schema_too_large(declared_size));
-    }
-    let mut writer = ctx.begin_expand(ExpandSpec::Exact(declared_size))?;
-    let mut limited = entry.take(MAX_SCHEMA_BYTES + 1);
-    let mut chunk = [0_u8; 16 * 1024];
-    loop {
-        let read = limited.read(&mut chunk)?;
-        if read == 0 {
-            break;
-        }
-        let count = cadmpeg_core::decode::u64_from_index(read);
-        let total = writer
-            .written()
-            .checked_add(count)
-            .ok_or_else(|| CodecError::malformed("Protein schema byte count overflows"))?;
-        if total > MAX_SCHEMA_BYTES {
-            return Err(schema_too_large(total));
-        }
-        writer.write(&chunk[..read])?;
-    }
-    writer.finalize_owned()
 }
 
 /// A schema document past the fixed schema cap cannot be decoded.
@@ -143,14 +113,6 @@ pub struct SchemaCatalog {
 }
 
 impl SchemaCatalog {
-    fn new(schemas: HashMap<String, Schema>) -> Self {
-        Self {
-            schemas,
-            properties: HashMap::new(),
-            inherited_entries: 0,
-        }
-    }
-
     /// Parse the schemas in one nested Protein archive through the decode session.
     /// Returns `None` when the archive has no schema entries.
     pub fn load<'a>(
@@ -212,13 +174,6 @@ impl SchemaCatalog {
         }
         let xml = open(&entry.name)?;
         parse_schema_document(ctx, &entry.name, xml.as_ref(), &mut self.schemas)
-    }
-
-    /// Parse schemas for source-retaining export edits.
-    pub fn load_for_edit(protein: &[u8]) -> Result<Self, CodecError> {
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(protein, &arena, &DecodePolicy::default())?;
-        Ok(Self::new(schemas(&ctx, protein)?))
     }
 
     fn properties_for(
@@ -344,21 +299,9 @@ pub fn decode_detailed<'a>(
     protein: View<'a>,
     instance: View<'a>,
 ) -> Result<DecodeOutcome, CodecError> {
-    let mut catalog =
-        SchemaCatalog::load(ctx, protein)?.unwrap_or_else(|| SchemaCatalog::new(HashMap::new()));
+    let mut catalog = SchemaCatalog::load(ctx, protein)?.unwrap_or_default();
     let frames = framing::record_frames(instance.window())?;
     decode_frames(ctx, &mut catalog, &frames)
-}
-
-/// Decode already framed records for source-retaining export edits.
-pub fn decode_frames_for_edit(
-    protein: &[u8],
-    frames: &[framing::RecordFrame],
-) -> Result<DecodeOutcome, CodecError> {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(protein, &arena, &DecodePolicy::default())?;
-    let mut catalog = SchemaCatalog::new(schemas(&ctx, protein)?);
-    decode_frames(&ctx, &mut catalog, frames)
 }
 
 /// Decode framed records against one parsed schema catalog.
@@ -392,90 +335,10 @@ pub fn decode_frames(
     Ok(outcome)
 }
 
-/// Whether the Protein archive packages schema XML documents.
-pub fn has_schemas(protein: &[u8]) -> bool {
-    let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(protein)) else {
-        return false;
-    };
-    // `by_index_raw`, not `by_index`: this only reads a NAME, and `by_index` additionally
-    // builds a decompressor for the entry's method -- so a compression method the enabled `zip`
-    // features do not cover turns a would-be `true` into `false` through the `is_ok_and`. That
-    // is an answer inversion rather than a refusal, and `has_schemas` routes at three call
-    // sites. Building `zip` without its `zstd` feature makes it reachable; the narrower call
-    // was the right one either way, since constructing a decoder to read a filename is work this
-    // function never wanted.
-    (0..archive.len()).any(|index| {
-        archive
-            .by_index_raw(index)
-            .is_ok_and(|entry| entry.name().is_ok_and(|name| is_schema_entry(&name)))
-    })
-}
-
 /// Whether a member name selects a Protein schema document.
 #[must_use]
 pub fn is_schema_entry(name: &str) -> bool {
     (name.starts_with("Schemas/") || name.contains("/Schemas/")) && name.ends_with("Schema.xml")
-}
-
-fn schemas(ctx: &DecodeContext<'_>, protein: &[u8]) -> Result<HashMap<String, Schema>, CodecError> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(protein)).map_err(|error| {
-        CodecError::malformed(format_args!("cannot open nested Protein ZIP: {error}"))
-    })?;
-    let mut schemas = HashMap::new();
-    let mut entry_names = BTreeSet::new();
-    for index in 0..archive.len() {
-        // Name first, through `by_index_raw`, which builds no decompressor. Reading every
-        // entry with `by_index` made one member in an unsupported compression method abort
-        // schema extraction for the whole archive, including archives whose schema entries are
-        // all perfectly readable. Only an entry that IS a schema needs to be decompressed.
-        let (name, is_zstd) = {
-            let entry = archive.by_index_raw(index).map_err(|error| {
-                CodecError::malformed(format_args!("cannot read nested Protein entry: {error}"))
-            })?;
-            let name = entry
-                .name()
-                .map_err(|error| {
-                    CodecError::malformed(format_args!("invalid Protein entry name: {error}"))
-                })?
-                .into_owned();
-            (name, entry.compression() == zip::CompressionMethod::ZSTD)
-        };
-        if !entry_names.insert(name.clone()) {
-            return Err(CodecError::malformed(format_args!(
-                "Protein archive defines entry {name} more than once"
-            )));
-        }
-        if !is_schema_entry(&name) {
-            continue;
-        }
-        let bytes = if is_zstd {
-            // `zip` cannot expand method 93; read the member as stored and expand it here.
-            let mut entry = archive.by_index_raw(index).map_err(|error| {
-                CodecError::malformed(format_args!("cannot read nested Protein entry: {error}"))
-            })?;
-            let size = entry.size();
-            if size > MAX_SCHEMA_BYTES {
-                return Err(schema_too_large(size));
-            }
-            let crc32 = entry.crc32();
-            let stored_size = entry.compressed_size();
-            let stored = read_entry_bounded(ctx, &mut entry, stored_size)?;
-            cadmpeg_container::compression::expand_zstd_member_owned(
-                ctx,
-                &stored,
-                ExpandSpec::Exact(size),
-                crc32,
-            )?
-        } else {
-            let mut entry = archive.by_index(index).map_err(|error| {
-                CodecError::malformed(format_args!("cannot read nested Protein entry: {error}"))
-            })?;
-            let size = entry.size();
-            read_entry_bounded(ctx, &mut entry, size)?
-        };
-        parse_schema_document(ctx, &name, &bytes, &mut schemas)?;
-    }
-    Ok(schemas)
 }
 
 fn parse_schema_document(
@@ -962,37 +825,6 @@ mod tests {
     }
 
     #[test]
-    fn schema_edit_reader_reads_the_declared_bytes() {
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(b"xml", &arena, &DecodePolicy::service()).expect("root");
-        assert_eq!(
-            super::read_entry_bounded(&ctx, &mut Cursor::new(b"xml"), 3)
-                .expect("read the archive entry"),
-            b"xml"
-        );
-    }
-
-    #[test]
-    fn schema_size_cap_is_unsupported_and_expansion_limit_refuses() {
-        with_service_context(&[], |ctx| {
-            let error =
-                super::read_entry_bounded(ctx, &mut Cursor::new(b""), super::MAX_SCHEMA_BYTES + 1)
-                    .expect_err("local byte ceiling");
-            assert!(matches!(error, CodecError::NotImplemented(_)), "{error:?}");
-        });
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_decompressed_bytes_per_expand = 2;
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(b"xml", &arena, &policy).expect("root");
-        let error = super::read_entry_bounded(&ctx, &mut Cursor::new(b"xml"), 3)
-            .expect_err("caller expansion limit");
-        assert!(
-            matches!(error, CodecError::ResourceLimit(limit) if limit.dimension == ResourceDimension::DecompressedBytes)
-        );
-    }
-
-    #[test]
     fn schema_expansion_refuses_before_xml_materialization() {
         let xml = br#"<Schema><UID val="Simple"/><String id="comment"/></Schema>"#;
         let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -1095,7 +927,7 @@ mod tests {
     }
 
     #[test]
-    fn edit_decode_uses_default_inheritance_limit() {
+    fn decode_refuses_inheritance_past_the_depth_limit() {
         fn archive_with_depth(depth: usize) -> Vec<u8> {
             let entries = (0..depth)
                 .map(|index| {
@@ -1114,20 +946,19 @@ mod tests {
             schema_archive(&borrowed)
         }
 
-        fn frames_for_schema(name: &str) -> Vec<framing::RecordFrame> {
+        fn stream_for_schema(name: &str) -> Vec<u8> {
             let mut record = Vec::new();
             for value in [name, "guid", "base", ""] {
                 push_lp(&mut record, value);
             }
-            framing::record_frames(&paged_stream(&[&record])).expect("fixture framing is valid")
+            paged_stream(&[&record])
         }
 
-        let normal =
-            super::decode_frames_for_edit(&archive_with_depth(1), &frames_for_schema("Schema0"))
-                .expect("one schema fits the default policy");
+        let normal = decode_fixture(&archive_with_depth(1), &stream_for_schema("Schema0"))
+            .expect("one schema fits the service policy");
         assert_eq!(normal.records.len(), 1, "{:?}", normal.rejected);
         assert!(matches!(
-            super::decode_frames_for_edit(&archive_with_depth(257), &frames_for_schema("Schema256")),
+            decode_fixture(&archive_with_depth(257), &stream_for_schema("Schema256")),
             Err(CodecError::ResourceLimit(limit))
                 if limit.dimension == ResourceDimension::RecursionDepth
         ));
@@ -1141,16 +972,19 @@ mod tests {
         }
         let stream = paged_stream(&[&record]);
         let frames = framing::record_frames(&stream).expect("fixture framing is valid");
-        let mut catalog = super::SchemaCatalog::new(std::collections::HashMap::from([
-            ("Good".into(), super::Schema::default()),
-            (
-                "Unused".into(),
-                super::Schema {
-                    base: Some("Absent".into()),
-                    ..super::Schema::default()
-                },
-            ),
-        ]));
+        let mut catalog = super::SchemaCatalog {
+            schemas: std::collections::HashMap::from([
+                ("Good".into(), super::Schema::default()),
+                (
+                    "Unused".into(),
+                    super::Schema {
+                        base: Some("Absent".into()),
+                        ..super::Schema::default()
+                    },
+                ),
+            ]),
+            ..super::SchemaCatalog::default()
+        };
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&stream, &arena, &DecodePolicy::service())
             .expect("stream fits service input limit");
@@ -1274,7 +1108,7 @@ mod tests {
         }
         let stream = paged_stream(&[&record]);
         let frames = framing::record_frames(&stream).expect("fixture framing is valid");
-        let mut catalog = super::SchemaCatalog::new(std::collections::HashMap::new());
+        let mut catalog = super::SchemaCatalog::default();
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&stream, &arena, &DecodePolicy::service())
             .expect("build the decode context");
@@ -1297,23 +1131,26 @@ mod tests {
                 )
             })
             .collect();
-        let mut catalog = super::SchemaCatalog::new(std::collections::HashMap::from([
-            (
-                "Wide".into(),
-                super::Schema {
-                    base: None,
-                    properties: wide,
-                },
-            ),
-            (
-                "Child".into(),
-                super::Schema {
-                    base: Some("Wide".into()),
-                    ..super::Schema::default()
-                },
-            ),
-            ("Small".into(), super::Schema::default()),
-        ]));
+        let mut catalog = super::SchemaCatalog {
+            schemas: std::collections::HashMap::from([
+                (
+                    "Wide".into(),
+                    super::Schema {
+                        base: None,
+                        properties: wide,
+                    },
+                ),
+                (
+                    "Child".into(),
+                    super::Schema {
+                        base: Some("Wide".into()),
+                        ..super::Schema::default()
+                    },
+                ),
+                ("Small".into(), super::Schema::default()),
+            ]),
+            ..super::SchemaCatalog::default()
+        };
         let mut child = Vec::new();
         let mut small = Vec::new();
         for value in ["Child", "guid", "base", ""] {
@@ -1711,48 +1548,52 @@ mod tests {
         record.extend_from_slice(&0_u32.to_le_bytes());
         record.push(1);
         record.extend_from_slice(&0.375_f64.to_le_bytes());
-        with_service_context(&protein, |ctx| {
-            let mut catalog = super::SchemaCatalog::load_for_edit(&protein).unwrap();
-            for omitted in [
-                "swatch",
-                "texture_MapChannel",
-                "texture_MapChannel_ID_Advanced",
-                "texture_MapChannel_UVWSource_Advanced",
-            ] {
-                let decoded =
-                    super::decode_record_with_selection(ctx, &record, &mut catalog, 0, 0, |id| {
-                        id != "AssetLibID" && id != omitted
-                    })
-                    .expect("exact branch")
-                    .expect("typed record");
-                let properties = decoded.properties;
-                assert!(!properties.contains_key(omitted));
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&protein, &arena, &DecodePolicy::service())
+                .expect("ZIP fits service input limit");
+        let mut catalog = super::SchemaCatalog::load(&ctx, root)
+            .expect("the schemas are readable")
+            .expect("the archive has a schema");
+        for omitted in [
+            "swatch",
+            "texture_MapChannel",
+            "texture_MapChannel_ID_Advanced",
+            "texture_MapChannel_UVWSource_Advanced",
+        ] {
+            let decoded =
+                super::decode_record_with_selection(&ctx, &record, &mut catalog, 0, 0, |id| {
+                    id != "AssetLibID" && id != omitted
+                })
+                .expect("exact branch")
+                .expect("typed record");
+            let properties = decoded.properties;
+            assert!(!properties.contains_key(omitted));
+            assert_eq!(
+                properties["texture_OffsetLock"].value_offset,
+                record.len() - 9
+            );
+            assert_eq!(
+                properties["texture_OffsetLock"].value(),
+                Some(&PropertyValue::Boolean(true))
+            );
+            assert_eq!(
+                properties["texture_UOffset"].value(),
+                Some(&PropertyValue::Float(FiniteReal::new(0.375).unwrap()))
+            );
+            if omitted == "swatch" {
                 assert_eq!(
-                    properties["texture_OffsetLock"].value_offset,
-                    record.len() - 9
+                    properties["texture_MapChannel"].value(),
+                    Some(&PropertyValue::Integer(0))
                 );
-                assert_eq!(
-                    properties["texture_OffsetLock"].value(),
-                    Some(&PropertyValue::Boolean(true))
-                );
-                assert_eq!(
-                    properties["texture_UOffset"].value(),
-                    Some(&PropertyValue::Float(FiniteReal::new(0.375).unwrap()))
-                );
-                if omitted == "swatch" {
-                    assert_eq!(
-                        properties["texture_MapChannel"].value(),
-                        Some(&PropertyValue::Integer(0))
-                    );
-                }
-                if omitted == "texture_MapChannel_UVWSource_Advanced" {
-                    assert_eq!(
-                        properties["texture_MapChannel_ID_Advanced"].value(),
-                        Some(&PropertyValue::Integer(0))
-                    );
-                }
             }
-        });
+            if omitted == "texture_MapChannel_UVWSource_Advanced" {
+                assert_eq!(
+                    properties["texture_MapChannel_ID_Advanced"].value(),
+                    Some(&PropertyValue::Integer(0))
+                );
+            }
+        }
     }
 
     #[test]
@@ -1921,8 +1762,7 @@ mod tests {
     }
 
     /// One member in a compression method this build cannot decode must not
-    /// hide the archive's readable schemas: `has_schemas` reads names only, and
-    /// schema extraction builds a decompressor for schema entries only.
+    /// hide the archive's readable schemas.
     #[test]
     fn an_undecodable_non_schema_member_does_not_hide_the_schemas() {
         const SCHEMA: &str = r#"<Schema><UID val="Simple"/><String id="comment"/></Schema>"#;
@@ -1944,25 +1784,14 @@ mod tests {
         drop(member);
         drop(archive);
 
-        assert!(super::has_schemas(&protein));
         let arena = DecodeArena::new();
         let (ctx, root) =
             DecodeContext::from_root_bytes(&protein, &arena, &DecodePolicy::service())
                 .expect("ZIP fits service input limit");
-        // The decode route reads the directory through `ArchiveSnapshot`.
-        assert!(super::SchemaCatalog::load(&ctx, root)
+        let catalog = super::SchemaCatalog::load(&ctx, root)
             .expect("the schema entry is readable")
-            .is_some());
-        // The edit route reads it through the `zip` crate, in `schemas`.
-        let catalog = super::SchemaCatalog::load_for_edit(&protein)
-            .expect("the schema entry is readable for edit");
+            .expect("the archive has a schema");
         assert!(catalog.schemas.contains_key("Simple"));
-
-        // And an undecodable member that IS the only schema-named entry still
-        // answers `true` from `has_schemas`: the probe never builds a decoder.
-        let mut only = schema_archive(&[("Schemas/SimpleSchema.xml", SCHEMA)]);
-        mark_entry_method_unsupported(&mut only, "Schemas/SimpleSchema.xml");
-        assert!(super::has_schemas(&only));
     }
 
     fn push_connections(bytes: &mut Vec<u8>, values: &[&str]) {

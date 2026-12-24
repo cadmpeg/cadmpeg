@@ -62,9 +62,12 @@ pub fn framed_string(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
     Ok(())
 }
 
-/// Exercise entity record scanning.
-pub fn entity(data: &[u8]) {
-    drop(crate::brep::entity::scan_metadata(data, false));
+/// Exercise the attribute facts of one stream.
+pub fn entity(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
+    let attributes = cadmpeg_parasolid::xt::attribute::attribute_facts(data)?;
+    let records = cadmpeg_parasolid::xt::attribute::entity_51_records(data);
+    drop(crate::brep::entity::metadata(data, &records, &attributes));
+    Ok(())
 }
 
 /// Exercise `PMISemanticDataDB` `MessagePack` parse/patch/reparse.

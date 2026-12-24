@@ -138,25 +138,17 @@ fn selected_revolve_profile_parts<'a>(
         PlanarProfileRef::SketchRegions { regions, .. } => {
             for region in regions {
                 if let SketchProfileRegion::Loops { loops } = region {
-                    add_loop(loops.outer())?;
-                    for index in loops.holes() {
-                        add_loop(*index)?;
+                    for index in loops.indices() {
+                        add_loop(index)?;
                     }
                 }
             }
             for region in regions {
-                if let SketchProfileRegion::Trimmed {
-                    outer_boundary,
-                    hole_boundaries,
-                } = region
-                {
-                    entities.extend(
-                        outer_boundary
-                            .iter()
-                            .chain(hole_boundaries.iter().flatten())
-                            .map(|use_| (&use_.entity, Some(use_.parameter_range.endpoints()))),
-                    );
-                }
+                entities.extend(
+                    region
+                        .trimmed_uses()
+                        .map(|use_| (&use_.entity, Some(use_.parameter_range.endpoints()))),
+                );
             }
         }
         PlanarProfileRef::SketchEntities {

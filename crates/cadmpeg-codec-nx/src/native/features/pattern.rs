@@ -44,8 +44,9 @@ use super::format_feature_child_id;
 use super::format_feature_history_id;
 use super::offset_data_block_bytes;
 
+use super::construction_records::resolved_feature_payload_references;
 use super::unique_offset_data_block_id;
-use super::{try_visit_feature_history_operation_records, visit_feature_history_operation_records};
+use super::visit_feature_history_operation_records;
 
 /// Ordered construction reference carried by a bounded pattern payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -883,44 +884,47 @@ impl TryFrom<FeatureIdenticalInstanceOutputLaneWire> for FeatureIdenticalInstanc
 pub(in crate::native) fn feature_pattern_references(
     container: &Container,
 ) -> Result<Vec<FeaturePatternReference>, cadmpeg_core::CodecError> {
-    let indexed = container.indexed_om_sections();
-    let mut references = Vec::new();
-    try_visit_feature_history_operation_records(
-        container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(decoded) = PatternReferences::read(record.payload_view()) else {
-                return Ok(());
-            };
+    let references = resolved_feature_payload_references(container, |record, base| {
+        Ok(PatternReferences::read(record).and_then(|decoded| {
             let layout = decoded.layout();
-            for (ordinal, reference) in decoded.into_references().into_iter().enumerate() {
-                let ordinal_u32 = u32::try_from(ordinal).map_err(|_| {
-                    cadmpeg_core::CodecError::malformed("NX pattern reference ordinal exceeds u32")
-                })?;
-                references.push(FeaturePatternReference {
-                    id: format_feature_history_id(
-                        "pattern-reference",
-                        section_key,
-                        operation_ordinal,
-                        Some(ordinal),
-                    ),
-                    operation_label: format_feature_history_id(
-                        "operation-label",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    ),
-                    layout,
-                    ordinal: ordinal_u32,
-                    token: reference.token,
-                    data_block: unique_offset_data_block_id(&indexed, reference.token.value()),
-                    source_offset: entry_offset
-                        + cadmpeg_core::decode::u64_from_index(reference.offset),
-                });
-            }
-            Ok(())
-        },
-    )?;
-    Ok(references)
+            decoded
+                .into_references()
+                .into_iter()
+                .map(|reference| {
+                    let offset = cadmpeg_core::decode::u64_from_index(reference.offset);
+                    Some(((reference.token, layout), base.checked_add(offset)?))
+                })
+                .collect()
+        }))
+    })?;
+    references
+        .into_iter()
+        .map(|reference| {
+            let (token, layout) = reference.token;
+            let ordinal = u32::try_from(reference.ordinal).map_err(|_| {
+                cadmpeg_core::CodecError::malformed("NX pattern reference ordinal exceeds u32")
+            })?;
+            Ok(FeaturePatternReference {
+                id: format_feature_history_id(
+                    "pattern-reference",
+                    &reference.section_key,
+                    reference.operation_ordinal,
+                    Some(reference.ordinal),
+                ),
+                operation_label: format_feature_history_id(
+                    "operation-label",
+                    &reference.section_key,
+                    reference.operation_ordinal,
+                    None,
+                ),
+                layout,
+                ordinal,
+                token,
+                data_block: reference.data_block,
+                source_offset: reference.source_offset,
+            })
+        })
+        .collect()
 }
 
 /// Decode and resolve the exact counted reference lane in `Pattern Feature`

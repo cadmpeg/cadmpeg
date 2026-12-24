@@ -14,9 +14,10 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::BodyKind;
 
 use super::point_table::{unordered, BoundTable, PointBits, SpineRows, StoredPositions};
+use crate::face_groups::kind_of_closed_groups;
 use crate::families::standard::topology::StandardTopology;
-use crate::solve::union_find::UnionFind;
 use crate::visualization_table::VisualizationTables;
+use cadmpeg_ir::disjoint_set;
 
 /// Steps of the row-closing search for each face, row, and row point.
 // resource-cap: MAX_CLOSING_STEPS_PER_ITEM = 4
@@ -103,7 +104,7 @@ impl StoredBoundaries {
         let Some((_, uses, table)) = best else {
             return Ok(None);
         };
-        uses.into_boundaries(spine, &positions, &table)
+        Ok(uses.into_boundaries(spine, &positions, &table))
     }
 }
 
@@ -561,7 +562,7 @@ impl RowUses {
         spine: SpineRows,
         positions: &StoredPositions,
         table: &BoundTable<'_>,
-    ) -> Result<Option<StoredBoundaries>, CodecError> {
+    ) -> Option<StoredBoundaries> {
         let open = (0..self.cycles.len())
             .map(|face| self.is_open(face))
             .collect::<Vec<_>>();
@@ -610,11 +611,11 @@ impl RowUses {
             });
             faces.push(directed.collect::<Vec<_>>());
         }
-        let body_kind = self.body_kind(&faces, &open)?;
-        let edge_vertices = split_shared_positions(&faces, &self.ends, positions)?;
+        let body_kind = self.body_kind(&faces, &open);
+        let edge_vertices = split_shared_positions(&faces, &self.ends, positions);
         let edge_samples = table.samples(&spine.edge_rows);
         let topology = StandardTopology::new(&faces, edge_vertices, spine.vertex_points);
-        Ok(topology.map(|topology| StoredBoundaries {
+        topology.map(|topology| StoredBoundaries {
             topology,
             owners: self.owners,
             body_kind,
@@ -633,31 +634,29 @@ impl RowUses {
                 empty_trims: spine.empty_trims,
                 undirected_boundaries,
             },
-        }))
+        })
     }
 
     /// Classifies the body from the uses of each row.
     ///
     /// A row closes when it is used equally often in both directions. A face
     /// without a closed boundary counts as the use that its rows name.
-    fn body_kind(
-        &self,
-        faces: &[Vec<Vec<(usize, bool)>>],
-        open: &[bool],
-    ) -> Result<BodyKind, CodecError> {
-        let mut parts = UnionFind::new(faces.len());
+    fn body_kind(&self, faces: &[Vec<Vec<(usize, bool)>>], open: &[bool]) -> BodyKind {
         let mut directions = vec![[0usize; 2]; self.owners.len()];
         let mut first_face = vec![None; self.owners.len()];
+        let mut uses = Vec::new();
         for (face, loops) in faces.iter().enumerate() {
             for &(row, reversed) in loops.iter().flatten() {
                 directions[row][usize::from(reversed)] += 1;
-                parts.union(face, *first_face[row].get_or_insert(face))?;
+                first_face[row].get_or_insert(face);
+                uses.push((face, row));
             }
         }
+        let parts = disjoint_set::labels(faces.len(), uses);
         let mut closes = BTreeMap::<usize, bool>::new();
         for (face, loops) in faces.iter().enumerate() {
             if loops.is_empty() && !open[face] {
-                closes.insert(parts.find(face)?, false);
+                closes.insert(parts[face], false);
             }
         }
         for (row, [forward, reversed]) in directions.into_iter().enumerate() {
@@ -668,15 +667,11 @@ impl RowUses {
             let unstated = usize::from(open[left]) + usize::from(left != right && open[right]);
             let excess = forward.abs_diff(reversed);
             let closed = excess <= unstated && (unstated - excess).is_multiple_of(2);
-            *closes.entry(parts.find(face)?).or_insert(true) &= closed;
+            *closes.entry(parts[face]).or_insert(true) &= closed;
         }
         let bounded = closes.len();
         let closed = closes.values().filter(|closed| **closed).count();
-        Ok(match closed {
-            0 => BodyKind::Sheet,
-            _ if closed == bounded => BodyKind::Solid,
-            _ => BodyKind::General,
-        })
+        kind_of_closed_groups(closed, bounded)
     }
 }
 
@@ -901,7 +896,7 @@ fn split_shared_positions(
     faces: &[Vec<Vec<(usize, bool)>>],
     ends: &[[usize; 2]],
     positions: &StoredPositions,
-) -> Result<Vec<[usize; 2]>, CodecError> {
+) -> Vec<[usize; 2]> {
     let mut pairs = ends
         .iter()
         .map(|pair| pair.map(|position| positions.vertices[position][0]))
@@ -911,16 +906,17 @@ fn split_shared_positions(
         .iter()
         .all(|vertices| vertices.len() == 1)
     {
-        return Ok(pairs);
+        return pairs;
     }
-    let mut fans = UnionFind::new(2 * ends.len());
+    let mut fans = (0..2 * ends.len()).collect::<Vec<_>>();
     for rows in faces.iter().flatten() {
         let next = rows.iter().cycle().skip(1);
         for (&(row, reversed), &(next, next_reversed)) in rows.iter().zip(next) {
-            fans.union(
+            disjoint_set::union(
+                &mut fans,
                 2 * row + usize::from(!reversed),
                 2 * next + usize::from(next_reversed),
-            )?;
+            );
         }
     }
     let mut fans_at = HashMap::<usize, HashMap<usize, usize>>::new();
@@ -932,11 +928,13 @@ fn split_shared_positions(
             };
             let known = fans_at.entry(*position).or_default();
             let next = known.len();
-            let fan = *known.entry(fans.find(2 * row + end)?).or_insert(next);
+            let fan = *known
+                .entry(disjoint_set::root(&mut fans, 2 * row + end))
+                .or_insert(next);
             pairs[row][end] = vertices[fan.min(last)];
         }
     }
-    Ok(pairs)
+    pairs
 }
 
 #[cfg(test)]

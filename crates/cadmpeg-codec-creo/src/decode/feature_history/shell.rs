@@ -11,10 +11,9 @@ use cadmpeg_ir::scalar::PositiveLength;
 
 use super::axes::model_feature_ids;
 use super::knit::{
-    feature_result_surface_ids, feature_result_surface_ids_by_feature, generated_surface_face_refs,
-    thicken_plane_offset,
+    feature_result_surface_ids, feature_result_surface_ids_by_feature, thicken_plane_offset,
 };
-use super::selections::feature_face_selection;
+use super::selections::{feature_face_selection, generated_entity_refs};
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::operation::{Faces, ThickenSide};
@@ -65,11 +64,11 @@ pub(super) fn removed_faces(
     let Some(id) = referenced_removed_face(scan, feature_id) else {
         return Ok((Faces::Unread, false));
     };
-    let faces = generated_surface_face_refs(
+    let faces = generated_entity_refs(
         &[id],
         &scan.surfaces.rows,
-        &feature_result_surface_ids_by_feature(&scan.features.entity_tables, &scan.surfaces.rows),
         &model_feature_ids(scan)?,
+        &feature_result_surface_ids_by_feature(&scan.features.entity_tables, &scan.surfaces.rows),
     )?;
     Ok(faces.map_or((Faces::Unread, false), |faces| {
         let native = format!("creo:allfeatur:shell_face_reference#{feature_id}:{id}");

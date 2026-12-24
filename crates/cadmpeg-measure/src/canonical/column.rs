@@ -4219,16 +4219,64 @@ impl CurveSpanPower {
     }
 }
 
-/// Fast binary64 curve second derivative reusing a cached [`CurveSpanPower`],
-/// or `None` where the exact evaluator should run.
+const CURVE_SPAN_CACHE_SLOTS: usize = 8;
+const CURVE_SPAN_CACHE_MASK: usize = CURVE_SPAN_CACHE_SLOTS - 1;
+
+static NEXT_CURVE_SPAN_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Allocate a monotonic cache epoch token for a [`super::curve::CurveChart`]
+/// so freed-and-reused curve addresses cannot alias across charts.
+pub(crate) fn next_curve_span_epoch() -> u64 {
+    NEXT_CURVE_SPAN_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+type CurveSpanCacheEntry = Option<(usize, u64, CurveSpanPower)>;
+
+thread_local! {
+    static CURVE_SPAN_CACHE: RefCell<[CurveSpanCacheEntry; CURVE_SPAN_CACHE_SLOTS]> =
+        const { RefCell::new([None; CURVE_SPAN_CACHE_SLOTS]) };
+}
+
+#[inline]
+fn curve_span_cache_slot(curve_ptr: usize, span_idx: usize) -> usize {
+    ((curve_ptr >> 4) ^ span_idx) & CURVE_SPAN_CACHE_MASK
+}
+
+fn with_cached_curve_span_power<R>(
+    curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    epoch: u64,
+    span_idx: usize,
+    s_low: f64,
+    s_high: f64,
+    last_span: bool,
+    f: impl FnOnce(&CurveSpanPower) -> R,
+) -> R {
+    let curve_ptr = std::ptr::from_ref(curve).addr();
+    let slot_idx = curve_span_cache_slot(curve_ptr, span_idx);
+    CURVE_SPAN_CACHE.with_borrow_mut(|table| {
+        let entry = &mut table[slot_idx];
+        if let Some((ptr, ep, power)) = entry.as_ref() {
+            if *ptr == curve_ptr && *ep == epoch && power.span == span_idx {
+                return f(power);
+            }
+        }
+        let built = CurveSpanPower::of(curve, span_idx)
+            .unwrap_or_else(|| CurveSpanPower::unusable(span_idx, s_low, s_high, last_span));
+        let slot = entry.insert((curve_ptr, epoch, built));
+        f(&slot.2)
+    })
+}
+
+/// Fast binary64 curve second derivative reusing the thread-local
+/// [`CurveSpanPower`] cache, or `None` where the exact evaluator should run.
 pub(crate) fn nurbs_curve_second_derivative_cached(
     eval: &Eval<'_, '_>,
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     t: f64,
     placement: Placement,
-    cache: Option<&std::sync::Mutex<Option<CurveSpanPower>>>,
+    cache_epoch: Option<u64>,
 ) -> Measure<Option<Vector3>> {
-    let Some(cache) = cache else {
+    let Some(epoch) = cache_epoch else {
         return Ok(None);
     };
     let Ok(degree) = usize::try_from(curve.degree()) else {
@@ -4250,43 +4298,44 @@ pub(crate) fn nurbs_curve_second_derivative_cached(
     if !(low..=high).contains(&t_eval) {
         return Ok(None);
     }
-    let mut guard = cache
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if guard.as_ref().is_none_or(|p| !p.contains(t_eval)) {
-        if let Some(span_idx) = span(knots, degree, count, t_eval) {
-            if guard.as_ref().is_none_or(|p| p.span != span_idx) {
-                let built = CurveSpanPower::of(curve, span_idx).unwrap_or_else(|| {
-                    let s_low = knots.get(span_idx).copied().unwrap_or(0.0);
-                    let s_high = knots.get(span_idx + 1).copied().unwrap_or(0.0);
-                    CurveSpanPower::unusable(span_idx, s_low, s_high, span_idx + 1 == count)
-                });
-                *guard = Some(built);
-            }
-        }
-    }
-    if let Some(power) = guard.as_ref().filter(|p| p.usable) {
-        if let Some(d2) = power.sample_second_local(t_eval) {
-            let work = power.degree * (power.degree + 1);
-            drop(guard);
-            eval.charge(work)?;
-            return Ok(Some(placement.vector(d2)));
-        }
+    let Some(span_idx) = span(knots, degree, count, t_eval) else {
+        return Ok(None);
+    };
+    let s_low = knots.get(span_idx).copied().unwrap_or(0.0);
+    let s_high = knots.get(span_idx + 1).copied().unwrap_or(0.0);
+    let sampled = with_cached_curve_span_power(
+        curve,
+        epoch,
+        span_idx,
+        s_low,
+        s_high,
+        span_idx + 1 == count,
+        |power| {
+            power
+                .usable
+                .then(|| power.sample_second_local(t_eval))
+                .flatten()
+                .map(|d2| (d2, power.degree))
+        },
+    );
+    if let Some((d2, power_degree)) = sampled {
+        eval.charge(power_degree * (power_degree + 1))?;
+        return Ok(Some(placement.vector(d2)));
     }
     Ok(None)
 }
 
-/// Fast binary64 point and first derivative for a NURBS curve using a cached
-/// [`CurveSpanPower`] for degree `1..=3`, falling back to
+/// Fast binary64 point and first derivative for a NURBS curve using the
+/// thread-local [`CurveSpanPower`] cache for degree `1..=3`, falling back to
 /// [`nurbs_curve_point_and_tangent_fast`] when unavailable or guarded out.
 pub(crate) fn nurbs_curve_point_and_tangent_cached(
     eval: &Eval<'_, '_>,
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     t: f64,
     placement: Placement,
-    cache: Option<&std::sync::Mutex<Option<CurveSpanPower>>>,
+    cache_epoch: Option<u64>,
 ) -> Measure<Option<(Point3, Vector3)>> {
-    if let Some(cache) = cache {
+    if let Some(epoch) = cache_epoch {
         if let Ok(degree) = usize::try_from(curve.degree()) {
             if (1..=3).contains(&degree) {
                 let knots = curve.knots();
@@ -4296,33 +4345,26 @@ pub(crate) fn nurbs_curve_point_and_tangent_cached(
                 {
                     let t_eval = wrap_periodic(t, curve.periodic(), [low, high]);
                     if (low..=high).contains(&t_eval) {
-                        let mut guard = cache
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        if guard.as_ref().is_none_or(|p| !p.contains(t_eval)) {
-                            if let Some(span_idx) = span(knots, degree, count, t_eval) {
-                                if guard.as_ref().is_none_or(|p| p.span != span_idx) {
-                                    let built =
-                                        CurveSpanPower::of(curve, span_idx).unwrap_or_else(|| {
-                                            let s_low = knots.get(span_idx).copied().unwrap_or(0.0);
-                                            let s_high =
-                                                knots.get(span_idx + 1).copied().unwrap_or(0.0);
-                                            CurveSpanPower::unusable(
-                                                span_idx,
-                                                s_low,
-                                                s_high,
-                                                span_idx + 1 == count,
-                                            )
-                                        });
-                                    *guard = Some(built);
-                                }
-                            }
-                        }
-                        if let Some(power) = guard.as_ref().filter(|p| p.usable) {
-                            if let Some((at, tangent)) = power.sample_local(t_eval) {
-                                let work = (power.degree + 1) * (power.degree + 2);
-                                drop(guard);
-                                eval.charge(work)?;
+                        if let Some(span_idx) = span(knots, degree, count, t_eval) {
+                            let s_low = knots.get(span_idx).copied().unwrap_or(0.0);
+                            let s_high = knots.get(span_idx + 1).copied().unwrap_or(0.0);
+                            let sampled = with_cached_curve_span_power(
+                                curve,
+                                epoch,
+                                span_idx,
+                                s_low,
+                                s_high,
+                                span_idx + 1 == count,
+                                |power| {
+                                    power
+                                        .usable
+                                        .then(|| power.sample_local(t_eval))
+                                        .flatten()
+                                        .map(|val| (val, power.degree))
+                                },
+                            );
+                            if let Some(((at, tangent), power_degree)) = sampled {
+                                eval.charge((power_degree + 1) * (power_degree + 2))?;
                                 return Ok(Some((placement.point(at), placement.vector(tangent))));
                             }
                         }
@@ -4335,15 +4377,16 @@ pub(crate) fn nurbs_curve_point_and_tangent_cached(
 }
 
 /// Evaluate curve speeds `|C'(t)|` across `K` ordered nodes inside one knot
-/// span with a single cache lock, `SoA` Horner loop, and `WorkBudget` charge.
+/// span with a single thread-local cache lookup, `SoA` Horner loop, and
+/// `WorkBudget` charge.
 pub(crate) fn nurbs_curve_speeds_batch_cached<const K: usize>(
     eval: &Eval<'_, '_>,
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     xs: &[f64; K],
     placement: Placement,
-    cache: Option<&std::sync::Mutex<Option<CurveSpanPower>>>,
+    cache_epoch: Option<u64>,
 ) -> Measure<Option<[f64; K]>> {
-    let Some(cache) = cache else {
+    let Some(epoch) = cache_epoch else {
         return Ok(None);
     };
     if K == 0 {
@@ -4378,23 +4421,24 @@ pub(crate) fn nurbs_curve_speeds_batch_cached<const K: usize>(
     if eval.work.remaining() < batch_work {
         return Ok(None);
     }
-    let mut guard = cache
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if guard.as_ref().is_none_or(|p| p.span != span_idx) {
-        let built = CurveSpanPower::of(curve, span_idx).unwrap_or_else(|| {
-            let s_low = knots.get(span_idx).copied().unwrap_or(0.0);
-            CurveSpanPower::unusable(span_idx, s_low, span_high, span_idx + 1 == count)
-        });
-        *guard = Some(built);
-    }
-    let Some(power) = guard.as_ref().filter(|p| p.usable) else {
+    let s_low = knots.get(span_idx).copied().unwrap_or(0.0);
+    let speeds = with_cached_curve_span_power(
+        curve,
+        epoch,
+        span_idx,
+        s_low,
+        span_high,
+        span_idx + 1 == count,
+        |power| {
+            power
+                .usable
+                .then(|| power.sample_speeds_batch(xs, placement))
+                .flatten()
+        },
+    );
+    let Some(speeds) = speeds else {
         return Ok(None);
     };
-    let Some(speeds) = power.sample_speeds_batch(xs, placement) else {
-        return Ok(None);
-    };
-    drop(guard);
     eval.charge(batch_work)?;
     Ok(Some(speeds))
 }
@@ -4778,7 +4822,10 @@ mod tests {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::topology::{BodyKind, Sense};
 
-    use super::Column;
+    use super::{
+        curve_span_cache_slot, next_curve_span_epoch, with_cached_curve_span_power, Column,
+        CURVE_SPAN_CACHE, CURVE_SPAN_CACHE_MASK,
+    };
     use crate::budget::{PassAllowance, WorkProfile};
     use crate::canonical::placement::Placement;
     use crate::canonical::surface::{Chart, NurbsChart};
@@ -6401,7 +6448,7 @@ mod tests {
 
         for curve in [&poly_curve, &rat_curve] {
             for placement in [Placement::identity(), placed] {
-                let cache = std::sync::Mutex::new(None::<CurveSpanPower>);
+                let epoch = next_curve_span_epoch();
                 for &t in &[0.0, 0.1, 0.25, 0.39, 0.45, 0.7, 0.95, 1.0] {
                     let before_c = eval.work.slice().consumed();
                     let (cp, ct) = nurbs_curve_point_and_tangent_cached(
@@ -6409,7 +6456,7 @@ mod tests {
                         curve,
                         t,
                         placement,
-                        Some(&cache),
+                        Some(epoch),
                     )
                     .expect("cached ok")
                     .expect("cached some");
@@ -6461,13 +6508,13 @@ mod tests {
             translated_power.sample_local(0.25).is_none(),
             "translated rational curve must fall back under reference-scale guard"
         );
-        let translated_cache = std::sync::Mutex::new(None::<CurveSpanPower>);
+        let translated_epoch = next_curve_span_epoch();
         let (tcp, tct) = nurbs_curve_point_and_tangent_cached(
             &eval,
             &translated_rat_curve,
             0.25,
             Placement::identity(),
-            Some(&translated_cache),
+            Some(translated_epoch),
         )
         .expect("cached ok")
         .expect("cached some");
@@ -6675,6 +6722,89 @@ mod tests {
             let expected_outside = full.partials(&eval, 0.1).unwrap();
             assert!(rel_err(outside.point.x, expected_outside.point.x) <= 1.0e-12);
         }
+    }
+
+    #[test]
+    fn tls_curve_span_cache_hits_evicts_and_isolates_epochs() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+
+        let make_curve = |scale: f64| {
+            NurbsCurve::new(
+                3,
+                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                NurbsPoles3::Polynomial {
+                    points: vec![
+                        Point3::new(0.0, 0.0, 0.0),
+                        Point3::new(scale, scale * 0.5, 0.0),
+                        Point3::new(scale * 2.0, -scale * 0.25, scale),
+                        Point3::new(scale * 3.0, scale, scale * 0.5),
+                    ],
+                },
+                false,
+            )
+            .expect("curve")
+        };
+
+        let curve_a = make_curve(1.0);
+        let ptr_a = std::ptr::from_ref(&curve_a).addr();
+        let epoch_a = next_curve_span_epoch();
+        let epoch_b = next_curve_span_epoch();
+        assert_ne!(epoch_a, epoch_b);
+
+        let slot_a = curve_span_cache_slot(ptr_a, 3);
+        let first = with_cached_curve_span_power(&curve_a, epoch_a, 3, 0.0, 1.0, true, |power| {
+            power.sample_local(0.7).expect("sample")
+        });
+        // Same (ptr, epoch, span) hits the populated slot.
+        let hit = CURVE_SPAN_CACHE.with_borrow(|table| {
+            matches!(
+                table[slot_a].as_ref(),
+                Some((ptr, ep, power)) if *ptr == ptr_a && *ep == epoch_a && power.span == 3
+            )
+        });
+        assert!(hit);
+        let second = with_cached_curve_span_power(&curve_a, epoch_a, 3, 0.0, 1.0, true, |power| {
+            power.sample_local(0.7).expect("sample")
+        });
+        assert_eq!(first.0.x.to_bits(), second.0.x.to_bits());
+        assert_eq!(first.0.y.to_bits(), second.0.y.to_bits());
+        assert_eq!(first.0.z.to_bits(), second.0.z.to_bits());
+        assert_eq!(first.1.x.to_bits(), second.1.x.to_bits());
+
+        // Distinct epoch on the same pointer replaces the slot (no ABA aliasing).
+        let _ = with_cached_curve_span_power(&curve_a, epoch_b, 3, 0.0, 1.0, true, |power| {
+            power.sample_local(0.7).expect("sample")
+        });
+        let replaced_epoch = CURVE_SPAN_CACHE.with_borrow(|table| {
+            matches!(
+                table[slot_a].as_ref(),
+                Some((ptr, ep, _)) if *ptr == ptr_a && *ep == epoch_b
+            )
+        });
+        assert!(replaced_epoch);
+
+        // Colliding span index (3 + 8 == 11) maps to the same direct-mapped slot and evicts.
+        let curve_b = make_curve(4.0);
+        let ptr_b = std::ptr::from_ref(&curve_b).addr();
+        let colliding_span = (slot_a ^ (ptr_b >> 4)) & CURVE_SPAN_CACHE_MASK;
+        assert_eq!(curve_span_cache_slot(ptr_b, colliding_span), slot_a);
+        let _ = with_cached_curve_span_power(
+            &curve_b,
+            epoch_a,
+            colliding_span,
+            0.0,
+            1.0,
+            true,
+            |power| power.span,
+        );
+        let evicted = CURVE_SPAN_CACHE.with_borrow(|table| {
+            matches!(
+                table[slot_a].as_ref(),
+                Some((ptr, ep, power))
+                    if *ptr == ptr_b && *ep == epoch_a && power.span == colliding_span
+            )
+        });
+        assert!(evicted);
     }
 }
 
