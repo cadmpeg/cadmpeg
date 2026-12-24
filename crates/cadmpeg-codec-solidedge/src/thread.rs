@@ -34,7 +34,7 @@ const THREAD_MARKER: &[u8] = b"JMThreadParamsToHoleDataUpdateFunc\0";
 /// Slot count expected after [`THREAD_MARKER`].
 const MARKER_SLOTS: u32 = 5;
 /// Bytes between the end of the five marker slots and the three thread diameters.
-const DIAMETERS_GAP: usize = 20;
+const DIAMETERS_GAP: usize = 4;
 /// Slot tag values for single and list references.
 const TAG_ONE: u32 = 0x10;
 const TAG_LIST: u32 = 0x8000_0010;

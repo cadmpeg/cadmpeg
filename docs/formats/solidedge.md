@@ -1375,7 +1375,7 @@ In a `CLSID_JMHolePropData` object of type `5`, offset `88` is `0` for a blind
 thread and `1` for a full-length thread. After the counted ASCII name
 `JMThreadParamsToHoleDataUpdateFunc\0`, a `u32` count of `5` precedes five typed
 reference slots (28 bytes for a single slot, 8 bytes for an empty list,
-12 + 20·`n` bytes for a list of `n` items), followed by 20 bytes, then three
+12 + 20·`n` bytes for a list of `n` items), followed by 4 bytes, then three
 `f64` diameters in millimetres (major, internal minor, and minor), and a
 `u32`-counted UTF-16LE designation with no terminator. After the designation,
 when the constants `1`, `2`, `1`, three `f64`, `1`, 28 zero bytes, a counted

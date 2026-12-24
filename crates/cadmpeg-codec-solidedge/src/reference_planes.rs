@@ -60,7 +60,10 @@ struct ConstructionOffsets {
 
 fn has_slot_header(bytes: &[u8], at: usize) -> bool {
     View::u32_le_at(bytes, at) == Some(SLOT_TAG)
-        && View::u32_le_at(bytes, at.saturating_add(4)) == Some(SLOT_MARK)
+        && at
+            .checked_add(4)
+            .and_then(|next| View::u32_le_at(bytes, next))
+            == Some(SLOT_MARK)
 }
 
 fn construction_offsets(bytes: &[u8]) -> ConstructionOffsets {
