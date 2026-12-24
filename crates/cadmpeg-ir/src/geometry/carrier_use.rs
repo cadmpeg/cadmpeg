@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What uses a carrier, and the removal of the carriers that nothing uses.
+
+use std::collections::HashMap;
+
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+
+use super::{Curve, ProceduralCurve, ProceduralSurface, Surface};
+use crate::appearance::AppearanceTarget;
+use crate::document::{CadIr, Topology};
+use crate::ids::Identity;
+use crate::index::FastBuildHasher;
+use crate::presentation::PresentationItem;
+use crate::schema::rewrite::typed::RewriteIdentities;
+use crate::unknown::UnknownRecord;
+
+/// One use of a carrier, by the identity of the carrier.
+#[derive(Clone, Copy)]
+pub(crate) enum CarrierUse<'a> {
+    Surface(&'a str),
+    Curve(&'a str),
+    Pcurve(&'a str),
+    Point(&'a str),
+}
+
+/// Visits each use of a carrier of `geometry` by a face, an edge, a coedge, a
+/// loop, or a vertex of it, and by an appearance binding or a presentation
+/// layer of `ir`.
+pub(crate) fn visit_uses<'a>(
+    ir: &'a CadIr,
+    geometry: &'a Topology,
+    mut visit: impl FnMut(CarrierUse<'a>),
+) {
+    for face in &geometry.faces {
+        visit(CarrierUse::Surface(face.surface.as_str()));
+    }
+    for edge in &geometry.edges {
+        if let Some(curve) = edge.curve() {
+            visit(CarrierUse::Curve(curve.as_str()));
+        }
+    }
+    for coedge in &geometry.coedges {
+        if let Some(use_) = &coedge.use_curve {
+            visit(CarrierUse::Curve(use_.curve.as_str()));
+        }
+        for use_ in &coedge.pcurves {
+            visit(CarrierUse::Pcurve(use_.pcurve.as_str()));
+        }
+    }
+    for loop_ in &geometry.loops {
+        for use_ in loop_.vertex_pcurves() {
+            visit(CarrierUse::Pcurve(use_.pcurve.as_str()));
+        }
+    }
+    for vertex in &geometry.vertices {
+        visit(CarrierUse::Point(vertex.point.as_str()));
+    }
+    for binding in &ir.model.appearance_bindings {
+        match &binding.target.entity {
+            AppearanceTarget::Surface(id) => visit(CarrierUse::Surface(id.as_str())),
+            AppearanceTarget::Curve(id) => visit(CarrierUse::Curve(id.as_str())),
+            AppearanceTarget::Point(id) => visit(CarrierUse::Point(id.as_str())),
+            _ => {}
+        }
+    }
+    for layer in &ir.model.presentation_layers {
+        for item in &layer.items {
+            match &item.entity {
+                PresentationItem::Surface { surface } => {
+                    visit(CarrierUse::Surface(surface.as_str()));
+                }
+                PresentationItem::Curve { curve } => visit(CarrierUse::Curve(curve.as_str())),
+                PresentationItem::Point { point } => visit(CarrierUse::Point(point.as_str())),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// A surface, a curve, or a construction of one.
+#[derive(Debug, Clone, Copy)]
+pub enum Carrier<'a> {
+    /// A surface.
+    Surface(&'a Surface),
+    /// A curve.
+    Curve(&'a Curve),
+    /// The construction of a surface.
+    ProceduralSurface(&'a ProceduralSurface),
+    /// The construction of a curve.
+    ProceduralCurve(&'a ProceduralCurve),
+}
+
+impl<'a> Carrier<'a> {
+    fn id(self) -> &'a Identity {
+        match self {
+            Self::Surface(row) => row.id.as_ref(),
+            Self::Curve(row) => row.id.as_ref(),
+            Self::ProceduralSurface(row) => row.id.as_ref(),
+            Self::ProceduralCurve(row) => row.id.as_ref(),
+        }
+    }
+
+    fn visit_references(
+        self,
+        ctx: &DecodeContext<'_>,
+        visit: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        match self {
+            Self::Surface(row) => row.geometry.visit_identity_references(ctx, visit),
+            Self::Curve(row) => row.geometry.visit_identity_references(ctx, visit),
+            Self::ProceduralSurface(row) => row.definition().visit_identity_references(ctx, visit),
+            Self::ProceduralCurve(row) => row.definition().visit_identity_references(ctx, visit),
+        }
+    }
+}
+
+/// The arena of a carrier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CarrierArena {
+    /// `surfaces`.
+    Surfaces,
+    /// `curves`.
+    Curves,
+    /// `procedural_surfaces`.
+    ProceduralSurfaces,
+    /// `procedural_curves`.
+    ProceduralCurves,
+}
+
+/// A carrier that [`drop_unused_carriers`] removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DroppedCarrier {
+    /// The arena it was in.
+    pub arena: CarrierArena,
+    /// Its identity.
+    pub id: Identity,
+    /// The carrier removed before it that held its last use. `None` where the
+    /// model had no use of it.
+    pub freed_by: Option<Identity>,
+}
+
+/// Removes from `ir` each surface, curve, and construction for which `starts`
+/// holds and which nothing uses, and then each one that only removed ones used,
+/// in the order of their removal. A use is a reference by a face, an edge, a
+/// coedge, a carrier, a construction, an appearance binding, or a presentation
+/// layer, or a link of a record of `unknowns`. A source object is not a use.
+///
+/// # Errors
+///
+/// Propagates the nesting refusal of the reference walk.
+pub fn drop_unused_carriers(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    unknowns: &[UnknownRecord],
+    starts: impl Fn(Carrier<'_>) -> bool,
+) -> Result<Vec<DroppedCarrier>, CodecError> {
+    let geometry = &ir.geometry;
+    let (surfaces, curves) = (geometry.surfaces.len(), geometry.curves.len());
+    let (procedural_surfaces, procedural_curves) = (
+        geometry.procedural_surfaces.len(),
+        geometry.procedural_curves.len(),
+    );
+    let total = surfaces + curves + procedural_surfaces + procedural_curves;
+    let mut keep = ctx.alloc_filled(total, true, "carriers in use")?;
+    let mut dropped = Vec::new();
+    {
+        // A slot is the position of a carrier in this list.
+        let carriers = || {
+            (geometry.surfaces.iter().map(Carrier::Surface))
+                .chain(geometry.curves.iter().map(Carrier::Curve))
+                .chain(
+                    geometry
+                        .procedural_surfaces
+                        .iter()
+                        .map(Carrier::ProceduralSurface),
+                )
+                .chain(
+                    geometry
+                        .procedural_curves
+                        .iter()
+                        .map(Carrier::ProceduralCurve),
+                )
+        };
+        let mut uses = ctx.alloc_filled(total, 0_usize, "carrier uses")?;
+        let slots: HashMap<&str, usize, FastBuildHasher> = carriers()
+            .enumerate()
+            .map(|(slot, carrier)| (carrier.id().as_str(), slot))
+            .collect();
+        // Slot `n` references `targets[ends[n - 1]..ends[n]]`.
+        let mut targets: Vec<usize> = Vec::new();
+        let mut ends: Vec<usize> = Vec::with_capacity(total);
+        for carrier in carriers() {
+            carrier.visit_references(ctx, &mut |id| {
+                targets.extend(slots.get(id));
+                Ok(())
+            })?;
+            ends.push(targets.len());
+        }
+        for &slot in &targets {
+            uses[slot] += 1;
+        }
+        let mut add = |id: &str| {
+            if let Some(&slot) = slots.get(id) {
+                uses[slot] += 1;
+            }
+        };
+        visit_uses(ir, geometry, |use_| match use_ {
+            CarrierUse::Surface(id) | CarrierUse::Curve(id) => add(id),
+            CarrierUse::Pcurve(_) | CarrierUse::Point(_) => {}
+        });
+        for link in unknowns.iter().flat_map(UnknownRecord::links) {
+            add(link);
+        }
+
+        let records: Vec<Carrier<'_>> = carriers().collect();
+        let mut pending: Vec<(usize, Option<usize>)> = records
+            .iter()
+            .enumerate()
+            .filter(|(slot, carrier)| uses[*slot] == 0 && starts(**carrier))
+            .map(|(slot, _)| (slot, None))
+            .collect();
+        while let Some((slot, freed_by)) = pending.pop() {
+            keep[slot] = false;
+            dropped.push(DroppedCarrier {
+                arena: match records[slot] {
+                    Carrier::Surface(_) => CarrierArena::Surfaces,
+                    Carrier::Curve(_) => CarrierArena::Curves,
+                    Carrier::ProceduralSurface(_) => CarrierArena::ProceduralSurfaces,
+                    Carrier::ProceduralCurve(_) => CarrierArena::ProceduralCurves,
+                },
+                id: records[slot].id().clone(),
+                freed_by: freed_by.map(|slot: usize| records[slot].id().clone()),
+            });
+            let start = slot.checked_sub(1).map_or(0, |previous| ends[previous]);
+            for &target in &targets[start..ends[slot]] {
+                uses[target] -= 1;
+                if uses[target] == 0 {
+                    pending.push((target, Some(slot)));
+                }
+            }
+        }
+    }
+    if dropped.is_empty() {
+        return Ok(dropped);
+    }
+    let mut keep = keep.into_iter();
+    let mut kept = || keep.next().unwrap_or(true);
+    ir.geometry.surfaces.retain(|_| kept());
+    ir.geometry.curves.retain(|_| kept());
+    ir.geometry.procedural_surfaces.retain(|_| kept());
+    ir.geometry.procedural_curves.retain(|_| kept());
+    Ok(dropped)
+}
+
+#[cfg(test)]
+mod tests;

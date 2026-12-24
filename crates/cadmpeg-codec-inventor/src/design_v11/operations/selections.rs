@@ -35,10 +35,10 @@ impl SketchData<'_> {
     fn arrangement(
         self,
         sketch: &cadmpeg_ir::design::ids::SketchId,
-    ) -> Projected<std::rc::Rc<regions::Arrangement>> {
+    ) -> Projected<std::sync::Arc<regions::Arrangement>> {
         match self.arrangements {
             Some(cache) => cache.get(self.entities, sketch),
-            None => regions::Arrangement::new(self.entities, sketch).map(std::rc::Rc::new),
+            None => regions::Arrangement::new(self.entities, sketch).map(std::sync::Arc::new),
         }
     }
 }

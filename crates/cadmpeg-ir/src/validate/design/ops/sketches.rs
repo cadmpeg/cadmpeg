@@ -10,6 +10,7 @@ use super::body::{self, RunKind};
 use super::{error, Site};
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureOperation};
+use crate::design::ids::SketchId;
 use crate::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DerivationMode, DistanceAxis,
     EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, Sketch,
@@ -17,7 +18,7 @@ use crate::design::ops::sketch::{
     SketchPlane, SketchRelation, SketchSpace, Spatial, SpatialCurve, TextLayout, TextVerticalBox,
 };
 use crate::design::ops::sketch::{SketchPolygon, SketchSlot, TextAlign};
-use crate::design::selection::{BoundaryUse, PickTarget, PrincipalEntity};
+use crate::design::selection::{BoundaryUse, PickTarget, PrincipalEntity, SketchRegion};
 use crate::geometry::InlineCurve;
 use crate::math::Vector3;
 use crate::report::check::Finding;
@@ -353,15 +354,7 @@ impl<'a> Sketches<'a> {
     }
 }
 
-pub(super) fn check_sketches(
-    index: &DesignRecords<'_>,
-    sketch_regions: &[(
-        &crate::design::ids::SketchId,
-        &crate::design::selection::SketchRegion,
-    )],
-    loop_regions: &[(&crate::design::ids::SketchId, u32, &[u32])],
-    findings: &mut Vec<Finding>,
-) {
+pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let sketches = Sketches::new(index);
     check_ownership(index, findings);
     for sketch in &index.ir.design.sketches {
@@ -390,8 +383,6 @@ pub(super) fn check_sketches(
     for sketch in &index.ir.design.sketches {
         check_loops(index, sketch, findings);
     }
-    check_regions(index, sketch_regions, findings);
-    check_loop_regions(index, loop_regions, findings);
 }
 
 /// Each sketch's owner exists and owns it by its operation, its overrides,
@@ -1792,56 +1783,110 @@ fn check_block_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Every `SketchRegion` pick: nonempty boundaries of non-construction curves
-/// of its sketch, and fragments below their counts.
-pub(super) fn check_regions(
+/// A pick of a region of a sketch: a `SketchRegion` has nonempty boundaries
+/// of non-construction curves of its sketch, and fragments below their
+/// counts; each index of a `SketchLoopRegion` names a loop of the sketch's
+/// loop inventory, and no index occurs twice.
+pub(in crate::validate::design) fn check_region_pick(
     index: &DesignRecords<'_>,
-    sketch_regions: &[(
-        &crate::design::ids::SketchId,
-        &crate::design::selection::SketchRegion,
-    )],
+    target: &PickTarget,
     findings: &mut Vec<Finding>,
 ) {
-    for &(sketch, region) in sketch_regions {
-        let at = sketch.as_str();
-        if region.outer.is_empty() {
+    match target {
+        PickTarget::SketchRegion { sketch, region } => {
+            check_region(index, sketch, region, findings);
+        }
+        PickTarget::SketchLoopRegion {
+            sketch,
+            outer,
+            holes,
+        } => check_loop_region(index, sketch, *outer, holes, findings),
+        _ => {}
+    }
+}
+
+fn check_region(
+    index: &DesignRecords<'_>,
+    sketch: &SketchId,
+    region: &SketchRegion,
+    findings: &mut Vec<Finding>,
+) {
+    let at = sketch.as_str();
+    if region.outer.is_empty() {
+        error(
+            findings,
+            at,
+            crate::rule!(
+                "design.sketchregion-outer-boundary-empty",
+                "a SketchRegion's outer boundary is empty"
+            ),
+        );
+    }
+    if region.holes.iter().any(Vec::is_empty) {
+        error(
+            findings,
+            at,
+            crate::rule!(
+                "design.sketchregion-hole-boundary-empty",
+                "a SketchRegion's hole boundary is empty"
+            ),
+        );
+    }
+    for boundary in region.outer.iter().chain(region.holes.iter().flatten()) {
+        if !names_region_curve(index, sketch, boundary) {
+            error(
+                findings,
+                at,
+                crate::rule!("design.sketchregion-boundary-use-names-no-non", "a SketchRegion boundary use names {}, which is no non-construction curve of the sketch", boundary.entity.as_str()),
+            );
+        }
+        if !fragment_below_count(boundary) {
             error(
                 findings,
                 at,
                 crate::rule!(
-                    "design.sketchregion-outer-boundary-empty",
-                    "a SketchRegion's outer boundary is empty"
+                    "design.sketchregion-boundary-fragment-index-not-below",
+                    "a SketchRegion boundary fragment's index is not below its count"
                 ),
             );
         }
-        if region.holes.iter().any(Vec::is_empty) {
+    }
+}
+
+fn check_loop_region(
+    index: &DesignRecords<'_>,
+    sketch: &SketchId,
+    outer: u32,
+    holes: &[u32],
+    findings: &mut Vec<Finding>,
+) {
+    let Some(record) = index.sketches.get(sketch.as_str()) else {
+        return;
+    };
+    let at = sketch.as_str();
+    let mut named = BTreeSet::new();
+    for &loop_index in std::iter::once(&outer).chain(holes) {
+        if usize::try_from(loop_index).map_or(true, |i| i >= record.loops.len()) {
             error(
                 findings,
                 at,
                 crate::rule!(
-                    "design.sketchregion-hole-boundary-empty",
-                    "a SketchRegion's hole boundary is empty"
+                    "design.sketchloopregion-names-no-loop",
+                    "a SketchLoopRegion names loop {}, which the sketch's loop inventory does not hold",
+                    loop_index
                 ),
             );
         }
-        for boundary in region.outer.iter().chain(region.holes.iter().flatten()) {
-            if !names_region_curve(index, sketch, boundary) {
-                error(
-                    findings,
-                    at,
-                    crate::rule!("design.sketchregion-boundary-use-names-no-non", "a SketchRegion boundary use names {}, which is no non-construction curve of the sketch", boundary.entity.as_str()),
-                );
-            }
-            if !fragment_below_count(boundary) {
-                error(
-                    findings,
-                    at,
-                    crate::rule!(
-                        "design.sketchregion-boundary-fragment-index-not-below",
-                        "a SketchRegion boundary fragment's index is not below its count"
-                    ),
-                );
-            }
+        if !named.insert(loop_index) {
+            error(
+                findings,
+                at,
+                crate::rule!(
+                    "design.sketchloopregion-names-loop-twice",
+                    "a SketchLoopRegion names loop {} twice",
+                    loop_index
+                ),
+            );
         }
     }
 }
@@ -1889,50 +1934,10 @@ fn check_loops(index: &DesignRecords<'_>, sketch: &Sketch, findings: &mut Vec<Fi
     }
 }
 
-/// Every `SketchLoopRegion` pick of an existing sketch: each index names a
-/// loop of the sketch's loop inventory, and no loop is named twice.
-fn check_loop_regions(
-    index: &DesignRecords<'_>,
-    loop_regions: &[(&crate::design::ids::SketchId, u32, &[u32])],
-    findings: &mut Vec<Finding>,
-) {
-    for &(sketch, outer, holes) in loop_regions {
-        let Some(record) = index.sketches.get(sketch.as_str()) else {
-            continue;
-        };
-        let at = sketch.as_str();
-        let mut named = BTreeSet::new();
-        for &loop_index in std::iter::once(&outer).chain(holes) {
-            if usize::try_from(loop_index).map_or(true, |i| i >= record.loops.len()) {
-                error(
-                    findings,
-                    at,
-                    crate::rule!(
-                        "design.sketchloopregion-names-no-loop",
-                        "a SketchLoopRegion names loop {}, which the sketch's loop inventory does not hold",
-                        loop_index
-                    ),
-                );
-            }
-            if !named.insert(loop_index) {
-                error(
-                    findings,
-                    at,
-                    crate::rule!(
-                        "design.sketchloopregion-names-loop-twice",
-                        "a SketchLoopRegion names loop {} twice",
-                        loop_index
-                    ),
-                );
-            }
-        }
-    }
-}
-
 /// Whether a boundary use names a non-construction curve of `sketch`.
 fn names_region_curve(
     index: &DesignRecords<'_>,
-    sketch: &crate::design::ids::SketchId,
+    sketch: &SketchId,
     boundary: &BoundaryUse,
 ) -> bool {
     index

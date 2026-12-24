@@ -20,6 +20,18 @@ mod sketch_relation_bounds;
 
 const EPS_DIMENSION_PROJECTION_LINEAR: f64 = 1.0e-6;
 
+/// `parameter` with its evaluated value as the measured one.
+fn driving<'a>(
+    parameter: &'a crate::records::parameters::DesignParameter,
+    id: &'a cadmpeg_ir::design::ids::ParameterId,
+) -> crate::design::dimensions::MeasuredParameter<'a> {
+    crate::design::dimensions::MeasuredParameter {
+        parameter,
+        id,
+        value: parameter.evaluated_value().get(),
+    }
+}
+
 fn project_dimension_constraints(
     inputs: &crate::design::dimensions::DimensionConstraintInputs<'_>,
     spatial_sketches: &[crate::design::sketches::SpatialSketch],

@@ -6,6 +6,7 @@ use super::{
     DesignParameterScope, EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
     SketchCurveSelectionResolution,
 };
+use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::records::sketch_geometry::SketchCurveIdentity;
@@ -22,11 +23,23 @@ use std::collections::{BTreeSet, HashSet};
 /// ordinal and piece count.
 pub(super) type Ring = Vec<(SketchEntityUse, [u32; 2])>;
 
+/// Whether the curves of a stored region may run along one another on its
+/// boundary.
+#[derive(Clone, Copy)]
+pub(super) enum Coincident {
+    /// Such a region has no reading.
+    Refused,
+    /// The region is read, and the assumption on the traversal flags of these
+    /// curves is noted.
+    Assumed,
+}
+
 /// Read the rings of the one profile that `scope` stores.
 pub(super) fn of_extrude(
     scope: &DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(stream) = native_stream(&scope.id) else {
         return Ok(None);
@@ -54,6 +67,7 @@ pub(super) fn of_extrude(
             sketch,
             selection.curve_identities,
             resolution,
+            coincident,
         );
     }
     let mut groups = selection.groups.iter().filter(|group| {
@@ -64,7 +78,7 @@ pub(super) fn of_extrude(
     let (Some(group), None) = (groups.next(), groups.next()) else {
         return Ok(None);
     };
-    resolve_group(group, &selection.path_resolution(), resolution)
+    resolve_group(group, &selection.path_resolution(), resolution, coincident)
 }
 
 /// Whether `operand` states the whole profile of `scope`: no profile group
@@ -92,6 +106,7 @@ fn resolve_operand(
     sketch: &Sketch,
     curves: &[SketchCurveIdentity],
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let (Some(selection), Ok(owner)) = (
         operand.planar_region_selection(),
@@ -113,7 +128,7 @@ fn resolve_operand(
             regions.push(rings);
         }
     }
-    resolve(&regions, sketch, resolution)
+    resolve(&regions, sketch, resolution, coincident)
 }
 
 /// The exterior ring and then the hole rings of one region of an operand.
@@ -156,6 +171,7 @@ pub(super) fn resolve_group(
     group: &DesignConstructionOperandGroup,
     path: &EntitySelectionPathResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(stream) = native_stream(&group.id) else {
         return Ok(None);
@@ -236,7 +252,7 @@ pub(super) fn resolve_group(
     if named.next().is_some() {
         return Ok(None);
     }
-    resolve(&regions, sketch, resolution)
+    resolve(&regions, sketch, resolution, coincident)
 }
 
 /// The areas that `stored` encloses, one exterior ring and its hole rings per
@@ -246,10 +262,11 @@ fn resolve(
     stored: &[Vec<Ring>],
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let mut regions = Vec::new();
     for rings in stored {
-        let Some(region) = region(rings, sketch, resolution)? else {
+        let Some(region) = region(rings, sketch, resolution, coincident)? else {
             return Ok(None);
         };
         if !regions.contains(&region) {
@@ -265,6 +282,7 @@ pub(super) fn region(
     rings: &[Ring],
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<SketchProfileRegion>, CodecError> {
     let ScopedExtrudeProfileResolution {
         entities,
@@ -294,43 +312,47 @@ pub(super) fn region(
         return Ok(None);
     };
     if selected.crossing_runs_assumed()
-        || selected.assumptions.coincident
+        || (selected.assumptions.coincident && matches!(coincident, Coincident::Refused))
         || selected.assumptions.island_absence
         || selected.assumptions.coincident_circle_piece
     {
         return Ok(None);
     }
+    let region = sole_region(&selected.regions, sketch, entities, tolerance, work);
+    if region.is_some() && selected.assumptions.coincident {
+        work.note_coincident_direction_assumed();
+    }
+    Ok(region)
+}
+
+/// The one region of `regions`, where a loop that one closed curve makes is
+/// one use of the whole curve. The arrangement divides such a curve at points
+/// that no curve cuts. `None` when a piece ends between two cuts of the
+/// complete Sketch: it has no neutral fragment.
+pub(super) fn sole_region(
+    regions: &[SketchProfileRegion],
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<SketchProfileRegion> {
     let [SketchProfileRegion::Trimmed {
         outer_boundary,
         hole_boundaries,
-    }] = selected.regions.as_slice()
+    }] = regions
     else {
-        return Ok(None);
+        return None;
     };
-    let Some(outer) = whole_curve_joined(outer_boundary) else {
-        return Ok(None);
-    };
-    let Some(holes) = hole_boundaries
+    let outer = whole_curve(outer_boundary)?;
+    let holes = hole_boundaries
         .iter()
-        .map(|hole| whole_curve_joined(hole))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return Ok(None);
-    };
-    // A piece whose ends lie between two cuts of the complete Sketch has
-    // no neutral fragment.
-    if work
-        .trimmed_sketch_region(sketch, entities, &outer, &holes, tolerance)
-        .is_none()
-    {
-        return Ok(None);
-    }
-    Ok(SketchProfileRegion::trimmed(outer, holes).ok())
+        .map(|hole| whole_curve(hole))
+        .collect::<Option<Vec<_>>>()?;
+    work.trimmed_sketch_region(sketch, entities, &outer, &holes, tolerance)?;
+    SketchProfileRegion::trimmed(outer, holes).ok()
 }
 
-/// `ring`, with one use of the whole curve when one closed curve makes the
-/// ring. The arrangement divides such a curve at points that no curve cuts.
-fn whole_curve_joined(ring: &[SketchProfileBoundaryUse]) -> Option<Vec<SketchProfileBoundaryUse>> {
+fn whole_curve(ring: &[SketchProfileBoundaryUse]) -> Option<Vec<SketchProfileBoundaryUse>> {
     let first = ring.first()?;
     if ring.len() == 1 || ring.iter().any(|use_| use_.entity != first.entity) {
         return Some(ring.to_vec());
