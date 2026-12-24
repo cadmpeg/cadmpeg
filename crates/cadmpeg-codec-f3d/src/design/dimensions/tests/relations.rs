@@ -260,6 +260,36 @@ fn coincident_relation_projects_one_unique_shared_locus_per_member() {
 }
 
 #[test]
+fn a_point_at_an_ellipse_center_coincides_with_the_center() {
+    let ellipse = sketch_entity(
+        "generated:test:ellipse#0",
+        SketchGeometry::Curve(cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
+            center: cadmpeg_ir::units::FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap(),
+            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            radii: [4.0, 3.0]
+                .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap()),
+            range: None,
+        }),
+    );
+    let point = sketch_entity(
+        "generated:test:point#0",
+        SketchGeometry::point(Point2::new(1.0, 2.0)).unwrap(),
+    );
+    assert_eq!(
+        crate::test_support::with_decode_context(|decode_ctx| {
+            crate::design::dimensions::exact_coincident_loci(&[&ellipse, &point], decode_ctx)
+        })
+        .unwrap(),
+        Some(SketchConstraintDefinition::CoincidentLoci {
+            loci: vec![
+                SketchLocus::Center(ellipse.id().clone()),
+                SketchLocus::Entity(point.id().clone()),
+            ],
+        })
+    );
+}
+
+#[test]
 fn polygon_constraint_requires_three_distinct_resolved_members() {
     let entity =
         |id: &str| sketch_entity(id, SketchGeometry::point(Point2::new(0.0, 0.0)).unwrap());

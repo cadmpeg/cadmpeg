@@ -3,11 +3,12 @@
 //! hold"). The generated partitions are encoded again without each body that
 //! owns the record an encode failure names (§3.2), until they encode.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::edit::ExtentIndex;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -60,15 +61,7 @@ pub(super) fn encode_without_unwritable_bodies<T>(
             Err(error) => error,
         };
         let reason = error.to_string();
-        let owned = owned_records(current);
-        let mut named = named_bodies(&owned, &reason);
-        let ids = current
-            .geometry
-            .bodies
-            .iter()
-            .map(|row| &row.id)
-            .collect::<HashSet<_>>();
-        named.retain(|body| ids.contains(body));
+        let named = named_bodies(&current.geometry, &reason)?;
         let kept = if named.is_empty() {
             let all = current
                 .geometry
@@ -128,99 +121,8 @@ fn entry(ir: &CadIr, body: &BodyId, reason: &str) -> String {
     }
 }
 
-/// Every geometry record id each body owns, keyed by body.
-fn owned_records(ir: &CadIr) -> HashMap<&BodyId, HashSet<&str>> {
-    let geometry = &ir.geometry;
-    let shells = geometry
-        .shells
-        .iter()
-        .map(|shell| (&shell.id, shell))
-        .collect::<HashMap<_, _>>();
-    let faces_by_shell =
-        geometry
-            .faces
-            .iter()
-            .fold(HashMap::<_, Vec<_>>::new(), |mut faces, face| {
-                faces.entry(&face.shell).or_default().push(face);
-                faces
-            });
-    let loops = geometry
-        .loops
-        .iter()
-        .map(|loop_| (&loop_.id, loop_))
-        .collect::<HashMap<_, _>>();
-    let coedges = geometry
-        .coedges
-        .iter()
-        .map(|coedge| (&coedge.id, coedge))
-        .collect::<HashMap<_, _>>();
-    let edges = geometry
-        .edges
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<HashMap<_, _>>();
-    let vertices = geometry
-        .vertices
-        .iter()
-        .map(|vertex| (&vertex.id, vertex))
-        .collect::<HashMap<_, _>>();
-    let mut owned = HashMap::<&BodyId, HashSet<&str>>::new();
-    for region in &geometry.regions {
-        let records = owned.entry(&region.body).or_default();
-        records.insert(region.body.as_str());
-        records.insert(region.id.as_str());
-        let mut edge_ids = Vec::new();
-        let mut vertex_ids = Vec::new();
-        for shell_id in region.stated_shells() {
-            records.insert(shell_id.as_str());
-            let Some(shell) = shells.get(shell_id) else {
-                continue;
-            };
-            edge_ids.extend(shell.wire_edges());
-            vertex_ids.extend(shell.free_vertices());
-            for face in faces_by_shell.get(shell_id).into_iter().flatten() {
-                records.insert(face.id.as_str());
-                records.insert(face.surface.as_str());
-                for loop_id in face.loops.stated() {
-                    records.insert(loop_id.as_str());
-                    let Some(loop_) = loops.get(loop_id) else {
-                        continue;
-                    };
-                    vertex_ids.extend(loop_.vertices());
-                    for coedge_id in loop_.coedges() {
-                        records.insert(coedge_id.as_str());
-                        if let Some(coedge) = coedges.get(coedge_id) {
-                            edge_ids.push(&coedge.edge);
-                        }
-                    }
-                }
-            }
-        }
-        for edge_id in edge_ids {
-            records.insert(edge_id.as_str());
-            let Some(edge) = edges.get(edge_id) else {
-                continue;
-            };
-            if let Some(curve) = edge.curve() {
-                records.insert(curve.as_str());
-            }
-            vertex_ids.extend(edge.vertices());
-        }
-        for vertex_id in vertex_ids {
-            records.insert(vertex_id.as_str());
-            if let Some(vertex) = vertices.get(vertex_id) {
-                records.insert(vertex.point.as_str());
-            }
-        }
-    }
-    for body in &geometry.bodies {
-        owned.entry(&body.id).or_default().insert(body.id.as_str());
-    }
-    owned
-}
-
-/// Bodies that own a record `message` names as a whole token.
-fn named_bodies(owned: &HashMap<&BodyId, HashSet<&str>>, message: &str) -> BTreeSet<BodyId> {
+/// Bodies that reach a record `message` names as a whole token.
+fn named_bodies(geometry: &Topology, message: &str) -> Result<BTreeSet<BodyId>, CodecError> {
     let tokens = message
         .split_whitespace()
         .map(|token| {
@@ -229,11 +131,17 @@ fn named_bodies(owned: &HashMap<&BodyId, HashSet<&str>>, message: &str) -> BTree
             })
         })
         .collect::<HashSet<_>>();
-    owned
-        .iter()
-        .filter(|(_, records)| records.iter().any(|record| tokens.contains(record)))
-        .map(|(body, _)| (*body).clone())
-        .collect()
+    let extents = ExtentIndex::new(geometry).map_err(CodecError::malformed)?;
+    let mut named = BTreeSet::new();
+    for body in &geometry.bodies {
+        let reached = extents
+            .ids(std::slice::from_ref(&body.id))
+            .map_err(CodecError::malformed)?;
+        if reached.iter().any(|id| tokens.contains(id)) {
+            named.insert(body.id.clone());
+        }
+    }
+    Ok(named)
 }
 
 fn record_count(ir: &CadIr) -> usize {

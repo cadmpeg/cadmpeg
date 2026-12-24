@@ -1307,6 +1307,12 @@ impl ProfileGeometryWork {
         self.coincident_direction_assumed.set(true);
     }
 
+    /// Whether the open selection depends on the member flags of an edge of
+    /// coincident curves.
+    pub(super) fn coincident_direction_assumed(&self) -> bool {
+        self.coincident_direction_assumed.get()
+    }
+
     /// Record that the open selection took regions from the faces a cut
     /// changed.
     pub(crate) fn note_cut_regions_assumed(&self) {
@@ -5768,7 +5774,8 @@ fn bridge_marks(
     let adj_len = offsets[node_count];
     let mut adj = ctx.alloc_filled(adj_len, (0usize, 0usize), "f3d arrangement adjacency")?;
     let mut fill = offsets[..node_count].to_vec();
-    for (edge_index, [a, b]) in edges.clone().enumerate() {
+    let edge_count = edges.len();
+    for (edge_index, [a, b]) in edges.enumerate() {
         if a == b {
             continue;
         }
@@ -5782,7 +5789,7 @@ fn bridge_marks(
 
     let mut tin = ctx.alloc_filled(node_count, UNVISITED, "f3d arrangement entry times")?;
     let mut low = ctx.alloc_filled(node_count, 0usize, "f3d arrangement low links")?;
-    let mut bridges = ctx.alloc_filled(edges.len(), false, "f3d arrangement bridge marks")?;
+    let mut bridges = ctx.alloc_filled(edge_count, false, "f3d arrangement bridge marks")?;
     let mut timer = 0usize;
     let mut stack: Vec<(usize, Option<usize>, usize)> = Vec::new();
 

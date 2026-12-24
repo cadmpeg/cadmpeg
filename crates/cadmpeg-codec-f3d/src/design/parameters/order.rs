@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 
@@ -123,32 +124,27 @@ fn order_parameter_scope(
             // Every blocked parameter has an unresolved dependency, so the
             // remaining graph contains a cycle. Break its lowest-ordinal
             // member, then resume ordering before selecting another cycle.
-            let cycle = cyclic_parameter_components(parameters, &unresolved)
+            let by_id = unresolved
+                .iter()
+                .map(|&index| (&parameters[index].id, index))
+                .collect::<HashMap<_, _>>();
+            let graph = unresolved.iter().map(|&index| {
+                let needed = parameters[index].dependencies.iter();
+                (index, needed.filter_map(|id| by_id.get(id).copied()))
+            });
+            let place = |index: usize| (parameters[index].ordinal, &parameters[index].id);
+            let cycle = keyed_cycles(graph)
+                .sets
                 .into_iter()
-                .map(|(first, remaining)| {
-                    let breaker = remaining.iter().copied().fold(first, |best, index| {
-                        let candidate = &parameters[index];
-                        let current = &parameters[best];
-                        if (candidate.ordinal, &candidate.id) < (current.ordinal, &current.id) {
-                            index
-                        } else {
-                            best
-                        }
-                    });
-                    (breaker, first, remaining)
+                .filter_map(|set| {
+                    Some((set.iter().copied().min_by_key(|&index| place(index))?, set))
                 })
-                .min_by(|(a, _, _), (b, _, _)| {
-                    let a = &parameters[*a];
-                    let b = &parameters[*b];
-                    (a.ordinal, &a.id).cmp(&(b.ordinal, &b.id))
-                });
-            if let Some((breaker, first, remaining)) = cycle {
-                let mut members = HashSet::new();
-                for index in std::iter::once(first).chain(remaining) {
-                    let id = parameters[index].id.clone();
-                    // discarded-value: component indices are distinct.
-                    let _ = members.insert(id);
-                }
+                .min_by_key(|(breaker, _)| place(*breaker));
+            if let Some((breaker, set)) = cycle {
+                let members = set
+                    .into_iter()
+                    .map(|index| parameters[index].id.clone())
+                    .collect::<HashSet<_>>();
                 parameters[breaker]
                     .dependencies
                     .retain(|dependency| !members.contains(dependency));
@@ -167,95 +163,4 @@ fn order_parameter_scope(
         parameters[index].ordinal = ordinal;
     }
     Ok(true)
-}
-
-/// Strongly connected components of the unresolved parameter graph that contain a cycle.
-/// Each component retains one member separately from its remaining members.
-fn cyclic_parameter_components(
-    parameters: &[Parameter],
-    unresolved: &HashSet<usize>,
-) -> Vec<(usize, Vec<usize>)> {
-    enum Visit {
-        Enter(usize),
-        Leave(usize),
-    }
-
-    let mut indices = Vec::new();
-    for index in unresolved {
-        indices.push(*index);
-    }
-    let mut local_by_id = HashMap::new();
-    for (local, index) in indices.iter().enumerate() {
-        // discarded-value: distinct parameter IDs retain one local index.
-        let _ = local_by_id.insert(&parameters[*index].id, local);
-    }
-    let mut edges = Vec::new();
-    for index in &indices {
-        let mut dependencies = Vec::new();
-        for dependency in &parameters[*index].dependencies {
-            if let Some(local) = local_by_id.get(dependency) {
-                dependencies.push(*local);
-            }
-        }
-        edges.push(dependencies);
-    }
-    let mut incoming = Vec::new();
-    for _ in &indices {
-        incoming.push(Vec::new());
-    }
-    for (source, dependencies) in edges.iter().enumerate() {
-        for &target in dependencies {
-            incoming[target].push(source);
-        }
-    }
-
-    // Iterative graph walks keep long source dependency chains off the call stack.
-    let mut visited = HashSet::new();
-    let mut finished = Vec::new();
-    for root in 0..indices.len() {
-        if visited.contains(&root) {
-            continue;
-        }
-        let mut pending = Vec::new();
-        pending.push(Visit::Enter(root));
-        while let Some(visit) = pending.pop() {
-            match visit {
-                Visit::Enter(node) => {
-                    if !visited.insert(node) {
-                        continue;
-                    }
-                    pending.push(Visit::Leave(node));
-                    for dependency in &edges[node] {
-                        pending.push(Visit::Enter(*dependency));
-                    }
-                }
-                Visit::Leave(node) => {
-                    finished.push(node);
-                }
-            }
-        }
-    }
-
-    let mut assigned = HashSet::new();
-    let mut cycles = Vec::new();
-    for root in finished.into_iter().rev() {
-        if !assigned.insert(root) {
-            continue;
-        }
-        let mut remaining_members = Vec::new();
-        let mut pending = Vec::new();
-        pending.push(root);
-        while let Some(node) = pending.pop() {
-            for &source in &incoming[node] {
-                if assigned.insert(source) {
-                    remaining_members.push(indices[source]);
-                    pending.push(source);
-                }
-            }
-        }
-        if !remaining_members.is_empty() || edges[root].contains(&root) {
-            cycles.push((indices[root], remaining_members));
-        }
-    }
-    cycles
 }

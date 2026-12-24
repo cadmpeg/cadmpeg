@@ -8,7 +8,7 @@ use cadmpeg_ir::document::{EntityRewrite, Model};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities, TextReplacements};
+use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, TextReplacements};
 use cadmpeg_ir::SourceFidelity;
 use cadmpeg_ir::{Native, NativeRecord};
 use serde::de::DeserializeOwned;
@@ -933,7 +933,12 @@ fn project_operation_poses_around(
         &earlier,
     )?;
     let mut assumed_frames = second.assumed_frames;
-    assumed_frames.extend(first.assumed_frames.intersection(&second.kept).cloned());
+    assumed_frames.extend(
+        first
+            .assumed_frames
+            .into_iter()
+            .filter(|(definition, _)| second.kept.contains(definition)),
+    );
     crate::xref_compose::operation_pose::charge_assumed_frames(&assumed_frames, losses);
     protected.extend(first.occurrences);
     protected.extend(second.occurrences);
@@ -3526,86 +3531,22 @@ fn rescope_typed_fields(
 pub(super) fn extend_topology_parallel(
     ctx: &DecodeContext<'_>,
     target: &mut cadmpeg_ir::document::Topology,
-    mut source: cadmpeg_ir::document::Topology,
+    source: cadmpeg_ir::document::Topology,
     native_text: &TextReplacements<'_>,
     map_fn: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<(), CodecError> {
-    let empty_text = TextReplacements::default();
-    let workers = cadmpeg_core::parallelism();
-    macro_rules! rewrite_arena {
-        ($field:ident, $text:expr) => {{
-            let mut items = std::mem::take(&mut source.$field);
-            if !items.is_empty() {
-                if workers > 1 && items.len() >= 64 {
-                    let chunk_size = (items.len() / workers).clamp(32, 2048);
-                    let forks = ctx.fork_each(
-                        workers,
-                        &items.chunks(chunk_size).collect::<Vec<_>>(),
-                        |local, chunk| {
-                            let mut id_map = IdentityMap::new(|id: &str| {
-                                Ok(map_fn(id).unwrap_or_else(|| id.to_owned()))
-                            })
-                            .with_text_replacements($text);
-                            let mut out = Vec::with_capacity(chunk.len());
-                            for item in *chunk {
-                                out.push(item.clone().rewrite_identities(local, &mut id_map).ok()?);
-                            }
-                            id_map.finish().ok()?;
-                            Some(out)
-                        },
-                    );
-                    let mut committed = 0usize;
-                    for fork in forks {
-                        if !ctx.commit_fork(&fork) {
-                            break;
-                        }
-                        committed += fork.value.len();
-                        target.$field.extend(fork.value);
-                    }
-                    if committed < items.len() {
-                        let mut id_map = IdentityMap::new(|id: &str| {
-                            Ok(map_fn(id).unwrap_or_else(|| id.to_owned()))
-                        })
-                        .with_text_replacements($text);
-                        for item in items.drain(committed..) {
-                            target
-                                .$field
-                                .push(item.rewrite_identities(ctx, &mut id_map)?);
-                        }
-                        id_map.finish()?;
-                    }
-                } else {
-                    let mut id_map =
-                        IdentityMap::new(
-                            |id: &str| Ok(map_fn(id).unwrap_or_else(|| id.to_owned())),
-                        )
-                        .with_text_replacements($text);
-                    target.$field.reserve(items.len());
-                    for item in items {
-                        target
-                            .$field
-                            .push(item.rewrite_identities(ctx, &mut id_map)?);
-                    }
-                    id_map.finish()?;
-                }
-            }
-        }};
+    let map = || IdentityMap::new(move |id: &str| Ok(map_fn(id).unwrap_or_else(|| id.to_owned())));
+    let native_map = || map().with_text_replacements(native_text);
+    macro_rules! extend {
+        ($map:expr; $($arena:ident),* $(,)?) => {$(
+            target
+                .$arena
+                .extend(cadmpeg_ir::schema::rewrite::arena(ctx, source.$arena, $map)?);
+        )*};
     }
-    rewrite_arena!(bodies, &empty_text);
-    rewrite_arena!(regions, &empty_text);
-    rewrite_arena!(shells, &empty_text);
-    rewrite_arena!(faces, &empty_text);
-    rewrite_arena!(loops, &empty_text);
-    rewrite_arena!(coedges, &empty_text);
-    rewrite_arena!(edges, &empty_text);
-    rewrite_arena!(vertices, &empty_text);
-    rewrite_arena!(points, &empty_text);
-    rewrite_arena!(surfaces, &empty_text);
-    rewrite_arena!(curves, &empty_text);
-    rewrite_arena!(subds, native_text);
-    rewrite_arena!(pcurves, &empty_text);
-    rewrite_arena!(procedural_surfaces, native_text);
-    rewrite_arena!(procedural_curves, native_text);
+    extend!(&map; bodies, regions, shells, faces, loops, coedges, edges, vertices, points);
+    extend!(&map; surfaces, curves, pcurves);
+    extend!(&native_map; subds, procedural_surfaces, procedural_curves);
     Ok(())
 }
 

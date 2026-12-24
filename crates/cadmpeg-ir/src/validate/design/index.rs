@@ -18,6 +18,7 @@ use crate::design::ops::sketch::{Planar, SketchEntity, Spatial};
 use crate::design::refs::{Member, Position};
 use crate::design::selection::{NativeOwner, OccurrencePath, PickTarget, StepRef};
 use crate::ids::ProductDefinitionId;
+use cadmpeg_core::graph::keyed_cycles;
 
 use super::names::mentioned_features;
 use super::records::{entering_at, DesignRecords, MemberKey, PositionKey};
@@ -150,7 +151,8 @@ impl<'a> DesignIndex<'a> {
 
     /// Each set of features that depend on each other in a cycle.
     pub(super) fn dependency_cycles(&self) -> Vec<Vec<&'a str>> {
-        crate::validate::cycles::cycles(&self.dependencies)
+        let graph = self.dependencies.iter();
+        keyed_cycles(graph.map(|(&feature, needed)| (feature, needed.iter().copied()))).sets
     }
 
     /// The container holding a member and the member's index.

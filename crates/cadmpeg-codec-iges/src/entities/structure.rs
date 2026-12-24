@@ -15,6 +15,7 @@ use crate::parameter::{
     TrailingPointerAnalysis,
 };
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::geometry::{
@@ -263,44 +264,6 @@ struct FlowAssociativity {
     form: i64,
     associated: Vec<u32>,
     continuations: Vec<Option<u32>>,
-}
-
-fn single_target_cycle(
-    sequence: u32,
-    targets: &BTreeMap<u32, u32>,
-    visited: &mut BTreeSet<u32>,
-) -> bool {
-    if visited.contains(&sequence) {
-        return false;
-    }
-
-    let mut path = Vec::new();
-    let mut visiting = BTreeSet::new();
-    let mut current = sequence;
-    loop {
-        if visited.contains(&current) {
-            for node in path {
-                visited.insert(node);
-            }
-            return false;
-        }
-        if !visiting.insert(current) {
-            return true;
-        }
-
-        path.push(current);
-        let Some(target) = targets
-            .get(&current)
-            .copied()
-            .filter(|target| targets.contains_key(target))
-        else {
-            for node in path {
-                visited.insert(node);
-            }
-            return false;
-        };
-        current = target;
-    }
 }
 
 pub(crate) fn array_base_type(entity_type: i64, form: i64) -> bool {
@@ -3330,7 +3293,10 @@ pub(super) fn project(
         );
     }
 
-    let mut visited_flows = BTreeSet::new();
+    let continued = flows
+        .iter()
+        .map(|(&sequence, flow)| (sequence, flow.continuations.iter().flatten().copied()));
+    let cyclic_flows: BTreeSet<u32> = keyed_cycles(continued).unordered().collect();
     for entry in directory
         .iter()
         .filter(|entry| entry.entity_type == 402 && matches!(entry.form, 18 | 20))
@@ -3352,14 +3318,7 @@ pub(super) fn project(
                     })
                 })
         });
-        let cyclic = super::directed_cycle(entry.sequence, &mut visited_flows, |sequence| {
-            flows
-                .get(&sequence)
-                .into_iter()
-                .flat_map(|flow| flow.continuations.iter().flatten().copied())
-                .filter(|target| flows.contains_key(target))
-        });
-        if flow_targets_valid && !cyclic {
+        if flow_targets_valid && !cyclic_flows.contains(&entry.sequence) {
             decoded.insert(entry.sequence);
         } else {
             super::push_entity_finding(
@@ -3417,7 +3376,8 @@ pub(super) fn project(
             array_targets.insert(entry.sequence, target);
         }
     }
-    let mut visited_arrays = BTreeSet::new();
+    let bases = array_targets.iter().map(|(&array, &base)| (array, [base]));
+    let cyclic_arrays: BTreeSet<u32> = keyed_cycles(bases).unordered().collect();
     for entry in directory
         .iter()
         .filter(|entry| matches!(entry.entity_type, 412 | 414) && entry.form == 0)
@@ -3436,7 +3396,7 @@ pub(super) fn project(
                     .get(target)
                     .is_some_and(|base| array_base_type(base.entity_type, base.form))
         });
-        let cyclic = single_target_cycle(entry.sequence, &array_targets, &mut visited_arrays);
+        let cyclic = cyclic_arrays.contains(&entry.sequence);
         let transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
         let fields_valid = if entry.entity_type == 412 {
@@ -3597,7 +3557,10 @@ pub(super) fn project(
         }
     }
 
-    let mut visited_instances = BTreeSet::new();
+    let instanced = solid_instances
+        .iter()
+        .map(|(&instance, &solid)| (instance, [solid]));
+    let cyclic_instances: BTreeSet<u32> = keyed_cycles(instanced).unordered().collect();
     for (sequence, target) in &solid_instances {
         let entry = entries[sequence];
         let target_valid = entries.get(target).is_some_and(|target_entry| {
@@ -3612,8 +3575,7 @@ pub(super) fn project(
         });
         let transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
-        let cyclic = single_target_cycle(*sequence, &solid_instances, &mut visited_instances);
-        if target_valid && transform_valid && !cyclic {
+        if target_valid && transform_valid && !cyclic_instances.contains(sequence) {
             decoded.insert(*sequence);
         } else {
             super::push_entity_finding(
@@ -3679,7 +3641,11 @@ pub(super) fn project(
         );
     }
 
-    let mut visited = BTreeSet::new();
+    let assembled = assemblies.iter().map(|(&sequence, assembly)| {
+        let items = assembly.items.iter();
+        (sequence, items.map(|(item, _)| *item))
+    });
+    let cyclic_assemblies: BTreeSet<u32> = keyed_cycles(assembled).unordered().collect();
     for (sequence, assembly) in &assemblies {
         let entry = entries[sequence];
         let has_brep = assembly.items.iter().any(|(item, _)| {
@@ -3724,19 +3690,12 @@ pub(super) fn project(
                 break;
             }
         }
-        let cyclic = super::directed_cycle(*sequence, &mut visited, |sequence| {
-            assemblies
-                .get(&sequence)
-                .into_iter()
-                .flat_map(|definition| definition.items.iter().map(|(item, _)| *item))
-                .filter(|item| assemblies.contains_key(item))
-        });
         let own_transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
         if entry.status.use_flag(global.global_table()) != Some(UseFlag::Definition)
             || (assembly.form == 1) != has_brep
             || !items_valid
-            || cyclic
+            || cyclic_assemblies.contains(sequence)
             || !own_transform_valid
         {
             super::push_entity_finding(

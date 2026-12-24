@@ -23,11 +23,23 @@ use std::collections::{BTreeSet, HashSet};
 /// ordinal and piece count.
 pub(super) type Ring = Vec<(SketchEntityUse, [u32; 2])>;
 
+/// Whether the curves of a stored region may run along one another on its
+/// boundary.
+#[derive(Clone, Copy)]
+pub(super) enum Coincident {
+    /// Such a region has no reading.
+    Refused,
+    /// The region is read, and the assumption on the traversal flags of these
+    /// curves is noted.
+    Assumed,
+}
+
 /// Read the rings of the one profile that `scope` stores.
 pub(super) fn of_extrude(
     scope: &DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(stream) = native_stream(&scope.id) else {
         return Ok(None);
@@ -55,6 +67,7 @@ pub(super) fn of_extrude(
             sketch,
             selection.curve_identities,
             resolution,
+            coincident,
         );
     }
     let mut groups = selection.groups.iter().filter(|group| {
@@ -65,7 +78,7 @@ pub(super) fn of_extrude(
     let (Some(group), None) = (groups.next(), groups.next()) else {
         return Ok(None);
     };
-    resolve_group(group, &selection.path_resolution(), resolution)
+    resolve_group(group, &selection.path_resolution(), resolution, coincident)
 }
 
 /// Whether `operand` states the whole profile of `scope`: no profile group
@@ -93,6 +106,7 @@ fn resolve_operand(
     sketch: &Sketch,
     curves: &[SketchCurveIdentity],
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let (Some(selection), Ok(owner)) = (
         operand.planar_region_selection(),
@@ -114,7 +128,7 @@ fn resolve_operand(
             regions.push(rings);
         }
     }
-    resolve(&regions, sketch, resolution)
+    resolve(&regions, sketch, resolution, coincident)
 }
 
 /// The exterior ring and then the hole rings of one region of an operand.
@@ -157,6 +171,7 @@ pub(super) fn resolve_group(
     group: &DesignConstructionOperandGroup,
     path: &EntitySelectionPathResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(stream) = native_stream(&group.id) else {
         return Ok(None);
@@ -237,7 +252,7 @@ pub(super) fn resolve_group(
     if named.next().is_some() {
         return Ok(None);
     }
-    resolve(&regions, sketch, resolution)
+    resolve(&regions, sketch, resolution, coincident)
 }
 
 /// The areas that `stored` encloses, one exterior ring and its hole rings per
@@ -247,10 +262,11 @@ fn resolve(
     stored: &[Vec<Ring>],
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let mut regions = Vec::new();
     for rings in stored {
-        let Some(region) = region(rings, sketch, resolution)? else {
+        let Some(region) = region(rings, sketch, resolution, coincident)? else {
             return Ok(None);
         };
         if !regions.contains(&region) {
@@ -266,6 +282,7 @@ pub(super) fn region(
     rings: &[Ring],
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<SketchProfileRegion>, CodecError> {
     let ScopedExtrudeProfileResolution {
         entities,
@@ -295,19 +312,17 @@ pub(super) fn region(
         return Ok(None);
     };
     if selected.crossing_runs_assumed()
-        || selected.assumptions.coincident
+        || (selected.assumptions.coincident && matches!(coincident, Coincident::Refused))
         || selected.assumptions.island_absence
         || selected.assumptions.coincident_circle_piece
     {
         return Ok(None);
     }
-    Ok(sole_region(
-        &selected.regions,
-        sketch,
-        entities,
-        tolerance,
-        work,
-    ))
+    let region = sole_region(&selected.regions, sketch, entities, tolerance, work);
+    if region.is_some() && selected.assumptions.coincident {
+        work.note_coincident_direction_assumed();
+    }
+    Ok(region)
 }
 
 /// The one region of `regions`, where a loop that one closed curve makes is
