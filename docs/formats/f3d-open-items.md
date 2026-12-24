@@ -4049,6 +4049,18 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Note.** The decoder keeps each nonzero field in the native scope record and as a native option of the feature. It reads control prefix `1`, and control word `2` with other side extents or in the typed-reference and legacy shifted spellings, as through all, and charges `feature.extrude-side-control-assumed`. It charges the same loss for a block with thin flag `1` behind a nonzero control field of the second side. A field with a value outside `f3d.md` §3.1 leaves a reference-aware prologue unread on the first side, and on the second side with target option `1`. On the second side with target option `0` or in a typed-reference scope, and on the first side of a legacy shifted prologue, the decoder keeps the value and charges the same loss.
 
+### DR-4774. Face-extend option of an Extrude that ends at a target
+
+**Question.** Which faces does each value of the face-extend option select as the end of an `Extrude` that ends at a face or at a body? Which side does the option belong to in an `Extrude` with two sides?
+
+**Known.** `f3d.md` §3.1 "A one-sided `Extrude` that ends at a face or at a body" gives the place of the option and its values. A face target occurs with `1` and with `2`. Each of these ends lies within the bounds of its target face, where the extended face and the face with its adjoining faces give the same body.
+
+**Need.** Two one-sided Extrudes to the same face that differ in the option alone. The profile passes the bounds of the face, and a face that is not coplanar adjoins it there. A two-sided Extrude to two such faces with a different choice for each side. A one-sided Extrude to a body for each value.
+
+**Note.** The decoder keeps the value as the native option `f3d:extent_word`.
+
+**Conflict.** None.
+
 ### DR-4683. Target option and second extent word of a legacy Extrude
 
 **Question.** What does a nonzero target option of a through-next or through-all side encode in the shifted and compact legacy `Extrude` layouts? What does a nonzero word 13 bytes after the first-side extent of a one-sided form encode, and a word greater than `1` there in a symmetric distance form?
