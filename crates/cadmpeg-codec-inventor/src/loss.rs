@@ -63,6 +63,8 @@ pub(crate) enum InventorLossCode {
     /// A face states no loop on a plane, cylinder, or cone; the face is
     /// stated partial.
     TopologyFaceBoundaryUnstated,
+    /// Faces state no surface record. They are not in the document.
+    TopologyFacesNotEmitted,
     /// A stored body states that it is not part of the part's final solid,
     /// and the neutral geometry holds it as a body of the model.
     TopologyBodyOutsideFinalSolid,
@@ -740,6 +742,7 @@ impl InventorLossCode {
                 "geometry.tolerant-coedge-extension-tail-unread"
             }
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
             Self::TopologyBodyOutsideFinalSolid => "topology.body-outside-final-solid",
             Self::RseSegmentPairUntyped => "rse.segment-pair-untyped",
             Self::RseAuxiliarySectionUntyped => "rse.auxiliary-section-untyped",
@@ -1080,6 +1083,7 @@ impl InventorLossCode {
     const fn severity(self) -> Severity {
         match self {
             Self::GeometryKernelCarrierNotTransferred => Severity::Blocking,
+            Self::TopologyFacesNotEmitted => Severity::Error,
             _ => Severity::Warning,
         }
     }
@@ -1106,9 +1110,9 @@ impl InventorLossCode {
             Self::GeometryProceduralCurveUndecoded | Self::GeometryProceduralCurveApproximated => {
                 LossTaxonomy::ProceduralReduced
             }
-            Self::TopologyFaceBoundaryUnstated | Self::TopologyBodyOutsideFinalSolid => {
-                LossTaxonomy::TopologyNotTransferred
-            }
+            Self::TopologyFaceBoundaryUnstated
+            | Self::TopologyFacesNotEmitted
+            | Self::TopologyBodyOutsideFinalSolid => LossTaxonomy::TopologyNotTransferred,
             Self::DrawingNativeOnly
             | Self::RseSegmentPairUntyped
             | Self::RseAuxiliarySectionUntyped
@@ -1421,6 +1425,7 @@ mod tests {
                 "geometry.tolerant-coedge-extension-unsettled",
                 "geometry.tolerant-coedge-extension-tail-unread",
                 "topology.face-boundary-unstated",
+                "topology.faces-not-emitted",
                 "topology.body-outside-final-solid",
                 "rse.segment-pair-untyped",
                 "rse.auxiliary-section-untyped",

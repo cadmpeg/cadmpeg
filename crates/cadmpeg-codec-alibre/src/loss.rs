@@ -48,6 +48,8 @@ pub(crate) enum AlibreLossCode {
     TopologyShellUnprojected,
     /// A face states no loop on an unbounded surface, which no face covers whole.
     TopologyFaceBoundaryUnstated,
+    /// Faces state no surface record. They are not in the document.
+    TopologyFacesNotEmitted,
     /// A framed record has no leading source-name component.
     SourceRecordNameUnresolved,
     /// Integers of the extended entity base have no neutral projection.
@@ -163,6 +165,7 @@ impl AlibreLossCode {
             Self::EdgeToleranceUnresolved => "edge.tolerance-unresolved",
             Self::TopologyShellUnprojected => "topology.shell-unprojected",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
             Self::SourceRecordNameUnresolved => "source.record-name-unresolved",
             Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
             Self::SourceDialectUnverified => "source.kernel-dialect-unverified",
@@ -219,6 +222,7 @@ impl AlibreLossCode {
     const fn severity(self) -> Severity {
         match self {
             Self::GeometryFramedWithoutCarriers | Self::HeaderScaleUnverified => Severity::Blocking,
+            Self::TopologyFacesNotEmitted => Severity::Error,
             Self::ContainerNoncanonical
             | Self::GeometryProceduralSurfaceUntyped
             | Self::GeometryProceduralSurfaceFieldsUnprojected
@@ -301,7 +305,9 @@ impl AlibreLossCode {
                 LossTaxonomy::ProceduralReduced
             }
             Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
-            Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
+            Self::TopologyFaceBoundaryUnstated | Self::TopologyFacesNotEmitted => {
+                LossTaxonomy::TopologyNotTransferred
+            }
             Self::ContainerNoncanonical | Self::SourceRecordNameUnresolved => {
                 LossTaxonomy::NoncanonicalSourceSyntax
             }
@@ -392,6 +398,7 @@ mod tests {
                 "edge.tolerance-unresolved",
                 "topology.shell-unprojected",
                 "topology.face-boundary-unstated",
+                "topology.faces-not-emitted",
                 "source.record-name-unresolved",
                 "source.record-extensions-unprojected",
                 "source.kernel-dialect-unverified",

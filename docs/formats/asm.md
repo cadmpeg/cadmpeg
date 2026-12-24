@@ -295,6 +295,8 @@ An untrimmed closed analytic face stores `-1` in `chunk[4]` (first_loop) and own
 
 A face whose `chunk[4]` (first_loop) is `-1` on a plane, cylinder, or cone states no boundary, because the surface domain is unbounded. The face is stated partial with the loss `topology.face-boundary-unstated`.
 
+A face whose `chunk[7]` (surface) is `-1` or names no record has no geometry. The document holds no face for it, and the loss `topology.faces-not-emitted` counts such faces.
+
 **CoEdge (100 B):**
 
 ```

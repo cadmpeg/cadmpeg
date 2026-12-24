@@ -215,6 +215,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
                 faces.values().sum::<usize>()
             )))
         }
+        AsmLoss::FacesWithoutSurface { .. } => IronCadLossCode::FacesNotEmitted,
         AsmLoss::SurfaceDelegatedToMesh { .. } => IronCadLossCode::SurfaceUntyped,
         AsmLoss::CurveUndecoded { .. } => IronCadLossCode::CurveUndecoded,
         AsmLoss::CurveApproximated(_) => IronCadLossCode::CurveApproximated,

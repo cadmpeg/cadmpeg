@@ -4124,6 +4124,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
                 "{curves} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor."
             )))
         }
+        AsmLoss::FacesWithoutSurface { .. } => InventorLossCode::TopologyFacesNotEmitted,
         AsmLoss::SurfaceDelegatedToMesh { .. } => {
             InventorLossCode::GeometryProceduralSurfaceNotTransferred
         }
