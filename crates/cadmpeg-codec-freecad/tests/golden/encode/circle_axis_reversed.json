@@ -1,0 +1,186 @@
+{
+  "entries": [
+    {
+      "name": "Document.xml",
+      "payload_len": 40956,
+      "payload_sha256": "25f0d79ff5039cedc3d29041a3922246b6afa500128fe9f238b217fb4002ed65"
+    },
+    {
+      "name": "StringHasher.Table.txt",
+      "payload_len": 2674,
+      "payload_sha256": "162d66ee0343baeae8e6d5798063560b2e4079aca3d1e11d2c357fd90ac044dd"
+    },
+    {
+      "name": "PolarReversedCircleBody.Shape.brp",
+      "payload_len": 17085,
+      "payload_sha256": "e7c6954d8e4ce5896128d8c7b14045fb04f83847e30c5d93466ebba0d6ca958e"
+    },
+    {
+      "name": "PolarReversedCircleBody.Shape.Map.txt",
+      "payload_len": 1672,
+      "payload_sha256": "58b2d91b6a9c76ca12904f486bb33e77fae15e748fbf174b939766bbd467e339"
+    },
+    {
+      "name": "PolarReversedCircleDisk.AddSubShape.brp",
+      "payload_len": 2424,
+      "payload_sha256": "3cf65ca739cc97e9d81b29d95fef09af36d6f5dd8a9bb4363b9fd7d6248de6a3"
+    },
+    {
+      "name": "PolarReversedCircleDisk.Shape.brp",
+      "payload_len": 2646,
+      "payload_sha256": "af75bfa6b24dfc83c3a553474754d6cce904d52d48f8034bae596504fa54d2d4"
+    },
+    {
+      "name": "PolarReversedCircleDisk.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "PolarReversedCircleSeed.AddSubShape.brp",
+      "payload_len": 8717,
+      "payload_sha256": "574ee07efa09eb03777c8301c7438978951526a44f1ca1394802d322247cdb19"
+    },
+    {
+      "name": "PolarReversedCircleSeed.AddSubShape.Map.txt",
+      "payload_len": 250,
+      "payload_sha256": "adb99fa50f8ff3f25c20f61bb8b6811674caa9a9540f5b87928c5b73c69910fd"
+    },
+    {
+      "name": "PolarReversedCircleSeed.Shape.brp",
+      "payload_len": 22817,
+      "payload_sha256": "65e3fbc5cd0de35f8424641c6a8ba6ea89c5c27894449536469833a1bee5ff3e"
+    },
+    {
+      "name": "PolarReversedCircleSeed.Shape.Map.txt",
+      "payload_len": 1485,
+      "payload_sha256": "7c75a15ca1b4c6fd8f9eed2c4b06237802a6e6309482a20b482ef69a75690e44"
+    },
+    {
+      "name": "PolarReversedCircleSeed.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "PolarReversedCircle.Shape.brp",
+      "payload_len": 49310,
+      "payload_sha256": "15501097461094b7ee0f842385d8807f08c1035e66ea418447c74666529fae3c"
+    },
+    {
+      "name": "PolarReversedCircle.Shape.Map.txt",
+      "payload_len": 6077,
+      "payload_sha256": "6a8207f05ddb553b3116eeeae74bf05df1ddfe820cea0c22965ed93bd76f22cb"
+    },
+    {
+      "name": "SpacingPattern",
+      "payload_len": 12,
+      "payload_sha256": "ca888f40c3caca805b37a5434c75de5550616e0795e7602fb91156f22dd90851"
+    },
+    {
+      "name": "Spacings",
+      "payload_len": 12,
+      "payload_sha256": "d5cdb5bd624d2b0ef86d937b0d36e6b18bae762a90774a271e845a119c4946e5"
+    },
+    {
+      "name": "PolarReversedCircle.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "report": {
+    "census": {
+      "basis": "ir_arenas",
+      "counts": {
+        "appearance_bindings": 0,
+        "appearances": 0,
+        "articulations": 0,
+        "assets": 0,
+        "attributes": 0,
+        "bodies": 1,
+        "coedges": 52,
+        "colliders": 0,
+        "curves": 30,
+        "declared_measures": 0,
+        "design.arrangements": 0,
+        "design.configurations": 0,
+        "design.containers": 1,
+        "design.evaluations": 3,
+        "design.features": 3,
+        "design.parameters": 9,
+        "design.programs": 0,
+        "design.publications": 0,
+        "design.scopes": 1,
+        "design.sheet_metal_rules": 0,
+        "design.sketch_constraints": 0,
+        "design.sketch_entities": 0,
+        "design.sketches": 0,
+        "design.spatial_sketch_constraints": 0,
+        "design.spatial_sketch_entities": 0,
+        "design.spatial_sketches": 0,
+        "design.spreadsheets": 0,
+        "drawings": 0,
+        "edges": 26,
+        "faces": 10,
+        "loops": 10,
+        "mass_properties": 0,
+        "native.fcstd.applications": 13,
+        "native.fcstd.attachments": 12,
+        "native.fcstd.byte_coverage": 1,
+        "native.fcstd.document": 1,
+        "native.fcstd.element_maps": 4,
+        "native.fcstd.entries": 17,
+        "native.fcstd.extensions": 11,
+        "native.fcstd.logical_ledger": 372,
+        "native.fcstd.objects": 13,
+        "native.fcstd.physical_ledger": 120,
+        "native.fcstd.properties": 179,
+        "native.fcstd.string_tables": 1,
+        "occurrences": 1,
+        "pcurves": 6,
+        "physical_materials": 0,
+        "physics_scenes": 0,
+        "pmi": 0,
+        "point_clouds": 0,
+        "points": 18,
+        "presentation_layers": 0,
+        "procedural_curves": 0,
+        "procedural_surfaces": 0,
+        "process.features": 0,
+        "process.groups": 0,
+        "process.machines": 0,
+        "process.operations": 0,
+        "process.parameters": 0,
+        "process.presets": 0,
+        "process.programs": 0,
+        "process.setups": 0,
+        "process.states": 0,
+        "process.toolpaths": 0,
+        "process.tools": 0,
+        "product_definitions": 2,
+        "regions": 1,
+        "rigid_bodies": 0,
+        "shells": 1,
+        "solver_settings": 0,
+        "subds": 0,
+        "surfaces": 12,
+        "surfaces_unknown_geometry": 0,
+        "tessellations": 0,
+        "vertices": 18
+      }
+    },
+    "identity": {
+      "kind": "native",
+      "target": "fcstd:schema-4"
+    },
+    "losses": [],
+    "notes": [
+      "semantic FCStd archive written for fcstd:schema-4 (SchemaVersion=4 FileVersion=1)",
+      "unsupported retained entries and unedited XML records were preserved"
+    ],
+    "write_path": {
+      "fidelity": {
+        "kind": "not_consumed"
+      },
+      "kind": "patched"
+    }
+  }
+}
