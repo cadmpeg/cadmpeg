@@ -718,12 +718,9 @@ pub(super) fn inventory(
             has_flange |= record.type_id == super::sheet_metal::flange::TYPE;
             sample_geometry |= record.type_id == super::sheet_metal::flange::TYPE
                 && super::sheet_metal::style::prefix_len(version).is_some();
-            if matches!(
-                record.type_id,
-                super::FEATURE_TYPE
-                    | super::RECTANGULAR_PATTERN_FEATURE_TYPE
-                    | super::MIRROR_FEATURE_TYPE
-            ) {
+            if record.type_id == super::FEATURE_TYPE
+                || super::PATTERN_FEATURE_TYPES.contains(&record.type_id)
+            {
                 if let Ok(source) = historical::source(record.payload, version) {
                     record_sources.insert(source);
                 }

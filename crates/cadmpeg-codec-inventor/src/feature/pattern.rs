@@ -967,15 +967,14 @@ fn is_seed_record(
 ) -> bool {
     reference.record_ordinal().is_some_and(|ordinal| {
         let key = (source.identity.segment_token.as_str().to_owned(), ordinal);
-        matches!(
-            operands.raw.get(&key),
-            Some(Some(
-                super::FEATURE_TYPE
-                    | super::RECTANGULAR_PATTERN_FEATURE_TYPE
-                    | super::CIRCULAR_PATTERN_FEATURE_TYPE
-                    | super::MIRROR_FEATURE_TYPE
-            ))
-        )
+        operands
+            .raw
+            .get(&key)
+            .copied()
+            .flatten()
+            .is_some_and(|type_id| {
+                type_id == super::FEATURE_TYPE || super::PATTERN_FEATURE_TYPES.contains(&type_id)
+            })
     })
 }
 

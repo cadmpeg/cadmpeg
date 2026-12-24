@@ -505,7 +505,15 @@ fn read_segment<'a>(
         match parse_node_header(&segment, frame, epoch) {
             Ok(partial) => partials.push(partial),
             Err(error) => {
-                charge_issue(ctx, token_key.clone(), frame.ordinal, error, inventory)?;
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Assembly,
+                    &token_key,
+                    frame.ordinal,
+                    "admit Inventor assembly constraint issue",
+                    error,
+                )?;
             }
         }
     }
@@ -522,7 +530,15 @@ fn read_segment<'a>(
                 return Err(error);
             }
             Err(JoinError::Record(ordinal, error)) => {
-                charge_issue(ctx, token_key.clone(), ordinal, error, inventory)?;
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Assembly,
+                    &token_key,
+                    ordinal,
+                    "admit Inventor assembly constraint issue",
+                    error,
+                )?;
             }
         }
     }
@@ -544,25 +560,6 @@ fn join_error(ordinal: u32, error: CodecError) -> JoinError {
     } else {
         JoinError::Record(ordinal, error)
     }
-}
-
-fn charge_issue(
-    ctx: &DecodeContext<'_>,
-    token_key: cadmpeg_ir::ids::IdentityKey,
-    ordinal: u32,
-    error: CodecError,
-    inventory: &mut ConstraintInventory<'_>,
-) -> Result<(), CodecError> {
-    RecordIssue::admit(
-        ctx,
-        &mut inventory.issues,
-        RecordIssueFamily::Assembly,
-        &token_key,
-        ordinal,
-        "admit Inventor assembly constraint issue",
-        error,
-    )?;
-    Ok(())
 }
 
 /// Whether a type identifier is a constraint node type.

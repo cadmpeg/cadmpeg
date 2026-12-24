@@ -118,8 +118,12 @@ pub(super) fn project(
                     unread
                 )
             };
+            let further = match partial.further_sections {
+                0 => String::new(),
+                count => format!("; it leaves {count} further section selection(s) unread"),
+            };
             losses.push(InventorLossCode::FeatureSweepDefinitionPartial.note(format!(
-            "{retained}; the path law, orientation, controls, and result topology remain unresolved."
+            "{retained}{further}; the path law, orientation, controls, and result topology remain unresolved."
         )));
             if wire_path {
                 losses.push(InventorLossCode::FeatureSweepPathWireAssumed.note(format!(
@@ -155,6 +159,8 @@ pub(super) struct PartialSweep<'a> {
     pub(super) rail: Option<&'a PmDcFeatureProperty>,
     /// The part operation.
     pub(super) boolean: Boolean,
+    /// Section selections after the first, which are not read.
+    pub(super) further_sections: usize,
 }
 
 /// The retained operands of a sweep whose path form or controls differ from
@@ -227,6 +233,7 @@ pub(super) fn sweep_operands<'a>(
         None
     };
     Some(PartialSweep {
+        further_sections: items.references().len() - 1,
         profile,
         path,
         rail,

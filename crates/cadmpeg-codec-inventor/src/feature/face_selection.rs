@@ -39,7 +39,7 @@ const DIRECT_GENERATOR_LIMIT: usize = 4;
 pub(super) const BODY_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d47);
 
 /// Type of the context record that a selector names.
-const CONTEXT_TYPE: [u8; 16] = [
+pub(super) const CONTEXT_TYPE: [u8; 16] = [
     0x42, 0x20, 0xe9, 0xcc, 0xd1, 0x11, 0xc5, 0x71, 0, 8, 0xa7, 0xba, 0x32, 0xa3, 0xdc, 9,
 ];
 

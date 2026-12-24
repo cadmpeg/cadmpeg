@@ -160,6 +160,12 @@ pub(crate) const MIRROR_FEATURE_TYPE: [u8; 16] = [
 pub(crate) const CIRCULAR_PATTERN_FEATURE_TYPE: [u8; 16] = [
     0x31, 0x71, 0x97, 0x06, 0xd2, 0x11, 0x32, 0x32, 0x60, 0x00, 0x2c, 0xab, 0x01, 0xf3, 0x1b, 0xb0,
 ];
+/// The record types of the pattern features.
+pub(crate) const PATTERN_FEATURE_TYPES: [[u8; 16]; 3] = [
+    RECTANGULAR_PATTERN_FEATURE_TYPE,
+    MIRROR_FEATURE_TYPE,
+    CIRCULAR_PATTERN_FEATURE_TYPE,
+];
 /// Mode enumeration of a circular pattern, which its tail names.
 const CIRCULAR_PATTERN_MODE_TYPE: [u8; 16] = [
     0x2e, 0xe6, 0x2b, 0x8b, 0xd2, 0x11, 0xdc, 0xdb, 0x60, 0x00, 0xa6, 0xab, 0xc8, 0x43, 0x3c, 0xb0,

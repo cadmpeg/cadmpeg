@@ -81,15 +81,13 @@ impl RecordIssue {
         operation: &'static str,
         error: CodecError,
     ) -> Result<(), CodecError> {
-        if matches!(error, CodecError::ResourceLimit(_) | CodecError::Io(_)) {
-            return Err(error);
-        }
+        let detail = crate::issue_detail(error)?;
         ctx.charge_entities(1, operation)?;
         issues.push(Self {
             family,
             segment_token: segment_token.clone(),
             record_ordinal,
-            detail: error.to_string(),
+            detail,
         });
         Ok(())
     }

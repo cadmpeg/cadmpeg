@@ -86,7 +86,7 @@ fn selectors_by_token<'a>(
             table
                 .records
                 .iter()
-                .filter(|record| record.type_id == crate::pmdc::inventor_id(0x9087_4d47))
+                .filter(|record| record.type_id == super::super::face_selection::BODY_TYPE)
                 .filter_map(|record| {
                     Some((
                         record.ordinal,
@@ -96,7 +96,7 @@ fn selectors_by_token<'a>(
         );
         let mut parsed = Vec::new();
         for record in &table.records {
-            if record.type_id != crate::pmdc::inventor_id(0x9087_4d53) {
+            if record.type_id != super::super::edge_selection::SELECTOR_TYPE {
                 continue;
             }
             let selector = match historical::parse(ctx, record.payload, version) {

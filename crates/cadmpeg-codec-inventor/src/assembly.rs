@@ -291,6 +291,14 @@ pub(crate) struct AssemblyProjection {
     pub(crate) unbuilt_placements: Vec<(String, DropCause)>,
 }
 
+/// How a record places an occurrence.
+enum Placed {
+    At(Transform),
+    /// Suppressed, with no placement record.
+    Absent,
+    GivenUp,
+}
+
 /// The occurrences of one record generation as the projection builds them.
 /// Each generation finds the reference, the placement, and the state of an
 /// occurrence in its own records.
@@ -328,25 +336,24 @@ impl OccurrenceBuilder {
         Ok(first)
     }
 
-    /// The transform of the placement with the occurrence id, or `None` when
-    /// the occurrence is given up. A suppressed occurrence may have no
-    /// placement record.
-    fn transform(
+    /// Places an occurrence by the placement record with its occurrence id. A
+    /// suppressed occurrence may have no placement record.
+    fn place(
         &mut self,
         occurrence_id: u32,
         placement: Option<&Option<&AssemblyPlacementRecord>>,
         suppressed: bool,
-    ) -> Result<Option<Option<Transform>>, CodecError> {
+    ) -> Result<Placed, CodecError> {
         let cause = match placement {
             Some(Some(placement)) => match neutral_transform(placement) {
-                Some(transform) => return Ok(Some(Some(transform))),
+                Some(transform) => return Ok(Placed::At(transform)),
                 None => DropCause::InvalidTransform,
             },
-            None if suppressed => return Ok(Some(None)),
+            None if suppressed => return Ok(Placed::Absent),
             Some(None) | None => DropCause::Placement,
         };
         self.give_up(occurrence_id, cause)?;
-        Ok(None)
+        Ok(Placed::GivenUp)
     }
 
     /// An occurrence of the referenced document with `reference_key`. The
@@ -490,11 +497,12 @@ pub(crate) fn project_occurrences(
         let grounded_state = state_records
             .iter()
             .any(|record| record.flags & GROUNDED_FLAGS_BIT != 0);
-        let Some(transform) =
-            projection.transform(occurrence_id, placements.get(&occurrence_id), suppressed)?
-        else {
-            continue;
-        };
+        let transform =
+            match projection.place(occurrence_id, placements.get(&occurrence_id), suppressed)? {
+                Placed::At(transform) => Some(transform),
+                Placed::Absent => None,
+                Placed::GivenUp => continue,
+            };
 
         let mut occurrence = projection.occurrence(
             ctx,
@@ -573,23 +581,26 @@ pub(crate) fn project_component_instances(
             .iter()
             .filter_map(|state| state.placement_key.map(|key| (key, state))),
     );
-    let mut grounded_counts = std::collections::HashMap::new();
+    // The flags of each state that selects a placement, with the number of
+    // placements that carry its key.
+    let mut linked_states = std::collections::HashMap::new();
     for (key, state) in grounding_keys {
-        if state.is_some_and(|state| state.flags & GROUNDED_FLAGS_BIT != 0) {
-            grounded_counts.insert(
+        if let Some(state) = state {
+            linked_states.insert(
                 cadmpeg_ir::hash::digest::Sha256Digest::digest(&key.to_le_bytes()),
-                0usize,
+                (state.flags, 0usize),
             );
         }
     }
     for placement in placements.values().flatten() {
-        if let Some(count) = placement
+        if let Some((_, count)) = placement
             .component_digest()
-            .and_then(|d| grounded_counts.get_mut(d))
+            .and_then(|d| linked_states.get_mut(d))
         {
             *count += 1;
         }
     }
+    let mut suppressed_flagged = 0;
     let mut projection = OccurrenceBuilder::default();
     for source in instances {
         let occurrence_id = source.occurrence_id;
@@ -605,8 +616,21 @@ pub(crate) fn project_component_instances(
             continue;
         }
         let placement = placements.get(&occurrence_id);
-        let Some(transform) = projection.transform(occurrence_id, placement, false)? else {
-            continue;
+        let flags = placement
+            .copied()
+            .flatten()
+            .and_then(AssemblyPlacementRecord::component_digest)
+            .and_then(|digest| linked_states.get(digest))
+            .filter(|(_, placements)| *placements == 1)
+            .map_or(0, |(flags, _)| *flags);
+        let suppressed = flags & SUPPRESSED_OCCURRENCE_FLAG != 0;
+        if suppressed {
+            suppressed_flagged += 1;
+        }
+        let transform = match projection.place(occurrence_id, placement, suppressed)? {
+            Placed::At(transform) => Some(transform),
+            Placed::Absent => None,
+            Placed::GivenUp => continue,
         };
         let mut occurrence = projection.occurrence(
             ctx,
@@ -618,20 +642,18 @@ pub(crate) fn project_component_instances(
             },
             transform,
         )?;
-        if let Some(Some(placement)) = placement {
-            if placement
-                .component_digest()
-                .and_then(|d| grounded_counts.get(d))
-                == Some(&1)
-            {
-                ctx.charge_entities(1, "project Inventor component grounding")?;
-                projection.grounded.insert(occurrence.id.clone());
-            }
+        if flags & GROUNDED_FLAGS_BIT != 0 {
+            ctx.charge_entities(1, "project Inventor component grounding")?;
+            projection.grounded.insert(occurrence.id.clone());
         }
+        occurrence.suppressed = suppressed.then_some(true);
         occurrence.native_ref = native_record_id(source.id.clone());
         projection.occurrences.push(occurrence);
     }
-    Ok(projection.finish())
+    Ok(AssemblyProjection {
+        suppressed_flagged,
+        ..projection.finish()
+    })
 }
 
 /// The charge of each occurrence that `unbuilt` names. An occurrence that has
@@ -3357,6 +3379,49 @@ mod tests {
         )
         .expect("duplicate placement keys");
         assert!(duplicate_placements.grounded.is_empty());
+    }
+
+    #[test]
+    fn component_suppression_joins_the_placement_suffix() {
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let mut value = cadmpeg_core::serde_erase::json::to_value(assembly_placement(7))
+            .expect("placement JSON");
+        value["suffix_len"] = cadmpeg_core::json!(4);
+        value["suffix_sha256"] =
+            cadmpeg_core::json!(cadmpeg_ir::hash::sha256_hex(&93_u32.to_le_bytes()));
+        let placement =
+            cadmpeg_core::serde_erase::json::from_value(value).expect("component placement");
+        for (flags, suppressed) in [(0x300, true), (0x200, false)] {
+            let mut state = grounding_record(12, flags);
+            state.placement_key = Some(93);
+            let projected = super::project_component_instances(
+                &ctx,
+                &[component_instance(7, Some(1))],
+                &[database_reference(1, "synthetic.ipt")],
+                std::slice::from_ref(&placement),
+                &[state],
+            )
+            .expect("component state");
+            assert_eq!(
+                projected.occurrences[0].suppressed,
+                suppressed.then_some(true)
+            );
+            assert_eq!(projected.suppressed_flagged, usize::from(suppressed));
+        }
+    }
+
+    #[test]
+    fn the_inventory_records_an_occurrence_path_that_does_not_parse() {
+        let inventory = inventory_with_record(
+            SegmentKind::DesignView,
+            super::OCCURRENCE_PATH_TYPE,
+            &[],
+            DecodePolicy::service(),
+        )
+        .expect("inventory");
+        assert_eq!(inventory.issues.len(), 1);
     }
 
     #[test]

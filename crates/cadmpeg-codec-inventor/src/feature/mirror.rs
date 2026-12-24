@@ -601,11 +601,7 @@ pub(crate) fn seed_feature_id(
     let seed_types: &[[u8; 16]] = if before.kind == super::history::HistoryNodeKind::Feature {
         &[super::FEATURE_TYPE]
     } else {
-        &[
-            super::MIRROR_FEATURE_TYPE,
-            super::RECTANGULAR_PATTERN_FEATURE_TYPE,
-            super::CIRCULAR_PATTERN_FEATURE_TYPE,
-        ]
+        &super::PATTERN_FEATURE_TYPES
     };
     if !seed_types
         .iter()
