@@ -594,6 +594,7 @@ name = "cadmpeg-container"
 version = "0.7.15"
 dependencies = [
  "cadmpeg-core",
+ "cadmpeg-ir",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "crc32fast",
@@ -701,7 +702,6 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
- "flate2",
  "roxmltree",
  "serde",
  "serde_json",

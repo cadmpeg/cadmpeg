@@ -7,32 +7,35 @@ use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{
-    self, Expression, ExpressionDialect, ExpressionToken, Neutral, Node,
-};
+use cadmpeg_ir::design::edit::parameter_expression_matches;
+use cadmpeg_ir::design::expr::{self, Expression, ExpressionDialect, Neutral};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use crate::design::scope::PmDcParameterTable;
 use crate::design::{PmDcUnitDimension, ReadParameter};
+use crate::loss::InventorLossCode;
 use crate::record_identity::{Located, RecordPayload};
 
 /// States the part's parameters from `admitted`, each read from its
 /// `PmDc` parameter, table, and unit records. Each takes its place in the
 /// member list of the one parameter table of `records` that names it, where
 /// the parameters of its owner come from one table. A parameter of `counts`
-/// drives an instance count and is an integer.
+/// drives an instance count and is an integer. A parameter with a dependency
+/// outside `admitted` holds its text, which reports that dependency.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     admitted: &[ReadParameter],
     records: super::ParameterRecords<'_>,
     counts: &BTreeSet<&ParameterId>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let super::ParameterRecords { parameters, tables } = records;
     let Some(part) = ir
@@ -67,6 +70,19 @@ pub(super) fn project(
     let places = positions(&placed_reads, &raw, tables);
     for parameter in admitted {
         ctx.charge_entities(1, "project Inventor v11 parameter")?;
+        let missing = parameter
+            .dependencies
+            .iter()
+            .filter(|id| !by_id.contains_key(id))
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            losses.push(InventorLossCode::ParameterGraphOpen.note(format!(
+                "Parameter {} retains its source expression, but its dependencies {} have no design parameters.",
+                parameter.id,
+                missing.join(", ")
+            )));
+        }
         let quantity = kind_of(parameter.dimension);
         let definition =
             ParameterDefinition::Expression(expression(parameter, &by_id, &kinds, &quantity));
@@ -203,10 +219,8 @@ fn unit(symbol: &str) -> Option<Unit> {
     if symbol.is_empty() || symbol == "ul" {
         return Some(Unit::default());
     }
-    match expr::parse::<ParameterRef>(&format!("1[{symbol}]"), &[], &[]).ok()? {
-        Node::Number { ref unit, .. } => Some(unit.clone()),
-        _ => None,
-    }
+    let one = expr::parse::<ParameterRef>(&format!("1[{symbol}]"), &[], &[]).ok()?;
+    one.as_literal().map(|(_, unit)| unit.clone())
 }
 
 fn expression(
@@ -215,19 +229,22 @@ fn expression(
     kinds: &BTreeMap<ParameterId, ValueKind>,
     kind: &ValueKind,
 ) -> Expression {
+    let reference = |id: &ParameterId| ParameterRef {
+        target: RefTarget::Parameter(id.clone()),
+        through: None,
+    };
+    let read = parameter
+        .dependencies
+        .iter()
+        .filter_map(|id| parameters.get(id));
     let names = unique_index(
-        parameter
-            .dependencies
-            .iter()
-            .filter_map(|id| parameters.get(id))
-            .map(|target| (target.name.as_str(), *target)),
+        read.clone()
+            .map(|target| (target.name.as_str(), &target.id)),
     );
     let text = parameter.expression.as_str();
-    let mut tokens = Vec::new();
+    let mut placed = Vec::new();
     let mut neutral = String::new();
-    let mut refs = Vec::new();
     let mut cursor = 0;
-    let mut text_start = 0;
     let mut previous_number = false;
     while cursor < text.len() {
         let start = cursor;
@@ -264,18 +281,9 @@ fn expression(
             }
             let word = &text[start..cursor];
             if let Some(Some(target)) = names.get(word) {
-                let reference = ParameterRef {
-                    target: RefTarget::Parameter(target.id.clone()),
-                    through: None,
-                };
-                if start > text_start {
-                    tokens.push(ExpressionToken::Text(text[text_start..start].into()));
-                }
-                tokens.push(ExpressionToken::Reference(reference.clone()));
-                text_start = cursor;
                 neutral.push('$');
-                neutral.push_str(&refs.len().to_string());
-                refs.push(reference);
+                neutral.push_str(&placed.len().to_string());
+                placed.push((start..cursor, reference(target)));
             } else if previous_number && unit(word).is_some() {
                 if word != "ul" {
                     neutral.push('[');
@@ -293,150 +301,28 @@ fn expression(
             }
         }
     }
-    if text_start < text.len() {
-        tokens.push(ExpressionToken::Text(text[text_start..].into()));
-    }
     if parameter
         .dependencies
         .iter()
         .all(|id| parameters.contains_key(id))
     {
-        if let Ok(mut tree) = expr::parse(&neutral, &refs, &[]) {
-            if normalize(&mut tree, kinds).as_ref() == Some(kind) {
-                return Expression::Neutral(Neutral(tree));
-            }
-        }
-    }
-    if let [ExpressionToken::Reference(reference)] = tokens.as_slice() {
-        return Expression::Source {
-            dialect: ExpressionDialect::Inventor,
-            tokens: vec![ExpressionToken::Text(text.to_owned())],
-            unplaced: vec![reference.clone()],
+        let refs = placed
+            .iter()
+            .map(|(_, reference)| reference.clone())
+            .collect::<Vec<_>>();
+        let kind_of = |reference: &ParameterRef| match &reference.target {
+            RefTarget::Parameter(id) => kinds.get(id),
+            RefTarget::External { .. } => None,
         };
+        let tree = expr::parse(&neutral, &refs, &[])
+            .ok()
+            .filter(|tree| parameter_expression_matches(tree, kind, &kind_of));
+        if let Some(tree) = tree {
+            return Expression::Neutral(Neutral(tree));
+        }
     }
-    Expression::Source {
-        dialect: ExpressionDialect::Inventor,
-        tokens,
-        unplaced: Vec::new(),
-    }
-}
-
-fn normalize(
-    tree: &mut Node<ParameterRef>,
-    kinds: &BTreeMap<cadmpeg_ir::design::ids::ParameterId, ValueKind>,
-) -> Option<ValueKind> {
-    use cadmpeg_ir::design::expr::{BinaryOp, Function, MulOp, UnaryOp};
-    match tree {
-        Node::Number { unit, .. } => {
-            let mut quantity = Quantity::REAL;
-            for factor in &unit.0 {
-                let slot = match factor.symbol.name() {
-                    "rad" | "deg" | "grad" | "arcmin" | "arcsec" | "rev" => &mut quantity.angle,
-                    "s" | "min" | "h" => &mut quantity.time,
-                    "g" | "kg" | "lb" => &mut quantity.mass,
-                    _ => &mut quantity.length,
-                };
-                *slot = slot.checked_add(factor.power.get())?;
-            }
-            Some(ValueKind::Quantity(quantity))
-        }
-        Node::Reference(ParameterRef {
-            target: RefTarget::Parameter(id),
-            ..
-        }) => kinds.get(id).cloned(),
-        Node::Constant(_) => Some(ValueKind::Quantity(Quantity::REAL)),
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand,
-        } => normalize(operand, kinds),
-        Node::Binary { op, left, right } => {
-            let ValueKind::Quantity(a) = normalize(left, kinds)? else {
-                return None;
-            };
-            let ValueKind::Quantity(b) = normalize(right, kinds)? else {
-                return None;
-            };
-            let quantity = match op {
-                BinaryOp::Power if a == Quantity::REAL && b == Quantity::REAL => Quantity::REAL,
-                BinaryOp::Power if b == Quantity::REAL => {
-                    let exponent = literal_number(right)?;
-                    let scale = |power: i8| {
-                        let scaled = f64::from(power) * exponent;
-                        if scaled.fract() != 0.0 {
-                            return None;
-                        }
-                        i8::try_from(cadmpeg_core::convert::truncate_f64_to_i32(scaled)?).ok()
-                    };
-                    Quantity {
-                        length: scale(a.length)?,
-                        mass: scale(a.mass)?,
-                        angle: scale(a.angle)?,
-                        time: scale(a.time)?,
-                    }
-                }
-                _ => return None,
-            };
-            Some(ValueKind::Quantity(quantity))
-        }
-        Node::Sum { first, rest } => {
-            let ValueKind::Quantity(a) = normalize(first, kinds)? else {
-                return None;
-            };
-            for (_, operand) in rest.iter_mut() {
-                let ValueKind::Quantity(b) = normalize(operand, kinds)? else {
-                    return None;
-                };
-                (a == b).then_some(())?;
-            }
-            Some(ValueKind::Quantity(a))
-        }
-        Node::Product { first, rest } => {
-            let ValueKind::Quantity(mut held) = normalize(first, kinds)? else {
-                return None;
-            };
-            for (op, operand) in rest.iter_mut() {
-                let ValueKind::Quantity(b) = normalize(operand, kinds)? else {
-                    return None;
-                };
-                let combine = |a: i8, b: i8| match op {
-                    MulOp::Multiply => a.checked_add(b),
-                    MulOp::Divide => a.checked_sub(b),
-                };
-                held = Quantity {
-                    length: combine(held.length, b.length)?,
-                    mass: combine(held.mass, b.mass)?,
-                    angle: combine(held.angle, b.angle)?,
-                    time: combine(held.time, b.time)?,
-                };
-            }
-            Some(ValueKind::Quantity(held))
-        }
-        Node::Call {
-            function: Function::Sin | Function::Cos | Function::Tan,
-            args,
-        } => {
-            let [argument] = args.as_mut_slice() else {
-                return None;
-            };
-            let quantity = normalize(argument, kinds)?;
-            if quantity != ValueKind::Quantity(Quantity::ANGLE) {
-                return None;
-            }
-            Some(ValueKind::Quantity(Quantity::REAL))
-        }
-        _ => None,
-    }
-}
-
-fn literal_number(tree: &Node<ParameterRef>) -> Option<f64> {
-    match tree {
-        Node::Number { value, unit } if unit.0.is_empty() => Some(value.get()),
-        Node::Unary {
-            op: expr::UnaryOp::Negate,
-            operand,
-        } => literal_number(operand).map(|value| -value),
-        _ => None,
-    }
+    let dependencies = read.map(|target| reference(&target.id));
+    Expression::source(ExpressionDialect::Inventor, text, placed, dependencies)
 }
 
 #[cfg(test)]

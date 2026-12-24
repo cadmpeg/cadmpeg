@@ -12,7 +12,7 @@
 //! # Identity and admission are the host grammar
 //!
 //! The host rows are discriminated by the stream's leading bytes alone
-//! ([`crate::detect::StreamKind`]), which are read exactly: `ASM BinaryFile4`/`8`, `ACIS
+//! ([`crate::detect::classify`]), which are read exactly: `ASM BinaryFile4`/`8`, `ACIS
 //! BinaryFile`, or the two text header lines. A recognized stream that has no
 //! binary record-stream boundary or complete text framing takes
 //! [`Admission::Refused`]. Inspection reports that match, and decode returns
@@ -37,8 +37,8 @@
 //!     crate::loss::SatLossCode::SourceDialectUnverified
 
 use crate::registry_ids::{SAT_ACIS_BINARY, SAT_ASM_BINARY, SAT_TEXT};
-use cadmpeg_asm::kernel_header::{BinaryHeader, KernelHeader};
-use cadmpeg_asm::{acis_header, asm_header, sat};
+use cadmpeg_asm::dialect::KernelHeaderRef;
+use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily, KernelHeader};
 use cadmpeg_core::dialect::{DialectId, DialectMatch};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeMap;
@@ -59,67 +59,33 @@ const DECLARED_TERMINATOR: &str = "terminator";
 /// terminator has no declared text-band grammar to name as `using`.
 pub(crate) struct TextEvidence<'a> {
     /// Branch the terminator line selected.
-    pub(crate) branch: sat::Terminator,
+    pub(crate) branch: KernelFamily,
     /// Kernel header the three text header lines carried.
     pub(crate) header: &'a KernelHeader,
 }
 
-/// Kernel family selected by binary magic or a text terminator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Family {
-    Asm,
-    Acis,
-}
-
-impl Family {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Asm => "asm",
-            Self::Acis => "acis",
-        }
-    }
-}
-
-impl From<sat::Terminator> for Family {
-    fn from(value: sat::Terminator) -> Self {
-        match value {
-            sat::Terminator::Asm => Self::Asm,
-            sat::Terminator::Acis => Self::Acis,
-        }
-    }
-}
-
 /// Where a binary stream's record stream begins.
 ///
-/// Minted only by [`record_stream_start`], so a value of this type is the
+/// Minted only by [`RecordStreamStart::find`], so a value of this type is the
 /// witness that the bytes frame; the offset it carries is the one decode reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RecordStreamStart(usize);
 
 impl RecordStreamStart {
+    /// The boundary that the header's grammar finds in `bytes`, if any.
+    pub(crate) fn find(bytes: &[u8], header: &BinaryHeader) -> Option<Self> {
+        header.record_stream_start(bytes).map(Self)
+    }
+
     /// The byte offset the record stream begins at.
     pub(crate) const fn offset(self) -> usize {
         self.0
     }
 }
 
-/// The record-stream boundary the family's header grammar finds, if any.
-pub(crate) fn record_stream_start(
-    bytes: &[u8],
-    family: Family,
-    header: &BinaryHeader,
-) -> Option<RecordStreamStart> {
-    let start = match family {
-        Family::Asm => asm_header::record_stream_start_with_header(bytes, header),
-        Family::Acis => acis_header::record_stream_start_with_header(bytes, header),
-    }?;
-    Some(RecordStreamStart(start))
-}
-
-/// Stream family, parsed header, and framing admission from the source bytes.
+/// Parsed header and framing admission from the source bytes.
 pub(crate) enum StreamEvidence<'a> {
     Binary {
-        family: Family,
         header: &'a BinaryHeader,
         stream: Option<RecordStreamStart>,
     },
@@ -131,14 +97,10 @@ impl StreamEvidence<'_> {
     /// kind, so the id is total: unclassified streams never reach here.
     const fn dialect(&self) -> DialectId {
         match self {
-            Self::Binary {
-                family: Family::Asm,
-                ..
-            } => SAT_ASM_BINARY,
-            Self::Binary {
-                family: Family::Acis,
-                ..
-            } => SAT_ACIS_BINARY,
+            Self::Binary { header, .. } => match header.family {
+                KernelFamily::Asm => SAT_ASM_BINARY,
+                KernelFamily::Acis => SAT_ACIS_BINARY,
+            },
             Self::Text(_) => SAT_TEXT,
         }
     }
@@ -193,19 +155,11 @@ fn declared(evidence: &StreamEvidence<'_>) -> BTreeMap<cadmpeg_core::text::NonBl
             let Some(text) = text else { return declared };
             declared.insert(
                 cadmpeg_core::nonblank_const!(DECLARED_TERMINATOR),
-                terminator_line(text.branch).into(),
+                text.branch.end_record().into(),
             );
         }
     }
     declared
-}
-
-/// The terminator line a text branch ends with.
-pub(crate) const fn terminator_line(branch: sat::Terminator) -> &'static str {
-    match branch {
-        sat::Terminator::Asm => "End-of-ASM-data",
-        sat::Terminator::Acis => "End-of-ACIS-data",
-    }
 }
 
 /// Classifies one stream. The single construction path for a [`DialectMatch`]
@@ -221,15 +175,9 @@ fn classify(evidence: &StreamEvidence<'_>) -> DialectMatch {
 /// Classify the same evidence as the shared non-primary kernel layer.
 fn kernel_layer(evidence: &StreamEvidence<'_>) -> DialectMatch {
     let header = match evidence {
-        StreamEvidence::Binary { family, header, .. } => match family {
-            Family::Asm => cadmpeg_asm::dialect::KernelHeaderRef::Asm(header),
-            Family::Acis => cadmpeg_asm::dialect::KernelHeaderRef::Acis(header),
-        },
-        StreamEvidence::Text(Some(text)) => match text.branch {
-            sat::Terminator::Asm => cadmpeg_asm::dialect::KernelHeaderRef::TextAsm(text.header),
-            sat::Terminator::Acis => cadmpeg_asm::dialect::KernelHeaderRef::TextAcis(text.header),
-        },
-        StreamEvidence::Text(None) => cadmpeg_asm::dialect::KernelHeaderRef::Unknown,
+        StreamEvidence::Binary { header, .. } => KernelHeaderRef::Binary(header),
+        StreamEvidence::Text(Some(text)) => KernelHeaderRef::Text(text.branch, text.header),
+        StreamEvidence::Text(None) => KernelHeaderRef::Unknown,
     };
     cadmpeg_asm::dialect::classify(header)
 }

@@ -42,6 +42,7 @@ pub mod declared_measures;
 pub mod design;
 pub mod diff;
 pub mod disjoint_set;
+pub mod display;
 pub mod document;
 #[doc(hidden)]
 pub mod draft;

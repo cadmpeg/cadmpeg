@@ -564,7 +564,7 @@ fn a_synthetic_assembly_decodes_like_the_specimens() {
 }
 
 #[test]
-fn placements_that_are_not_rigid_are_reported_in_one_loss() {
+fn placements_that_do_not_read_are_reported_in_one_loss() {
     let r = std::f64::consts::FRAC_1_SQRT_2;
     let mut sheared = Inc::new("a/asm_box", BOX_GUID);
     sheared.axes = [[1.0, 0.0, 0.0], [r, r, 0.0], [0.0, 0.0, 1.0]];
@@ -582,8 +582,8 @@ fn placements_that_are_not_rigid_are_reported_in_one_loss() {
     let result = decode_synth(&synth, &Beside::parts());
     let losses = losses_of(&result, AlibreLossCode::AssemblyPlacementUnreadable);
     assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(losses[0].starts_with("5 inclusion(s)"), "{}", losses[0]);
-    for reason in ["orthogonal", "mirror", "scale 2", "no CARTESIAN", "z axis"] {
+    assert!(losses[0].starts_with("3 inclusion(s)"), "{}", losses[0]);
+    for reason in ["not orthogonal", "no CARTESIAN"] {
         assert!(losses[0].contains(reason), "{reason}: {}", losses[0]);
     }
     let occurrences = &result.ir().model.occurrences;
@@ -591,11 +591,10 @@ fn placements_that_are_not_rigid_are_reported_in_one_loss() {
     assert_eq!(
         occurrences
             .iter()
-            .filter(|occurrence| occurrence.transform.is_some())
-            .count(),
-        1
+            .map(|occurrence| occurrence.transform.is_some())
+            .collect::<Vec<_>>(),
+        [false, true, true, false, false, true]
     );
-    assert!(occurrences[5].transform.is_some());
 }
 
 #[test]

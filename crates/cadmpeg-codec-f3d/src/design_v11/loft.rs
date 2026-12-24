@@ -30,7 +30,7 @@ pub(super) fn loft(
         sections,
         rails,
         centerline,
-    } = loft_groups(stored, groups).ok()?;
+    } = loft_groups(stored, groups, &[]).ok()?;
     let is_point =
         |group: &DesignConstructionOperandGroup| group.role() == DesignOperandRole::ROLE_0X21;
     let (start, sections) = match sections.as_slice() {

@@ -58,6 +58,7 @@ pub(crate) fn shifted_prologue(
         side_extent_discriminators: [1, 0],
         side_extent_discriminator_offsets: [0, 0],
         extent: None,
+        distance_tail: None,
         direction_face_extend_offsets: [0, 0],
         direction_reversed,
         direction_reversed_offset: 0,

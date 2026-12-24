@@ -1689,7 +1689,48 @@ fn nested_depth(inner: usize, kind: &str) -> Result<usize, String> {
     Ok(depth)
 }
 
+/// `range`, the parameter range that `label` stores in increasing order.
+fn increasing_range(label: &str, range: [FiniteReal; 2]) -> Result<[FiniteReal; 2], CodecError> {
+    if range[0] > range[1] {
+        return Err(CodecError::malformed(format_args!(
+            "{label} parameter range is reversed"
+        )));
+    }
+    Ok(range)
+}
+
+/// `direction`, which `label` stores as a vector that is not zero.
+fn nonzero_direction(label: &str, direction: FiniteVector3) -> Result<FiniteVector3, CodecError> {
+    if direction.get().norm() == 0.0 {
+        return Err(CodecError::malformed(format_args!("{label} is zero")));
+    }
+    Ok(direction)
+}
+
+/// The flags that a `TShape` record restores. Version 1 does not state the
+/// checked flag, whose stored value is then ignored.
+fn restored_flags(mut flags: [bool; 7], topology_version: u8) -> [bool; 7] {
+    if topology_version == 1 {
+        flags[2] = false;
+    }
+    flags
+}
+
 impl TextCurve2d {
+    fn trimmed(parameter_range: [FiniteReal; 2], basis: Self) -> Result<Self, CodecError> {
+        Ok(Self::Trimmed {
+            parameter_range: increasing_range("trimmed 2D curve", parameter_range)?,
+            basis: NestedCurve2d::try_new(basis).map_err(CodecError::malformed)?,
+        })
+    }
+
+    fn offset(distance: FiniteReal, basis: Self) -> Result<Self, CodecError> {
+        Ok(Self::Offset {
+            distance,
+            basis: NestedCurve2d::try_new(basis).map_err(CodecError::malformed)?,
+        })
+    }
+
     /// Inline records this curve carries over its leaf record.
     const fn nesting_depth(&self) -> usize {
         match self {
@@ -1815,6 +1856,25 @@ pub(crate) enum TextCurve {
 }
 
 impl TextCurve {
+    fn trimmed(parameter_range: [FiniteReal; 2], basis: Self) -> Result<Self, CodecError> {
+        Ok(Self::Trimmed {
+            parameter_range: increasing_range("trimmed curve", parameter_range)?,
+            basis: NestedCurve::try_new(basis).map_err(CodecError::malformed)?,
+        })
+    }
+
+    fn offset(
+        distance: FiniteReal,
+        direction: FiniteVector3,
+        basis: Self,
+    ) -> Result<Self, CodecError> {
+        Ok(Self::Offset {
+            distance,
+            direction: nonzero_direction("offset curve direction", direction)?,
+            basis: NestedCurve::try_new(basis).map_err(CodecError::malformed)?,
+        })
+    }
+
     /// Inline records this curve carries over its leaf record.
     const fn nesting_depth(&self) -> usize {
         match self {
@@ -1938,6 +1998,42 @@ pub(crate) enum TextSurface {
 }
 
 impl TextSurface {
+    fn extrusion(direction: FiniteVector3, directrix: TextCurve) -> Result<Self, CodecError> {
+        Ok(Self::Extrusion {
+            direction: nonzero_direction("extrusion direction", direction)?,
+            directrix: NestedCurve::try_new(directrix).map_err(CodecError::malformed)?,
+        })
+    }
+
+    fn revolution(
+        axis_origin: FinitePoint3,
+        axis_direction: FiniteVector3,
+        directrix: TextCurve,
+    ) -> Result<Self, CodecError> {
+        Ok(Self::Revolution {
+            axis_origin,
+            axis_direction: nonzero_direction("revolution axis direction", axis_direction)?,
+            directrix: NestedCurve::try_new(directrix).map_err(CodecError::malformed)?,
+        })
+    }
+
+    fn trimmed([u, v]: [[FiniteReal; 2]; 2], basis: Self) -> Result<Self, CodecError> {
+        Ok(Self::Trimmed {
+            parameter_ranges: [
+                increasing_range("trimmed surface", u)?,
+                increasing_range("trimmed surface", v)?,
+            ],
+            basis: NestedSurface::try_new(basis).map_err(CodecError::malformed)?,
+        })
+    }
+
+    fn offset(distance: FiniteReal, basis: Self) -> Result<Self, CodecError> {
+        Ok(Self::Offset {
+            distance,
+            basis: NestedSurface::try_new(basis).map_err(CodecError::malformed)?,
+        })
+    }
+
     /// Whether the surface's OCCT frame is left-handed. The neutral carrier
     /// keeps the right-handed frame and a reversed parameter, so its normal is
     /// opposite the OCCT normal; a trimmed or offset surface inherits it from
@@ -2977,6 +3073,7 @@ fn parse_binary_tshape(
     for flag in &mut flags {
         *flag = cursor.bool("binary TShape flag")?;
     }
+    let flags = restored_flags(flags, version);
     let mut children = Vec::new();
     loop {
         let orientation = cursor.u8("binary child orientation")?;
@@ -3316,17 +3413,15 @@ fn parse_binary_surface(
                 u_reversed: frame_v_reversed(axis.get(), ref_direction.get(), y_direction.get()),
             }
         }
-        6 => TextSurface::Extrusion {
-            direction: cursor.finite_vector3("binary extrusion direction")?,
-            directrix: NestedCurve::try_new(parse_binary_curve(cursor, depth + 1)?)
-                .map_err(CodecError::malformed)?,
-        },
-        7 => TextSurface::Revolution {
-            axis_origin: cursor.finite_point3("binary revolution axis origin")?,
-            axis_direction: cursor.finite_vector3("binary revolution axis direction")?,
-            directrix: NestedCurve::try_new(parse_binary_curve(cursor, depth + 1)?)
-                .map_err(CodecError::malformed)?,
-        },
+        6 => TextSurface::extrusion(
+            cursor.finite_vector3("binary extrusion direction")?,
+            parse_binary_curve(cursor, depth + 1)?,
+        )?,
+        7 => TextSurface::revolution(
+            cursor.finite_point3("binary revolution axis origin")?,
+            cursor.finite_vector3("binary revolution axis direction")?,
+            parse_binary_curve(cursor, depth + 1)?,
+        )?,
         8 => {
             let u_rational = cursor.bool("binary Bezier u-rational flag")?;
             let v_rational = cursor.bool("binary Bezier v-rational flag")?;
@@ -3419,8 +3514,8 @@ fn parse_binary_surface(
                 [u_periodic, v_periodic],
             )?)
         }
-        10 => TextSurface::Trimmed {
-            parameter_ranges: [
+        10 => TextSurface::trimmed(
+            [
                 [
                     cursor.finite_f64("binary surface u trim start")?,
                     cursor.finite_f64("binary surface u trim end")?,
@@ -3430,14 +3525,12 @@ fn parse_binary_surface(
                     cursor.finite_f64("binary surface v trim end")?,
                 ],
             ],
-            basis: NestedSurface::try_new(parse_binary_surface(cursor, depth + 1)?)
-                .map_err(CodecError::malformed)?,
-        },
-        11 => TextSurface::Offset {
-            distance: cursor.finite_f64("binary surface offset")?,
-            basis: NestedSurface::try_new(parse_binary_surface(cursor, depth + 1)?)
-                .map_err(CodecError::malformed)?,
-        },
+            parse_binary_surface(cursor, depth + 1)?,
+        )?,
+        11 => TextSurface::offset(
+            cursor.finite_f64("binary surface offset")?,
+            parse_binary_surface(cursor, depth + 1)?,
+        )?,
         other => {
             return Err(CodecError::malformed(format_args!(
                 "invalid binary surface kind {other}"
@@ -3595,20 +3688,18 @@ fn parse_binary_curve(
                     .map_err(|error| CodecError::Malformed(error.to_string()))?,
             )
         }
-        8 => TextCurve::Trimmed {
-            parameter_range: [
+        8 => TextCurve::trimmed(
+            [
                 cursor.finite_f64("binary trim start")?,
                 cursor.finite_f64("binary trim end")?,
             ],
-            basis: NestedCurve::try_new(parse_binary_curve(cursor, depth + 1)?)
-                .map_err(CodecError::malformed)?,
-        },
-        9 => TextCurve::Offset {
-            distance: cursor.finite_f64("binary offset distance")?,
-            direction: cursor.finite_vector3("binary offset direction")?,
-            basis: NestedCurve::try_new(parse_binary_curve(cursor, depth + 1)?)
-                .map_err(CodecError::malformed)?,
-        },
+            parse_binary_curve(cursor, depth + 1)?,
+        )?,
+        9 => TextCurve::offset(
+            cursor.finite_f64("binary offset distance")?,
+            cursor.finite_vector3("binary offset direction")?,
+            parse_binary_curve(cursor, depth + 1)?,
+        )?,
         other => {
             return Err(CodecError::malformed(format_args!(
                 "invalid binary 3D curve kind {other}"
@@ -3712,19 +3803,17 @@ fn parse_binary_curve2d(
                 periodic,
             })
         }
-        8 => TextCurve2d::Trimmed {
-            parameter_range: [
+        8 => TextCurve2d::trimmed(
+            [
                 cursor.finite_f64("binary trim start")?,
                 cursor.finite_f64("binary trim end")?,
             ],
-            basis: NestedCurve2d::try_new(parse_binary_curve2d(cursor, depth + 1)?)
-                .map_err(CodecError::malformed)?,
-        },
-        9 => TextCurve2d::Offset {
-            distance: cursor.finite_f64("binary offset distance")?,
-            basis: NestedCurve2d::try_new(parse_binary_curve2d(cursor, depth + 1)?)
-                .map_err(CodecError::malformed)?,
-        },
+            parse_binary_curve2d(cursor, depth + 1)?,
+        )?,
+        9 => TextCurve2d::offset(
+            cursor.finite_f64("binary offset distance")?,
+            parse_binary_curve2d(cursor, depth + 1)?,
+        )?,
         other => {
             return Err(CodecError::malformed(format_args!(
                 "invalid binary parameter-curve kind {other}"
@@ -4039,25 +4128,17 @@ fn parse_curve2d(
         },
         6 => TextCurve2d::Nurbs(parse_bezier_curve2d(cursor)?),
         7 => TextCurve2d::Nurbs(parse_nurbs_curve2d(cursor)?),
-        8 => {
-            let first = cursor.finite_real("trimmed 2D curve first parameter")?;
-            let last = cursor.finite_real("trimmed 2D curve last parameter")?;
-            if first > last {
-                return Err(CodecError::Malformed(
-                    "trimmed 2D curve parameter range is reversed".into(),
-                ));
-            }
-            TextCurve2d::Trimmed {
-                parameter_range: [first, last],
-                basis: NestedCurve2d::try_new(parse_curve2d(cursor, depth + 1, table_index)?)
-                    .map_err(CodecError::malformed)?,
-            }
-        }
-        9 => TextCurve2d::Offset {
-            distance: cursor.finite_real("offset 2D curve distance")?,
-            basis: NestedCurve2d::try_new(parse_curve2d(cursor, depth + 1, table_index)?)
-                .map_err(CodecError::malformed)?,
-        },
+        8 => TextCurve2d::trimmed(
+            [
+                cursor.finite_real("trimmed 2D curve first parameter")?,
+                cursor.finite_real("trimmed 2D curve last parameter")?,
+            ],
+            parse_curve2d(cursor, depth + 1, table_index)?,
+        )?,
+        9 => TextCurve2d::offset(
+            cursor.finite_real("offset 2D curve distance")?,
+            parse_curve2d(cursor, depth + 1, table_index)?,
+        )?,
         other => {
             return Err(CodecError::NotImplemented(format!(
                 "text B-rep 2D curve family {other} at table index {table_index}"
@@ -4650,10 +4731,7 @@ fn parse_shape_flags(token: &str, topology_version: u8) -> Result<[bool; 7], Cod
     for (index, byte) in token.bytes().enumerate() {
         flags[index] = byte == b'1';
     }
-    if topology_version == 1 {
-        flags[2] = false;
-    }
-    Ok(flags)
+    Ok(restored_flags(flags, topology_version))
 }
 
 fn parse_shape_use(
@@ -4729,12 +4807,7 @@ fn parse_range(cursor: &mut TextLexer<'_>, label: &str) -> Result<[FiniteReal; 2
         cursor.finite_real(&format!("{label} first parameter"))?,
         cursor.finite_real(&format!("{label} last parameter"))?,
     ];
-    if range[0] > range[1] {
-        return Err(CodecError::malformed(format_args!(
-            "{label} parameter range is reversed"
-        )));
-    }
-    Ok(range)
+    increasing_range(label, range)
 }
 
 fn parse_surface(
@@ -4754,59 +4827,34 @@ fn parse_surface(
         3 => parse_analytic_surface(AnalyticSurfaceKind::Cone, cursor)?,
         4 => parse_analytic_surface(AnalyticSurfaceKind::Sphere, cursor)?,
         5 => parse_analytic_surface(AnalyticSurfaceKind::Torus, cursor)?,
-        6 => {
-            let direction = cursor.finite_vector("extrusion direction")?;
-            if direction.get().norm() == 0.0 {
-                return Err(CodecError::Malformed("extrusion direction is zero".into()));
-            }
-            TextSurface::Extrusion {
-                direction,
-                directrix: NestedCurve::try_new(parse_curve(cursor, depth + 1, table_index)?)
-                    .map_err(CodecError::malformed)?,
-            }
-        }
-        7 => {
-            let axis_origin = cursor.finite_point("revolution axis origin")?;
-            let axis_direction = cursor.finite_vector("revolution axis direction")?;
-            if axis_direction.get().norm() == 0.0 {
-                return Err(CodecError::Malformed(
-                    "revolution axis direction is zero".into(),
-                ));
-            }
-            TextSurface::Revolution {
-                axis_origin,
-                axis_direction,
-                directrix: NestedCurve::try_new(parse_curve(cursor, depth + 1, table_index)?)
-                    .map_err(CodecError::malformed)?,
-            }
-        }
+        6 => TextSurface::extrusion(
+            cursor.finite_vector("extrusion direction")?,
+            parse_curve(cursor, depth + 1, table_index)?,
+        )?,
+        7 => TextSurface::revolution(
+            cursor.finite_point("revolution axis origin")?,
+            cursor.finite_vector("revolution axis direction")?,
+            parse_curve(cursor, depth + 1, table_index)?,
+        )?,
         8 => TextSurface::Nurbs(parse_bezier_surface(cursor)?),
         9 => TextSurface::Nurbs(parse_nurbs_surface(cursor)?),
-        10 => {
-            let u_range = [
-                cursor.finite_real("trimmed surface first u parameter")?,
-                cursor.finite_real("trimmed surface last u parameter")?,
-            ];
-            let v_range = [
-                cursor.finite_real("trimmed surface first v parameter")?,
-                cursor.finite_real("trimmed surface last v parameter")?,
-            ];
-            if u_range[0] > u_range[1] || v_range[0] > v_range[1] {
-                return Err(CodecError::Malformed(
-                    "trimmed surface parameter range is reversed".into(),
-                ));
-            }
-            TextSurface::Trimmed {
-                parameter_ranges: [u_range, v_range],
-                basis: NestedSurface::try_new(parse_surface(cursor, depth + 1, table_index)?)
-                    .map_err(CodecError::malformed)?,
-            }
-        }
-        11 => TextSurface::Offset {
-            distance: cursor.finite_real("offset surface distance")?,
-            basis: NestedSurface::try_new(parse_surface(cursor, depth + 1, table_index)?)
-                .map_err(CodecError::malformed)?,
-        },
+        10 => TextSurface::trimmed(
+            [
+                [
+                    cursor.finite_real("trimmed surface first u parameter")?,
+                    cursor.finite_real("trimmed surface last u parameter")?,
+                ],
+                [
+                    cursor.finite_real("trimmed surface first v parameter")?,
+                    cursor.finite_real("trimmed surface last v parameter")?,
+                ],
+            ],
+            parse_surface(cursor, depth + 1, table_index)?,
+        )?,
+        11 => TextSurface::offset(
+            cursor.finite_real("offset surface distance")?,
+            parse_surface(cursor, depth + 1, table_index)?,
+        )?,
         other => {
             return Err(CodecError::NotImplemented(format!(
                 "text B-rep surface family {other} at table index {table_index}"
@@ -5273,35 +5321,18 @@ fn parse_curve(
         }
         6 => TextCurve::Nurbs(parse_bezier_curve(cursor)?),
         7 => TextCurve::Nurbs(parse_nurbs_curve(cursor)?),
-        8 => {
-            let first = cursor.finite_real("trimmed curve first parameter")?;
-            let last = cursor.finite_real("trimmed curve last parameter")?;
-            if first > last {
-                return Err(CodecError::Malformed(
-                    "trimmed curve parameter range is reversed".into(),
-                ));
-            }
-            TextCurve::Trimmed {
-                parameter_range: [first, last],
-                basis: NestedCurve::try_new(parse_curve(cursor, depth + 1, table_index)?)
-                    .map_err(CodecError::malformed)?,
-            }
-        }
-        9 => {
-            let distance = cursor.finite_real("offset curve distance")?;
-            let direction = cursor.finite_vector("offset curve direction")?;
-            if direction.get().norm() == 0.0 {
-                return Err(CodecError::Malformed(
-                    "offset curve direction is zero".into(),
-                ));
-            }
-            TextCurve::Offset {
-                distance,
-                direction,
-                basis: NestedCurve::try_new(parse_curve(cursor, depth + 1, table_index)?)
-                    .map_err(CodecError::malformed)?,
-            }
-        }
+        8 => TextCurve::trimmed(
+            [
+                cursor.finite_real("trimmed curve first parameter")?,
+                cursor.finite_real("trimmed curve last parameter")?,
+            ],
+            parse_curve(cursor, depth + 1, table_index)?,
+        )?,
+        9 => TextCurve::offset(
+            cursor.finite_real("offset curve distance")?,
+            cursor.finite_vector("offset curve direction")?,
+            parse_curve(cursor, depth + 1, table_index)?,
+        )?,
         other => {
             return Err(CodecError::NotImplemented(format!(
                 "text B-rep 3D curve family {other} at table index {table_index}"

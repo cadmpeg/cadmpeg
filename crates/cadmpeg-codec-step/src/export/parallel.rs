@@ -22,9 +22,9 @@ use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::topology::{BodyKind, Region};
 
 use super::closed_surfaces::ClosedBound;
-use super::face_emit::{self, BrepRegion, EmitStore, ModelTables, WrittenShells};
+use super::face_emit::{self, EmitStore, ModelTables, WrittenShells};
 use super::implicit_outer::OuterBound;
-use super::{Builder, FastMap, Helices, WrittenAnalyticSurface, WrittenSurface};
+use super::{Builder, FastMap, Helices, RegionItem, WrittenAnalyticSurface, WrittenSurface};
 use crate::geometry;
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
@@ -46,18 +46,27 @@ impl<'a> Builder<'a> {
     /// resource refusal).
     pub(super) fn emit_shape_items_parallel(&mut self, context: Ref, workers: usize) -> Vec<Ref> {
         let ir = self.tables.ir;
-        let regions = ir.geometry.regions.as_slice();
+        let regions = self.region_items();
+        let regions = regions.as_slice();
         let deferred_parallel = workers > 1 && regions.len() >= 2;
         self.emitter
             .reserve_for_document(&ir.geometry, deferred_parallel);
-        if !deferred_parallel {
-            return self.emit_shape_items_serial(context);
-        }
-
-        let plan = classify_regions(self, regions);
+        let plan = if deferred_parallel {
+            classify_regions(self, regions)
+        } else {
+            regions
+                .iter()
+                .map(|item| RegionPlan::of(&self.tables, *item))
+                .collect()
+        };
         let eligible_count = plan.iter().filter(|m| m.eligible).count();
-        if eligible_count < 2 {
-            return self.emit_shape_items_serial(context);
+        if !deferred_parallel || eligible_count < 2 {
+            let mut items = Vec::new();
+            for (item, plan) in regions.iter().zip(&plan) {
+                self.emit_region_serial(item.region, plan, context, &mut items);
+            }
+            self.emitter.write_for(None);
+            return items;
         }
 
         let closed_regions: Vec<&[ShellId]> = plan
@@ -111,7 +120,7 @@ impl<'a> Builder<'a> {
 
         while cursor < regions.len() {
             if !plan[cursor].eligible {
-                self.emit_region_serial(&regions[cursor], &plan[cursor], context, &mut items);
+                self.emit_region_serial(regions[cursor].region, &plan[cursor], context, &mut items);
                 cursor += 1;
                 continue;
             }
@@ -131,7 +140,7 @@ impl<'a> Builder<'a> {
             }
 
             if wave_indices.len() < 2 {
-                self.emit_region_serial(&regions[cursor], &plan[cursor], context, &mut items);
+                self.emit_region_serial(regions[cursor].region, &plan[cursor], context, &mut items);
                 cursor += 1;
                 continue;
             }
@@ -157,7 +166,7 @@ impl<'a> Builder<'a> {
                         Some(emit_brep_region_chunk(
                             &sources,
                             fork_ctx,
-                            regions[reg_idx].id.as_str(),
+                            regions[reg_idx].region.id.as_str(),
                             meta.shells(),
                             meta.is_closed(),
                         ))
@@ -177,7 +186,12 @@ impl<'a> Builder<'a> {
             let mut refused_at = None;
             while cursor <= last_wave_reg {
                 if !plan[cursor].eligible {
-                    self.emit_region_serial(&regions[cursor], &plan[cursor], context, &mut items);
+                    self.emit_region_serial(
+                        regions[cursor].region,
+                        &plan[cursor],
+                        context,
+                        &mut items,
+                    );
                     cursor += 1;
                     continue;
                 }
@@ -191,7 +205,7 @@ impl<'a> Builder<'a> {
                 match &forked.value {
                     ChunkOutcome::NeedsSerial => {
                         self.emit_region_serial(
-                            &regions[cursor],
+                            regions[cursor].region,
                             &plan[cursor],
                             context,
                             &mut items,
@@ -205,7 +219,7 @@ impl<'a> Builder<'a> {
                             BatchCommitOutcome::Committed => {
                                 if let ChunkOutcome::Ready(chunk) = forked.value {
                                     self.stitch_brep_region_chunk(
-                                        &regions[cursor],
+                                        regions[cursor].region,
                                         &plan[cursor],
                                         *chunk,
                                         context,
@@ -216,7 +230,7 @@ impl<'a> Builder<'a> {
                             }
                             BatchCommitOutcome::ApproximatorMismatch => {
                                 self.emit_region_serial(
-                                    &regions[cursor],
+                                    regions[cursor].region,
                                     &plan[cursor],
                                     context,
                                     &mut items,
@@ -234,7 +248,7 @@ impl<'a> Builder<'a> {
 
             if let Some(start_serial) = refused_at {
                 for rem in start_serial..regions.len() {
-                    self.emit_region_serial(&regions[rem], &plan[rem], context, &mut items);
+                    self.emit_region_serial(regions[rem].region, &plan[rem], context, &mut items);
                 }
                 break;
             }
@@ -247,24 +261,37 @@ impl<'a> Builder<'a> {
     fn emit_region_serial(
         &mut self,
         region: &'a Region,
-        meta: &RegionPlan<'a>,
+        plan: &RegionPlan<'a>,
         context: Ref,
         items: &mut Vec<Ref>,
     ) {
         self.emitter.write_for(Some(region.body.as_str()));
-        if meta.is_omitted() {
+        if plan.is_omitted() {
             return;
         }
-        let region_shells = meta.shells();
-        if meta.is_wire() {
-            let wire_written = self.emit_region_wire(region, region_shells, context, items);
-            self.emit_region_fallback_geometry(region, region_shells, context, wire_written, items);
+        let shells = plan.shells();
+        if plan.is_wire() {
+            let wire_written = self.emit_region_wire(region, shells, context, items);
+            self.emit_region_fallback_geometry(region, shells, context, wire_written, items);
             return;
         }
-        if meta.is_surface_set() && self.emit_region_set(region, region_shells, context, items) {
+        if plan.may_be_surface_set() && self.emit_region_set(region, shells, context, items) {
             return;
         }
-        self.emit_brep_region_serial(region, region_shells, context, items);
+        let Some((outer_id, void_ids)) = shells.split_first() else {
+            self.empty_regions.insert(region.id.as_str().to_owned());
+            return;
+        };
+        if plan.is_closed() && !plan.is_partial() {
+            self.split_non_manifold_edges(shells);
+        }
+        let written = face_emit::emit_region_shells(
+            self,
+            region.id.as_str(),
+            (outer_id, void_ids),
+            plan.is_closed(),
+        );
+        self.finish_brep_region(region, plan, written, context, items);
     }
 
     fn stitch_brep_region_chunk(
@@ -503,14 +530,7 @@ impl<'a> Builder<'a> {
             local_to_global: local_to_global_u32,
         });
 
-        let brep = BrepRegion {
-            region,
-            shells: meta.shells(),
-            closed: meta.is_closed(),
-            partial: meta.complete.is_none(),
-            mixed_wire: meta.is_mixed_wire(),
-        };
-        self.finish_brep_region(&brep, written, context, items);
+        self.finish_brep_region(region, meta, written, context, items);
     }
 }
 
@@ -518,25 +538,77 @@ impl<'a> Builder<'a> {
 enum RegionFlavor {
     Omitted,
     Wire,
-    SurfaceSet,
-    Solid { mixed_wire: bool },
+    Solid,
     Sheet { mixed_wire: bool },
 }
 
-struct RegionPlan<'a> {
+/// How a region, or one solid of it, is written.
+pub(super) struct RegionPlan<'a> {
     flavor: RegionFlavor,
     complete: Option<&'a [ShellId]>,
     stated: Vec<ShellId>,
     face_count: usize,
+    /// Whether another thread can write it.
     eligible: bool,
 }
 
-impl RegionPlan<'_> {
-    fn shells(&self) -> &[ShellId] {
-        match self.complete {
-            Some(shells) => shells,
-            None => &self.stated,
+impl<'a> RegionPlan<'a> {
+    /// The plan of `item` alone. It does not know what other items share with
+    /// it.
+    fn of(tables: &ModelTables<'a>, item: RegionItem<'a>) -> Self {
+        let region = item.region;
+        if tables.omitted_prototype_bodies.contains(&region.body) {
+            return Self {
+                flavor: RegionFlavor::Omitted,
+                complete: None,
+                stated: Vec::new(),
+                face_count: 0,
+                eligible: false,
+            };
         }
+        // §3.4: a region that is marked, or that holds a marked shell or
+        // a partial face, is written as its stated shells and never as a
+        // solid.
+        let complete = item.complete_shells(&tables.children);
+        let stated = if complete.is_some() {
+            Vec::new()
+        } else {
+            region.stated_shells().cloned().collect()
+        };
+        let body_kind = tables
+            .bodies
+            .get(region.body.as_str())
+            .map_or(BodyKind::General, |body| body.kind);
+        let mut face_count = 0_usize;
+        let mut has_wire_topology = false;
+        let shells = complete.unwrap_or(&stated);
+        for shell_id in shells {
+            if let Some(shell) = tables.shells.get(shell_id.as_str()) {
+                face_count += tables.children.stated_shell_faces(&shell.id).len();
+                has_wire_topology |= !shell.members.is_empty();
+            }
+        }
+        let flavor = match body_kind {
+            BodyKind::Wire => RegionFlavor::Wire,
+            BodyKind::General if face_count == 0 => RegionFlavor::Wire,
+            BodyKind::Solid => RegionFlavor::Solid,
+            BodyKind::General => RegionFlavor::Sheet {
+                mixed_wire: has_wire_topology,
+            },
+            BodyKind::Sheet => RegionFlavor::Sheet { mixed_wire: false },
+        };
+        let eligible = !matches!(flavor, RegionFlavor::Wire) && !shells.is_empty();
+        Self {
+            flavor,
+            complete,
+            stated,
+            face_count,
+            eligible,
+        }
+    }
+
+    pub(super) fn shells(&self) -> &[ShellId] {
+        self.complete.unwrap_or(&self.stated)
     }
 
     fn is_omitted(&self) -> bool {
@@ -547,19 +619,24 @@ impl RegionPlan<'_> {
         matches!(self.flavor, RegionFlavor::Wire)
     }
 
-    fn is_surface_set(&self) -> bool {
-        matches!(self.flavor, RegionFlavor::SurfaceSet)
+    /// Whether the region is one geometric set when its faces allow it.
+    fn may_be_surface_set(&self) -> bool {
+        matches!(self.flavor, RegionFlavor::Sheet { mixed_wire: false })
     }
 
-    fn is_closed(&self) -> bool {
-        matches!(self.flavor, RegionFlavor::Solid { .. })
+    /// Whether its body is a solid.
+    pub(super) fn is_closed(&self) -> bool {
+        matches!(self.flavor, RegionFlavor::Solid)
     }
 
-    fn is_mixed_wire(&self) -> bool {
-        matches!(
-            self.flavor,
-            RegionFlavor::Solid { mixed_wire: true } | RegionFlavor::Sheet { mixed_wire: true }
-        )
+    /// Whether a part of the region has no statement.
+    pub(super) fn is_partial(&self) -> bool {
+        self.complete.is_none()
+    }
+
+    /// Whether it also holds edges that no face uses.
+    pub(super) fn is_mixed_wire(&self) -> bool {
+        matches!(self.flavor, RegionFlavor::Sheet { mixed_wire: true })
     }
 }
 
@@ -632,57 +709,9 @@ fn push_vertex_touch<'a>(
 
 fn classify_single_region<'a>(
     tables: &ModelTables<'a>,
-    region: &'a Region,
-) -> (RegionPlan<'a>, RegionTouches<'a>, bool) {
-    let omitted = tables.omitted_prototype_bodies.contains(&region.body);
-    if omitted {
-        return (
-            RegionPlan {
-                flavor: RegionFlavor::Omitted,
-                complete: None,
-                stated: Vec::new(),
-                face_count: 0,
-                eligible: false,
-            },
-            RegionTouches::default(),
-            false,
-        );
-    }
-    let complete = tables.children.complete_shells(region);
-    let stated = if complete.is_some() {
-        Vec::new()
-    } else {
-        region.stated_shells().cloned().collect()
-    };
-    let region_shells: &[ShellId] = match complete {
-        Some(shells) => shells,
-        None => &stated,
-    };
-    let body_kind = tables
-        .bodies
-        .get(region.body.as_str())
-        .map_or(BodyKind::General, |body| body.kind);
-    let mut face_count = 0_usize;
-    let mut has_surface_topology = false;
-    let mut has_wire_topology = false;
-    for shell_id in region_shells {
-        if let Some(shell) = tables.shells.get(shell_id.as_str()).copied() {
-            let n_faces = tables.children.stated_shell_faces(&shell.id).len();
-            face_count += n_faces;
-            if n_faces > 0 {
-                has_surface_topology = true;
-            }
-            if !shell.members.is_empty() {
-                has_wire_topology = true;
-            }
-        }
-    }
-    let mixed_wire = body_kind == BodyKind::General && has_wire_topology;
-    let is_wire =
-        body_kind == BodyKind::Wire || (body_kind == BodyKind::General && !has_surface_topology);
-    let closed = body_kind == BodyKind::Solid;
-    let need_surface_set_check = !is_wire && !closed && !mixed_wire;
-
+    item: RegionItem<'a>,
+) -> (RegionPlan<'a>, RegionTouches<'a>) {
+    let plan = RegionPlan::of(tables, item);
     let mut touches = RegionTouches::default();
     let mut surface_stack: Vec<&'a str> = Vec::new();
     let mut curve_stack: Vec<&'a str> = Vec::new();
@@ -691,7 +720,7 @@ fn classify_single_region<'a>(
     let mut seen_surfaces: super::FastSet<&'a str> = super::FastSet::default();
     let mut seen_curves: super::FastSet<&'a str> = super::FastSet::default();
 
-    for shell_id in region_shells {
+    for shell_id in plan.shells() {
         let Some(shell) = tables.shells.get(shell_id.as_str()).copied() else {
             continue;
         };
@@ -963,22 +992,7 @@ fn classify_single_region<'a>(
         }
     }
 
-    let flavor = if is_wire {
-        RegionFlavor::Wire
-    } else if closed {
-        RegionFlavor::Solid { mixed_wire }
-    } else {
-        RegionFlavor::Sheet { mixed_wire }
-    };
-    let eligible = !is_wire && !region_shells.is_empty();
-    let plan = RegionPlan {
-        flavor,
-        complete,
-        stated,
-        face_count,
-        eligible,
-    };
-    (plan, touches, need_surface_set_check)
+    (plan, touches)
 }
 
 fn mark_dense_owner(owners: &mut [u32], idx: u32, reg_idx: u32, self_contained: &mut [bool]) {
@@ -995,50 +1009,49 @@ fn mark_dense_owner(owners: &mut [u32], idx: u32, reg_idx: u32, self_contained: 
     }
 }
 
-fn classify_regions<'a>(builder: &Builder<'a>, regions: &'a [Region]) -> Vec<RegionPlan<'a>> {
+fn classify_regions<'a>(builder: &Builder<'a>, regions: &[RegionItem<'a>]) -> Vec<RegionPlan<'a>> {
     let tables = &builder.tables;
     let workers = cadmpeg_core::parallelism();
-    let entries: Vec<(RegionPlan<'a>, RegionTouches<'a>, bool)> =
-        if workers > 1 && regions.len() >= 16 {
-            let chunk_size = regions.len().div_ceil(workers).max(4);
-            let chunks: Vec<_> = regions.chunks(chunk_size).collect();
-            if chunks.len() > 1 {
-                type ClassifySlot<'c> =
-                    std::sync::Mutex<Option<Vec<(RegionPlan<'c>, RegionTouches<'c>, bool)>>>;
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let results: Vec<ClassifySlot<'a>> = (0..chunks.len())
-                    .map(|_| std::sync::Mutex::new(None))
-                    .collect();
-                let run = || loop {
-                    let ci = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(chunk) = chunks.get(ci) else {
-                        break;
-                    };
-                    let out = chunk
-                        .iter()
-                        .map(|region| classify_single_region(tables, region))
-                        .collect();
-                    if let Ok(mut guard) = results[ci].lock() {
-                        *guard = Some(out);
-                    }
+    let entries: Vec<(RegionPlan<'a>, RegionTouches<'a>)> = if workers > 1 && regions.len() >= 16 {
+        let chunk_size = regions.len().div_ceil(workers).max(4);
+        let chunks: Vec<_> = regions.chunks(chunk_size).collect();
+        if chunks.len() > 1 {
+            type ClassifySlot<'c> =
+                std::sync::Mutex<Option<Vec<(RegionPlan<'c>, RegionTouches<'c>)>>>;
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let results: Vec<ClassifySlot<'a>> = (0..chunks.len())
+                .map(|_| std::sync::Mutex::new(None))
+                .collect();
+            let run = || loop {
+                let ci = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(chunk) = chunks.get(ci) else {
+                    break;
                 };
-                cadmpeg_core::parallelism::join_pool(chunks.len() - 1, &run, run);
-                results
-                    .into_iter()
-                    .flat_map(|cell| cell.into_inner().ok().flatten().into_iter().flatten())
-                    .collect()
-            } else {
-                regions
+                let out = chunk
                     .iter()
-                    .map(|region| classify_single_region(tables, region))
-                    .collect()
-            }
+                    .map(|item| classify_single_region(tables, *item))
+                    .collect();
+                if let Ok(mut guard) = results[ci].lock() {
+                    *guard = Some(out);
+                }
+            };
+            cadmpeg_core::parallelism::join_pool(chunks.len() - 1, &run, run);
+            results
+                .into_iter()
+                .flat_map(|cell| cell.into_inner().ok().flatten().into_iter().flatten())
+                .collect()
         } else {
             regions
                 .iter()
-                .map(|region| classify_single_region(tables, region))
+                .map(|item| classify_single_region(tables, *item))
                 .collect()
-        };
+        }
+    } else {
+        regions
+            .iter()
+            .map(|item| classify_single_region(tables, *item))
+            .collect()
+    };
 
     let empty_owner = u32::MAX - 1;
     let mut shell_owners = vec![empty_owner; tables.shells.len()];
@@ -1055,14 +1068,13 @@ fn classify_regions<'a>(builder: &Builder<'a>, regions: &'a [Region]) -> Vec<Reg
     let mut self_contained = vec![true; regions.len()];
     let mut plans = Vec::with_capacity(regions.len());
 
-    for (reg_idx, (mut plan, touches, need_surface_set_check)) in entries.into_iter().enumerate() {
+    for (reg_idx, (mut plan, touches)) in entries.into_iter().enumerate() {
         let reg_u32 = u32::try_from(reg_idx).unwrap_or(u32::MAX - 2);
-        if need_surface_set_check
+        if plan.may_be_surface_set()
             && builder
                 .qualifying_surface_set_faces(plan.shells())
                 .is_some()
         {
-            plan.flavor = RegionFlavor::SurfaceSet;
             plan.eligible = false;
         }
         plans.push(plan);

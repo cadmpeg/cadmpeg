@@ -16,6 +16,7 @@ pub(crate) mod fields;
 pub mod group;
 pub mod primary;
 pub mod text;
+pub mod transcode;
 
 pub mod node_type;
 
@@ -539,16 +540,6 @@ pub(crate) fn base_plan(version: BaseVersion, kind: u16) -> Result<Option<Schema
     base::fields(version, kind)
         .map(|fields| own_definition(kind, fields))
         .transpose()
-}
-
-/// Whether the base schema declares node type `kind`.
-pub(crate) fn in_base(version: BaseVersion, kind: u16) -> bool {
-    base::fields(version, kind).is_some()
-}
-
-/// The largest node type of the base schema.
-pub(crate) fn base_maximum(version: BaseVersion) -> u16 {
-    base::maximum(version)
 }
 
 fn own_definition(kind: u16, fields: &[BorrowedField<'_>]) -> Result<SchemaPlan, CodecError> {

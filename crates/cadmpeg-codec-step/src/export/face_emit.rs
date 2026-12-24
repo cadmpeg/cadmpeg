@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::geometry::analytic::SphereSurface;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
@@ -22,8 +23,8 @@ use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::{
-    Body, ChildLists, Coedge, Edge, Face, Loop, LoopBoundary, LoopBoundaryRole, Point, Region,
-    Sense, Shell, Vertex,
+    Body, ChildLists, Coedge, Edge, Face, Loop, LoopBoundary, LoopBoundaryRole, Point, Sense,
+    Shell, Vertex,
 };
 use cadmpeg_ir::CadIr;
 
@@ -61,12 +62,17 @@ impl<'a, T> ArenaMap<'a, T> {
         id: impl Fn(&'a T) -> &'a str,
     ) -> Self {
         let mut map = Self::from_slice(items, &id);
+        map.replace(overrides, id);
+        map
+    }
+
+    /// Replaces the record of each id in `overrides` that the map holds.
+    pub(super) fn replace(&mut self, overrides: &'a [T], id: impl Fn(&'a T) -> &'a str) {
         for item in overrides {
-            if let Some(entry) = map.0.get_mut(id(item)) {
+            if let Some(entry) = self.0.get_mut(id(item)) {
                 entry.1 = item;
             }
         }
-        map
     }
 
     pub(super) fn from_slice_with_extras(
@@ -145,6 +151,8 @@ pub(crate) struct ModelTables<'a> {
     pub(super) pcurve_period_shifts: FastMap<&'a str, [f64; 2]>,
     pub(super) implicit_outer_bounds: FastMap<&'a str, OuterBound>,
     pub(super) seam_rings: FastMap<&'a str, SeamRing<'a>>,
+    /// The spheres written in the frame of the circle that bounds their face.
+    pub(super) turned_spheres: FastMap<&'a str, SphereSurface>,
     pub(super) collapsed_curveless_coedges: BTreeSet<&'a str>,
     pub(super) zero_area_faces: BTreeSet<&'a str>,
     pub(super) omitted_prototype_bodies: FastSet<BodyId>,
@@ -775,50 +783,13 @@ impl<'a> ModelTables<'a> {
             let edge = self.edges.get(coedge.edge.as_str()).copied()?;
             let curve = self.curves.get(edge.curve()?.as_str()).copied()?;
             let start = single_vertex(edge)?;
-            if !matches!(
-                curve.geometry,
-                CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(_))
-            ) || vertex.is_some_and(|vertex| vertex != start)
-            {
+            if !is_point(curve) || vertex.is_some_and(|vertex| vertex != start) {
                 return None;
             }
             vertex = Some(start);
             curves.push(curve.id.as_str());
         }
         Some((vertex?, curves))
-    }
-
-    fn is_point_loop(&self, lp: &Loop) -> bool {
-        let mut vertex = None;
-        for coedge_id in lp.coedges() {
-            let Some(coedge) = self.coedges.get(coedge_id.as_str()).copied() else {
-                return false;
-            };
-            if !coedge.pcurves.is_empty() || coedge.use_curve.is_some() {
-                return false;
-            }
-            let Some(edge) = self.edges.get(coedge.edge.as_str()).copied() else {
-                return false;
-            };
-            let Some(curve_id) = edge.curve() else {
-                return false;
-            };
-            let Some(curve) = self.curves.get(curve_id.as_str()).copied() else {
-                return false;
-            };
-            let Some(start) = single_vertex(edge) else {
-                return false;
-            };
-            if !matches!(
-                curve.geometry,
-                CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(_))
-            ) || vertex.is_some_and(|v| v != start)
-            {
-                return false;
-            }
-            vertex = Some(start);
-        }
-        vertex.is_some()
     }
 
     pub(super) fn seam_rings_parallel(
@@ -838,7 +809,7 @@ impl<'a> ModelTables<'a> {
             }
             if matches!(lp.boundary, LoopBoundary::Ring(_))
                 && self.has_single_vertex_edge(lp)
-                && !self.is_point_loop(lp)
+                && self.point_loop(lp).is_none()
             {
                 candidates.push((lp.id.as_str(), lp));
             }
@@ -959,12 +930,7 @@ impl<'a> ModelTables<'a> {
             let curve = edge
                 .curve()
                 .and_then(|curve_id| self.curves.get(curve_id.as_str()).copied());
-            let degenerate = curve.is_some_and(|curve| {
-                matches!(
-                    curve.geometry.solved(),
-                    Some(SolvedCurveGeometry::Degenerate(_))
-                )
-            });
+            let degenerate = curve.is_some_and(is_point);
             let pole = single_vertex(edge);
             let collapsed = pole.is_some()
                 && (degenerate
@@ -1096,12 +1062,7 @@ impl<'a> ModelTables<'a> {
                             || edge
                                 .curve()
                                 .and_then(|id| self.curves.get(id.as_str()).copied())
-                                .is_some_and(|curve| {
-                                    matches!(
-                                        curve.geometry.solved(),
-                                        Some(SolvedCurveGeometry::Degenerate(_))
-                                    )
-                                }));
+                                .is_some_and(is_point));
                     if !degenerate {
                         uses.add(&edge.id, coedge.sense);
                     }
@@ -1220,18 +1181,6 @@ struct LoopSegment<'b> {
     end_vertex: &'b str,
 }
 
-/// A region that is written as its shells.
-pub(super) struct BrepRegion<'a, 's> {
-    pub(super) region: &'a Region,
-    pub(super) shells: &'s [ShellId],
-    /// Whether its body is a solid.
-    pub(super) closed: bool,
-    /// Whether a part of the region has no statement.
-    pub(super) partial: bool,
-    /// Whether it also holds edges that no face uses.
-    pub(super) mixed_wire: bool,
-}
-
 /// The shell records of a region, each with whether it is a `CLOSED_SHELL`.
 #[derive(Default)]
 pub(super) struct WrittenShells {
@@ -1284,6 +1233,14 @@ pub(super) fn emit_region_shells<'a, S: EmitStore<'a>>(
         written.voids.extend(void);
     }
     written
+}
+
+/// Whether `curve` is one point.
+fn is_point(curve: &Curve) -> bool {
+    curve
+        .geometry
+        .solved()
+        .is_some_and(|solved| solved.single_point().is_some())
 }
 
 /// Emit one shell over its face uses. Returns the record and whether it is a
@@ -1685,12 +1642,7 @@ fn ordered_loop_coedges_with<'a, S: EmitStore<'a>>(
                     || edge
                         .curve()
                         .and_then(|curve_id| tables.curves.get(curve_id.as_str()).copied())
-                        .is_some_and(|curve| {
-                            !matches!(
-                                curve.geometry.solved(),
-                                Some(SolvedCurveGeometry::Degenerate(_))
-                            )
-                        })
+                        .is_some_and(|curve| !is_point(curve))
             })
     });
 
@@ -1752,12 +1704,7 @@ fn ordered_loop_coedges_with<'a, S: EmitStore<'a>>(
             );
             continue;
         }
-        if matches!(
-            curve.geometry.solved(),
-            Some(SolvedCurveGeometry::Degenerate(_))
-        ) && single_vertex(edge).is_some()
-            && has_extent
-        {
+        if is_point(curve) && single_vertex(edge).is_some() && has_extent {
             s.record_point_loop_curve(curve.id.as_str());
             continue;
         }
@@ -2257,7 +2204,7 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
             (reference, None, false)
         } else if let Some(solved) = solved.filter(|solved| geometry::surface_is_supported(solved))
         {
-            let basis = geometry::emitted_basis(solved);
+            let basis = solved.unplaced();
             // A rational net states an elliptical cone exactly; STEP has no
             // analytic surface for one.
             let mut net = None;
@@ -2284,7 +2231,12 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                 s.record_elliptical_cone_net_surface(surface_id);
                 (reference, None, net.normal_reversed())
             } else {
-                let reference = geometry::surface(s.emitter(), solved)?;
+                let turned = s
+                    .tables()
+                    .turned_spheres
+                    .get(surface_id)
+                    .map(|sphere| SolvedSurfaceGeometry::Sphere(*sphere));
+                let reference = geometry::surface(s.emitter(), turned.as_ref().unwrap_or(solved))?;
                 s.push_analytic_surface(WrittenAnalyticSurface::Carrier(basis));
                 let chart = geometry::WrittenChart::of(basis);
                 let reversed_normal = chart.is_some_and(geometry::WrittenChart::reverses_normal)

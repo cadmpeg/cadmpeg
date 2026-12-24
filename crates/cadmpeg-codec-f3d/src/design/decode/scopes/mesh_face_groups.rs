@@ -1,4 +1,4 @@
-use crate::bytes::{lp_ascii_filtered_view, take_reference};
+use crate::bytes::{lp_ascii_filtered_view, take_reference, Reference};
 use crate::layout::{mesh_face_group_uuid as uuid, mesh_face_groups_scope_prefix as prefix};
 use crate::records::feature::mesh_face_groups::{registered_kind, DesignMeshFaceGroups};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -39,13 +39,22 @@ pub(super) fn decode_prefix(
         }
         let mut at = start.checked_add(prefix::LEN)?;
         if scope.kind() == DesignFeatureKind::GenerateFaceGroups {
+            let mut owners = Vec::new();
             for _ in 0..3 {
-                take_reference(bytes, &mut at)?;
+                let owner = take_reference(bytes, &mut at)?;
+                if !matches!(owner, Reference::Null) {
+                    owners.push(
+                        owner
+                            .local()
+                            .and_then(|(target, _)| u32::try_from(target).ok()),
+                    );
+                }
             }
             decoded.method_code = Some(Located {
                 value: View::u32_le_at(bytes, at)?,
                 offset: u64_from_index(at),
             });
+            decoded.bound_owners = owners;
             at = at.checked_add(4)?;
         } else {
             decoded.group_hint = Some(group_token(bytes, &mut at)?);

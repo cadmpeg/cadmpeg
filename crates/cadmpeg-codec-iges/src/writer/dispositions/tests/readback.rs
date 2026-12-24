@@ -212,7 +212,10 @@ pub(super) struct Facts {
 
 impl Facts {
     pub(super) fn of(ir: &CadIr, charged: &Charged) -> Self {
-        let geometry = cadmpeg_core::serde_erase::json::to_value(&ir.geometry).unwrap();
+        // A colour can stand in an appearance binding only.
+        let own = cadmpeg_ir::display::with_own_display(ir);
+        let geometry = &own.as_ref().unwrap_or(ir).geometry;
+        let geometry = cadmpeg_core::serde_erase::json::to_value(geometry).unwrap();
         let records = geometry_records(&geometry);
         let no_charge = Charged::default();
         let mut facts = BTreeMap::new();

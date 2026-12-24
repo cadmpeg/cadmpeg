@@ -302,10 +302,13 @@ impl Stating<'_> {
                 let angle = Angle::new(degrees.to_radians())?;
                 return Some(PatternLayout::Circular(CircularLayout {
                     axis: self.axis(*axis, *center)?,
-                    angular: run(Spacing::Span {
-                        count: Some(self.dimension("NumberPolar", *count, f64::from(*count))),
-                        span: Some(self.dimension("Angle", angle, angle.get())),
-                    }),
+                    angular: PatternRun::new(
+                        Spacing::Span {
+                            count: Some(self.dimension("NumberPolar", *count, f64::from(*count))),
+                            span: Some(self.dimension("Angle", angle, angle.get())),
+                        },
+                        Some(RunSides::One),
+                    ),
                     radial: None,
                     orientation: Some(InstanceOrientation::Follow),
                 }));
@@ -354,22 +357,18 @@ impl Stating<'_> {
             _ => Dimension::Literal(Length::new(interval.norm())?),
         };
         Some(LinearRun {
-            direction: Construction {
-                inputs: Vec::new(),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: Some(UnitVector3::normalized(interval)?),
-                resolved_in: BTreeMap::new(),
-            },
-            run: run(Spacing::Pitch {
-                count: Some(self.dimension(
-                    &format!("Number{}", read.name),
-                    read.count,
-                    f64::from(read.count),
-                )),
-                pitch: Some(pitch),
-            }),
+            direction: Construction::new(Vec::new(), Some(UnitVector3::normalized(interval)?)),
+            run: PatternRun::new(
+                Spacing::Pitch {
+                    count: Some(self.dimension(
+                        &format!("Number{}", read.name),
+                        read.count,
+                        f64::from(read.count),
+                    )),
+                    pitch: Some(pitch),
+                },
+                Some(RunSides::One),
+            ),
         })
     }
 
@@ -403,39 +402,18 @@ impl Stating<'_> {
         let inputs = if self.followed.len() == followed {
             Vec::new()
         } else {
-            let point = Construction {
-                inputs: vec![input(Relation::Coordinates, None, Some(position))],
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: Some(origin),
-                resolved_in: BTreeMap::new(),
-            };
+            let coordinates = input(Relation::Coordinates, None, Some(position));
+            let point = Construction::new(vec![coordinates], Some(origin));
             let point = InputReference::Built(Box::new(AnyConstruction::Point(point)));
             vec![
                 input(Relation::Coincident, Some(point), None),
                 input(Relation::Coordinates, None, Some(components)),
             ]
         };
-        Some(Construction {
+        let direction = UnitVector3::normalized(axis)?;
+        Some(Construction::new(
             inputs,
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved: Some(AxisValue {
-                origin,
-                direction: UnitVector3::normalized(axis)?,
-            }),
-            resolved_in: BTreeMap::new(),
-        })
-    }
-}
-
-fn run<Q>(spacing: Spacing<Q>) -> PatternRun<Q> {
-    PatternRun {
-        spacing,
-        sides: Some(RunSides::One),
-        seed: None,
-        increments: Vec::new(),
+            Some(AxisValue { origin, direction }),
+        ))
     }
 }
