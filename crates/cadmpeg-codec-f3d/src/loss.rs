@@ -1240,8 +1240,9 @@ pub(crate) enum F3dLossCode {
     FeatureProfileCutRegionsAssumed,
     /// A stored transition certifies regions with stale curve identities.
     FeatureProfileRegionIdentitiesStale,
-    /// A profile selection within a Sketch resolves to no region of the Sketch
-    /// curves and stays a native pick. The message names the reason.
+    /// A profile stays a native pick: its selection within a Sketch resolves to
+    /// no region of the Sketch curves, or the members of its profile group
+    /// outside a Sketch give no profile. The message names the reason.
     FeatureProfileRegionUnresolved,
     /// The status record of a typed profile member lists a
     /// `PROFILE_REFERENCE_LOST` record. The member contributes a region only
@@ -1472,7 +1473,7 @@ pub(crate) enum F3dLossCode {
     FeatureLoftEndConditionAssumed,
     /// A `Loft` section stays native because its selection is ambiguous across multiple loops or branches in its input state.
     FeatureLoftSectionAmbiguous,
-    /// A `Loft` section stays native because its operand does not resolve in its input state.
+    /// A `Loft` section stays native because its operand does not resolve in its input state, or because the document does not store that state.
     FeatureLoftSectionUnresolved,
     /// A `Loft` terminal point section stays native or has no resolved position in its input state.
     FeatureLoftPointUnresolved,

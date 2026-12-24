@@ -5287,12 +5287,24 @@ An `Extrude` whose profile is a native pick outside a `Sketch` records the same 
 - The recipes of members of its profile group name faces of the current model, and no face of the preceding state.
 - The stored states before the `Extrude` do not hold one entity for each face that the members of its profile group select.
 - The members of its profile group select `Sketch` curves or other entities that form no profile.
+- The members of its profile group select edges by a recipe, or whole bodies.
 - No profile is read from the selection of a member of its profile group.
 - The regions of several operands of one `Sketch` do not resolve to one selection.
 - The selection of its operand in a placed `Sketch` gives no profile.
 - The `Sketch` of its operand has no placement.
 
 The other losses of such a profile are `feature.extrude-profile-sketch-absent`, `feature.extrude-profile-group-native`, `feature.extrude-profile-face-set-disputed`, `feature.extrude-profile-face-search-capped`, `feature.extrude-profile-face-curved`, `feature.extrude-sketch-text-skipped`, and `feature.pick-state-unstored`. Each names the feature.
+
+A `Sweep` with one profile group records `feature.profile-region-unresolved` for each of these causes in a member of the group:
+
+- The recipe of the member selects no one face, or it selects edges.
+- The member selects a whole body.
+- The member names a `Sketch` that the Design stream does not register, or it is one of several `Sketch` operands of the `Sweep`.
+- No profile is read from the selection of the member.
+
+The `Sweep` records the loss also when the `Sketch` of its operand has no placement.
+
+A `Loft` section whose pick outside a `Sketch` names no entity records `feature.loft-section-unresolved` when the document does not store the input state of the `Loft`.
 
 ### 3.2 Materials
 
