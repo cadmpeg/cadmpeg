@@ -60,7 +60,7 @@ pub(super) fn exact_assembly_alignment(
             records,
             scope,
             parameter_owners,
-            &std::collections::HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
         )
     })
 }

@@ -9,14 +9,15 @@ use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::Sense;
 
-use super::{face_sides, rational_line, LoopSpan, Slope, UnitArc};
+use super::{face_sides, rational_line, turn_arc, LoopSpan, Slope};
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 
 /// Bound on the distance of an image angle from the parameter line.
 const ON_LINE: f64 = 1.0e-9;
 
 /// The angle of the point at arc parameter `parameter`.
-fn angle(arc: &UnitArc, parameter: f64) -> f64 {
-    let [start, end] = arc.span(parameter).expect("a parameter on the arc");
+fn angle(arc: &RationalArc, parameter: f64) -> f64 {
+    let [start, end] = arc.span_at(parameter);
     let sweep = end - start;
     let fraction = (parameter - start) / sweep;
     let half = (2.0 * fraction - 1.0) * (0.25 * sweep).tan();
@@ -25,8 +26,8 @@ fn angle(arc: &UnitArc, parameter: f64) -> f64 {
 
 #[test]
 fn the_image_of_a_parameter_line_of_whole_slope_stays_on_the_line() {
-    let u_arc = UnitArc::new([0.0, 2.5]).expect("a u arc");
-    let v_arc = UnitArc::new([-FRAC_PI_2, FRAC_PI_2]).expect("a v arc");
+    let u_arc = turn_arc([0.0, 2.5]).expect("a u arc");
+    let v_arc = turn_arc([-FRAC_PI_2, FRAC_PI_2]).expect("a v arc");
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
         .expect("an evaluation context");
@@ -66,8 +67,8 @@ fn the_image_of_a_parameter_line_of_whole_slope_stays_on_the_line() {
 
 #[test]
 fn the_image_of_a_parameter_line_meets_the_line_parameter_at_its_knots_and_piece_middles() {
-    let u_arc = UnitArc::new([0.0, 2.5]).expect("a u arc");
-    let v_arc = UnitArc::new([-FRAC_PI_2, FRAC_PI_2]).expect("a v arc");
+    let u_arc = turn_arc([0.0, 2.5]).expect("a u arc");
+    let v_arc = turn_arc([-FRAC_PI_2, FRAC_PI_2]).expect("a v arc");
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
         .expect("an evaluation context");

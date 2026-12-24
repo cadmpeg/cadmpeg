@@ -3328,10 +3328,12 @@ polycurve parameter interval. Each segment is endpoint-clamped. Segments of
 lower degree are elevated to the maximum segment degree. At each join, the last
 control point of the accumulated curve and the first control point of the next
 segment move to their midpoint, and a join of two distinct points emits the
-`curve.polycurve-join-gap` warning. The first control point of the next segment
-is then omitted. The appended knots are translated by the difference between the
-accumulated end parameter and the next segment start parameter. The internal
-join has `degree` equal knots. The result has this identity:
+`curve.polycurve-join-gap` warning. Two points are distinct when their distance
+is more than the rounding of the weighted coordinates. The first control point
+of the next segment is then omitted. The appended knots are translated by the
+difference between the accumulated end parameter and the next segment start
+parameter. The internal join has `degree` equal knots. The result has this
+identity:
 
 ```text
 knot count = control-point count + degree + 1
@@ -3915,22 +3917,30 @@ an `i32` flag. Both intervals are increasing. A nonzero proxy-reversal flag
 reverses the proxy curve before the edge domain is assigned.
 
 The semantic writer writes an open edge of a face that states no parameter
-range over the range that its vertices fix on its curve. A wire edge is not
-ranged by this rule: it is written as a curve object (§12) over its curve's
-own range. Each vertex inverts onto the
+range over the range that its vertices fix on its curve. A closed edge of a
+face that states no parameter range is written over one full turn of its
+circle or ellipse from its vertex, or over the whole of another curve or a
+trimmed curve whose two ends lie at its vertex. A wire edge is not ranged by this rule: it is
+written as a curve object (§12) over its curve's own range. A placed curve
+has the kind of the curve that it places. Each vertex inverts onto the
 curve within the edge's coincidence allowance: the largest of the
 coincidence tolerance, the document linear tolerance, and the tolerances of
-the edge, its two vertices and the cache fit of its curve. An edge that runs
-against its line or aperiodic NURBS curve is written with its ends exchanged
-and its uses reversed, where no trim or use curve fixes its direction. Where
-the curve passes a vertex on two arcs, the edge takes the shortest arc that
-the writer can state: one that passes neither vertex between its ends and
-that runs in the curve's direction, unless the curve is an aperiodic NURBS
-curve whose direction no trim or use curve fixes
-(`writer.edge-range-assumed`). A circle or ellipse edge whose end lies at or
-before its start on the curve runs across the seam. A line, circle or ellipse
-edge whose vertex lies beyond the allowance is ranged between the vertices'
-feet on the curve and is charged `export:record.invalid`. On any other
+the edge, its two vertices and the cache fit of its curve. A trimmed curve
+does not repeat, whatever curve it is trimmed from. An edge that runs
+against a curve that does not repeat is written with its ends exchanged and
+its uses reversed, where no trim or use curve fixes its direction. Where the
+curve passes a vertex on two arcs, the edge takes the shortest arc that the
+writer can state: one that passes neither vertex between its ends and that
+runs in the curve's direction, unless the curve does not repeat and no trim
+or use curve fixes the direction of the edge (`writer.edge-range-assumed`).
+An edge with exchanged ends on a closed curve does not pass the closing
+point, and has the same loss. A circle or ellipse edge starts within the
+first turn, and one whose end lies at or before its start on the curve runs
+across the seam. An edge on a periodic NURBS curve whose end lies before its
+start runs across the seam. An edge on a line, a circle, an ellipse, a
+parabola or a hyperbola whose vertex lies beyond the allowance is ranged
+between the vertices' feet on the curve, the nearer end of a trimmed curve
+for a foot past it, and is charged `export:record.invalid`. On any other
 ranged edge, a vertex farther from the end of the range than the largest of
 the coincidence tolerance, the document linear tolerance, the edge's
 tolerance, its own tolerance and the cache fit of the curve has its
@@ -3940,13 +3950,9 @@ vertex of such an edge that lies farther from the end of the range than
 the reach of its endpoint check, the larger of its own tolerance and the
 edge's tolerance (the document linear tolerance where the edge states none,
 and at least 10⁻¹⁰), to that distance. Both raises are charged
-`geometry.vertex-tolerance-widened`. A parabola or hyperbola edge takes a
-range only where both vertices invert within the allowance and its end lies
-after its start on the curve. An edge keeps no range where no range
-follows from its curve and vertices, where its vertices fix a range against
-the direction of a curve that is not a line, a circle or an ellipse, or an
-aperiodic NURBS curve, or where a trim or use curve fixes its direction
-against its line or aperiodic NURBS curve. Such an edge leaves out the
+`geometry.vertex-tolerance-widened`. An edge keeps no range where no range
+follows from its curve and vertices, or where a trim or use curve fixes its
+direction against a curve that does not repeat. Such an edge leaves out the
 faces that use it. A face that uses a ranged edge is written where each trim
 that the writer writes for it from a pcurve lies within the trim tolerance
 of its edge curve and of its coedge's vertices: the largest of the face,

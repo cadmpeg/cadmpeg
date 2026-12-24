@@ -102,3 +102,36 @@ fn legacy_selector_requires_browser_node_type_repeated_epoch_and_separator() {
     );
     assert!(parse(&bytes, paired_at).is_none());
 }
+
+#[test]
+fn a_selector_context_guid_has_36_code_units_or_braces_around_them() {
+    /// The header, the zero run, the nested reference and the u32 one.
+    const GUIDS_AT: usize = 11 + 14 + 11 + 4;
+    const GUID_LEN: usize = 4 + 36 * 2;
+    for (asset, context, reads) in [
+        (ASSET.to_owned(), format!("{{{CONTEXT}}}"), true),
+        (ASSET.to_owned(), format!("{CONTEXT}0"), false),
+        (format!("{ASSET}0"), CONTEXT.to_owned(), false),
+        (format!("{{{ASSET}}}"), CONTEXT.to_owned(), false),
+    ] {
+        let (mut bytes, paired_at) = legacy_selector(
+            &[0, 0],
+            crate::records::presentation::BROWSER_NODE_TYPE_GUID,
+            48,
+        );
+        let mut guids = Vec::new();
+        lp_utf16(&mut guids, &asset);
+        lp_utf16(&mut guids, &context);
+        let paired_at = paired_at + guids.len() - 2 * GUID_LEN;
+        bytes.splice(GUIDS_AT..GUIDS_AT + 2 * GUID_LEN, guids);
+        let selector = parse(&bytes, paired_at);
+        assert_eq!(selector.is_some(), reads, "{asset} {context}");
+        if let Some(CombineExternalSelector::Legacy(identity)) = selector {
+            assert_eq!(identity.selector_context_id.as_str(), CONTEXT);
+            assert_eq!(
+                usize::try_from(identity.selector_context_id_offset).unwrap(),
+                GUIDS_AT + GUID_LEN + 4 + 2
+            );
+        }
+    }
+}

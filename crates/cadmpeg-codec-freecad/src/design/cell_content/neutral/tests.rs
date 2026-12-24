@@ -5,11 +5,11 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::{evaluate, Value as Evaluated};
 use cadmpeg_ir::design::expr as ir;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::super::formula::{parse, Kind, Path, Python, Scope, Value};
-use super::{text, unquantified};
+use super::text;
 
 const TOLERANCE: f64 = 1e-12;
 
@@ -282,36 +282,4 @@ fn a_text_longer_than_the_limit_is_not_stated() {
     let nested = |depth: usize| format!("{}num{}", "cbrt(".repeat(depth), ")".repeat(depth));
     assert!(neutral(&nested(2)).is_some());
     assert_eq!(neutral(&nested(12)), None);
-}
-
-#[test]
-fn a_target_with_no_quantity_takes_a_value_of_its_kind() {
-    let assigned = |formula: &str, kind: Kind, python: Python, target: Option<&ValueKind>| {
-        unquantified(&tree(formula), kind, || python, target)
-            .map(|tree| ir::print(&tree).unwrap().text)
-    };
-    let real = Kind::Quantity(Quantity::REAL);
-    let (boolean, integer) = (ValueKind::Boolean, ValueKind::Integer);
-    assert_eq!(
-        assigned("cnt", real, Python::Int, Some(&boolean)).as_deref(),
-        Some("$0 != 0")
-    );
-    assert_eq!(
-        assigned("flag", Kind::Boolean, Python::Int, Some(&boolean)).as_deref(),
-        Some("$0")
-    );
-    assert_eq!(
-        assigned("cnt + 1", real, Python::Int, Some(&integer)).as_deref(),
-        Some("$0 + 1")
-    );
-    // The rule that makes an integer of another number is not established.
-    assert_eq!(
-        assigned("num", real, Python::Unsettled, Some(&integer)),
-        None
-    );
-    assert_eq!(
-        assigned("txt", Kind::Text, Python::Object, None).as_deref(),
-        Some("$0")
-    );
-    assert_eq!(assigned("num", real, Python::Unsettled, None), None);
 }

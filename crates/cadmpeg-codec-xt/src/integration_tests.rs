@@ -566,6 +566,20 @@ fn written_support_lanes_decode_as_the_intersection_pcurves() {
     }
 }
 
+/// The distance that 1e-6 radian makes on the swept sheet, and rounding.
+const ON_EDGE: f64 = 1.1e-5;
+
+#[test]
+fn the_edges_of_a_revolution_stay_on_its_written_spline() {
+    use cadmpeg_test_support::swept::RevolvedSheet;
+
+    for sheet in [RevolvedSheet::CYLINDER, RevolvedSheet::CONE] {
+        let decoded = decode(&written_file(&sheet.model())).unwrap();
+        let gap = sheet.boundary_gap(decoded.ir());
+        assert!(gap < ON_EDGE, "{sheet:?}: {gap}");
+    }
+}
+
 #[test]
 fn acorn_shell_vertex_keeps_only_shell_owned_vertices() {
     let file = transmit_file(

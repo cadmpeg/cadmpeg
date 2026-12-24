@@ -3,16 +3,12 @@
 //! comparisons, conditionals, and functions, each with the quantity its
 //! operands and its result take.
 
-use cadmpeg_ir::bounds::MAX_EXPRESSION_DEPTH;
-use cadmpeg_ir::design::dimension::ParameterRef;
-use cadmpeg_ir::design::expr as ir;
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::design::expr::format_number;
+use cadmpeg_ir::design::units::Quantity;
 
 use super::formula::{
-    numeric, power, scaled, unit_kind, Argument, Comparison, Kind, Node, Operator, Path, Python,
-    Scope,
+    numeric, power, scaled, unit_kind, Argument, Comparison, Kind, Node, Operator, Path, Scope,
 };
-use crate::design::v11::parameters::neutral_text;
 
 /// The longest neutral text, in bytes. An identity repeats its operand, so
 /// nested calls can multiply the length of the formula.
@@ -97,29 +93,6 @@ pub(crate) fn text(
     Some(Writer { scope, reference }.node(node)?.text)
 }
 
-/// The tree whose value `FreeCAD` assigns where its formula gives the value
-/// of `tree`, of kind `stated`, to a target that takes no quantity: a cell or
-/// a target of kind `Boolean` or `Text`, with a number other than 0 as true,
-/// and an integer target of a formula whose Python type `python` is `int`.
-pub(crate) fn unquantified(
-    tree: &ir::Node<ParameterRef>,
-    stated: Kind,
-    python: impl FnOnce() -> Python,
-    target: Option<&ValueKind>,
-) -> Option<ir::Node<ParameterRef>> {
-    match (stated, target) {
-        (Kind::Boolean, None | Some(ValueKind::Boolean))
-        | (Kind::Text, None | Some(ValueKind::Text)) => Some(tree.clone()),
-        (REAL, Some(ValueKind::Integer)) if python() == Python::Int => Some(tree.clone()),
-        (REAL, Some(ValueKind::Boolean)) => {
-            let zero = ir::parse("0", &[], &[]).ok()?;
-            let tree = ir::Node::binary(ir::BinaryOp::NotEqual, tree.clone(), zero);
-            (tree.depth() <= MAX_EXPRESSION_DEPTH).then_some(tree)
-        }
-        _ => None,
-    }
-}
-
 /// 1 in `FreeCAD`'s internal unit of a quantity other than a dimensionless
 /// one: a product of millimetres, kilograms, degrees, and seconds.
 fn internal(quantity: Quantity) -> Option<String> {
@@ -153,9 +126,14 @@ struct Writer<'w> {
 impl Writer<'_> {
     fn node(&mut self, node: &Node<'_>) -> Option<Stated> {
         match node {
-            Node::Number { unit, .. } => {
-                let kind = unit.as_ref().map_or(REAL, unit_kind);
-                Stated::atom(neutral_text(node, self.reference)?, kind)
+            Node::Number { text, unit } => {
+                let number = format_number(text.replace(',', ".").parse().ok()?).ok()?;
+                match unit {
+                    None => Stated::atom(number, REAL),
+                    Some(unit) => {
+                        Stated::atom(format!("{number}[{}]", unit.spelling()?), unit_kind(unit))
+                    }
+                }
             }
             Node::Unit(unit) => Stated::atom(format!("1[{}]", unit.spelling()?), unit_kind(unit)),
             Node::Constant {
@@ -172,10 +150,18 @@ impl Writer<'_> {
                     }
                 }
             }
-            Node::Constant { unit, .. } => {
-                let kind = unit.as_ref().map_or(REAL, unit_kind);
-                Stated::atom(neutral_text(node, self.reference)?, kind)
-            }
+            Node::Constant {
+                name: name @ ("pi" | "e"),
+                unit,
+                ..
+            } => match unit {
+                None => Stated::atom((*name).to_owned(), REAL),
+                Some(unit) => Stated::atom(
+                    format!("({name} * 1[{}])", unit.spelling()?),
+                    unit_kind(unit),
+                ),
+            },
+            Node::Constant { .. } => None,
             Node::Text(quoted) => {
                 let inner = quoted.strip_prefix("<<")?.strip_suffix(">>")?;
                 if inner.contains('\\') {
