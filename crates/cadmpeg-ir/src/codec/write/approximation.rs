@@ -1614,7 +1614,7 @@ fn sample_curve_with_limit(
             owner,
         );
     }
-    if let Some(exact) = spline_through_plane(index, procedural.definition(), range, evaluation)
+    if let Some(exact) = spline_through_plane(index, procedural.definition(), range)
         .or_else(|| isocurve_of_spline_surface(index, procedural.definition(), evaluation))
         .or_else(|| isocurve_of_linear_sweep(index, procedural.definition()))
     {
@@ -1664,7 +1664,6 @@ fn spline_through_plane(
     index: &ModelIndex<'_>,
     definition: &ProceduralCurveDefinition,
     range: [f64; 2],
-    evaluation: &FitEvaluation<'_>,
 ) -> Option<NurbsCurve> {
     let ProceduralCurveDefinition::SurfaceCurve {
         family:
@@ -1681,14 +1680,10 @@ fn spline_through_plane(
     if other.surface.is_some() || other.pcurve.is_some() {
         return None;
     }
-    let surface = side.surface.as_ref()?;
-    let carrier = index.surfaces(surface.as_str(), StandardIndex)?;
-    if !matches!(
-        carrier.geometry.solved(),
-        Some(SolvedSurfaceGeometry::Plane(_))
-    ) {
+    let carrier = index.surfaces(side.surface.as_ref()?.as_str(), StandardIndex)?;
+    let Some(SolvedSurfaceGeometry::Plane(plane)) = carrier.geometry.solved() else {
         return None;
-    }
+    };
     let PcurveGeometry::Nurbs { nurbs } = &side.pcurve.as_ref()?.geometry else {
         return None;
     };
@@ -1696,40 +1691,7 @@ fn spline_through_plane(
     if knots.first() != Some(&range[0]) || knots.last() != Some(&range[1]) {
         return None;
     }
-    let on_plane = |u: f64, v: f64| {
-        keep_refusal(
-            &evaluation.refusal,
-            evaluation
-                .admission()
-                .within_work_slice(&evaluation.work, |admission| {
-                    model_surface_point_by_id(admission, index, surface, u, v)
-                }),
-        )
-        .map(crate::units::FinitePoint3::get)
-    };
-    let origin = on_plane(0.0, 0.0)?;
-    let along_u = on_plane(1.0, 0.0)?;
-    let along_v = on_plane(0.0, 1.0)?;
-    let points = nurbs
-        .pole_rows()
-        .raw_points()
-        .into_iter()
-        .map(|pole| {
-            Point3::new(
-                origin.x + (along_u.x - origin.x) * pole.u + (along_v.x - origin.x) * pole.v,
-                origin.y + (along_u.y - origin.y) * pole.u + (along_v.y - origin.y) * pole.v,
-                origin.z + (along_u.z - origin.z) * pole.u + (along_v.z - origin.z) * pole.v,
-            )
-        })
-        .collect();
-    NurbsCurve::from_lanes(
-        nurbs.degree(),
-        knots.to_vec(),
-        points,
-        nurbs.pole_rows().weights(),
-        nurbs.periodic(),
-    )
-    .ok()
+    nurbs.lift(|uv| plane.point(uv)).ok()
 }
 
 /// The parameters inside `range` where the parameter-space spline of a surface curve has only

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::eval::analytic_surface_parameters;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, EllipseCurve};
 use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::math::Vector3;
@@ -19,7 +20,7 @@ use super::loop_winding::{
     arcs_to_turn, sample_curve_uv, Flip, LoopEdge, RevolutionChart, DOCUMENT_WINDING, ROW_WINDING,
 };
 use super::{
-    analytic_surface_uv, ordered_range, rational_pcurve_arc, standard_analytic_curve_angle,
+    ordered_range, rational_pcurve_arc, standard_analytic_curve_angle,
     standard_circle_axis_from_carrier, unwrap_angle, witness_arc_end, CadIr, CurveGeometry,
     CurveId, DecodeContext, HashMap, Point3, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceGeometry, SurfaceId, ANALYTIC_CURVE_ENDPOINT_TOLERANCE, CYLINDER_PLANE_CONIC_TOLERANCE,
@@ -1442,11 +1443,11 @@ fn rebuild_flipped_planar_circle_pcurve(
     {
         return None;
     }
-    let center_uv = analytic_surface_uv(surface, center)?;
+    let center_uv = analytic_surface_parameters(surface, center)?;
     let p_lo = circle_point_at(circle, ordered[0]);
     let p_mid = circle_point_at(circle, 0.5 * (ordered[0] + ordered[1]));
-    let lo_uv = analytic_surface_uv(surface, p_lo)?;
-    let mid_uv = analytic_surface_uv(surface, p_mid)?;
+    let lo_uv = analytic_surface_parameters(surface, p_lo)?;
+    let mid_uv = analytic_surface_parameters(surface, p_mid)?;
     let a0 = (lo_uv.v - center_uv.v).atan2(lo_uv.u - center_uv.u);
     let a_mid = unwrap_angle((mid_uv.v - center_uv.v).atan2(mid_uv.u - center_uv.u), a0);
     let sweep = ordered[1] - ordered[0];

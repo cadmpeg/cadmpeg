@@ -21,9 +21,9 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use super::graph::body_groups::B5BodyGroup;
 use super::graph::{
-    bounded_occurrence_range, edge_pcurve_parameters, loop_chain_closes, pcurve_nurbs_knots,
-    pcurve_parameter_domain, B5ExtrusionDirectrix, B5ExtrusionSurface, B5Graph, B5OffsetSurface,
-    B5Pcurve, B5PcurveParameterization, B5SupportedSurface, B5Surface,
+    bounded_occurrence_range, edge_pcurve_parameters, loop_chain_closes, pcurve_parameter_domain,
+    B5ExtrusionDirectrix, B5ExtrusionSurface, B5Graph, B5OffsetSurface, B5Pcurve,
+    B5PcurveParameterization, B5SupportedSurface, B5Surface,
 };
 
 mod edges;
@@ -598,31 +598,14 @@ fn build_plan(
                     edge_ids.insert(edge_id);
                     continue;
                 };
-                let knots = pcurve_nurbs_knots(pcurve)?;
-                let knots = knots.into_iter().map(FiniteReal::get).collect::<Vec<_>>();
                 let surface = graph.surfaces.get(&loop_.surface)?;
                 let cylinder_reparameterized = matches!(surface, B5Surface::Cylinder { .. });
-                let points = pcurve
-                    .control_points
-                    .iter()
-                    .map(|point| {
-                        neutral_pcurve_point(
-                            point.get(),
-                            surface,
-                            graph.rolling_ball_width(loop_.surface),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                let weights = pcurve.weights.as_ref().map(|weights| {
-                    weights
-                        .iter()
-                        .copied()
-                        .map(PositiveReal::get)
-                        .collect::<Vec<_>>()
-                });
+                let width = graph.rolling_ball_width(loop_.surface);
                 let geometry = PcurveGeometry::Nurbs {
                     nurbs: crate::nurbs::note_refusal(
-                        PcurveNurbs::from_lanes(pcurve.degree, knots, points, weights, false),
+                        pcurves::record_spline(pcurve, |uv| {
+                            neutral_pcurve_point(uv, surface, width)
+                        })?,
                         refusal,
                         format_args!("b5 object-stream pcurve record #{}", pcurve.object_id),
                     )?,
