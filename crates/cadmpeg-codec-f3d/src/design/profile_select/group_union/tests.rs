@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::design::geometry::ProfileGeometryWork;
+use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -46,6 +47,16 @@ fn first_region_that_is_the_union_of_its_further_regions_adds_no_region() {
     let halves = regions[1..].to_vec();
     assert_eq!(remove_union_first_region(&mut regions, 0, 1), Some(disc));
     assert_eq!(regions, halves);
+}
+
+/// The first region can state in one piece an edge that the further regions
+/// divide.
+#[test]
+fn a_first_region_with_an_undivided_edge_is_the_union_of_its_further_regions() {
+    let mut regions = divided_disc();
+    regions[0] = region(vec![edge("circle", [PI, 3.0 * PI], false)]);
+    let disc = regions[0].clone();
+    assert_eq!(remove_union_first_region(&mut regions, 0, 1), Some(disc));
 }
 
 #[test]

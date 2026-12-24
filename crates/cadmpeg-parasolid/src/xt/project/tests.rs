@@ -411,6 +411,42 @@ fn a_full_turn_circle_range_rounded_past_two_pi_keeps_its_phase() {
 }
 
 #[test]
+fn an_arc_range_rounded_below_zero_starts_at_zero() {
+    with_decode_context(|geometry_ctx| {
+        let curve = CurveId::mint("test:model:entity#synthetic:curve").expect("identity grammar");
+        let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                6.0,
+            )
+            .expect("circle"),
+        ));
+        let budget = GeometryWorkBudget::from_context(geometry_ctx, 1024);
+        let oriented = orient_edge_range_for_geometry_with_budget(
+            &EdgeGeometryRange {
+                geometry: &geometry,
+                curve: &curve,
+                range: [-1.0e-17, std::f64::consts::FRAC_PI_2],
+                start_position: Point3::new(6.0, 0.0, 0.0),
+                start_tolerance: None,
+                end_position: Point3::new(0.0, 6.0, 0.0),
+                end_tolerance: None,
+                edge_tolerance: None,
+                cache_fit_tolerance: None,
+                document_tolerance: 1.0e-6,
+                procedural_curve: false,
+            },
+            &mut CurvePointCache::default(),
+            &budget,
+        )
+        .expect("a circle evaluates");
+        assert_eq!(oriented, Some(([0.0, std::f64::consts::FRAC_PI_2], false)));
+    });
+}
+
+#[test]
 fn a_body_of_loopless_faces_on_closed_surfaces_is_a_solid() {
     let (vertices, triangles) = crate::test_support::mesh::tetrahedron();
     let mut ir = crate::test_support::mesh::mesh_body(vertices.clone(), triangles);

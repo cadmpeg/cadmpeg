@@ -314,14 +314,7 @@ mod tests {
                 .map(|(point, position)| AsmHistoricalPoint { point, position })
                 .to_vec()
                 .into(),
-            edge_samples: vec![AsmHistoricalEdgeSample {
-                edge: 1,
-                interior,
-                tangent: None,
-                bounds: None,
-                carrier: None,
-            }]
-            .into(),
+            edge_samples: vec![AsmHistoricalEdgeSample::compact(1, interior, None)].into(),
             edge_curves: vec![AsmHistoricalOptionalCarrierBinding {
                 entity: 1,
                 carrier: Some(6),

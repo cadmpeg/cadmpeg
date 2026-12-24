@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::records::{DesignRecords, MemberKey};
 use crate::attributes::AttributeValue;
 use crate::design::container::Container;
-use crate::design::edit::unit_factor;
 use crate::design::feature::FeatureOperation;
 use crate::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
@@ -283,9 +282,9 @@ fn check_kind(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
         );
         return;
     };
-    match unit_factor(unit) {
-        Ok((_, quantity)) if quantity == kind => {}
-        Ok((_, quantity)) => super::error(
+    match unit.canonical() {
+        Some((_, quantity)) if quantity == kind => {}
+        Some((_, quantity)) => super::error(
             findings,
             id,
             crate::rule!(
@@ -293,7 +292,7 @@ fn check_kind(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
                 "parameter's unit has the quantity {quantity:?}, not its kind's {kind:?}"
             ),
         ),
-        Err(_) => super::error(
+        None => super::error(
             findings,
             id,
             crate::rule!(

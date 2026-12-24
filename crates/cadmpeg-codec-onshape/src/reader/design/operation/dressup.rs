@@ -656,8 +656,8 @@ pub(super) fn hole(
     if source.flag("isTapped")? && !tapped {
         return Err("isTapped selects a thread with no readable standard".into());
     }
-    let versioned = source.flag("isV2")? || source.peek_tag("holeVersion") == Some("V3");
-    if versioned {
+    source.flag("isV2")?;
+    if features::versioned_hole(source.record) {
         source.usage.account(&["holeVersion"]);
         for key in [
             "isMultiple",
@@ -679,25 +679,7 @@ pub(super) fn hole(
         {
             if let Some(key) = row["parameterId"].as_str() {
                 if key.ends_with("V3")
-                    || (key.ends_with("V2")
-                        && !matches!(
-                            key,
-                            "isV2"
-                                | "styleV2"
-                                | "endStyleV2"
-                                | "holeDiameterV2"
-                                | "tapDrillDiameterV2"
-                                | "majorDiameterV2"
-                                | "cBoreDiameterV2"
-                                | "cBoreDepthV2"
-                                | "cSinkDiameterV2"
-                                | "cSinkAngleV2"
-                                | "holeDepthV2"
-                                | "tipAngleV2"
-                                | "depthToTipV2"
-                                | "tappedDepthV2"
-                                | "isTappedThroughV2"
-                        ))
+                    || (key.ends_with("V2") && key != "isV2" && !features::versioned_hole_row(key))
                 {
                     return Err(Refusal::form(format!(
                         "versioned hole row {key} changes the V2 definition"

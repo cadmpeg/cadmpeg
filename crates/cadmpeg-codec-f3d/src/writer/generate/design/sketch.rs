@@ -52,6 +52,8 @@ const MM_PER_CM: f64 = 10.0;
 const FULL_TURN: f64 = std::f64::consts::TAU;
 /// Why a sketch whose plane is parallel to no origin plane is not written.
 const TILTED: &str = "lies on a plane tilted from every origin plane";
+/// Why a point loses the role it holds in a curve.
+const OFF_ROLE: &str = "the point lies off that place of the curve, so the curve does not use it";
 /// The expression of a construction plane's `ExtraOffset` parameter (f3d.md
 /// §3.1, "Offset parameters").
 const EXTRA_OFFSET: &str = "0.00 mm";
@@ -896,6 +898,14 @@ impl Notes {
     }
 }
 
+/// A written point that holds `role` in a curve of its sketch.
+struct RolePoint<'a> {
+    role: &'a DefiningRole,
+    entity: &'a SketchEntityId,
+    /// The index of the point among the planned points.
+    point: usize,
+}
+
 /// The names that `sketch` states, in the order the writer tries them for
 /// its one display name: the name of the sketch feature that is `feature`,
 /// unless the sketch is `kept` inside it, then the sketch's own name. The
@@ -977,11 +987,20 @@ impl<'a> PlannedSketch<'a> {
         let tolerance = target.tolerances.linear.get().max(MIN_LINEAR_TOLERANCE);
         let origin = frame.origin[0].hypot(frame.origin[1]) <= tolerance;
         let mut written = HashMap::<&SketchEntityId, Entity>::new();
+        let mut role_points = HashMap::<&SketchEntityId, Vec<RolePoint<'_>>>::new();
         for entity in &entities {
             if let Some(PlanarCurve::Point(point)) = written_curve(entity) {
                 let point = point.get();
-                written.insert(&entity.id, Entity::Point(planned.points.len()));
+                let index = planned.points.len();
+                written.insert(&entity.id, Entity::Point(index));
                 planned.points.push(frame.point(point.u, point.v));
+                for role in &entity.roles {
+                    role_points.entry(&role.of).or_default().push(RolePoint {
+                        role: &role.role,
+                        entity: &entity.id,
+                        point: index,
+                    });
+                }
             }
         }
         for entity in &entities {
@@ -994,16 +1013,19 @@ impl<'a> PlannedSketch<'a> {
             }
             match curve {
                 Some(PlanarCurve::Point(_)) => {}
-                Some(curve) => match planned.curve(curve, &entity.id, &entities, &written, frame) {
-                    Ok(geometry) => {
-                        written.insert(&entity.id, Entity::Curve(planned.curves.len()));
-                        planned.curves.push(PlannedCurve {
-                            geometry,
-                            construction: entity.construction == Some(true),
-                        });
+                Some(curve) => {
+                    let held = role_points.get(&entity.id).map_or(&[][..], Vec::as_slice);
+                    match planned.curve(curve, &entity.id, held, tolerance, frame, notes) {
+                        Ok(geometry) => {
+                            written.insert(&entity.id, Entity::Curve(planned.curves.len()));
+                            planned.curves.push(PlannedCurve {
+                                geometry,
+                                construction: entity.construction == Some(true),
+                            });
+                        }
+                        Err(reason) => notes.omit(entity.id.to_string(), reason),
                     }
-                    Err(reason) => notes.omit(entity.id.to_string(), reason),
-                },
+                }
                 None => {
                     notes.omit(
                         entity.id.to_string(),
@@ -1169,34 +1191,31 @@ impl<'a> PlannedSketch<'a> {
     }
 
     /// The geometry of `curve`, with the points that bound it: the written
-    /// points whose roles name it, else points added at its ends.
+    /// points that hold its roles where they lie within `tolerance` mm of its
+    /// ends and center, else points added there. Fusion states a curve and
+    /// the points that bound it apart, so they must agree.
     fn curve(
         &mut self,
         curve: &PlanarCurve,
         id: &SketchEntityId,
-        entities: &[&SketchEntity<Planar>],
-        written: &HashMap<&SketchEntityId, Entity>,
+        held: &[RolePoint<'_>],
+        tolerance: f64,
         frame: Frame,
+        notes: &mut Notes,
     ) -> Result<CurveGeometry, &'static str> {
-        let role_point = |role: DefiningRole| {
-            entities.iter().find_map(|entity| {
-                entity
-                    .roles
-                    .iter()
-                    .any(|r| &r.of == id && r.role == role)
-                    .then(|| written.get(&entity.id))
-                    .flatten()
-                    .and_then(|entity| match entity {
-                        Entity::Point(point) => Some(*point),
-                        Entity::Curve(_) | Entity::Origin => None,
-                    })
-            })
-        };
         let mut point = |role: DefiningRole, at: [f64; 2]| {
-            role_point(role).unwrap_or_else(|| {
-                self.points.push(at);
-                self.points.len() - 1
-            })
+            for holder in held.iter().filter(|holder| *holder.role == role) {
+                let [u, v] = self.points[holder.point];
+                if (u - at[0]).hypot(v - at[1]) * MM_PER_CM <= tolerance {
+                    return holder.point;
+                }
+                notes.omit(
+                    format!("{}'s role as the {role:?} of {id}", holder.entity),
+                    OFF_ROLE,
+                );
+            }
+            self.points.push(at);
+            self.points.len() - 1
         };
         match curve {
             PlanarCurve::Line { start, end } => {

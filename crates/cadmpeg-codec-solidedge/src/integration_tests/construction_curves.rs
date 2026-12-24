@@ -220,6 +220,7 @@ fn decoded(parts: &Parts) -> DecodeResult {
     let bytes = document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ]);
     SolidEdgeCodec

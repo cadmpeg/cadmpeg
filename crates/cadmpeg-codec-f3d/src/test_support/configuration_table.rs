@@ -286,13 +286,13 @@ pub(crate) fn rows(ir: &cadmpeg_ir::CadIr) -> Vec<crate::design::configurations:
         &crate::design::parameters::Inputs {
             parameters: &native.design_parameters,
             owners: &native.design_parameter_owners,
+            companions: &native.design_parameter_companions,
             scopes,
             ordinals: ordinals.clone(),
             ..Default::default()
         },
         &mut Vec::new(),
-    )
-    .unwrap();
+    );
     let features = crate::design::features::read(
         scopes,
         &ordinals,
@@ -463,6 +463,7 @@ impl Natives {
             &crate::design::parameters::Inputs {
                 parameters: &native.design_parameters,
                 owners: &native.design_parameter_owners,
+                companions: &native.design_parameter_companions,
                 scopes: &native.design_parameter_scopes,
                 ordinals: crate::design::features::ordinals(
                     &native.design_parameter_scopes,
@@ -472,8 +473,7 @@ impl Natives {
                 presentation_frames: &native.design_dimension_presentation_frames,
             },
             &mut Vec::new(),
-        )
-        .unwrap();
+        );
         let mut ir = cadmpeg_ir::CadIr::empty();
         let archive = super::zip_fixture::f3d_with_configurations(
             &super::smbh_geometry_fixture::synthetic_geometry_smbh(),

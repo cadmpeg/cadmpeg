@@ -157,7 +157,7 @@ fn loops_meet(left: &[LoopCurve], right: &[LoopCurve]) -> bool {
 /// Whether two oriented curves share a point within the kernel linear
 /// tolerance. Coincident circles and collinear overlapping lines meet.
 fn curves_meet(left: LoopCurve, right: LoopCurve) -> bool {
-    let mut candidates = vec![left.ends().0, left.ends().1, right.ends().0, right.ends().1];
+    let mut candidates = [left.ends(), right.ends()].concat();
     match (left, right) {
         (LoopCurve::Line { start: a, end: b }, LoopCurve::Line { start: c, end: d }) => {
             candidates.extend(line_crossing((a, b), (c, d)));

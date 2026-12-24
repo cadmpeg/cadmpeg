@@ -7,7 +7,7 @@ use crate::test_support::read_emboss_construction;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
-fn clear_state_bytes_of_an_assemble_scope_state_no_suppression() {
+fn clear_state_bytes_of_a_joint_scope_state_no_suppression() {
     use super::{DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags};
 
     let stated = |kind, suppression| {
@@ -24,15 +24,11 @@ fn clear_state_bytes_of_an_assemble_scope_state_no_suppression() {
         });
         scope.stated_suppression()
     };
-    assert_eq!(stated(DesignFeatureKind::Assemble, [false, false]), None);
-    assert_eq!(
-        stated(DesignFeatureKind::Assemble, [true, false]),
-        Some(true)
-    );
-    assert_eq!(
-        stated(DesignFeatureKind::Assemble, [false, true]),
-        Some(true)
-    );
+    for kind in [DesignFeatureKind::Assemble, DesignFeatureKind::AsBuilt] {
+        assert_eq!(stated(kind.clone(), [false, false]), None);
+        assert_eq!(stated(kind.clone(), [true, false]), Some(true));
+        assert_eq!(stated(kind, [false, true]), Some(true));
+    }
     assert_eq!(
         stated(DesignFeatureKind::Extrude, [false, false]),
         Some(false)

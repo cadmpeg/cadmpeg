@@ -265,8 +265,8 @@ fn a_typed_relation_selects_the_table_of_each_view() {
         relation(6, 4, 1),
         relation(7, 3, 2),
     ]);
-    let map = SpaceMap::parse(&map).expect("map");
-    let cluster = Cluster::parse(&bytes, &map).expect("cluster");
+    let maps = [(0, SpaceMap::parse(&map).expect("map"))];
+    let cluster = Cluster::parse_many(&bytes, &maps).expect("cluster");
     let types = TypeTable::parse(&type_table(
         &[
             "CLSID_JDrawingView3d",
@@ -427,8 +427,8 @@ fn a_view_without_a_position_or_scale_keeps_its_curves() {
         },
     ];
     let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).expect("map");
-    let cluster = Cluster::parse(&bytes, &map).expect("cluster");
+    let maps = [(0, SpaceMap::parse(&map).expect("map"))];
+    let cluster = Cluster::parse_many(&bytes, &maps).expect("cluster");
     let types = TypeTable::parse(&type_table(
         &["CLSID_JDrawingView3d", "CLSID_ViewTable"],
         &[],
