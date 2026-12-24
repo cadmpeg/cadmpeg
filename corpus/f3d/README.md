@@ -236,6 +236,15 @@ Built through the Fusion API in Fusion `2706.1.17` for the faces of a `ConvertTo
 
 Built through the Fusion API in Fusion `2706.1.17` for the values of a sheet-metal rule (DR-93). `sheet_rule_relief_width.f3d` is a `60 × 40 × 2 mm` plate converted to sheet metal, with a rule `R_ef_width` that differs from `Steel (mm)` in its `5 mm` bend radius and its `1.3 mm` bend-relief width, and a `20 mm` edge flange along the full edge at x = 60 mm. It yields `1 body` of `6593.98 mm³`.
 
+### Ribs and webs
+
+Built through the Fusion API in Fusion `2706.1.17` for the curve list of a `Rib` or `Web` scope (DR-1250). Each wall is symmetric and grows to the next material. Every fixture yields `1 body`.
+
+| File | Profile curves | Thickness (mm) | Volume (mm³) | Faces |
+| --- | --- | ---: | ---: | ---: |
+| `rib_two_lines.f3d` | two connected lines, one chain; `isFlipped = True` | `4` | `11250` | 12 |
+| `web_two_chains.f3d` | two separate chains of two connected lines; `isFlipped = False`, `isExtended = True` | `2` | `11040` | 23 |
+
 ### Folds
 
 Built through the Fusion API in Fusion `2706.1.17`. Each design converts a 60 x 40 x 2 mm plate to sheet metal and folds it along two sketch lines in one `Fold`: 30° at x = 20 mm and 60° at x = 40 mm. Every fixture yields `1 body` of `4815.08 mm³` with 22 faces.

@@ -43,6 +43,7 @@ impl<'a> ScopeHistoryGraph<'a> {
         edge_recipes: crate::history::edge_recipe_scope::Sources<'_>,
         component_naming_spaces: &[DesignComponentNamingSpace],
         histories: &[AsmHistory],
+        timelines: &[crate::records::entity_header::DesignFeatureTimeline],
     ) -> Self {
         let binding = if histories.is_empty() {
             ScopeHistoryBinding::Absent
@@ -53,6 +54,7 @@ impl<'a> ScopeHistoryGraph<'a> {
                 body_recipe_operands,
                 edge_recipes,
                 histories,
+                timelines,
                 &mut Vec::new(),
             ))
         };
