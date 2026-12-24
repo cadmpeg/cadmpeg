@@ -8,6 +8,7 @@ use cadmpeg_ir::document::{EntityRewrite, Model};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, TextReplacements};
 use cadmpeg_ir::SourceFidelity;
 use cadmpeg_ir::{Native, NativeRecord};
@@ -86,6 +87,8 @@ pub(super) fn merge_archive(
         stack,
         members: std::collections::BTreeMap::new(),
         failed: std::collections::BTreeSet::new(),
+        unresolved: std::collections::BTreeSet::new(),
+        external: Vec::new(),
         poses,
         scene_sources,
         operation_protected: std::collections::BTreeSet::new(),
@@ -231,6 +234,11 @@ struct MergeSession<'r, 'a> {
     /// Members given up, by path. A member is given up once, and its one
     /// give-up states the failure for every reference to it.
     failed: std::collections::BTreeSet<String>,
+    /// Documents with a reference that no merged member resolves, by path.
+    unresolved: std::collections::BTreeSet<String>,
+    /// The losses that say that a document places designs outside it, with the
+    /// path of the document. They stay where a reference stays unresolved.
+    external: Vec<(String, LossNote)>,
     /// What the pose passes read from the merged documents.
     poses: super::session::MemberPoses,
     scene_sources: &'r mut crate::scene::Sources,
@@ -254,6 +262,8 @@ impl MergeSession<'_, '_> {
         let placements = member_placements(&parent_ir.model, table, None);
         let placed_documents = placed_documents(&parent_ir.model);
         let mut member_roots = std::collections::BTreeMap::new();
+        let session = self.session;
+        self.hold_external(&session.model_root, &mut parent_report.losses);
         let merged = self.merge_placements(
             parent_ir,
             parent_report,
@@ -262,6 +272,13 @@ impl MergeSession<'_, '_> {
             placements,
             &mut member_roots,
         )?;
+        let unresolved = std::mem::take(&mut self.unresolved);
+        parent_report.losses.extend(
+            std::mem::take(&mut self.external)
+                .into_iter()
+                .filter(|(document, _)| unresolved.contains(document))
+                .map(|(_, loss)| loss),
+        );
         self.members.clear();
         self.decoded.clear();
         rebind_joint_descent(
@@ -322,6 +339,20 @@ impl MergeSession<'_, '_> {
         Ok(merged)
     }
 
+    /// Take the losses that say that `document` places designs outside it out
+    /// of its report, until its references are merged.
+    fn hold_external(&mut self, document: &str, losses: &mut Vec<LossNote>) {
+        let external = F3dLossCode::AssemblyComponentsExternal.kind();
+        let (held, kept) = std::mem::take(losses)
+            .into_iter()
+            .partition::<Vec<_>, _>(|loss| loss.code == external);
+        *losses = kept;
+        self.external
+            .extend(held.into_iter().map(|loss| (document.to_owned(), loss)));
+    }
+
+    /// Merge the members that `placements` name into the document at the top
+    /// of the stack, whose references `table` holds.
     fn merge_placements(
         &mut self,
         parent_ir: &mut cadmpeg_ir::CadIr,
@@ -334,6 +365,15 @@ impl MergeSession<'_, '_> {
             cadmpeg_ir::ids::OccurrenceId,
         >,
     ) -> Result<usize, CodecError> {
+        let placed = placements
+            .iter()
+            .map(|placement| placement.reference.id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        let mut unresolved = placements.len();
+        let every_reference_placed = table
+            .references
+            .iter()
+            .all(|reference| placed.contains(reference.id.as_str()));
         let mut merged = 0usize;
         for placement in placements {
             let reference = placement.reference;
@@ -582,6 +622,10 @@ impl MergeSession<'_, '_> {
                         Ok(rescope_text(id, &occurrence))
                     })?;
                 }
+                self.hold_external(
+                    reference.relative_path.as_str(),
+                    &mut component_report.losses,
+                );
                 parent_report.losses.append(&mut component_report.losses);
                 self.members
                     .insert(reference.relative_path.as_str().to_owned(), member.clone());
@@ -653,9 +697,13 @@ impl MergeSession<'_, '_> {
             self.component_path_tables
                 .push((placement.parent.clone(), member.table.clone()));
             merged += descendants + 1;
+            unresolved -= 1;
             parent_report.notes.push(format!(
                 "xref {message_label}: merged {path_name} as occurrence {occurrence} (shared definition; {descendants} nested occurrence(s))"
             ));
+        }
+        if unresolved != 0 || !every_reference_placed {
+            self.unresolved.extend(self.stack.last().cloned());
         }
         Ok(merged)
     }
@@ -2133,10 +2181,6 @@ impl MemberDefinition {
     }
 }
 
-/// Identity suffix of the definition that groups a Design stream's
-/// fallback-owned bodies.
-const STORED_FRAME_GROUP_SUFFIX: &str = ":product-definition#stored-frame";
-
 fn define_member(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
@@ -2149,9 +2193,12 @@ fn define_member(
     // stored-frame group, so its bodies belong to the member definition that
     // the inserting occurrence instances.
     if ir.model.occurrences.is_empty() {
-        ir.model
-            .product_definitions
-            .retain(|definition| !definition.id.as_str().ends_with(STORED_FRAME_GROUP_SUFFIX));
+        ir.model.product_definitions.retain(|definition| {
+            !definition
+                .id
+                .as_str()
+                .ends_with(crate::ids::STORED_FRAME_GROUP_SUFFIX)
+        });
     }
     let (top_level, mut identity, part_number, description) = ir
         .model

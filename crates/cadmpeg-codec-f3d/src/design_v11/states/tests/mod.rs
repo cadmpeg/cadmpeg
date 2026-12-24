@@ -57,6 +57,7 @@ mod linked_scopes;
 mod member_bindings;
 mod native_carry;
 mod occurrence_poses;
+mod owned_states;
 mod revision_changes;
 mod starts;
 mod suppressed_groups;
@@ -535,6 +536,7 @@ fn walk_deleting<'d>(
                 role,
                 current: false,
                 deleted_in: deleted.get(position).copied().flatten(),
+                open: None,
                 kind,
                 state_of: StateOf::Item,
                 creates: creates(&design.ir, feature, None, &mut placed),
@@ -856,6 +858,8 @@ fn run_stopping(
         fidelity,
         scope: &design.scope,
         tails: &tails,
+        owned: &super::owned::Items::default(),
+        unread: &mut BTreeMap::new(),
         pairs: &pairs,
         bindings: &[],
         body_states: &BTreeSet::new(),
@@ -1972,25 +1976,6 @@ fn a_current_body_in_no_history_stays_in_each_earlier_state() {
     assert!(delta.removed.contains(&RecordRef::Body(body("1", None).id)));
     assert!(!delta.removed.contains(&RecordRef::Body(mesh.id.clone())));
     assert!(!delta.records.bodies.iter().any(|body| body.id == mesh.id));
-}
-
-/// A member scope reads the histories of the member's own document, not of
-/// the document whose xref table holds the member's `File` definition.
-#[test]
-fn a_member_scope_reads_the_histories_of_its_own_document() {
-    assert_eq!(super::history_prefix("f3d:model:component#root"), "");
-    assert_eq!(
-        super::history_prefix("f3d:xref:product-definition#part.f3d"),
-        "part.f3d@"
-    );
-    assert_eq!(
-        super::history_prefix("f3d:outer.f3d@xref:product-definition#inner.f3d"),
-        "inner.f3d@"
-    );
-    assert_eq!(
-        super::history_prefix("f3d:outer.f3d@model:component#part"),
-        "outer.f3d@"
-    );
 }
 
 mod current_body;
