@@ -1756,7 +1756,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             scope_histories: &scope_histories,
         },
     )?;
-    let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
+    let trimmed =
+        crate::design::trimmed_regions::TrimmedRegions::within(geometry.tolerances.linear.get());
     let selected = crate::history::swept_selections::read(
         (&extrusions, &targets),
         &revolutions,
@@ -1767,7 +1768,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             bodies: &design.design_body_recipe_operands,
             sketches: &sketches.planar,
             entities: &sketches.entities,
-            arrangements: &arrangements,
+            trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
         },
     );
@@ -1823,7 +1824,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             sketches: &sketches.planar,
             spatial_sketches: &sketches.spatial,
             entities: &sketches.entities,
-            arrangements: &arrangements,
+            trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
         },
     );

@@ -8,6 +8,7 @@ use crate::design::sketches::{SketchGeometry, SpatialSketchGeometry};
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::math::planar::segment::point_chord_distance;
 
 use crate::container::ContainerScan;
 use crate::design::decode::operands::entity_selections::entity_selection_matches_curve;
@@ -16,8 +17,8 @@ use crate::design::decode::operands::sketch_profiles::{
 };
 use crate::design::geometry::{
     arrangement_region_containing_points, historical_member_points_in_state, point_in_polygon,
-    point_on_sketch_entity, point_segment_distance, profile_loops_are_independent,
-    project_to_sketch, region_containing_points, ProfileGeometryWork,
+    point_on_sketch_entity, profile_loops_are_independent, project_to_sketch,
+    region_containing_points, ProfileGeometryWork,
 };
 use crate::history_records::fast_map::{FastBuildHasher, FastMap, FastSet};
 use crate::ids::native_stream;
@@ -1552,22 +1553,16 @@ fn bind_one_extrude_profile_selection_indexed(
                     crate::design::profiles::SketchProfileRegion::Trimmed {
                         outer_boundary,
                         hole_boundaries,
-                    } => {
-                        let holes = hole_boundaries
-                            .iter()
-                            .map(|hole| hole.to_vec())
-                            .collect::<Vec<_>>();
-                        resolution
-                            .profile_work
-                            .trimmed_sketch_region(
-                                sketch,
-                                resolution.entities,
-                                outer_boundary,
-                                &holes,
-                                resolution.linear_tolerance,
-                            )
-                            .is_none()
-                    }
+                    } => resolution
+                        .profile_work
+                        .trimmed_sketch_region(
+                            sketch,
+                            resolution.entities,
+                            outer_boundary,
+                            hole_boundaries,
+                            resolution.linear_tolerance,
+                        )
+                        .is_none(),
                     crate::design::profiles::SketchProfileRegion::Loops { .. } => false,
                 })
             }
@@ -4449,7 +4444,7 @@ fn spatial_polyline_profile_containing_points(
                 point_in_polygon(point, &polygon)
                     || polygon.iter().enumerate().any(|(index, start)| {
                         let end = polygon[(index + 1) % polygon.len()];
-                        point_segment_distance(point, (*start, end)) <= tolerance
+                        point_chord_distance(point, (*start, end)) <= tolerance
                     })
             })
         {
