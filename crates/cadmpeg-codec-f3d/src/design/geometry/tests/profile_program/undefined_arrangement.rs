@@ -135,6 +135,65 @@ fn an_undefined_arrangement_keeps_the_faces_that_its_unread_part_cannot_reach() 
 }
 
 #[test]
+fn a_ring_of_an_undefined_arrangement_is_not_settled_by_its_curves() {
+    let unique = |sketch: &Sketch, entities: &[SketchEntity]| {
+        let ring = entities[..4].iter().map(|side| (side, false)).collect();
+        member_selection(sketch, entities, &[ring])
+            .expect("the square")
+            .identity_unique
+    };
+    let (sketch, square) = square_on_a_long_line();
+    assert!(unique(&sketch, &square));
+    let (sketch, entities) = with_splines((200.0, -1.0));
+    assert!(!unique(&sketch, &entities));
+}
+
+#[test]
+fn the_second_search_of_an_undefined_arrangement_has_its_own_budget() {
+    let (sketch, entities) = with_splines((200.0, -1.0));
+    let program = entities[..4]
+        .iter()
+        .map(|side| side.id().clone())
+        .collect::<std::collections::HashSet<_>>();
+    let spent = |search: &dyn Fn(&ProfileGeometryWork) -> bool| {
+        let work = ProfileGeometryWork::new();
+        let found = search(&work);
+        (found, work.arrangement.consumed())
+    };
+    let first = spent(&|work| {
+        crate::test_support::with_decode_context(|ctx| {
+            super::super::super::curve_arrangement_faces(
+                &sketch,
+                &entities,
+                PROFILE_PROGRAM_TOLERANCE,
+                work,
+                ctx,
+                true,
+            )
+        })
+        .unwrap()
+        .is_some()
+    });
+    let both = spent(&|work| {
+        crate::test_support::with_decode_context(|ctx| {
+            super::super::super::focused_arrangement_faces(
+                &sketch,
+                &entities,
+                &program,
+                PROFILE_PROGRAM_TOLERANCE,
+                work,
+                ctx,
+                super::super::super::ArrangementMode::CrossingRuns,
+            )
+        })
+        .unwrap()
+        .is_some()
+    });
+    assert!(!first.0 && both.0);
+    assert_eq!(first.1, both.1);
+}
+
+#[test]
 fn an_undefined_arrangement_has_no_face_that_another_curve_bounds() {
     let (sketch, mut entities) = with_splines((200.0, -1.0));
     let corner = Point2::new;

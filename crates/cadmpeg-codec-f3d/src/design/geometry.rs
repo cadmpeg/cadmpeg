@@ -2291,6 +2291,9 @@ struct FocusedFaces<'a> {
     sketch: Cow<'a, crate::design::sketches::Sketch>,
     entities: Cow<'a, [crate::design::sketches::SketchEntity]>,
     faces: Vec<SketchArrangementFace>,
+    /// Whether only the units near the curves were searched, so that another
+    /// walk of the arrangement can have the same curves.
+    local: bool,
 }
 
 /// The arrangement faces of the units that can change the faces of the
@@ -2316,9 +2319,14 @@ fn focused_arrangement_faces<'a>(
             sketch,
             entities,
             faces,
+            local: false,
         }));
     }
-    local_arrangement_faces(&sketch, &entities, focus, tolerance, work, ctx, mode)
+    // The design shares the budget of `work`, and this search is one more.
+    let own = work.with_isolated_flags();
+    let faces = local_arrangement_faces(&sketch, &entities, focus, tolerance, &own, ctx, mode)?;
+    work.note_skips_of(&own);
+    Ok(faces)
 }
 
 /// The arrangement of the units that hold a `focus` curve and of each unit
@@ -2326,7 +2334,8 @@ fn focused_arrangement_faces<'a>(
 /// curves bound. No other unit changes such a face, and a face of the whole
 /// arrangement that only these curves bound is one here. No other face is
 /// returned. `None` when a curve has no box, no focus curve is in the
-/// sketch, or these units have no defined arrangement either.
+/// sketch, every unit joins, or these units have no defined arrangement
+/// either.
 fn local_arrangement_faces<'a>(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -2345,7 +2354,7 @@ fn local_arrangement_faces<'a>(
                 .any(|use_| focus.contains(&use_.entity))
         })
     };
-    loop {
+    while kept.contains(&false) {
         let (sketch, entities) = arranged.restricted(&kept);
         let mut faces = geometric!(curve_arrangement_faces_with_mode(
             &sketch, &entities, tolerance, work, ctx, mode
@@ -2364,9 +2373,11 @@ fn local_arrangement_faces<'a>(
                 sketch: Cow::Owned(sketch),
                 entities: Cow::Owned(entities),
                 faces,
+                local: true,
             }));
         }
     }
+    Ok(None)
 }
 
 pub(super) fn arrangement_region_matching_curve_program(
@@ -2931,6 +2942,7 @@ fn member_ring_regions(
         sketch,
         entities,
         faces,
+        local,
     } = geometric!(focused_arrangement_faces(
         sketch,
         entities,
@@ -2952,6 +2964,10 @@ fn member_ring_regions(
         every_ring_counted,
         later,
     };
+    let settled = |mut selected: MemberRingRegions| {
+        selected.identity_unique &= !local;
+        selected
+    };
     if let Some(selected) = match_member_rings(
         &faces,
         rings,
@@ -2961,7 +2977,7 @@ fn member_ring_regions(
         work,
         ctx,
     )? {
-        return Ok(Some(selected));
+        return Ok(Some(settled(selected)));
     }
     if work.arrangement.exhausted()
         || !faces.iter().any(|face| {
@@ -2972,7 +2988,7 @@ fn member_ring_regions(
     {
         return Ok(None);
     }
-    match_member_rings(
+    Ok(match_member_rings(
         &faces,
         rings,
         unnamed,
@@ -2980,7 +2996,8 @@ fn member_ring_regions(
         (tolerance, true),
         work,
         ctx,
-    )
+    )?
+    .map(settled))
 }
 
 struct MemberRingCandidate<'a> {
