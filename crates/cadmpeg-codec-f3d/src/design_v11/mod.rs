@@ -697,6 +697,11 @@ pub(crate) fn project_with_states(
             })
             .collect(),
     });
+    let consumed_bodies = records.design_body_bindings.iter().any(|binding| {
+        !binding.consumers.is_empty()
+            && crate::ids::native_stream(binding.id())
+                .is_some_and(|stream| crate::ids::document_prefix(stream).is_empty())
+    });
     let mut root = None;
     let mut member_scopes = Vec::new();
     let mut unwalked = Vec::new();
@@ -716,7 +721,8 @@ pub(crate) fn project_with_states(
             &component_places,
             &spanned,
         );
-        let bodiless = bodies.is_empty();
+        // A document whose bodies are all consumed holds them in earlier states.
+        let bodiless = bodies.is_empty() && !(prefix.is_empty() && consumed_bodies);
         let (current, unproduced) = match projected.containers.first() {
             Some(timeline @ Container::Ordered { id, members, .. }) => {
                 let at = timeline
