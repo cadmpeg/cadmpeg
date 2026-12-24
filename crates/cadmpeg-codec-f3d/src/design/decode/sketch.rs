@@ -221,10 +221,13 @@ pub(crate) fn decode_sketch_placements(
         if scope_placed.contains(&(stream, entity.entity_id.suffix())) {
             continue;
         }
-        let Some(entry_name) = stream.strip_prefix(ids::SCHEME_PREFIX) else {
+        let Some(entry_name) = stream
+            .strip_prefix(ids::SCHEME_PREFIX)
+            .and_then(ids::decode_identity_key_component)
+        else {
             continue;
         };
-        let bytes = scan.entry_bytes(entry_name)?;
+        let bytes = scan.entry_bytes(&entry_name)?;
         let Some(records) = record_offsets.get(stream) else {
             continue;
         };
@@ -239,7 +242,7 @@ pub(crate) fn decode_sketch_placements(
             placement.scope_record_index = Some(scope.record_index);
         }
         placement.id = design_record_id(
-            entry_name,
+            &entry_name,
             ":design-sketch-placement#",
             placement.byte_offset(),
         );
@@ -1628,7 +1631,7 @@ pub(crate) fn decode_entity_headers(
     // Entity ids are unique per Design stream, not archive-wide.
     let mut entity_modules = HashMap::<&str, HashMap<u64, &str>>::new();
     let types = decode_types(scan)?;
-    let mut legacy_sketch_candidates = HashMap::<&str, std::collections::HashSet<u32>>::new();
+    let mut legacy_sketch_candidates = HashMap::<String, std::collections::HashSet<u32>>::new();
     for design_type in &types {
         if let Some(stream) = native_stream(design_type.id()) {
             for &entity_id in design_type.entities.values() {
@@ -1643,17 +1646,19 @@ pub(crate) fn decode_entity_headers(
             let Some(prefix) = stream
                 .strip_prefix(ids::SCHEME_PREFIX)
                 .and_then(|name| name.strip_suffix("MetaStream.dat"))
+                .and_then(ids::decode_identity_key_component)
             else {
                 continue;
             };
-            for identity in design_type
-                .entities
-                .values()
-                .copied()
-                .filter_map(|id| u32::try_from(id).ok())
-            {
-                insert_legacy_candidate(&mut legacy_sketch_candidates, prefix, identity);
-            }
+            insert_legacy_candidates(
+                &mut legacy_sketch_candidates,
+                prefix,
+                design_type
+                    .entities
+                    .values()
+                    .copied()
+                    .filter_map(|id| u32::try_from(id).ok()),
+            );
         }
     }
     for entry in scan
@@ -1801,13 +1806,12 @@ fn insert_entity_module<'a>(
     stream_modules.entry(entity_id).or_insert(module);
 }
 
-fn insert_legacy_candidate<'a>(
-    streams: &mut HashMap<&'a str, std::collections::HashSet<u32>>,
-    prefix: &'a str,
-    identity: u32,
+fn insert_legacy_candidates(
+    streams: &mut HashMap<String, std::collections::HashSet<u32>>,
+    prefix: String,
+    identities: impl Iterator<Item = u32>,
 ) {
-    let candidates = streams.entry(prefix).or_default();
-    candidates.insert(identity);
+    streams.entry(prefix).or_default().extend(identities);
 }
 
 /// Decode the indexed dynamic-class record headers ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)) that `entities`'
