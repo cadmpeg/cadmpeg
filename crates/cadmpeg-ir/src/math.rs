@@ -15,6 +15,9 @@ pub mod array;
 /// Scaled planar intersections and exact orientation signs.
 #[doc(hidden)]
 pub mod planar;
+/// Points held in a grid of cells.
+#[doc(hidden)]
+pub mod point_grid;
 #[doc(hidden)]
 pub mod portable;
 
@@ -282,6 +285,12 @@ pub struct Point2 {
     /// V parameter.
     #[serde(serialize_with = "serialize_one_zero")]
     pub v: f64,
+}
+
+impl From<Point2> for [f64; 2] {
+    fn from(point: Point2) -> Self {
+        [point.u, point.v]
+    }
 }
 
 impl Point2 {
