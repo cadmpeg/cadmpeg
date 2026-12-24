@@ -738,7 +738,7 @@ fn a_record_that_does_not_read_leaves_the_other_records_of_the_history() {
     let result = decode(&with_text_replaced(
         BOX_HOLE,
         b"#319=REALVALUEPAIR('Text Size',8.25);",
-        b"#319=REALVALUEPAIR('Text Size',8,.5);",
+        b"#319=REALVALUEPAIR('Text Size',8,,5);",
     ));
     assert!(!whole.ir().design.features.is_empty());
     assert_eq!(result.ir().design.features, whole.ir().design.features);
