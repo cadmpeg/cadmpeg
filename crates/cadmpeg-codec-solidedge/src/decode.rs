@@ -148,7 +148,7 @@ pub(crate) fn decode(
                 stream,
             } = selected;
             let primary = stream.content == partition::Content::Primary;
-            let has_delta = has_delta_partner(&member, &stream);
+            let delta = delta_partner(&member, &stream);
             found = true;
             let source = Source {
                 snapshot: &snapshot,
@@ -157,7 +157,7 @@ pub(crate) fn decode(
                 displays: &displays,
                 primary,
                 kind: stream.kind,
-                has_delta,
+                delta,
                 embedded: false,
             };
             match partitions.admit(ctx, &source, &mut ir, &mut body.losses)? {
@@ -202,7 +202,7 @@ pub(crate) fn decode(
                     continue;
                 }
                 all_design_bodies_read = false;
-                let has_delta = has_delta_partner(&embedded.streams, &stream);
+                let delta = delta_partner(&embedded.streams, &stream);
                 let source = Source {
                     snapshot: &snapshot,
                     entry,
@@ -210,7 +210,7 @@ pub(crate) fn decode(
                     displays: &std::collections::BTreeMap::new(),
                     primary: true,
                     kind: stream.kind,
-                    has_delta,
+                    delta,
                     embedded: true,
                 };
                 if let Some(admitted) = partitions.admit(ctx, &source, &mut ir, &mut body.losses)? {
@@ -483,14 +483,11 @@ fn select_body_streams<'s, 'a>(
     (selected, skipped)
 }
 
-fn has_delta_partner(
-    member: &container::DocStreams<'_, '_>,
+fn delta_partner<'s>(
+    member: &container::DocStreams<'s, '_>,
     stream: &partition::Stream<'_>,
-) -> bool {
-    stream.kind == partition::Kind::Partition
-        || member
-            .stream(&format!("PARASOLID/STREAM{}.D_B", stream.index))
-            .is_some()
+) -> Option<&'s CompoundStreamEntry> {
+    member.stream(&format!("PARASOLID/STREAM{}.D_B", stream.index))
 }
 
 fn duplicate_stream_loss(embedded: bool, duplicates: &[&str]) -> LossNote {
@@ -520,8 +517,8 @@ struct Source<'s, 'a> {
     primary: bool,
     /// Whether the stream is a `.P_B` partition or a `.X_B` transmit stream.
     kind: partition::Kind,
-    /// Whether delta selection applies to the stream.
-    has_delta: bool,
+    /// The paired `PARASOLID/STREAM<n>.D_B` stream entry, if present.
+    delta: Option<&'s CompoundStreamEntry>,
     /// Whether an assembly embeds the document that holds the stream.
     embedded: bool,
 }
@@ -576,23 +573,12 @@ impl Partitions {
             displays,
             primary,
             kind,
-            has_delta,
+            delta,
             embedded,
         } = *source;
         // The losses of a partition that does not decode leave no body
         // to describe, so they join the report only with the partition.
         let mut partition_losses = Vec::new();
-        if primary && has_delta {
-            let label = match kind {
-                partition::Kind::Partition => "partition",
-                partition::Kind::Transmit => "transmit stream",
-            };
-            partition_losses.push(SolidEdgeLossCode::PrimaryStateAssumed.note(format!(
-                "primary {label} supplies the saved body state; the paired delta stream is not \
-                 read or applied, so the transferred geometry could differ from another delta or \
-                 rollback state"
-            )));
-        }
         let source = match ctx.run_part(|| snapshot.open(ctx, entry))? {
             Ok(source) => source,
             Err(error) => {
@@ -631,6 +617,44 @@ impl Partitions {
                     "unsupported Parasolid partition header".into(),
                 ));
             };
+            if primary {
+                let label = match kind {
+                    partition::Kind::Partition => "partition",
+                    partition::Kind::Transmit => "transmit stream",
+                };
+                let assumption = match delta {
+                    Some(delta_entry) => {
+                        match ctx.run_part(|| snapshot.open_part(ctx, delta_entry))? {
+                            Ok(view) => {
+                                match ctx
+                                    .run_part(|| partition::delta_state_assumption(view, label))?
+                                {
+                                    Ok(reason) => reason,
+                                    Err(error) => Some(format!(
+                                        "primary {label} paired delta stream does not read: \
+                                         {error}; whether another saved delta or rollback state \
+                                         exists is unconfirmed"
+                                    )),
+                                }
+                            }
+                            Err(error) => Some(format!(
+                                "primary {label} paired delta stream does not open: {error}; \
+                                 whether another saved delta or rollback state exists is \
+                                 unconfirmed"
+                            )),
+                        }
+                    }
+                    None if kind == partition::Kind::Partition => Some(
+                        "primary partition has no paired delta stream; whether another saved \
+                         delta or rollback state exists is unconfirmed"
+                            .to_owned(),
+                    ),
+                    None => None,
+                };
+                if let Some(reason) = assumption {
+                    partition_losses.push(SolidEdgeLossCode::PrimaryStateAssumed.note(reason));
+                }
+            }
             self.kernels.push((
                 partition::schema(payload).map_err(CodecError::from)?,
                 cadmpeg_parasolid::Carrier::new(entry.path().to_owned()),
