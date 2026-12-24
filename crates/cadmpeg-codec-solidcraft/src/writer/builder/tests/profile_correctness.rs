@@ -187,10 +187,7 @@ fn face_regions(ir: &CadIr, sketch: &str) -> Vec<PickTarget> {
 }
 
 fn set_profile(ir: &mut CadIr, feature_name: &str, targets: Vec<PickTarget>) {
-    let picks = targets
-        .into_iter()
-        .map(|target| Picked::new(target))
-        .collect::<Vec<_>>();
+    let picks = targets.into_iter().map(Picked::new).collect::<Vec<_>>();
     design::extrude(ir, feature_name).profile.picks = Picks::Named(Members::new(picks).unwrap());
 }
 

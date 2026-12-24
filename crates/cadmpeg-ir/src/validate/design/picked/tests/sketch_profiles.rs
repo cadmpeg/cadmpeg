@@ -99,10 +99,7 @@ fn sketched(ir: &mut CadIr, curves: Vec<PlanarCurve>) -> Vec<SketchEntityId> {
 }
 
 fn selection<O: MemberOrder>(targets: Vec<PickTarget>) -> Selection<O> {
-    let picks = targets
-        .into_iter()
-        .map(|target| Picked::new(target))
-        .collect();
+    let picks = targets.into_iter().map(Picked::new).collect();
     Selection {
         at: Anchor::Input,
         picks: Picks::Named(Members::new(picks).unwrap()),

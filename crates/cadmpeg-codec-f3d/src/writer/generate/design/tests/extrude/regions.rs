@@ -83,13 +83,7 @@ fn entities(names: &[&str]) -> Vec<PickTarget> {
 
 fn picks(targets: Vec<PickTarget>) -> Picks<cadmpeg_ir::design::selection::Ordered> {
     Picks::Named(
-        Members::new(
-            targets
-                .into_iter()
-                .map(|target| Picked::new(target))
-                .collect(),
-        )
-        .expect("distinct picks"),
+        Members::new(targets.into_iter().map(Picked::new).collect()).expect("distinct picks"),
     )
 }
 

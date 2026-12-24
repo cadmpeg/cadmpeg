@@ -47,6 +47,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use serde::Serialize;
 
@@ -290,7 +291,7 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
                     Some(PlaneValue {
                         origin,
                         normal,
-                        x_axis: normal.derived_reference(),
+                        x_axis: ReferenceRule::SOLID_EDGE_PLANE.direction(normal),
                     }),
                 )));
             }
