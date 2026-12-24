@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{PlaneValue, Relation, ScalarDimension};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::SlopeAngle;
 use cadmpeg_ir::units::FinitePoint3;
 
@@ -17,8 +18,7 @@ use super::{
     face_maker_loops, kinds, stated_boolean, Angle, BodyForm, Construction, ConstructionInput,
     Dimension, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, FeatureOperation, HoleDraft,
     InputReference, Length, Limit, LimitOffset, LoopNesting, LossNote, NativeOption, SketchPlane,
-    SolidOutput, Span, Stating, SymmetricMeasure, UnitVector3, Vector3,
-    PROFILE_NORMAL_PARALLEL_TOLERANCE,
+    SolidOutput, Span, Stating, SymmetricMeasure, UnitVector3, PROFILE_NORMAL_PARALLEL_TOLERANCE,
 };
 
 /// The design extrude of `read`, and whether a stored operand is not in it.

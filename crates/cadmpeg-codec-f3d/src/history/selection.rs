@@ -6,8 +6,7 @@ use super::edge_operand_history::{design_axis, historical_edge_axis};
 use super::treatment_candidates::treatment_edge_candidates;
 use super::{
     projection_was_finalized, EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9,
-    EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9, EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E8,
-    EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E9,
+    EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9, MIRROR_PLANE_DISTANCE, MIRROR_PLANE_NORMAL_SINE,
 };
 use crate::history_records::{
     fast_map::{FastMap, FastSet},
@@ -26,6 +25,8 @@ use crate::records::{
         extrude_selection::DesignExtrudeSelectionMember, extrude_selection::DesignOperandRole,
     },
 };
+use cadmpeg_ir::geometry::parallel;
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(super) fn boundary_edges_in_changes(boundary_edges: &[i64], changes: &[i64]) -> Vec<i64> {
@@ -1216,12 +1217,9 @@ pub(crate) fn bind_circular_pattern_axes(
         let Some(axis) = axes.next() else {
             continue;
         };
-        let axis_line = (axis.origin.get(), *axis.direction.as_raw());
+        let axis_line = (axis.origin.get(), axis.direction);
         if axes.any(|candidate| {
-            !same_axis_line(
-                axis_line,
-                (candidate.origin.get(), *candidate.direction.as_raw()),
-            )
+            !same_axis_line(axis_line, (candidate.origin.get(), candidate.direction))
         }) {
             continue;
         }
@@ -1832,10 +1830,13 @@ pub(super) fn historical_mirror_plane(
 }
 
 fn mirror_planes_coincident(left: &HistoricalMirrorPlane, right: &HistoricalMirrorPlane) -> bool {
-    let dot = left.normal.dot(right.normal);
-    let normal_distance = right.origin.vector_from(left.origin).dot(left.normal);
-    (dot.abs() - 1.0).abs() <= EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E9
-        && normal_distance.abs() <= EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E8
+    let plane = |plane: &HistoricalMirrorPlane| {
+        Some((plane.origin, UnitVector3::normalized(plane.normal)?))
+    };
+    plane(left)
+        .zip(plane(right))
+        .and_then(|(left, right)| parallel::planes(left, right, MIRROR_PLANE_NORMAL_SINE))
+        .is_some_and(|(_, distance)| distance.abs() <= MIRROR_PLANE_DISTANCE)
 }
 
 fn historical_mirror_plane_in_state(

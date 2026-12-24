@@ -260,6 +260,7 @@ pub(crate) fn unlocated_recipe_reference(
         selector_offset: 0,
         token: token.into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 0,
         design_reference,
         design_reference_offset: 0,
@@ -547,6 +548,7 @@ pub(crate) fn face_name_tag(
         selector: 1,
         token: token.into(),
         token_integer: 0,
+        discriminator: 0,
         design_references: references.to_vec(),
         ordinal: 0,
     }
@@ -824,6 +826,39 @@ pub(crate) fn tetrahedron_topology() -> AsmHistoricalTopology {
         ],
         &[[10, 11, 12], [10, 13, 14], [11, 14, 15], [12, 15, 13]],
     )
+}
+
+/// The closed tetrahedron of [`tetrahedron_topology`] beside a second one of
+/// faces 104 to 107 and edges 20 to 25.
+pub(crate) fn two_tetrahedra_topology() -> AsmHistoricalTopology {
+    let mut topology = triangle_face_topology(
+        &[
+            (10, 1, 2),
+            (11, 2, 3),
+            (12, 3, 1),
+            (13, 1, 4),
+            (14, 4, 2),
+            (15, 3, 4),
+            (20, 5, 6),
+            (21, 6, 7),
+            (22, 7, 5),
+            (23, 5, 8),
+            (24, 8, 6),
+            (25, 7, 8),
+        ],
+        &[
+            [10, 11, 12],
+            [10, 13, 14],
+            [11, 14, 15],
+            [12, 15, 13],
+            [20, 21, 22],
+            [20, 23, 24],
+            [21, 24, 25],
+            [22, 25, 23],
+        ],
+    );
+    topology.vertices.extend(5..=8);
+    topology
 }
 
 /// Three faces that meet at vertex 40 only, at model point (40, 30, 0) mm.

@@ -61,8 +61,7 @@ fn owner_with_several_frames_takes_the_one_that_measures_its_parameter() {
             frames.iter().copied(),
             "stream",
             &projected,
-            &parameter,
-            &parameter_id,
+            super::super::driving(&parameter, &parameter_id),
             1.0e-6,
         )
     };
