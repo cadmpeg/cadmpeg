@@ -168,6 +168,7 @@ fn assemble_with_classes(
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", super::cluster_table(&[0])),
         ("PSMtypetable", type_table(classes, &[])),
     ])
 }

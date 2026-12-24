@@ -298,9 +298,19 @@ fn constraints_and_keypoints_are_counted_as_unread_relations() {
     );
     assert_eq!(result.ir().design.sketch_entities.len(), 1);
     let found = messages(&result, "sketch.relations-unread");
-    assert_eq!(found.len(), 1);
-    assert!(found[0].starts_with("3 "), "{found:?}");
-    assert!(found[0].contains("keypoints"), "{found:?}");
+    assert_eq!(found.len(), 2);
+    assert!(
+        found
+            .iter()
+            .any(|m| m.starts_with("1 ") && m.contains("CLSID_JKeyPoint2d")),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|m| m.starts_with("2 ") && m.contains("CLSID_JConstraint2d")),
+        "{found:?}"
+    );
 }
 
 #[test]
@@ -1080,7 +1090,7 @@ fn a_dimension_of_a_shared_line_is_an_unread_member_of_each_profile() {
     );
     let relations = messages(&result, "sketch.relations-unread");
     assert_eq!(relations.len(), 1);
-    assert!(relations[0].starts_with("2 profile member(s)"));
+    assert!(relations[0].starts_with("2 profile member(s) of class"));
 }
 
 #[test]

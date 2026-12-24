@@ -278,10 +278,10 @@ fn unreadable_table_stream_adds_a_loss_and_keeps_the_feature() {
 }
 
 #[test]
-fn mismatched_key_adds_a_loss() {
+fn invalid_key_adds_a_loss() {
     let mut table = variable_table(12, &records(0.0));
-    // Index 2 keyed as `2 << 24` instead of `1 << 24 | 2`.
-    table[8..12].copy_from_slice(&(2_u32 << 24).to_le_bytes());
+    // Group 1 is not a valid physical-property (group 2) or sheet-metal (group 0) key.
+    table[8..12].copy_from_slice(&0x0100_0001_u32.to_le_bytes());
     let result = base_tab(0.002, 2.0, Some(table));
     assert!(result.ir().design.sheet_metal_rules.is_empty());
     assert!(codes(&result).contains(&"sheet-metal.rule-unread".to_owned()));
@@ -340,14 +340,86 @@ fn bad_side_keeps_the_feature_unresolved() {
     assert!(codes(&result).contains(&"sheet-metal.base-tab-unread".to_owned()));
 }
 
+fn keyed_variable_table(entries: &[(u32, u32, u16, f64)]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    for (slot, &(key, index, unit, value)) in entries.iter().enumerate() {
+        let mut record = [0_u8; 24];
+        record[0..4].copy_from_slice(&key.to_le_bytes());
+        record[4..8].copy_from_slice(&index.to_le_bytes());
+        record[8..12].copy_from_slice(&(1000 + u32::try_from(slot).unwrap()).to_le_bytes());
+        record[12..14].copy_from_slice(&unit.to_le_bytes());
+        record[16..24].copy_from_slice(&value.to_le_bytes());
+        bytes.extend_from_slice(&record);
+    }
+    bytes
+}
+
 #[test]
-fn keys_follow_the_low_group_only_for_indices_2_and_3() {
-    // §15.1: `(i - 1) << 24 | 2` for i = 2 or 3, `i << 24` otherwise.
-    assert_eq!(super::expected_key(0), None);
-    assert_eq!(super::expected_key(1), Some(0x0100_0000));
-    assert_eq!(super::expected_key(2), Some(0x0100_0002));
-    assert_eq!(super::expected_key(3), Some(0x0200_0002));
-    assert_eq!(super::expected_key(4), Some(0x0400_0000));
-    assert_eq!(super::expected_key(0xFF), Some(0xFF00_0000));
-    assert_eq!(super::expected_key(0x100), None);
+fn keys_decode_independently_of_row_index() {
+    assert_eq!(super::decode_key(0), None);
+    assert_eq!(super::decode_key(0x0100_0000), None);
+    assert_eq!(super::decode_key(0x0100_0001), None);
+    assert_eq!(
+        super::decode_key(0x0100_0002),
+        Some(super::TableKey::Physical(1))
+    );
+    assert_eq!(
+        super::decode_key(0x0200_0002),
+        Some(super::TableKey::Physical(2))
+    );
+    assert_eq!(
+        super::decode_key(0x0300_0002),
+        Some(super::TableKey::Physical(3))
+    );
+    assert_eq!(super::decode_key(0x0400_0002), None);
+    assert_eq!(
+        super::decode_key(0x0400_0000),
+        Some(super::TableKey::SheetMetal(4))
+    );
+    assert_eq!(
+        super::decode_key(0x0d00_0000),
+        Some(super::TableKey::SheetMetal(13))
+    );
+    assert_eq!(super::decode_key(0x0e00_0000), None);
+}
+
+#[test]
+fn sheet_metal_table_with_renumbered_row_indices_reads_its_rule() {
+    let table = keyed_variable_table(&[
+        (0x0400_0000, 2, 1, 0.0015),
+        (0x0500_0000, 3, 1, 0.002),
+        (0x0600_0000, 4, 1, 0.003),
+        (0x0700_0000, 5, 1, 0.003),
+        (0x0800_0000, 6, 58, 0.35),
+        (0x0100_0002, 14, 16, 0.0),
+        (0x0200_0002, 15, 58, 0.99),
+        (0x0900_0000, 7, 1, 0.0001),
+        (0x0a00_0000, 8, 1, 0.0001),
+    ]);
+    let result = base_tab(0.0015, 2.0, Some(table));
+    assert!(!codes(&result).contains(&"sheet-metal.rule-unread".to_owned()));
+    let rule = &result.ir().design.sheet_metal_rules[0];
+    let Some(Dimension::Literal(thickness)) = &rule.thickness else {
+        panic!("expected a literal thickness");
+    };
+    assert!((thickness.get() - 1.5).abs() <= EPS_VALUE);
+    let Some(Dimension::Literal(radius)) = &rule.bend.radius else {
+        panic!("expected a literal bend radius");
+    };
+    assert!((radius.get() - 2.0).abs() <= EPS_VALUE);
+}
+
+#[test]
+fn part_and_assembly_physical_keys_with_renumbered_indices_state_no_rule() {
+    for entries in [
+        vec![(0x0100_0002, 4, 16, 7800.0), (0x0200_0002, 5, 58, 0.99)],
+        vec![(0x0100_0002, 11, 16, 0.0), (0x0200_0002, 12, 58, 0.99)],
+        vec![(0x0300_0002, 2, 16, 0.0)],
+    ] {
+        let result = base_tab(0.002, 2.0, Some(keyed_variable_table(&entries)));
+        assert!(result.ir().design.sheet_metal_rules.is_empty());
+        assert!(!codes(&result).contains(&"sheet-metal.rule-unread".to_owned()));
+    }
 }

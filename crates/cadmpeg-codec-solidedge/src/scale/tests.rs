@@ -41,7 +41,8 @@ fn factors_and_origin_survive_an_unresolved_body_and_invalid_axis() {
     let (bytes, map, types) =
         crate::test_support::scale::cluster([2.0, 0.0, -4.0], [0.01, -0.02, 0.03], 101);
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let types = TypeTable::parse(&types).unwrap();
     let object = cluster.object(10).unwrap();
     let (_, end) = function_span(&object).unwrap();
@@ -140,7 +141,8 @@ fn factors_and_origin_survive_an_unresolved_body_and_invalid_axis() {
 fn origin_rejects_nonfinite_and_truncated_coordinates() {
     let (bytes, map, _) = crate::test_support::scale::cluster([1.0; 3], [f64::NAN, 0.0, 0.0], 1);
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     assert!(origin(cluster.object(21).unwrap().bytes).is_none());
     assert!(origin(&[]).is_none());
 }
@@ -216,7 +218,8 @@ fn only_a_scale_with_an_unread_operand_is_marked_as_incomplete() {
     ] {
         let (bytes, map, types) = crate::test_support::scale::cluster(factors, at, 101);
         let map = SpaceMap::parse(&map).unwrap();
-        let cluster = Cluster::parse(&bytes, &map).unwrap();
+        let maps = [(0, map)];
+        let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
         let types = TypeTable::parse(&types).unwrap();
         let listed = [Listed {
             object: 10,
