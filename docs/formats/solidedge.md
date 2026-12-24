@@ -1702,7 +1702,25 @@ A reference plane stores a `Double Value Object` identifier at offset 438.
 The referenced scalar is the construction selector.
 Object identifiers at offsets 466, 494
 and 522 select construction parents. A parent can be a reference plane or
-a topology proxy.
+a topology proxy. Those offsets apply when the slot header `(0x10, 0x80000000)`
+lies at offset 430 (older releases). When the slot header lies at offset 433,
+the selector is at offset 441, the three parent slots are at offsets 469, 497
+and 525, the dimension or `Double Value Object` parameter is at offset 553,
+and optional side and mode scalar slots lie at offsets 581 and 609.
+
+A reference plane also stores a unit local X-axis vector as three `f64` at
+offset 61, and a five-point closed coplanar orthogonal display rectangle at
+offsets 102, 126, 150, 174 and 198 (stride 24 bytes, in metres). The decoder
+uses the stored X-axis when it is finite, unit length, and orthogonal to the
+normal within `1e-6`, and records the display width and height in millimetres
+as `solidedge:plane-width` and `solidedge:plane-height` in `source_settings`.
+
+In the offset-441 layout, selector `11` with a first parent, no second parent,
+and a finite offset parameter records `parallel-offset` in
+`solidedge:plane-construction-method`; selector `12` with a first parent, no
+third parent, and a finite angle parameter (modulo half-turn) records `angle`.
+The parameter, side, and mode scalars stay in `solidedge:plane-construction-value`,
+`solidedge:plane-construction-side`, and `solidedge:plane-construction-option`.
 
 A navigator entry of this class reads as a CADIR v11 datum plane at the
 stored placement when the point is finite and the normal has unit length
