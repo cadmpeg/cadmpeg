@@ -1310,7 +1310,7 @@ impl CodecBackend for FcstdCodec {
                 process_beyond_depth = true;
             }
             if ctx.depth() >= DecodeDepth::Design {
-                let stated = design::v11::project(
+                let projection = design::v11::project(
                     ctx,
                     &mut ir,
                     product::document_definition_id()?,
@@ -1330,15 +1330,22 @@ impl CodecBackend for FcstdCodec {
                 design_native_losses.retain(|loss| {
                     loss.feature
                         .as_ref()
-                        .is_none_or(|feature| !stated.contains(feature))
+                        .is_none_or(|feature| !projection.texts.contains(feature))
                 });
-                process::project(
+                let read = process::project(
                     &mut ir,
                     &graph.objects,
                     &graph.properties,
                     &entry_records,
                     &mut transfer_losses,
                 )?;
+                transfer_losses.extend(
+                    projection
+                        .unheld
+                        .into_iter()
+                        .filter(|(object, _)| !read.contains(object))
+                        .map(|(_, note)| note),
+                );
             }
             drawing::resolve_targets(
                 &mut ir,

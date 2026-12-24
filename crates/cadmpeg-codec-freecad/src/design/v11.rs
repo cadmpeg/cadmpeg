@@ -51,6 +51,7 @@ use crate::native::joint::JointRecord;
 use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord};
 use crate::product::{ProductNodes, UnresolvedLink};
 
+mod bindings;
 mod component_mirror;
 mod joints;
 mod native_values;
@@ -78,14 +79,25 @@ pub(crate) struct Document<'a> {
     pub(crate) features: &'a [ReadFeature],
 }
 
+/// What the projection found that decides which losses the caller charges.
+pub(crate) struct Projection {
+    /// The features that the design states and that were read as native ones:
+    /// the texts whose outline is a sketch.
+    pub(crate) texts: BTreeSet<FeatureId>,
+    /// The loss of each object with a binding that no design parameter holds, by
+    /// the object. The caller charges it where the process records do not read
+    /// the object's bindings either.
+    pub(crate) unheld: Vec<(String, LossNote)>,
+}
+
 /// Project the decoded design of `ir` into its v11 design layer, a scope of
 /// the root definition `definition`. A record the projection cannot state in
 /// full is stated as far as it is read, with a loss in `losses` (§3.3). The
 /// scope's `unproduced` bodies are stated once the root owns its bodies
 /// ([`state_unproduced`]).
 ///
-/// Returns the features that the design states and that were read as native
-/// ones: the texts whose outline is a sketch.
+/// Returns what the caller needs to charge the losses of native objects and
+/// of bindings.
 ///
 /// # Errors
 ///
@@ -98,7 +110,7 @@ pub(crate) fn project(
     assembly: &Assembly<'_>,
     stored_sketches: &sketches::StoredSketches,
     losses: &mut Vec<LossNote>,
-) -> Result<BTreeSet<FeatureId>, CodecError> {
+) -> Result<Projection, CodecError> {
     let objects = &document.graph.objects;
     let properties = &document.graph.properties;
     let source = Source::of(objects, properties);
@@ -224,6 +236,11 @@ pub(crate) fn project(
         properties,
         losses,
     );
+    let unheld = bindings::unheld(
+        [&document.read.parameters, &joints.parameters],
+        objects,
+        properties,
+    );
     let design_scope = |current| DesignScope {
         definition,
         roots,
@@ -236,13 +253,19 @@ pub(crate) fn project(
     };
     if !ctx.wants(Product::ModelingHistory) {
         if features.is_empty() && parameters.is_empty() {
-            return Ok(BTreeSet::new());
+            return Ok(Projection {
+                texts: BTreeSet::new(),
+                unheld,
+            });
         }
         ir.design.containers = containers;
         ir.design.features = features;
         ir.design.parameters = parameters;
         ir.design.scopes.push(design_scope(current));
-        return Ok(BTreeSet::new());
+        return Ok(Projection {
+            texts: BTreeSet::new(),
+            unheld,
+        });
     }
     let bodies = objects
         .iter()
@@ -287,7 +310,10 @@ pub(crate) fn project(
         );
     }
     if features.is_empty() && parameters.is_empty() {
-        return Ok(BTreeSet::new());
+        return Ok(Projection {
+            texts: BTreeSet::new(),
+            unheld,
+        });
     }
     let scope = sketches::Scope {
         ctx,
@@ -416,7 +442,10 @@ pub(crate) fn project(
         });
     }
     ir.design.scopes.push(design_scope(current));
-    Ok(texts.outlines.into_keys().collect())
+    Ok(Projection {
+        texts: texts.outlines.into_keys().collect(),
+        unheld,
+    })
 }
 
 /// List as unproduced each body that a definition the scope spans owns and
