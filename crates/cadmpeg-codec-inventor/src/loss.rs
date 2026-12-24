@@ -520,18 +520,21 @@ pub(crate) enum InventorLossCode {
     /// Text uses Windows-1252 when its section has no code-page property.
     PropertySetCodePageAssumed,
     /// A nonempty scalar on a root property-set stream has no neutral field.
-    /// Nested property sets, settled summary fields, named BOM properties,
-    /// section parameters, and the design-tracking-control identifiers are
-    /// outside this count.
+    /// Nested property sets, settled summary fields, named properties, section
+    /// parameters, and the design-tracking-control identifiers are outside this
+    /// count.
     MetadataPropertyUnmapped,
     /// The Protein package contains no decoded appearance assets.
     ProteinAppearanceAbsent,
     /// `PmApp` document-default appearance assignments did not resolve.
     AppearanceDefaultUnresolved,
-    /// Protein catalog asset GUIDs collide; ambiguous texture joins were refused.
+    /// A Protein catalog GUID names different textures; its texture joins were
+    /// refused.
     ProteinGuidAmbiguous,
     /// A Protein texture states a distance with no length conversion.
     MaterialDistanceUnitUntyped,
+    /// A Protein appearance states a transparency outside the unit interval.
+    MaterialTransparencyInvalid,
     /// `PmGraphics` face appearance overrides did not resolve.
     /// An empty style-collection member list is the document default and is
     /// outside this count.
@@ -1001,6 +1004,7 @@ impl InventorLossCode {
             Self::AppearanceDefaultUnresolved => "appearance.default-unresolved",
             Self::ProteinGuidAmbiguous => "protein.guid-ambiguous",
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
+            Self::MaterialTransparencyInvalid => "material.transparency-invalid",
             Self::AppearanceFaceOverrideUnresolved => "appearance.face-override-unresolved",
             Self::AppearanceAdditionalStyleNative => "appearance.additional-style-native",
             Self::UfrxTableMalformed => "ufrx.table-malformed",
@@ -1323,6 +1327,7 @@ impl InventorLossCode {
             | Self::AppearanceDefaultUnresolved
             | Self::ProteinGuidAmbiguous
             | Self::MaterialDistanceUnitUntyped
+            | Self::MaterialTransparencyInvalid
             | Self::AppearanceAdditionalStyleNative
             | Self::AppearanceFaceOverrideUnresolved => LossTaxonomy::MaterialNotTransferred,
             Self::AssemblyComponentExternal
@@ -1603,6 +1608,7 @@ mod tests {
                 "appearance.default-unresolved",
                 "protein.guid-ambiguous",
                 "material.distance-unit-untyped",
+                "material.transparency-invalid",
                 "appearance.face-override-unresolved",
                 "appearance.additional-style-native",
                 "ufrx.table-malformed",

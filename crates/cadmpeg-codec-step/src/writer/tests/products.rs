@@ -12,11 +12,11 @@ use cadmpeg_test_support::assembly::{
 
 use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::test_support::appearance::{bare_appearance, bare_binding};
 use crate::test_support::exchange::written_and_decoded;
 use crate::test_support::exchange::{decode_source, written_step};
 use crate::test_support::{mirror_x_with_translation, root_definition};
 use crate::{StepSchema, StepWriteOptions};
+use cadmpeg_test_support::appearance::{bare_appearance, bare_binding};
 
 fn unnamed_occurrence(id: &str, definition: &str) -> Occurrence {
     Occurrence::new(
@@ -776,6 +776,36 @@ fn writer_places_a_nested_override_in_a_definition_of_its_own() {
     assert_eq!(translations, [[5.0, 20.0, 0.0], [11.0, 2.0, 3.0]]);
     assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 1);
     assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 0);
+}
+
+#[test]
+fn a_split_definition_steps_over_the_id_of_another_definition() {
+    let mut ir = placed_subassembly();
+    for (key, number) in [("assembly", "A"), ("other", "A-variant-2")] {
+        ir.model
+            .product_definitions
+            .iter_mut()
+            .find(|row| row.id.as_str() == format!("test:model:product-definition#{key}"))
+            .expect("definition")
+            .part_number = Some(number.into());
+    }
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|row| row.id.as_str() == "test:model:occurrence#second-assembly")
+        .expect("second assembly")
+        .overrides
+        .push(nested_override(
+            Some(translation(5.0, 0.0, 0.0)),
+            None,
+            None,
+        ));
+    let mut ids = record_ids(&write_named(&ir, "Assembly model"), "PRODUCT_DEFINITION");
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        ["A", "A-variant-2", "A-variant-3", "Component", "root"]
+    );
 }
 
 #[test]

@@ -6,23 +6,23 @@ use std::io::Write;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::transform::Transform;
 
+use crate::instances::{check_invertible_affine, InverseRefusal};
 use crate::loss::RhinoLossCode;
 use crate::RhinoArchiveVersion;
 
-use super::materials::{model_component_attributes, MaterialPlan, TargetKey};
+use super::materials::{model_component_attributes, MaterialPlan};
 
 const TCODE_ANONYMOUS: u32 = 0x4000_8000;
 const TCODE_INSTANCE_DEFINITION_RECORD: u32 = 0x2000_8076;
 const INSTANCE_REFERENCE_OBJECT_TYPE: i64 = 0x1000;
 const EMPTY_BOX: [f64; 6] = [1.0, 0.0, 0.0, -1.0, 0.0, 0.0];
-const EPS_INVERSE_IDENTITY: f64 = 1.0e-6;
 
 /// Axis-aligned bounding box accumulator in millimetres.
 #[derive(Debug, Clone, Copy)]
@@ -115,9 +115,9 @@ pub(super) struct ProductPlan<'a> {
     idef_set: BTreeSet<&'a str>,
     defs_by_id: HashMap<&'a str, &'a ProductDefinition>,
     occs_by_id: HashMap<&'a str, &'a Occurrence>,
-    body_to_def: HashMap<&'a str, &'a str>,
-    mesh_to_def: HashMap<&'a str, &'a str>,
-    occ_to_def: HashMap<&'a str, &'a str>,
+    body_to_def: HashMap<&'a str, &'a ProductDefinitionId>,
+    mesh_to_def: HashMap<&'a str, &'a ProductDefinitionId>,
+    occ_to_def: HashMap<&'a str, &'a ProductDefinitionId>,
     idef_members: HashMap<&'a str, Vec<[u8; 16]>>,
     idef_boxes: HashMap<&'a str, BBox>,
     /// Occurrences whose creating feature is after the rollback.
@@ -210,17 +210,17 @@ impl<'a> ProductPlan<'a> {
         let mut occ_to_def = HashMap::new();
         for def in &ir.model.product_definitions {
             for body_id in &def.bodies {
-                body_to_def.insert(body_id.as_str(), def.id.as_str());
+                body_to_def.insert(body_id.as_str(), &def.id);
             }
             for occ_id in &def.occurrences {
-                occ_to_def.insert(occ_id.as_str(), def.id.as_str());
+                occ_to_def.insert(occ_id.as_str(), &def.id);
             }
         }
         let mut mesh_to_def = HashMap::new();
         for mesh in &ir.model.tessellations {
             match &mesh.of {
                 Meshed::Definition { definition, .. } => {
-                    mesh_to_def.insert(mesh.id.as_str(), definition.as_str());
+                    mesh_to_def.insert(mesh.id.as_str(), definition);
                 }
                 Meshed::Body { body, .. } => {
                     if let Some(&def_id) = body_to_def.get(body.as_str()) {
@@ -262,24 +262,24 @@ impl<'a> ProductPlan<'a> {
         }
     }
 
-    pub(super) fn body_owner(&self, body_id: &str) -> Option<&'a str> {
+    pub(super) fn body_owner(&self, body_id: &str) -> Option<&'a ProductDefinitionId> {
         self.body_to_def.get(body_id).copied()
     }
 
-    pub(super) fn mesh_owner(&self, mesh_id: &str) -> Option<&'a str> {
+    pub(super) fn mesh_owner(&self, mesh_id: &str) -> Option<&'a ProductDefinitionId> {
         self.mesh_to_def.get(mesh_id).copied()
     }
 
     pub(super) fn is_idef_body(&self, body_id: &str) -> bool {
         self.body_to_def
             .get(body_id)
-            .is_some_and(|def_id| self.idef_set.contains(def_id))
+            .is_some_and(|def_id| self.idef_set.contains(def_id.as_str()))
     }
 
     pub(super) fn is_idef_mesh(&self, mesh_id: &str) -> bool {
         self.mesh_to_def
             .get(mesh_id)
-            .is_some_and(|def_id| self.idef_set.contains(def_id))
+            .is_some_and(|def_id| self.idef_set.contains(def_id.as_str()))
     }
 
     pub(super) fn record_body_object(&mut self, body_id: &str, object_id: [u8; 16], bbox: BBox) {
@@ -291,8 +291,13 @@ impl<'a> ProductPlan<'a> {
     }
 
     /// Adds an object that `def_id` owns to that instance definition.
-    fn record_member(&mut self, def_id: Option<&str>, object_id: [u8; 16], bbox: BBox) {
-        let Some(def_id) = def_id else {
+    fn record_member(
+        &mut self,
+        def_id: Option<&ProductDefinitionId>,
+        object_id: [u8; 16],
+        bbox: BBox,
+    ) {
+        let Some(def_id) = def_id.map(ProductDefinitionId::as_str) else {
             return;
         };
         if self.idef_set.contains(def_id) {
@@ -554,12 +559,7 @@ impl<'a> ProductPlan<'a> {
                 self.cut_names.push(occ_key.to_owned());
             }
             let owner_def = self.occ_to_def.get(occ_key).copied();
-            let mut style = materials.object_style(
-                &TargetKey::Occurrence(occ_key.to_owned()),
-                owner_def,
-                None,
-                occ.visible,
-            );
+            let mut style = materials.object_style(&occ.id, owner_def, occ.visible);
             style.idef_member = parent_idef_id.is_some();
             let built = build_instance_ref_record(
                 &iref_identity,
@@ -654,43 +654,6 @@ fn visit_idef<'a>(
     }
 }
 
-fn check_invertible_affine(transform: Transform) -> Result<(), CodecError> {
-    let inverse = transform.try_inverse_affine().map_err(|error| {
-        CodecError::NotImplemented(format!(
-            "instance transform cannot be written to 3DM: {error}"
-        ))
-    })?;
-    let residual = inverse.compose(transform).map_err(|error| {
-        CodecError::NotImplemented(format!(
-            "instance transform cannot be written to 3DM: {error}"
-        ))
-    })?;
-    let source_rows = transform.affine_rows();
-    let tolerance: [f64; 4] = std::array::from_fn(|column| {
-        EPS_INVERSE_IDENTITY
-            * source_rows
-                .iter()
-                .fold(1.0_f64, |scale, row| scale.max(row[column].abs()))
-    });
-    if residual
-        .affine_rows()
-        .iter()
-        .zip(Transform::identity().affine_rows())
-        .any(|(actual, expected)| {
-            actual
-                .iter()
-                .zip(expected)
-                .enumerate()
-                .any(|(column, (actual, expected))| (actual - expected).abs() > tolerance[column])
-        })
-    {
-        return Err(CodecError::NotImplemented(
-            "instance transform inverse product is not identity".into(),
-        ));
-    }
-    Ok(())
-}
-
 fn build_instance_ref_record(
     identity: &str,
     definition_id: [u8; 16],
@@ -699,7 +662,14 @@ fn build_instance_ref_record(
     name: Option<&str>,
     style: super::materials::ObjectStyle,
 ) -> Result<Vec<u8>, CodecError> {
-    check_invertible_affine(transform)?;
+    check_invertible_affine(transform).map_err(|refusal| {
+        CodecError::NotImplemented(match refusal {
+            InverseRefusal::NotIdentity => format!("instance transform {refusal}"),
+            InverseRefusal::Inverse(error) | InverseRefusal::Product(error) => {
+                format!("instance transform cannot be written to 3DM: {error}")
+            }
+        })
+    })?;
     let mut payload = vec![0x10];
     payload.extend(definition_id);
     for row in transform.rows() {

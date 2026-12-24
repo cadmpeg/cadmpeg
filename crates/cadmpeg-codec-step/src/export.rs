@@ -7,8 +7,10 @@ use std::ops::Deref;
 
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::write::approximation;
+use cadmpeg_ir::codec::write::taken_names::TakenNames;
 #[cfg(test)]
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs, HelixNurbsError};
 use cadmpeg_ir::geometry::analytic::TorusSurface;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
@@ -19,8 +21,8 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    AppearanceBindingId, AppearanceId, BodyId, EdgeId, LayerId, OccurrenceId, ProductDefinitionId,
-    ShellId, VertexId,
+    AppearanceBindingId, AppearanceId, BodyId, EdgeId, FaceId, Identity, LayerId, OccurrenceId,
+    ProductDefinitionId, ShellId, VertexId,
 };
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
@@ -29,7 +31,7 @@ use cadmpeg_ir::products::{ProductDefinition, Storage};
 #[cfg(test)]
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::{Meshed, Tessellation};
+use cadmpeg_ir::tessellation::{MeshProperty, Meshed, Tessellation};
 use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole, Sense};
 use cadmpeg_ir::CadIr;
 
@@ -570,22 +572,17 @@ fn write_header(
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-struct ColorSpec<'a> {
-    color: cadmpeg_ir::topology::Color,
-    appearance: Option<&'a Appearance>,
-    hidden: bool,
+/// Whether two appearances write the same STEP style: the same base colour and
+/// the same colour name.
+fn same_style(left: &Appearance, right: &Appearance) -> bool {
+    left.base_color == right.base_color && left.name == right.name
 }
 
-fn equivalent_style_spec(left: ColorSpec<'_>, right: ColorSpec<'_>) -> bool {
-    left.color == right.color
-        && left.hidden == right.hidden
-        && left
-            .appearance
-            .and_then(|appearance| appearance.name.as_deref())
-            == right
-                .appearance
-                .and_then(|appearance| appearance.name.as_deref())
+/// The colour name that a STEP style of `look` takes from its appearance.
+fn style_name(look: Look<'_>) -> &str {
+    look.appearance
+        .and_then(|appearance| appearance.name.as_deref())
+        .unwrap_or("")
 }
 
 /// An analytic surface record in the emitted file, held as the IR carrier whose
@@ -865,8 +862,12 @@ pub(crate) struct Builder<'a> {
     written_attributes: FastSet<String>,
     member_names: std::sync::OnceLock<FastMap<&'a str, Option<usize>>>,
     topology_targets: std::sync::OnceLock<TopologyTargets<'a>>,
-    conflicted_appearance_bindings: BTreeSet<AppearanceBindingId>,
-    appearance_binding_target_conflicts: BTreeMap<(String, String), BTreeSet<AppearanceBindingId>>,
+    /// The bindings that state another style than their target shows, by the
+    /// kind and the id of that target.
+    appearance_binding_target_conflicts:
+        BTreeMap<(&'static str, String), BTreeSet<AppearanceBindingId>>,
+    /// The bindings that hold in one placed instance or one state only.
+    instance_appearance_bindings: BTreeSet<AppearanceBindingId>,
     hidden_appearance_items: Vec<Ref>,
     hidden_presentation_layer_items: Vec<Ref>,
     unstyled_colors: usize,
@@ -989,29 +990,11 @@ fn sanitize_neutral_product_id(raw: &str) -> Option<String> {
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
-fn make_unique_id(candidate: String, used: &mut HashSet<String>) -> String {
-    if used.insert(candidate.clone()) {
+fn make_unique_id(candidate: String, used: &mut TakenNames) -> String {
+    if used.take(&candidate) {
         return candidate;
     }
-    let mut suffix = 2_usize;
-    loop {
-        let next = format!("{candidate}-{suffix}");
-        if used.insert(next.clone()) {
-            return next;
-        }
-        suffix += 1;
-    }
-}
-
-fn next_counter_id(counter: &mut usize, used: &mut HashSet<String>) -> String {
-    loop {
-        let index = *counter;
-        *counter += 1;
-        let candidate = format!("product-{index}");
-        if used.insert(candidate.clone()) {
-            return candidate;
-        }
-    }
+    used.take_numbered(&mut 2, |number| format!("{candidate}-{number}"))
 }
 
 /// The meshes of the document by what they display, as indices into the
@@ -1074,7 +1057,7 @@ fn neutral_product_ids(
     root_product: Option<&ProductDefinitionId>,
     shared_products: &HashMap<ProductDefinitionId, ProductDefinitionId>,
 ) -> Vec<String> {
-    let mut used = HashSet::<String>::new();
+    let mut used = TakenNames::default();
     let mut base_ids = HashMap::<&ProductDefinitionId, String>::new();
 
     if let Some(root_id) = root_product {
@@ -1099,8 +1082,8 @@ fn neutral_product_ids(
         }
     }
 
-    let mut counter = 1_usize;
-    let mut variant_counts = HashMap::<&ProductDefinitionId, usize>::new();
+    let mut unnamed = 1;
+    let mut variants = HashMap::<&ProductDefinitionId, u64>::new();
     let mut result = Vec::with_capacity(products.len());
 
     for &product in products {
@@ -1109,11 +1092,11 @@ fn neutral_product_ids(
             if Some(&product.id) == root_product {
                 result.push(base_id.clone());
             } else {
-                let ordinal = variant_counts
-                    .entry(base)
-                    .and_modify(|count| *count += 1)
-                    .or_insert(2);
-                result.push(format!("{base_id}-variant-{ordinal}"));
+                result.push(
+                    used.take_numbered(variants.entry(base).or_insert(2), |number| {
+                        format!("{base_id}-variant-{number}")
+                    }),
+                );
             }
             continue;
         }
@@ -1149,7 +1132,7 @@ fn neutral_product_ids(
                 });
             match candidate {
                 Some(name) => make_unique_id(name, &mut used),
-                None => next_counter_id(&mut counter, &mut used),
+                None => used.take_numbered(&mut unnamed, |number| format!("product-{number}")),
             }
         };
         base_ids.insert(base, id.clone());
@@ -1688,8 +1671,8 @@ impl<'a> Builder<'a> {
             written_attributes: FastSet::default(),
             member_names: std::sync::OnceLock::new(),
             topology_targets: std::sync::OnceLock::new(),
-            conflicted_appearance_bindings: BTreeSet::new(),
             appearance_binding_target_conflicts: BTreeMap::new(),
+            instance_appearance_bindings: BTreeSet::new(),
             hidden_appearance_items: Vec::new(),
             hidden_presentation_layer_items: Vec::new(),
             unstyled_colors: 0,
@@ -2085,163 +2068,52 @@ impl<'a> Builder<'a> {
         }
 
         let ir = self.ir;
-        let appearances: HashMap<&str, &Appearance> = ir
-            .model
-            .appearances
-            .iter()
-            .map(|appearance| (appearance.id.as_str(), appearance))
-            .collect();
-        let hidden_binding_ids = ir
-            .model
-            .appearance_bindings
-            .iter()
-            .filter(|binding| binding.visible == Some(false))
-            .map(|binding| binding.id.as_str())
-            .collect::<BTreeSet<_>>();
-        let mut body_candidates: BTreeMap<&str, Vec<(ColorSpec<'_>, &AppearanceBindingId)>> =
-            BTreeMap::new();
-        let mut face_candidates: BTreeMap<&str, Vec<(ColorSpec<'_>, &AppearanceBindingId)>> =
-            BTreeMap::new();
-        let mut dangling_appearance_bindings = BTreeSet::new();
-        let mut colorless_appearance_bindings = BTreeSet::new();
-        let mut colored = std::collections::HashSet::new();
-        let mut resolved = Vec::new();
+        let display = DisplayIndex::of(ir);
+        let hides = |id: &Identity| {
+            display
+                .bindings(id)
+                .iter()
+                .any(|binding| binding.visible == Some(false))
+        };
+        let mut direct = Vec::new();
         for binding in &ir.model.appearance_bindings {
-            let Some(appearance) = appearances.get(binding.appearance.as_str()).copied() else {
-                dangling_appearance_bindings
+            let Some(appearance) = display.appearance(binding) else {
+                self.dangling_appearance_bindings
                     .insert((binding.id.clone(), binding.appearance.as_str().to_owned()));
                 continue;
             };
             let Some(color) = appearance.base_color else {
-                colorless_appearance_bindings
+                self.colorless_appearance_bindings
                     .insert((binding.id.clone(), binding.appearance.as_str().to_owned()));
                 continue;
             };
-            if let AppearanceTarget::Tessellation(id) = &binding.target.entity {
-                colored.insert(id.as_str());
-            }
-            let hidden = hidden_binding_ids.contains(binding.id.as_str());
-            resolved.push((binding, appearance, color, hidden));
-            let spec = ColorSpec {
-                color,
-                appearance: Some(appearance),
-                hidden,
-            };
-            match &binding.target.entity {
-                AppearanceTarget::Body(id) => {
-                    body_candidates
-                        .entry(id.as_str())
-                        .or_default()
-                        .push((spec, &binding.id));
-                }
-                AppearanceTarget::Face(id) => {
-                    face_candidates
-                        .entry(id.as_str())
-                        .or_default()
-                        .push((spec, &binding.id));
-                }
-                AppearanceTarget::Surface(_)
-                | AppearanceTarget::Curve(_)
-                | AppearanceTarget::Point(_)
-                | AppearanceTarget::Edge(_)
-                | AppearanceTarget::Vertex(_)
-                | AppearanceTarget::Tessellation(_)
-                | AppearanceTarget::TriangleGroup { .. }
-                | AppearanceTarget::Occurrence(_)
-                | AppearanceTarget::Definition(_)
-                | AppearanceTarget::Record { .. }
-                | AppearanceTarget::Unresolved => {}
-            }
-        }
-        self.dangling_appearance_bindings
-            .extend(dangling_appearance_bindings);
-        self.colorless_appearance_bindings
-            .extend(colorless_appearance_bindings);
-
-        let mut body_colors: BTreeMap<&str, ColorSpec<'_>> = BTreeMap::new();
-        let mut face_colors: BTreeMap<&str, ColorSpec<'_>> = BTreeMap::new();
-        let mut conflicting_body_targets = BTreeSet::new();
-        let mut conflicting_face_targets = BTreeSet::new();
-        let mut conflicted_binding_ids = BTreeSet::new();
-        let mut target_conflicts = BTreeMap::new();
-        for (&target, candidates) in &body_candidates {
-            let Some((first, _)) = candidates.first().copied() else {
+            let target = &binding.target;
+            if target.path.is_some() || target.state.is_some() {
+                self.instance_appearance_bindings.insert(binding.id.clone());
                 continue;
-            };
-            if candidates
-                .iter()
-                .copied()
-                .any(|(candidate, _)| !equivalent_style_spec(first, candidate))
-            {
-                conflicting_body_targets.insert(target.to_string());
-                let ids = candidates
-                    .iter()
-                    .map(|(_, id)| (*id).clone())
-                    .collect::<BTreeSet<_>>();
-                conflicted_binding_ids.extend(ids.iter().cloned());
-                target_conflicts.insert(("body".into(), target.into()), ids);
-            } else {
-                body_colors.insert(target, first);
             }
-        }
-        for (&target, candidates) in &face_candidates {
-            let Some((first, _)) = candidates.first().copied() else {
-                continue;
-            };
-            if candidates
-                .iter()
-                .copied()
-                .any(|(candidate, _)| !equivalent_style_spec(first, candidate))
-            {
-                conflicting_face_targets.insert(target.to_string());
-                let ids = candidates
-                    .iter()
-                    .map(|(_, id)| (*id).clone())
-                    .collect::<BTreeSet<_>>();
-                conflicted_binding_ids.extend(ids.iter().cloned());
-                target_conflicts.insert(("face".into(), target.into()), ids);
-            } else {
-                face_colors.insert(target, first);
-            }
-        }
-        self.conflicted_appearance_bindings
-            .extend(conflicted_binding_ids);
-        self.appearance_binding_target_conflicts
-            .extend(target_conflicts);
-        for body in &ir.geometry.bodies {
-            if !conflicting_body_targets.contains(body.id.as_str()) {
-                if let Some(color) = body.color {
-                    body_colors.entry(body.id.as_str()).or_insert(ColorSpec {
-                        color,
-                        appearance: None,
-                        hidden: false,
-                    });
+            let (kind, id): (_, &Identity) = match &target.entity {
+                AppearanceTarget::Body(id) => ("body", id.as_ref()),
+                AppearanceTarget::Face(id) => ("face", id.as_ref()),
+                AppearanceTarget::Definition(id) => ("definition", id.as_ref()),
+                AppearanceTarget::Tessellation(id)
+                    if display
+                        .stated(id)
+                        .is_some_and(|look| look.color != Some(color)) =>
+                {
+                    ("tessellation", id.as_ref())
                 }
-            }
-        }
-        for face in &ir.geometry.faces {
-            if !conflicting_face_targets.contains(face.id.as_str()) {
-                if let Some(color) = face.color {
-                    face_colors.entry(face.id.as_str()).or_insert(ColorSpec {
-                        color,
-                        appearance: None,
-                        hidden: false,
-                    });
-                }
-            }
-        }
-
-        let mut face_body: FastMap<&str, &str> =
-            FastMap::with_capacity_and_hasher(ir.geometry.faces.len(), FastBuildHasher::default());
-        for region in &ir.geometry.regions {
-            let body = region.body.as_str();
-            for shell_id in region.stated_shells() {
-                let Some(shell) = self.shells.get(shell_id.as_str()).copied() else {
+                _ => {
+                    direct.push((binding, appearance, color));
                     continue;
-                };
-                for face in self.children.stated_shell_faces(&shell.id) {
-                    face_body.insert(face.id.as_str(), body);
                 }
+            };
+            let shown = display.stated(id).and_then(|look| look.appearance);
+            if !shown.is_some_and(|shown| same_style(shown, appearance)) {
+                self.appearance_binding_target_conflicts
+                    .entry((kind, id.as_str().to_owned()))
+                    .or_default()
+                    .insert(binding.id.clone());
             }
         }
 
@@ -2250,72 +2122,58 @@ impl<'a> Builder<'a> {
         let mut style_refs: FastMap<StyleCacheKey<'_>, Ref> = FastMap::default();
         let mut styled = Vec::new();
         for mesh in &ir.model.tessellations {
-            let Meshed::Definition {
-                color: Some(color), ..
-            } = &mesh.of
-            else {
+            let Meshed::Definition { color: own, .. } = &mesh.of else {
                 continue;
             };
-            if colored.contains(mesh.id.as_str()) {
+            if own.is_none() && !display.bindings(&mesh.id).is_empty() {
                 continue;
             }
-            if let Some(item) = self.tessellation_step_refs.get(mesh.id.as_str()).copied() {
-                let style = self.surface_style(*color, "", &mut style_refs);
-                styled.push(self.emit_styled_item(style, item, false));
-            }
+            let Some(look) = display.look(&mesh.id) else {
+                continue;
+            };
+            let (Some(color), Some(item)) = (
+                look.color,
+                self.tessellation_step_refs.get(mesh.id.as_str()).copied(),
+            ) else {
+                continue;
+            };
+            self.note_written_look(&display, look);
+            let style = self.surface_style(color, style_name(look), &mut style_refs);
+            styled.push(self.emit_styled_item(style, item, hides(mesh.id.as_ref())));
         }
-        let mut faces: Vec<(&str, Ref)> = self
-            .face_step_refs
+        let mut faces: Vec<(&FaceId, Ref)> = ir
+            .geometry
+            .faces
             .iter()
-            .map(|(id, r)| (*id, *r))
+            .filter_map(|face| Some((&face.id, *self.face_step_refs.get(face.id.as_str())?)))
             .collect();
         faces.sort_by(|a, b| a.0.cmp(b.0));
-        let mut styled_bodies: BTreeSet<&str> = BTreeSet::new();
+        let mut styled_bodies: FastSet<&Identity> = FastSet::default();
         for (face_id, face) in &faces {
-            if conflicting_face_targets.contains(*face_id) {
-                continue;
-            }
-            let own = face_colors.get(*face_id).copied();
-            let body = face_body.get(*face_id).copied();
-            let inherited = body.and_then(|b| body_colors.get(b).copied());
-            let Some(spec) = own.or(inherited) else {
+            let Some(look) = display.look(*face_id) else {
                 continue;
             };
+            let Some(color) = look.color else {
+                continue;
+            };
+            let body = display.body(*face_id);
+            let own = look.on == AsRef::<Identity>::as_ref(*face_id);
             // The body color is only counted as represented when a face without
             // its own override receives it.
-            let body_first_styled = own.is_none() && body.is_some_and(|b| styled_bodies.insert(b));
-            if own.is_some() {
-                if let Some(binding_ids) = face_candidates.get(*face_id) {
-                    self.written_appearance_bindings
-                        .extend(binding_ids.iter().map(|(_, id)| (*id).clone()));
-                }
-            } else if body_first_styled {
-                if let Some(body_id) = body {
-                    if let Some(binding_ids) = body_candidates.get(body_id) {
-                        self.written_appearance_bindings
-                            .extend(binding_ids.iter().map(|(_, id)| (*id).clone()));
-                    }
-                }
+            if own || body.is_some_and(|body| styled_bodies.insert(body)) {
+                self.note_written_look(&display, look);
             }
-            let name = spec
-                .appearance
-                .and_then(|appearance| appearance.name.as_deref())
-                .unwrap_or("");
-            let style = self.surface_style(spec.color, name, &mut style_refs);
-            styled.push(self.emit_styled_item(style, *face, spec.hidden));
+            let hidden = hides((*face_id).as_ref()) || body.is_some_and(hides);
+            let style = self.surface_style(color, style_name(look), &mut style_refs);
+            styled.push(self.emit_styled_item(style, *face, hidden));
         }
         let mut direct_unstyled = BTreeSet::new();
-        for (binding, appearance, color, hidden) in resolved {
-            if self.written_appearance_bindings.contains(&binding.id)
-                || self.conflicted_appearance_bindings.contains(&binding.id)
-            {
+        for (binding, appearance, color) in direct {
+            if self.written_appearance_bindings.contains(&binding.id) {
                 continue;
             }
+            let hidden = binding.visible == Some(false);
             let (target, style_kind) = match &binding.target.entity {
-                AppearanceTarget::Face(id) => (
-                    self.face_step_refs.get(id.as_str()).copied(),
-                    StyleKind::Surface,
-                ),
                 AppearanceTarget::Surface(id) => (
                     self.surface_refs
                         .get(id.as_str())
@@ -2343,6 +2201,7 @@ impl<'a> Builder<'a> {
                     StyleKind::Surface,
                 ),
                 AppearanceTarget::Body(_)
+                | AppearanceTarget::Face(_)
                 | AppearanceTarget::TriangleGroup { .. }
                 | AppearanceTarget::Occurrence(_)
                 | AppearanceTarget::Definition(_)
@@ -2351,7 +2210,6 @@ impl<'a> Builder<'a> {
             };
             let Some(target) = target else {
                 let target_id = match &binding.target.entity {
-                    AppearanceTarget::Face(id) => id.as_str().to_owned(),
                     AppearanceTarget::Surface(id) => id.as_str().to_owned(),
                     AppearanceTarget::Curve(id) => id.as_str().to_owned(),
                     AppearanceTarget::Edge(id) => id.as_str().to_owned(),
@@ -2359,6 +2217,7 @@ impl<'a> Builder<'a> {
                     AppearanceTarget::Vertex(id) => id.as_str().to_owned(),
                     AppearanceTarget::Tessellation(id) => id.as_str().to_owned(),
                     AppearanceTarget::Body(_)
+                    | AppearanceTarget::Face(_)
                     | AppearanceTarget::TriangleGroup { .. }
                     | AppearanceTarget::Occurrence(_)
                     | AppearanceTarget::Definition(_)
@@ -2387,12 +2246,15 @@ impl<'a> Builder<'a> {
         }
         for body in &ir.geometry.bodies {
             let body_id = body.id.as_str();
-            let Some(spec) = body_colors.get(body_id) else {
-                continue;
-            };
-            if styled_bodies.contains(body_id) {
+            if styled_bodies.contains(AsRef::<Identity>::as_ref(&body.id)) {
                 continue;
             }
+            let Some(look) = display.look(&body.id) else {
+                continue;
+            };
+            let Some(color) = look.color else {
+                continue;
+            };
             let mut targets = self
                 .body_item_refs
                 .get(body_id)
@@ -2404,16 +2266,11 @@ impl<'a> Builder<'a> {
             if targets.is_empty() {
                 continue;
             }
-            if let Some(binding_ids) = body_candidates.get(body_id) {
-                self.written_appearance_bindings
-                    .extend(binding_ids.iter().map(|(_, id)| (*id).clone()));
-            }
-            let name = spec
-                .appearance
-                .and_then(|appearance| appearance.name.as_deref())
-                .unwrap_or("");
+            self.note_written_look(&display, look);
+            let name = style_name(look);
             let style = if body.kind == BodyKind::Wire {
-                if spec.appearance.is_none() && spec.color.a() < 1.0 {
+                let bound = look.appearance.and_then(|appearance| appearance.base_color);
+                if color.a() < 1.0 && bound != Some(color) {
                     self.loss(
                         StepLossCode::WireBodyTransparencyOmitted,
                         format!(
@@ -2421,34 +2278,45 @@ impl<'a> Builder<'a> {
                         ),
                     );
                 }
-                self.curve_style(spec.color, name, &mut style_refs)
+                self.curve_style(color, name, &mut style_refs)
             } else {
-                self.surface_style(spec.color, name, &mut style_refs)
+                self.surface_style(color, name, &mut style_refs)
             };
+            let hidden = hides(body.id.as_ref());
             styled.extend(
                 targets
                     .into_iter()
-                    .map(|target| self.emit_styled_item(style, target, spec.hidden)),
+                    .map(|target| self.emit_styled_item(style, target, hidden)),
             );
-            styled_bodies.insert(body_id);
+            styled_bodies.insert(body.id.as_ref());
         }
         // A color is unrepresented when no emitted ADVANCED_FACE could carry it:
         // a face override whose face was skipped, or a body whose faces were all
         // skipped (hidden bodies or faces without an explicit STEP surface),
         // and no whole-body carrier was emitted.
-        let mut unstyled_targets = face_colors
-            .keys()
-            .filter(|id| !self.face_step_refs.contains_key(**id))
-            .map(|id| (*id).to_string())
-            .collect::<BTreeSet<_>>();
-        unstyled_targets.extend(
-            body_colors
-                .keys()
-                .filter(|id| !styled_bodies.contains(*id))
-                .map(|id| (*id).to_string()),
-        );
-        unstyled_targets.extend(direct_unstyled);
-        self.unstyled_colors = unstyled_targets.len();
+        let unstyled_faces = ir
+            .geometry
+            .faces
+            .iter()
+            .filter(|face| {
+                !self.face_step_refs.contains_key(face.id.as_str())
+                    && display
+                        .stated(&face.id)
+                        .is_some_and(|look| look.color.is_some())
+            })
+            .count();
+        let unstyled_bodies = ir
+            .geometry
+            .bodies
+            .iter()
+            .filter(|body| {
+                !styled_bodies.contains(AsRef::<Identity>::as_ref(&body.id))
+                    && display
+                        .stated(&body.id)
+                        .is_some_and(|look| look.color.is_some())
+            })
+            .count();
+        self.unstyled_colors = unstyled_faces + unstyled_bodies + direct_unstyled.len();
         if styled.is_empty() {
             return;
         }
@@ -2456,6 +2324,22 @@ impl<'a> Builder<'a> {
             "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
             &format!("'',{},{context}", refs(&styled)),
         );
+    }
+
+    /// Counts the bindings on the record that states `look` as written, but not
+    /// one that states another style.
+    fn note_written_look(&mut self, display: &DisplayIndex<'a>, look: Look<'a>) {
+        let Some(shown) = look.appearance else {
+            return;
+        };
+        for binding in display.bindings(look.on) {
+            if display
+                .appearance(binding)
+                .is_some_and(|appearance| same_style(shown, appearance))
+            {
+                self.written_appearance_bindings.insert(binding.id.clone());
+            }
+        }
     }
 
     fn emit_styled_item(&mut self, style: Ref, target: Ref, hidden: bool) -> Ref {
@@ -4780,40 +4664,43 @@ impl<'a> Builder<'a> {
                 continue;
             }
             self.emitter.write_for(Some(mesh.id.as_str()));
-            if !mesh.feature_edges().is_empty() {
-                self.loss(
-                    StepLossCode::TessellationFeatureEdges,
-                    format!(
-                        "tessellation '{}' feature-edge classification is not represented",
-                        mesh.id
-                    ),
-                );
+            let mut reduced_fields = Vec::new();
+            if !mesh.of.faces().is_empty() {
+                reduced_fields.push(format!("{} face ownership link(s)", mesh.of.faces().len()));
             }
-            if !mesh.per_corner_normals().is_empty() {
-                self.loss(
-                    StepLossCode::TessellationCornerNormals,
-                    format!(
-                        "tessellation '{}' corner normals are not represented",
-                        mesh.id
+            for property in mesh.stated_properties() {
+                let (code, what) = match property {
+                    MeshProperty::FeatureEdges => (
+                        StepLossCode::TessellationFeatureEdges,
+                        "feature-edge classification is",
                     ),
-                );
-            }
-            if !mesh.triangle_groups().is_empty() {
-                self.loss(
-                    StepLossCode::TessellationTriangleGroups,
-                    format!(
-                        "tessellation '{}' triangle groups are not represented",
-                        mesh.id
+                    MeshProperty::CornerNormals => (
+                        StepLossCode::TessellationCornerNormals,
+                        "corner normals are",
                     ),
-                );
-            }
-            if !mesh.texture_assignments().is_empty() {
-                self.loss(
-                    StepLossCode::TessellationTextureAssignments,
-                    format!(
-                        "tessellation '{}' texture assignments are not represented",
-                        mesh.id
+                    MeshProperty::TriangleGroups => (
+                        StepLossCode::TessellationTriangleGroups,
+                        "triangle groups are",
                     ),
+                    MeshProperty::TextureAssignments => (
+                        StepLossCode::TessellationTextureAssignments,
+                        "texture assignments are",
+                    ),
+                    MeshProperty::Channels => {
+                        reduced_fields.push(format!("{} data channel(s)", mesh.channels().len()));
+                        continue;
+                    }
+                    MeshProperty::ChordalDeflection
+                    | MeshProperty::TextureCoordinates
+                    | MeshProperty::Colors => {
+                        reduced_fields.push(property.name().to_owned());
+                        continue;
+                    }
+                    MeshProperty::Strips | MeshProperty::SourceObject => continue,
+                };
+                self.loss(
+                    code,
+                    format!("tessellation '{}' {what} not represented", mesh.id),
                 );
             }
             let mesh_vertices = mesh.vertices();
@@ -4895,16 +4782,6 @@ impl<'a> Builder<'a> {
                     );
                     continue;
                 }
-            }
-            let mut reduced_fields = Vec::new();
-            if !mesh.of.faces().is_empty() {
-                reduced_fields.push(format!("{} face ownership link(s)", mesh.of.faces().len()));
-            }
-            if mesh.chordal_deflection().is_some() {
-                reduced_fields.push("chordal deflection".to_string());
-            }
-            if !mesh.channels().is_empty() {
-                reduced_fields.push(format!("{} data channel(s)", mesh.channels().len()));
             }
             if !reduced_fields.is_empty() {
                 self.loss(
@@ -6454,20 +6331,38 @@ impl Builder<'_> {
                 ),
             );
         }
-        let appearance_binding_target_conflicts = self.appearance_binding_target_conflicts.clone();
-        for ((target_kind, target_id), bindings) in appearance_binding_target_conflicts {
-            let binding_ids = bindings
+        let listed = |bindings: &BTreeSet<AppearanceBindingId>| {
+            bindings
                 .iter()
                 .map(|id| format!("'{id}'"))
                 .collect::<Vec<_>>()
-                .join(", ");
+                .join(", ")
+        };
+        let conflicts = std::mem::take(&mut self.appearance_binding_target_conflicts);
+        for ((target_kind, target_id), bindings) in &conflicts {
             self.loss(
                 StepLossCode::AppearanceBindingTargetConflict,
                 format!(
-                    "appearance bindings {binding_ids} have conflicting target style projections for {target_kind} '{target_id}' and were not written"
+                    "appearance binding(s) {} state another style than {target_kind} '{target_id}' shows and were not written",
+                    listed(bindings)
                 ),
             );
         }
+        let instance_bindings = std::mem::take(&mut self.instance_appearance_bindings);
+        if !instance_bindings.is_empty() {
+            self.loss(
+                StepLossCode::AppearanceBindingInstanceOmitted,
+                format!(
+                    "appearance binding(s) {} hold in one placed instance or one state only and were not written",
+                    listed(&instance_bindings)
+                ),
+            );
+        }
+        let reported: BTreeSet<&AppearanceBindingId> = conflicts
+            .values()
+            .flatten()
+            .chain(&instance_bindings)
+            .collect();
         let mut bindings_by_appearance =
             FastMap::<&AppearanceId, Vec<&AppearanceBinding>>::default();
         for binding in &self.ir.model.appearance_bindings {
@@ -6512,7 +6407,7 @@ impl Builder<'_> {
                     || bindings.is_empty()
                     || bindings.iter().any(|binding| {
                         !self.written_appearance_bindings.contains(&binding.id)
-                            && !self.conflicted_appearance_bindings.contains(&binding.id)
+                            && !reported.contains(&binding.id)
                     })
             })
             .count();

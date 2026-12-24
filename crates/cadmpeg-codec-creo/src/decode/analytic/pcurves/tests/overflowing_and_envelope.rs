@@ -327,7 +327,7 @@ fn bounded_cylinder_envelope_selects_the_circle_interval() {
                 [0.0, 0.0, 1.0],
                 [1.0, 0.0, 0.0],
             ));
-            let projected = super::super::planar_curve_pcurve(
+            let projected = crate::decode::analytic::pcurve_geometry::planar_curve_pcurve(
                 &plane,
                 &geometry,
                 &"bounded circle",

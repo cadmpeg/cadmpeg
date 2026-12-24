@@ -13,19 +13,15 @@ struct MembersView<'a>(&'a FeatureSwp104LeadingBranch);
 impl Serialize for MembersView<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let branch = self.0;
-        let mut at = branch.source_offset + branch.members_offset();
         serialize_references(
             serializer,
             branch.members.len(),
-            branch.members.as_slice().iter().map(|reference| {
-                let source_offset = at;
-                at += cadmpeg_core::decode::u64_from_index(reference.token.raw().len());
-                (
-                    &reference.token,
-                    reference.data_block.as_deref(),
-                    source_offset,
-                )
-            }),
+            branch
+                .members
+                .as_slice()
+                .iter()
+                .zip(branch.member_offsets())
+                .map(|((token, data_block), offset)| (token, data_block.as_deref(), offset)),
         )
     }
 }
@@ -49,23 +45,13 @@ impl Serialize for FeatureSwp104LeadingBranch {
         }
         wire.serialize_entry("state_lane", &NativeBytes::from(self.state_lane.bytes()))?;
         wire.serialize_entry("members", &MembersView(self))?;
-        let successor_offset = self.source_offset
-            + self.members_offset()
-            + self
-                .members
-                .as_slice()
-                .iter()
-                .map(|reference| cadmpeg_core::decode::u64_from_index(reference.token.raw().len()))
-                .sum::<u64>()
-            + self.state_len()
-            + 3;
         wire.serialize_entry(
             "successor",
             &ReferenceView {
                 ordinal: u32::from(self.members.declared_count() - 1),
-                token: &self.successor.token,
-                data_block: self.successor.data_block.as_deref(),
-                source_offset: successor_offset,
+                token: &self.successor.0,
+                data_block: self.successor.1.as_deref(),
+                source_offset: self.successor_offset(),
             },
         )?;
         wire.serialize_entry("byte_len", &self.byte_len())?;
