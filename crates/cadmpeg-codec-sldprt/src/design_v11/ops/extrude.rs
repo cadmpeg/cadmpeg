@@ -399,7 +399,9 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     } else if let Some(against) = cut
         .then(|| {
             let outside = spec.is_some_and(|spec| spec.outside);
-            let drafted = reader.drafted_side(sketch.as_ref()?, &span, outside);
+            let drafted = sketch
+                .as_ref()
+                .and_then(|sketch| reader.drafted_side(sketch, &span, outside));
             if drafted.is_some() {
                 reader.inferred("definition.operation.value.direction");
             }
@@ -478,7 +480,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     let draft = adds_volume
         .filter(|_| drafted || second_drafted)
         .and_then(|adds| reader.draft(&span, sketch.as_ref(), direction.as_ref(), adds));
-    if draft.is_none() {
+    if draft.as_ref().is_none_or(|draft| draft.end.is_none()) {
         if drafted {
             reader.unread("the draft of an extrude");
         }
