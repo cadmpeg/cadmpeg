@@ -2253,19 +2253,13 @@ impl<'a> Read<'a> {
     /// `sketch`, what the sketch-profile operands of the extrusion `scope`
     /// select, with a pick of each other member of its profile groups. These
     /// members and the first sketch-profile operand keep their stored order. A
-    /// member that selects a design object which `sketch` does not name is a
-    /// native pick.
+    /// design object that `sketch` names is no further pick.
     fn with_profile_members(
         &self,
         scope: &'a DesignParameterScope,
         sketch: OrderedSelection,
     ) -> OrderedSelection {
-        let operands = scope
-            .extrude_profile()
-            .into_iter()
-            .chain(scope.extrude_native_profiles().unwrap_or_default())
-            .map(|profile| profile.record_index)
-            .collect::<Vec<_>>();
+        let operands = sketch_operands(scope);
         let Picks::Named(picks) = &sketch.picks else {
             return sketch;
         };
@@ -2287,17 +2281,14 @@ impl<'a> Read<'a> {
             if self.group_at(scope, member.value).is_some() {
                 continue;
             }
-            let mut pick = self.pick(scope, member.value);
-            if self.entity(scope, member.value).is_some() {
-                let named_already = !matches!(pick.target, PickTarget::Native { .. })
-                    && picks
-                        .as_slice()
-                        .iter()
-                        .any(|held| held.target == pick.target);
-                if named_already {
-                    continue;
-                }
-                pick = named(PickTarget::Native { within: None }, member.value);
+            let pick = self.pick(scope, member.value);
+            let named_already = !matches!(pick.target, PickTarget::Native { .. })
+                && picks
+                    .as_slice()
+                    .iter()
+                    .any(|held| held.target == pick.target);
+            if named_already {
+                continue;
             }
             let others = if reached { &mut after } else { &mut before };
             others.push(pick);
@@ -2541,6 +2532,16 @@ impl<'a> Read<'a> {
             });
         selections::selection(picks).ok()
     }
+}
+
+/// The records of the sketch-profile operands of the extrusion `scope`.
+pub(super) fn sketch_operands(scope: &DesignParameterScope) -> Vec<u32> {
+    scope
+        .extrude_profile()
+        .into_iter()
+        .chain(scope.extrude_native_profiles().unwrap_or_default())
+        .map(|profile| profile.record_index)
+        .collect()
 }
 
 /// A pick of `target`, named by the index of its operand record.

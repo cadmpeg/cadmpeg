@@ -19,8 +19,8 @@ use cadmpeg_ir::Exactness;
 
 use super::*;
 use crate::design_v11::body::tests::{
-    datum, entity, face_operand, group, names, picks, reference, scope, state, work_plane,
-    Document, Stated, STREAM,
+    datum, entity, face_operand, group, names, noted_with, picks, reference, scope, state,
+    work_plane, Document, Stated, STREAM,
 };
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::path_features::pipe::BODY_GUID;
@@ -1258,24 +1258,35 @@ fn an_unread_member_beside_a_sketch_operand_is_a_native_pick() {
     assert!(stated.native("profile"));
 }
 
-/// A member that selects a design object beside a sketch-profile operand has
-/// no known meaning in the profile.
+/// A member that selects a design object beside a sketch-profile operand is
+/// read as a source of the profile. An object that is not found is a native
+/// pick.
 #[test]
-fn a_selected_object_beside_a_sketch_operand_is_a_native_pick() {
-    let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
-    let sketch = add_sketch(&mut document);
-    document.records.design_construction_operand_groups =
-        vec![group(0, 100, &[101, 131], DesignOperandRole::PROFILE)];
-    let stated = document.entities([entity(131, 39, None)]).stated();
-    let [sketch_pick, selected] = picks(&extrude(&stated).profile) else {
-        panic!("expected two picks")
-    };
-    assert_eq!(sketch_pick.target, PickTarget::Sketch(sketch));
-    assert_eq!(
-        *selected,
-        crate::design_v11::read::named(PickTarget::Native { within: None }, 131u32)
-    );
-    assert!(stated.native("profile"));
+fn a_selected_object_beside_a_sketch_operand_is_named_as_an_assumption() {
+    for found in [true, false] {
+        let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
+        let sketch = add_sketch(&mut document);
+        document.records.design_construction_operand_groups =
+            vec![group(0, 100, &[101, 131], DesignOperandRole::PROFILE)];
+        let plane = work_plane(40);
+        let target = if found {
+            datum(&plane)
+        } else {
+            PickTarget::Native { within: None }
+        };
+        if found {
+            document.records.design_parameter_scopes.push(plane);
+        }
+        let stated = document.entities([entity(131, 39, None)]).stated();
+        let [sketch_pick, selected] = picks(&extrude(&stated).profile) else {
+            panic!("expected two picks")
+        };
+        assert_eq!(sketch_pick.target, PickTarget::Sketch(sketch));
+        assert_eq!(*selected, crate::design_v11::read::named(target, 131u32));
+        assert_eq!(stated.native("profile"), !found);
+        let assumed = F3dLossCode::FeatureExtrudeProfileMemberAssumed;
+        assert_eq!(noted_with(&stated, assumed, "[131]"), found);
+    }
 }
 
 /// Several sketch-profile operands and a face in a parent and a child group
@@ -1895,6 +1906,7 @@ fn tapered_through_all_keeps_both_angles_and_reports_the_control_assumption() {
 }
 
 mod cut_taper;
+mod mixed_profile_walls;
 mod opaque_walls;
 mod plane_targets;
 mod side_controls;
