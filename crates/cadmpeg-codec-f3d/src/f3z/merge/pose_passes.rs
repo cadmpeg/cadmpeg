@@ -28,7 +28,7 @@ pub(crate) struct PosePasses<'a> {
     pub(crate) member_tables: &'a [(OccurrenceId, XrefTable)],
     pub(crate) operation_poses: &'a BTreeMap<String, OperationPose>,
     pub(crate) instance_scopes: &'a InstanceScopes,
-    pub(crate) joints: &'a [ScopeJoint],
+    pub(crate) joints: &'a mut [ScopeJoint],
 }
 
 impl PosePasses<'_> {
@@ -36,7 +36,7 @@ impl PosePasses<'_> {
     /// then the members of the rigid groups. An occurrence that a stored pose
     /// places joins `protected`.
     pub(crate) fn place(
-        &self,
+        self,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         protected: &mut BTreeSet<OccurrenceId>,
