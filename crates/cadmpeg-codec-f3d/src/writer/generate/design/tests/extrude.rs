@@ -7,6 +7,8 @@
 use cadmpeg_test_support::design::{self, resolved_length};
 use std::collections::BTreeSet;
 
+use cadmpeg_ir::codec::write::MissingStateForm;
+use cadmpeg_ir::design::configuration::FeatureStateOverride;
 use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -36,6 +38,7 @@ use super::super::extrude::profile::{profile, LoopEntry, ProfileLoop};
 use super::super::sketch::{
     CurveGeometry, Entity, OriginPlane, PlannedCurve, PlannedSketch, Support,
 };
+use super::configurations::configuration;
 use super::roster::segment;
 use super::sketch::{
     datum, entity_id, feature, feature_id, fixed_clock_tables, frame, picked, point2, principal,
@@ -43,7 +46,7 @@ use super::sketch::{
 };
 use super::{
     loss, neutral, number, parameter, parameter_id, residual_note, scoped_cube, utf16_at, write,
-    write_bytes, EXTRUDE, SKETCH,
+    write_bytes, write_bytes_as, EXTRUDE, SKETCH,
 };
 
 mod arcs;
@@ -365,6 +368,64 @@ fn a_decoded_design_is_rewritten_from_its_neutral_records() {
         "{omitted}"
     );
     assert!(!kinds(&rewritten).is_empty(), "{:#?}", report.losses);
+}
+
+/// The Design stream stores the state of the active row (f3d.md §1.2), so a
+/// timeline written in place of a native Design holds the definition that the
+/// active configuration gives a feature.
+#[test]
+fn a_rewritten_design_holds_the_active_configurations_definition() {
+    let (_, mut decoded) = write(&sketch_and_extrude(blind(), false));
+    decoded.source = None;
+    let scope = decoded.design.scopes[0].definition.clone();
+    let id = decoded_extrude(&decoded).id.clone();
+    let feature = decoded
+        .design
+        .features
+        .iter_mut()
+        .find(|feature| feature.id == id)
+        .unwrap();
+    let mut active = configuration("Active");
+    active.scope = scope.clone();
+    active.overrides.features.insert(
+        id.clone(),
+        FeatureStateOverride {
+            suppressed: None,
+            definition: Some(feature.definition.clone()),
+        },
+    );
+    let mut other = configuration("Other");
+    other.scope = scope;
+    let FeatureOperation::Extrude(extrude) = &mut feature.definition.operation else {
+        panic!("unexpected branch")
+    };
+    extrude.span = Some(Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(SIDE / 2.0).unwrap(),
+        ))),
+    });
+    decoded.design.scopes[0].active_configuration = Some(active.id.clone());
+    decoded.design.configurations = vec![active, other];
+    for form in [
+        MissingStateForm::GeometryTrue,
+        MissingStateForm::HistoryTrue,
+    ] {
+        let (report, rewritten, _) = write_bytes_as(&decoded, form);
+        assert_eq!(
+            kinds(&rewritten),
+            ["sketch", "extrude"],
+            "{:#?}",
+            report.losses
+        );
+        assert!((decoded_depth(&rewritten) - SIDE).abs() <= TOLERANCE);
+        let edits = loss(&report, "export/edit.dropped").join("\n");
+        assert!(
+            edits.contains("Other") && edits.contains(&format!("features[{id}].definition")),
+            "{:#?}",
+            report.losses
+        );
+    }
 }
 
 /// The regenerated Design stream names the result body and its faces, so
