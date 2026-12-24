@@ -548,6 +548,8 @@ pub(crate) enum SldprtLossCode {
     GeometryIntersectionTerminatorAbsent,
     /// A Parasolid attribute row or field does not resolve.
     MetadataAttributeUnresolved,
+    /// A source attribute leaves out the control characters that its text holds.
+    HeaderControlsOmitted,
     /// Current face records carry conflicting or incoherent color bindings.
     AppearanceFaceColorUnresolved,
     /// Appearance assignments have no unambiguous `DisplayLists` target.
@@ -1381,6 +1383,7 @@ impl SldprtLossCode {
             Self::GeometryCarrierApproximated => "geometry.carrier-approximated",
             Self::GeometryIntersectionTerminatorAbsent => "geometry.intersection-terminator-absent",
             Self::MetadataAttributeUnresolved => "metadata.attribute-unresolved",
+            Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::AppearanceFaceColorUnresolved => "appearance.face-color-unresolved",
             Self::AppearanceAssignmentUnresolved => "appearance.assignment-unresolved",
             Self::NativeAppearanceScopeUnresolved => "appearance.native-scope-unresolved",
@@ -1853,6 +1856,7 @@ impl SldprtLossCode {
             | Self::GeometryCarrierApproximated
             | Self::GeometryIntersectionTerminatorAbsent
             | Self::MetadataAttributeUnresolved
+            | Self::HeaderControlsOmitted
             | Self::AppearanceFaceColorUnresolved
             | Self::AppearanceAssignmentUnresolved
             | Self::NativeAppearanceScopeUnresolved
@@ -2042,6 +2046,7 @@ impl SldprtLossCode {
             Self::CamStockSideOrderAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CamMachineSelectionAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::MetadataAttributeUnresolved => LossTaxonomy::AttributesNotTransferred,
+            Self::HeaderControlsOmitted => LossTaxonomy::MetadataNotTransferred,
             Self::WriterTessellationMetadataOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterPmiMeshOmitted => LossTaxonomy::TessellationOmitted,
             Self::BodyResolutionInvalid => LossTaxonomy::SourceTopologyInvalid,
@@ -2775,6 +2780,7 @@ mod tests {
                 "geometry.carrier-approximated",
                 "geometry.intersection-terminator-absent",
                 "metadata.attribute-unresolved",
+                "metadata.header-controls-omitted",
                 "appearance.face-color-unresolved",
                 "appearance.assignment-unresolved",
                 "appearance.native-scope-unresolved",

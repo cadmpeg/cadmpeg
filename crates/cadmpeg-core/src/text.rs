@@ -74,6 +74,28 @@ pub fn lower_hex(bytes: &[u8]) -> String {
     text
 }
 
+/// The `8-4-4-4-12` text of a GUID in lowercase digits, for bytes that are in
+/// the order of the text.
+pub fn guid_text(bytes: [u8; 16]) -> String {
+    let mut text = String::with_capacity(36);
+    for (index, byte) in bytes.into_iter().enumerate() {
+        if matches!(index, 4 | 6 | 8 | 10) {
+            text.push('-');
+        }
+        push_lower_hex(&mut text, &[byte]);
+    }
+    text
+}
+
+/// The text form of [`guid_text`] for a GUID that a file stores as Windows
+/// keeps it, with its first three fields little-endian.
+pub fn stored_guid_text(mut bytes: [u8; 16]) -> String {
+    bytes[..4].reverse();
+    bytes[4..6].reverse();
+    bytes[6..8].reverse();
+    guid_text(bytes)
+}
+
 /// The value of one hexadecimal digit of either case.
 pub fn hex_value(byte: u8) -> Option<u8> {
     match byte {
@@ -406,6 +428,22 @@ pub fn attribute_text_checked(text: &str) -> (Option<String>, bool) {
     )
 }
 
+/// Puts source text into the source attributes `attributes` as
+/// [`attribute_text_checked`] admits it, and reports whether control characters
+/// were left out. Text without a non-whitespace character adds no attribute.
+#[must_use]
+pub fn insert_attribute_text<K: Ord>(
+    attributes: &mut BTreeMap<K, String>,
+    key: K,
+    text: &str,
+) -> bool {
+    let (value, removed) = attribute_text_checked(text);
+    if let Some(value) = value {
+        attributes.insert(key, value);
+    }
+    removed
+}
+
 impl PartialEq<str> for NonBlankString {
     fn eq(&self, other: &str) -> bool {
         self.0 == other
@@ -626,9 +664,25 @@ fn ends_halfway(lowest_bit: i32, text: &str) -> bool {
 mod tests {
 
     use super::{
-        attribute_text_checked, named_entries, named_entries_reporting, percent_decoded,
-        NamedEntryError, NonBlankString, NonWhitespaceChar,
+        attribute_text_checked, guid_text, is_guid_hyphenated, named_entries,
+        named_entries_reporting, percent_decoded, stored_guid_text, NamedEntryError,
+        NonBlankString, NonWhitespaceChar,
     };
+
+    #[test]
+    fn a_guid_reads_its_first_three_fields_as_little_endian_only_when_stored() {
+        // The summary-information format identifier of [MS-OLEPS] 2.25.1.
+        const STORED: [u8; 16] = [
+            0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27,
+            0xb3, 0xd9,
+        ];
+        assert_eq!(
+            stored_guid_text(STORED),
+            "f29f85e0-4ff9-1068-ab91-08002b27b3d9"
+        );
+        assert_eq!(guid_text(STORED), "e0859ff2-f94f-6810-ab91-08002b27b3d9");
+        assert!(is_guid_hyphenated(&guid_text([0; 16])));
+    }
 
     #[test]
     fn attribute_text_drops_control_characters_and_keeps_the_rest() {

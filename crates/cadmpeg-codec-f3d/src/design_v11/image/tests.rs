@@ -15,7 +15,8 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\xc8\0\0\0\x64";
 
 /// A JPEG image of 200 by 100 pixels, with an application segment and a table
 /// before its frame header.
-const JPEG: &[u8] = b"\xff\xd8\xff\xe0\0\x04ab\xff\xc4\0\x03c\xff\xc0\0\x08\x08\0\x64\0\xc8";
+const JPEG: &[u8] =
+    b"\xff\xd8\xff\xe0\0\x04ab\xff\xc4\0\x03c\xff\xc0\0\x0b\x08\0\x64\0\xc8\x01\x01\x11\0";
 
 /// `document` with the embedded image `name`, whose bytes are `data`.
 fn with_image(mut document: Document, name: &str, data: &[u8]) -> Document {

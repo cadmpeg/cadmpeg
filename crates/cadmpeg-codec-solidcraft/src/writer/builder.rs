@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::io::{Cursor, Write};
 
+use cadmpeg_container::member_options;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
@@ -40,11 +41,11 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus, LoweringReport};
 use serde_json::{Map, Value};
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, System, ZipWriter};
+use zip::{CompressionMethod, ZipWriter};
 
 use super::assembly::{strings, AssemblyPlan};
 use super::lower::{LoweredDesign, LoweredFeature};
+use super::zip_error;
 use crate::dialect::CURRENT_FORMAT;
 use crate::loss::SolidcraftLossCode;
 use crate::package::{CONTAINER_FORMAT, DOCUMENT_MEMBER, MARKER_MEMBER};
@@ -2326,16 +2327,6 @@ fn build_document(
     })
 }
 
-fn zip_error(error: &zip::result::ZipError) -> CodecError {
-    CodecError::malformed(format_args!("SolidCraft container: {error}"))
-}
-
-fn options(method: CompressionMethod) -> SimpleFileOptions {
-    SimpleFileOptions::default()
-        .compression_method(method)
-        .system(System::Unix)
-}
-
 /// The disposition of each arena in the generated document.
 ///
 /// The root product and its one occurrence are what every design has: a
@@ -2542,10 +2533,10 @@ pub(super) fn write(
         }
         Encoding::Container => {
             let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-            zip.start_file(MARKER_MEMBER, options(CompressionMethod::Stored))
+            zip.start_file(MARKER_MEMBER, member_options(CompressionMethod::Stored))
                 .map_err(|error| zip_error(&error))?;
             zip.write_all(format!("{{\"format\":\"{CONTAINER_FORMAT}\"}}").as_bytes())?;
-            zip.start_file(DOCUMENT_MEMBER, options(CompressionMethod::Deflated))
+            zip.start_file(DOCUMENT_MEMBER, member_options(CompressionMethod::Deflated))
                 .map_err(|error| zip_error(&error))?;
             zip.write_all(
                 &serde_json::to_vec(&document).map_err(|error| refuse(error.to_string()))?,
@@ -2555,7 +2546,7 @@ pub(super) fn write(
                 if !written_blobs.insert(path.clone()) {
                     continue;
                 }
-                zip.start_file(path, options(CompressionMethod::Deflated))
+                zip.start_file(path, member_options(CompressionMethod::Deflated))
                     .map_err(|error| zip_error(&error))?;
                 zip.write_all(&bytes)?;
             }

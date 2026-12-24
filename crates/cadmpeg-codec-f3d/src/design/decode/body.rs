@@ -1883,7 +1883,7 @@ mod tests {
         bulk.extend_from_slice(&2_u16.to_le_bytes());
         bulk.push(0);
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(ENTRY, stored).unwrap();
         zip.write_all(&bulk).unwrap();
@@ -2538,7 +2538,7 @@ mod tests {
             &[(900, 0), (100, u64_from_index(browser_offset))],
         );
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(format!("{PREFIX}BulkStream.dat"), stored)
             .unwrap();
@@ -2588,7 +2588,7 @@ mod tests {
                 consumer,
             );
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(format!("{PREFIX}BulkStream.dat"), stored)
             .unwrap();
@@ -2896,7 +2896,7 @@ mod tests {
         ] {
             let (bulk, metadata) = history_only_design(BLOB, hidden, container);
             let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-            let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+            let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
             write_synthetic_manifests(&mut zip, stored);
             zip.start_file(format!("{PREFIX}BulkStream.dat"), stored)
                 .unwrap();
@@ -3208,7 +3208,7 @@ mod tests {
             .unwrap(),
         };
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(ENTRY, stored).unwrap();
         zip.write_all(&bulk).unwrap();
@@ -3273,7 +3273,7 @@ mod tests {
             crate::ids::native_scope(ENTRY)
         );
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file(ENTRY, stored).unwrap();
         zip.write_all(&bulk).unwrap();

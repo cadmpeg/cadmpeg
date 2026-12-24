@@ -24,6 +24,7 @@ pub mod error;
 #[doc(hidden)]
 pub mod finite_json;
 pub mod graph;
+pub mod image;
 pub mod io;
 #[doc(hidden)]
 pub mod iter_wire;
