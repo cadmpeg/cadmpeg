@@ -357,7 +357,8 @@ fn an_item_takes_its_suppression_from_its_thread_companion_flag() {
 #[test]
 fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_record() {
     use crate::records::feature::thread::{
-        DesignThreadAngle, DesignThreadConstruction, DesignThreadDiameters, DesignThreadNominalSize,
+        DesignThreadAngle, DesignThreadConstruction, DesignThreadDiameters, DesignThreadEnd,
+        DesignThreadNominalSize,
     };
 
     let hole = scope(STREAM, DesignFeatureKind::Hole, 10);
@@ -384,6 +385,7 @@ fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_reco
             offset: 0,
         }),
         owners: None,
+        end: DesignThreadEnd::High,
         layout_assumed: false,
         hand: cadmpeg_ir::design::options::Hand::Right,
     });

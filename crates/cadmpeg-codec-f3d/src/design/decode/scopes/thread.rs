@@ -365,12 +365,10 @@ fn thread_members(
     let nominal_size_text = take_text(record, &mut at, 1..=64)?;
     let profile = take_text(record, &mut at, 1..=256)?;
     let fields = record.get(at..at.checked_add(scalars::LEN)?)?;
-    if !matches!(
-        fields[scalars::SECOND_MARKER..scalars::MAJOR_DIAMETER],
-        [1 | 2, 0, 0, 0]
-    ) {
+    let [end, 0, 0, 0] = fields[scalars::SECOND_MARKER..scalars::MAJOR_DIAMETER] else {
         return None;
-    }
+    };
+    let end = thread::DesignThreadEnd::of_marker(end)?;
     let full_length = flag_at(fields, scalars::FULL_LENGTH)?;
     let stated_modeled = flag_at(fields, scalars::MODELED_FLAG)?;
     let scalar = |at| View::f64_le_at(fields, at);
@@ -448,6 +446,7 @@ fn thread_members(
             modeled: stated_modeled || entries.is_some_and(|count| count != 0),
             angle,
             full_length,
+            end,
             hole,
             owners,
             layout_assumed: typed

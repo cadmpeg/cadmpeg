@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::dressup::{
     Bore, Hole, HoleShape, StandardSize, Thread, ThreadLength, ThreadSpec,
 };
@@ -18,7 +19,7 @@ use super::read::Read;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::thread::DesignThreadConstruction;
+use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadEnd};
 
 mod helix_hand;
 
@@ -72,11 +73,16 @@ pub(super) fn thread(
     if length.is_none() {
         source.unstated("the length");
     }
+    let mut native_options = options(stored);
+    if matches!(length, Some(ThreadLength::Blind(_))) {
+        let (name, end) = measured_end(stored, source);
+        native_options.insert(name, end);
+    }
     Some(FeatureOperation::Thread(Box::new(Thread {
         face,
         start: None,
         spec: spec(stored, length, hand(stored, source.read)),
-        native_options: options(stored),
+        native_options,
         source_settings: NativeOptions::new(),
     })))
 }
@@ -185,6 +191,30 @@ fn extent(
     } else {
         length.map(ThreadLength::Blind)
     }
+}
+
+/// The end of its face that a thread of a stored length is measured from.
+fn measured_end(
+    stored: &DesignThreadConstruction,
+    source: &mut Source<'_>,
+) -> (CodecName, NativeOption) {
+    let text = match stored.end {
+        DesignThreadEnd::High => cadmpeg_core::nonblank_literal!("high"),
+        DesignThreadEnd::Low => cadmpeg_core::nonblank_literal!("low"),
+    };
+    if stored.layout_assumed {
+        source.assume(
+            F3dLossCode::ThreadEndAssumed,
+            format_args!(
+                "its length is read as measured from the {} end of its face, which its second marker byte states in type version 5 (DR-142)",
+                text.as_str()
+            ),
+        );
+    }
+    (
+        cadmpeg_ir::codec_name!("f3d:thread_end"),
+        NativeOption::Text(Dimension::Literal(text)),
+    )
 }
 
 fn options(stored: &DesignThreadConstruction) -> NativeOptions {

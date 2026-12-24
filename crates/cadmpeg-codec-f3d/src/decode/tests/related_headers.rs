@@ -121,6 +121,7 @@ fn the_hole_of_a_thread_is_a_related_record() {
             offset: 144,
         }),
         owners: None,
+        end: crate::records::feature::thread::DesignThreadEnd::High,
         layout_assumed: false,
         hand: cadmpeg_ir::design::options::Hand::Right,
     };
@@ -158,7 +159,7 @@ fn a_thread_with_owners_retains_the_hole_header_outside_its_reference_table() {
         "full_length": false,
         "trailing_reference_record_index": 90, "trailing_reference_offset": 160,
         "owners": {"length_record_index": 104, "offset_record_index": 101},
-        "layout_assumed": false, "hand": "right", "face_group_record_indices": [109]
+        "end": "high", "layout_assumed": false, "hand": "right", "face_group_record_indices": [109]
     }))
     .unwrap();
     let mut scope = DesignParameterScope::empty(

@@ -12,7 +12,7 @@ use crate::design::decode::scopes::thread::{
 use crate::loss::F3dLossCode;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::feature::thread::DesignThreadOwners;
+use crate::records::feature::thread::{DesignThreadEnd, DesignThreadOwners};
 use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use crate::test_support::lp_utf16;
 use cadmpeg_ir::design::options::Hand;
@@ -946,9 +946,18 @@ fn the_prologue_and_the_marker_bytes_are_checked() {
             ..Record::version_two()
         }
         .decode()
-        .is_ok()
+        .ok()
+        .map(|stored| stored.construction.end)
     };
-    assert_eq!([0, 1, 2, 3].map(read), [false, true, true, false]);
+    assert_eq!(
+        [0, 1, 2, 3].map(read),
+        [
+            None,
+            Some(DesignThreadEnd::High),
+            Some(DesignThreadEnd::Low),
+            None
+        ]
+    );
     let record = Record::version_two();
     let bytes = record.bytes();
     let scalars = record.head().len();

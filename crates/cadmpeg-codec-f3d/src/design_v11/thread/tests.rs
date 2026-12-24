@@ -3,7 +3,7 @@
 use super::*;
 use crate::design_v11::body::tests::{group, names, referring, scope, scope_at, Document, Stated};
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
-use crate::records::feature::thread::DesignThreadOwners;
+use crate::records::feature::thread::{DesignThreadEnd, DesignThreadOwners};
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
@@ -23,7 +23,7 @@ pub(super) fn construction() -> DesignThreadConstruction {
         "profile": "ISO Metric profile", "major_diameter": 1.0,
         "minor_diameter": 0.8, "pitch_diameter": 0.9, "pitch": 0.15,
         "modeled": true, "angle": 60.0, "full_length": true,
-        "layout_assumed": false, "hand": "left", "face_group_record_indices": [100]
+        "end": "high", "layout_assumed": false, "hand": "left", "face_group_record_indices": [100]
     }))
     .unwrap()
 }
@@ -118,6 +118,38 @@ fn the_length_of_a_thread_is_its_second_scalar_or_its_whole_faces() {
 }
 
 #[test]
+fn a_thread_of_a_stored_length_states_the_end_that_it_is_measured_from() {
+    let end = |stated: &Stated| {
+        stated_thread(stated)
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("f3d:thread_end"))
+            .cloned()
+    };
+    let mut stored = construction();
+    stored.owners = Some(OWNERS);
+    for (stored_end, name) in [
+        (DesignThreadEnd::High, "high"),
+        (DesignThreadEnd::Low, "low"),
+    ] {
+        stored.end = stored_end;
+        stored.full_length = true;
+        assert_eq!(end(&document(&stored).stated()), None);
+        stored.full_length = false;
+        for assumed in [false, true] {
+            stored.layout_assumed = assumed;
+            let stated = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
+            assert!(stated.complete());
+            assert_eq!(stated.noted(F3dLossCode::ThreadEndAssumed), assumed);
+            let text = NonBlankString::new(name).unwrap();
+            assert_eq!(
+                end(&stated),
+                Some(NativeOption::Text(Dimension::Literal(text)))
+            );
+        }
+    }
+}
+
+#[test]
 fn a_thread_that_names_a_hole_is_the_thread_of_the_hole() {
     let mut stored = construction();
     stored.hole = Some(crate::records::identity::Located {
@@ -171,7 +203,7 @@ fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
         "profile": "ANSI Unified Screw Threads", "major_diameter": 1.27,
         "minor_diameter": 1.1, "pitch_diameter": 1.2, "pitch": 2.54 / 28.0,
         "modeled": false, "angle": 60.0, "full_length": true,
-        "layout_assumed": false, "hand": "right", "face_group_record_indices": [10]
+        "end": "high", "layout_assumed": false, "hand": "right", "face_group_record_indices": [10]
     }))
     .unwrap();
     let projected = spec(&construction, None, Hand::Right);

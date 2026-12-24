@@ -20,6 +20,26 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(deserialize_owners, DesignThreadOwners, "owners");
 
+/// The end of its cylindrical face that a Thread measures its offset and
+/// length from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignThreadEnd {
+    High,
+    Low,
+}
+
+impl DesignThreadEnd {
+    /// The end that the second byte of the construction marker states.
+    pub(crate) const fn of_marker(byte: u8) -> Option<Self> {
+        match byte {
+            1 => Some(Self::High),
+            2 => Some(Self::Low),
+            _ => None,
+        }
+    }
+}
+
 /// The parameter-owner records that the trailer of a Thread scope names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,6 +76,8 @@ pub(crate) struct DesignThreadConstruction {
     pub(crate) angle: DesignThreadAngle,
     /// Whether the thread runs along the full face length.
     pub(crate) full_length: bool,
+    /// The end that the thread is measured from.
+    pub(crate) end: DesignThreadEnd,
     /// The Hole scope that the thread belongs to.
     pub(crate) hole: Option<Located<NonZeroU32>>,
     /// The length and offset owners.
@@ -237,7 +259,7 @@ impl Serialize for DesignThreadConstruction {
             .ok_or_else(|| serde::ser::Error::custom("nominal_size_text is not a positive size"))?;
         let mut fields = serializer.serialize_struct(
             "DesignThreadConstructionWire",
-            17 + 2 * usize::from(self.hole.is_some()) + usize::from(self.owners.is_some()),
+            18 + 2 * usize::from(self.hole.is_some()) + usize::from(self.owners.is_some()),
         )?;
         fields.serialize_field("external", &self.external)?;
         fields.serialize_field("class", self.class.as_str())?;
@@ -260,6 +282,7 @@ impl Serialize for DesignThreadConstruction {
         if let Some(owners) = &self.owners {
             fields.serialize_field("owners", owners)?;
         }
+        fields.serialize_field("end", &self.end)?;
         fields.serialize_field("layout_assumed", &self.layout_assumed)?;
         fields.serialize_field("hand", &self.hand)?;
         fields.serialize_field("face_group_record_indices", &self.face_group_record_indices)?;
@@ -318,6 +341,8 @@ struct DesignThreadConstructionWire {
         deserialize_with = "deserialize_owners"
     )]
     owners: Option<DesignThreadOwners>,
+    /// The end that the thread is measured from.
+    end: DesignThreadEnd,
     /// Whether a member is read as in type version `5` in a record that does not
     /// settle it (DR-142).
     layout_assumed: bool,
@@ -367,6 +392,7 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
             angle: DesignThreadAngle::new(value.angle)
                 .ok_or("angle must be finite and strictly between 0 and 180 degrees")?,
             full_length: value.full_length,
+            end: value.end,
             hole,
             owners: value.owners,
             layout_assumed: value.layout_assumed,

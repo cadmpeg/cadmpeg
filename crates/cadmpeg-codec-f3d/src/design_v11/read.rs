@@ -1874,6 +1874,49 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// The unit direction of the line that `pick` names: of an origin axis, of
+    /// a sketch line from its start to its end, or from the start to the end of
+    /// a body edge, which is the direction of the edge where it is straight.
+    pub(super) fn line_direction(&self, pick: &Picked) -> Option<Vector3> {
+        if pick.context.is_some() {
+            return None;
+        }
+        match &pick.target {
+            PickTarget::Principal {
+                entity,
+                container: None,
+            } => match entity {
+                PrincipalEntity::XAxis => Some(UnitVector3::X_AXIS.into()),
+                PrincipalEntity::YAxis => Some(UnitVector3::Y_AXIS.into()),
+                PrincipalEntity::ZAxis => Some(UnitVector3::Z_AXIS.into()),
+                _ => None,
+            },
+            PickTarget::SketchEntity(id) => {
+                let entity = self
+                    .planar_entities
+                    .iter()
+                    .find(|entity| &entity.id == id)?;
+                let curve = match &entity.definition {
+                    EntityDefinition::Free(curve) => Some(curve),
+                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+                }?;
+                let PlanarCurve::Line { start, end } = curve else {
+                    return None;
+                };
+                let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
+                let (start, end) = (start.get(), end.get());
+                (frame.x_axis.as_raw().scale(end.u - start.u)
+                    + frame.y_axis.as_raw().scale(end.v - start.v))
+                .unit()
+            }
+            _ => {
+                let [start, end] = pick.witness.as_ref()?.endpoints?;
+                let (start, end) = (start.get(), end.get());
+                end.vector_from(start).unit()
+            }
+        }
+    }
+
     /// The origin entity whose entity identity is `identity` in the stream of
     /// `scope`, either from the sole origin of a single-component stream or
     /// from the origin uniquely paired with `scope`'s own component in a
@@ -2699,6 +2742,64 @@ mod tests {
             };
             assert!(members.as_slice()[0].resolved.is_none());
             assert_eq!(selection.at, Anchor::Input);
+        });
+    }
+
+    #[test]
+    fn a_sketch_line_runs_from_its_start_to_its_end_in_the_plane_of_its_sketch() {
+        use cadmpeg_ir::design::construction::Construction;
+        use cadmpeg_ir::design::evaluation::EvaluationStatus;
+        use cadmpeg_ir::design::ops::sketch::{Sketch, SketchSolve};
+        use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::units::FinitePoint2;
+
+        let sketch = SketchId::mint("f3d:model:sketch#1").unwrap();
+        let line = SketchEntityId::mint("f3d:model:sketch-entity#1").unwrap();
+        let mut document = Document::new([scope(DesignFeatureKind::Revolve)]);
+        document.sketches.records = vec![Sketch {
+            id: sketch.clone(),
+            owner: FeatureId::mint("f3d:model:feature#sketch").unwrap(),
+            name: None,
+            plane: SketchPlane::Placed(Box::new(Construction::new(
+                Vec::new(),
+                Some(FrameValue {
+                    origin: FinitePoint3::ZERO,
+                    x_axis: UnitVector3::Y_AXIS,
+                    y_axis: UnitVector3::Z_AXIS,
+                    z_axis: UnitVector3::X_AXIS,
+                }),
+            ))),
+            origin: None,
+            solve: SketchSolve {
+                state: None,
+                status: EvaluationStatus::Current,
+            },
+            loops: Vec::new(),
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+            native_ref: None,
+        }];
+        document.sketches.entities = vec![SketchEntity {
+            id: line.clone(),
+            sketch,
+            definition: EntityDefinition::Free(PlanarCurve::Line {
+                start: FinitePoint2::new(Point2::new(3.0, 5.0)).unwrap(),
+                end: FinitePoint2::new(Point2::new(3.0, 1.0)).unwrap(),
+            }),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+            native_ref: None,
+        }];
+        with_read(&document, &BTreeSet::new(), |read| {
+            let pick = named(PickTarget::SketchEntity(line.clone()), 1);
+            assert_eq!(
+                read.line_direction(&pick),
+                Some(Vector3::new(0.0, 0.0, -1.0))
+            );
         });
     }
 
