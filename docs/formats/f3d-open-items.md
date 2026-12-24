@@ -2228,7 +2228,7 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Note.** The decoder reads the flag in the discriminated form, keeps it unprojected, and reports `parameter.header-flag-uninterpreted` for each Design stream with a decoded parameter that sets it.
 
-### DR-4767. Tag after an operand ordinal of a face recipe
+### DR-4772. Tag after an operand ordinal of a face recipe
 
 **Question.** What does the tag after a prefix-operand ordinal of a face-recipe node select, and does it restrict the faces that the operand names?
 
