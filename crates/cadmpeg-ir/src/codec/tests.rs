@@ -341,8 +341,7 @@ fn sealed_decode_keeps_a_cyclic_model_and_validation_reports_the_cycle() {
     assert_eq!(result.ir().geometry.surfaces.len(), 2);
     let report =
         crate::validate::validate_neutral(result.ir()).expect("validate the decoded model");
-    let expected =
-        format!("malformed curve/surface reference cycle: {curve} -> {surface} -> {curve}");
+    let expected = format!("malformed curve/surface reference cycle: {curve}, {surface}");
     assert!(report
         .findings
         .iter()

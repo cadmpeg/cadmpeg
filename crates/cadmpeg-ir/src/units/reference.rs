@@ -62,7 +62,7 @@ impl ReferenceRule {
     pub const ONSHAPE_MIRROR: Self = Self::new(Seed::XUnlessNear, Square::Projected);
     /// The axis of a SOLIDWORKS mate connector. The rule gives -y for +z.
     pub const SLDPRT_MATE: Self = Self::new(Seed::XUnlessNear, Square::SeedCrossNormal);
-    /// An axis or a joint of a SolidCraft document. The rule gives +x for +z.
+    /// An axis or a joint of a `SolidCraft` document. The rule gives +x for +z.
     pub const SOLIDCRAFT_AXIS: Self = Self::new(Seed::XUnlessNear, Square::Projected);
     /// A Solid Edge reference plane. The rule gives +y for +z.
     pub const SOLID_EDGE_PLANE: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);

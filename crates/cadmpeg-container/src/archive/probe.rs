@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Seekable directory evidence without acquiring archive payloads.
 
-use super::preflight_central_directory;
+use super::{preflight_central_directory, terminal_end_records};
 use crate::layout::{central_header, digital_signature, end_record, zip64_end, zip64_locator};
 use cadmpeg_core::{
     decode::{u64_from_index, DecodeContext, View},
@@ -31,18 +31,7 @@ fn read_inner(
         .map_err(|_| CodecError::malformed("ZIP probe tail does not fit memory"))?;
     let tail_start = length - u64_from_index(tail_len);
     let tail = read_range(ctx, source, tail_start, tail_len)?;
-    let Some(last_end) = tail.len().checked_sub(end_record::LEN) else {
-        return Ok(None);
-    };
-    let candidates = (0..=last_end)
-        .rev()
-        .filter(|&end| {
-            tail.get(end..end + 4) == Some(b"PK\x05\x06".as_slice())
-                && View::u16_le_at(&tail, end + end_record::COMMENT_LENGTH).is_some_and(|comment| {
-                    end.checked_add(end_record::LEN + usize::from(comment)) == Some(tail.len())
-                })
-        })
-        .collect::<Vec<_>>();
+    let candidates = terminal_end_records(&tail).collect::<Vec<_>>();
     let locator_at = |end: usize| {
         end.checked_sub(zip64_locator::LEN)
             .filter(|start| tail.get(*start..*start + 4) == Some(b"PK\x06\x07".as_slice()))

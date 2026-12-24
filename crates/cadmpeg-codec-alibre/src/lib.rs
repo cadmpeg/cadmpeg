@@ -32,6 +32,7 @@ mod loss;
 mod merge;
 mod parameter_stream;
 mod part21;
+mod radius_law;
 mod selections;
 
 use cadmpeg_container::compound::CompoundPrefixProbe;
@@ -59,7 +60,7 @@ impl CodecBackend for AlibreCodec {
         let CompoundPrefixProbe::DirectoryEvidence { paths, .. } = probe else {
             return Ok(Confidence::No);
         };
-        Ok(if container::has_alibre_evidence(&paths) {
+        Ok(if container::has_alibre_evidence(|path| paths.has(path)) {
             Confidence::High
         } else {
             Confidence::No

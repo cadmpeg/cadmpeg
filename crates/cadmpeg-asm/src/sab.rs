@@ -738,6 +738,16 @@ impl Record {
         &self.name
     }
 
+    /// Whether the record is an attribute: the last name component, the base
+    /// class, is `attrib`.
+    #[inline]
+    #[must_use]
+    pub fn is_attribute(&self) -> bool {
+        self.name
+            .strip_suffix("attrib")
+            .is_some_and(|derived| derived.is_empty() || derived.ends_with('-'))
+    }
+
     /// Returns the `i`th payload value token. Payload identifiers leave field
     /// positions unchanged, so `chunk[i]` has the same meaning in records with
     /// and without named subtypes.
@@ -1273,15 +1283,15 @@ impl ExtendedBaseRemoval {
 /// the shared decoders read: entity id, then pattern reference. Returns what
 /// it removed, for the caller to report.
 ///
-/// A record qualifies when it is not an attribute record (its name does not end
-/// in `attrib`; attribute records keep their stored form) and its first four
-/// values are the extended base: a reference, two integers and a reference.
+/// A record qualifies when it is not an attribute record (attribute records
+/// keep their stored form) and its first four values are the extended base: a
+/// reference, two integers and a reference.
 /// The second integer is removed. A `body` record then also stores one integer
 /// before its first-lump reference, which is removed too.
 fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
     let mut removed = ExtendedBaseRemoval::default();
     for record in records {
-        if record.name.ends_with("attrib") {
+        if record.is_attribute() {
             continue;
         }
         let value_positions: Vec<usize> = record

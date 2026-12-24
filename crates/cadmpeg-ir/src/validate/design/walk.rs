@@ -102,7 +102,7 @@ impl<'a> Visit<'a> for Collect<'a> {
             native
                 .keys()
                 .filter(|key| settings.contains_key(*key))
-                .map(|key| key.as_str()),
+                .map(crate::design::names::CodecName::as_str),
         );
         Ok(())
     }

@@ -30,6 +30,8 @@ pub(crate) enum FreecadLossCode {
     TemplateNotTransferred,
     /// A synthesized document omits a record or a record field.
     WriterRecordOmitted,
+    /// The written document holds the evaluated bodies and no design history.
+    WriterHistoryOmitted,
     /// A closed conic edge has no stated parameter interval.
     WriterIntervalAssumed,
     /// A sketch with unread support uses the origin XY plane.
@@ -83,6 +85,11 @@ pub(crate) enum FreecadLossCode {
     FeatureOperandNotTransferred,
     /// A `Draft` array does not state its copies as occurrences of its base.
     FeatureArrayCopiesUnstated,
+    /// The numbers of a `Draft` array do not state the layout of its copies.
+    FeatureArrayLayoutUnstated,
+    /// The copies of a polar `Draft` array of 360 degrees are read as equal
+    /// steps of a full turn.
+    FeatureArrayFullTurnAssumed,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
     /// A sheet metal object cannot be stated in the design layer.
@@ -237,6 +244,7 @@ impl FreecadLossCode {
         match self {
             Self::DrawingViewAxisNotTransferred => "drawing.view-axis-not-transferred",
             Self::WriterRecordOmitted => "writer.record-omitted",
+            Self::WriterHistoryOmitted => "writer.history-omitted",
             Self::WriterIntervalAssumed => "writer.interval-assumed",
             Self::WriterPlaneAssumed => "writer.plane-assumed",
             Self::TemplateNotTransferred => "drawing.template-not-transferred",
@@ -273,6 +281,8 @@ impl FreecadLossCode {
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
             Self::FeatureArrayCopiesUnstated => "feature.array-copies-unstated",
+            Self::FeatureArrayLayoutUnstated => "feature.array-layout-unstated",
+            Self::FeatureArrayFullTurnAssumed => "feature.array-full-turn-assumed",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureSheetMetalNotTransferred => "feature.sheet-metal-not-transferred",
             Self::FeatureOutputNotStated => "feature.output-not-stated",
@@ -355,6 +365,7 @@ impl FreecadLossCode {
             | Self::FeatureSheetMetalNotTransferred
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
             Self::WriterRecordOmitted
+            | Self::WriterHistoryOmitted
             | Self::WriterIntervalAssumed
             | Self::WriterPlaneAssumed
             | Self::DrawingViewAxisNotTransferred
@@ -390,6 +401,8 @@ impl FreecadLossCode {
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
             | Self::FeatureArrayCopiesUnstated
+            | Self::FeatureArrayLayoutUnstated
+            | Self::FeatureArrayFullTurnAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated
             | Self::AssemblyPlacementAliasNoncanonical
@@ -433,6 +446,7 @@ impl FreecadLossCode {
                 LossTaxonomy::GeometryNotTransferred
             }
             Self::WriterPlaneAssumed => LossTaxonomy::CarrierAxisInferred,
+            Self::WriterHistoryOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterRecordOmitted | Self::WriterIntervalAssumed => LossTaxonomy::RecordNotTyped,
             Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
@@ -464,6 +478,8 @@ impl FreecadLossCode {
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
             | Self::FeatureArrayCopiesUnstated
+            | Self::FeatureArrayLayoutUnstated
+            | Self::FeatureArrayFullTurnAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureSheetMetalNotTransferred
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
@@ -563,6 +579,7 @@ mod tests {
             [
                 "drawing.template-not-transferred",
                 "writer.record-omitted",
+                "writer.history-omitted",
                 "writer.interval-assumed",
                 "writer.plane-assumed",
                 "drawing.view-axis-not-transferred",
@@ -588,6 +605,8 @@ mod tests {
                 "feature.native-kind-retained",
                 "feature.operand-not-transferred",
                 "feature.array-copies-unstated",
+                "feature.array-layout-unstated",
+                "feature.array-full-turn-assumed",
                 "feature.native-value-omitted",
                 "feature.sheet-metal-not-transferred",
                 "feature.output-not-stated",

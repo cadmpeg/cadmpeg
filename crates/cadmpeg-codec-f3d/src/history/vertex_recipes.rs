@@ -6,9 +6,7 @@ use super::face_operand_history::bind_historical_recipe_reference_candidates;
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::WORK_POINT_POSITION_TOLERANCE;
-use crate::history_records::states::{
-    bound_history_state_pair, effective_scope_previous_history_state_id, unique_history_state,
-};
+use crate::history_records::states::{histories_of_scope, scope_state_pair, unique_history_state};
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{HashMap, HashSet};
 
@@ -289,19 +287,11 @@ pub(super) fn prepare_edge_treatment_vertex_history<'a>(
         if matching_scopes.next().is_some() {
             continue;
         }
-        let (Some(state_id), Some(previous_state_id)) = (
-            scope.history_state_id(),
-            effective_scope_previous_history_state_id(scope, histories),
-        ) else {
+        if !scope_histories.contains_key(&scope.id) {
             continue;
-        };
-        let Some((history, _, previous)) = bound_history_state_pair(
-            &scope.id,
-            state_id,
-            previous_state_id,
-            scope_histories,
-            histories,
-        ) else {
+        }
+        let held = histories_of_scope(&scope.id, scope_histories, histories);
+        let Some((history, _, previous)) = scope_state_pair(scope, held) else {
             continue;
         };
         let Some(&history_index) = history_indices.get(&std::ptr::from_ref::<AsmHistory>(history))
@@ -320,7 +310,7 @@ pub(super) fn prepare_edge_treatment_vertex_history<'a>(
             previous_index,
             VertexHistoryJob {
                 position,
-                previous_state_id,
+                previous_state_id: previous.state_id,
                 operand,
             },
         ));

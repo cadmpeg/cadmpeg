@@ -30,6 +30,9 @@ pub(crate) struct OperationPose {
     pub(crate) path_ordinal: Option<u32>,
     /// The type version of the table.
     pub(crate) table_version: Option<u32>,
+    /// Whether the component-path record of the occurrence takes precedence. The
+    /// table then places nothing and states the last captured pose alone.
+    pub(crate) overruled: bool,
 }
 
 impl OperationPose {
@@ -403,6 +406,7 @@ fn register(
                 path_record_indices: pose.path_record_indices,
                 path_ordinal: pose.path_ordinal,
                 table_version: version,
+                overruled: false,
             }));
         }
         std::collections::btree_map::Entry::Occupied(mut entry) => {
