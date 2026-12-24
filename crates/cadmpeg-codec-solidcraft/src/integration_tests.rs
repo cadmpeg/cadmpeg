@@ -1160,6 +1160,7 @@ fn body_and_face_looks_colour_the_cached_body() {
     assert!((density - 1.2e-6).abs() < 1e-18, "{density}");
 }
 
+mod looks;
 mod parameters;
 mod suppressed_body;
 

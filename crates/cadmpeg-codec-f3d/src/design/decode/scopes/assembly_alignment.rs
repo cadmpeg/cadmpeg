@@ -161,7 +161,21 @@ pub(super) fn exact_assembly_alignment_with_types(
                 })
             });
     if existing.is_some() && !skips_index {
-        return Ok(existing);
+        let stated = if super::assembly_v3::version(scope, stream_types) == Some(3) {
+            super::assembly_v3::alignment(
+                ctx,
+                bytes,
+                records,
+                scope,
+                parameter_owners,
+                stream_types,
+            )?
+        } else {
+            None
+        };
+        return Ok(stated
+            .filter(|alignment| alignment.paths_place_occurrences)
+            .or(existing));
     }
     // The registered grammar reads the facing and the joint reference, which a
     // joint with such a path needs.

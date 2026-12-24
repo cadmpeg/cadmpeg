@@ -2,6 +2,7 @@
 #![deny(clippy::disallowed_methods)]
 //! Fusion ASM construction-history record shapes.
 
+use cadmpeg_asm::history::StateLinks;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use serde::{Deserialize, Serialize};
@@ -281,6 +282,17 @@ pub(crate) struct AsmDeltaState {
     /// Forward change from the state reached by `next_ref` to this state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) transition: Option<AsmHistoricalTransition>,
+}
+
+impl AsmDeltaState {
+    /// The node links of the state.
+    pub(crate) fn links(&self) -> StateLinks {
+        StateLinks {
+            node_index: self.node_index,
+            previous_ref: self.previous_ref,
+            next_ref: self.next_ref,
+        }
+    }
 }
 
 /// Whether a serialized field still holds its default.
@@ -2192,5 +2204,6 @@ pub(crate) use chain::{CachedRecordArchive, FamilySlots, HeldTopologies, Materia
 pub(crate) mod archive;
 pub(crate) mod chain;
 pub(crate) mod fast_map;
+pub(crate) mod framing;
 pub(crate) mod states;
 pub(crate) mod tail;

@@ -1236,7 +1236,7 @@ boundary-interval loss. Synthetic checks refuse full-turn travel and a missing
 constant path.
 A mixed cap requires a strictly convex line perimeter and disjoint complete
 circular holes. An unresolved stored-domain interval retains
-`geometry.revolution-boundary-interval-unresolved`, and its connected faces
+`geometry.revolution-boundary-interval-unresolved`, and the faces it bounds
 remain native. Synthetic checks cover
 frame completion, shared carrier refusal, directed circle intervals, bounded
 generator paths, and cap containment.

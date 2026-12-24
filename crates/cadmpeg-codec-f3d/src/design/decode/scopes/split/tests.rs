@@ -47,6 +47,24 @@ fn split_tool_extension_decodes_both_boolean_values() {
 }
 
 #[test]
+fn a_split_reads_its_tool_extension_beside_a_property() {
+    let (mut plain, offset) = extension_fixture(true, 1);
+    plain.push(0);
+    let extended = crate::test_support::with_another_property(&plain, 21);
+    let offset = offset + extended.len() - plain.len();
+    assert_eq!(
+        read_extension(&extended, 0, u64_from_index(extended.len())),
+        Some((
+            Located {
+                value: true,
+                offset: u64_from_index(offset),
+            },
+            true,
+        )),
+    );
+}
+
+#[test]
 fn split_tool_extension_refuses_invalid_or_out_of_bounds_lanes() {
     let (mut invalid_flag, _) = extension_fixture(true, 2);
     invalid_flag.push(0);

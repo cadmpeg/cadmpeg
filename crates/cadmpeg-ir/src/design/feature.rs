@@ -897,3 +897,36 @@ pub fn builds_tool_body(operation: &FeatureOperation) -> Option<bool> {
         },
     }
 }
+
+impl crate::document::Design {
+    /// Every feature definition the design states, with the record that
+    /// states it and the feature it defines: each feature's own, and each
+    /// definition override of a configuration or an arrangement.
+    pub(crate) fn feature_definitions(
+        &self,
+    ) -> impl Iterator<Item = (&str, &str, &FeatureDefinition)> {
+        let overrides = self
+            .configurations
+            .iter()
+            .map(|configuration| (configuration.id.as_str(), &configuration.overrides))
+            .chain(
+                self.arrangements
+                    .iter()
+                    .map(|arrangement| (arrangement.id.as_str(), &arrangement.overrides)),
+            );
+        self.features
+            .iter()
+            .map(|feature| {
+                let id = feature.id.as_str();
+                (id, id, &feature.definition)
+            })
+            .chain(overrides.flat_map(|(holder, overrides)| {
+                overrides
+                    .features
+                    .iter()
+                    .filter_map(move |(feature, state)| {
+                        Some((holder, feature.as_str(), state.definition.as_ref()?))
+                    })
+            }))
+    }
+}
