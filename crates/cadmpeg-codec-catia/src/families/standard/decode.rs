@@ -21,8 +21,6 @@ mod point_table;
 mod sphere_charts;
 pub(crate) mod stored_boundaries;
 mod stream_surfaces;
-#[cfg(test)]
-mod surface_membership;
 use edge_geometry::{
     attach_standard_circles, attach_standard_lines, point_on_surface, standard_pcurve_geometry,
 };
