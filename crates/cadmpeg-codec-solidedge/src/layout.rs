@@ -2655,3 +2655,57 @@ pub(crate) mod spline_edge {
     /// Offset of `pole_count` (`u32`, little-endian). Spec §7.6.
     pub(crate) const POLE_COUNT: usize = 1;
 }
+
+/// Byte offsets for the `name_manager_header` record.
+///
+/// Spec §16.1. Record length 12 B.
+pub(crate) mod name_manager_header {
+    /// Record length in bytes. Spec §16.1.
+    pub(crate) const LEN: usize = 12;
+    /// Offset of `count` (`u32`, little-endian). Spec §16.1.
+    pub(crate) const COUNT: usize = 8;
+}
+
+/// Byte offsets for the `double_value_object` record.
+///
+/// Spec §16.2. Record length 20 B.
+pub(crate) mod double_value_object {
+    /// Record length in bytes. Spec §16.2.
+    pub(crate) const LEN: usize = 20;
+    /// Offset of `value` (`f64`, little-endian). Spec §16.2.
+    pub(crate) const VALUE: usize = 8;
+    /// Offset of `unit` (`u16`, little-endian). Spec §16.2.
+    pub(crate) const UNIT: usize = 16;
+    /// Offset of `flags` (`u16`, little-endian). Spec §16.2.
+    pub(crate) const FLAGS: usize = 18;
+}
+
+/// Byte offsets for the `jdim_kind_header` record.
+///
+/// Spec §16.2. Record length 9 B.
+pub(crate) mod jdim_kind_header {
+    /// Offset of `kind` (`u8`). Spec §16.2.
+    pub(crate) const KIND: usize = 8;
+}
+
+/// Byte offsets for the `assoc_relation_header` record.
+///
+/// Spec §16.3. Record length 74 B.
+pub(crate) mod assoc_relation_header {
+    /// Record length in bytes. Spec §16.3.
+    pub(crate) const LEN: usize = 74;
+    /// Offset of `sig_len` (`u32`, little-endian). Spec §16.3.
+    pub(crate) const SIG_LEN: usize = 70;
+}
+
+/// Byte offsets for the `assoc_relation_port` record.
+///
+/// Spec §16.3. Record length 28 B.
+pub(crate) mod assoc_relation_port {
+    /// Record length in bytes. Spec §16.3.
+    pub(crate) const LEN: usize = 28;
+    /// Offset of `flag` (`u16`, little-endian). Spec §16.3.
+    pub(crate) const FLAG: usize = 6;
+    /// Offset of `object_id` (`u32`, little-endian). Spec §16.3.
+    pub(crate) const OBJECT_ID: usize = 8;
+}

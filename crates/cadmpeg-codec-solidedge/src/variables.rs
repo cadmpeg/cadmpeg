@@ -28,7 +28,6 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
-use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::topology::Unstated;
@@ -36,18 +35,19 @@ use cadmpeg_ir::topology::Unstated;
 use crate::container::DocStreams;
 use crate::extents::MM_PER_M;
 use crate::features::{feature_id, function_span};
-use crate::layout::extent_slots;
+use crate::layout::{
+    assoc_relation_header, assoc_relation_port, double_value_object, extent_slots,
+    jdim_kind_header, name_manager_header,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{self, Cluster, TypeTable};
-use crate::sketches::LOFT_SECTION_STRIDE;
+use crate::sketches::{extrusion_profiles, LOFT_SECTION_STRIDE};
 
 const NAME_MANAGER_CLASSES: [&str; 2] = ["Name Manager object", "CLSID_JNameMgr"];
 const ASSOC_RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
 const DOUBLE_CLASSES: [&str; 2] = ["Double Value Object", "CLSID_JDoubleValue"];
 const DIMENSION_CLASSES: [&str; 2] = ["CLSID_JDim", "JDim Object"];
 
-const NM_HEADER_LEN: usize = 12;
-const NM_COUNT_OFFSET: usize = 8;
 const NM_TAG_NONE: u32 = 0;
 const NM_TAG_GROUP: u32 = 1;
 const NM_TAG_FEATURE: u32 = 2;
@@ -59,10 +59,6 @@ const NM_SYSTEM_GROUPS: [u32; 4] = [3, 5, 7, 8];
 const NM_SHEET_METAL_GROUP: u32 = 4;
 const NM_FINITE_DEPTH_KEY: (u32, u32) = (2, 3);
 
-const DVO_VALUE_OFFSET: usize = 8;
-const DVO_UNIT_OFFSET: usize = 16;
-const DVO_FLAGS_OFFSET: usize = 18;
-const DVO_MIN_LEN: usize = 20;
 /// `Double Value Object` flag marking a shadow copy mirroring a grouped system
 /// variable when listed with `tag == 0`.
 const DVO_FLAG_SHADOW: u16 = 0x0100;
@@ -70,7 +66,6 @@ const DVO_FLAG_SHADOW: u16 = 0x0100;
 /// than an internal option code.
 const DVO_FLAG_SHEET_NUMERIC: u16 = 0x0200;
 
-const JDIM_KIND_OFFSET: usize = 8;
 const JDIM_MARKER: [u8; 2] = [0x01, 0x00];
 const JDIM_TAIL_KIND_PLAIN: u8 = 0x01;
 const JDIM_TAIL_KIND_ALT: u8 = 0x0F;
@@ -81,9 +76,6 @@ const JDIM_TAIL_MAX_BACKSCAN: usize = 300;
 const JDIM_TAIL_MIN_ZERO_LEN: usize = 36;
 const JDIM_TAIL_MAX_ZERO_LEN: usize = 74;
 
-const ASSOC_PORT_LEN: usize = 28;
-const ASSOC_PORT_FLAG_OFFSET: usize = 6;
-const ASSOC_PORT_OBJECT_OFFSET: usize = 8;
 const ASSOC_PORT_OUTPUT: u16 = 0x4000;
 const ASSOC_PORT_INPUT: u16 = 0x8000;
 const ASSOC_AFTER_SIG_LEN: usize = 10;
@@ -172,11 +164,14 @@ pub(crate) fn project<'a>(
     ) else {
         return Ok(());
     };
-    let (Ok(map_view), Ok(types_view)) = (
+    let (map_view, types_view) = match (
         snapshot.open(ctx, map_entry),
         snapshot.open(ctx, types_entry),
-    ) else {
-        return Ok(());
+    ) {
+        (Ok(map), Ok(types)) => (map, types),
+        (Err(error @ CodecError::ResourceLimit(_)), _)
+        | (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
+        _ => return Ok(()),
     };
     let (Some(map), Some(types)) = (
         psm::SpaceMap::parse(map_view.window()),
@@ -216,7 +211,7 @@ fn project_from_cluster(
             return Ok(());
         }
     };
-    let formulas = collect_formulas(ctx, cluster, types);
+    let formulas = collect_formulas(ctx, cluster, types, losses);
     let kept = filter_entries(ctx, cluster, types, entries, losses);
     if kept.is_empty() {
         return Ok(());
@@ -296,10 +291,7 @@ fn project_from_cluster(
             comment: item.read.and_then(|read| read.comment),
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
-            native_ref: native_record_id(format!(
-                "solidedge:PSMcluster0:{:#x}",
-                item.entry.object_id
-            )),
+            native_ref: None,
         });
         emitted = true;
     }
@@ -420,15 +412,18 @@ fn filter_entries(
         if !is_double && !is_dim {
             continue;
         }
+        let trimmed = entry.name.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
         if is_double {
-            if object.bytes.len() < DVO_MIN_LEN {
+            if object.bytes.len() < double_value_object::LEN {
                 losses.push(SolidEdgeLossCode::ParameterValueUnread.note(format!(
-                    "the Double Value Object {:#x} is shorter than {DVO_MIN_LEN} bytes; its value \
-                     is unread",
-                    entry.object_id
+                    "the Double Value Object {:#x} is shorter than {} bytes; its value is unread",
+                    entry.object_id,
+                    double_value_object::LEN
                 )));
-                let name = entry.name.trim();
-                if !name.is_empty() && seen_names.insert(name.to_owned()) {
+                if seen_names.insert(trimmed.to_owned()) {
                     kept.push(KeptEntry {
                         ordinal,
                         id: parameter_id(entry.object_id),
@@ -438,12 +433,8 @@ fn filter_entries(
                 }
                 continue;
             }
-            let Some(unit_code) = View::u16_le_at(object.bytes, DVO_UNIT_OFFSET) else {
-                continue;
-            };
-            let Some(flags) = View::u16_le_at(object.bytes, DVO_FLAGS_OFFSET) else {
-                continue;
-            };
+            let unit_code = View::u16_le_at(object.bytes, double_value_object::UNIT).unwrap_or(0);
+            let flags = View::u16_le_at(object.bytes, double_value_object::FLAGS).unwrap_or(0);
             if matches!(entry.owner, OwnerTag::None) && flags & DVO_FLAG_SHADOW != 0 {
                 continue;
             }
@@ -459,7 +450,7 @@ fn filter_entries(
                 continue;
             }
         }
-        if entry.name.trim().is_empty() || !seen_names.insert(entry.name.clone()) {
+        if !seen_names.insert(trimmed.to_owned()) {
             continue;
         }
         let read = if is_double {
@@ -491,8 +482,8 @@ fn simple_unit(symbol: UnitSymbol, power: i8) -> Option<Unit> {
 }
 
 fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
-    let raw = View::f64_le_at(bytes, DVO_VALUE_OFFSET).filter(|v| v.is_finite())?;
-    let unit_code = View::u16_le_at(bytes, DVO_UNIT_OFFSET)?;
+    let raw = View::f64_le_at(bytes, double_value_object::VALUE).filter(|v| v.is_finite())?;
+    let unit_code = View::u16_le_at(bytes, double_value_object::UNIT)?;
     let (kind, unit, value) = match unit_code {
         1 => (
             Some(ValueKind::Quantity(Quantity::LENGTH)),
@@ -535,7 +526,7 @@ fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
 }
 
 fn read_dimension_value(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<ReadValue> {
-    let kind_byte = *bytes.get(JDIM_KIND_OFFSET)?;
+    let kind_byte = *bytes.get(jdim_kind_header::KIND)?;
     let primary = crate::dimension::value(bytes);
     let tail = parse_jdim_tail(ctx, bytes);
     let raw = primary.or_else(|| tail.as_ref().map(|(value, _)| *value))?;
@@ -683,18 +674,18 @@ fn parse_jdim_tail_strings(
 }
 
 fn parse_name_manager(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameEntry>, String> {
-    if bytes.len() < NM_HEADER_LEN {
+    if bytes.len() < name_manager_header::LEN {
         return Err("the object is shorter than its 12-byte header".to_owned());
     }
     let count = usize::try_from(
-        View::u32_le_at(bytes, NM_COUNT_OFFSET)
+        View::u32_le_at(bytes, name_manager_header::COUNT)
             .ok_or_else(|| "the entry count is missing".to_owned())?,
     )
     .map_err(|_| "the entry count overflows".to_owned())?;
-    if count > MAX_NM_ENTRIES || count > (bytes.len() - NM_HEADER_LEN) / 13 {
+    if count > MAX_NM_ENTRIES || count > (bytes.len() - name_manager_header::LEN) / 13 {
         return Err(format!("the entry count {count} exceeds the stream bounds"));
     }
-    let mut at = NM_HEADER_LEN;
+    let mut at = name_manager_header::LEN;
     let mut entries = Vec::with_capacity(count);
     for ordinal in 0..count {
         let object_id = View::u32_le_at(bytes, at)
@@ -816,71 +807,96 @@ fn collect_formulas(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
     types: &TypeTable,
+    losses: &mut Vec<LossNote>,
 ) -> BTreeMap<u32, RelationFormula> {
     let mut out = BTreeMap::new();
     for object in cluster.objects() {
         if types.class_name(object.form, object.flags) != Some(ASSOC_RELATION_CLASS) {
             continue;
         }
-        if let Some(formula) = parse_assoc_relation(ctx, object.bytes) {
-            out.entry(formula.output).or_insert(formula);
+        match parse_assoc_relation(ctx, object.bytes) {
+            Ok(Some(formula)) => {
+                out.entry(formula.output).or_insert(formula);
+            }
+            Ok(None) => {}
+            Err(()) => {
+                losses.push(SolidEdgeLossCode::ParameterExpressionUnread.note(format!(
+                    "the relation object {:#x} does not read",
+                    object.id
+                )));
+            }
         }
     }
     out
 }
 
-fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<RelationFormula> {
-    let start = bytes.get(12..)?.windows(2).position(|w| w == b"%>")? + 12;
-    let sig_len = usize::try_from(View::u32_le_at(bytes, start.checked_sub(4)?)?).ok()?;
+fn parse_assoc_relation(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+) -> Result<Option<RelationFormula>, ()> {
+    let sig_len = View::u32_le_at(bytes, assoc_relation_header::SIG_LEN)
+        .and_then(|v| usize::try_from(v).ok())
+        .ok_or(())?;
     if !(2..=MAX_ASSOC_SIG_BYTES).contains(&sig_len) {
-        return None;
+        return Err(());
     }
-    let sig_end = start.checked_add(sig_len)?;
-    let sig = bytes.get(start..sig_end)?;
+    let start = assoc_relation_header::LEN;
+    let sig_end = start.checked_add(sig_len).ok_or(())?;
+    let sig = bytes.get(start..sig_end).ok_or(())?;
     if !sig.is_ascii() || !sig.starts_with(b"%>") {
-        return None;
+        return Err(());
     }
-    let port_count = usize::try_from(View::u32_le_at(
-        bytes,
-        sig_end.checked_add(ASSOC_PORT_COUNT_OFFSET)?,
-    )?)
-    .ok()?;
+    let port_count = sig_end
+        .checked_add(ASSOC_PORT_COUNT_OFFSET)
+        .and_then(|off| View::u32_le_at(bytes, off))
+        .and_then(|v| usize::try_from(v).ok())
+        .ok_or(())?;
     if port_count == 0 || port_count > MAX_ASSOC_PORTS {
-        return None;
+        return Err(());
     }
-    let mut at = sig_end.checked_add(ASSOC_AFTER_SIG_LEN)?;
-    let ports_bytes = port_count.checked_mul(ASSOC_PORT_LEN)?;
-    if at.checked_add(ports_bytes)?.checked_add(4)? > bytes.len() {
-        return None;
+    let mut at = sig_end.checked_add(ASSOC_AFTER_SIG_LEN).ok_or(())?;
+    let ports_bytes = port_count.checked_mul(assoc_relation_port::LEN).ok_or(())?;
+    if at
+        .checked_add(ports_bytes)
+        .and_then(|off| off.checked_add(4))
+        .ok_or(())?
+        > bytes.len()
+    {
+        return Err(());
     }
     let mut output = None;
     let mut inputs = Vec::new();
     for index in 0..port_count {
-        let flag = View::u16_le_at(bytes, at + ASSOC_PORT_FLAG_OFFSET)?;
-        let oid = View::u32_le_at(bytes, at + ASSOC_PORT_OBJECT_OFFSET)?;
+        let flag = View::u16_le_at(bytes, at + assoc_relation_port::FLAG).ok_or(())?;
+        let oid = View::u32_le_at(bytes, at + assoc_relation_port::OBJECT_ID).ok_or(())?;
         if index == 0 {
             if flag != ASSOC_PORT_OUTPUT {
-                return None;
+                return Err(());
             }
             output = Some(oid);
         } else {
             if flag != ASSOC_PORT_INPUT {
-                return None;
+                return Err(());
             }
             inputs.push(oid);
         }
-        at += ASSOC_PORT_LEN;
+        at += assoc_relation_port::LEN;
     }
-    let text_units = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
+    let text_units = View::u32_le_at(bytes, at)
+        .and_then(|v| usize::try_from(v).ok())
+        .ok_or(())?;
     at += 4;
     if text_units == 0 || text_units > MAX_ASSOC_TEXT_UNITS {
-        return None;
+        return Err(());
     }
-    let text_end = at.checked_add(text_units.checked_mul(2)?)?;
+    let text_end = text_units
+        .checked_mul(2)
+        .and_then(|w| at.checked_add(w))
+        .ok_or(())?;
     if text_end != bytes.len() {
-        return None;
+        return Err(());
     }
-    let raw = bytes.get(at..text_end)?;
+    let raw = bytes.get(at..text_end).ok_or(())?;
     let units = if raw.ends_with(&[0, 0]) {
         text_units - 1
     } else {
@@ -888,15 +904,18 @@ fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<Relatio
     };
     let text = ctx
         .utf16le_text(raw, units, false, "Solid Edge relation formula")
-        .ok()?;
-    if !text.starts_with("0E") && !text.starts_with("1E") {
-        return None;
+        .map_err(|_| ())?;
+    if text.starts_with("0M") {
+        return Ok(None);
     }
-    Some(RelationFormula {
-        output: output?,
+    if !text.starts_with("0E") && !text.starts_with("1E") {
+        return Err(());
+    }
+    Ok(Some(RelationFormula {
+        output: output.ok_or(())?,
         inputs,
         text,
-    })
+    }))
 }
 
 fn build_literal_expression(read: Option<&ReadValue>, dialect: &ExpressionDialect) -> Expression {
@@ -1245,7 +1264,6 @@ fn link_extrude_depths(
     links: &[(u32, FeatureId, u32, ParameterId, f64)],
     ir: &mut CadIr,
 ) {
-    let legacy = types.has_legacy_feature_storage();
     for &(feature_oid, ref fid, param_oid, ref param_id, value_mm) in links {
         if !scope_features.contains(fid) {
             continue;
@@ -1259,10 +1277,10 @@ fn link_extrude_depths(
         if function != "JMProtrusionFunction" && function != "JMCutoutFunction" {
             continue;
         }
-        let Some(base) = end.checked_sub(if legacy { 4 } else { 0 }) else {
+        let Ok(profiles) = extrusion_profiles(cluster, types, &object, end) else {
             continue;
         };
-        if !slot_holds_object(object.bytes, base, param_oid) {
+        if depth_slot_object(object.bytes, end, profiles.len()) != Some(param_oid) {
             continue;
         }
         let Some(feature) = ir
@@ -1301,20 +1319,12 @@ fn link_extrude_depths(
     }
 }
 
-fn slot_holds_object(bytes: &[u8], base: usize, expected_oid: u32) -> bool {
-    let Some(mut at) = base.checked_add(extent_slots::DEPTH) else {
-        return false;
-    };
-    while let Some(found) = View::u32_le_at(bytes, at) {
-        if found == expected_oid {
-            return true;
-        }
-        let Some(next) = at.checked_add(LOFT_SECTION_STRIDE) else {
-            break;
-        };
-        at = next;
-    }
-    false
+fn depth_slot_object(bytes: &[u8], end: usize, profile_count: usize) -> Option<u32> {
+    let shift = profile_count
+        .checked_sub(1)?
+        .checked_mul(LOFT_SECTION_STRIDE)?;
+    let at = end.checked_add(shift)?.checked_add(extent_slots::DEPTH)?;
+    View::u32_le_at(bytes, at)
 }
 
 #[cfg(test)]

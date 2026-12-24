@@ -71,7 +71,8 @@ fn jdim_payload(kind: u8, value: f64, comment: Option<&str>, zero_tail_len: usiz
 }
 
 fn assoc_payload(ports: &[(u16, u32)], formula: &str) -> Vec<u8> {
-    let mut out = vec![0_u8; 40];
+    // 8-byte object frame + 62 header bytes place sig_len at object offset 70.
+    let mut out = vec![0_u8; 62];
     let mut sig = String::new();
     for (idx, _) in ports.iter().enumerate() {
         sig.push_str(if idx == 0 { "%>i" } else { "%<i" });
@@ -334,19 +335,35 @@ fn filters_system_groups_shadows_and_enums_and_emits_neutral_formulas() {
     );
 
     let height = param_named(&ir, "height");
-    assert!(matches!(
-        height.definition,
-        ParameterDefinition::Expression(Expression::Neutral(_))
-    ));
-    if let ParameterDefinition::Expression(Expression::Neutral(neutral)) = &height.definition {
-        assert!(matches!(neutral.0, Node::Sum { .. }));
-    }
+    let width = param_named(&ir, "width");
+    let length = param_named(&ir, "length");
+    assert_eq!(height.native_ref, None);
+    let (height_text, height_refs) = printed_neutral(height);
+    assert_eq!(height_text, "$0 + $1");
+    assert_eq!(height_refs, vec![width.id.clone(), length.id.clone()]);
 
     let half = param_named(&ir, "half_len");
-    assert!(matches!(
-        half.definition,
-        ParameterDefinition::Expression(Expression::Neutral(_))
-    ));
+    let (half_text, half_refs) = printed_neutral(half);
+    assert_eq!(half_text, "$0 / 2");
+    assert_eq!(half_refs, vec![length.id.clone()]);
+}
+
+fn printed_neutral(
+    param: &cadmpeg_ir::design::parameter::DesignParameter,
+) -> (String, Vec<cadmpeg_ir::design::ids::ParameterId>) {
+    let ParameterDefinition::Expression(Expression::Neutral(neutral)) = &param.definition else {
+        panic!("expected neutral expression on {:?}", param.name);
+    };
+    let wire = cadmpeg_ir::design::expr::print(&neutral.0).unwrap();
+    let refs = wire
+        .refs
+        .into_iter()
+        .map(|r| match r.target {
+            RefTarget::Parameter(id) => id,
+            other @ RefTarget::External { .. } => panic!("unexpected ref target: {other:?}"),
+        })
+        .collect();
+    (wire.text, refs)
 }
 
 #[test]
@@ -456,7 +473,12 @@ fn full_decode_links_extrude_depth_to_owned_parameter() {
     // Without a Name Manager object, no parameters are emitted.
     assert!(result.ir().design.parameters.is_empty());
 
-    let classes = ["Name Manager object", "CLSID_JDim", "CLSID_JMPart"];
+    let classes = [
+        "Name Manager object",
+        "CLSID_JDim",
+        "CLSID_JMPart",
+        "CLSID_JProfile",
+    ];
     let mut part = vec![0_u8; crate::layout::function_object::BLOCK_COUNT - 8];
     part.extend_from_slice(&0_u32.to_le_bytes()); // block length = 0
     let fn_name = b"JMProtrusionFunction\0";
@@ -464,6 +486,8 @@ fn full_decode_links_extrude_depth_to_owned_parameter() {
     part.extend_from_slice(fn_name);
     let end = part.len();
     part.resize(end + crate::layout::extent_slots::DEPTH + 4, 0);
+    part[end + crate::sketches::PROFILE_AFTER_NAME..end + crate::sketches::PROFILE_AFTER_NAME + 4]
+        .copy_from_slice(&20_u32.to_le_bytes());
     part[end + crate::layout::extent_slots::DEPTH..end + crate::layout::extent_slots::DEPTH + 4]
         .copy_from_slice(&30_u32.to_le_bytes());
 
@@ -474,6 +498,7 @@ fn full_decode_links_extrude_depth_to_owned_parameter() {
             (0, 1, nm),
             (1, 30, jdim_payload(1, 0.015, None, 52)),
             (2, 10, part),
+            (3, 20, vec![0_u8; 8]),
         ],
     );
     let map = SpaceMap::parse(&map_bytes).unwrap();
@@ -591,43 +616,140 @@ fn arithmetic_parser_handles_precedence_and_parentheses() {
     assert_eq!(neutral_errors(&ir), Vec::<String>::new());
     let c = param_named(&ir, "c");
     let a = param_named(&ir, "a");
-    if let ParameterDefinition::Expression(Expression::Neutral(neutral)) = &c.definition {
-        assert!(matches!(neutral.0, Node::Sum { .. }));
-        let mut refs = Vec::new();
-        collect_refs(&neutral.0, &mut refs);
-        assert!(refs.contains(&a.id));
-    } else {
-        panic!("expected neutral expression");
-    }
+    let b = param_named(&ir, "b");
+    let (text, refs) = printed_neutral(c);
+    assert_eq!(text, "1.2 * $0 + $1 / 2 + 0.5 * $0");
+    assert_eq!(refs, vec![a.id.clone(), b.id.clone()]);
 }
 
-fn collect_refs(
-    node: &Node<cadmpeg_ir::design::dimension::ParameterRef>,
-    out: &mut Vec<cadmpeg_ir::design::ids::ParameterId>,
-) {
-    match node {
-        Node::Reference(r) => {
-            if let RefTarget::Parameter(id) = &r.target {
-                out.push(id.clone());
-            }
-        }
-        Node::Unary { operand, .. } => collect_refs(operand, out),
-        Node::Binary { left, right, .. } => {
-            collect_refs(left, out);
-            collect_refs(right, out);
-        }
-        Node::Sum { first, rest } => {
-            collect_refs(first, out);
-            for (_, op) in rest {
-                collect_refs(op, out);
-            }
-        }
-        Node::Product { first, rest } => {
-            collect_refs(first, out);
-            for (_, op) in rest {
-                collect_refs(op, out);
-            }
-        }
-        _ => {}
-    }
+#[test]
+fn symmetric_extrude_links_total_depth_and_ignores_stray_later_slot() {
+    let frame_xy = ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let doc = crate::test_support::extent_document_with_streams(
+        "JMProtrusionFunction",
+        &frame_xy,
+        &square(),
+        crate::test_support::Slots {
+            kind: Slot::Double(13.0),
+            side: Slot::Double(3.0),
+            third: Slot::Double(0.020),
+            angle: Slot::Empty,
+        },
+        &[],
+    );
+    let result: DecodeResult = decode(doc);
+    let classes = [
+        "Name Manager object",
+        "CLSID_JDim",
+        "CLSID_JMPart",
+        "CLSID_JProfile",
+    ];
+    let mut part = vec![0_u8; crate::layout::function_object::BLOCK_COUNT - 8];
+    part.extend_from_slice(&0_u32.to_le_bytes());
+    let fn_name = b"JMProtrusionFunction\0";
+    part.extend_from_slice(&u32::try_from(fn_name.len()).unwrap().to_le_bytes());
+    part.extend_from_slice(fn_name);
+    let end = part.len();
+    part.resize(end + crate::layout::extent_slots::DEPTH + 24, 0);
+    part[end + crate::sketches::PROFILE_AFTER_NAME..end + crate::sketches::PROFILE_AFTER_NAME + 4]
+        .copy_from_slice(&20_u32.to_le_bytes());
+    // Put a stray parameter id one stride past the sole profile's depth slot.
+    let stray = end + crate::layout::extent_slots::DEPTH + crate::sketches::LOFT_SECTION_STRIDE;
+    part[stray..stray + 4].copy_from_slice(&31_u32.to_le_bytes());
+    part[end + crate::layout::extent_slots::DEPTH..end + crate::layout::extent_slots::DEPTH + 4]
+        .copy_from_slice(&30_u32.to_le_bytes());
+
+    let nm = nm_payload(&[
+        (30, "SymDepth", NmOwner::Feature(10, 2, 3)),
+        (31, "StrayDepth", NmOwner::Feature(10, 2, 3)),
+    ]);
+    let (cluster_bytes, map_bytes, tt_bytes) = build_psm_streams(
+        &classes,
+        &[
+            (0, 1, nm),
+            (1, 30, jdim_payload(1, 0.020, None, 52)),
+            (1, 31, jdim_payload(1, 0.020, None, 52)),
+            (2, 10, part),
+            (3, 20, vec![0_u8; 8]),
+        ],
+    );
+    let map = SpaceMap::parse(&map_bytes).unwrap();
+    let types = TypeTable::parse(&tt_bytes).unwrap();
+    let cluster = Cluster::parse(&cluster_bytes, &map).unwrap();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&cluster_bytes, &arena, &policy).unwrap();
+    let mut ir = result.ir().clone();
+    let extrude_pos = ir
+        .design
+        .features
+        .iter()
+        .position(|f| matches!(f.definition.operation, FeatureOperation::Extrude(_)))
+        .unwrap();
+    let fid = crate::features::feature_id(10);
+    let def = ir
+        .design
+        .scopes
+        .iter()
+        .find(|scope| super::features_in_scope(&ir, &scope.definition).contains(&fid))
+        .unwrap()
+        .definition
+        .clone();
+    let mut losses = Vec::new();
+    project_from_cluster(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
+    ctx.finish_session().unwrap();
+    assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    let sym = param_named(&ir, "SymDepth");
+    let FeatureOperation::Extrude(ext) = &ir.design.features[extrude_pos].definition.operation
+    else {
+        panic!("expected extrude");
+    };
+    assert!(matches!(
+        &ext.span,
+        Some(Span::Symmetric {
+            amount: Some(Dimension::Parameter(id)),
+            measure: Some(cadmpeg_ir::design::options::SymmetricMeasure::Total),
+            limit: None,
+        }) if id == &sym.id
+    ));
+    assert_eq!(
+        super::depth_slot_object(cluster.object(10).unwrap().bytes, end + 8, 1),
+        Some(30)
+    );
+}
+
+#[test]
+fn relation_with_shifted_header_and_trimmed_duplicate_short_dvo() {
+    let classes = [
+        "Name Manager object",
+        "Double Value Object",
+        "Assoc subsystem Standard Relation implementation",
+    ];
+    let nm = nm_payload(&[
+        (20, " x ", NmOwner::None),
+        (21, "x", NmOwner::None),
+        (22, "y", NmOwner::None),
+    ]);
+    // Signature shifted away from object offset 74 must not match.
+    let mut shifted_assoc = vec![0_u8; 40];
+    shifted_assoc.extend_from_slice(&assoc_payload(&[(0x4000, 22), (0x8000, 21)], "0E$1"));
+    let objects = vec![
+        (0, 1, nm),
+        (1, 20, vec![0_u8; 4]),
+        (1, 21, dvo_payload(0.01, 1, 0x000F)),
+        (1, 22, dvo_payload(0.01, 1, 0x000F)),
+        (2, 40, shifted_assoc),
+    ];
+    let (ir, losses) = run_cluster_project(&classes, &objects);
+    assert_eq!(ir.design.parameters.len(), 2);
+    assert!(losses
+        .iter()
+        .any(|l| l.code == SolidEdgeLossCode::ParameterExpressionUnread.note("").code));
+    assert!(losses
+        .iter()
+        .any(|l| l.code == SolidEdgeLossCode::ParameterValueUnread.note("").code));
 }

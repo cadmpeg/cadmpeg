@@ -568,15 +568,17 @@ formula mean?
 and flags, `CLSID_JDim` tail layout, and `Assoc subsystem Standard Relation
 implementation` (`0E` expressions and `0M` links). An older `Name Manager
 object` form uses a different header/entry framing without the owner-tag
-word and emits `parameters.unread`. Further `CLSID_JDim` forms hold kind byte
-`9`, a non-zero `f64` inside the 52-byte tail word-`2` block, or an older
-body without the `0x01 0x00` tail marker. A `1E`-prefixed relation text with
-no input ports (`%>i`) carries no neutral translation and emits
+word and emits `parameters.unread`. Further `CLSID_JDim` forms hold kind byte `9`, a non-zero `f64` inside the
+52-byte tail word-`2` block, a 28-byte zero tail, or an older body without
+the `0x01 0x00` tail marker. A `1E`-prefixed relation text with no input
+ports (`%>i`) carries no neutral translation and emits
 `parameters.expression-unread`. Finite-depth `tag == 2, (2, 3)` parameters
-bind to `Extrude::span`; revolve angles, fillet radii, chamfer distances,
-hole dimensions, thin-wall thicknesses, and scale-body factors keep literal
-values on their feature operations while emitting their named parameters
-with feature ownership.
+bind to `Extrude::span` on `JMProtrusionFunction` and `JMCutoutFunction`;
+`JMExtrudedSurfaceAssocFunc` stores its depth parameter identifier at offset
+`156` after the function name. Revolve angles, fillet radii, chamfer
+distances, hole dimensions, thin-wall thicknesses, and scale-body factors keep
+literal values on their feature operations while emitting their named
+parameters with feature ownership.
 
 **Need.** Save a part in an early release with one named variable and one
 driven formula. Save a part with a radial/diameter dimension and change only
