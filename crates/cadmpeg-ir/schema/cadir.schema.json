@@ -8616,7 +8616,7 @@
       ]
     },
     "CornerRelief": {
-      "description": "The relief a corner seam cuts through the sheet where the two walls' bends\nmeet. Its centre is the corner point: in the flat state, the point where the\ncentre lines of the two bends' developed zones meet.",
+      "description": "The relief cut through the sheet where the bends of two walls meet. Its\ncentre is the corner point: in the flat state, the point where the centre\nlines of the two bends' developed zones meet.",
       "oneOf": [
         {
           "description": "No relief: the walls and bends stay as the seam leaves them.",
@@ -54355,6 +54355,47 @@
               "required": [
                 "corners",
                 "seam"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A relief cut where the bends of two walls meet, with the walls left as\nthey are.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "corner_relief"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "corners": {
+                  "description": "The corners, each a pair of sheet edges, one at the bend of each\nwall, that meet at the corner.",
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/UnorderedSelection"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "relief": {
+                  "description": "The relief.",
+                  "$ref": "#/$defs/CornerRelief"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "corners",
+                "relief"
               ]
             }
           },

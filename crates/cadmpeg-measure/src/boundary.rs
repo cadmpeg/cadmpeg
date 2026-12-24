@@ -116,7 +116,7 @@ enum CoedgePieces<'ir> {
 
 /// What the resolver needs to know about the face.
 pub(crate) struct FaceFrame<'a, 'ir> {
-    pub(crate) owners: &'a Owners<'ir>,
+    pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) edges: &'a FastMap<&'ir str, EdgeGeometry<'ir>>,
     pub(crate) face: &'ir Face,
     pub(crate) chart: &'a Chart<'ir>,
@@ -334,7 +334,7 @@ impl<'ir> FaceFrame<'_, 'ir> {
     }
 
     /// Whether another coedge of the same edge belongs to this face.
-    pub(crate) fn is_seam(owners: &Owners<'_>, face: &Face, coedge: &Coedge) -> bool {
+    pub(crate) fn is_seam(owners: &Owners<'_, '_>, face: &Face, coedge: &Coedge) -> bool {
         owners
             .edge_coedges(coedge.edge.as_str())
             .iter()

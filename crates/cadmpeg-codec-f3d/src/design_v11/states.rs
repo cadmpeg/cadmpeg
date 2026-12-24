@@ -90,6 +90,7 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ops::shared::JointKind;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -592,6 +593,9 @@ impl Role {
 fn role(operation: &FeatureOperation) -> Role {
     match operation {
         FeatureOperation::RigidGroup(_) | FeatureOperation::Decal(_) => Role::Inert,
+        FeatureOperation::Joint(joint) if matches!(joint.kind, JointKind::Coupling { .. }) => {
+            Role::Inert
+        }
         FeatureOperation::Joint(_)
         | FeatureOperation::Place(_)
         | FeatureOperation::PlaceSet(_)
@@ -4500,9 +4504,8 @@ impl<'a> HistoryBreps<'a> {
             .histories
             .iter()
             .filter_map(|history| {
-                let stream = crate::history::history_stream(&history.id)?;
                 Some((
-                    crate::ids::decode_identity_key_component(stream)?,
+                    crate::history::history_stream(&history.id)?,
                     stored_states::ordered_states(history),
                 ))
             })

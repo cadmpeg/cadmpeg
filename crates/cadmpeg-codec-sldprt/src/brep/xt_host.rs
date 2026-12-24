@@ -519,6 +519,7 @@ fn empty_decode() -> cadmpeg_parasolid::xt::XtDecode {
         parts: None,
         chart_edges: std::collections::BTreeMap::new(),
         blend_boundaries: BlendBoundaries::default(),
+        bounded_charts: std::collections::BTreeMap::new(),
         completed_rail_orders: cadmpeg_parasolid::xt::carrier::blend::CompletedRailOrders::default(
         ),
     }

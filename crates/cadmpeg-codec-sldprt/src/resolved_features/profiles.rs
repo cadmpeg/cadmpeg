@@ -55,6 +55,7 @@ use super::stream_readings::{
     addition, is_revolve_profile, marker_reading, note_dropped_reading, EntityIndex, MarkerReading,
     SolidEdges, UnboundMarkerReading, UnboundReason,
 };
+use super::terminations::WalkedFace;
 use super::transforms::{
     sketch_frame_marker_transform, MarkerTransform, COMPACT_SKETCH_KIND, LEGACY_CONFIG_SKETCH_KIND,
     MARKER_SKETCH_KIND,
@@ -137,8 +138,13 @@ pub(crate) struct ExactProfiles {
     thin_walls: HashMap<String, Vec<(usize, u32)>>,
     /// The counted lists of references that the walk of each lane read.
     reference_lists: HashMap<String, Vec<crate::carchive::references::ReferenceList>>,
+    /// The macro features of each lane that take the mesh of another feature,
+    /// with the number of that feature, and those that hold a mesh.
+    mesh_sources: HashMap<String, Vec<(u32, crate::carchive::reader::MeshSource)>>,
     /// The chamfers that the walk of each lane read.
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
+    /// The body mirrors that the walk of each lane read.
+    mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     /// What the components of the references of each lane name, with the
     /// position after each, in stream order.
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
@@ -158,7 +164,7 @@ pub(crate) struct ExactProfiles {
     /// The sweeps that the walk of each lane read.
     sweeps: HashMap<String, Vec<crate::carchive::reader::WalkedSweep>>,
     /// Where the walk of each lane read a component in an assembly context.
-    contexts: HashMap<String, Vec<usize>>,
+    contexts: HashMap<String, Vec<crate::carchive::reader::WalkedContext>>,
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
     /// The modeled threads that the walk of each lane read.
     threads: HashMap<String, Vec<crate::carchive::reader::WalkedThread>>,
@@ -260,6 +266,28 @@ impl ExactProfiles {
         walls.next().is_none().then_some(*wall)
     }
 
+    /// Keep where the macro features of the lane `lane` take a mesh from.
+    pub(crate) fn insert_mesh_sources(
+        &mut self,
+        lane: &str,
+        sources: Vec<(u32, crate::carchive::reader::MeshSource)>,
+    ) {
+        self.mesh_sources.insert(lane.to_owned(), sources);
+    }
+
+    /// Where the one macro feature `object` of the lane `lane` takes its mesh
+    /// from.
+    pub(crate) fn mesh_source(
+        &self,
+        lane: &str,
+        object: u32,
+    ) -> Option<crate::carchive::reader::MeshSource> {
+        let sources = self.mesh_sources.get(lane)?.iter();
+        let mut held = sources.filter(|(number, _)| *number == object);
+        let (_, source) = held.next()?;
+        held.next().is_none().then_some(*source)
+    }
+
     /// Keep the chamfers that the walk of the lane `lane` read.
     pub(crate) fn insert_chamfers(
         &mut self,
@@ -278,6 +306,28 @@ impl ExactProfiles {
         let chamfers = self.chamfers.get(lane)?.iter();
         let mut named = chamfers.filter(|chamfer| chamfer.name == name);
         named.next().filter(|_| named.next().is_none())
+    }
+
+    /// Keep the body mirrors that the walk of the lane `lane` read.
+    pub(crate) fn insert_mirrors(
+        &mut self,
+        lane: &str,
+        mirrors: Vec<crate::carchive::reader::WalkedMirror>,
+    ) {
+        self.mirrors.insert(lane.to_owned(), mirrors);
+    }
+
+    /// The plane of the one body mirror named `name` that the walk of the lane
+    /// `lane` read.
+    pub(crate) fn mirror_plane(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+        let mirrors = self.mirrors.get(lane)?.iter();
+        let mut named = mirrors.filter(|mirror| mirror.name == name);
+        let mirror = named.next().filter(|_| named.next().is_none())?;
+        Some(&mirror.plane)
     }
 
     /// Keep what the components that the walk of the lane `lane` read name.
@@ -447,7 +497,11 @@ impl ExactProfiles {
 
     /// Keep where the walk of the lane `lane` read components in an assembly
     /// context.
-    pub(crate) fn insert_contexts(&mut self, lane: &str, contexts: Vec<usize>) {
+    pub(crate) fn insert_contexts(
+        &mut self,
+        lane: &str,
+        contexts: Vec<crate::carchive::reader::WalkedContext>,
+    ) {
         self.contexts.insert(lane.to_owned(), contexts);
     }
 
@@ -456,9 +510,38 @@ impl ExactProfiles {
     /// component in an assembly context gives none.
     pub(crate) fn sole_face(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<Vec<u32>> {
         let contexts = self.contexts.get(lane).map_or(&[][..], Vec::as_slice);
-        if contexts.iter().any(|at| span.contains(at)) {
+        if contexts.iter().any(|context| span.contains(&context.at)) {
             return None;
         }
+        self.one_face(lane, span)
+    }
+
+    /// The one face of another document that the face references of the lane
+    /// `lane` in `span` name through one component of an assembly.
+    pub(crate) fn sole_foreign_face(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<WalkedFace> {
+        let contexts = self.contexts.get(lane)?.iter();
+        let place = |own| {
+            let mut paths = contexts
+                .clone()
+                .filter(|context| span.contains(&context.at) && context.own == own)
+                .map(|context| &context.path);
+            let first = paths.next()?;
+            paths.all(|path| path == first).then(|| first.clone())
+        };
+        Some(WalkedFace {
+            list: self.one_face(lane, span)?,
+            foreign: Some(crate::carchive::reader::ForeignEntity {
+                target: Some(place(false)?),
+                own: place(true),
+            }),
+        })
+    }
+
+    fn one_face(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<Vec<u32>> {
         let mut lists = self
             .face_refs(lane)
             .iter()

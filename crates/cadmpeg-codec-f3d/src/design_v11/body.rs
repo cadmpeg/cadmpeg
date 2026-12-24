@@ -37,7 +37,7 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
-use super::exactness::{self, Mark};
+use super::exactness::{self, Mark, MarkOwner};
 use super::parameters::OwnerPlace;
 use super::read::{self, Read};
 use super::{bodies, pattern, selections, sheet_metal, stored, surfaces};
@@ -54,6 +54,17 @@ use crate::records::topology::face::DesignFaceOperand;
 pub(super) mod tests;
 
 pub(super) const MM_PER_CM: f64 = 10.0;
+
+/// The operand of the bodies that an operation acts on.
+pub(super) const TARGET_BODIES: &str = "the target bodies";
+
+/// Whether the groups of `role` hold bodies.
+pub(super) fn names_bodies(role: DesignOperandRole) -> bool {
+    matches!(
+        role,
+        DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
+    )
+}
 
 /// What the operation of one feature is read from, and what of it the
 /// operation does not state.
@@ -245,19 +256,38 @@ impl<'a> Source<'a> {
         Some(form)
     }
 
-    /// The bodies that the operation acts on, where no reader selects them.
-    pub(super) fn unread_targets(&mut self, operation: DesignExtrudeOperation) -> Targets {
-        let held = self.read.groups(self.scope).iter().any(|group| {
-            matches!(
-                group.role(),
-                DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
-            )
-        });
-        let empty = self.scope.input_states.iter().any(|state| state.empty);
-        if held || (operation != DesignExtrudeOperation::NewBody && !empty) {
-            self.unread.push("the target bodies");
+    /// The bodies that `operation` acts on: the selection that `select` reads
+    /// where a group holds them. A new body acts on none, and an empty state
+    /// has none.
+    pub(super) fn targets(
+        &mut self,
+        operation: DesignExtrudeOperation,
+        held: bool,
+        select: impl FnOnce(&mut Self) -> SetSelection,
+    ) -> Targets {
+        if operation == DesignExtrudeOperation::NewBody {
+            if held {
+                self.unstated("the bodies of a new body");
+            }
+        } else if held {
+            return Targets::Selected(select(self));
+        } else if !self.scope.enters_empty_state() {
+            self.unread.push(TARGET_BODIES);
         }
         Targets::unread(Anchor::Input)
+    }
+
+    /// Whether a group of the scope has a role that names bodies.
+    pub(super) fn holds_bodies(&self) -> bool {
+        let mut groups = self.read.groups(self.scope).iter();
+        groups.any(|group| names_bodies(group.role()))
+    }
+
+    /// The bodies that the operation acts on, where no reader selects them.
+    pub(super) fn unread_targets(&mut self, operation: DesignExtrudeOperation) -> Targets {
+        self.targets(operation, self.holds_bodies(), |source| {
+            source.unread(TARGET_BODIES)
+        })
     }
 
     /// The one group of the scope that has members and `role`.
@@ -583,7 +613,7 @@ pub(super) fn project(
             let marked = source.marks.iter();
             let marked = marked.map(|(field, exactness)| ((*field).to_owned(), *exactness));
             let mark = |(field, exactness)| Mark {
-                feature: feature.id.clone(),
+                owner: MarkOwner::Feature(feature.id.clone()),
                 field,
                 exactness,
             };
@@ -676,7 +706,7 @@ pub(super) fn project(
             }
             continue;
         };
-        if scope.input_states.iter().any(|state| state.empty) {
+        if scope.enters_empty_state() {
             first_solid(&mut operation);
         }
         if marked {
@@ -737,6 +767,9 @@ fn operation(
             .as_ref()
             .and_then(|stored| super::mesh::mesh(stored, source)),
         DesignScopePayload::Native(_) if scope.stores_inline_mesh() => stored::inline_mesh(source),
+        DesignScopePayload::GenerateFaceGroups(Some(stored)) => {
+            super::mesh::face_groups(stored, source)
+        }
         DesignScopePayload::BaseFeature(stored) => stored::base(stored.as_ref(), source),
         DesignScopePayload::BaseMeshFeature => stored::meshes(source),
         DesignScopePayload::Form => stored::form(source),
