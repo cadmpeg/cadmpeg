@@ -1,5 +1,6 @@
-use super::{is_guid_hyphenated, lp_u32_bytes_at, lp_utf16_raw, Reference, Utf16View};
+use super::{lp_u32_bytes_at, lp_utf16_raw, Reference, Utf16View};
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::is_guid_hyphenated;
 use serde::{Deserialize, Serialize};
 
 #[derive(

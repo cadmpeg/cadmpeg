@@ -5,7 +5,12 @@ use super::{
     unbounded_feature_plane_operation,
 };
 use crate::decode::operation::{Operand, Operation, PlaneFrame, Thicken};
+use crate::decode::tests::service_schema_operation;
 use crate::feature::schema::SchemaClass;
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::table_entry;
+use crate::test_support::{cylinder_geometry, model_surface, plane_geometry, surface_row};
+use crate::test_support::{feature_entity_table, prefixed_table_entry};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
@@ -84,33 +89,23 @@ fn thicken_scan() -> crate::container::ContainerScan<'static> {
         };
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
+        feature_entity_table(
             17,
             80,
             vec![entry(101, 214, Some(11)), entry(201, 210, Some(101))],
-            &std::collections::BTreeSet::new(),
-            0,
         )
         .with_surface_ids([201]),
     );
-    scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
-            3,
-            67,
-            vec![entry(11, 0, None)],
-            &std::collections::BTreeSet::new(),
-            0,
+    scan.features
+        .entity_tables
+        .push(feature_entity_table(3, 67, vec![entry(11, 0, None)]).with_surface_ids([11]));
+    let row = |id, feature_id| {
+        surface_row(
+            id,
+            crate::surface::SurfaceKind::Plane,
+            feature_id,
+            usize::try_from(id).expect("fixture index fits usize"),
         )
-        .with_surface_ids([11]),
-    );
-    let row = |id, feature_id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture index fits usize"),
     };
     scan.surfaces.rows = vec![row(11, 3), row(201, 17)];
     scan
@@ -151,29 +146,12 @@ fn datum_feature_rejects_conflicting_local_and_transferred_plane_carriers() {
             offset: 1,
         });
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("creo:visibgeom:surface#6".to_string()).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 1.0, 0.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(model_surface(
+        6,
+        plane_geometry([0.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+    ));
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            5,
-            Some(SchemaClass::DatumPlane),
-            "Datum Plane"
-        ))
-        .expect("valid test fixture"),
+        service_schema_operation(&scan, &ir, 5, Some(SchemaClass::DatumPlane), "Datum Plane"),
         Operation::DatumPlane(Some(_))
     ));
 
@@ -191,16 +169,7 @@ fn datum_feature_rejects_conflicting_local_and_transferred_plane_carriers() {
         _ => panic!("transferred datum plane"),
     }
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            5,
-            Some(SchemaClass::DatumPlane),
-            "Datum Plane"
-        ))
-        .expect("valid test fixture"),
+        service_schema_operation(&scan, &ir, 5, Some(SchemaClass::DatumPlane), "Datum Plane"),
         Operation::DatumPlane(None)
     );
 }
@@ -220,18 +189,10 @@ fn unbounded_plane_scan() -> crate::container::ContainerScan<'static> {
 }
 
 fn plane_surface(origin_y: f64) -> Surface {
-    Surface {
-        id: SurfaceId::mint("creo:visibgeom:surface#6".to_string()).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, origin_y, 0.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
-    }
+    model_surface(
+        6,
+        plane_geometry([0.0, origin_y, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+    )
 }
 
 fn placed_plane() -> crate::surface::OutlinePlane {
@@ -244,15 +205,13 @@ fn placed_plane() -> crate::surface::OutlinePlane {
     }
 }
 
-#[test]
-fn unbounded_plane_uses_its_placed_carrier_without_model_surface() {
-    let mut scan = unbounded_plane_scan();
-    scan.planes.positional_frames.push(placed_plane());
-
+/// The unbounded plane of feature 5 is the datum at y = 1 that faces +y.
+#[track_caller]
+fn assert_unbounded_plane_datum(scan: &crate::container::ContainerScan<'_>, ir: &CadIr) {
     assert_eq!(
         unbounded_feature_plane_operation(
-            &scan,
-            &CadIr::empty(),
+            scan,
+            ir,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
             5
         )
@@ -266,25 +225,20 @@ fn unbounded_plane_uses_its_placed_carrier_without_model_surface() {
 }
 
 #[test]
+fn unbounded_plane_uses_its_placed_carrier_without_model_surface() {
+    let mut scan = unbounded_plane_scan();
+    scan.planes.positional_frames.push(placed_plane());
+
+    assert_unbounded_plane_datum(&scan, &CadIr::empty());
+}
+
+#[test]
 fn unbounded_plane_uses_its_model_carrier_without_placed_surface() {
     let scan = unbounded_plane_scan();
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.push(plane_surface(1.0));
 
-    assert_eq!(
-        unbounded_feature_plane_operation(
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            5
-        )
-        .expect("unbounded plane admitted"),
-        Some(Operation::DatumPlane(PlaneFrame::new(
-            Point3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0)
-        )))
-    );
+    assert_unbounded_plane_datum(&scan, &ir);
 }
 
 #[test]
@@ -303,25 +257,13 @@ fn unbounded_plane_rejects_conflicting_carriers() {
     .expect("unbounded plane admitted")
     .is_none());
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            5,
-            None,
-            "Unbounded Plane"
-        ))
-        .expect("valid test fixture"),
+        service_schema_operation(&scan, &ir, 5, None, "Unbounded Plane"),
         Operation::Native { .. }
     ));
 }
 
 fn section_datum_scan() -> crate::container::ContainerScan<'static> {
-    use crate::feature::definitions::{
-        DefinitionIdentity, FeatureDefinition, FeatureSection3d, FeatureSectionOrientation,
-        ReferencePlanes,
-    };
+    use crate::feature::definitions::{DefinitionIdentity, FeatureDefinition, FeatureSection3d};
     use crate::feature::operations::{
         FeatureOperation, FeatureRecipe, OperationKind, OperationName, RecipeResolution,
     };
@@ -344,12 +286,8 @@ fn section_datum_scan() -> crate::container::ContainerScan<'static> {
         saved_section: None,
         section_3d: Some(FeatureSection3d {
             sketch_plane_entity_id: Some(72),
-            sketch_plane_flip: None,
-            reference_planes: ReferencePlanes::Named(Vec::new()),
-            reference_plane_datum_geometry_id: None,
-            orientation: FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
             offset: 7,
+            ..crate::test_support::blank_section()
         }),
         offset: 0,
     });
@@ -367,21 +305,11 @@ fn section_datum_scan() -> crate::container::ContainerScan<'static> {
             offset,
         });
     }
-    scan.features
-        .entity_tables
-        .push(crate::feature::entity::FeatureEntityTable::new(
-            71,
-            29,
-            vec![crate::feature::entity::FeatureEntityTableEntry {
-                payload: crate::feature::entity::entry_payload(0, None, None, None),
-                entity_id: 72,
-                prefixed: true,
-                offset: 0,
-                end_offset: 0,
-            }],
-            &std::collections::BTreeSet::new(),
-            0,
-        ));
+    scan.features.entity_tables.push(feature_entity_table(
+        71,
+        29,
+        vec![prefixed_table_entry(72, 0, None)],
+    ));
     scan.features.section_transforms.push(
         crate::placement::FeatureSectionTransform::new(
             917,
@@ -450,29 +378,10 @@ fn section_datum_refuses_unresolved_placement() {
 #[test]
 fn cap_direction_retains_only_agreeing_bounded_extent() {
     use crate::decode::operation::ExtrudeExtent;
-    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
-    use crate::surface::{
-        BoundaryType, InlineSurfaceCarrier, InlineType26MinorRadius, PlaneEnvelope,
-        PlaneEnvelopeRecord, PositionalCylinderFrame, SurfaceBodyBoundary, SurfaceKind,
-        SurfaceParameterCarrier, SurfaceParameterRecord, SurfaceRow,
-    };
+
+    use crate::surface::{InlineSurfaceCarrier, PlaneEnvelope, PlaneEnvelopeRecord, SurfaceKind};
     use cadmpeg_ir::scalar::NonZeroLength;
-    let entry = |entity_id, class_id, source| FeatureEntityTableEntry {
-        entity_id,
-        payload: entry_payload(class_id, source, None, None),
-        prefixed: false,
-        offset: 0,
-        end_offset: 0,
-    };
-    let row = |id, kind| SurfaceRow {
-        id,
-        kind,
-        feature_id: 7,
-        reversed: false,
-        boundary_type: BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let row = |id, kind| surface_row(id, kind, 7, 0);
     let envelope = |id, corners, equal| PlaneEnvelopeRecord {
         surface_id: id,
         body: Vec::new(),
@@ -488,51 +397,32 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
     let cylinder = |z, sign| {
         let origin = [0.0, 0.0, z];
         let axis = [0.0, 0.0, sign];
-        let frame = PositionalCylinderFrame::new(origin, axis, [1.0, 0.0, 0.0], 1.0, Some(13.0))
-            .expect("cylinder frame");
-        let parameter = SurfaceParameterRecord {
-            surface_id: 35,
-            body: Vec::new(),
-            scalar_tokens: Vec::new(),
-            opaque_spans: Vec::new(),
-            scalar_frames: Vec::new(),
-            carrier: SurfaceParameterCarrier::Resolved(InlineSurfaceCarrier::Cylinder {
+        let frame = positional_cylinder_frame(origin, axis, [1.0, 0.0, 0.0], 1.0, Some(13.0));
+        let parameter = crate::test_support::resolved_surface_parameters(
+            35,
+            0,
+            InlineSurfaceCarrier::Cylinder {
                 frame,
                 split_bounds: None,
-            }),
-            boundary: SurfaceBodyBoundary::CompoundClose,
-            offset: 0,
-            type26_minor_radius: InlineType26MinorRadius::Absent,
-            body_offset: 0,
-        };
-        let surface = Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#35".to_string()).expect("surface id"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(0.0, 0.0, z),
-                    Vector3::new(0.0, 0.0, sign),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    1.0,
-                )
-                .expect("cylinder"),
-            )),
-            source_object: None,
-        };
+            },
+        );
+        let surface = model_surface(
+            35,
+            cylinder_geometry([0.0, 0.0, z], [0.0, 0.0, sign], [1.0, 0.0, 0.0], 1.0),
+        );
         (parameter, surface)
     };
     let mut scan = crate::test_support::empty_container_scan();
-    scan.features.entity_tables.push(FeatureEntityTable::new(
+    scan.features.entity_tables.push(feature_entity_table(
         7,
         29,
         vec![
-            entry(31, 204, None),
-            entry(32, 203, None),
-            entry(33, 200, Some(4)),
-            entry(34, 200, Some(5)),
-            entry(35, 200, Some(6)),
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(4)),
+            table_entry(34, 200, Some(5)),
+            table_entry(35, 200, Some(6)),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     ));
     scan.surfaces
         .nonvisible_rows
@@ -622,35 +512,31 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
     let (parameter, surface) = cylinder(-6.0, 1.0);
     scan.surfaces.parameters[0] = parameter;
     ir.geometry.surfaces[0] = surface;
-    scan.features.entity_tables[0] = FeatureEntityTable::new(
+    scan.features.entity_tables[0] = feature_entity_table(
         7,
         29,
         vec![
-            entry(31, 204, None),
-            entry(32, 203, None),
-            entry(33, 200, Some(4)),
-            entry(34, 200, Some(5)),
-            entry(35, 200, None),
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(4)),
+            table_entry(34, 200, Some(5)),
+            table_entry(35, 200, None),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     );
     assert!(
         crate::decode::sweep::planes::generated_cap_plane_extent(&scan, &ir, &sources, 7)
             .expect("admitted")
             .is_none()
     );
-    scan.features.entity_tables[0] = FeatureEntityTable::new(
+    scan.features.entity_tables[0] = feature_entity_table(
         7,
         29,
         vec![
-            entry(31, 204, None),
-            entry(32, 203, None),
-            entry(33, 200, Some(4)),
-            entry(35, 200, None),
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(4)),
+            table_entry(35, 200, None),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     );
     assert_eq!(
         crate::decode::sweep::planes::generated_cap_plane_extent(&scan, &ir, &sources, 7)
@@ -752,7 +638,7 @@ fn shell_schema_preserves_wall_dimension_when_direction_is_unread() {
     })
     .expect("shell operation");
     assert!(matches!(operation, Operation::Shell {
-        removed: Operand::Unread, thickness: Some(value), side: None,
+        removed: Operand::Unread, thickness: Some(value), side: None, ..
     } if value.get() == 2.5));
 }
 
@@ -789,18 +675,13 @@ fn nonvisible_plane_scan_after_header(between: &[u8]) -> crate::container::Conta
 }
 
 fn datum_operation(scan: &crate::container::ContainerScan<'_>, feature_id: u32) -> Operation {
-    crate::decode::with_service_context(|ctx| {
-        schema_operation(
-            ctx,
-            scan,
-            &CadIr::empty(),
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            feature_id,
-            Some(SchemaClass::DatumPlane),
-            "Datum Plane",
-        )
-    })
-    .expect("valid test fixture")
+    service_schema_operation(
+        scan,
+        &CadIr::empty(),
+        feature_id,
+        Some(SchemaClass::DatumPlane),
+        "Datum Plane",
+    )
 }
 
 #[test]

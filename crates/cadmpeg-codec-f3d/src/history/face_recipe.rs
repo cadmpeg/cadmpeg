@@ -2,6 +2,7 @@
 //! Bind bounded-face nodes to complete historical face boundaries.
 
 use super::cache::SnapshotCache;
+use crate::history_records::sole_relation_members;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::face::{
@@ -9,6 +10,9 @@ use crate::records::topology::face::{
 };
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 mod mixed_nodes;
 
@@ -109,12 +113,12 @@ struct BoundaryRecipe<'a> {
 }
 
 pub(super) struct FaceRecipeIndex {
-    boundaries: HashMap<i64, Vec<i64>>,
-    loops: HashMap<i64, Vec<std::ops::Range<usize>>>,
-    edge_faces: HashMap<i64, Vec<i64>>,
-    endpoints: HashMap<i64, Option<[i64; 2]>>,
-    corners: HashMap<i64, Vec<Corner>>,
-    vertex_edges: HashMap<i64, BTreeSet<i64>>,
+    boundaries: FastMap<i64, Vec<i64>>,
+    loops: FastMap<i64, Vec<std::ops::Range<usize>>>,
+    edge_faces: FastMap<i64, Vec<i64>>,
+    endpoints: FastMap<i64, Option<[i64; 2]>>,
+    corners: FastMap<i64, Vec<Corner>>,
+    vertex_edges: FastMap<i64, BTreeSet<i64>>,
 }
 
 fn members_by_owner<'a>(
@@ -123,7 +127,7 @@ fn members_by_owner<'a>(
     let ordered = relations.is_sorted_by(|a, b| a.owner_ref < b.owner_ref);
     move |owner| {
         if !ordered {
-            return super::face_resolution::relation_members(relations, owner);
+            return sole_relation_members(relations, owner);
         }
         let index = relations
             .binary_search_by_key(&owner, |row| row.owner_ref)
@@ -141,7 +145,7 @@ fn members_by_owner<'a>(
 /// the first of them.
 fn loop_corner_vertices(
     edges: &[i64],
-    endpoints: &HashMap<i64, Option<[i64; 2]>>,
+    endpoints: &FastMap<i64, Option<[i64; 2]>>,
 ) -> Option<Vec<Vec<i64>>> {
     let ends = edges
         .iter()
@@ -181,17 +185,17 @@ fn loop_corner_vertices(
 impl FaceRecipeIndex {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
         let endpoints = super::topology_cache::endpoint_index(topology);
-        let mut boundaries = HashMap::new();
-        let mut face_loops = HashMap::new();
-        let mut edge_faces = HashMap::<_, Vec<_>>::new();
-        let mut corners = HashMap::<_, Vec<_>>::new();
-        let mut vertex_edges = HashMap::<_, BTreeSet<_>>::new();
+        let mut boundaries = FastMap::default();
+        let mut face_loops = FastMap::default();
+        let mut edge_faces = FastMap::<_, Vec<_>>::default();
+        let mut corners = FastMap::<_, Vec<_>>::default();
+        let mut vertex_edges = FastMap::<_, BTreeSet<_>>::default();
         for row in &topology.edge_vertices {
             for vertex in [row.start_vertex, row.end_vertex] {
                 vertex_edges.entry(vertex).or_default().insert(row.edge);
             }
         }
-        let mut coedge_rows = HashMap::new();
+        let mut coedge_rows = FastMap::default();
         for row in &topology.coedge_topology {
             coedge_rows
                 .entry(row.coedge)
@@ -282,7 +286,7 @@ impl FaceRecipeIndex {
         let corners = self.corners.get(&vertex)?;
         let mut current_edge = edge;
         let mut previous = None;
-        let mut visited = HashSet::new();
+        let mut visited = FastSet::default();
         let mut faces = Vec::new();
         let mut directions = BTreeSet::new();
         loop {
@@ -338,7 +342,7 @@ impl FaceRecipeIndex {
                 .map(|(index, _)| index)
         };
         let mut faces = Vec::new();
-        let mut visited = HashSet::new();
+        let mut visited = FastSet::default();
         for start in leaving_by(edge) {
             let mut index = start;
             loop {
@@ -379,7 +383,7 @@ impl FaceRecipeIndex {
         {
             return false;
         }
-        let mut incidence = HashMap::<_, Vec<_>>::new();
+        let mut incidence = FastMap::<_, Vec<_>>::default();
         for (index, corner) in corners.iter().enumerate() {
             for &incident in &corner.edges {
                 incidence.entry(incident).or_default().push(index);
@@ -525,6 +529,41 @@ impl FaceRecipeIndex {
         self.resolve_prepared_boundary(&self.prepare(operand, Lanes::PriorFeature)?, false)
     }
 
+    /// Resolves a counted bounded-face recipe some of whose prefix operands
+    /// bind no tagged face under their token: each such lane holds every
+    /// preceding face that `feature_faces` gives for the operand's first
+    /// Design reference. Several lanes can then hold the same faces, so a node
+    /// can match several boundary edges; the nodes need one node-to-edge
+    /// bijection over a complete boundary, and exactly one face may admit it.
+    pub(super) fn resolve_feature_side_lanes(
+        &self,
+        operand: &DesignFaceOperand,
+        feature_faces: &dyn Fn(i64) -> Vec<i64>,
+    ) -> Result<Option<i64>, BudgetExhausted> {
+        let Some(recipe) = self.prepare_lanes(operand, Lanes::Any, Some(feature_faces)) else {
+            return Ok(None);
+        };
+        let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+        let mut resolved = None;
+        for &face in &recipe.candidates {
+            let Some(boundary) = self.boundaries.get(&face) else {
+                return Ok(None);
+            };
+            if boundary.len() != recipe.nodes.len()
+                || boundary.iter().collect::<FastSet<_>>().len() != boundary.len()
+            {
+                continue;
+            }
+            if self.program_matches(&recipe.nodes, boundary, &recipe.lanes, &work)? {
+                if resolved.is_some_and(|previous| previous != face) {
+                    return Ok(None);
+                }
+                resolved = Some(face);
+            }
+        }
+        Ok(resolved)
+    }
+
     /// The faces whose complete boundaries the counted recipe of `operand`
     /// binds, or `None` where the index cannot read the recipe.
     pub(super) fn complete_boundaries(&self, operand: &DesignFaceOperand) -> Option<Vec<i64>> {
@@ -602,6 +641,19 @@ impl FaceRecipeIndex {
         operand: &'a DesignFaceOperand,
         reading: Lanes,
     ) -> Option<BoundaryRecipe<'a>> {
+        self.prepare_lanes(operand, reading, None)
+    }
+
+    /// Prepares the recipe of `operand`; with `feature_faces`, each prefix
+    /// operand whose references all name positive Design references and bind
+    /// no tagged face or edge takes the faces that `feature_faces` gives for
+    /// its first Design reference.
+    fn prepare_lanes<'a>(
+        &self,
+        operand: &'a DesignFaceOperand,
+        reading: Lanes,
+        feature_faces: Option<&dyn Fn(i64) -> Vec<i64>>,
+    ) -> Option<BoundaryRecipe<'a>> {
         let (ordinals, nodes) = Self::counted(operand)?;
         let mut lanes = Vec::<BTreeSet<i64>>::new();
         let mut named = Vec::<bool>::new();
@@ -625,6 +677,43 @@ impl FaceRecipeIndex {
                 lane.extend(faces);
             }
             named[ordinal] = true;
+        }
+        if let Some(feature_faces) = feature_faces {
+            if lanes.iter().all(BTreeSet::is_empty) {
+                return None;
+            }
+            let mut filled = false;
+            for (ordinal, lane) in lanes.iter_mut().enumerate() {
+                let mut held = operand
+                    .recipe_references
+                    .iter()
+                    .zip(&ordinals)
+                    .filter(|(_, held)| **held == ordinal)
+                    .map(|(reference, _)| reference)
+                    .peekable();
+                let Some(first) = held.peek().map(|reference| reference.design_reference) else {
+                    continue;
+                };
+                if !lane.is_empty()
+                    || held.any(|reference| {
+                        reference.design_reference < 0
+                            || !reference.candidate_faces.is_empty()
+                            || !reference.candidate_edges.is_empty()
+                            || !reference.alternate_selector_faces.is_empty()
+                    })
+                {
+                    continue;
+                }
+                lane.extend(
+                    feature_faces(first)
+                        .into_iter()
+                        .filter(|slot| self.boundaries.contains_key(slot)),
+                );
+                filled |= !lane.is_empty();
+            }
+            if !filled {
+                return None;
+            }
         }
         let mut candidates = None::<BTreeSet<i64>>;
         for node in &nodes {
@@ -681,11 +770,11 @@ impl FaceRecipeIndex {
             for range in ranges {
                 let boundary = &boundary[range.clone()];
                 if boundary.len() != nodes.len()
-                    || boundary.iter().collect::<HashSet<_>>().len() != boundary.len()
+                    || boundary.iter().collect::<FastSet<_>>().len() != boundary.len()
                 {
                     continue;
                 }
-                let mut covered = HashSet::new();
+                let mut covered = FastSet::default();
                 let complete = nodes.iter().all(|node| {
                     let mut matches = boundary.iter().copied().filter(|edge| {
                         self.node_matches(node, *edge, lanes, ClauseDirection::Either)
@@ -750,7 +839,7 @@ impl FaceRecipeIndex {
             for range in ranges {
                 let boundary = &boundary[range.clone()];
                 if boundary.len() != recipe.nodes.len()
-                    || boundary.iter().collect::<HashSet<_>>().len() != boundary.len()
+                    || boundary.iter().collect::<FastSet<_>>().len() != boundary.len()
                 {
                     continue;
                 }
@@ -814,11 +903,11 @@ impl FaceRecipeIndex {
 }
 
 fn complete_assignment(choices: &[Vec<i64>], work: &WorkBudget) -> Result<bool, BudgetExhausted> {
-    let mut edge_nodes = HashMap::new();
-    let mut node_edges = HashMap::new();
+    let mut edge_nodes = FastMap::default();
+    let mut node_edges = FastMap::default();
     for root in 0..choices.len() {
         let mut pending = VecDeque::from([root]);
-        let mut parents = HashMap::new();
+        let mut parents = FastMap::default();
         let mut free = None;
         'search: while let Some(node) = pending.pop_front() {
             for &edge in &choices[node] {
@@ -859,12 +948,12 @@ fn corner_walk_matches(
     edge: i64,
     first_face: i64,
     corners: &[Corner],
-    incidence: &HashMap<i64, Vec<usize>>,
+    incidence: &FastMap<i64, Vec<usize>>,
     pattern: &[&BTreeSet<i64>],
 ) -> bool {
     let mut stack = vec![(edge, 0)];
     let mut path = Vec::new();
-    let mut visited = HashSet::new();
+    let mut visited = FastSet::default();
     while let Some((current, next)) = stack.last_mut() {
         if path.len() == corners.len() && *current == edge {
             return true;

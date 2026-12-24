@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design_v11::body::tests::{names, scope, Document, Stated, SCOPE, STREAM};
-use crate::design_v11::parameters::OwnerPlace;
+use crate::design_v11::body::tests::{names, place_last_parameter, scope, Document, Stated};
 use crate::records::feature::mesh_sources::DesignMeshSource;
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::test_support::real;
@@ -33,20 +32,8 @@ fn document(settings: DesignMeshSettings, bodies: &[u32]) -> Document {
 }
 
 /// Give the last parameter of `document` the owner record `record`.
-fn place(mut document: Document, record: u32) -> Document {
-    let ordinal = document.parameters.len() - 1;
-    let native = format!("{STREAM}:design-parameter#{ordinal}");
-    document.parameters[ordinal].native_ref = cadmpeg_ir::native::native_record_id(native.clone());
-    document.places.insert(
-        native,
-        OwnerPlace {
-            list: (STREAM.to_owned(), SCOPE),
-            ordinal: u32::try_from(ordinal).unwrap(),
-            owner_index: record,
-            evaluated: real(0.0),
-        },
-    );
-    document
+fn place(document: Document, record: u32) -> Document {
+    place_last_parameter(document, record, 0.0)
 }
 
 /// A reduce that selects `target`. Its tolerance is 0.1 mm, its proportion

@@ -169,13 +169,7 @@ pub(crate) fn surface_payload_at(
     bytes: &[u8],
     pos: usize,
 ) -> Option<(u32, Payload<'_>, Range<usize>)> {
-    (bytes.get(pos..pos + 2) == Some(&[0, 125])).then_some(())?;
-    let escape = usize::from(bytes.get(pos + 2) == Some(&0xff));
-    let (xmt, xmt_len) = xmt_at(bytes, pos + 2 + escape)?;
-    NonNullXmt::try_from(xmt).ok()?;
-    let shift = escape + xmt_len - 2;
-    let count_escape = usize::from(bytes.get(pos + 91 + shift) == Some(&0xff));
-    let count_at = pos + 91 + shift + count_escape;
+    let (xmt, count_at) = counted_header(bytes, pos, 125, 91)?;
     let nested_same_record = (pos + 2..count_at).any(|candidate| {
         if bytes.get(candidate..candidate + 2) != Some(&[0, 125]) {
             return false;
@@ -184,14 +178,7 @@ pub(crate) fn surface_payload_at(
         xmt_at(bytes, candidate + 2 + escape).is_some_and(|(candidate_xmt, _)| candidate_xmt == xmt)
     });
     (!nested_same_record).then_some(())?;
-    let count = usize::try_from(View::u32_be_at(bytes, count_at)?).ok()?;
-    (count > 0).then_some(())?;
-    let (vertices, first_len) = xmt_at(bytes, count_at + 4)?;
-    let data = count_at + 4 + first_len;
-    let end = data.checked_add(count.checked_mul(8)?)?;
-    let raw = bytes.get(data..end)?;
-    finite_f64_bytes(raw)?;
-    Some((xmt, Payload { raw, vertices }, count_at..end))
+    counted_payload(bytes, xmt, count_at)
 }
 
 /// A `BSPLINE_VERTICES` node written directly after its surface descriptor:
@@ -222,17 +209,32 @@ pub(crate) fn curve_payload_at(
     bytes: &[u8],
     pos: usize,
 ) -> Option<(u32, Payload<'_>, Range<usize>)> {
-    (bytes.get(pos..pos + 2) == Some(&[0, 135])).then_some(())?;
+    let (xmt, count_at) = counted_header(bytes, pos, 135, 9)?;
+    counted_payload(bytes, xmt, count_at)
+}
+
+/// The identity of the `tag` payload record at `pos` and the position of its
+/// count, `count_offset` bytes into the unshifted record.
+fn counted_header(bytes: &[u8], pos: usize, tag: u8, count_offset: usize) -> Option<(u32, usize)> {
+    (bytes.get(pos..pos + 2) == Some(&[0, tag])).then_some(())?;
     let escape = usize::from(bytes.get(pos + 2) == Some(&0xff));
     let (xmt, xmt_len) = xmt_at(bytes, pos + 2 + escape)?;
     NonNullXmt::try_from(xmt).ok()?;
     let shift = escape + xmt_len - 2;
-    let count_escape = usize::from(bytes.get(pos + 9 + shift) == Some(&0xff));
-    let count_at = pos + 9 + shift + count_escape;
+    let count_escape = usize::from(bytes.get(pos + count_offset + shift) == Some(&0xff));
+    Some((xmt, pos + count_offset + shift + count_escape))
+}
+
+/// The control values counted at `count_at`, after their vertex identity.
+fn counted_payload(
+    bytes: &[u8],
+    xmt: u32,
+    count_at: usize,
+) -> Option<(u32, Payload<'_>, Range<usize>)> {
     let count = usize::try_from(View::u32_be_at(bytes, count_at)?).ok()?;
     (count > 0).then_some(())?;
-    let (vertices, control_ref_len) = xmt_at(bytes, count_at + 4)?;
-    let data = count_at + 4 + control_ref_len;
+    let (vertices, len) = xmt_at(bytes, count_at + 4)?;
+    let data = count_at + 4 + len;
     let end = data.checked_add(count.checked_mul(8)?)?;
     let raw = bytes.get(data..end)?;
     finite_f64_bytes(raw)?;

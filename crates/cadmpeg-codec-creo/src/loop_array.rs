@@ -116,18 +116,8 @@ fn find_named_field(data: &[u8], start: usize, end: usize, name: &[u8]) -> Optio
 }
 
 fn compact_at(data: &[u8], offset: usize, end: usize) -> Option<(u32, usize)> {
-    let head = *data.get(offset)?;
-    match head {
-        0..=0x7f => Some((u32::from(head), offset + 1)),
-        0x80..=0xbf => {
-            let tail = *data.get(offset + 1)?;
-            (offset + 2 <= end).then_some((
-                (u32::from(head) - 0x80) * 0x100 + u32::from(tail),
-                offset + 2,
-            ))
-        }
-        _ => None,
-    }
+    crate::psb::complete_compact_int(data, offset)
+        .filter(|&(_, next)| next == offset + 1 || next <= end)
 }
 
 fn frame_end(data: &[u8], start: usize, end: usize) -> usize {

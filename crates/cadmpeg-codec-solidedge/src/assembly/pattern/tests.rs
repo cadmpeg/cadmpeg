@@ -2,9 +2,8 @@
 #![allow(clippy::unwrap_used)]
 
 use std::f64::consts::TAU;
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::assembly::ComponentPattern;
@@ -13,11 +12,11 @@ use cadmpeg_ir::design::selection::{PickContext, PickTarget, Picks, StepRef};
 
 use super::super::occurrence_id;
 use crate::features::feature_id;
+use crate::test_support::decode;
 use crate::test_support::{
-    assembly_pattern_document, assembly_pattern_document_named, AssemblyPatternSpec, Member2d,
-    OccurrenceSpec, PatternSpec, ProfileFrame, PATTERN_OBJECT, PATTERN_SITE,
+    assembly_pattern_document, assembly_pattern_document_named, AssemblyPatternSpec, CopySpec,
+    Member2d, OccurrenceSpec, PatternSpec, ProfileFrame, PATTERN_OBJECT, PATTERN_SITE,
 };
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
@@ -29,10 +28,32 @@ const XY: ProfileFrame = ProfileFrame {
     x_axis: [1.0, 0.0, 0.0],
 };
 
-fn decode(bytes: Vec<u8>) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
+/// A circular pattern on one full-turn arc: three places, one third of a turn apart.
+fn three_arc_circle() -> PatternSpec<'static> {
+    PatternSpec {
+        frame: &XY,
+        seed: 0,
+        kind: 2,
+        counts: [3, 0],
+        steps: [TAU / 3.0, 0.0],
+        geometry: &[Member2d::Arc([0.0, 0.0, 0.01, 0.0, TAU])],
+        guid: true,
+    }
+}
+
+/// Decodes the assembly whose pattern lists `copies` of `references`.
+fn decode_copies(
+    pattern: &PatternSpec<'_>,
+    references: &[OccurrenceSpec],
+    copies: &[CopySpec],
+    layout: Option<u32>,
+) -> DecodeResult {
+    decode(assembly_pattern_document(&AssemblyPatternSpec {
+        pattern,
+        references,
+        copies,
+        layout,
+    }))
 }
 
 fn count(result: &DecodeResult, code: &str) -> usize {
@@ -94,12 +115,7 @@ fn component_pattern(result: &DecodeResult) -> &ComponentPattern {
 fn rectangular_pattern_states_seed_layout_and_instances() {
     let pattern = linear_spec([3, 1]);
     let references = references(&[0.0, 0.04, 0.08]);
-    let result = decode(assembly_pattern_document(&AssemblyPatternSpec {
-        pattern: &pattern,
-        references: &references,
-        copies: &[(1, 0, 21), (2, 0, 22)],
-        layout: None,
-    }));
+    let result = decode_copies(&pattern, &references, &[(1, 0, 21), (2, 0, 22)], None);
     assert_eq!(count(&result, "assembly.pattern-unread"), 0);
     assert_eq!(result.ir().model.occurrences.len(), 3);
     let component = component_pattern(&result);
@@ -152,12 +168,7 @@ fn rectangular_pattern_states_seed_layout_and_instances() {
 fn second_run_index_is_the_second_coordinate() {
     let pattern = linear_spec([1, 3]);
     let references = references(&[0.0, 0.04]);
-    let result = decode(assembly_pattern_document(&AssemblyPatternSpec {
-        pattern: &pattern,
-        references: &references,
-        copies: &[(0, 1, 21)],
-        layout: None,
-    }));
+    let result = decode_copies(&pattern, &references, &[(0, 1, 21)], None);
     let component = component_pattern(&result);
     assert_eq!(component.instances[0].index.0, vec![0, 1]);
 }
@@ -176,12 +187,12 @@ fn stale_references() -> Vec<OccurrenceSpec> {
 fn stale_copy_references_are_not_occurrences() {
     let pattern = linear_spec([3, 1]);
     let references = stale_references();
-    let result = decode(assembly_pattern_document(&AssemblyPatternSpec {
-        pattern: &pattern,
-        references: &references,
-        copies: &[(1, 0, 21), (2, 0, 22), (2, 0, 23)],
-        layout: None,
-    }));
+    let result = decode_copies(
+        &pattern,
+        &references,
+        &[(1, 0, 21), (2, 0, 22), (2, 0, 23)],
+        None,
+    );
     let ids: Vec<_> = result
         .ir()
         .model
@@ -202,12 +213,12 @@ fn stale_copy_references_are_not_occurrences() {
 fn copy_reference_without_the_copy_role_stays_an_occurrence() {
     let pattern = linear_spec([3, 1]);
     let references = references(&[0.0, 0.04, 0.08, 0.08]);
-    let result = decode(assembly_pattern_document(&AssemblyPatternSpec {
-        pattern: &pattern,
-        references: &references,
-        copies: &[(1, 0, 21), (2, 0, 22), (2, 0, 23)],
-        layout: None,
-    }));
+    let result = decode_copies(
+        &pattern,
+        &references,
+        &[(1, 0, 21), (2, 0, 22), (2, 0, 23)],
+        None,
+    );
     assert_eq!(result.ir().model.occurrences.len(), 4);
     assert_eq!(component_pattern(&result).instances.len(), 2);
     assert_eq!(count(&result, "assembly.pattern-unread"), 1);
@@ -217,34 +228,16 @@ fn copy_reference_without_the_copy_role_stays_an_occurrence() {
 fn copy_with_a_seed_index_is_left_out() {
     let pattern = linear_spec([2, 1]);
     let references = references(&[0.0, 0.04]);
-    let result = decode(assembly_pattern_document(&AssemblyPatternSpec {
-        pattern: &pattern,
-        references: &references,
-        copies: &[(0, 0, 21)],
-        layout: None,
-    }));
+    let result = decode_copies(&pattern, &references, &[(0, 0, 21)], None);
     assert!(component_pattern(&result).instances.is_empty());
     assert_eq!(count(&result, "assembly.pattern-unread"), 1);
 }
 
 #[test]
 fn circular_pattern_keeps_its_layout_native_with_count_and_step() {
-    let pattern = PatternSpec {
-        frame: &XY,
-        seed: 0,
-        kind: 2,
-        counts: [3, 0],
-        steps: [TAU / 3.0, 0.0],
-        geometry: &[Member2d::Arc([0.0, 0.0, 0.01, 0.0, TAU])],
-        guid: true,
-    };
+    let pattern = three_arc_circle();
     let references = references(&[0.0, 0.04, 0.08]);
-    let result = decode(assembly_pattern_document(&AssemblyPatternSpec {
-        pattern: &pattern,
-        references: &references,
-        copies: &[(1, 0, 21), (2, 0, 22)],
-        layout: None,
-    }));
+    let result = decode_copies(&pattern, &references, &[(1, 0, 21), (2, 0, 22)], None);
     let component = component_pattern(&result);
     assert!(matches!(component.layout, PatternLayout::Native(_)));
     assert_eq!(component.native_options.len(), 2);
@@ -260,12 +253,7 @@ fn circular_pattern_keeps_its_layout_native_with_count_and_step() {
 fn pattern_whose_layout_object_is_not_a_pattern_states_nothing() {
     let pattern = linear_spec([3, 1]);
     let references = references(&[0.0, 0.04, 0.08]);
-    let result = decode(assembly_pattern_document(&AssemblyPatternSpec {
-        pattern: &pattern,
-        references: &references,
-        copies: &[(1, 0, 21), (2, 0, 22)],
-        layout: Some(20),
-    }));
+    let result = decode_copies(&pattern, &references, &[(1, 0, 21), (2, 0, 22)], Some(20));
     assert_eq!(count(&result, "assembly.pattern-unread"), 1);
     assert!(result.ir().design.features.is_empty());
     assert!(result.ir().design.containers.is_empty());
@@ -282,12 +270,7 @@ fn pattern_whose_layout_object_is_not_a_pattern_states_nothing() {
 fn copy_naming_an_unstated_occurrence_is_left_out() {
     let pattern = linear_spec([3, 1]);
     let references = references(&[0.0, 0.04]);
-    let result = decode(assembly_pattern_document(&AssemblyPatternSpec {
-        pattern: &pattern,
-        references: &references,
-        copies: &[(1, 0, 21), (2, 0, 99)],
-        layout: None,
-    }));
+    let result = decode_copies(&pattern, &references, &[(1, 0, 21), (2, 0, 99)], None);
     assert_eq!(component_pattern(&result).instances.len(), 1);
     assert_eq!(count(&result, "assembly.pattern-unread"), 1);
 }
@@ -332,25 +315,12 @@ fn copy_list_rejects_text_that_is_not_the_identifier() {
 fn circular_copy_repeating_the_first_index_is_not_an_occurrence() {
     // A circular pattern keys its copies by the first index alone, so the copy
     // (1, 1) repeats (1, 0); its reference is stale, not a lone occurrence.
-    let pattern = PatternSpec {
-        frame: &XY,
-        seed: 0,
-        kind: 2,
-        counts: [3, 0],
-        steps: [TAU / 3.0, 0.0],
-        geometry: &[Member2d::Arc([0.0, 0.0, 0.01, 0.0, TAU])],
-        guid: true,
-    };
+    let pattern = three_arc_circle();
     let mut references = references(&[0.0, 0.04, 0.08]);
     for spec in references.iter_mut().skip(1) {
         spec.role = 0x40;
     }
-    let result = decode(assembly_pattern_document(&AssemblyPatternSpec {
-        pattern: &pattern,
-        references: &references,
-        copies: &[(1, 0, 21), (1, 1, 22)],
-        layout: None,
-    }));
+    let result = decode_copies(&pattern, &references, &[(1, 0, 21), (1, 1, 22)], None);
     let ids: Vec<_> = result
         .ir()
         .model
@@ -384,25 +354,12 @@ fn unreadable_copy_list_keeps_the_copy_references() {
 
 #[test]
 fn circular_copy_with_the_seed_index_is_not_an_occurrence() {
-    let pattern = PatternSpec {
-        frame: &XY,
-        seed: 0,
-        kind: 2,
-        counts: [3, 0],
-        steps: [TAU / 3.0, 0.0],
-        geometry: &[Member2d::Arc([0.0, 0.0, 0.01, 0.0, TAU])],
-        guid: true,
-    };
+    let pattern = three_arc_circle();
     let mut references = references(&[0.0, 0.04, 0.08]);
     for spec in references.iter_mut().skip(1) {
         spec.role = 0x40;
     }
-    let result = decode(assembly_pattern_document(&AssemblyPatternSpec {
-        pattern: &pattern,
-        references: &references,
-        copies: &[(1, 0, 21), (0, 1, 22)],
-        layout: None,
-    }));
+    let result = decode_copies(&pattern, &references, &[(1, 0, 21), (0, 1, 22)], None);
     assert_eq!(result.ir().model.occurrences.len(), 2);
 }
 
@@ -410,12 +367,12 @@ fn circular_copy_with_the_seed_index_is_not_an_occurrence() {
 fn unreadable_copy_keeps_its_siblings_and_leaves_the_members_unstated() {
     let pattern = linear_spec([3, 1]);
     let references = references(&[0.0, 0.04, 0.08]);
-    let result = decode(assembly_pattern_document(&AssemblyPatternSpec {
-        pattern: &pattern,
-        references: &references,
-        copies: &[(1, 0, 21), (0x8000_0000, 0, 22)],
-        layout: None,
-    }));
+    let result = decode_copies(
+        &pattern,
+        &references,
+        &[(1, 0, 21), (0x8000_0000, 0, 22)],
+        None,
+    );
     assert_eq!(component_pattern(&result).instances.len(), 1);
     assert_eq!(
         pattern_feature(&result).unstated,
@@ -428,12 +385,7 @@ fn unreadable_copy_keeps_its_siblings_and_leaves_the_members_unstated() {
 fn patterns_state_a_container_apart_from_the_part_timeline() {
     let pattern = linear_spec([3, 1]);
     let references = references(&[0.0, 0.04]);
-    let result = decode(assembly_pattern_document(&AssemblyPatternSpec {
-        pattern: &pattern,
-        references: &references,
-        copies: &[(1, 0, 21)],
-        layout: None,
-    }));
+    let result = decode_copies(&pattern, &references, &[(1, 0, 21)], None);
     let design = &result.ir().design;
     assert_eq!(design.containers.len(), 1);
     let id = design.containers[0].id();

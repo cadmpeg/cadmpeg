@@ -12,11 +12,11 @@ use cadmpeg_ir::scalar::Length;
 
 use super::operation::{operands::FaceRead, Operation};
 use super::{
-    parse_enumeration, property, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    parse_enumeration, parse_property, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
     PropertyParser,
 };
-use crate::pmdc::{content_header, Cursor, PmDcReference};
+use crate::pmdc::PmDcReference;
 
 pub(super) const SELECTION_TYPE: [u8; 16] = [
     0x68, 0x88, 0x8b, 0xbf, 0xd1, 0x11, 0x05, 0xaf, 0x00, 0x08, 0x47, 0xb0, 0x05, 0x24, 0xdc, 0x09,
@@ -42,16 +42,11 @@ fn parse_selection(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let faces = cursor.reference("thicken selected faces")?;
-    let parameter = cursor.reference("thicken selection parameter")?;
-    cursor.finish("thicken selection")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::ThickenSelection { faces, parameter },
-    ))
+    parse_property(source, version, "thicken selection", |cursor| {
+        let faces = cursor.reference("thicken selected faces")?;
+        let parameter = cursor.reference("thicken selection parameter")?;
+        Ok(PmDcFeaturePropertyKind::ThickenSelection { faces, parameter })
+    })
 }
 
 fn parse_control_13(

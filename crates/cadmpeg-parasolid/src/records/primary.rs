@@ -209,26 +209,6 @@ impl PrimaryRecord {
     }
 }
 
-/// Whether a node's effective field list is the base field list of its type.
-fn matches_base(version: BaseVersion, record: &PrimaryRecord) -> bool {
-    let Some(expected) = base::fields(version, record.definition.kind) else {
-        return false;
-    };
-    record.definition.fields.len() == expected.len()
-        && record
-            .definition
-            .fields
-            .iter()
-            .zip(expected)
-            .all(|(actual, base)| {
-                actual.name.as_str() == base.name
-                    && actual.data_type == base.data_type
-                    && actual.pointer_class == base.pointer_class
-                    && actual.n_elements == base.n_elements
-                    && actual.transmit == base.transmit
-            })
-}
-
 /// Pointer-class edits that keep a base field's role: node type, field name,
 /// base class, and edited class.
 const ROLE_PRESERVING_CLASS_EDITS: [(u16, &str, u16, u16); 1] = [(12, "owner", 101, 1040)];
@@ -355,7 +335,7 @@ fn has_mesh_body_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
 
 impl<'a> PrimaryRecords<'a> {
     fn matches_base(&self, record: &PrimaryRecord) -> bool {
-        matches_base(self.version, record)
+        base::matches_base(self.version, &record.definition)
     }
 
     fn field(&self, record: &PrimaryRecord, index: usize) -> Option<View<'_>> {

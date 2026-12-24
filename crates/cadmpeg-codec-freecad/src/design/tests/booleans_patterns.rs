@@ -2,7 +2,10 @@
 //! Design booleans-patterns transfer unit tests.
 
 use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml};
-use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
+use crate::test_support::feature_of;
+use crate::test_support::test_archive::{
+    archive, archive_entries, assert_valid_document, decode_document, decode_entries,
+};
 use crate::{test_support::non_placement_losses, FcstdCodec};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::{Codec, DecodeOptions};
@@ -53,11 +56,45 @@ fn an_extent_is_held_as_it_is_stored() {
     assert_eq!(spacing, crate::design::pattern::ReadSpacing::Extent(extent));
 }
 
+/// Asserts that the feature of object `name` applies `op` to the feature result
+/// of `target`, with the feature results of `tools` in that order.
+#[track_caller]
+fn assert_combine(
+    ir: &cadmpeg_ir::CadIr,
+    name: &str,
+    op: cadmpeg_ir::design::options::BooleanOp,
+    target: Option<&str>,
+    tools: &[&str],
+) {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+    let feature = |name: &str| feature_of(ir, name);
+    let Operation::Combine(combine) = &feature(name).definition.operation else {
+        panic!("{name}")
+    };
+    assert_eq!(combine.op, Some(op));
+    if let Some(target) = target {
+        let Picks::Named(picks) = &combine.target.as_ref().unwrap().picks else {
+            panic!("target")
+        };
+        assert!(
+            matches!(&picks.as_slice()[0].target, PickTarget::FeatureResult(id) if id == &feature(target).id)
+        );
+    } else {
+        assert!(combine.target.is_none());
+    }
+    let Picks::Named(picks) = &combine.tools.picks else {
+        panic!("tools")
+    };
+    assert_eq!(picks.as_slice().len(), tools.len());
+    for (pick, name) in picks.as_slice().iter().zip(tools) {
+        assert!(matches!(&pick.target, PickTarget::FeatureResult(id) if id == &feature(name).id));
+    }
+}
+
 #[test]
 fn transfers_ordered_part_boolean_operands_and_infers_dependencies() {
-    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
     use cadmpeg_ir::design::options::BooleanOp;
-    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="5">
  <Object type="Part::Box" name="A" id="1"/>
@@ -73,57 +110,19 @@ fn transfers_ordered_part_boolean_operands_and_infers_dependencies() {
  <Object name="Cut"><Properties Count="2"><Property name="Base" type="App::PropertyLink"><Link value="A"/></Property><Property name="Tool" type="App::PropertyLink"><Link value="B"/></Property></Properties></Object>
  <Object name="Fuse"><Properties Count="1"><Property name="Shapes" type="App::PropertyLinkList"><LinkList count="2"><Link value="Cut"/><Link value="C"/></LinkList></Property></Properties></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("Part booleans");
-    let feature = |name: &str| {
-        result
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| crate::test_support::of_object(feature, name))
-            .unwrap()
-    };
+    let result = decode_document(document).expect("Part booleans");
     for (name, op, target, tools) in [
         ("Cut", BooleanOp::Cut, Some("A"), vec!["B"]),
         ("Fuse", BooleanOp::Join, None, vec!["Cut", "C"]),
     ] {
-        let Operation::Combine(combine) = &feature(name).definition.operation else {
-            panic!("{name}")
-        };
-        assert_eq!(combine.op, Some(op));
-        if let Some(target) = target {
-            let Picks::Named(picks) = &combine.target.as_ref().unwrap().picks else {
-                panic!("target")
-            };
-            assert!(
-                matches!(&picks.as_slice()[0].target, PickTarget::FeatureResult(id) if id == &feature(target).id)
-            );
-        } else {
-            assert!(combine.target.is_none());
-        }
-        let Picks::Named(picks) = &combine.tools.picks else {
-            panic!("tools")
-        };
-        assert_eq!(picks.as_slice().len(), tools.len());
-        for (pick, name) in picks.as_slice().iter().zip(tools) {
-            assert!(
-                matches!(&pick.target, PickTarget::FeatureResult(id) if id == &feature(name).id)
-            );
-        }
+        assert_combine(result.ir(), name, op, target, &tools);
     }
     assert!(non_placement_losses(result.report()).is_empty());
 }
 
 #[test]
 pub(crate) fn transfers_partdesign_boolean_base_and_group_rules() {
-    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
     use cadmpeg_ir::design::options::BooleanOp;
-    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="5">
  <Object type="Part::Box" name="A" id="1"/><Object type="Part::Box" name="B" id="2"/><Object type="Part::Box" name="C" id="3"/>
@@ -136,44 +135,12 @@ pub(crate) fn transfers_partdesign_boolean_base_and_group_rules() {
  <Object name="Fuse"><Properties Count="2"><Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/></Property><Property name="Group" type="App::PropertyLinkList"><LinkList count="3"><Link value="A"/><Link value="B"/><Link value="C"/></LinkList></Property></Properties></Object>
  <Object name="Cut"><Properties Count="3"><Property name="Type" type="App::PropertyEnumeration"><Integer value="1"/></Property><Property name="BaseFeature" type="App::PropertyLink"><Link value="A"/></Property><Property name="Group" type="App::PropertyLinkList"><LinkList count="2"><Link value="B"/><Link value="C"/></LinkList></Property></Properties></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("PartDesign booleans");
-    let feature = |name: &str| {
-        result
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| crate::test_support::of_object(feature, name))
-            .unwrap()
-    };
+    let result = decode_document(document).expect("PartDesign booleans");
     for (name, op, target, tools) in [
         ("Fuse", BooleanOp::Join, "C", vec!["A", "B"]),
         ("Cut", BooleanOp::Cut, "A", vec!["B", "C"]),
     ] {
-        let Operation::Combine(combine) = &feature(name).definition.operation else {
-            panic!("{name}")
-        };
-        assert_eq!(combine.op, Some(op));
-        let Picks::Named(picks) = &combine.target.as_ref().unwrap().picks else {
-            panic!("target")
-        };
-        assert!(
-            matches!(&picks.as_slice()[0].target, PickTarget::FeatureResult(id) if id == &feature(target).id)
-        );
-        let Picks::Named(picks) = &combine.tools.picks else {
-            panic!("tools")
-        };
-        assert_eq!(picks.as_slice().len(), tools.len());
-        for (pick, name) in picks.as_slice().iter().zip(tools) {
-            assert!(
-                matches!(&pick.target, PickTarget::FeatureResult(id) if id == &feature(name).id)
-            );
-        }
+        assert_combine(result.ir(), name, op, Some(target), &tools);
     }
     assert!(non_placement_losses(result.report()).is_empty());
 }
@@ -218,24 +185,12 @@ fn distinguishes_absent_and_malformed_partdesign_boolean_type() {
 </ObjectData></Document>"#
         );
         let brep = b"CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 0\n*";
-        let result = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive_entries(&[
-                    ("Document.xml", document.as_bytes()),
-                    ("Boolean.Shape.brp", brep),
-                ])),
-                &DecodeOptions::default(),
-            )
-            .expect("PartDesign boolean selector");
-        let definition = &result
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| crate::test_support::of_object(feature, "Boolean"))
-            .expect("Boolean feature")
-            .definition
-            .operation;
+        let result = decode_entries(&[
+            ("Document.xml", document.as_bytes()),
+            ("Boolean.Shape.brp", brep),
+        ])
+        .expect("PartDesign boolean selector");
+        let definition = &feature_of(result.ir(), "Boolean").definition.operation;
         if expected_native {
             assert!(
                 matches!(definition, cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Boolean")
@@ -1572,9 +1527,8 @@ fn polar_pattern_about_origin_axis_lines_uses_local_x_of_the_line() {
             panic!("{name}: circular")
         };
         let axis_dir = layout.axis.resolved.as_ref().unwrap().direction.as_raw();
-        let cadmpeg_ir::design::ops::shared::Spacing::Span {
+        let cadmpeg_ir::design::ops::shared::Spacing::Fit {
             count: Some(cadmpeg_ir::design::dimension::Dimension::Parameter(id)),
-            ..
         } = &layout.angular.spacing
         else {
             panic!("{name}: spacing")
@@ -1596,5 +1550,131 @@ fn polar_pattern_about_origin_axis_lines_uses_local_x_of_the_line() {
                 && (axis_dir.z - expected[2]).abs() < EPS_ORIGIN_AXIS,
             "{name}: {axis_dir:?}"
         );
+    }
+}
+
+/// Each form of direction reference resolves to the axis the file states, or
+/// the report names the direction. The cases without an axis are forms that the
+/// decoder does not read yet. Two bodies hold their own origin lines under
+/// numbered names.
+#[test]
+fn direction_references_resolve_the_stated_axis_or_are_reported() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::PatternLayout;
+    let h = 0.5;
+    let q = std::f64::consts::FRAC_1_SQRT_2;
+    let cases: [(&str, &str, Option<[f64; 3]>); 9] = [
+        ("Y_Axis001", "", Some([0.0, 1.0, 0.0])),
+        ("Z_Axis012", "", Some([0.0, 0.0, 1.0])),
+        ("Sketch", "H_Axis", Some([1.0, 0.0, 0.0])),
+        ("Sketch", "V_Axis", Some([0.0, 0.0, 1.0])),
+        ("Sketch", "N_Axis", Some([0.0, -1.0, 0.0])),
+        ("Sketch", "Axis0", None),
+        ("Sketch", "Edge1", None),
+        ("Datum", "", Some([0.0, 0.0, 1.0])),
+        ("Seed", "Edge1", None),
+    ];
+    let placed = |name: &str, [x, y, z, w]: [f64; 4]| {
+        format!(
+            r#"<Object name="{name}"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="{x}" Q1="{y}" Q2="{z}" Q3="{w}"/></Property></Properties></Object>"#
+        )
+    };
+    for (target, sub, expected) in cases {
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="10">
+ <Object type="Part::Box" name="Seed" id="1"/>
+ <Object type="App::Line" name="Y_Axis001" id="2"/>
+ <Object type="App::Line" name="Z_Axis012" id="3"/>
+ <Object type="Sketcher::SketchObject" name="Sketch" id="4"/>
+ <Object type="PartDesign::Line" name="Datum" id="5"/>
+ <Object type="PartDesign::LinearPattern" name="Run" id="6"/>
+ <Object type="PartDesign::Body" name="Body" id="7"/>
+ <Object type="App::Origin" name="Origin001" id="8"/>
+ <Object type="App::Origin" name="Origin012" id="9"/>
+ <Object type="PartDesign::Mirrored" name="Mirror" id="10"/>
+</Objects>
+<ObjectData Count="10">
+ <Object name="Seed"><Properties Count="3"><Property name="Length" type="App::PropertyLength"><Float value="1"/></Property><Property name="Width" type="App::PropertyLength"><Float value="1"/></Property><Property name="Height" type="App::PropertyLength"><Float value="1"/></Property></Properties></Object>
+ {y_axis}
+ {z_axis}
+ {sketch}
+ {datum}
+ <Object name="Run"><Properties Count="4">
+  <Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property>
+  <Property name="Direction" type="App::PropertyLinkSub"><LinkSub value="{target}" count="1"><Sub value="{sub}"/></LinkSub></Property>
+  <Property name="Length" type="App::PropertyLength"><Float value="8"/></Property>
+  <Property name="Occurrences" type="App::PropertyInteger"><Integer value="3"/></Property>
+ </Properties></Object>
+ <Object name="Body"><Properties Count="1">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="3"><Link value="Sketch"/><Link value="Seed"/><Link value="Run"/></LinkList></Property>
+ </Properties></Object>
+ <Object name="Origin001"><Properties Count="0"/></Object>
+ <Object name="Origin012"><Properties Count="0"/></Object>
+ <Object name="Mirror"><Properties Count="2">
+  <Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property>
+  <Property name="MirrorPlane" type="App::PropertyLinkSub"><LinkSub value="Sketch" count="1"><Sub value="H_Axis"/></LinkSub></Property>
+ </Properties></Object>
+</ObjectData></Document>"#,
+            y_axis = placed("Y_Axis001", [h, h, h, h]),
+            z_axis = placed("Z_Axis012", [h, -h, h, h]),
+            sketch = placed("Sketch", [q, 0.0, 0.0, q]),
+            datum = placed("Datum", [0.0, 0.0, 0.0, 1.0]),
+        );
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&document)),
+                &DecodeOptions::default(),
+            )
+            .expect("referenced direction");
+        let run = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, "Run"))
+            .expect("pattern");
+        let Operation::Pattern(pattern) = &run.definition.operation else {
+            panic!("{target}.{sub}: pattern")
+        };
+        let PatternLayout::Linear(layout) = &pattern.layout else {
+            panic!("{target}.{sub}: linear")
+        };
+        let resolved = layout.first.direction.resolved.as_ref().map(|direction| {
+            let direction = direction.as_raw();
+            [direction.x, direction.y, direction.z]
+        });
+        let reported = result.report().losses.iter().any(|loss| {
+            loss.code.local_code() == "feature.operand-not-transferred"
+                && loss.message.contains("pattern direction")
+        });
+        assert_eq!(resolved.is_none(), reported, "{target}.{sub}");
+        if let Some(expected) = expected {
+            let resolved = resolved.expect("a resolved direction");
+            assert!(
+                resolved
+                    .iter()
+                    .zip(expected)
+                    .all(|(read, stated)| (read - stated).abs() < EPS_ORIGIN_AXIS),
+                "{target}.{sub}: {resolved:?}"
+            );
+        }
+
+        // The plane through a sketch's H axis is normal to its V axis.
+        let mirror = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, "Mirror"))
+            .expect("mirror");
+        let Operation::Pattern(mirror) = &mirror.definition.operation else {
+            panic!("mirror")
+        };
+        let PatternLayout::Mirror(mirror) = &mirror.layout else {
+            panic!("mirror layout")
+        };
+        let normal = *mirror.plane.resolved.as_ref().unwrap().normal.as_raw();
+        assert!((normal.z - 1.0).abs() < EPS_ORIGIN_AXIS, "{normal:?}");
     }
 }

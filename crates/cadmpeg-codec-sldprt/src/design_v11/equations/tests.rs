@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::design::parameter;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -515,20 +516,6 @@ fn decode_keywords(keywords: &[u8], streams: &[(&str, Vec<u8>)]) -> (CadIr, Vec<
     (result.ir().clone(), result.report().losses.clone())
 }
 
-fn parameter<'a>(ir: &'a CadIr, name: &str) -> &'a DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .map(cadmpeg_core::text::NonBlankString::as_str)
-                == Some(name)
-        })
-        .unwrap()
-}
-
 fn reference_to(parameter: &DesignParameter) -> ParameterRef {
     ParameterRef {
         target: RefTarget::Parameter(parameter.id.clone()),
@@ -554,11 +541,7 @@ fn source_tokens(parameter: &DesignParameter) -> &[ExpressionToken<ParameterRef>
 }
 
 fn messages(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(losses, &code.kind())
 }
 
 fn design_findings(ir: &CadIr) -> Vec<Finding> {

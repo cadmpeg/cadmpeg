@@ -2,6 +2,7 @@
 //! Decoded face models whose coedges traverse their edge curves and
 //! parameter curves in mixed directions.
 
+use crate::test_support::coedges_of;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -20,21 +21,6 @@ use crate::IgesCodec;
 /// The surface `S(u, v) = (u, v, 0)` over `[0, 1]²` as a Type 128 entity.
 const UNIT_PATCH: &str =
     "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;";
-
-/// The coedges of the first loop of `ir` in loop order.
-fn loop_coedges(ir: &CadIr) -> Vec<&cadmpeg_ir::topology::Coedge> {
-    ir.geometry.loops[0]
-        .coedges()
-        .iter()
-        .map(|id| {
-            ir.geometry
-                .coedges
-                .iter()
-                .find(|coedge| coedge.id == *id)
-                .expect("the loop coedge")
-        })
-        .collect()
-}
 
 fn decoded(bytes: Vec<u8>) -> CadIr {
     IgesCodec
@@ -55,12 +41,8 @@ pub(crate) fn bounded_square_file() -> Vec<u8> {
 /// The bounded unit square with `third` as the parameter curve of the
 /// reversed third model curve and `preference` as the Type 141 `PREF`.
 fn bounded_square_file_with(third: &str, preference: u8) -> Vec<u8> {
-    let entity = |entity_type, status, parameters: &str| OwnedTestEntity {
-        entity_type,
-        form: 0,
-        label: "SQUARE".into(),
-        status,
-        parameters: parameters.into(),
+    let entity = |entity_type, status, parameters: &str| {
+        OwnedTestEntity::new(entity_type, 0, "SQUARE", status, parameters)
     };
     owned_test_file(&[
         entity(128, "00010000", UNIT_PATCH),
@@ -114,7 +96,7 @@ pub(crate) fn mixed_sense_outer_loop_model() -> CadIr {
         outer,
         inner: Vec::new(),
     };
-    let senses = loop_coedges(&ir)
+    let senses = coedges_of(&ir, &ir.geometry.loops[0])
         .into_iter()
         .map(|coedge| coedge.sense)
         .collect::<Vec<_>>();
@@ -136,7 +118,9 @@ pub(crate) fn mixed_sense_outer_loop_model() -> CadIr {
 pub(crate) fn composite_edge_outer_loop_model() -> CadIr {
     let mut ir = mixed_sense_outer_loop_model();
     for position in [0, 2] {
-        let edge_id = loop_coedges(&ir)[position].edge.clone();
+        let edge_id = coedges_of(&ir, &ir.geometry.loops[0])[position]
+            .edge
+            .clone();
         let edge = ir
             .geometry
             .edges
@@ -194,7 +178,7 @@ pub(crate) fn reversed_closed_outer_edge_model() -> CadIr {
 /// curve in the direction of the edge curve, from `(0, 1)` to `(1, 1)`.
 pub(crate) fn edge_direction_parameter_curve_boundary_model() -> CadIr {
     let mut ir = decoded(bounded_square_file());
-    let coedge = loop_coedges(&ir)[2];
+    let coedge = coedges_of(&ir, &ir.geometry.loops[0])[2];
     assert_eq!(coedge.sense, Sense::Reversed);
     let [pcurve_use] = coedge.pcurves.as_slice() else {
         panic!("the reversed coedge has one parameter curve");

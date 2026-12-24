@@ -100,9 +100,7 @@ fn frame_fixture(route: FrameRoute) -> (crate::container::Container<'static>, Fr
         )],
         &store,
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container = crate::container::scan_bytes(file).expect("synthetic frame container");
+    let container = crate::test_support::test_prt::ug_part_container(part);
     let payload = crate::test_support::with_decode_context(|_| {
         let blocks = offset_data_block_bytes(&container)?;
         let id = blocks

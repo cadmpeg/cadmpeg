@@ -59,6 +59,7 @@ fn with_carrier<T>(bytes: &[u8], run: impl FnOnce(Carrier<'_>) -> T) -> Option<T
         },
         physical: Some,
         tensors: &BTreeMap::new(),
+        rolling: RollingSupports::default(),
     };
     let ir = CadIr::empty();
     let carriers = BTreeMap::new();
@@ -190,6 +191,7 @@ fn mapped_carrier(bytes: &[u8]) -> bool {
         records: &records,
         tensors: &BTreeMap::new(),
         physical: Some,
+        rolling: RollingSupports::default(),
         resolve: |index: usize, reference: AllocationReference| {
             (reference.encoding == AllocationReferenceEncoding::BackwardDistance)
                 .then(|| index.checked_sub(usize::try_from(reference.value).ok()?))
@@ -260,10 +262,15 @@ fn mapped_rolling_bridge_requires_matching_controls_and_preceding_carrier() {
         records: &records,
         tensors: &BTreeMap::new(),
         physical: Some,
+        rolling: RollingSupports::default(),
         resolve: |_, _| Some(0),
     };
     assert!(source
-        .mapped_rolling_carrier(2, payload(&distant, &records[2]).expect("bridge payload"))
+        .mapped_rolling_carrier(
+            2,
+            payload(&distant, &records[2]).expect("bridge payload"),
+            &mut LaneRefusals::new(),
+        )
         .is_none());
     let mut wrong_class = bytes;
     wrong_class[2] = 0x31;
@@ -315,6 +322,7 @@ fn referenced_rolling_bridge_admits_resolved_targets_and_keeps_native_chart() {
             records: &records,
             tensors: &BTreeMap::new(),
             physical: Some,
+            rolling: RollingSupports::default(),
             resolve: |index: usize, reference: AllocationReference| {
                 (reference.encoding == AllocationReferenceEncoding::BackwardDistance)
                     .then(|| index.checked_sub(usize::try_from(reference.value).ok()?))

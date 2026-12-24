@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A sketch and a constraint as the decoder reads them.
 //!
-//! The frame is the placement the sketch parser admits. A constraint holds
-//! its stored properties and its one operand. The design sketch and its
-//! relation are built from these records.
+//! The frame is the placement the sketch parser admits. A constraint holds a
+//! typed relation. The design sketch and its relation are built from these
+//! records.
 
-use std::collections::BTreeMap;
-
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ops::sketch::{DerivationMode, Planar, PlanarCurve, SketchRelation};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-/// The placement a sketch's frame program states: origin, normal, and the
+/// The placement a sketch's support record states: origin, normal, and the
 /// in-plane u axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SketchFrame {
@@ -27,51 +24,102 @@ pub(crate) struct SketchFrame {
 impl SketchFrame {
     /// The design frame: origin, u as x, normal as z, and z × x as y.
     pub(crate) fn design(self) -> Option<FrameValue> {
-        let origin = FinitePoint3::new(self.origin)?;
-        let normal = FiniteVector3::new(self.normal)?;
-        let u_axis = FiniteVector3::new(self.u_axis)?;
-        let x_axis = UnitVector3::normalized_nonzero(u_axis)?;
-        let z_axis = UnitVector3::normalized_nonzero(normal)?;
-        let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?;
-        Some(FrameValue {
-            origin,
-            x_axis,
-            y_axis,
-            z_axis,
-        })
+        FrameValue::from_normal_and_u_axis(
+            FinitePoint3::new(self.origin)?,
+            FiniteVector3::new(self.normal)?,
+            FiniteVector3::new(self.u_axis)?,
+        )
     }
 }
 
-/// One sketch the decoder admits. It carries no entities: the decoder does
-/// not read sketch geometry rows.
+/// One curve read from an admitted element of a sketch.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchCurve {
+    pub(crate) id: SketchEntityId,
+    /// The entity record.
+    pub(crate) native_ref: String,
+    pub(crate) curve: PlanarCurve,
+    /// Whether no profile uses the curve. `None` where the mark is unread.
+    pub(crate) construction: Option<bool>,
+    /// Whether the line is a rotation axis. `None` where the mark is unread.
+    pub(crate) centerline: Option<bool>,
+}
+
+/// A spline through transferred point curves of its sketch, in parameter
+/// order. Its end conditions are unread, so it states no curve.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchSpline {
+    pub(crate) id: SketchEntityId,
+    /// The entity record.
+    pub(crate) native_ref: String,
+    pub(crate) fits: Vec<SketchEntityId>,
+}
+
+/// An element that a sketch computes from model geometry.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchProjection {
+    pub(crate) id: SketchEntityId,
+    /// The entity record.
+    pub(crate) native_ref: String,
+    /// The stored result. `None` where it has no reading.
+    pub(crate) curve: Option<PlanarCurve>,
+    /// Whether no profile uses the curve. `None` where the mark is unread.
+    pub(crate) construction: Option<bool>,
+    /// Whether the line is a rotation axis. `None` where the mark is unread.
+    pub(crate) centerline: Option<bool>,
+    pub(crate) mode: DerivationMode,
+    /// The entity that selects the model geometry.
+    pub(crate) source: Option<u32>,
+    /// The place among the elements of the source, where it has several.
+    pub(crate) piece: Option<u32>,
+}
+
+/// One sketch the decoder admits.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRecord {
     pub(crate) id: SketchId,
     /// The feature that owns the sketch.
     pub(crate) feature: FeatureId,
-    /// The design object.
+    /// The design object, or the paired object record of a compact sketch.
     pub(crate) native_ref: String,
+    /// Established by a compact entity definition. Only a
+    /// compact sketch reads curves from its roster.
+    pub(crate) compact: bool,
     pub(crate) frame: Option<SketchFrame>,
+    /// Curves read from the roster. Empty when none were read.
+    pub(crate) curves: Vec<SketchCurve>,
+    /// Splines read from the roster. Each fit point is one of `curves`.
+    pub(crate) splines: Vec<SketchSpline>,
+    /// Elements that the sketch computes from model geometry.
+    pub(crate) projections: Vec<SketchProjection>,
+    /// A `ConstraintDYS` record of the sketch did not transfer as a typed constraint.
+    pub(crate) unstated_constraints: bool,
+    /// An element of the sketch, or the mark of one, is unread.
+    pub(crate) unread_entities: bool,
 }
 
-/// The one operand a constraint range names.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ConstraintOperand {
-    pub(crate) native_kind: NonBlankString,
-    pub(crate) field: Option<NonBlankString>,
-    pub(crate) role: Option<u32>,
-    pub(crate) object_index: Option<u32>,
-    pub(crate) native_ref: Option<String>,
+impl SketchRecord {
+    /// Each element that has a curve, with its record.
+    pub(crate) fn drawn(&self) -> impl Iterator<Item = (&SketchEntityId, &str, &PlanarCurve)> {
+        let curves = self
+            .curves
+            .iter()
+            .map(|curve| (&curve.id, curve.native_ref.as_str(), &curve.curve));
+        curves.chain(self.projections.iter().filter_map(|element| {
+            Some((
+                &element.id,
+                element.native_ref.as_str(),
+                element.curve.as_ref()?,
+            ))
+        }))
+    }
 }
 
-/// One constraint range the decoder admits, with its stored property rows
-/// and its one operand.
+/// One constraint the decoder admits.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ConstraintRecord {
     pub(crate) id: SketchConstraintId,
     pub(crate) sketch: SketchId,
-    pub(crate) kind: NonBlankString,
-    pub(crate) properties: BTreeMap<String, String>,
-    pub(crate) operand: ConstraintOperand,
+    pub(crate) relation: SketchRelation<Planar>,
     pub(crate) native_ref: Option<String>,
 }

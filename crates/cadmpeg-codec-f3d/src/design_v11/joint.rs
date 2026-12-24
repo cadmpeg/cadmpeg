@@ -34,13 +34,10 @@ use cadmpeg_ir::design::selection::{
     PickTarget, Picked, Picks, Selection, StepRef,
 };
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{JointId, Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::design::assembly::operand_keys::OperandKeys;
 use crate::design::assembly::{
@@ -368,6 +365,7 @@ pub(super) fn project(
     let mut unprojected = Vec::new();
     let mut assumed = Vec::new();
     let mut unframed = Vec::new();
+    let mut rigid_joints = Vec::new();
     let mut rigid_pairs = Vec::new();
     let mut rigid_groups = Vec::new();
     let mut native_ranges = Vec::new();
@@ -480,6 +478,7 @@ pub(super) fn project(
             assumed.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         match source.rigid {
+            Some(RigidAsBuilt::JointAssumed) => rigid_joints.push(feature.id.to_string()),
             Some(RigidAsBuilt::PairAssumed) => rigid_pairs.push(feature.id.to_string()),
             Some(RigidAsBuilt::GroupAgainstCode) => rigid_groups.push(feature.id.to_string()),
             Some(RigidAsBuilt::Joint | RigidAsBuilt::Group) | None => {}
@@ -498,6 +497,13 @@ pub(super) fn project(
             "{} Fusion joint feature(s) have a connector without a frame value: {}",
             unframed.len(),
             unframed.join(", ")
+        )));
+    }
+    if !rigid_joints.is_empty() {
+        losses.push(F3dLossCode::AssemblyRigidJointAssumed.note(format!(
+            "{} Fusion feature(s) of two members are stated as rigid as-built joints: the kind code 0 of their version-3 joint record is read as in a version-4 record: {}",
+            rigid_joints.len(),
+            rigid_joints.join(", ")
         )));
     }
     if !rigid_pairs.is_empty() {
@@ -956,7 +962,11 @@ impl<'a> Site<'_, 'a> {
             after,
             solution: None,
             mode: None,
-            resolved: if resolved { frame_value(&frame) } else { None },
+            resolved: if resolved {
+                FrameValue::from_transform(&frame)
+            } else {
+                None
+            },
             resolved_in: BTreeMap::new(),
         }))
     }
@@ -1577,18 +1587,6 @@ fn unturned(frame: Transform) -> Option<Transform> {
         row[2] = -turned_y;
     }
     Transform::affine(rows)
-}
-
-/// The frame value of a rigid transform.
-fn frame_value(frame: &Transform) -> Option<FrameValue> {
-    let [r0, r1, r2] = frame.affine_rows();
-    let column = |c: usize| UnitVector3::normalized(Vector3::new(r0[c], r1[c], r2[c]));
-    Some(FrameValue {
-        origin: FinitePoint3::new(Point3::new(r0[3], r1[3], r2[3]))?,
-        x_axis: column(0)?,
-        y_axis: column(1)?,
-        z_axis: column(2)?,
-    })
 }
 
 /// The affine rows of a frame, row by row, as text.

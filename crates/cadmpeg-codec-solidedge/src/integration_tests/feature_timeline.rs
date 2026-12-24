@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::decode;
 use crate::test_support;
+use crate::test_support::decode;
 
 fn loss_codes(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     result
@@ -594,4 +594,96 @@ fn a_chain_through_a_construction_object_names_its_assumption() {
     assert!(assumed[0]
         .message
         .contains("1 group or construction object"));
+}
+
+#[test]
+fn a_pattern_group_without_a_carrier_is_a_folder_and_names_its_assumption() {
+    use cadmpeg_ir::design::container::Container;
+    use test_support::{cluster_and_map, document, part_body, type_table, Object};
+
+    let part = |id: u32, function, previous: u32| {
+        let mut body = part_body(function);
+        body.resize(body.len() + 40, 0);
+        body.extend_from_slice(&previous.to_le_bytes());
+        Object {
+            id,
+            form: 0,
+            flags: 0,
+            body,
+        }
+    };
+    let group = |id: u32, members: [u32; 2], previous: u32| {
+        let mut body = 29_u32.to_le_bytes().to_vec();
+        body.extend_from_slice(b"JMUserDefinedPatternFunction\0");
+        body.resize(body.len() + 32, 0);
+        for word in [0x8000_0010, 2, 0x8000_0000, members[0]] {
+            body.extend_from_slice(&u32::to_le_bytes(word));
+        }
+        body.resize(body.len() + 16, 0);
+        body.extend_from_slice(&members[1].to_le_bytes());
+        body.resize(body.len() + 24, 0);
+        body.extend_from_slice(&previous.to_le_bytes());
+        Object {
+            id,
+            form: 1,
+            flags: 0,
+            body,
+        }
+    };
+    let (cluster, map) = cluster_and_map(&[
+        part(7, "JMHoleFunction", 31),
+        part(9, "JMHoleFunction", 7),
+        part(31, "JMProtrusionFunction", 0),
+        group(60, [7, 9], 31),
+        group(61, [9, 31], 7),
+    ]);
+    let placed = |objects: (Vec<u8>, Vec<u8>)| {
+        decode(document(&[
+            ("PSMcluster0", objects.0),
+            ("PSMspacemap/0x00000000", objects.1),
+            (
+                "PSMtypetable",
+                type_table(&["PartObject", "GrouFeatureObject"], &[]),
+            ),
+        ]))
+    };
+    let assumed = |result: &cadmpeg_ir::codec::DecodeResult| {
+        result
+            .report()
+            .losses
+            .iter()
+            .find(|loss| loss.code.local_code() == "feature.chain-assumed")
+            .unwrap()
+            .message
+            .clone()
+    };
+    let shared = placed((cluster, map));
+    let (Container::Ordered { folders, .. }, _) = timeline_of(&shared) else {
+        panic!("the timeline is an ordered container");
+    };
+    assert!(folders.is_empty());
+    assert!(assumed(&shared).contains("2 group or construction object(s) have no place"));
+
+    let single = placed(cluster_and_map(&[
+        part(7, "JMHoleFunction", 31),
+        part(9, "JMHoleFunction", 7),
+        part(31, "JMProtrusionFunction", 0),
+        group(60, [7, 9], 31),
+    ]));
+    let ids: Vec<_> = single
+        .ir()
+        .design
+        .features
+        .iter()
+        .map(|feature| feature.id.clone())
+        .collect();
+    assert_eq!(ids, [31, 7, 9].map(crate::features::feature_id));
+    let (Container::Ordered { folders, .. }, _) = timeline_of(&single) else {
+        panic!("the timeline is an ordered container");
+    };
+    assert_eq!(folders.len(), 1);
+    assert_eq!((folders[0].first, folders[0].last), (1, 2));
+    let text = assumed(&single);
+    assert!(text.contains("1 pattern group(s) with no carrier list parts"));
+    assert!(!text.contains("have no place"));
 }

@@ -1,28 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unrepresented-content accounting charges every check it owns.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
-use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::has_loss;
+use crate::StepSchema;
 
 /// Charging dropped PMI does not end the accounting: content checked after
 /// PMI on a target without semantic PMI is still charged.
 #[test]
 fn pmi_dropped_by_schema_does_not_skip_later_losses() {
-    let mut ir = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "../../tests/fixtures/ap242_semantic_pmi.p21"
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode semantic PMI")
-        .into_parts()
-        .0;
+    let mut ir = decode_source(include_bytes!(
+        "../../tests/fixtures/ap242_semantic_pmi.p21"
+    ))
+    .into_parts()
+    .0;
     ir.native
         .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .arenas_mut()
@@ -35,13 +27,7 @@ fn pmi_dropped_by_schema_does_not_skip_later_losses() {
             .expect("valid native identity")],
         );
 
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report-mode STEP write");
+    let report = written_step(&ir, StepSchema::Ap214).1;
     assert!(report
         .losses
         .iter()
@@ -88,13 +74,7 @@ fn product(ir: &mut cadmpeg_ir::CadIr) {
 fn bodies_outside_products_have_a_counted_root_assignment_note() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     product(&mut ir);
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let report = written_step(&ir, StepSchema::Ap242Edition3).1;
     let loss = report
         .losses
         .iter()
@@ -107,13 +87,7 @@ fn bodies_outside_products_have_a_counted_root_assignment_note() {
     ir.model.product_definitions[0]
         .bodies
         .push(ir.geometry.bodies[0].id.clone());
-    let report = write_step(
-        &ir,
-        &mut Vec::new(),
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let report = written_step(&ir, StepSchema::Ap242Edition3).1;
     assert!(!report
         .losses
         .iter()
@@ -135,13 +109,7 @@ fn solid_and_sheet_shell_wire_members_have_counted_export_losses() {
             vec![ir.geometry.edges[0].id.clone()],
             vec![ir.geometry.vertices[0].id.clone()],
         );
-        let report = write_step(
-            &ir,
-            &mut Vec::new(),
-            StepSchema::Ap242Edition3,
-            &StepWriteOptions::default(),
-        )
-        .unwrap();
+        let report = written_step(&ir, StepSchema::Ap242Edition3).1;
         let loss = report
             .losses
             .iter()
@@ -191,14 +159,7 @@ fn an_occurrence_of_a_missing_product_is_left_out_of_the_root_and_nested_definit
             "test:model:product-definition#missing".try_into().unwrap(),
             Some(Transform::identity()),
         ));
-        let mut output = Vec::new();
-        let report = write_step(
-            &ir,
-            &mut output,
-            StepSchema::Ap242Edition3,
-            &StepWriteOptions::default(),
-        )
-        .expect("an occurrence of a missing product is left out");
+        let (output, report) = written_step(&ir, StepSchema::Ap242Edition3);
         assert!(
             report.losses.iter().any(|loss| {
                 loss.code == StepLossCode::OccurrenceNoLocalProduct.kind()
@@ -216,11 +177,7 @@ fn an_occurrence_of_a_missing_product_is_left_out_of_the_root_and_nested_definit
             "{:?}",
             report.losses
         );
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(output), &DecodeOptions::default())
-            .expect("decode the written file")
-            .into_parts()
-            .0;
+        let decoded = decode_source(output).into_parts().0;
         assert_eq!(
             decoded.model.occurrences.len(),
             ir.model.occurrences.len() - 1,
@@ -252,28 +209,18 @@ fn a_cage_body_and_an_occurrence_of_a_missing_product_are_both_left_out() {
         Some(Transform::identity()),
     ));
     let cage = cadmpeg_test_support::cages::push_cage_body(&mut ir, "step");
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("the cage body and the dangling occurrence are left out");
+    let (output, report) = written_step(&ir, StepSchema::Ap242Edition3);
     assert!(
-        report.losses.iter().any(|loss| {
-            loss.code == StepLossCode::OccurrenceNoLocalProduct.kind()
-                && loss.message.contains(missing.as_str())
-        }),
+        has_loss(
+            &report.losses,
+            StepLossCode::OccurrenceNoLocalProduct.kind(),
+            &[missing.as_str()]
+        ),
         "{:?}",
         report.losses
     );
     cadmpeg_test_support::cages::assert_cage_body_dropped(&report, &cage, "MANIFOLD_SOLID_BREP", 1);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode the written file")
-        .into_parts()
-        .0;
+    let decoded = decode_source(output).into_parts().0;
     assert_eq!(
         decoded.model.occurrences.len(),
         ir.model.occurrences.len() - 1

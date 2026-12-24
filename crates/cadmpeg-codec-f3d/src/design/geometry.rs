@@ -2,6 +2,7 @@
 //! Sketch-arrangement and profile-containment computational geometry.
 
 use crate::design::sketches::{SketchEntityUse, SketchGeometry};
+use crate::history_records::sole_relation_members;
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_i64, truncate_f64_to_usize};
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -16,12 +17,14 @@ use crate::records::{
 use cadmpeg_core::decode::AtomicWorkPool;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::cell::{Cell, RefCell};
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
@@ -46,7 +49,7 @@ mod nurbs_intersections;
 mod trimmed_region;
 
 pub(crate) use trimmed_region::{
-    trimmed_sketch_region, trimmed_sketch_region_cached, TrimmedSketchCache,
+    detached_curves, trimmed_sketch_region, trimmed_sketch_region_cached, TrimmedSketchCache,
 };
 
 /// Radians between the departure tangents of two arrangement edges at one
@@ -82,6 +85,8 @@ type MemberFaceCache = (MemberFaceCacheKey, Arc<Vec<SketchArrangementFace>>);
 /// Local work caps of the sketch-profile geometry that binds extrude profile
 /// selections, and the selections that skipped a search at each cap.
 pub(crate) struct ProfileGeometryWork {
+    /// The arrangement budget of each tracker of [`Self::with_isolated_flags`].
+    pub(crate) isolated_limit: usize,
     join_envelope_limit: Cell<Option<usize>>,
     arrangement: WorkBudget,
     member_faces: std::cell::RefCell<Option<MemberFaceCache>>,
@@ -132,37 +137,60 @@ pub(crate) struct ProfileGeometryWork {
     sampled_regions: RefCell<Vec<RegionSampleEntry>>,
     arrangement_reuse: RefCell<Option<ArrangementReuse>>,
     shared_arrangements: RefCell<Option<Arc<SharedArrangements>>>,
+    /// The builds this work has charged, with the work of each.
+    paid_builds: RefCell<PaidBuilds>,
 }
 
+type PaidBuilds = FastMap<(ArrangementMode, ArrangementKey), usize>;
+
 /// The arrangement that the profile lookups inside one
-/// [`ProfileGeometryWork::reusing_arrangement`] call share, once built, with
-/// the arrangement work its build charged.
+/// [`ProfileGeometryWork::reusing_arrangement`] call share, once built.
 struct ArrangementReuse {
     key: ArrangementKey,
-    built: Option<ArrangementBuild>,
+    built: Option<ArrangementBuild<SketchArrangementFace>>,
 }
 
 /// One arrangement build that a later call for its key takes in place of
 /// building again.
-#[derive(Clone)]
-enum ArrangementBuild {
+enum ArrangementBuild<T> {
     /// The faces of a build that left the cap unexhausted and set no flag or
     /// inferred count, and the arrangement work it charged.
-    Charged(Option<Arc<Vec<SketchArrangementFace>>>, usize),
+    Charged(Option<Arc<Vec<T>>>, usize),
     /// The faces of a build that began with the cap exhausted and set no
     /// inferred count, and the flags it set.
-    Exhausted(
-        Option<Arc<Vec<SketchArrangementFace>>>,
-        [bool; SEARCH_FLAGS],
-    ),
+    Exhausted(Option<Arc<Vec<T>>>, [bool; SEARCH_FLAGS]),
 }
 
-/// One cached atomic-region build sharing exact work-charging parity with
-/// [`ArrangementBuild`].
-#[derive(Clone)]
-enum AtomicBuild {
-    Charged(Option<Arc<Vec<AtomicSketchRegion>>>, usize),
-    Exhausted(Option<Arc<Vec<AtomicSketchRegion>>>, [bool; SEARCH_FLAGS]),
+impl<T> Clone for ArrangementBuild<T> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Charged(faces, charged) => Self::Charged(faces.clone(), *charged),
+            Self::Exhausted(faces, set) => Self::Exhausted(faces.clone(), *set),
+        }
+    }
+}
+
+impl<T> ArrangementBuild<T> {
+    fn into_faces(self) -> Option<Arc<Vec<T>>> {
+        match self {
+            Self::Charged(faces, _) | Self::Exhausted(faces, _) => faces,
+        }
+    }
+}
+
+/// Keep `build` for `key`. A build of an exhausted cap states less, so it
+/// does not replace a charged one.
+fn keep_build<T, S: std::hash::BuildHasher>(
+    builds: &RwLock<HashMap<ArrangementKey, ArrangementBuild<T>, S>>,
+    key: ArrangementKey,
+    build: ArrangementBuild<T>,
+) {
+    let mut builds = builds.write().unwrap_or_else(PoisonError::into_inner);
+    if matches!(build, ArrangementBuild::Charged(..))
+        || !matches!(builds.get(&key), Some(ArrangementBuild::Charged(..)))
+    {
+        builds.insert(key, build);
+    }
 }
 
 /// The number of flags a search sets for the open selection.
@@ -180,7 +208,7 @@ struct SharedArrangements {
     sketches: std::ops::Range<usize>,
     /// The address and length of the borrowed entity slice.
     entities: (usize, usize),
-    built: RwLock<HashMap<ArrangementKey, ArrangementBuild>>,
+    built: RwLock<HashMap<ArrangementKey, ArrangementBuild<SketchArrangementFace>>>,
     /// The endpoint scale of the borrowed entities, once a profile loop
     /// needs it.
     scale: OnceLock<f64>,
@@ -194,8 +222,8 @@ struct SharedArrangements {
     >,
     /// The profile layout of each key that a region test read.
     layouts: RwLock<HashMap<ArrangementKey, ProfileLayoutBuild>>,
-    /// The atomic sketch regions of each key, with work-charging parity.
-    atomic_regions: RwLock<FastMap<ArrangementKey, AtomicBuild>>,
+    /// The atomic sketch regions of each key.
+    atomic_regions: RwLock<FastMap<ArrangementKey, ArrangementBuild<AtomicSketchRegion>>>,
     /// Per-key single-flight locks for atomic arrangement computation.
     atomic_locks: std::sync::Mutex<FastMap<ArrangementKey, Arc<std::sync::Mutex<()>>>>,
     /// Cached carrier-refined region sample points per `(sketch, entities, tol)`.
@@ -338,7 +366,9 @@ pub(super) struct ProfileForks {
     arrangement: Arc<AtomicWorkPool>,
     crossing: Arc<AtomicWorkPool>,
     limits: [usize; 2],
+    isolated_limit: usize,
     exhausted: [bool; 2],
+    paid_builds: PaidBuilds,
 }
 
 pub(super) struct SelectionWork {
@@ -346,14 +376,18 @@ pub(super) struct SelectionWork {
     counts: [usize; 24],
     arrangement: usize,
     crossing: usize,
+    /// The builds that `arrangement` counts, with the work of each.
+    paid_builds: Vec<((ArrangementMode, ArrangementKey), usize)>,
 }
 
 impl ProfileForks {
     pub(super) fn local(&self) -> ProfileGeometryWork {
         let local = ProfileGeometryWork {
+            isolated_limit: self.isolated_limit,
             shared_arrangements: RefCell::new(Some(Arc::clone(&self.shared))),
             arrangement: WorkBudget::drawing_from(&self.arrangement, self.limits[0]),
             crossing_run_matches: WorkBudget::drawing_from(&self.crossing, self.limits[1]),
+            paid_builds: RefCell::new(self.paid_builds.clone()),
             ..ProfileGeometryWork::new()
         };
         if self.exhausted[0] {
@@ -380,10 +414,12 @@ impl ProfileGeometryWork {
             arrangement: Arc::new(AtomicWorkPool::new(limits[0], workers)),
             crossing: Arc::new(AtomicWorkPool::new(limits[1], workers)),
             limits,
+            isolated_limit: self.isolated_limit,
             exhausted: [
                 self.arrangement.exhausted(),
                 self.crossing_run_matches.exhausted(),
             ],
+            paid_builds: self.paid_builds.borrow().clone(),
         })
     }
 
@@ -429,15 +465,32 @@ impl ProfileGeometryWork {
             counts: self.counters().map(Cell::get),
             arrangement: self.arrangement.consumed(),
             crossing: self.crossing_run_matches.consumed(),
+            paid_builds: self
+                .paid_builds
+                .borrow()
+                .iter()
+                .filter(|(build, _)| !forks.paid_builds.contains_key(build))
+                .map(|(build, charged)| (*build, *charged))
+                .collect(),
         })
     }
 
+    /// Add the work of a forked selection. A build that an earlier selection
+    /// has charged is not charged again.
     pub(super) fn merge(&self, work: &SelectionWork) {
         if let Some(limit) = work.join_envelope_limit {
             self.note_join_envelope_capped(limit);
         }
-        if work.arrangement > 0 {
-            self.arrangement.charge_by(work.arrangement);
+        let mut paid_builds = self.paid_builds.borrow_mut();
+        let repeated: usize = work
+            .paid_builds
+            .iter()
+            .filter(|(build, charged)| paid_builds.insert(*build, *charged).is_some())
+            .map(|(_, charged)| charged)
+            .sum();
+        let arrangement = work.arrangement - repeated;
+        if arrangement > 0 {
+            self.arrangement.charge_by(arrangement);
         }
         if work.crossing > 0 {
             self.crossing_run_matches.charge_by(work.crossing);
@@ -458,15 +511,47 @@ impl ProfileGeometryWork {
     /// Creates a fresh work tracker with isolated flags and budgets while
     /// reusing the caller's shared sketch arrangement cache.
     pub(crate) fn with_isolated_flags(&self) -> Self {
-        let work = Self::new();
+        let mut work = Self::with_arrangement_work(self.isolated_limit);
+        work.isolated_limit = self.isolated_limit;
         work.shared_arrangements
             .borrow_mut()
             .clone_from(&self.shared_arrangements.borrow());
         work
     }
 
+    /// Note for the open selection each search that `other`, a tracker with a
+    /// budget of its own, skipped at a work cap.
+    pub(super) fn note_skips_of(&self, other: &Self) {
+        for (flag, skipped) in [
+            (&self.arrangement_skipped, &other.arrangement_skipped),
+            (&self.crossing_run_skipped, &other.crossing_run_skipped),
+            (&self.densification_skipped, &other.densification_skipped),
+        ] {
+            flag.set(flag.get() || skipped.get());
+        }
+    }
+
+    /// Whether the open selection skipped a search at a work cap.
+    pub(super) fn skipped(&self) -> bool {
+        self.arrangement_skipped.get()
+            || self.crossing_run_skipped.get()
+            || self.densification_skipped.get()
+    }
+
+    /// Charge walks over `curves` curves to the arrangement cap. `None` is a
+    /// number that overflows. A refusal notes that the open selection skipped
+    /// a search.
+    pub(super) fn charge_walks(&self, curves: Option<usize>) -> bool {
+        let charged = curves.is_some_and(|curves| self.arrangement.charge_by(curves));
+        if !charged {
+            self.arrangement_skipped.set(true);
+        }
+        charged
+    }
+
     pub(crate) fn with_arrangement_work(limit: usize) -> Self {
         Self {
+            isolated_limit: MAX_ARRANGEMENT_WALK_WORK,
             join_envelope_limit: Cell::new(None),
             arrangement: WorkBudget::new(limit),
             member_faces: std::cell::RefCell::new(None),
@@ -517,6 +602,7 @@ impl ProfileGeometryWork {
             sampled_regions: RefCell::new(Vec::new()),
             arrangement_reuse: RefCell::new(None),
             shared_arrangements: RefCell::new(None),
+            paid_builds: RefCell::default(),
         }
     }
 
@@ -580,11 +666,7 @@ impl ProfileGeometryWork {
         ) = (self.shared_arrangements.borrow_mut().as_mut(), reuse)
         {
             if shared.holds(key) {
-                shared
-                    .built
-                    .write()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(key, built);
+                keep_build(&shared.built, key, built);
             }
         }
         result
@@ -592,10 +674,7 @@ impl ProfileGeometryWork {
 
     /// Run `run` with the arrangement builds that
     /// [`Self::reusing_arrangement`] shares across its calls for sketches of
-    /// `sketches` over `entities`. Each later call charges the work and
-    /// takes the faces of the first build as a call inside one shared build
-    /// does, so every lookup charges, sets, and returns what its own build
-    /// would.
+    /// `sketches` over `entities`.
     pub(crate) fn sharing_arrangements<T>(
         &self,
         sketches: &[crate::design::sketches::Sketch],
@@ -619,7 +698,9 @@ impl ProfileGeometryWork {
                 refined_locks: std::sync::Mutex::default(),
                 trimmed: TrimmedSketchCache::new(),
             })));
+        let outer_paid = self.paid_builds.take();
         let result = run();
+        self.paid_builds.replace(outer_paid);
         self.shared_arrangements.replace(outer);
         result
     }
@@ -845,13 +926,7 @@ impl ProfileGeometryWork {
 
     /// The faces `build` makes for `key`. Inside a
     /// [`Self::reusing_arrangement`] call for `key`, a later call takes the
-    /// faces of an earlier build and charges the arrangement work that build
-    /// charged. It does so only when that build left the cap unexhausted and
-    /// set no flag or inferred count, and when the cap is unexhausted and
-    /// holds that work. A later call also takes the faces of an earlier build
-    /// that began with the cap exhausted and set no inferred count, and sets
-    /// the flags that build set. Each build then charges, sets, and returns
-    /// the same.
+    /// faces of an earlier build that [`Self::takes_build`].
     fn arrangement_faces(
         &self,
         key: ArrangementKey,
@@ -866,22 +941,60 @@ impl ProfileGeometryWork {
         let Some(built) = scoped else {
             return Ok(build()?.map(Arc::new));
         };
-        match built {
-            Some(ArrangementBuild::Charged(faces, charged))
-                if !self.arrangement.exhausted()
-                    && self.arrangement.remaining() >= charged
-                    && (charged == 0 || self.arrangement.charge_by(charged)) =>
-            {
-                return Ok(faces);
-            }
-            Some(ArrangementBuild::Exhausted(faces, set)) if self.arrangement.exhausted() => {
-                for (flag, set) in self.flag_cells().into_iter().zip(set) {
-                    flag.set(flag.get() || set);
-                }
-                return Ok(faces);
-            }
-            Some(_) | None => {}
+        let build_key = (ArrangementMode::ProfileLoops, key);
+        if let Some(built) = built.filter(|built| self.takes_build(build_key, built)) {
+            return Ok(built.into_faces());
         }
+        self.run_build(build_key, build, |built| {
+            if let Some(reuse) = self.arrangement_reuse.borrow_mut().as_mut() {
+                reuse.built = Some(built);
+            }
+        })
+    }
+
+    /// Whether a call can take `built`, which another call made for `key`.
+    /// This work charges a build once, whichever thread ran it, so its total
+    /// does not depend on the timing of the threads. False when the cap does
+    /// not hold that work, or when the build is of an exhausted cap and this
+    /// cap is not exhausted.
+    fn takes_build<T>(
+        &self,
+        key: (ArrangementMode, ArrangementKey),
+        built: &ArrangementBuild<T>,
+    ) -> bool {
+        match built {
+            ArrangementBuild::Charged(_, charged) => {
+                if let Entry::Vacant(unpaid) = self.paid_builds.borrow_mut().entry(key) {
+                    if self.arrangement.exhausted()
+                        || self.arrangement.remaining() < *charged
+                        || (*charged > 0 && !self.arrangement.charge_by(*charged))
+                    {
+                        return false;
+                    }
+                    unpaid.insert(*charged);
+                }
+                true
+            }
+            ArrangementBuild::Exhausted(_, set) => {
+                if !self.arrangement.exhausted() {
+                    return false;
+                }
+                for (flag, set) in self.flag_cells().into_iter().zip(set) {
+                    flag.set(flag.get() || *set);
+                }
+                true
+            }
+        }
+    }
+
+    /// Run `build` for `key`, and give it to `keep` for later calls unless
+    /// its outcome holds for this call alone.
+    fn run_build<T>(
+        &self,
+        key: (ArrangementMode, ArrangementKey),
+        build: impl FnOnce() -> Result<Option<Vec<T>>, CodecError>,
+        keep: impl FnOnce(ArrangementBuild<T>),
+    ) -> Result<Option<Arc<Vec<T>>>, CodecError> {
         let exhausted = self.arrangement.exhausted();
         let flags = self.flag_cells();
         let outer_flags = flags.map(Cell::take);
@@ -897,13 +1010,12 @@ impl ProfileGeometryWork {
         }
         let faces = faces?.map(Arc::new);
         if reusable {
-            if let Some(reuse) = self.arrangement_reuse.borrow_mut().as_mut() {
-                reuse.built = Some(if exhausted {
-                    ArrangementBuild::Exhausted(faces.clone(), set)
-                } else {
-                    ArrangementBuild::Charged(faces.clone(), charged)
-                });
-            }
+            keep(if exhausted {
+                ArrangementBuild::Exhausted(faces.clone(), set)
+            } else {
+                self.paid_builds.borrow_mut().insert(key, charged);
+                ArrangementBuild::Charged(faces.clone(), charged)
+            });
         }
         Ok(faces)
     }
@@ -1449,6 +1561,25 @@ struct ArrangementFragment {
 }
 
 impl ArrangementFragment {
+    /// The fragment without the curves in `removed`. It keeps its curve and
+    /// traversal range when that curve stays; otherwise its first remaining
+    /// coincident curve takes its place. `None` when no curve remains.
+    fn without(&self, removed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>) -> Option<Self> {
+        let mut kept = std::iter::once(&self.curve)
+            .chain(&self.coincident)
+            .filter(|use_| !removed.contains(&use_.entity))
+            .cloned();
+        let curve = kept.next()?;
+        let range = self.range.filter(|_| curve == self.curve);
+        Some(Self {
+            crossing_join: self.crossing_join,
+            curve,
+            coincident: kept.collect(),
+            range,
+            joint_curves: self.joint_curves.clone(),
+        })
+    }
+
     /// Whether `member` names one of the fragment's curves with that curve's
     /// traversal direction.
     fn names(&self, member: &crate::design::sketches::SketchEntityUse) -> bool {
@@ -1617,10 +1748,9 @@ impl ArrangementRing {
             })
     }
 
-    /// The ring that remains when the curves in `unnamed` are removed from
-    /// every fragment. A fragment keeps its curve and traversal direction
-    /// when that curve is named; otherwise its first named coincident curve
-    /// takes its place. `None` when a fragment has no named curve.
+    /// The ring that remains when the curves in `later` are removed from every
+    /// fragment. A fragment with no other curve leaves the ring. `None` when
+    /// no fragment remains.
     fn without_later(
         &self,
         later: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -1628,24 +1758,11 @@ impl ArrangementRing {
         if later.is_empty() || !self.curves().any(|entity| later.contains(entity)) {
             return Some(std::borrow::Cow::Borrowed(self));
         }
-        let mut fragments = Vec::with_capacity(self.fragments.len());
-        for fragment in &self.fragments {
-            let mut kept = std::iter::once(&fragment.curve)
-                .chain(&fragment.coincident)
-                .filter(|use_| !later.contains(&use_.entity))
-                .cloned();
-            let Some(curve) = kept.next() else {
-                continue;
-            };
-            let range = fragment.range.filter(|_| curve == fragment.curve);
-            fragments.push(ArrangementFragment {
-                crossing_join: fragment.crossing_join,
-                curve,
-                coincident: kept.collect(),
-                range,
-                joint_curves: fragment.joint_curves.clone(),
-            });
-        }
+        let fragments: Vec<_> = self
+            .fragments
+            .iter()
+            .filter_map(|fragment| fragment.without(later))
+            .collect();
         (!fragments.is_empty()).then(|| {
             std::borrow::Cow::Owned(Self {
                 boundary: self.boundary.clone(),
@@ -1669,6 +1786,8 @@ impl ArrangementRing {
         }
     }
 
+    /// The ring that remains when the curves in `unnamed` are removed from
+    /// every fragment. `None` when a fragment has no named curve.
     fn without_unnamed(
         &self,
         unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -1676,22 +1795,11 @@ impl ArrangementRing {
         if unnamed.is_empty() || !self.curves().any(|entity| unnamed.contains(entity)) {
             return Some(std::borrow::Cow::Borrowed(self));
         }
-        let mut fragments = Vec::with_capacity(self.fragments.len());
-        for fragment in &self.fragments {
-            let mut named = std::iter::once(&fragment.curve)
-                .chain(&fragment.coincident)
-                .filter(|use_| !unnamed.contains(&use_.entity))
-                .cloned();
-            let curve = named.next()?;
-            let range = fragment.range.filter(|_| curve == fragment.curve);
-            fragments.push(ArrangementFragment {
-                crossing_join: fragment.crossing_join,
-                curve,
-                coincident: named.collect(),
-                range,
-                joint_curves: fragment.joint_curves.clone(),
-            });
-        }
+        let fragments = self
+            .fragments
+            .iter()
+            .map(|fragment| fragment.without(unnamed))
+            .collect::<Option<Vec<_>>>()?;
         Some(std::borrow::Cow::Owned(Self {
             boundary: self.boundary.clone(),
             fragments,
@@ -2207,6 +2315,7 @@ pub(super) fn arrangement_regions_matching_member_rings(
         MemberRings {
             uses: rings,
             counted: None,
+            every_ring_counted: false,
             later: &HashSet::new(),
         },
         unnamed,
@@ -2248,9 +2357,42 @@ pub(super) fn arrangement_regions_matching_counted_rings(
         MemberRings {
             uses: &uses,
             counted: Some(rings),
+            every_ring_counted: false,
             later,
         },
         unnamed,
+        tolerance,
+        work,
+        ctx,
+    )
+}
+
+/// The regions that counted member rings select in the arrangement of `own`,
+/// the curves of the rings themselves. Every member names its piece of the
+/// partition of its ring.
+pub(super) fn arrangement_regions_of_own_rings(
+    sketch: &crate::design::sketches::Sketch,
+    own: &[crate::design::sketches::SketchEntity],
+    rings: &CountedMemberRings,
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<MemberRingRegions>, CodecError> {
+    let uses = rings
+        .iter()
+        .map(|ring| ring.iter().map(|(use_, _)| use_.clone()).collect())
+        .collect::<Vec<Vec<_>>>();
+    let none = HashSet::new();
+    member_ring_regions(
+        sketch,
+        own,
+        MemberRings {
+            uses: &uses,
+            counted: Some(rings),
+            every_ring_counted: true,
+            later: &none,
+        },
+        &none,
         tolerance,
         work,
         ctx,
@@ -2600,6 +2742,7 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
         MemberRings {
             uses: &uses,
             counted: Some(rings),
+            every_ring_counted: false,
             later: &HashSet::new(),
         },
         &HashSet::new(),
@@ -2624,6 +2767,7 @@ fn member_ring_regions(
     MemberRings {
         uses: rings,
         counted,
+        every_ring_counted,
         later,
     }: MemberRings<'_>,
     unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -2665,6 +2809,7 @@ fn member_ring_regions(
     let rings = MemberRings {
         uses: rings,
         counted,
+        every_ring_counted,
         later,
     };
     if let Some(selected) = match_member_rings(
@@ -2772,6 +2917,7 @@ fn match_member_rings(
     MemberRings {
         uses: rings,
         counted,
+        every_ring_counted,
         later,
     }: MemberRings<'_>,
     unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -2874,7 +3020,10 @@ fn match_member_rings(
                 if !ring_matched {
                     continue;
                 }
-                if *joined || (counted.is_some() && ring.shared_fragments() != 0) {
+                if *joined
+                    || every_ring_counted
+                    || (counted.is_some() && ring.shared_fragments() != 0)
+                {
                     let program = geometric!(counted.and_then(|counted| counted.get(ring_index)));
                     let mut holds = counted_incidence::ring_holds(
                         ring, program, entities, tolerance, work, ctx,
@@ -2982,6 +3131,9 @@ type CountedMemberRings = [Vec<(crate::design::sketches::SketchEntityUse, [u32; 
 struct MemberRings<'a> {
     uses: &'a [Vec<crate::design::sketches::SketchEntityUse>],
     counted: Option<&'a CountedMemberRings>,
+    /// Whether each ring must hold the counted pieces of its members, also a
+    /// ring that matches a face ring by its curves alone.
+    every_ring_counted: bool,
     later: &'a HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
 }
 
@@ -3150,7 +3302,7 @@ fn bounds_meet(left: [Point2; 2], right: [Point2; 2], tolerance: f64) -> bool {
         && right[0].v <= left[1].v + tolerance
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum ArrangementMode {
     ProfileLoops,
     AllCurves,
@@ -3257,7 +3409,7 @@ pub(super) struct AtomicSketchRegion {
 
 /// The bounded faces of the arrangement of every non-construction curve of
 /// `sketch`, profiled or not, split at every crossing, cached on
-/// [`SharedArrangements`] with exact work-charging parity.
+/// [`SharedArrangements`].
 pub(super) fn atomic_sketch_regions_cached(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -3272,34 +3424,19 @@ pub(super) fn atomic_sketch_regions_cached(
         .as_ref()
         .filter(|shared| shared.holds(key))
         .cloned();
-    let lookup_atomic =
-        |shared: &SharedArrangements| -> Option<Option<Arc<Vec<AtomicSketchRegion>>>> {
-            let hit = shared
-                .atomic_regions
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(&key)
-                .cloned();
-            match hit {
-                Some(AtomicBuild::Charged(regions, charged))
-                    if !work.arrangement.exhausted()
-                        && work.arrangement.remaining() >= charged
-                        && (charged == 0 || work.arrangement.charge_by(charged)) =>
-                {
-                    Some(regions)
-                }
-                Some(AtomicBuild::Exhausted(regions, set)) if work.arrangement.exhausted() => {
-                    for (flag, set) in work.flag_cells().into_iter().zip(set) {
-                        flag.set(flag.get() || set);
-                    }
-                    Some(regions)
-                }
-                Some(_) | None => None,
-            }
-        };
+    let build_key = (ArrangementMode::AllCurves, key);
+    let lookup_atomic = |shared: &SharedArrangements| {
+        let hit = shared
+            .atomic_regions
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .cloned();
+        hit.filter(|built| work.takes_build(build_key, built))
+    };
     if let Some(shared) = &shared {
-        if let Some(regions) = lookup_atomic(shared) {
-            return Ok(regions);
+        if let Some(built) = lookup_atomic(shared) {
+            return Ok(built.into_faces());
         }
     }
     let flight = shared.as_ref().map(|shared| {
@@ -3316,16 +3453,11 @@ pub(super) fn atomic_sketch_regions_cached(
         .as_ref()
         .map(|lock| lock.lock().unwrap_or_else(PoisonError::into_inner));
     if let Some(shared) = &shared {
-        if let Some(regions) = lookup_atomic(shared) {
-            return Ok(regions);
+        if let Some(built) = lookup_atomic(shared) {
+            return Ok(built.into_faces());
         }
     }
-    let exhausted = work.arrangement.exhausted();
-    let flags = work.flag_cells();
-    let outer_flags = flags.map(Cell::take);
-    let inferred = work.inferred_counts();
-    let consumed = work.arrangement.consumed();
-    let built = (|| -> Result<Option<Vec<AtomicSketchRegion>>, CodecError> {
+    let build = || {
         let Some(nodes) = arrangement_intersection_nodes(sketch, entities, false, tolerance, work)
         else {
             return Ok(None);
@@ -3351,30 +3483,12 @@ pub(super) fn atomic_sketch_regions_cached(
                 })
                 .collect(),
         ))
-    })();
-    let set = flags.map(Cell::get);
-    let reusable = work.inferred_counts() == inferred
-        && (exhausted || !(work.arrangement.exhausted() || set.contains(&true)));
-    let charged = work.arrangement.consumed() - consumed;
-    for (flag, outer) in flags.iter().zip(outer_flags) {
-        flag.set(flag.get() || outer);
-    }
-    let regions = built?.map(Arc::new);
-    if reusable {
+    };
+    work.run_build(build_key, build, |built| {
         if let Some(shared) = shared {
-            let entry = if exhausted {
-                AtomicBuild::Exhausted(regions.clone(), set)
-            } else {
-                AtomicBuild::Charged(regions.clone(), charged)
-            };
-            shared
-                .atomic_regions
-                .write()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(key, entry);
+            keep_build(&shared.atomic_regions, key, built);
         }
-    }
-    Ok(regions)
+    })
 }
 
 /// The bounded faces of the arrangement of every non-construction curve of
@@ -6233,7 +6347,7 @@ fn analytic_segment_for_entity(
     }
 }
 
-fn sketch_geometry_parameter_range(
+pub(super) fn sketch_geometry_parameter_range(
     geometry: &crate::design::sketches::SketchGeometry,
 ) -> Option<[f64; 2]> {
     match geometry {
@@ -8428,9 +8542,9 @@ fn historical_owned_faces(
     let mut faces = Vec::new();
     match kind {
         AsmHistoricalEntityKind::Body => {
-            let regions = historical_relation_members(&topology.body_regions, local_id)?;
+            let regions = sole_relation_members(&topology.body_regions, local_id)?;
             for region in regions {
-                let shells = historical_relation_members(&topology.region_shells, *region)?;
+                let shells = sole_relation_members(&topology.region_shells, *region)?;
                 for shell in shells {
                     if !append_historical_shell_faces(*shell, topology, &mut faces) {
                         return None;
@@ -8439,7 +8553,7 @@ fn historical_owned_faces(
             }
         }
         AsmHistoricalEntityKind::Region => {
-            let shells = historical_relation_members(&topology.region_shells, local_id)?;
+            let shells = sole_relation_members(&topology.region_shells, local_id)?;
             for shell in shells {
                 if !append_historical_shell_faces(*shell, topology, &mut faces) {
                     return None;
@@ -8458,23 +8572,12 @@ fn historical_owned_faces(
     (!faces.is_empty()).then_some(faces)
 }
 
-fn historical_relation_members(
-    relations: &[crate::history_records::AsmHistoricalRelation],
-    owner: i64,
-) -> Option<&[i64]> {
-    let mut matches = relations
-        .iter()
-        .filter(|relation| relation.owner_ref == owner);
-    let members = &matches.next()?.member_refs;
-    matches.next().is_none().then_some(members)
-}
-
 fn append_historical_shell_faces(
     shell: i64,
     topology: &crate::history_records::AsmHistoricalTopology,
     faces: &mut Vec<i64>,
 ) -> bool {
-    let Some(members) = historical_relation_members(&topology.shell_faces, shell) else {
+    let Some(members) = sole_relation_members(&topology.shell_faces, shell) else {
         return false;
     };
     for face in members {
@@ -8694,7 +8797,7 @@ pub(super) fn closed_sketch_profiles<'a>(
                 let adjacent = (adjacent_u, adjacent_v);
                 for candidate in endpoint_cells.get(&adjacent).into_iter().flatten() {
                     if sketch_endpoints_close(point, endpoints[*candidate], linear_tolerance) {
-                        union_endpoint_nodes(&mut parents, endpoint, *candidate);
+                        disjoint_set::union(&mut parents, endpoint, *candidate);
                     }
                 }
             }
@@ -8704,12 +8807,12 @@ pub(super) fn closed_sketch_profiles<'a>(
     let mut edge_nodes = Vec::new();
     for edge in 0..edges.len() {
         let nodes = [
-            endpoint_root(&mut parents, edge * 2),
-            endpoint_root(&mut parents, edge * 2 + 1),
+            disjoint_set::root(&mut parents, edge * 2),
+            disjoint_set::root(&mut parents, edge * 2 + 1),
         ];
         edge_nodes.push(nodes);
     }
-    let mut adjacency = HashMap::<usize, Vec<usize>>::new();
+    let mut adjacency = HashMap::<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>::default();
     for (edge, [start, end]) in edge_nodes.iter().copied().enumerate() {
         adjacency.entry(start).or_default().push(edge);
         adjacency.entry(end).or_default().push(edge);
@@ -8731,7 +8834,7 @@ pub(super) fn closed_sketch_profiles<'a>(
         let mut component = Vec::new();
         let mut pending = Vec::new();
         pending.push(first_edge);
-        let mut component_seen = HashSet::new();
+        let mut component_seen = HashSet::<_, cadmpeg_ir::index::FastBuildHasher>::default();
         while let Some(edge) = pending.pop() {
             if !component_seen.insert(edge) {
                 continue;
@@ -8828,7 +8931,8 @@ pub(super) fn closed_sketch_profiles<'a>(
                 }
                 pruned = deduped;
                 loop {
-                    let mut deg = HashMap::<usize, usize>::new();
+                    let mut deg =
+                        HashMap::<usize, usize, cadmpeg_ir::index::FastBuildHasher>::default();
                     for &edge in &pruned {
                         for node in edge_nodes[edge] {
                             *deg.entry(node).or_insert(0) += 1;
@@ -9001,7 +9105,8 @@ fn retain_profile_cycle_edges(
     node_count: usize,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
-    let mut adjacency = HashMap::<usize, Vec<(usize, usize)>>::new();
+    let mut adjacency =
+        HashMap::<usize, Vec<(usize, usize)>, cadmpeg_ir::index::FastBuildHasher>::default();
     for &edge in component.iter() {
         let [start, end] = edge_nodes[edge];
         adjacency.entry(start).or_default().push((end, edge));
@@ -9009,8 +9114,8 @@ fn retain_profile_cycle_edges(
     }
     let mut discovery = ctx.alloc_filled(node_count, None, "f3d profile discovery order")?;
     let mut low = ctx.alloc_filled(node_count, 0usize, "f3d profile low links")?;
-    let mut parents = HashMap::new();
-    let mut bridges = HashSet::new();
+    let mut parents = HashMap::<_, _, cadmpeg_ir::index::FastBuildHasher>::default();
+    let mut bridges = HashSet::<_, cadmpeg_ir::index::FastBuildHasher>::default();
     let mut ordinal = 0usize;
     for &edge in component.iter() {
         let root = edge_nodes[edge][0];
@@ -9138,11 +9243,11 @@ fn branched_line_profiles(
     edge_nodes: &[[usize; 2]],
     linear_tolerance: f64,
 ) -> Vec<Vec<crate::design::sketches::SketchEntityUse>> {
-    let mut component_set = HashSet::new();
+    let mut component_set = HashSet::<_, cadmpeg_ir::index::FastBuildHasher>::default();
     for edge in component.iter().copied() {
         component_set.insert(edge);
     }
-    let mut outgoing = HashMap::<usize, Vec<usize>>::new();
+    let mut outgoing = HashMap::<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>::default();
     for edge in &component_set {
         outgoing
             .entry(edge_nodes[*edge][0])
@@ -9157,7 +9262,7 @@ fn branched_line_profiles(
         order_outgoing_half_edges(half_edges, edges);
     }
 
-    let mut next = HashMap::new();
+    let mut next = HashMap::<_, _, cadmpeg_ir::index::FastBuildHasher>::default();
     for around in outgoing.values() {
         for (&previous, &twin) in around.iter().zip(around.iter().cycle().skip(1)) {
             next.insert(twin ^ 1, previous);
@@ -9165,7 +9270,7 @@ fn branched_line_profiles(
     }
 
     let mut profiles = Vec::new();
-    let mut visited = HashSet::new();
+    let mut visited = HashSet::<_, cadmpeg_ir::index::FastBuildHasher>::default();
     let mut starts = Vec::new();
     for edge in &component_set {
         starts.push(edge * 2);
@@ -9241,7 +9346,7 @@ fn tangent_nested_line_profile(
     component: &[usize],
     edges: &[(&crate::design::sketches::SketchEntity, [Point2; 2])],
     edge_nodes: &[[usize; 2]],
-    adjacency: &HashMap<usize, Vec<usize>>,
+    adjacency: &HashMap<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
     tolerance: f64,
 ) -> Option<Vec<crate::design::sketches::SketchEntityUse>> {
     let mut junction = None;
@@ -9485,21 +9590,6 @@ pub(super) fn sketch_entity_endpoints(
 
 fn sketch_endpoints_close(first: Point2, second: Point2, tolerance: f64) -> bool {
     (first.u - second.u).hypot(first.v - second.v) <= tolerance
-}
-
-fn endpoint_root(parents: &mut [usize], node: usize) -> usize {
-    if parents[node] != node {
-        parents[node] = endpoint_root(parents, parents[node]);
-    }
-    parents[node]
-}
-
-fn union_endpoint_nodes(parents: &mut [usize], first: usize, second: usize) {
-    let first = endpoint_root(parents, first);
-    let second = endpoint_root(parents, second);
-    if first != second {
-        parents[second] = first;
-    }
 }
 
 #[cfg(test)]

@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, NormalSide, SheetMetalKind};
 use cadmpeg_ir::design::options::NativeOption;
 
+use crate::test_support::decode;
+use crate::test_support::square;
 use crate::test_support::{
-    break_stream, extent_document_with_streams, variable_table, Member2d, ProfileFrame, Slot, Slots,
+    break_stream, extent_document_with_streams, variable_table, ProfileFrame, Slot, Slots,
 };
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
@@ -23,12 +22,6 @@ const XY: ProfileFrame = ProfileFrame {
     x_axis: [1.0, 0.0, 0.0],
 };
 
-fn decode(bytes: Vec<u8>) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
-}
-
 fn codes(result: &DecodeResult) -> Vec<String> {
     result
         .report()
@@ -36,15 +29,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .iter()
         .map(|loss| loss.code.local_code().to_owned())
         .collect()
-}
-
-fn square() -> Vec<Member2d> {
-    vec![
-        Member2d::Line([0.0, 0.0, 0.01, 0.0]),
-        Member2d::Line([0.01, 0.0, 0.01, 0.01]),
-        Member2d::Line([0.01, 0.01, 0.0, 0.01]),
-        Member2d::Line([0.0, 0.01, 0.0, 0.0]),
-    ]
 }
 
 /// The records of a sheet-metal document: thickness 2 mm, bend radius 3 mm,

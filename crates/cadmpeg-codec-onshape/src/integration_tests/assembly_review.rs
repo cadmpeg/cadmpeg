@@ -1,30 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assembly placement, reference, and bounded-work regressions.
-use crate::test_support::{assembly::*, read_bytes, Charge, Report};
+use crate::test_support::{assembly::*, Charge, Report};
 use cadmpeg_core::json;
 use cadmpeg_ir::design::ops::shared::{Alignment, JointConnector};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
-use std::path::Path;
 
-fn decode(bytes: &[u8]) -> (crate::reader::Model, Report) {
-    let mut report = Report::default();
-    let model = read_bytes(Path::new("synthetic.onshape-bundle"), bytes, &mut report).unwrap();
-    let validation = cadmpeg_ir::validate::validate_neutral(&model.ir).unwrap();
-    assert!(
-        !validation
-            .findings
-            .iter()
-            .any(|finding| finding.severity == cadmpeg_ir::report::Severity::Error),
-        "{:?}",
-        validation.findings
-    );
-    (model, report)
-}
-fn read(definition: Value) -> (crate::reader::Model, Report) {
-    decode(&bundle(definition))
-}
 fn occurrence<'a>(model: &'a crate::reader::Model, name: &str) -> &'a Occurrence {
     model
         .ir
@@ -568,21 +550,6 @@ fn repeated_bad_mates_have_bounded_work_and_aggregated_diagnostics() {
         .any(|loss| loss.detail.contains("work exceeds the row limit")));
 }
 
-fn names_from_step<'a>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'a>,
-    view: cadmpeg_core::decode::View<'a>,
-) -> Result<cadmpeg_ir::codec::Decoded, cadmpeg_core::CodecError> {
-    use cadmpeg_ir::codec::CodecBackend;
-    let mut decoded = cadmpeg_codec_step::StepCodec::default().decode_impl(
-        ctx,
-        cadmpeg_ir::codec::Codec::native_token(&cadmpeg_codec_step::StepCodec::default()),
-        view,
-    )?;
-    for (body, name) in decoded.ir.geometry.bodies.iter_mut().zip(["left", "right"]) {
-        body.name = Some(name.into());
-    }
-    Ok(decoded)
-}
 fn unnamed_step<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'a>,
     view: cadmpeg_core::decode::View<'a>,

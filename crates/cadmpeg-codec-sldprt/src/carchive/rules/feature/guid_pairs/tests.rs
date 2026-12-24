@@ -1,8 +1,8 @@
 //! Byte-level tests of an in-place mark record's GUID pairs.
 
 use super::pairs_end;
-use crate::test_support::carchive::{declaration, put_u32, reader_over};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::{declaration, put_u32};
 
 /// The lists word `pairs`, that many identifiers each with a two-character GUID, `zeros` zero
 /// bytes and a declared object; returns the bytes and the offset of the object.
@@ -20,10 +20,7 @@ fn pairs(pairs: u32, zeros: usize) -> (Vec<u8>, usize) {
 }
 
 fn end_of(bytes: &[u8]) -> Option<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    pairs_end(&reader_over(&ctx, bytes), 0)
+    read_with(bytes, None, |reader| pairs_end(reader, 0))
 }
 
 #[test]

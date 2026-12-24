@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
 use cadmpeg_ir::math::Point3;
 
+use super::linked;
 use crate::records::primary::Node;
 use crate::records::PrimaryRecords;
 
@@ -150,21 +151,6 @@ fn curve(polyline: &Node<'_>, nodes: &BTreeMap<u32, Node<'_>>) -> Result<Polylin
         reversed,
         geometry,
     })
-}
-
-/// Resolves a pointer field to a node of `kind`.
-fn linked<'a>(
-    nodes: &BTreeMap<u32, Node<'a>>,
-    pointer: Option<u32>,
-    kind: u16,
-    cause: &'static str,
-) -> Result<Node<'a>, &'static str> {
-    let node = pointer
-        .and_then(|index| nodes.get(&index).copied())
-        .ok_or(cause)?;
-    (node.kind() == kind)
-        .then_some(node)
-        .ok_or("names a node of another kind")
 }
 
 #[cfg(test)]

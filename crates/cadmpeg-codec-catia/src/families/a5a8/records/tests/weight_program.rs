@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// The weights of a program that must decode, whether they are inferred, and the read cursor.
+#[track_caller]
+fn read_weights(bytes: &[u8], rows: usize, columns: usize, end: usize) -> (Vec<f64>, bool, usize) {
+    let mut at = 0;
+    let weights = super::super::a5_weights(bytes, &mut at, rows, columns, end)
+        .expect("decode the weight program");
+    let values = weights
+        .values
+        .into_iter()
+        .map(cadmpeg_ir::scalar::NonZeroReal::get)
+        .collect();
+    (values, weights.inferred, at)
+}
+
 #[test]
 fn rational_rows_combine_partial_mirrors_leading_repeats_and_row_copies() {
     let mut bytes = vec![0x05, 0x05, 0x00, 0x02, 0x00];
@@ -15,15 +29,8 @@ fn rational_rows_combine_partial_mirrors_leading_repeats_and_row_copies() {
     );
     let program_end = bytes.len();
     bytes.extend([0xaa, 0xbb]);
-    let mut at = 0;
-    let weights = super::super::a5_weights(&bytes, &mut at, 3, 8, bytes.len())
-        .expect("bounded rational row program");
+    let (values, inferred, at) = read_weights(&bytes, 3, 8, bytes.len());
     assert_eq!(at, program_end);
-    let values = weights
-        .values
-        .into_iter()
-        .map(cadmpeg_ir::scalar::NonZeroReal::get)
-        .collect::<Vec<_>>();
     assert_eq!(
         values,
         vec![
@@ -31,7 +38,7 @@ fn rational_rows_combine_partial_mirrors_leading_repeats_and_row_copies() {
             1.2, 0.6, 0.95, 1.05, 1.4, 1.2, 0.8,
         ]
     );
-    assert!(!weights.inferred);
+    assert!(!inferred);
 }
 
 #[test]
@@ -39,16 +46,9 @@ fn rational_rows_decode_literal_zero_command_and_row_copies() {
     let mut bytes = vec![0x00];
     bytes.extend([1.0, 0.8, 1.2, 0.9, 1.1, 1.0].into_iter().flat_map(le_f64));
     bytes.push(0x02);
-    let mut at = 0;
-    let weights = super::super::a5_weights(&bytes, &mut at, 2, 6, bytes.len())
-        .expect("literal zero row and copy");
+    let (values, inferred, at) = read_weights(&bytes, 2, 6, bytes.len());
     assert_eq!(at, bytes.len());
-    assert!(!weights.inferred);
-    let values = weights
-        .values
-        .into_iter()
-        .map(cadmpeg_ir::scalar::NonZeroReal::get)
-        .collect::<Vec<_>>();
+    assert!(!inferred);
     assert_eq!(
         values,
         vec![1.0, 0.8, 1.2, 0.9, 1.1, 1.0, 1.0, 0.8, 1.2, 0.9, 1.1, 1.0]
@@ -61,17 +61,8 @@ fn rational_rows_retain_literal_middle_columns_and_unused_mirror_bits() {
         let mut bytes = vec![0x01];
         bytes.extend(mirror.to_le_bytes());
         bytes.extend([0.8, 1.2, 1.0].into_iter().flat_map(le_f64));
-        let mut at = 0;
-        let weights = super::super::a5_weights(&bytes, &mut at, 1, 5, bytes.len())
-            .expect("bounded rational row program");
-        assert_eq!(
-            weights
-                .values
-                .into_iter()
-                .map(cadmpeg_ir::scalar::NonZeroReal::get)
-                .collect::<Vec<_>>(),
-            vec![0.8, 1.2, 1.0, 1.2, 0.8]
-        );
+        let (values, _, at) = read_weights(&bytes, 1, 5, bytes.len());
+        assert_eq!(values, vec![0.8, 1.2, 1.0, 1.2, 0.8]);
         assert_eq!(at, bytes.len());
     }
 }
@@ -113,17 +104,8 @@ fn rational_rows_preserve_legacy_symmetric_modes_for_even_and_odd_widths() {
                 .copied()
                 .chain(seeds[..cols / 2].iter().rev().copied())
                 .collect::<Vec<_>>();
-            let mut at = 0;
-            let actual = super::super::a5_weights(&bytes, &mut at, 1, cols, bytes.len())
-                .expect("complete legacy symmetric row");
-            assert_eq!(
-                actual
-                    .values
-                    .into_iter()
-                    .map(cadmpeg_ir::scalar::NonZeroReal::get)
-                    .collect::<Vec<_>>(),
-                expected
-            );
+            let (actual, _, at) = read_weights(&bytes, 1, cols, bytes.len());
+            assert_eq!(actual, expected, "mode {mode}, width {columns}");
             assert_eq!(at, program_end, "mode {mode}, width {columns}");
             assert!(super::super::a5_weights(&bytes, &mut 0, 1, cols, program_end - 1).is_none());
         }
@@ -135,15 +117,9 @@ fn rational_rows_keep_legacy_mode_when_followed_by_a_copied_row() {
     let mut bytes = vec![0x01, 0x03, 0x00];
     bytes.extend([0.8, 1.2, 1.0].into_iter().flat_map(le_f64));
     bytes.push(0x02);
-    let mut at = 0;
-    let actual =
-        super::super::a5_weights(&bytes, &mut at, 2, 6, bytes.len()).expect("legacy row and copy");
+    let (actual, _, at) = read_weights(&bytes, 2, 6, bytes.len());
     assert_eq!(
-        actual
-            .values
-            .into_iter()
-            .map(cadmpeg_ir::scalar::NonZeroReal::get)
-            .collect::<Vec<_>>(),
+        actual,
         vec![0.8, 1.2, 1.0, 1.0, 1.2, 0.8, 0.8, 1.2, 1.0, 1.0, 1.2, 0.8]
     );
     assert_eq!(at, bytes.len());
@@ -208,6 +184,123 @@ fn established_weight_readings_emit_without_the_extended_assumption() {
         assert_eq!(surfaces.len(), 1);
         assert!(refusal.take_notes().is_empty());
     }
+}
+
+#[test]
+fn direct_positive_weight_grid_retains_each_weight_and_charges_the_grid_loss() {
+    // Low bytes sit outside row commands 0x00, 0x01, 0x02, and 0x05.
+    let weights = [0x11, 0x13, 0x17, 0x19].map(|tag| {
+        let mut bytes = 1.0f64.to_le_bytes();
+        bytes[0] = tag;
+        f64::from_le_bytes(bytes)
+    });
+    let bytes = rational_surface_with_weight_bytes(
+        &weights.into_iter().flat_map(le_f64).collect::<Vec<_>>(),
+    );
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let surfaces = super::super::a5_surfaces(&bytes, &mut refusal).expect("direct weight grid");
+    assert_eq!(surfaces.len(), 1);
+    assert_eq!(
+        surfaces[0]
+            .geometry
+            .pole_grid()
+            .weights()
+            .map(|rows| rows.concat()),
+        Some(weights.to_vec())
+    );
+    let code = crate::loss::CatiaLossCode::GeometrySurfaceWeightGridInferred
+        .note("")
+        .code;
+    let notes = refusal.take_notes();
+    assert!(notes.iter().any(|note| note.code == code));
+    assert_eq!(notes.len(), 1);
+
+    let mut prefixed = vec![0x00];
+    prefixed.extend(weights.into_iter().flat_map(le_f64));
+    let prefixed = rational_surface_with_weight_bytes(&prefixed);
+    let mut prefixed_refusal = crate::nurbs::LaneRefusals::new();
+    let prefixed_surfaces = super::super::a5_surfaces(&prefixed, &mut prefixed_refusal)
+        .expect("command-00 weight grid");
+    assert_eq!(
+        prefixed_surfaces[0]
+            .geometry
+            .pole_grid()
+            .weights()
+            .map(|rows| rows.concat()),
+        Some(weights.to_vec())
+    );
+    assert!(prefixed_refusal.take_notes().is_empty());
+}
+
+#[test]
+fn direct_nonpositive_weight_refuses_the_surface_without_a_loss() {
+    for bad in [0.0, -1.5] {
+        let mut weights = [1.25, bad, 1.5, 1.75]
+            .into_iter()
+            .flat_map(le_f64)
+            .collect::<Vec<_>>();
+        weights[0] = 0x11;
+        let bytes = rational_surface_with_weight_bytes(&weights);
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        assert!(super::super::a5_surfaces(&bytes, &mut refusal)
+            .expect("refused weight grid")
+            .is_empty());
+        assert!(refusal.take_notes().is_empty());
+    }
+}
+
+#[test]
+fn alternate_a8_terminal_suffix_charges_the_weight_grid_loss() {
+    let code = crate::loss::CatiaLossCode::GeometrySurfaceWeightGridInferred
+        .note("")
+        .code;
+    let plain = crate::test_support::test_a5a8::a8_inline_tail_surface_stream();
+    let mut plain_refusal = crate::nurbs::LaneRefusals::new();
+    let plain_surfaces =
+        super::super::a8_surfaces(&plain, &mut plain_refusal).expect("plain a8 tail");
+    assert_eq!(plain_surfaces.len(), 1);
+    assert!(plain_refusal
+        .take_notes()
+        .iter()
+        .all(|note| note.code != code));
+
+    let mut bytes = plain;
+    let suffix = bytes.len() - 6;
+    bytes[suffix..].copy_from_slice(&[0x01, 0x00, 0x01, 0x00, 0x07, 0x01]);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let surfaces = super::super::a8_surfaces(&bytes, &mut refusal).expect("alternate a8 terminal");
+    assert_eq!(surfaces.len(), 1);
+    let notes = refusal.take_notes();
+    assert_eq!(notes.iter().filter(|note| note.code == code).count(), 1);
+}
+
+#[test]
+fn alternate_terminal_suffix_charges_the_weight_grid_loss() {
+    let mut tail = a5_surface_tail();
+    let suffix = tail.len() - 6;
+    tail[suffix..].copy_from_slice(&[0x01, 0x00, 0x01, 0x00, 0x07, 0x01]);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let surfaces = super::super::a5_surfaces(&a5_surface_stream_with_tail(&tail), &mut refusal)
+        .expect("alternate terminal");
+    assert_eq!(surfaces.len(), 1);
+    assert!(surfaces[0].geometry.pole_grid().weights().is_none());
+    let code = crate::loss::CatiaLossCode::GeometrySurfaceWeightGridInferred
+        .note("")
+        .code;
+    let notes = refusal.take_notes();
+    assert!(notes.iter().any(|note| note.code == code));
+    assert_eq!(notes.len(), 1);
+}
+
+fn rational_surface_with_weight_bytes(weights: &[u8]) -> Vec<u8> {
+    let mut bytes = a5_surface_stream();
+    bytes[46] = 0x05;
+    let tail = bytes.split_off(143);
+    bytes.extend_from_slice(weights);
+    bytes.extend(tail);
+    let payload_len = u32::try_from(bytes.len() - 8).expect("surface frame fits u32");
+    bytes[3..7].copy_from_slice(&payload_len.to_le_bytes());
+    bytes
 }
 
 #[test]

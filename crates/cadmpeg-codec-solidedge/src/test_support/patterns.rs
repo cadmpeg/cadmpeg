@@ -67,6 +67,17 @@ pub(crate) struct PatternSpec<'a> {
     pub(crate) guid: bool,
 }
 
+/// Appends the 50-byte record that states the kind, counts and steps.
+pub(super) fn push_pattern_layout(object: &mut Vec<u8>, spec: &PatternSpec<'_>) {
+    let base = object.len();
+    object.resize(base + 50, 0);
+    object[base + 14..base + 18].copy_from_slice(&spec.kind.to_le_bytes());
+    object[base + 26..base + 30].copy_from_slice(&spec.counts[0].to_le_bytes());
+    object[base + 30..base + 34].copy_from_slice(&spec.counts[1].to_le_bytes());
+    object[base + 34..base + 42].copy_from_slice(&spec.steps[0].to_le_bytes());
+    object[base + 42..base + 50].copy_from_slice(&spec.steps[1].to_le_bytes());
+}
+
 /// The bytes after the frame of a `CLSID_JPattern2d` object that references
 /// `references` objects by triples.
 fn pattern_2d_body(spec: &PatternSpec<'_>) -> Vec<u8> {
@@ -80,13 +91,7 @@ fn pattern_2d_body(spec: &PatternSpec<'_>) -> Vec<u8> {
     if spec.guid {
         object.extend_from_slice(&PATTERN_GUID);
     }
-    let after = object.len();
-    object.resize(after + 50, 0);
-    object[after + 14..after + 18].copy_from_slice(&spec.kind.to_le_bytes());
-    object[after + 26..after + 30].copy_from_slice(&spec.counts[0].to_le_bytes());
-    object[after + 30..after + 34].copy_from_slice(&spec.counts[1].to_le_bytes());
-    object[after + 34..after + 42].copy_from_slice(&spec.steps[0].to_le_bytes());
-    object[after + 42..after + 50].copy_from_slice(&spec.steps[1].to_le_bytes());
+    push_pattern_layout(&mut object, spec);
     object.split_off(8)
 }
 
@@ -101,7 +106,17 @@ fn assemble(group: Vec<u8>, extra: Vec<Object>) -> Vec<u8> {
 }
 
 /// As [`assemble`], with a navigator that lists `listed`.
-fn assemble_listed(group: Vec<u8>, mut extra: Vec<Object>, listed: &[u32]) -> Vec<u8> {
+fn assemble_listed(group: Vec<u8>, extra: Vec<Object>, listed: &[u32]) -> Vec<u8> {
+    assemble_with_classes(group, extra, listed, &PATTERN_CLASSES)
+}
+
+/// As [`assemble_listed`], with the class names `classes`.
+fn assemble_with_classes(
+    group: Vec<u8>,
+    mut extra: Vec<Object>,
+    listed: &[u32],
+    classes: &[&str],
+) -> Vec<u8> {
     let mut objects = Vec::new();
     for id in 1..=3 {
         objects.push(Object {
@@ -153,7 +168,7 @@ fn assemble_listed(group: Vec<u8>, mut extra: Vec<Object>, listed: &[u32]) -> Ve
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
-        ("PSMtypetable", type_table(&PATTERN_CLASSES, &[])),
+        ("PSMtypetable", type_table(classes, &[])),
     ])
 }
 
@@ -200,6 +215,33 @@ pub(crate) fn pattern_document(spec: &PatternSpec<'_>) -> Vec<u8> {
         body: part_body_with_profile("JMFastPatternFunction", 68, PATTERN_SET + 1),
     });
     assemble(group, extra)
+}
+
+/// As [`pattern_document`], in the older group form with its later slots. The
+/// pattern object has the class `class` and stores its parameters 8 bytes
+/// earlier (§8.1).
+pub(crate) fn older_pattern_document(spec: &PatternSpec<'_>, class: &str) -> Vec<u8> {
+    let mut group = vec![0_u8; 343 - 8];
+    put_words(&mut group, 107, &[FAST_PART]);
+    put_words(&mut group, 339, &[spec.seed]);
+    let mut extra = pattern_profile_objects(spec);
+    for object in &mut extra {
+        if object.id == PATTERN_2D_OBJECT {
+            // The parameters are the last 50 bytes; their first 8 are unstated.
+            let start = object.body.len() - 50;
+            object.body.drain(start..start + 8);
+            object.body.extend_from_slice(&[0; 8]);
+        }
+    }
+    extra.push(Object {
+        id: FAST_PART,
+        form: 1,
+        flags: 0,
+        body: part_body_with_profile("JMFastPatternFunction", 68, PATTERN_SET + 1),
+    });
+    let mut classes = PATTERN_CLASSES;
+    classes[usize::from(PATTERN_2D_FORM)] = class;
+    assemble_with_classes(group, extra, &[SEED, GROUP], &classes)
 }
 
 /// A mirror group.

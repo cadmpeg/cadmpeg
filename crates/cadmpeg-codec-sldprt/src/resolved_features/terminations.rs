@@ -17,12 +17,15 @@ use super::selections::{
     is_component_vector_selector, is_component_vector_selector_for_role, section_profile_source_at,
     sweep_section_source_at, COMPACT_EDGE_VECTOR_MARKER,
 };
-use crate::carchive::reader::{ForeignEntity, WalkedEndSpec, WalkedEndTarget};
+use crate::carchive::reader::{
+    ForeignEntity, ForeignVertex, WalkedEndSpec, WalkedEndTarget, WalkedEntity,
+};
 use crate::carchive::rules::endspec::{up_to_vertex_handle_tail, POINT_BYTES};
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::extrusion_end_spec_header as end_spec;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
+use crate::sole::sole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use std::collections::{HashMap, HashSet};
@@ -53,6 +56,15 @@ pub(crate) enum Termination {
         /// The model position of the vertex in metres, where the point
         /// reference stores it.
         point: Option<[f64; 3]>,
+        /// The vertex that the archive walk read, by the faces that meet at it.
+        entity: Option<WalkedEntity>,
+        /// The vertex of another document that the archive walk read.
+        foreign: Option<ForeignVertex>,
+    },
+    /// The reference plane of a feature, by the feature's number.
+    Plane {
+        condition: FaceCondition,
+        feature: u32,
     },
     Face {
         condition: FaceCondition,
@@ -161,8 +173,16 @@ impl Termination {
             Self::Face {
                 condition: FaceCondition::OffsetFromFace,
                 ..
+            }
+            | Self::Plane {
+                condition: FaceCondition::OffsetFromFace,
+                ..
             } => "OffsetFromFace",
             Self::Face {
+                condition: FaceCondition::ToFace,
+                ..
+            }
+            | Self::Plane {
                 condition: FaceCondition::ToFace,
                 ..
             } => "ToFace",
@@ -200,10 +220,12 @@ impl Termination {
                 Self::ToVertex {
                     reference: a,
                     point: a_point,
+                    ..
                 },
                 Self::ToVertex {
                     reference: b,
                     point: b_point,
+                    ..
                 },
             ) => match (a_point, b_point) {
                 // Lanes write their point references at offsets of their own;
@@ -214,6 +236,16 @@ impl Termination {
                     .all(|(a, b)| (a - b).abs() <= EPS_DEPTH_DIMENSION_TRAVEL),
                 _ => a == b,
             },
+            (
+                Self::Plane {
+                    condition: a,
+                    feature: a_feature,
+                },
+                Self::Plane {
+                    condition: b,
+                    feature: b_feature,
+                },
+            ) => a == b && a_feature == b_feature,
             (
                 Self::Face {
                     condition: a,
@@ -251,6 +283,10 @@ struct EndSpecs {
     start_conditions: HashMap<String, Vec<super::extrusion_start::StartCondition>>,
     start_offsets: HashMap<String, Vec<StartOffset>>,
     start_faces: HashMap<String, Vec<Option<WalkedFace>>>,
+    start_entities: HashMap<String, Vec<Option<StartEntity>>>,
+    /// The second end that each lane's walk read, none for a lane whose end has one direction or
+    /// was read from the bytes.
+    seconds: HashMap<String, Vec<Option<SecondEnd>>>,
 }
 
 /// The dimension of a start offset from the profile plane: its name, and the
@@ -306,6 +342,28 @@ pub(crate) struct EndSpec {
     /// The face that the extrusion starts at, where every start object of the
     /// record names it.
     pub(crate) start_face: Option<WalkedFace>,
+    /// The plane or the vertex that the extrusion starts at, where every start
+    /// object of the record names it.
+    pub(crate) start_entity: Option<StartEntity>,
+    /// Where the second direction ends, where `termination` is an end that the
+    /// archive walk read for the first of two directions.
+    pub(crate) second: Option<SecondEnd>,
+}
+
+/// Where the second direction of an extrusion ends, where the archive walk read the end.
+#[derive(Clone)]
+pub(crate) enum SecondEnd {
+    Read(Termination),
+    Unread,
+}
+
+/// The plane or the vertex that an extrusion starts at.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct StartEntity {
+    pub(crate) entity: WalkedEntity,
+    /// The model position of the vertex in metres, where the start object
+    /// stores it.
+    pub(crate) point: Option<[f64; 3]>,
 }
 
 impl EndSpec {
@@ -320,9 +378,13 @@ impl EndSpec {
         if self.start_face.is_none() {
             self.start_face.clone_from(&base.start_face);
         }
+        if self.start_entity.is_none() {
+            self.start_entity.clone_from(&base.start_entity);
+        }
         let unread = self.termination.is_none() && base.termination.is_some();
         if unread {
             self.termination.clone_from(&base.termination);
+            self.second.clone_from(&base.second);
             self.reversed = base.reversed;
             self.outside = base.outside;
             self.travel = base.travel;
@@ -346,6 +408,8 @@ pub(crate) fn extrusion_end_specs(
         start_conditions,
         mut start_offsets,
         mut start_faces,
+        mut start_entities,
+        seconds,
     } = end_specs(ctx, histories, lanes, walked)?;
     Ok(terminations
         .into_iter()
@@ -384,13 +448,8 @@ pub(crate) fn extrusion_end_specs(
                 .remove(&record)
                 .filter(|_| start == Some(super::extrusion_start::StartCondition::Offset))
                 .and_then(|offsets| common_start_offset(&offsets));
-            let start_face = start_faces.remove(&record).and_then(|faces| {
-                let mut faces = faces.into_iter();
-                let first = faces.next()??;
-                faces
-                    .all(|face| face.as_ref() == Some(&first))
-                    .then_some(first)
-            });
+            let start_face = start_faces.remove(&record).and_then(common);
+            let start_entity = start_entities.remove(&record).and_then(common);
             let spec = EndSpec {
                 start,
                 termination,
@@ -399,6 +458,10 @@ pub(crate) fn extrusion_end_specs(
                 travel,
                 start_offset,
                 start_face,
+                start_entity,
+                second: seconds
+                    .get(&record)
+                    .and_then(|seconds| common_second(seconds)),
             };
             (record, spec)
         })
@@ -423,6 +486,8 @@ fn end_specs(
         HashMap::<String, Vec<super::extrusion_start::StartCondition>>::new();
     let mut start_offsets = HashMap::<String, Vec<StartOffset>>::new();
     let mut start_faces = HashMap::<String, Vec<Option<WalkedFace>>>::new();
+    let mut start_entities = HashMap::<String, Vec<Option<StartEntity>>>::new();
+    let mut seconds = HashMap::<String, Vec<Option<SecondEnd>>>::new();
     for (lane_index, lane) in lanes.iter().enumerate() {
         let padded = super::scalars::padded_header(&lane.native_payload, &lane.names);
         let mut names_by_id = HashMap::new();
@@ -572,6 +637,10 @@ fn end_specs(
                     .entry(feature_id.clone())
                     .or_default()
                     .push(start_face(walked, &lane.id, body));
+                start_entities
+                    .entry(feature_id.clone())
+                    .or_default()
+                    .push(start_entity(walked, lane, body));
                 if super::extrusion_start::condition(kind)
                     != super::extrusion_start::StartCondition::Offset
                 {
@@ -729,7 +798,12 @@ fn end_specs(
                                 };
                                 let reference =
                                     format!("sldprt:feature-input:{prefix}:{lane_key}:{reference}");
-                                return Ok(Some(Termination::ToVertex { reference, point }));
+                                return Ok(Some(Termination::ToVertex {
+                                    reference,
+                                    point,
+                                    entity: None,
+                                    foreign: None,
+                                }));
                             }
                             Ok(compact_extrusion_to_face_at(
                                 ctx,
@@ -782,15 +856,19 @@ fn end_specs(
                     }
                 }
             }
+            let mut second = None;
             let mut ends = walked
                 .ends(&lane.id)
                 .iter()
                 .filter(|walked| (start..end).contains(&walked.kind_at));
             if let (Some(walked), None) = (ends.next(), ends.next()) {
                 if candidates.is_empty() {
-                    candidates.extend(walked_end(lane, feature_id, lane_key, lane_index, walked));
+                    if let Some(read) = walked_end(lane, feature_id, lane_key, lane_index, walked) {
+                        candidates.push((read.first, Some(read.anchor), None));
+                        second = read.second;
+                    }
                 } else if let [(vote, ..)] = candidates.as_mut_slice() {
-                    foreign_face(vote, lane_key, walked);
+                    walked_target(vote, lane_key, walked);
                 }
             }
             let grouped = (grouped_blind.get(feature_id.as_str()) == Some(&1)).then_some((
@@ -813,6 +891,7 @@ fn end_specs(
                 .or_default()
                 .push(vote);
             anchors.entry(feature_id.clone()).or_default().push(anchor);
+            seconds.entry(feature_id.clone()).or_default().push(second);
             travels.entry(feature_id.clone()).or_default().push(travel);
         }
     }
@@ -823,6 +902,54 @@ fn end_specs(
         start_conditions,
         start_offsets,
         start_faces,
+        start_entities,
+        seconds,
+    })
+}
+
+/// The second end that every lane states: none where no lane states one, and unread where they
+/// differ.
+fn common_second(seconds: &[Option<SecondEnd>]) -> Option<SecondEnd> {
+    let (first, rest) = seconds.split_first()?;
+    let agree = |other: &Option<SecondEnd>| match (first, other) {
+        (None, None) => true,
+        (Some(SecondEnd::Read(first)), Some(SecondEnd::Read(other))) => first.agrees_with(other),
+        _ => false,
+    };
+    if rest.iter().all(agree) {
+        first.clone()
+    } else {
+        Some(SecondEnd::Unread)
+    }
+}
+
+/// The value that every one of `values` states.
+fn common<T: PartialEq>(values: Vec<Option<T>>) -> Option<T> {
+    let mut values = values.into_iter();
+    let first = values.next()??;
+    values
+        .all(|value| value.as_ref() == Some(&first))
+        .then_some(first)
+}
+
+/// The plane or the vertex that the start object of the lane `lane` whose type word stands at
+/// `kind_at` names.
+fn start_entity(
+    walked: &WalkedStartTags,
+    lane: &FeatureInputLane,
+    kind_at: usize,
+) -> Option<StartEntity> {
+    let start = walked.start(&lane.id, kind_at)?;
+    Some(match &start.target {
+        WalkedEndTarget::Plane(feature) => StartEntity {
+            entity: WalkedEntity::Datum(*feature),
+            point: None,
+        },
+        WalkedEndTarget::Vertex { at, entity, .. } => StartEntity {
+            entity: entity.clone()?,
+            point: stored_vertex_point(&lane.native_payload, *at, start.end),
+        },
+        WalkedEndTarget::Face { .. } => return None,
     })
 }
 
@@ -1418,7 +1545,7 @@ pub(crate) fn enrich_history_sweep_profiles(
             let profile = if ambiguous_source || ambiguous_offset {
                 None
             } else if let Some(source) = source {
-                sweep_source_feature(source, feature, histories)
+                sweep_source_feature(source, feature, histories, |_| true)
                     .map(|target| target.id.clone())
                     .or_else(retained)
             } else {
@@ -1556,20 +1683,21 @@ fn sweep_object_end(
     (start < end && end <= lane.native_payload.len()).then_some(end)
 }
 
-fn sweep_source_feature<'a>(
+/// The one feature that `source` names among those `admits` allows, when it
+/// precedes `consumer` in its component.
+pub(super) fn sweep_source_feature<'a>(
     source: u32,
     consumer: &crate::records::Feature,
     histories: &'a [crate::records::FeatureHistory],
+    admits: impl Fn(&crate::records::Feature) -> bool,
 ) -> Option<&'a crate::records::Feature> {
-    let mut matches = histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .filter(|feature| feature.source_value() == Some(source));
-    let producer = matches.next()?;
-    if matches.next().is_some() || !component_feature_precedes(producer.into(), consumer.into()) {
-        return None;
-    }
-    Some(producer)
+    sole(
+        histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .filter(|feature| feature.source_value() == Some(source) && admits(feature)),
+    )
+    .filter(|&producer| component_feature_precedes(producer.into(), consumer.into()))
 }
 
 fn history_object_offsets(
@@ -1591,16 +1719,22 @@ fn history_object_offsets(
 
 fn component_local_ids(components: &[FeatureInputComponentPathEntry]) -> String {
     let mut local_id = String::new();
+    push_component_local_ids(&mut local_id, components);
+    local_id
+}
+
+/// Append the local identifier of each component to `value`, `_` for one
+/// without, with commas between them.
+fn push_component_local_ids(value: &mut String, components: &[FeatureInputComponentPathEntry]) {
     for (index, component) in components.iter().enumerate() {
         if index != 0 {
-            local_id.push(',');
+            value.push(',');
         }
         match component.local_id {
-            Some(id) => local_id.push_str(&id.to_string()),
-            None => local_id.push('_'),
+            Some(local_id) => value.push_str(&local_id.to_string()),
+            None => value.push('_'),
         }
     }
-    local_id
 }
 
 /// A compact combine body's source path and the earlier history records it names.
@@ -1778,7 +1912,9 @@ pub(crate) fn sweep_reference_paths(
                         return None;
                     }
                     if let Some(source) = component_profile_source_at(payload, prefix) {
-                        if let Some(producer) = sweep_source_feature(source, feature, histories) {
+                        if let Some(producer) =
+                            sweep_source_feature(source, feature, histories, |_| true)
+                        {
                             let records = vec![producer.id.clone()];
                             let native = format!(
                                 "sldprt:feature-input:component-reference-curve:{lane_key}:{class_offset}"
@@ -2012,62 +2148,99 @@ fn compact_extrusion_two_direction_blind_at(payload: &[u8], offset: usize) -> Op
     compact_extrusion_second_direction_code(payload, offset)
 }
 
-/// The termination of an end spec that the archive walk read in a form that the compact scan does
-/// not know: a one-direction traversal, or an end at one face or vertex.
+/// What the archive walk read of the ends of an extrusion.
+struct WalkedEnds {
+    first: Termination,
+    second: Option<SecondEnd>,
+    anchor: EndSpecAnchor,
+}
+
+/// The end codes of an end spec, of either direction.
+mod end_code {
+    pub(super) const BLIND: u32 = 0;
+    pub(super) const THROUGH_ALL: u32 = 1;
+    pub(super) const THROUGH_NEXT: u32 = 2;
+    pub(super) const TO_VERTEX: u32 = 3;
+    pub(super) const TO_SURFACE: u32 = 4;
+    pub(super) const OFFSET_FROM_SURFACE: u32 = 5;
+    pub(super) const THROUGH_ALL_BOTH: u32 = 9;
+}
+
+/// The ends of an end spec that the archive walk read in a form that the compact scan does not
+/// know. The references that follow the header name the target of the first direction, then that
+/// of the second; an end that needs one takes the next.
 fn walked_end(
     lane: &FeatureInputLane,
     feature_id: &str,
     lane_key: &str,
     lane_index: usize,
     walked: &WalkedEndSpec,
-) -> Option<(Termination, Option<EndSpecAnchor>, Option<[f64; 3]>)> {
+) -> Option<WalkedEnds> {
     let payload = &lane.native_payload;
     let offset = walked.header.checked_sub(end_spec::ZERO_AFTER_CLASS)?;
     let word = |at: usize| View::u32_le_at(payload, offset + at);
     let kind = View::u32_le_at(payload, walked.kind_at)?;
-    let one_direction = word(end_spec::DIRECTION_COUNT)? == 1;
-    let termination = match (kind, &walked.target) {
-        (1, _) if one_direction => Termination::ThroughAll,
-        (2, _) if one_direction => Termination::ThroughNext,
-        (3, Some(WalkedEndTarget::Vertex { at })) => Termination::ToVertex {
-            reference: format!("sldprt:feature-input:point-ref:{lane_key}:{at}"),
-            point: stored_vertex_point(payload, *at, walked.end),
-        },
-        (
-            4,
-            Some(WalkedEndTarget::Face {
-                marker,
-                list,
-                foreign,
-            }),
-        ) => {
-            let mut vote = compact_termination_face_vote(
-                FaceCondition::ToFace,
-                lane,
-                feature_id,
-                lane_key,
-                *marker,
-            );
-            if let (
-                Termination::Face {
-                    selection: None,
-                    walked,
-                    identity,
-                    ..
-                },
-                Some(list),
-            ) = (&mut vote, list)
-            {
-                // Each lane writes the reference at an offset of its own; the list is the face's.
-                *identity = format!("{foreign:?}:{list:?}");
-                *walked = Some(WalkedFace {
-                    list: list.clone(),
+    let second_code = View::u32_le_at(payload, walked.kind_at + 4)?;
+    let two = word(end_spec::DIRECTION_COUNT)? == 0;
+    let sole = [walked.target.clone()];
+    let mut targets = walked
+        .references
+        .as_deref()
+        .filter(|references| !references.is_empty())
+        .unwrap_or(&sole)
+        .iter();
+    let mut end = |code: u32| {
+        Some(match code {
+            end_code::BLIND => Termination::Blind { depth_m: None },
+            end_code::THROUGH_ALL => Termination::ThroughAll,
+            end_code::THROUGH_NEXT => Termination::ThroughNext,
+            end_code::TO_VERTEX => match targets.next()?.as_ref()? {
+                WalkedEndTarget::Vertex {
+                    at,
+                    entity,
+                    foreign,
+                } => Termination::ToVertex {
                     foreign: foreign.clone(),
-                });
+                    reference: format!("sldprt:feature-input:point-ref:{lane_key}:{at}"),
+                    point: stored_vertex_point(payload, *at, walked.end),
+                    entity: entity.clone(),
+                },
+                _ => return None,
+            },
+            end_code::TO_SURFACE | end_code::OFFSET_FROM_SURFACE => {
+                let condition = if code == end_code::TO_SURFACE {
+                    FaceCondition::ToFace
+                } else {
+                    FaceCondition::OffsetFromFace
+                };
+                match targets.next()?.as_ref()? {
+                    WalkedEndTarget::Plane(feature) => Termination::Plane {
+                        condition,
+                        feature: *feature,
+                    },
+                    WalkedEndTarget::Face {
+                        marker,
+                        list,
+                        foreign,
+                    } => walked_face(
+                        compact_termination_face_vote(
+                            condition, lane, feature_id, lane_key, *marker,
+                        ),
+                        list.as_ref(),
+                        foreign.as_ref(),
+                    ),
+                    WalkedEndTarget::Vertex { .. } => return None,
+                }
             }
-            vote
-        }
-        _ => return None,
+            _ => return None,
+        })
+    };
+    let (first, second) = if kind == end_code::THROUGH_ALL_BOTH {
+        (Termination::ThroughAllBoth, None)
+    } else {
+        let first = end(kind)?;
+        let second = two.then(|| end(second_code).map_or(SecondEnd::Unread, SecondEnd::Read));
+        (first, second)
     };
     let anchor = EndSpecAnchor {
         lane: lane_index,
@@ -2075,36 +2248,80 @@ fn walked_end(
         reversed: word(end_spec::REVERSAL)? == 1,
         outside: word(end_spec::BOOLEAN_WORD)? == 1,
     };
-    Some((termination, Some(anchor), None))
+    Some(WalkedEnds {
+        first,
+        second,
+        anchor,
+    })
 }
 
-/// Gives the face vote `vote` of the compact scan the face of another document that the archive
-/// walk read at the same reference. The surface selection of the reference holds the identity of
-/// that face, which names no face of this part.
-fn foreign_face(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
-    let Some(WalkedEndTarget::Face {
-        marker,
-        list: Some(list),
-        foreign: Some(foreign),
-    }) = &end.target
-    else {
-        return;
-    };
-    let Termination::Face {
-        reference: FaceReference::Lane { reference, .. },
-        walked,
-        identity,
-        ..
-    } = vote
-    else {
-        return;
-    };
-    if *reference == single_face_reference(lane_key, *marker) {
-        *identity = format!("{:?}:{list:?}", Some(foreign));
+/// The face vote `vote` with the face that the archive walk read as `list`, where no surface
+/// selection states it.
+fn walked_face(
+    mut vote: Termination,
+    list: Option<&Vec<u32>>,
+    foreign: Option<&ForeignEntity>,
+) -> Termination {
+    if let (
+        Termination::Face {
+            selection: None,
+            walked,
+            identity,
+            ..
+        },
+        Some(list),
+    ) = (&mut vote, list)
+    {
+        // Each lane writes the reference at an offset of its own; the list is the face's.
+        *identity = format!("{foreign:?}:{list:?}");
         *walked = Some(WalkedFace {
             list: list.clone(),
-            foreign: Some(foreign.clone()),
+            foreign: foreign.cloned(),
         });
+    }
+    vote
+}
+
+/// Gives the vote `vote` of the compact scan what the archive walk read at the same reference: the
+/// face or the vertex. The surface selection of a reference to a face of another document holds the
+/// identity of that face, which names no face of this part.
+fn walked_target(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
+    match (&end.target, vote) {
+        (
+            Some(WalkedEndTarget::Face {
+                marker,
+                list: Some(list),
+                foreign,
+            }),
+            Termination::Face {
+                reference: FaceReference::Lane { reference, .. },
+                walked,
+                identity,
+                ..
+            },
+        ) if *reference == single_face_reference(lane_key, *marker) => {
+            if foreign.is_some() {
+                *identity = format!("{foreign:?}:{list:?}");
+            }
+            *walked = Some(WalkedFace {
+                list: list.clone(),
+                foreign: foreign.clone(),
+            });
+        }
+        (
+            Some(WalkedEndTarget::Vertex {
+                entity, foreign, ..
+            }),
+            Termination::ToVertex {
+                entity: own,
+                foreign: other,
+                ..
+            },
+        ) => {
+            own.clone_from(entity);
+            other.clone_from(foreign);
+        }
+        _ => {}
     }
 }
 
@@ -3037,15 +3254,7 @@ pub(crate) fn compact_surface_selection_value(
 ) -> String {
     const PREFIX: &str = "sldprt:feature-input:surface-component-ids:";
     let mut value = String::from(PREFIX);
-    for (index, component) in components.iter().enumerate() {
-        if index != 0 {
-            value.push(',');
-        }
-        match component.local_id {
-            Some(local_id) => value.push_str(&local_id.to_string()),
-            None => value.push('_'),
-        }
-    }
+    push_component_local_ids(&mut value, components);
     value
 }
 

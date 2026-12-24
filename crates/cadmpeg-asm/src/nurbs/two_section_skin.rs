@@ -8,7 +8,7 @@
 //! the section that the record states for it.
 
 use crate::nurbs::core::surface_block;
-use crate::nurbs::reader::LEN_TO_MM;
+use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::nurbs::toks::Cur;
 use crate::sab::Token;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
@@ -205,14 +205,6 @@ fn bounds(cur: &mut Cur<'_>) -> Option<[f64; 2]> {
         *value = cur.take_f64()?;
     }
     Some(values)
-}
-
-fn millimetres(value: [f64; 3]) -> Point3 {
-    Point3::new(
-        value[0] * LEN_TO_MM,
-        value[1] * LEN_TO_MM,
-        value[2] * LEN_TO_MM,
-    )
 }
 
 /// The distance from `left`, in millimetres, to `right`, in millimetres.
