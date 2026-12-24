@@ -1115,8 +1115,8 @@ pub(super) fn decode(
         exchange
             .records()
             .len()
-            .saturating_mul(OFFSET_FIT_WORK_PER_RECORD)
-            .max(OFFSET_FIT_WORK),
+            .checked_mul(OFFSET_FIT_WORK_PER_RECORD)
+            .map_or(OFFSET_FIT_WORK, |work| work.max(OFFSET_FIT_WORK)),
     );
     let mut invalid_curves = BTreeMap::new();
     let mut invalid_surfaces = BTreeMap::new();
