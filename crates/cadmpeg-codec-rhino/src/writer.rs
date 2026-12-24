@@ -1457,7 +1457,8 @@ fn prepare_write(
     };
     // Topology with no Brep or point object is written as its carriers.
     let used = UsedCarriers::of(geometry, WireCarriers::OfTheBody);
-    let loose = LooseCarriers::of(ctx, geometry, &used, |carrier| !in_an_object(carrier))?;
+    let loose =
+        LooseCarriers::beside_left_out(ctx, geometry, &used, |carrier| !in_an_object(carrier))?;
 
     let mut product_plan = product::ProductPlan::prepare(ir);
     let mut records = Records {

@@ -1504,7 +1504,7 @@ impl<'a> Builder<'a> {
         };
         let loose_carriers = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
             let used = UsedCarriers::of(geom, WireCarriers::OfTheBody);
-            LooseCarriers::of(ctx, geom, &used, |_| false)
+            LooseCarriers::of(ctx, geom, &used)
         };
         let mut loose = None;
         let mut construction_only = None;

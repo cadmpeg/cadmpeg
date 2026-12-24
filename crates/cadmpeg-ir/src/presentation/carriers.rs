@@ -184,9 +184,7 @@ pub struct LooseCarriers<'a>(HashSet<&'a str, FastBuildHasher>);
 
 impl<'a> LooseCarriers<'a> {
     /// The loose curves, surfaces and points of `geometry`. `used` holds the
-    /// carriers that its topology uses. Where a writer leaves out a part of
-    /// the topology, `left_out` states the carriers of that part, and they are
-    /// loose.
+    /// carriers that its topology uses.
     ///
     /// A carrier that its source states as a support is never loose. A carrier
     /// that a composite curve, a construction or a parameter-space curve names
@@ -196,6 +194,21 @@ impl<'a> LooseCarriers<'a> {
     ///
     /// Propagates the nesting refusal of the reference walk.
     pub fn of(
+        ctx: &DecodeContext<'_>,
+        geometry: &'a Topology,
+        used: &UsedCarriers<'a>,
+    ) -> Result<Self, CodecError> {
+        Self::beside_left_out(ctx, geometry, used, |_| false)
+    }
+
+    /// The loose carriers as [`Self::of`] states them, for a writer that leaves
+    /// out a part of the topology: a used carrier for which `left_out` holds is
+    /// loose too, unless its source states it as a support.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the nesting refusal of the reference walk.
+    pub fn beside_left_out(
         ctx: &DecodeContext<'_>,
         geometry: &'a Topology,
         used: &UsedCarriers<'a>,
@@ -318,21 +331,20 @@ mod tests {
 
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let used = UsedCarriers::of(&ir.geometry, WireCarriers::OfTheBody);
-        let loose = |left_out: fn(CarrierRef<'_>) -> bool| {
-            let loose = LooseCarriers::of(&ctx, &ir.geometry, &used, left_out).unwrap();
+        let all = |loose: LooseCarriers<'_>| {
             CarrierRef::all(&ir.geometry)
                 .filter(|(carrier, _)| loose.contains(*carrier))
                 .map(|(carrier, _)| carrier)
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            loose(|_| false),
-            [CarrierRef::Curve(&alone), CarrierRef::Curve(&pieces[2])]
+            all(LooseCarriers::of(&ctx, &ir.geometry, &used).unwrap()),
+            [&alone, &pieces[2]].map(CarrierRef::Curve)
         );
+        let left_out = |carrier: CarrierRef<'_>| carrier == CarrierRef::Curve(&beside);
+        let loose = LooseCarriers::beside_left_out(&ctx, &ir.geometry, &used, left_out);
         assert_eq!(
-            loose(
-                |carrier| matches!(carrier, CarrierRef::Curve(id) if id.key().to_string() == "beside")
-            ),
+            all(loose.unwrap()),
             [&alone, &beside, &pieces[2]].map(CarrierRef::Curve)
         );
     }

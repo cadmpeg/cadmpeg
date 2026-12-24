@@ -598,9 +598,46 @@ fn a_free_composite_curve_is_written_as_its_pieces() {
             self_intersect: None,
         },
     );
-    let (text, report) = encode(&ir);
+    let mut over = |end: f64| {
+        let whole = ir.geometry.curves.last_mut().unwrap();
+        whole.parameter_range = cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, end]);
+        encode(&ir)
+    };
+    let (text, report) = over(2.0);
     assert!(text.contains("int[] curveVertexCounts = [2, 2]"), "{text}");
     assert!(!has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
+
+    // A range that ends within a piece cuts it.
+    let (text, report) = over(1.5);
+    assert!(!text.contains("curveVertexCounts"), "{text}");
+    assert!(has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
+}
+
+/// The two curves of the sum surface have no use of their own.
+#[test]
+fn a_curve_that_only_supports_another_carrier_is_a_loss_and_no_free_curve() {
+    let mut ir = cadmpeg_ir::examples::directed_subd_sum().unwrap();
+    let count = |ir: &cadmpeg_ir::CadIr| {
+        let (text, report) = encode(ir);
+        assert!(!text.contains("curveVertexCounts"), "{text}");
+        (report.losses.iter())
+            .find_map(|loss| {
+                loss.message
+                    .split_once(" curves, surfaces and points only support")
+            })
+            .map(|(count, _)| count.to_owned())
+    };
+    assert_eq!(count(&ir).as_deref(), Some("2"));
+
+    push_curve(&mut ir, "support", unit_line(0.0));
+    ir.geometry.curves.last_mut().unwrap().source_object =
+        Some(cadmpeg_ir::SourceObjectAssociation {
+            geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Support),
+            format: cadmpeg_ir::codec_id!("step"),
+            object_id: cadmpeg_core::text::NonBlankString::new("#1").unwrap(),
+            instance_path: Vec::new(),
+        });
+    assert_eq!(count(&ir).as_deref(), Some("3"));
 }
 
 /// A cube whose body a red appearance is bound to, by a binding that `state`

@@ -626,6 +626,9 @@ struct Writer<'ir, 'spool> {
     ir: &'ir CadIr,
     /// The carriers that no topology uses and that support no other carrier.
     loose: LooseCarriers<'ir>,
+    /// The number of carriers that no topology uses and that do not stand
+    /// alone.
+    supports: usize,
     /// The header version.
     version: &'static str,
     out: Emitter,
@@ -720,7 +723,8 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         metres: f64,
     ) -> Result<Self, CodecError> {
         let used = UsedCarriers::of(&ir.geometry, WireCarriers::OfTheBody);
-        let loose = LooseCarriers::of(ctx, &ir.geometry, &used, |_| false)?;
+        let loose = LooseCarriers::of(ctx, &ir.geometry, &used)?;
+        let supports = count_supports(&ir.geometry, &used, &loose);
         let millimetres_per_unit = metres * MILLIMETRES_PER_METRE;
         let model_axis = model_up_axis(ir);
         let up_axis = scene.up_axis.unwrap_or(model_axis);
@@ -892,6 +896,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         Ok(Self {
             ir,
             loose,
+            supports,
             version,
             out: Emitter::default(),
             stream: None,
@@ -2970,8 +2975,33 @@ impl<'ir> Writer<'ir, '_> {
             .filter(move |point| loose.contains(CarrierRef::Point(&point.id)))
     }
 
+    /// Whether the range of the composite `curve` of `segments` ends before
+    /// its last piece does. The pieces lie end to end from the start of the
+    /// range, each as long as its own whole range.
+    fn cuts_pieces(
+        &self,
+        curve: &cadmpeg_ir::geometry::Curve,
+        segments: &cadmpeg_ir::geometry::CompositeCurveSegments,
+    ) -> bool {
+        let Some([start, end]) = (curve.parameter_range)
+            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        else {
+            return false;
+        };
+        let whole: Option<f64> = (segments.iter())
+            .map(|segment| {
+                let query = cadmpeg_ir::index::StandardIndex;
+                let piece = self.index.curves(segment.curve.as_str(), query)?;
+                let [low, high] = cadmpeg_ir::eval::edge_range::whole_range(&self.index, piece)?;
+                Some(high - low)
+            })
+            .sum();
+        whole.is_some_and(|whole| end - start < whole * (1.0 - COMPOSITE_RANGE_ROUNDING))
+    }
+
     /// Writes the free curves as one `NurbsCurves` prim and the free points as
-    /// one `Points` prim. A composite curve is written as its segments.
+    /// one `Points` prim. A composite curve is written as its segments, unless
+    /// its range cuts them.
     fn free_geometry(&mut self, names: &mut Names) {
         let points: Vec<_> = self.free_points().collect();
         let mut pending: Vec<_> = self.free_curves().rev().collect();
@@ -2979,6 +3009,10 @@ impl<'ir> Writer<'ir, '_> {
         let mut written = Vec::new();
         while let Some(curve) = pending.pop() {
             if let Some(SolvedCurveGeometry::Composite { segments, .. }) = curve.geometry.solved() {
+                if self.cuts_pieces(curve, segments) {
+                    self.unwritten.free_carriers += 1;
+                    continue;
+                }
                 for segment in segments.iter().rev() {
                     let query = cadmpeg_ir::index::StandardIndex;
                     match self.index.curves(segment.curve.as_str(), query) {
@@ -3394,6 +3428,13 @@ impl<'ir> Writer<'ir, '_> {
                 unwritten.free_carriers
             )));
         }
+        if self.supports > 0 {
+            losses.push(UsdLossCode::ExportCarrierNotWritten.note(format!(
+                "{} curves, surfaces and points only support a construction or a parameter \
+                 curve, or their source states them as supports, and they were not written",
+                self.supports
+            )));
+        }
         if unwritten.group_faces > 0 {
             losses.push(UsdLossCode::ExportGroupFaceNotWritten.note(format!(
                 "{} triangle group faces were not written",
@@ -3546,6 +3587,27 @@ impl<'ir> Writer<'ir, '_> {
     }
 }
 
+/// The number of the curves, surfaces and points of `geometry` that its
+/// topology does not use and that are not `loose`. A piece of a composite
+/// curve counts with that curve.
+fn count_supports(
+    geometry: &cadmpeg_ir::document::Topology,
+    used: &UsedCarriers<'_>,
+    loose: &LooseCarriers<'_>,
+) -> usize {
+    let pieces: std::collections::HashSet<_> = (geometry.curves.iter())
+        .filter_map(|curve| match curve.geometry.solved()?.unplaced() {
+            SolvedCurveGeometry::Composite { segments, .. } => Some(segments),
+            _ => None,
+        })
+        .flat_map(|segments| segments.iter().map(|segment| &segment.curve))
+        .collect();
+    CarrierRef::all(geometry)
+        .filter(|(carrier, _)| !used.contains(*carrier) && !loose.contains(*carrier))
+        .filter(|(carrier, _)| !matches!(carrier, CarrierRef::Curve(id) if pieces.contains(id)))
+        .count()
+}
+
 /// The NURBS form of a curve carrier over `range`. A line can run between its
 /// end points `ends` in place of a range. A range across the seam of a periodic
 /// NURBS curve leaves its knot domain, which the prim does not hold; the curve
@@ -3634,6 +3696,10 @@ fn curve_nurbs(
 
 /// Prefix of the metadata item that prepends applied API schemas.
 const API_SCHEMAS_PREFIX: &str = "prepend apiSchemas = [";
+
+/// The share of a composite curve by which its range can miss the summed
+/// lengths of its pieces through rounding.
+const COMPOSITE_RANGE_ROUNDING: f64 = 1.0e-9;
 
 /// `metadata` with its `prepend apiSchemas` items merged into one list, in
 /// first-mention order.
