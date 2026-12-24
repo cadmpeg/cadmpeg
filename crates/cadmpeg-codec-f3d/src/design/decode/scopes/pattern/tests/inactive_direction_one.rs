@@ -128,8 +128,7 @@ fn an_unassigned_only_record_is_charged_as_the_record_of_direction_two() {
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![100, 20, 23, 30, 33]);
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     // The direction records of the pattern, and whether the last one is charged.
