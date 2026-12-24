@@ -269,21 +269,20 @@ pub(super) fn creations(
 }
 
 /// The name of a component in the browser. A linked design has the display name
-/// of its document as its label, or the path of the document where the archive
-/// states no display name.
+/// of its document, which is its label, over the name that its root component
+/// stores. A label that is the path of the document stands for no display name.
 fn component_name(definition: &ProductDefinition) -> Option<&str> {
-    definition.source_name.as_deref().or_else(|| {
-        let path = match &definition.storage {
-            Storage::File { document, .. } | Storage::External(document) => {
-                document.path.as_ref().map(NonBlankString::as_str)
-            }
-            Storage::Embedded => None,
-        };
-        definition
-            .label
-            .as_deref()
-            .filter(|label| path != Some(*label))
-    })
+    let stored = definition.source_name.as_deref();
+    let document = match &definition.storage {
+        Storage::File { document, .. } | Storage::External(document) => document,
+        Storage::Embedded => return stored,
+    };
+    let path = document.path.as_ref().map(NonBlankString::as_str);
+    definition
+        .label
+        .as_deref()
+        .filter(|label| path != Some(*label))
+        .or(stored)
 }
 
 /// Give each item that inserts, pastes or cuts one occurrence the name that
