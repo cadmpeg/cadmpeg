@@ -29,6 +29,7 @@ use crate::layout::sketch_curve_members_v8 as members_v8;
 use crate::layout::sketch_curve_members_v9 as members_v9;
 use crate::layout::sketch_explicit_member_head as marked_head;
 use crate::layout::sketch_item_geometry_member_run_head as member_run_head;
+use crate::layout::sketch_null_compact_member_head as null_compact;
 use crate::layout::sketch_null_explicit_member_head as null_head;
 use crate::layout::sketch_typed_explicit_member_head as typed_head;
 use crate::loss::F3dLossCode;
@@ -888,6 +889,18 @@ fn parse_member_run_head_placement(
                     .is_some() =>
             {
                 DesignSketchFrameForm::MemberTypedCompact {
+                    paired_byte_offset: u64_from_index(paired_at),
+                }
+            }
+            null_compact::LEN
+                if bytes.get(head_at + null_compact::ZERO_RUN..head_at + null_compact::FLAGS)
+                    == Some(&null_compact::ZERO_RUN_VALUE[..])
+                    && bytes.get(
+                        head_at + null_compact::FLAGS..head_at + null_compact::CLOSING_REFERENCE,
+                    ) == Some(&null_compact::FLAGS_VALUE[..])
+                    && bytes.get(head_at + null_compact::CLOSING_REFERENCE) == Some(&0) =>
+            {
+                DesignSketchFrameForm::MemberNullCompact {
                     paired_byte_offset: u64_from_index(paired_at),
                 }
             }
