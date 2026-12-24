@@ -380,14 +380,16 @@ fn design_projection_gaps(
         .iter()
         .filter_map(|scope| Some((crate::ids::native_stream(&scope.id)?, scope.record_index)))
         .collect::<std::collections::HashSet<_>>();
+    let item_owners = crate::design::parameters::item_owners(&native.design_feature_timelines);
     let resolved_owners = native
         .design_parameter_owners
         .iter()
         .filter_map(|owner| {
             let stream = crate::ids::native_stream(owner.id())?;
-            scope_keys
-                .contains(&(stream, owner.scope_record_index()))
-                .then_some((stream, owner.record_index()))
+            let item = u64::from(owner.scope_record_index());
+            (scope_keys.contains(&(stream, owner.scope_record_index()))
+                || item_owners.contains(&(stream, item, u64::from(owner.record_index()))))
+            .then_some((stream, owner.record_index()))
         })
         .collect::<std::collections::HashSet<_>>();
     let projected_constraint_refs = sketches
