@@ -5055,11 +5055,11 @@ A role-`0x4` group at the start of the ordered-reference table can thus hold bod
 
 **Note.** The decoder reads the record that the payload names as the direction-one record, takes direction two from the payload V displacement, and charges `feature.rectangular-pattern-direction-one-record-assumed`. A payload without a V displacement leaves the one record to direction two.
 
-### DR-892. Packed-direction split component flag `Z`
+### DR-892. Packed-direction stream flag `Z`
 
-**Question.** What does the `Z: true` key in the descriptor of a packed-direction split component encode?
+**Question.** What does the `Z: true` key in the descriptor of a packed-direction stream or split component encode?
 
-**Known.** The flagged components inflate to their declared byte counts, the two components have equal lengths divisible by four, and every value read as f32 is finite and lies in [-1, 1]. A flagged corner-normal stream decoded with the `{T: 3}` layout matches the triangle face normals with mean dot product 0.997; the mirror component order gives -0.997.
+**Known.** The flagged components inflate to their declared byte counts, the two components have equal lengths divisible by four, and every value read as f32 is finite and lies in [-1, 1]. A flagged corner-normal stream decoded with the `{T: 3}` layout matches the triangle face normals with mean dot product 0.997; the mirror component order gives -0.997. An unsplit stream can store the flag in its own descriptor, `{D: 3, T: 3, U: true, Z: true}`. Its payload has the length and the value range of the unflagged layout, and its decoded corner normals match the triangle face normals.
 
 **Need.** Paired containers of one mesh saved with and without the flag.
 
