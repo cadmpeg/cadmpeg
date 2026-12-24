@@ -925,6 +925,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) entity_reads: Vec<(usize, Option<WalkedEntity>)>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
     pub(crate) starts: Vec<WalkedStart>,
+    /// Where the u32 start type of each `moFromEndSpec_c` object read stands, and that type, in
+    /// stream order.
+    pub(crate) start_types: Vec<(usize, u32)>,
     /// Indices into `face_refs` associated with each `moCompRefPlane_c` tag
     /// position, including targets reached via `Ptr::Ref`.
     pub(crate) plane_face_refs: LayeredMap<usize, Vec<usize>>,
@@ -1131,6 +1134,7 @@ pub(crate) struct Snapshot {
     strings: LayeredMap<usize, String>,
     component_paths: LayeredMap<usize, Arc<ComponentPath>>,
     external_features: LayeredMap<usize, [Option<String>; 2]>,
+    start_types: usize,
     contexts: usize,
     id_reps: LayeredMap<usize, Arc<WalkedFaceHop>>,
     fr_ids: LayeredMap<usize, (u32, u32)>,
@@ -1210,6 +1214,7 @@ impl<'b> Reader<'b> {
             strings: LayeredMap::default(),
             component_paths: LayeredMap::default(),
             external_features: LayeredMap::default(),
+            start_types: Vec::new(),
             contexts: Vec::new(),
             fr_ids: LayeredMap::default(),
             active_face_refs: Vec::new(),
@@ -1331,6 +1336,7 @@ impl<'b> Reader<'b> {
             entities: self.entities.clone(),
             entity_reads: self.entity_reads.len(),
             starts: self.starts.len(),
+            start_types: self.start_types.len(),
             plane_face_refs: self.plane_face_refs.clone(),
             scoped_face_refs: self.scoped_face_refs.clone(),
             id_reps: self.id_reps.clone(),
@@ -1398,6 +1404,7 @@ impl<'b> Reader<'b> {
         self.entities = snapshot.entities;
         self.entity_reads.truncate(snapshot.entity_reads);
         self.starts.truncate(snapshot.starts);
+        self.start_types.truncate(snapshot.start_types);
         self.plane_face_refs = snapshot.plane_face_refs;
         self.scoped_face_refs = snapshot.scoped_face_refs;
         self.id_reps = snapshot.id_reps;

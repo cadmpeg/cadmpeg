@@ -1371,6 +1371,18 @@ sha256 = "37e87e3ada491c9052e5ae2cb9f8eea7795cf7299de530054cbaa6757c315bbe"
 notes = "CC0 Fusion API save. A 60 x 40 x 2 mm plate converted to sheet metal with its top face picked as the face that stays in place; 1 body, 4800 mm3."
 
 [[file]]
+filename = "f3d/edge_flange_two_mitered.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "1b5cc498982bd50d98bd3f32ce47caf6eaa6dcdc2d8567b1aef308737964dbd8"
+notes = "CC0 Fusion API save. A 60 x 40 x 2 mm plate converted to sheet metal with one 20 mm edge flange along its full right and back edges, the corner between them mitered; 1 body, 8979.97 mm3."
+
+[[file]]
 filename = "f3d/sheet_rule_relief_width.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -5997,6 +6009,42 @@ acquisition_date = "2026-11-30"
 license = "CC0-1.0"
 sha256 = "d31eb23a465b303dd4f8529f491fce428b4f818e62c6ccffa63af996f104c61d"
 notes = "CC0 Hybrid Design, created by me with AI assistance. Component1 is a 40 mm Box primitive, Component2 a 20 mm by 40 mm Cylinder primitive beside it. Component1 is then activated again and gets Hole1 (20 mm drilled, 20 mm deep, at the top-face centre) and Fillet1 (5 mm on a vertical edge); Component2 then gets Chamfer1 (2 mm on the cylinder's top edge); last, with Component2 active, Component1's body is copied and pasted into Component2 and moved 60 mm along y. Hole1 and Chamfer1 store the same state pair in the two bodies' ASM histories."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/0.21.2-F11b.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "0.21.2"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "ad3747d588a1feb466934994dab5923460180e76396d9ee985f5054bda41e919"
+notes = "CC0 recipe F11b: box pad with one blue face on red; the Body's and the pad's face color lists agree."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.1.4-A10a.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "e0d8e79b6ac96e7085069d65afde6664863ef7a0bea1686a75942c7e778b0f54"
+notes = "CC0 recipe A10a: assembly of two links to an external part, one with its own material override."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.1.4-F11b.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "200b02bc8b849669aa2a3e491e3ee3f30f5d413e4ff2b2b1e0dce1a1a395e785"
+notes = "CC0 recipe F11b: box pad with one blue face on red; the pad holds the face list and the Body one material."
 
 [[file]]
 filename = "freecad_fcstd/fixtures/recipes/0.21.2-S03a.FCStd"
