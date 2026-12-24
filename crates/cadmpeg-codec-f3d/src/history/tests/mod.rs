@@ -13,6 +13,7 @@ mod header_index;
 mod mirror;
 mod one_side_recipes;
 mod open_boundary_loft;
+mod own_edge;
 mod planes;
 mod recipe_projection;
 mod recipes;

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::steps::{
-    step_with_revisions, Change, Current, Dirty, Geometry, RevisionDiff, Stepper, Versions,
+    step_with_revisions, Change, CompactStepPayload, Current, Dirty, Geometry, RevisionDiff,
+    Stepper, Target, Versions,
 };
 use crate::history::stored_states::patch::DirtyArenas;
-use crate::history::stored_states::{Revisions, Sink, StateRecords, Want};
+use crate::history::stored_states::{CompactStep, Revisions, Sink, StateRecords, Want};
 use cadmpeg_core::decode::{ResourceLimits, WorkBudget};
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -236,6 +237,126 @@ fn steps_into(into: &[i64], limit: usize) -> (Vec<Change>, usize) {
         stepper.state(&want(state), Ok(state_records(current.clone())));
     }
     (stepper.finish().changes, budget.remaining())
+}
+
+/// A want of the state `state` that keeps the consumed bodies `consumed`.
+fn keeping(state: i64, consumed: &[u64]) -> Want {
+    Want {
+        state,
+        consumed: consumed.iter().copied().collect(),
+    }
+}
+
+/// The pairs of consecutive wants of `walk` whose step a segment worker
+/// takes, for the targets `into` after the head state 9, once the states
+/// `taken` are handed over.
+fn compacted(into: &[Want], taken: &[Want], walk: &[Want]) -> Vec<(Want, Want)> {
+    let current = topology(edge(31, 20.0));
+    let names = HashSet::new();
+    let indexed = Current::new(&current);
+    let targets = std::iter::once(want(9)).chain(into.iter().cloned());
+    let mut stepper = Stepper::new(
+        targets.map(Some).collect(),
+        false,
+        &indexed,
+        &names,
+        "f3d:brep",
+    );
+    stepper.head(current.clone(), 0);
+    for want in taken {
+        stepper.state(want, Ok(state_records(current.clone())));
+    }
+    let wants = walk.iter().collect::<Vec<_>>();
+    let compactor = stepper.step_compactor(&wants).expect("a compactor");
+    walk.windows(2)
+        .filter(|pair| compactor.can_compact(&pair[0], &pair[1]))
+        .map(|pair| (pair[0].clone(), pair[1].clone()))
+        .collect()
+}
+
+#[test]
+fn a_worker_takes_each_step_between_targets_in_walk_order() {
+    let walk = [
+        want(8),
+        keeping(7, &[2]),
+        keeping(7, &[2, 3]),
+        keeping(6, &[2, 3]),
+    ];
+    let pairs = walk
+        .windows(2)
+        .map(|pair| (pair[0].clone(), pair[1].clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(compacted(&walk, &[], &walk), pairs);
+}
+
+#[test]
+fn a_worker_takes_no_step_from_a_target_that_the_steps_reach_later_in_the_walk() {
+    let [first, second, third] = [
+        keeping(7, &[24]),
+        keeping(7, &[23, 24]),
+        keeping(7, &[23, 24, 25]),
+    ];
+    let later = [keeping(6, &[23, 24, 25]), keeping(5, &[23, 24, 25])];
+    let [after, last] = later.clone();
+    let targets = [
+        first.clone(),
+        second.clone(),
+        third.clone(),
+        after.clone(),
+        last.clone(),
+    ];
+    // The walk hands over the wants of one state in the order of their keys.
+    let walk = [second, third, first, after, last];
+    assert_eq!(
+        compacted(&targets, &[], &walk),
+        [(later[0].clone(), later[1].clone())]
+    );
+}
+
+#[test]
+fn a_worker_takes_no_step_into_a_state_that_is_an_earlier_target_too() {
+    let targets = [want(8), want(6), want(7), want(6)];
+    let walk = [want(8), want(7), want(6)];
+    assert!(compacted(&targets, &[], &walk).is_empty());
+}
+
+#[test]
+fn a_worker_takes_no_step_after_a_target_that_the_wave_does_not_hand_over() {
+    let targets = [want(7), want(8), want(6), want(5)];
+    let walk = [want(7), want(6), want(5)];
+    assert!(compacted(&targets, &[], &walk).is_empty());
+    assert_eq!(compacted(&targets, &[want(8)], &walk), [(want(6), want(5))]);
+}
+
+#[test]
+fn a_compact_step_that_is_not_the_next_one_fails_its_target() {
+    let current = topology(edge(31, 20.0));
+    let names = HashSet::new();
+    let indexed = Current::new(&current);
+    let mut stepper = Stepper::new(
+        vec![Some(want(9)), Some(want(8)), Some(want(7))],
+        false,
+        &indexed,
+        &names,
+        "f3d:brep",
+    );
+    stepper.head(current.clone(), 0);
+    let payload: CompactStepPayload = (Box::default(), Target::default());
+    stepper.commit_compact_step(
+        &want(7),
+        CompactStep {
+            outcome: Ok(Box::new(payload)),
+            sequence: 1,
+            records: None,
+            count: 0,
+        },
+    );
+    stepper.state(&want(8), Ok(state_records(current.clone())));
+    let changes = stepper.finish().changes;
+    assert!(matches!(
+        changes.as_slice(),
+        [Change::Stepped(..), Change::Failed(_)]
+    ));
 }
 
 #[test]
