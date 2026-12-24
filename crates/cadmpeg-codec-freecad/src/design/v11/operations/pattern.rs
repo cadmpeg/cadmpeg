@@ -388,10 +388,11 @@ impl Layout<'_> {
     /// The flips of a run that its flag does not reverse: one where the flag of
     /// the properties that end with `suffix` has a parameter.
     fn unreversed(&self, suffix: &str) -> Vec<PostStep> {
-        if self.bind {
-            self.stating.flips(&format!("Reversed{suffix}"), false)
-        } else {
-            Vec::new()
+        let name = format!("Reversed{suffix}");
+        let parameters = self.stating.context.parameters;
+        match super::flag(self.holder(), parameters, &name, false) {
+            Dimension::Literal(_) => Vec::new(),
+            bound => vec![PostStep::Flip(bound)],
         }
     }
 

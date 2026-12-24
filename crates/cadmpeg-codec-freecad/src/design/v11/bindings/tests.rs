@@ -13,6 +13,7 @@ use cadmpeg_ir::CadIr;
 use serde_json::Value;
 
 use crate::loss::FreecadLossCode;
+use crate::test_support::link_list_property;
 use crate::test_support::test_archive::{archive, assert_valid_document};
 use crate::FcstdCodec;
 
@@ -50,19 +51,40 @@ fn sizes() -> String {
 /// a placed sketch, a datum plane, a box, and the object `Target`. Gives the decoded
 /// document and the messages of its operand losses that name a binding.
 fn decode(cell: bool, kind: &str, properties: &str) -> (CadIr, Vec<String>) {
+    decode_all(cell, &[("Target", kind, properties)])
+}
+
+/// As [`decode`], with the objects `(name, type, properties)` in place of
+/// `Target`.
+fn decode_all(cell: bool, objects: &[(&str, &str, &str)]) -> (CadIr, Vec<String>) {
     let cell = u8::from(cell);
     let sizes = sizes();
-    let count = properties.matches("<Property ").count();
+    let total = objects.len() + 4;
+    let named = objects
+        .iter()
+        .map(|(name, kind, _)| format!(r#"<Object name="{name}" type="{kind}"/>"#))
+        .collect::<Vec<_>>()
+        .concat();
+    let stored = objects
+        .iter()
+        .map(|(name, _, properties)| {
+            let count = properties.matches("<Property ").count();
+            format!(
+                r#"<Object name="{name}"><Properties Count="{count}">{properties}</Properties></Object>"#
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat();
     let placement = r#"<Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="2" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties>"#;
     let document = format!(
         r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="5"><Object name="Sheet" type="Spreadsheet::Sheet"/><Object name="Sketch" type="Sketcher::SketchObject"/><Object name="Plane" type="PartDesign::Plane"/><Object name="Seed" type="Part::Box"/><Object name="Target" type="{kind}"/></Objects>
-<ObjectData Count="5">
+<Objects Count="{total}"><Object name="Sheet" type="Spreadsheet::Sheet"/><Object name="Sketch" type="Sketcher::SketchObject"/><Object name="Plane" type="PartDesign::Plane"/><Object name="Seed" type="Part::Box"/>{named}</Objects>
+<ObjectData Count="{total}">
 <Object name="Sheet"><Properties Count="1"><Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="1"><Cell address="A1" content="{cell}"/></Cells></Property></Properties></Object>
 <Object name="Sketch">{placement}</Object>
 <Object name="Plane">{placement}</Object>
 <Object name="Seed"><Properties Count="3">{sizes}</Properties></Object>
-<Object name="Target"><Properties Count="{count}">{properties}</Properties></Object>
+{stored}
 </ObjectData></Document>"#
     );
     let decoded = FcstdCodec
@@ -179,6 +201,35 @@ fn a_flip_reads_the_bound_reversal_for_each_stored_value() {
             );
             assert!(losses.is_empty(), "{kind} {reversed}: {losses:?}");
         }
+    }
+}
+
+/// The parameters of a stage belong to the multi-transform that lists it.
+#[test]
+fn the_flip_of_a_pattern_stage_reads_the_bound_reversal_of_the_stage() {
+    let multi = [
+        link_list_property("Originals", &["Seed"]),
+        link_list_property("Transformations", &["Row"]),
+    ]
+    .concat();
+    for reversed in [false, true] {
+        let stage = pattern() + &bound("Reversed", reversed);
+        let (ir, losses) = decode_all(
+            reversed,
+            &[
+                ("Row", "PartDesign::LinearPattern", &stage),
+                ("Target", "PartDesign::MultiTransform", &multi),
+            ],
+        );
+        assert_eq!(
+            stated(&ir, "/value/layout/value/first/direction/after"),
+            Some(json!([{"kind": "flip", "value": {
+                "kind": "parameter",
+                "value": "fcstd:design:parameter#Row:Reversed",
+            }}])),
+            "{reversed}"
+        );
+        assert!(losses.is_empty(), "{reversed}: {losses:?}");
     }
 }
 

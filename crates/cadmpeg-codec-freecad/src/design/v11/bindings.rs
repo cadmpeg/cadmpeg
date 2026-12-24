@@ -3,7 +3,7 @@
 //! feature reads, the hand of a helix whose `LeftHanded` property an expression
 //! binds, and the suppression that an expression binds.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
@@ -103,7 +103,7 @@ pub(super) fn bind_suppression(features: &mut [Feature], parameters: &[DesignPar
 
 /// Charges each bound Boolean property whose parameter neither its feature nor
 /// the feature's sketch reads: an edit of what the expression reads does not
-/// change the feature.
+/// change the feature. The feature of a pattern stage is the one that lists it.
 pub(super) fn charge_unread_flags(
     stored: &[StoredParameter],
     parameters: &[DesignParameter],
@@ -113,16 +113,20 @@ pub(super) fn charge_unread_flags(
 ) {
     let held = parameters
         .iter()
-        .map(|parameter| &parameter.id)
-        .collect::<BTreeSet<_>>();
+        .map(|parameter| (&parameter.id, &parameter.owner))
+        .collect::<BTreeMap<_, _>>();
     let mut flags = BTreeMap::<&FeatureId, Vec<&StoredParameter>>::new();
-    for parameter in stored
-        .iter()
-        .filter(|parameter| held.contains(&parameter.id))
-    {
-        if let (Some(owner), Some(StoredValue::Boolean(_))) = (&parameter.owner, &parameter.value) {
-            flags.entry(owner).or_default().push(parameter);
-        }
+    for parameter in stored {
+        let (Some(owner), Some(object), Some(StoredValue::Boolean(_))) =
+            (held.get(&parameter.id), &parameter.owner, &parameter.value)
+        else {
+            continue;
+        };
+        let owner = match owner {
+            Some(ParameterOwner::Feature(feature)) => feature,
+            _ => object,
+        };
+        flags.entry(owner).or_default().push(parameter);
     }
     for (owner, flags) in flags {
         let feature = features.iter().find(|feature| feature.id == *owner);
