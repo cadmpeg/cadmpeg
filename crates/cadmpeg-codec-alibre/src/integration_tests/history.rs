@@ -1276,6 +1276,8 @@ mod synthetic {
             Operation::Sweep {
                 profile: 1,
                 path: vec![2],
+                attributes: Vec::new(),
+                condition: None,
             },
         ));
         let (ir, _) = project_of(&h);

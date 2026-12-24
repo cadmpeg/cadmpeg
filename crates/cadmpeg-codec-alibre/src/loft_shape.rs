@@ -548,31 +548,32 @@ impl LoftShape {
         } else {
             "are not straight between the two sections, so a plain loft is not the shape of the part"
         };
-        let mut text = format!(
-            "the stored side faces {straight}; {}; {}",
+        let mut parts = vec![
+            format!("the stored side faces {straight}"),
             self.describe_end(0, "first"),
-            self.describe_end(1, "last")
-        );
+            self.describe_end(1, "last"),
+        ];
         if self.inside > 0 {
-            text.push_str(&format!(
-                "; {} end(s) of the {} edges between the side faces are no end of a curve of their section",
+            parts.push(format!(
+                "{} end(s) of the {} edges between the side faces are no end of a curve of their section",
                 self.inside,
                 self.joints.len()
             ));
         }
         if self.shifted > 0 {
-            text.push_str(&format!(
-                "; {} of the {} edges between the side faces do not go to the nearest curve end of the last section",
+            parts.push(format!(
+                "{} of the {} edges between the side faces do not go to the nearest curve end of the last section",
                 self.shifted,
                 self.joints.len()
             ));
         }
         if self.is_unmatched() {
-            text.push_str(
-                "; the rule that matches the sections is not known, and another rule gives another shape",
+            parts.push(
+                "the rule that matches the sections is not known, and another rule gives another shape"
+                    .to_owned(),
             );
         }
-        text
+        parts.join("; ")
     }
 
     fn describe_end(&self, end: usize, which: &str) -> String {
