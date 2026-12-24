@@ -2601,6 +2601,23 @@ impl<'a> Read<'a> {
             .chain(sources.into_iter().filter_map(|(_, profile)| profile))
     }
 
+    /// Whether `scope` holds curve selections, or a sketch-profile operand with
+    /// an unread selection record.
+    pub(super) fn selects_part_of_sketch(&self, scope: &'a DesignParameterScope) -> bool {
+        let stream = native_stream(&scope.id);
+        self.profile_operands(scope)
+            .any(|operand| operand.selection_unread)
+            || self
+                .index
+                .records
+                .design_profile_curve_selections
+                .iter()
+                .any(|selection| {
+                    native_stream(&selection.id) == stream
+                        && selection.scope_record_index == scope.record_index
+                })
+    }
+
     /// The planar Sketch that `profile` of `stream` selects in.
     pub(super) fn profile_sketch(
         &self,

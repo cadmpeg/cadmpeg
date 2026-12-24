@@ -16,6 +16,7 @@ fn show_whole(document: &mut Document, sketch: &SketchId) {
     document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
         profile: Some(DesignSelectedProfile::Sketch(sketch.clone())),
         axis: None,
+        axis_sense: None,
         inferred: false,
     });
 }
@@ -55,11 +56,11 @@ fn a_text_selection_never_states_the_whole_sketch() {
 }
 
 #[test]
-fn a_whole_sketch_that_no_resolver_shows_is_assumed() {
+fn an_unread_selection_record_of_an_extrude_is_assumed_to_select_the_sketch() {
     for (shown, unread, charged) in [
         (true, false, false),
         (true, true, true),
-        (false, false, true),
+        (false, false, false),
         (false, true, true),
     ] {
         let (mut document, sketch) = over_a_sketch();
@@ -76,4 +77,35 @@ fn a_whole_sketch_that_no_resolver_shows_is_assumed() {
         let losses = stated.losses.iter().filter(|loss| loss.code == code);
         assert_eq!(losses.count(), usize::from(charged));
     }
+}
+
+#[test]
+fn a_curve_selection_without_a_region_is_assumed_to_select_the_sketch() {
+    let (mut document, sketch) = over_a_sketch();
+    let selection = cadmpeg_core::json!({
+        "id": format!("{STREAM}:profile-curves#700"),
+        "scope_record_index": document.records.design_parameter_scopes[0].record_index,
+        "group_record_index": 100,
+        "group_member_ordinal": 0,
+        "record_index": 101,
+        "byte_offset": 700,
+        "owner_text": "42",
+        "owner_text_offset": 740,
+        "sketch_scope_record_index": 40,
+        "sketch_scope_offset": 760,
+        "identity_record_offset": 800,
+        "identity_end_offset": 900,
+        "groups": []
+    });
+    document
+        .records
+        .design_profile_curve_selections
+        .push(json::from_value(selection).unwrap());
+    let stated = document.stated();
+    assert_eq!(target(&stated), PickTarget::Sketch(sketch));
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::FeatureProfileWholeSketchAssumed,
+        "no region is read"
+    ));
 }
