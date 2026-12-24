@@ -3287,25 +3287,30 @@ version `1`. `n` records of 24 bytes follow:
 | 14 | `u16` zero |
 | 16 | `f64` value, equal to the value of the referenced object |
 
-The key is `(i - 1) << 24 | 2` for index `i` 2 or 3, and `i << 24` for the
-other indices. A part document (`.par`) lists indices 2 and 3. A sheet-metal
-document (`.psm`) lists indices 2 to 13. An assembly document lists no
-record. The indices are:
+The key is `(id << 24) | group`, where `group` is `2` for physical-property
+records (`id` `1` density, `2` accuracy, `3` weld-bead density) and `0` for
+sheet-metal rule records (`id` `4` to `13`). The `index` field stores the
+table row index, which is independent of the key. A part document (`.par`)
+lists the density and accuracy records. A sheet-metal document (`.psm`) lists
+those records together with the sheet-metal rule records (`4` to `10` or `4`
+to `13`). An assembly document lists no record or only the weld-bead density
+record. The key identifiers are:
 
-| Index | Variable |
-| ---: | --- |
-| 2 | density |
-| 3 | accuracy |
-| 4 | material thickness |
-| 5 | bend radius |
-| 6 | relief width |
-| 7 | relief length |
-| 8 | neutral factor |
-| 9 | minimum arc length |
-| 10 | deviational tolerance |
-| 11 | bend deduction |
-| 12 | bend allowance |
-| 13 | bend method: `0` neutral factor, `1` bend deduction, `2` bend allowance |
+| Key id | Group | Variable |
+| ---: | ---: | --- |
+| 1 | 2 | density |
+| 2 | 2 | accuracy |
+| 3 | 2 | weld-bead density |
+| 4 | 0 | material thickness |
+| 5 | 0 | bend radius |
+| 6 | 0 | relief width |
+| 7 | 0 | relief length |
+| 8 | 0 | neutral factor |
+| 9 | 0 | minimum arc length |
+| 10 | 0 | deviational tolerance |
+| 11 | 0 | bend deduction |
+| 12 | 0 | bend allowance |
+| 13 | 0 | bend method: `0` neutral factor, `1` bend deduction, `2` bend allowance |
 
 The referenced object of a variable also stores the variable name as
 UTF-16 text. The neutral factor is the K-factor: the distance of the neutral
