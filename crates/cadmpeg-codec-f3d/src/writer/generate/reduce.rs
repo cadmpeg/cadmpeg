@@ -37,6 +37,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point_solved;
 use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+use cadmpeg_ir::geometry::placement::{curve_in_model, surface_in_model};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -344,6 +345,22 @@ impl Failure {
     }
 }
 
+/// What the writer does with the stored shapes of the sketches it writes.
+#[derive(Clone)]
+enum SketchShapes<'a> {
+    /// No shape is omitted yet.
+    Undecided,
+    /// The shapes are omitted, because the design holds their curves in the
+    /// items of the sketches with the native records `sketches`.
+    Omitted {
+        /// The reduction before the omission.
+        before: Box<Reduction<'a>>,
+        sketches: BTreeSet<String>,
+    },
+    /// The shapes are written as bodies.
+    Written,
+}
+
 /// The document the generator writes, and the losses taken to reach it.
 #[derive(Clone)]
 pub(super) struct Reduction<'a> {
@@ -372,6 +389,7 @@ pub(super) struct Reduction<'a> {
     /// The reduction before the first held state, which the writer takes
     /// again where it no longer writes the held items.
     unheld: Option<Box<Reduction<'a>>>,
+    sketch_shapes: SketchShapes<'a>,
     /// The native parameter records removed for the neutral Design stream to
     /// regenerate, each with the neutral parameter it projects to.
     regenerated_parameters: Vec<(String, Option<ParameterId>)>,
@@ -400,6 +418,7 @@ impl<'a> Reduction<'a> {
             opened: BTreeMap::new(),
             assumed_arcs: Vec::new(),
             unheld: None,
+            sketch_shapes: SketchShapes::Undecided,
             regenerated_parameters: Vec::new(),
         }
     }
@@ -535,6 +554,7 @@ impl<'a> Reduction<'a> {
     /// again after each fallback.
     pub(super) fn prepare(&mut self) -> Result<(), CodecError> {
         self.omit_partial_bodies()?;
+        self.omit_stored_sketch_shapes()?;
         self.drop_unwritten_native();
         self.drop_past_tags();
         self.drop_rolled_back_native_design();
@@ -552,6 +572,7 @@ impl<'a> Reduction<'a> {
         }
         self.drop_unwritten_arenas();
         self.strip_carrier_metadata();
+        self.place_carriers();
         self.complete_vertex_free_edges()?;
         self.drop_pole_loops();
         self.write_point_edges_curveless();
@@ -563,7 +584,7 @@ impl<'a> Reduction<'a> {
         self.allocate_appearance_guids();
         self.drop_unwritable_appearances();
         self.separate_shared_appearance_guids();
-        Ok(())
+        self.restore_sketch_shapes()
     }
 
     /// Take the next fallback for `failure`. Returns the failure's error when
@@ -761,6 +782,40 @@ impl<'a> Reduction<'a> {
             "the source-less F3D generator writes neither without its native tolerant record; the target uses the model tolerance",
             tolerances,
         ));
+    }
+
+    /// Write each placed carrier in model coordinates: the B-rep stream has no
+    /// form for a basis with a placement. The parameters stay the same.
+    fn place_carriers(&mut self) {
+        let geometry = &self.ir.geometry;
+        let surfaces = geometry
+            .surfaces
+            .iter()
+            .enumerate()
+            .filter_map(|(at, row)| Some((at, surface_in_model(row.geometry.solved()?)?)))
+            .collect::<Vec<_>>();
+        let curves = geometry
+            .curves
+            .iter()
+            .enumerate()
+            .filter_map(|(at, row)| Some((at, curve_in_model(row.geometry.solved()?)?)))
+            .collect::<Vec<_>>();
+        if surfaces.is_empty() && curves.is_empty() {
+            return;
+        }
+        let geometry = &mut self.ir.to_mut().geometry;
+        for (at, written) in surfaces {
+            match &mut geometry.surfaces[at].geometry {
+                SurfaceGeometry::Solved(solved) => *solved = written,
+                SurfaceGeometry::Procedural { cache, .. } => *cache = Some(written),
+            }
+        }
+        for (at, written) in curves {
+            match &mut geometry.curves[at].geometry {
+                CurveGeometry::Solved(solved) => *solved = written,
+                CurveGeometry::Procedural { cache, .. } => *cache = Some(written),
+            }
+        }
     }
 
     fn tolerant_use_curve_coedges(&self) -> HashSet<String> {
@@ -1045,6 +1100,73 @@ impl<'a> Reduction<'a> {
             "their bodies do not state every region, shell, face, or loop",
         );
         Ok(())
+    }
+
+    /// Omit each stored shape of a sketch that the design writes, beside
+    /// another body: Fusion shows the curves of the `Sketch` item, and a body
+    /// that no timeline item makes freezes the timeline. The omission is made
+    /// before the carriers lose their source objects, and
+    /// [`Self::restore_sketch_shapes`] takes it back.
+    fn omit_stored_sketch_shapes(&mut self) -> Result<(), CodecError> {
+        if !matches!(self.sketch_shapes, SketchShapes::Undecided) || !self.writes_neutral_design() {
+            return Ok(());
+        }
+        let (shapes, sketches): (Vec<_>, BTreeSet<_>) =
+            stored_sketch_shapes(&self.ir, &self.fallback)
+                .into_iter()
+                .unzip();
+        let bodies = self
+            .ir
+            .geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.to_string())
+            .collect::<Vec<_>>();
+        if shapes.is_empty() || shapes.len() == bodies.len() {
+            return Ok(());
+        }
+        self.sketch_shapes = SketchShapes::Omitted {
+            before: Box::new(self.clone()),
+            sketches,
+        };
+        let kept = bodies
+            .iter()
+            .filter(|body| !shapes.contains(body))
+            .map(String::as_str)
+            .collect();
+        self.retain_reporting_bodies(
+            &kept,
+            &shapes,
+            "it is the stored shape of a sketch, and the Sketch item holds its curves",
+        )
+    }
+
+    /// Take again the reduction before the stored shapes of the sketches were
+    /// omitted, and write the shapes, where the design no longer writes each
+    /// of the sketches: a fallback dropped the design or a sketch, or no other
+    /// body is left. The failures met since then are met again.
+    fn restore_sketch_shapes(&mut self) -> Result<(), CodecError> {
+        let SketchShapes::Omitted { sketches, .. } = &self.sketch_shapes else {
+            return Ok(());
+        };
+        if self.writes_neutral_design() {
+            let written = super::design::written_sketch_records(&self.ir, &self.fallback);
+            if sketches
+                .iter()
+                .all(|sketch| written.contains(sketch.as_str()))
+            {
+                return Ok(());
+            }
+        }
+        if let SketchShapes::Omitted { before, .. } =
+            std::mem::replace(&mut self.sketch_shapes, SketchShapes::Written)
+        {
+            *self = Self {
+                sketch_shapes: SketchShapes::Written,
+                ..*before
+            };
+        }
+        self.prepare()
     }
 
     /// A loop that is one vertex at a surface singularity has no ASM record:
@@ -2277,6 +2399,64 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
     }
     unwritable.retain(|body, _| written.contains(body.as_str()));
     unwritable
+}
+
+/// The wire bodies that no feature of the root scope produces and whose
+/// every curve the source reads from one sketch that the writer writes with
+/// `fallback`, each with the native record of that sketch.
+fn stored_sketch_shapes(ir: &CadIr, fallback: &super::design::Fallback) -> Vec<(String, String)> {
+    let Some(scope) = super::design::root_scope(ir) else {
+        return Vec::new();
+    };
+    let geometry = &ir.geometry;
+    let wires = geometry
+        .bodies
+        .iter()
+        .filter(|body| body.kind == BodyKind::Wire && scope.unproduced.contains(&body.id))
+        .map(|body| &body.id)
+        .collect::<Vec<_>>();
+    if wires.is_empty() {
+        return Vec::new();
+    }
+    let sketches = super::design::written_sketch_records(ir, fallback);
+    let sources = geometry
+        .curves
+        .iter()
+        .filter_map(|curve| {
+            let source = curve.source_object.as_ref()?;
+            source
+                .instance_path
+                .is_empty()
+                .then_some((&curve.id, source.object_id.as_str()))
+        })
+        .collect::<HashMap<_, _>>();
+    let sources = geometry
+        .edges
+        .iter()
+        .filter_map(|edge| Some((&edge.id, *sources.get(edge.curve()?)?)))
+        .collect::<HashMap<_, _>>();
+    let regions = geometry
+        .regions
+        .iter()
+        .map(|region| (&region.id, &region.body))
+        .collect::<HashMap<_, _>>();
+    let mut read = HashMap::<_, BTreeSet<Option<&str>>>::new();
+    for shell in &geometry.shells {
+        if let Some(body) = regions.get(&shell.region) {
+            read.entry(*body)
+                .or_default()
+                .extend(shell.wire_edges().map(|edge| sources.get(edge).copied()));
+        }
+    }
+    wires
+        .into_iter()
+        .filter_map(|body| {
+            let mut sources = read.get(body)?.iter();
+            let source = (*sources.next()?)?;
+            (sources.next().is_none() && sketches.contains(source))
+                .then(|| (body.to_string(), source.to_owned()))
+        })
+        .collect()
 }
 
 /// Splits each of `shells` into the face sets that share no edge or vertex.
