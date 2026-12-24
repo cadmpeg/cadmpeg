@@ -5,6 +5,10 @@ use cadmpeg_core::convert::f64_from_index;
 
 use crate::math::{Point2, Point3};
 
+/// A volume of at most this part of the volumes that make it up is their
+/// rounding.
+const FLAT_PART: f64 = 1.0e-9;
+
 /// The faces of one closed shell, for the sign and the size of the volume
 /// they enclose. A face counts as the triangles between a point of its
 /// surface and the segments of its sampled rings.
@@ -14,6 +18,8 @@ pub struct ShellVolume {
     /// a model origin far from it.
     origin: Option<Point3>,
     six_volume: f64,
+    /// The sum of the sizes of the volumes that `six_volume` adds up.
+    six_volume_parts: f64,
 }
 
 impl ShellVolume {
@@ -38,10 +44,19 @@ impl ShellVolume {
             for (index, point) in ring.iter().enumerate() {
                 let next = ring[(index + 1) % ring.len()];
                 let turn = point.vector_from(origin).cross(next.vector_from(origin));
-                self.six_volume += apex.dot(turn);
+                let part = apex.dot(turn);
+                self.six_volume += part;
+                self.six_volume_parts += part.abs();
             }
         }
         Some(())
+    }
+
+    /// Whether the faces enclose nothing beyond the rounding of the sum, as two
+    /// faces on one ring do that have no inside points.
+    #[must_use]
+    pub fn is_flat(&self) -> bool {
+        self.six_volume.abs() <= FLAT_PART * self.six_volume_parts
     }
 
     /// The enclosed volume: positive where the rings run counterclockwise
@@ -111,6 +126,24 @@ mod tests {
     #[test]
     fn a_face_without_an_inside_point_is_flat_at_the_mean_of_its_ring() {
         assert!((between(Some(3.0), None) - 4.0).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn two_faces_on_one_ring_are_flat_without_inside_points() {
+        // The corners do not lie in one plane, so the sum has rounding.
+        let ring: Vec<_> = [
+            [0.1, 0.2, 0.3],
+            [7.7, 0.4, 5.5],
+            [9.1, 8.3, 2.9],
+            [0.6, 6.1, 1.7],
+        ]
+        .map(|[x, y, z]| Point3::new(x, y, z))
+        .to_vec();
+        let mut volume = ShellVolume::default();
+        volume.add_face(std::slice::from_ref(&ring), None).unwrap();
+        assert!(!volume.is_flat());
+        volume.add_face(&[turned(ring)], None).unwrap();
+        assert!(volume.is_flat());
     }
 
     #[test]

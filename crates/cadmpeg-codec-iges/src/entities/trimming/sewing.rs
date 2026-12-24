@@ -29,6 +29,10 @@ use cadmpeg_ir::units::FinitePoint3;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::convert::Infallible;
 
+mod inside;
+
+use inside::RingedFace;
+
 const MIN_SEW_TOLERANCE_MM: f64 = 1.0e-6;
 const EDGE_SNAP_LENGTH_FRACTION: f64 = 0.25;
 const EDGE_SAMPLES: usize = 12;
@@ -2201,13 +2205,16 @@ fn flip_face_orientation(ws: &mut SewingWorkspace<'_>, face_idx: usize) {
     }
 }
 
+/// The volume that the faces of `component`, a closed shell, enclose: positive
+/// where their loops run counterclockwise seen from outside. `None` where the
+/// faces state none.
 fn component_signed_volume(
     ws: &SewingWorkspace<'_>,
     component: &[usize],
     carrier_index: &ModelIndex<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
-    let mut volume = ShellVolume::default();
+    let mut faces = Vec::with_capacity(component.len());
     for &f_idx in component {
         let face = &ws.faces[&ws.face_slots[f_idx].face_id];
         let mut loop_polylines = Vec::new();
@@ -2269,12 +2276,44 @@ fn component_signed_volume(
             }
             None => None,
         };
-        if volume.add_face(&loop_polylines, inside).is_none() {
-            return Ok(None);
-        }
+        faces.push((face, loop_polylines, inside));
     }
 
-    Ok(volume.signed())
+    let enclosed = |faces: &[(&Face, Vec<Vec<Point3>>, Option<Point3>)]| {
+        let mut volume = ShellVolume::default();
+        for (_, rings, inside) in faces {
+            volume.add_face(rings, *inside)?;
+        }
+        Some(volume)
+    };
+    let Some(volume) = enclosed(&faces) else {
+        return Ok(None);
+    };
+    if !volume.is_flat() {
+        return Ok(volume.signed());
+    }
+    // The faces lie on one ring, so only the way each bulges tells the volume.
+    for (&f_idx, (face, rings, inside)) in component.iter().zip(&mut faces) {
+        if inside.is_some() {
+            continue;
+        }
+        let own = ws.face_slots[f_idx].extra_surfaces.get(&face.surface);
+        let surface = own.or_else(|| {
+            carrier_index.surfaces(face.surface.as_str(), cadmpeg_ir::index::StandardIndex)
+        });
+        let Some(surface) = surface.and_then(|surface| surface.geometry.solved()) else {
+            continue;
+        };
+        let ringed = RingedFace {
+            surface,
+            sense: face.sense,
+            rings,
+        };
+        *inside = ringed.inside_point(ctx)?;
+    }
+    Ok(enclosed(&faces)
+        .filter(|volume| !volume.is_flat())
+        .and_then(|volume| volume.signed()))
 }
 
 fn assemble_component_draft(

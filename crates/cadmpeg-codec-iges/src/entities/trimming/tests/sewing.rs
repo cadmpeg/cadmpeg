@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::topology::{BodyKind, Face, Sense};
 use cadmpeg_ir::validate::validate_neutral_for_decode;
 use cadmpeg_measure::value::Quantity;
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
@@ -508,6 +508,59 @@ fn a_full_circle_is_shared_in_the_direction_it_runs() {
     assert_ne!(disk.sense, hole.sense);
     // Both faces keep the side of the one plane that they lie on.
     assert_eq!(geometry.faces[0].sense, geometry.faces[1].sense);
+}
+
+/// A dome over a flat square, both without parameter curves. The two faces share
+/// their whole boundary, so only the way the dome bulges tells the inside.
+#[test]
+fn two_faces_on_one_boundary_enclose_the_space_between_them() {
+    let child = |entity_type, label, parameters: &str| {
+        entity(entity_type, 0, label, "00010000", parameters.into())
+    };
+    let square = |first: usize| {
+        let sides = ["0,0,0,1,0,0", "1,0,0,1,1,0", "1,1,0,0,1,0", "0,1,0,0,0,0"];
+        let lines = sides.map(|side| child(110, "SIDE", &format!("110,{side};")));
+        let [south, east, north, west] = [0, 2, 4, 6].map(|step| first + step);
+        let whole = format!("102,4,{south},{east},{north},{west};");
+        lines.into_iter().chain([child(102, "SQUARE", &whole)])
+    };
+    let mut entities = vec![child(
+        128,
+        "FLAT",
+        "128,1,1,1,1,0,0,0,0,0,0,0,1,1,0,0,1,1,1,1,1,1,\
+         0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;",
+    )];
+    entities.extend(square(3));
+    entities.extend([
+        child(142, "FLATBND", "142,0,1,0,11,2;"),
+        entity(144, 0, "BASE", "00000000", "144,1,1,0,13;".into()),
+        child(
+            128,
+            "DOME",
+            "128,2,2,2,2,0,0,0,0,0,0,0,0,1,1,1,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,\
+             0,0,0,0.5,0,0,1,0,0,0,0.5,0,0.5,0.5,2,1,0.5,0,0,1,0,0.5,1,0,1,1,0,0,1,0,1;",
+        ),
+    ]);
+    entities.extend(square(19));
+    entities.extend([
+        child(142, "DOMEBND", "142,0,17,0,27,2;"),
+        entity(144, 0, "ROOF", "00000000", "144,17,1,0,29;".into()),
+    ]);
+
+    let result = decode(owned_test_file(&entities));
+
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.bodies.len(), 1, "{:#?}", result.report().losses);
+    assert_eq!(geometry.bodies[0].kind, BodyKind::Solid);
+    let roof = |face: &&Face| face.id.as_str().ends_with("#D31");
+    let sense = |of_roof: bool| {
+        let mut faces = geometry.faces.iter();
+        faces.find(|face| roof(face) == of_roof).map(|f| f.sense)
+    };
+    assert_eq!(sense(true), Some(Sense::Forward), "the roof looks up");
+    assert_eq!(sense(false), Some(Sense::Reversed), "the base looks down");
+    let volumes = validate_and_measure_volumes(&result);
+    assert!((volumes[0] - 2.0 / 9.0).abs() < 1.0e-3, "{volumes:?}");
 }
 
 /// Three faces lie along one edge of a fourth. The parameter curve of that edge
