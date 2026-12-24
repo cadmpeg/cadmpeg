@@ -1622,25 +1622,50 @@ fn a_plain_transmit_supplies_body_role_name_and_display_state_without_delta_loss
 }
 
 #[test]
-fn duplicate_transmit_for_an_index_with_a_partition_is_reported_unread() {
-    use crate::loss::SolidEdgeLossCode::PartitionOtherUnread;
+fn partition_is_admitted_over_transmit_sharing_its_index_in_either_order() {
+    use crate::loss::SolidEdgeLossCode::{PartitionOtherUnread, PrimaryStateAssumed};
     let transmit = plain_transmit(&test_support::sphere_partition());
-    let result = test_support::decode(test_support::document(&[
-        ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
-        ("PARASOLID/STREAM0.X_B", transmit),
-    ]));
-    assert!(result.ir().geometry.bodies.is_empty());
-    let note = result
-        .report()
-        .losses
-        .iter()
-        .find(|loss| loss.code == PartitionOtherUnread.note("").code)
-        .expect("conflicting duplicate stream loss");
-    assert!(
-        note.message.contains("conflicting duplicate"),
-        "{}",
-        note.message
-    );
-    assert!(note.message.contains("STREAM0.P_B"), "{}", note.message);
-    assert!(note.message.contains("STREAM0.X_B"), "{}", note.message);
+    let orders = [
+        vec![
+            ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+            ("PARASOLID/STREAM0.X_B", transmit.clone()),
+        ],
+        vec![
+            ("PARASOLID/STREAM0.X_B", transmit),
+            ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+        ],
+    ];
+    for streams in orders {
+        let result = test_support::decode(test_support::document(&streams));
+        assert_eq!(result.ir().geometry.bodies.len(), 1);
+        let unread: Vec<_> = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == PartitionOtherUnread.note("").code)
+            .collect();
+        assert_eq!(unread.len(), 1);
+        assert!(
+            unread[0].message.contains("STREAM0.X_B"),
+            "{}",
+            unread[0].message
+        );
+        assert!(
+            !unread[0].message.contains("STREAM0.P_B"),
+            "{}",
+            unread[0].message
+        );
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                loss.code == PrimaryStateAssumed.note("").code
+                    && loss.message.contains("STREAM0.P_B")
+                    && loss.message.contains("STREAM0.X_B")
+                    && loss
+                        .message
+                        .contains("assumed to hold the current body state")
+            }),
+            "{:?}",
+            result.report().losses
+        );
+    }
 }

@@ -138,10 +138,18 @@ impl ClusterMapError {
     }
 }
 
+/// Space maps assigned to `PSMcluster0`, and the reason if cluster 0 fell back
+/// to `PSMspacemap/0x00000000` without a readable `PSMclustertable` (§3.1).
+pub(crate) struct ClusterMaps {
+    pub(crate) maps: Vec<(u32, SpaceMap)>,
+    pub(crate) cluster_table_assumed: Option<String>,
+}
+
 /// Parsed space maps and type table for a document's cluster 0.
 pub(crate) struct DocumentMaps {
     pub(crate) maps: Vec<(u32, SpaceMap)>,
     pub(crate) types: TypeTable,
+    pub(crate) cluster_table_assumed: Option<String>,
 }
 
 /// Open and parse `PSMtypetable` and every space map assigned to `PSMcluster0`
@@ -150,7 +158,7 @@ pub(crate) fn open_document_maps<'a, 's>(
     lookup: impl Fn(&str) -> Option<&'s CompoundStreamEntry>,
     open: impl Fn(&'s CompoundStreamEntry) -> Result<View<'a>, CodecError>,
 ) -> Result<Result<DocumentMaps, ClusterMapError>, CodecError> {
-    let maps = match open_cluster_maps(&lookup, &open)? {
+    let cluster_maps = match open_cluster_maps(&lookup, &open)? {
         Ok(maps) => maps,
         Err(error) => return Ok(Err(error)),
     };
@@ -173,33 +181,51 @@ pub(crate) fn open_document_maps<'a, 's>(
             "the PSM space map or type table does not parse".to_owned(),
         )));
     };
-    Ok(Ok(DocumentMaps { maps, types }))
+    Ok(Ok(DocumentMaps {
+        maps: cluster_maps.maps,
+        types,
+        cluster_table_assumed: cluster_maps.cluster_table_assumed,
+    }))
 }
 
 /// Open and parse every space map assigned to `PSMcluster0` by
-/// `PSMclustertable` (§3.1).
+/// `PSMclustertable` (§3.1). When `PSMclustertable` is absent, cannot be
+/// opened without hitting a resource limit, or does not parse, assume cluster
+/// `0` uses `PSMspacemap/0x00000000`.
 pub(crate) fn open_cluster_maps<'a, 's>(
     lookup: impl Fn(&str) -> Option<&'s CompoundStreamEntry>,
     open: impl Fn(&'s CompoundStreamEntry) -> Result<View<'a>, CodecError>,
-) -> Result<Result<Vec<(u32, SpaceMap)>, ClusterMapError>, CodecError> {
-    let Some(table) = lookup(CLUSTER_TABLE_STREAM) else {
-        return Ok(Err(ClusterMapError::Invalid(
-            "the PSM cluster table is absent".to_owned(),
-        )));
-    };
-    let table = match open(table) {
-        Ok(table) => table,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            return Ok(Err(ClusterMapError::Read(format!(
-                "the PSM cluster table could not be read: {error}"
-            ))));
-        }
-    };
-    let Some(ids) = cluster_zero_ids(table.window()) else {
-        return Ok(Err(ClusterMapError::Invalid(
-            "the PSM cluster table does not parse".to_owned(),
-        )));
+) -> Result<Result<ClusterMaps, ClusterMapError>, CodecError> {
+    let (ids, cluster_table_assumed) = match lookup(CLUSTER_TABLE_STREAM) {
+        None => (
+            vec![0],
+            Some(
+                "the PSM cluster table is absent; cluster 0 is assumed to use \
+                 PSMspacemap/0x00000000"
+                    .to_owned(),
+            ),
+        ),
+        Some(table) => match open(table) {
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) => (
+                vec![0],
+                Some(format!(
+                    "the PSM cluster table could not be read ({error}); cluster 0 is assumed to \
+                     use PSMspacemap/0x00000000"
+                )),
+            ),
+            Ok(table) => match cluster_zero_ids(table.window()) {
+                Some(ids) => (ids, None),
+                None => (
+                    vec![0],
+                    Some(
+                        "the PSM cluster table does not parse; cluster 0 is assumed to use \
+                         PSMspacemap/0x00000000"
+                            .to_owned(),
+                    ),
+                ),
+            },
+        },
     };
     let mut maps = Vec::new();
     for id in ids {
@@ -229,7 +255,10 @@ pub(crate) fn open_cluster_maps<'a, 's>(
         };
         maps.push((id, map));
     }
-    Ok(Ok(maps))
+    Ok(Ok(ClusterMaps {
+        maps,
+        cluster_table_assumed,
+    }))
 }
 
 /// The space-map stream path of cluster `cluster_id` (§3.1).

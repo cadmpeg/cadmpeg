@@ -309,6 +309,12 @@ stream name ending with one NUL code unit follow the identifiers. Each cluster
 identifier `K` names the space map `PSMspacemap/0x%08x` for `K << 13`. When a
 cluster fills its 13-bit serial space, additional cluster identifiers assigned
 to `PSMcluster0` store their objects in `PSMcluster0` alongside cluster `0`.
+When `PSMclustertable` is absent, cannot be read, or does not parse, the
+decoder assumes cluster `0` uses `PSMspacemap/0x00000000`, still checks the
+cluster header object count against that space map, and charges
+`container.cluster-table-assumed` once for the document. When
+`PSMclustertable` parses and names a missing or unreadable space map, the
+cluster does not load.
 
 ### 3.2 Type table
 
@@ -809,8 +815,11 @@ model proxy). It can repeat an identifier when one parent curve splits or
 patterns into several current curves.
 
 The decoder reads the second member table as the member list of the profile.
-When the first 17 bytes do not match or the entries do not fit in the object,
-the profile does not read and the decoder charges `sketch.unread`. In the
+When the second member table is absent, its first 17 bytes do not match, or its
+entries do not fit in the object, the decoder reads the first member table as
+the member list with no source-curve pairing, skips the sentinels `0xFFFFFFFD`,
+`0xFFFFFFFE`, and `0xFFFFFFFF`, applies the rules below to any other absent
+identifier, and charges `sketch.current-member-assumed`. In the
 second member table, `0xFFFFFFFF` is skipped; an identifier with the same
 cluster number as the first held item, absent from the cluster, and listed in
 the free list of the space map (§3.1) is read as a deleted member with
@@ -2520,8 +2529,14 @@ count is at least `1` and its path is relative to the folder of the assembly
 document. It carries the Unicode extension by the same rule. For a UNC path, the `u16` word after the ANSI path holds a byte offset smaller
 than the ANSI path byte count instead of `0xFFFF`. The ANSI path can carry
 non-ASCII code-page bytes; when a valid UTF-16LE Unicode extension follows
-`0xDEAD`, a reader uses the Unicode path. When the Unicode extension size word
-is nonzero, the extension must parse as a valid UTF-16LE path.
+`0xDEAD`, a reader uses the Unicode path. When a `0xDEAD` extension is
+truncated before its size word completes, or its size word is nonzero and the
+extension does not parse as a valid UTF-16LE path, a reader keeps a valid ASCII
+ANSI path with its end directly after the end word and charges
+`assembly.reference-unread` noting that the path may be the short form. Callers that continue reading fixed fields
+after the moniker in `Attachments` reject such a fallback because its end stops
+at `0xDEAD`. A non-ASCII ANSI path without a valid Unicode extension is still
+refused.
 
 An assembly document also stores a root stream `Attachments`. Its header
 starts with the 16-byte identifier `b09dd8deb645ce11b3070800363a1e02`, a `u32`
@@ -3093,9 +3108,13 @@ decimal digits and path components compare without regard to ASCII case. The
 stream carries the same text header framing (§11), node-index space, body-role
 attributes (§12.1), `PartsLiteData` body identifiers (§12.2), and linear
 resolution fields as a primary partition. When a document or an embedded
-document (§9.17) stores conflicting duplicate body streams for one `(content, index)`
-(such as both `STREAM<n>.P_B` and `STREAM<n>.X_B`), the decoder admits neither
-and reports both with `partition.other-unread`. `partition.primary-state-assumed`
+document (§9.17) stores both `STREAM<n>.P_B` and `STREAM<n>.X_B` for one
+`(content, index)`, the decoder admits the `.P_B` partition regardless of
+directory order, reports only the `.X_B` transmit stream with
+`partition.other-unread`, and charges `partition.primary-state-assumed` stating
+that the partition is assumed to hold the current body state. Two streams of
+the same kind for one `(content, index)` are rejected as duplicate compound
+paths by the container layer. `partition.primary-state-assumed`
 applies to a primary partition that has no paired `STREAM<n>.D_B` stream, to a
 primary transmit stream that unexpectedly has a paired `STREAM<n>.D_B` stream
 (which the decoder does not open), and to a primary partition whose paired

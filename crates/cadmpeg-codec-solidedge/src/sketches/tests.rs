@@ -460,17 +460,64 @@ fn a_truncated_spline_is_unread() {
 }
 
 #[test]
-fn a_single_table_profile_is_unread() {
-    let mut group = profile_group(SET, &XY, 1, 200, &TRIANGLE[..3]);
+fn a_single_table_profile_reads_its_first_table_with_assumption_loss() {
+    let mut bad_marker = profile_2d_body(&[200, 201, 202]);
+    bad_marker.extend(second_member_table(&[200], 0));
+    let mut bad_class = profile_2d_body(&[200, 201, 202]);
+    let mut table = second_member_table(&[200], 1);
+    table[1] ^= 0xff;
+    bad_class.extend(table);
+    let mut short_entries = profile_2d_body(&[200, 201, 202]);
+    short_entries.extend(second_member_table(&[200, 201, 202], 1));
+    short_entries.pop();
+    for list_body in [
+        profile_2d_body(&[200, 201, 202]),
+        bad_marker,
+        bad_class,
+        short_entries,
+    ] {
+        let mut group = profile_group(SET, &XY, 1, 200, &TRIANGLE[..3]);
+        group
+            .iter_mut()
+            .find(|object| object.id == SET + 2)
+            .unwrap()
+            .body = list_body;
+        let result = decode(sketch_document(EXTRUDE, 72, SET + 1, vec![group]));
+        assert_eq!(result.ir().design.sketches.len(), 1);
+        assert_eq!(curves(&result).len(), 3);
+        assert!(messages(&result, "sketch.unread").is_empty());
+        let assumed = messages(&result, CURRENT);
+        assert_eq!(assumed.len(), 1);
+        assert!(
+            assumed[0].contains("first member table is assumed"),
+            "{}",
+            assumed[0]
+        );
+    }
+}
+
+#[test]
+fn a_single_table_profile_skips_sentinels_and_keeps_missing_id_rules() {
+    let mut group = profile_group(
+        SET,
+        &XY,
+        1,
+        200,
+        &[Member2d::Line([0.0, 0.0, 0.01, 0.0]), Member2d::Deleted],
+    );
     group
         .iter_mut()
         .find(|object| object.id == SET + 2)
         .unwrap()
-        .body = profile_2d_body(&[200, 201, 202]);
+        .body = profile_2d_body(&[200, 0xFFFF_FFFD, 0xFFFF_FFFE, 0xFFFF_FFFF, 201, 999]);
     let result = decode(sketch_document(EXTRUDE, 72, SET + 1, vec![group]));
-    assert!(result.ir().design.sketches.is_empty());
-    assert!(curves(&result).is_empty());
+    assert_eq!(result.ir().design.sketches.len(), 1);
+    assert_eq!(curves(&result).len(), 1);
+    assert_eq!(messages(&result, CURRENT).len(), 1);
+    assert_eq!(messages(&result, "sketch.deleted-member-assumed").len(), 1);
     assert_eq!(messages(&result, "sketch.unread").len(), 1);
+    assert!(messages(&result, "sketch.unread")[0].contains("1 curve member(s)"));
+    assert!(messages(&result, SHARED_LINK).is_empty());
 }
 
 #[test]

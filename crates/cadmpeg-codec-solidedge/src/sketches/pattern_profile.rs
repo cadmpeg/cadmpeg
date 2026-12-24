@@ -95,12 +95,15 @@ pub(super) fn build_source_index(
             .ok()
             .and_then(|(list, _, _)| {
                 let first = member_ids(&list)?;
-                current_members::read_tables(&list, first)
+                Some(current_members::read_tables(&list, first))
             })
         else {
             continue;
         };
         for member in tables.members {
+            if tables.fallback && current_members::is_sentinel(member) {
+                continue;
+            }
             index.entry(member).or_default().insert(object.id);
         }
     }

@@ -837,6 +837,8 @@ struct Profile {
     centerline: BTreeSet<u32>,
     /// Lines paired with a sentinel first-table entry without a role word.
     current: BTreeSet<u32>,
+    /// Whether the second member table failed to read and table 1 was used.
+    first_table_assumed: bool,
     polynomial_assumed: usize,
     elliptical_assumed: usize,
     /// Arcs whose direction byte holds neither known value.
@@ -914,6 +916,7 @@ fn read_profile(
             members: ids,
             first: Vec::new(),
             extra_relations: Vec::new(),
+            fallback: false,
         };
         (frame, tables, false, None, Some(sources))
     } else {
@@ -925,8 +928,7 @@ fn read_profile(
         let frame = frame(object.bytes).ok_or_else(|| "its frame does not read".to_owned())?;
         let (list, extended, plane_reference) = profile_list(cluster, types, &object)?;
         let first = member_ids(&list).ok_or_else(|| "its member list does not read".to_owned())?;
-        let tables = current_members::read_tables(&list, first)
-            .ok_or_else(|| "its second member table does not read".to_owned())?;
+        let tables = current_members::read_tables(&list, first);
         (frame, tables, extended, plane_reference, None)
     };
     let standalone_stated = pattern_sources.is_none()
@@ -944,6 +946,7 @@ fn read_profile(
         construction: BTreeSet::new(),
         centerline: BTreeSet::new(),
         current: BTreeSet::new(),
+        first_table_assumed: tables.fallback,
         polynomial_assumed: 0,
         elliptical_assumed: 0,
         direction_assumed: 0,
@@ -956,7 +959,7 @@ fn read_profile(
     let mut sentinel_lines = Vec::new();
     for (index, member_id) in tables.members.into_iter().enumerate() {
         let first_entry = tables.first.get(index).copied();
-        if member_id == NO_MEMBER {
+        if member_id == NO_MEMBER || (tables.fallback && current_members::is_sentinel(member_id)) {
             continue;
         }
         if !seen.insert(member_id) {
@@ -1171,7 +1174,12 @@ pub(crate) fn profile_members(
     }
     let (list, _, _) = profile_list(cluster, types, &object).ok()?;
     let first = member_ids(&list)?;
-    let mut tables = current_members::read_tables(&list, first)?;
+    let mut tables = current_members::read_tables(&list, first);
+    if tables.fallback {
+        tables
+            .members
+            .retain(|&member| !current_members::is_sentinel(member));
+    }
     tables.members.extend(tables.extra_relations);
     Some(tables.members)
 }
@@ -1559,6 +1567,14 @@ fn emit_sketch_group(
                  free list of the space map; they are read as deleted members",
                 profile.deleted
             )));
+        }
+        if profile.first_table_assumed {
+            state
+                .losses
+                .push(SolidEdgeLossCode::SketchCurrentMemberAssumed.note(format!(
+                    "profile object {profile_id:#x} has no readable second member table; its \
+                     first member table is assumed to be the current member list"
+                )));
         }
         if !profile.current.is_empty() {
             state

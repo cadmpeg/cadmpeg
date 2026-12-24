@@ -103,7 +103,7 @@ pub(crate) fn decode(
         let psm_parsed = match &psm_loaded {
             Ok((doc, cluster_view)) => {
                 match psm::Cluster::parse_many(cluster_view.window(), &doc.maps) {
-                    Some(parsed) => Ok((parsed, &doc.types)),
+                    Some(parsed) => Ok((parsed, &doc.types, doc.cluster_table_assumed.as_deref())),
                     None => Err(psm::ClusterMapError::Invalid(
                         "the PSM cluster does not match its space map".to_owned(),
                     )),
@@ -116,12 +116,16 @@ pub(crate) fn decode(
                 Err(psm::ClusterMapError::Invalid(reason.clone()))
             }
         };
+        if let Ok((_, _, Some(reason))) = &psm_parsed {
+            body.losses
+                .push(SolidEdgeLossCode::ContainerClusterTableAssumed.note(*reason));
+        }
         if let Err(reason) = &cluster {
             assembly::cluster_unread(&member, reason, &mut body.losses);
         }
         if cluster.is_ok() {
             let psm_ref = match &psm_parsed {
-                Ok((parsed, types)) => Ok((parsed, *types)),
+                Ok((parsed, types, _)) => Ok((parsed, *types)),
                 Err(error) => Err(error),
             };
             assembly::project(
@@ -161,7 +165,7 @@ pub(crate) fn decode(
         let mut partitions = Partitions::default();
         let mut all_design_bodies_read = true;
         let (mut primary_bodies, mut primary_regions) = (0_usize, 0_usize);
-        let (selected_streams, duplicate_streams, other_partitions) =
+        let (selected_streams, superseded_streams, other_partitions) =
             scan_streams(&snapshot, &member);
         for selected in selected_streams {
             let SelectedStream {
@@ -205,13 +209,18 @@ pub(crate) fn decode(
                 None => all_design_bodies_read &= !primary,
             }
         }
-        for embedded in embedded::documents(ctx, &member)? {
+        let root_psm = psm_parsed
+            .as_ref()
+            .ok()
+            .map(|(parsed, types, _)| (parsed, *types));
+        for embedded in embedded::documents(ctx, &member, root_psm, &mut body.losses)? {
             let mut keys = std::collections::BTreeMap::new();
             let mut bodies = Vec::new();
-            let (embedded_streams, embedded_dups, _) = scan_streams(&snapshot, &embedded.streams);
-            if !embedded_dups.is_empty() {
+            let (embedded_streams, embedded_superseded, _) =
+                scan_streams(&snapshot, &embedded.streams);
+            if !embedded_superseded.is_empty() {
                 body.losses
-                    .push(duplicate_stream_loss(true, &embedded_dups));
+                    .extend(superseded_transmit_losses(true, &embedded_superseded));
             }
             for selected in embedded_streams {
                 let SelectedStream {
@@ -245,9 +254,9 @@ pub(crate) fn decode(
         }
         let Partitions { kernels, given_up } = partitions;
         let other_paths: Vec<&str> = other_partitions.iter().map(|(path, _)| *path).collect();
-        if !duplicate_streams.is_empty() {
+        if !superseded_streams.is_empty() {
             body.losses
-                .push(duplicate_stream_loss(false, &duplicate_streams));
+                .extend(superseded_transmit_losses(false, &superseded_streams));
         }
         // The bodies of an assembly are in the documents of its occurrences.
         let places_occurrences = ir
@@ -275,7 +284,7 @@ pub(crate) fn decode(
         let mut producer_links = face_names::ProducerLinks::default();
         if design && cluster.is_ok() {
             match &psm_parsed {
-                Ok((parsed, types)) => {
+                Ok((parsed, types, _)) => {
                     stored_bodies.sole =
                         all_design_bodies_read && primary_bodies == 1 && primary_regions == 1;
                     producer_links = features::project(
@@ -343,7 +352,7 @@ pub(crate) fn decode(
             psm_parsed
                 .as_ref()
                 .ok()
-                .map(|(parsed, types)| (parsed, *types)),
+                .map(|(parsed, types, _)| (parsed, *types)),
             &display_targets,
             &mut ir,
             &mut body.losses,
@@ -472,23 +481,33 @@ struct SelectedStream<'s> {
     stream: partition::Stream<'s>,
 }
 
-/// Scan the streams under `member` once, selecting unique body streams per
-/// `(content, index)` and collecting non-primary partition streams. When two
-/// body streams share one `(content, index)`, neither is admitted and both are
-/// returned as conflicting duplicates.
+struct SupersededTransmit<'s> {
+    partition_path: &'s str,
+    transmit_path: &'s str,
+}
+
+#[derive(Default)]
+struct IndexStreams<'s> {
+    partition: Option<(SelectedStream<'s>, &'s str)>,
+    transmit: Option<(SelectedStream<'s>, &'s str)>,
+}
+
+/// Scan the streams under `member` once, selecting one body stream per
+/// `(content, index)` and collecting non-primary partition streams. When both a
+/// `.P_B` partition and a `.X_B` transmit share one `(content, index)`, the
+/// partition is admitted regardless of directory order and the transmit is
+/// returned as superseded. Two streams of the same kind for one key cannot
+/// occur because the compound snapshot rejects duplicate paths.
 fn scan_streams<'s, 'a>(
     snapshot: &'s CompoundSnapshot<'a>,
     member: &container::DocStreams<'s, 'a>,
 ) -> (
     Vec<SelectedStream<'s>>,
-    Vec<&'s str>,
+    Vec<SupersededTransmit<'s>>,
     Vec<(&'s str, partition::OtherKind)>,
 ) {
-    let mut chosen: std::collections::BTreeMap<
-        (partition::Content, &'s str),
-        Option<(SelectedStream<'s>, &'s str)>,
-    > = std::collections::BTreeMap::new();
-    let mut conflicts = Vec::new();
+    let mut chosen: std::collections::BTreeMap<(partition::Content, &'s str), IndexStreams<'s>> =
+        std::collections::BTreeMap::new();
     let mut other_partitions = Vec::new();
     for (ordinal, entry) in snapshot.entries().iter().enumerate() {
         let CompoundEntry::Stream(entry) = entry else {
@@ -499,33 +518,41 @@ fn scan_streams<'s, 'a>(
         };
         if let Some(stream) = partition::classify(path) {
             let key = (stream.content, stream.index);
+            let kind = stream.kind;
             let candidate = SelectedStream {
                 ordinal,
                 entry,
                 stream,
             };
-            match chosen.get_mut(&key) {
-                None => {
-                    chosen.insert(key, Some((candidate, path)));
-                }
-                Some(slot) => {
-                    if let Some((_, existing_path)) = slot.take() {
-                        conflicts.push(existing_path);
-                    }
-                    conflicts.push(path);
-                }
+            let slot = chosen.entry(key).or_default();
+            match kind {
+                partition::Kind::Partition => slot.partition = Some((candidate, path)),
+                partition::Kind::Transmit => slot.transmit = Some((candidate, path)),
             }
         } else if let Some(kind) = partition::classify_other(path) {
             other_partitions.push((path, kind));
         }
     }
-    let mut selected: Vec<_> = chosen
-        .into_values()
-        .flatten()
-        .map(|(selected, _)| selected)
-        .collect();
+    let mut selected = Vec::new();
+    let mut superseded = Vec::new();
+    for slot in chosen.into_values() {
+        match (slot.partition, slot.transmit) {
+            (Some((partition, partition_path)), Some((_, transmit_path))) => {
+                selected.push(partition);
+                superseded.push(SupersededTransmit {
+                    partition_path,
+                    transmit_path,
+                });
+            }
+            (Some((stream, _)), None) | (None, Some((stream, _))) => {
+                selected.push(stream);
+            }
+            (None, None) => {}
+        }
+    }
     selected.sort_by_key(|selected| selected.ordinal);
-    (selected, conflicts, other_partitions)
+    superseded.sort_by_key(|pair| pair.transmit_path);
+    (selected, superseded, other_partitions)
 }
 
 fn delta_partner<'s>(
@@ -535,18 +562,33 @@ fn delta_partner<'s>(
     member.stream(&format!("PARASOLID/STREAM{}.D_B", stream.index))
 }
 
-fn duplicate_stream_loss(embedded: bool, duplicates: &[&str]) -> LossNote {
+fn superseded_transmit_losses(
+    embedded: bool,
+    superseded: &[SupersededTransmit<'_>],
+) -> [LossNote; 2] {
     let scope = if embedded {
         "embedded kernel"
     } else {
         "kernel"
     };
-    SolidEdgeLossCode::PartitionOtherUnread.note(format!(
-        "{} conflicting duplicate {scope} stream(s) share a body-stream index and none is \
-         admitted: {}",
-        duplicates.len(),
-        duplicates.join(", ")
-    ))
+    let transmits: Vec<&str> = superseded.iter().map(|pair| pair.transmit_path).collect();
+    let pairs: Vec<String> = superseded
+        .iter()
+        .map(|pair| format!("{} over {}", pair.partition_path, pair.transmit_path))
+        .collect();
+    [
+        SolidEdgeLossCode::PartitionOtherUnread.note(format!(
+            "{} {scope} transmit stream(s) share a body-stream index with a partition stream \
+             and are not read: {}",
+            transmits.len(),
+            transmits.join(", ")
+        )),
+        SolidEdgeLossCode::PrimaryStateAssumed.note(format!(
+            "{scope} partition stream(s) are assumed to hold the current body state over transmit \
+             stream(s) sharing the same index: {}",
+            pairs.join(", ")
+        )),
+    ]
 }
 
 /// One partition or transmit stream to admit.

@@ -986,8 +986,8 @@ fn relative_moniker_states_its_long_path() {
     // An absolute moniker that does not read leaves the relative one.
     bytes[12 + file_moniker::UP_LEVEL] = 7;
     assert_eq!(
-        link_path(&bytes).as_ref().map(NonBlankString::as_str),
-        Some("long name.par")
+        link_path(&bytes).map(|found| (found.path.as_str().to_owned(), found.short_assumed)),
+        Some(("long name.par".to_owned(), false))
     );
 }
 
@@ -1232,8 +1232,8 @@ fn moniker_accepts_non_ascii_ansi_with_unicode_extension_and_unc_end_word() {
         bytes.extend_from_slice(&unit.to_le_bytes());
     }
     assert_eq!(
-        link_path(&bytes).as_ref().map(NonBlankString::as_str),
-        Some("C:\\dir\\peça.par")
+        link_path(&bytes).map(|found| (found.path.as_str().to_owned(), found.short_assumed)),
+        Some(("C:\\dir\\peça.par".to_owned(), false))
     );
 
     let mut unc = vec![0_u8; 12];
@@ -1244,8 +1244,8 @@ fn moniker_accepts_non_ascii_ansi_with_unicode_extension_and_unc_end_word() {
     unc.extend_from_slice(unc_path);
     unc.extend_from_slice(&11_u16.to_le_bytes());
     assert_eq!(
-        link_path(&unc).as_ref().map(NonBlankString::as_str),
-        Some("\\\\srv\\share\\a.par")
+        link_path(&unc).map(|found| (found.path.as_str().to_owned(), found.short_assumed)),
+        Some(("\\\\srv\\share\\a.par".to_owned(), false))
     );
 
     // Non-UNC paths require PATH_END (0xFFFF).
@@ -1258,17 +1258,107 @@ fn moniker_accepts_non_ascii_ansi_with_unicode_extension_and_unc_end_word() {
     bad_end.extend_from_slice(&5_u16.to_le_bytes());
     assert!(link_path(&bad_end).is_none());
 
-    // A truncated or invalid 0xDEAD extension must not fall back to the ANSI path.
-    let mut bad_ext = vec![0_u8; 12];
-    bad_ext.extend_from_slice(&file_moniker::CLSID_VALUE);
-    bad_ext.extend_from_slice(&0_u16.to_le_bytes());
-    bad_ext.extend_from_slice(&u32::try_from(drive_path.len()).unwrap().to_le_bytes());
-    bad_ext.extend_from_slice(drive_path);
-    bad_ext.extend_from_slice(&0xFFFF_u16.to_le_bytes());
-    bad_ext.extend_from_slice(&0xDEAD_u16.to_le_bytes());
-    bad_ext.extend_from_slice(&[0_u8; file_moniker_extension::SIZE]);
-    bad_ext.extend_from_slice(&10_u32.to_le_bytes());
-    assert!(link_path(&bad_ext).is_none());
+    // A truncated or invalid 0xDEAD extension falls back to an ASCII ANSI path,
+    // while a non-ASCII ANSI path with a broken extension stays refused.
+    let make_moniker = |up_level: u16, ansi: &[u8], tail: &[u8]| {
+        let mut out = Vec::new();
+        out.extend_from_slice(&file_moniker::CLSID_VALUE);
+        out.extend_from_slice(&up_level.to_le_bytes());
+        out.extend_from_slice(&u32::try_from(ansi.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(ansi);
+        out.extend_from_slice(&0xFFFF_u16.to_le_bytes());
+        out.extend_from_slice(tail);
+        out
+    };
+    let mut trunc_tail = 0xDEAD_u16.to_le_bytes().to_vec();
+    trunc_tail.extend_from_slice(&[0_u8; file_moniker_extension::SIZE]);
+    trunc_tail.extend_from_slice(&10_u32.to_le_bytes());
+    let mut mismatch_tail = 0xDEAD_u16.to_le_bytes().to_vec();
+    mismatch_tail.extend_from_slice(&[0_u8; file_moniker_extension::SIZE]);
+    mismatch_tail.extend_from_slice(&10_u32.to_le_bytes());
+    mismatch_tail.extend_from_slice(&2_u32.to_le_bytes());
+    mismatch_tail.extend_from_slice(&3_u16.to_le_bytes());
+    mismatch_tail.extend_from_slice(b"a\0");
+    let mut size_trunc_tail = 0xDEAD_u16.to_le_bytes().to_vec();
+    size_trunc_tail.extend_from_slice(&[0_u8; file_moniker_extension::SIZE]);
+    size_trunc_tail.extend_from_slice(&[0_u8; 2]);
+    let mut bad_utf16_tail = 0xDEAD_u16.to_le_bytes().to_vec();
+    bad_utf16_tail.extend_from_slice(&[0_u8; file_moniker_extension::SIZE]);
+    bad_utf16_tail.extend_from_slice(&8_u32.to_le_bytes());
+    bad_utf16_tail.extend_from_slice(&2_u32.to_le_bytes());
+    bad_utf16_tail.extend_from_slice(&3_u16.to_le_bytes());
+    bad_utf16_tail.extend_from_slice(&0xD800_u16.to_le_bytes());
+
+    let rel_drive = b"sub\\a.par\0";
+    for (name, tail) in [
+        ("truncated", trunc_tail.as_slice()),
+        ("size mismatch", mismatch_tail.as_slice()),
+        ("size word cut short", size_trunc_tail.as_slice()),
+        ("invalid utf16", bad_utf16_tail.as_slice()),
+    ] {
+        let mut abs = vec![0_u8; 12];
+        abs.extend_from_slice(&make_moniker(0, drive_path, tail));
+        let abs_end = 12 + file_moniker::LEN + drive_path.len() + 2;
+        let abs_parsed = super::moniker(&abs, 12, false).expect(name);
+        assert_eq!(abs_parsed.path.as_str(), "C:\\dir\\a.par", "abs {name}");
+        assert_eq!(abs_parsed.end, abs_end, "abs end {name}");
+        assert!(abs_parsed.short_assumed, "abs flag {name}");
+        assert_eq!(
+            link_path(&abs).map(|found| (found.path.as_str().to_owned(), found.short_assumed)),
+            Some(("C:\\dir\\a.par".to_owned(), true)),
+            "abs {name}"
+        );
+
+        let mut rel_only = vec![0_u8; 12];
+        let mut broken_abs = make_moniker(0, drive_path, &[]);
+        broken_abs[file_moniker::UP_LEVEL] = 7;
+        let rel_at = 12 + broken_abs.len();
+        rel_only.extend_from_slice(&broken_abs);
+        rel_only.extend_from_slice(&make_moniker(1, rel_drive, tail));
+        let rel_end = rel_at + file_moniker::LEN + rel_drive.len() + 2;
+        let rel_parsed = super::moniker(&rel_only, rel_at, true).expect(name);
+        assert_eq!(rel_parsed.path.as_str(), "sub\\a.par", "rel {name}");
+        assert_eq!(rel_parsed.end, rel_end, "rel end {name}");
+        assert!(rel_parsed.short_assumed, "rel flag {name}");
+        assert_eq!(
+            link_path(&rel_only).map(|found| (found.path.as_str().to_owned(), found.short_assumed)),
+            Some(("sub\\a.par".to_owned(), true)),
+            "rel {name}"
+        );
+    }
+
+    let mut non_ascii_broken = vec![0_u8; 12];
+    non_ascii_broken.extend_from_slice(&make_moniker(0, ansi, &trunc_tail));
+    assert!(link_path(&non_ascii_broken).is_none());
+
+    // An assembly site with a broken 0xDEAD extension keeps the ANSI path and
+    // charges assembly.reference-unread noting it may be the short form.
+    let mut bad_link = vec![0_u8; 12];
+    bad_link.extend_from_slice(&make_moniker(0, b"C:\\x\\SHORT~1.PAR\0", &trunc_tail));
+    let mut streams = crate::test_support::assembly_with_embedded_files(
+        &OccurrenceSpec::at_identity(20, SITE),
+        60,
+        &crate::test_support::BodyCopySpec {
+            part: 21,
+            reference: 22,
+            node: 70,
+            node_reference: 22,
+        },
+        None,
+    );
+    let site_stream = format!("JSite{SITE}/\u{1}Ole");
+    if let Some((_, bytes)) = streams.iter_mut().find(|(path, _)| path == &site_stream) {
+        *bytes = bad_link;
+    }
+    let decoded = decode(crate::test_support::document_of(&streams));
+    let [occ] = occurrences(&decoded) else {
+        panic!("one occurrence");
+    };
+    assert_eq!(path(&decoded, occ), Some("C:\\x\\SHORT~1.PAR"));
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code.local_code() == "assembly.reference-unread"
+            && loss.message.contains("may be the short form")
+    }));
 }
 
 #[test]
@@ -1283,8 +1373,8 @@ fn moniker_accepts_relative_up_level_above_one() {
         + file_moniker::CLSID_VALUE.len();
     bytes[rel_at + file_moniker::UP_LEVEL] = 2;
     assert_eq!(
-        link_path(&bytes).as_ref().map(NonBlankString::as_str),
-        Some("sub\\a.par")
+        link_path(&bytes).map(|found| (found.path.as_str().to_owned(), found.short_assumed)),
+        Some(("sub\\a.par".to_owned(), false))
     );
 }
 

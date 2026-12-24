@@ -1802,6 +1802,35 @@ fn unreadable_drawing_stream_keeps_the_decode() {
     }
 }
 
+#[test]
+fn drawing_without_cluster_table_reads_sheets_with_assumption_loss() {
+    let (cluster, map) = cluster_and_map(&[drawing_sheet(1, 1, 0, "First"), drawing_group(&[1])]);
+    let file = document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        (
+            "PSMtypetable",
+            type_table(
+                &["JSheets Object", "JSheet Object", "CLSID_JSheetGroup"],
+                &[],
+            ),
+        ),
+    ]);
+    let result = SolidEdgeCodec
+        .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(result.ir().model.drawings.len(), 2);
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "container.cluster-table-assumed")
+            .count(),
+        1
+    );
+}
+
 fn synthetic_annotation(balloon: bool) -> Vec<u8> {
     let object = crate::test_support::drawing_text(1, balloon, "Note α\r\nSecond line");
     let (bytes, map) = cluster_and_map(&[object]);

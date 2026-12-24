@@ -277,7 +277,7 @@ pub(crate) fn assembly_document_with_table(
     document_of(&assembly_streams(listed, occurrences, sites, None, table))
 }
 
-fn document_of(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+pub(crate) fn document_of(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     let borrowed: Vec<(&str, Vec<u8>)> = files
         .iter()
         .map(|(name, bytes)| (name.as_str(), bytes.clone()))
@@ -842,6 +842,18 @@ pub(crate) fn assembly_with_embedded_document(
     copy: &BodyCopySpec,
     partition: Option<Vec<u8>>,
 ) -> Vec<u8> {
+    document_of(&assembly_with_embedded_files(
+        occurrence, embedded, copy, partition,
+    ))
+}
+
+/// The named streams of [`assembly_with_embedded_document`].
+pub(crate) fn assembly_with_embedded_files(
+    occurrence: &OccurrenceSpec,
+    embedded: u32,
+    copy: &BodyCopySpec,
+    partition: Option<Vec<u8>>,
+) -> Vec<(String, Vec<u8>)> {
     use crate::layout::{external_reference, inter_part_node, weld_part_tail};
 
     let mut classes = ASSEMBLY_CLASSES.to_vec();
@@ -932,7 +944,7 @@ pub(crate) fn assembly_with_embedded_document(
             .into_iter()
             .filter_map(|(path, bytes)| Some((format!("JSite{embedded}/{path}"), bytes?))),
     );
-    document_of(&files)
+    files
 }
 
 /// The `FamilyInfo` stream naming `active`.
