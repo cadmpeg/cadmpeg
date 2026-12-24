@@ -2,7 +2,7 @@
 //! The `ExternalDerived` record that names the source document of a derive
 //! operation ([spec §1.5](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#15-multi-document-archives-f3z)).
 
-use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::{lp_ascii_filtered_view, lp_utf16_bounded_view_no_control};
 use crate::container::ContainerScan;
 use crate::layout::{
     external_derive_element as element, external_derive_prefix as prefix,
@@ -148,8 +148,8 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
     if *frame.get(after_root)? != 0 {
         return None;
     }
-    let (source_name, after_name) = lp_utf16(frame, after_root.checked_add(1)?)?;
-    let (_, mut at) = lp_utf16(frame, after_name)?;
+    let (source_name, after_name) = name(frame, after_root.checked_add(1)?)?;
+    let (_, mut at) = name(frame, after_name)?;
     let mut scope_records = Vec::new();
     let mut source_targets = Vec::new();
     let mut body_targets = Vec::new();
@@ -177,7 +177,7 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
             if let Some((text, kind_end)) = lp_utf16(frame, at) {
                 if text == KIND {
                     derived_name =
-                        lp_utf16(frame, kind_end.checked_add(NAME_GAP)?).map(|(name, _)| name);
+                        name(frame, kind_end.checked_add(NAME_GAP)?).map(|(text, _)| text);
                 }
             }
         }
@@ -227,6 +227,13 @@ fn lp_ascii(frame: &[u8], at: usize) -> Option<(&str, usize)> {
     lp_ascii_filtered_view(frame, at, 0..=usize::MAX, |byte| {
         (0x20..0x7f).contains(byte)
     })
+}
+
+/// A u32-count-prefixed UTF-16LE name without control characters at `at`, and
+/// the offset after it.
+fn name(frame: &[u8], at: usize) -> Option<(String, usize)> {
+    let (text, end) = lp_utf16_bounded_view_no_control(frame, at, 0..=frame.len())?;
+    Some((text.to_owned_string(), end))
 }
 
 /// A u32-count-prefixed printable ASCII UTF-16LE string at `at`, and the

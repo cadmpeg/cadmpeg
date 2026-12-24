@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::families::spline_record::space_spline;
 use cadmpeg_ir::eval::{admission::EvaluationAdmission, decode::nurbs_surface_point};
 
 fn extrusion(bounds: [[f64; 2]; 2]) -> Extrusion {
@@ -247,7 +248,10 @@ fn direct_extrusion_compact_tail_and_3d_curve_with_explicit_multiplicities() {
         curve_bytes.extend(value.to_le_bytes());
     }
     curve_bytes.extend([0x00, 0x07]);
-    let curve = compact_3d_curve(&curve_bytes).expect("explicit-mult 3D curve");
+    let curve = space_spline(&curve_bytes)
+        .and_then(Result::ok)
+        .expect("explicit-mult 3D curve")
+        .nurbs;
     let surface = ext
         .nurbs_curve_surface(&curve)
         .expect("extruded NURBS surface");
@@ -289,4 +293,94 @@ fn identity_continuation_keeps_native_intervals_and_the_directrix_knot_domain() 
         assert!(p.distance(Point3::new(u, -0.25, 1.0)) < 1e-9);
     }
     assert!(chart.surface(&identity, [0.0, 1.0], point).is_none());
+}
+
+#[test]
+fn direct_extrusion_accepts_nonzero_first_arc_and_unbounded_wrappers() {
+    let mut bytes = vec![0x05];
+    for value in [0.0_f64, 0.0, 1.0, 0.0, 10.0, 1.0, 0.0, 0.0, 1.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(2_u32.to_le_bytes());
+    bytes.extend(12_u32.to_le_bytes());
+    assert!(DirectExtrusion::read(&bytes).is_some());
+
+    let mut upper_only = vec![0x81, 0x05, 0x0f, 0x85];
+    upper_only.extend(4.0_f64.to_le_bytes());
+    let family = crate::wire::records::ConsolidatedFamily::B;
+    assert_eq!(
+        DirectExtrusion::wrapper_curve_ref(family, &upper_only).map(|(r, range)| (r.value, range)),
+        Some((1, None))
+    );
+    let full = [0x81, 0x05, 0x0f, 0x87];
+    assert_eq!(
+        DirectExtrusion::wrapper_curve_ref(family, &full).map(|(r, range)| (r.value, range)),
+        Some((1, None))
+    );
+    let mut explicit = vec![0x81, 0x05, 0x0f, 0x84];
+    explicit.extend(1.0_f64.to_le_bytes());
+    explicit.extend(4.0_f64.to_le_bytes());
+    assert_eq!(
+        DirectExtrusion::wrapper_curve_ref(family, &explicit).map(|(r, range)| (r.value, range)),
+        Some((1, Some([1.0, 4.0])))
+    );
+    let sampled_a = &crate::test_support::test_class25::sampled_stream()[5..];
+    assert_eq!(
+        DirectExtrusion::wrapper_curve_ref(crate::wire::records::ConsolidatedFamily::A, sampled_a,)
+            .map(|(r, range)| (r.value, range)),
+        Some((2, None))
+    );
+    let mut affine_b = vec![0x82, 0x05, 0x09, 0x0a, 0x87, 0x0d];
+    for value in [10.0_f64, 20.0, 0.0, 1.0, 2.0, 10.0, 0.0, 0.0] {
+        affine_b.extend(value.to_le_bytes());
+    }
+    assert_eq!(
+        DirectExtrusion::wrapper_curve_ref(family, &affine_b).map(|(r, range)| (r.value, range)),
+        Some((1, Some([10.0, 20.0])))
+    );
+}
+
+#[test]
+fn uncompressed_3d_jet_decodes_to_expected_endpoints() {
+    let mut jet = Vec::new();
+    jet.extend(5_u32.to_le_bytes());
+    jet.extend(2_u32.to_le_bytes());
+    jet.push(0x04);
+    jet.extend(0.0_f64.to_le_bytes());
+    jet.extend(1.0_f64.to_le_bytes());
+    jet.push(0x01);
+    jet.extend(2_u16.to_le_bytes());
+    jet.extend(0_u16.to_le_bytes());
+    for v in [
+        0.0_f64, 1.0, 0.0, 0.0, 2.0, 2.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0,
+    ] {
+        jet.extend(v.to_le_bytes());
+    }
+    jet.extend(0.0_f64.to_le_bytes());
+    jet.extend(1.0_f64.to_le_bytes());
+    jet.extend([0xfe, 0xff]);
+    let decoded_jet = uncompressed_3d_jet(&jet).expect("uncompressed 3D jet");
+    let end = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
+        EvaluationAdmission::Standard,
+        &decoded_jet,
+        1.0,
+    )
+    .expect("end")
+    .get();
+    assert!(end.distance(Point3::new(1.0, 0.0, 2.0)) < 1e-12);
+
+    let mut out_of_range = jet;
+    let hi_offset = out_of_range.len() - 10;
+    out_of_range[hi_offset..hi_offset + 8].copy_from_slice(&2.0_f64.to_le_bytes());
+    assert!(uncompressed_3d_jet(&out_of_range).is_none());
+}
+
+#[test]
+fn uncompressed_3d_jet_rejects_a_hostile_count() {
+    let mut jet = Vec::new();
+    jet.extend(5_u32.to_le_bytes());
+    jet.extend(0x4000_0000_u32.to_le_bytes());
+    jet.extend([0x04, 0x00]);
+    assert!(uncompressed_3d_jet(&jet).is_none());
 }

@@ -110,7 +110,7 @@ A triple-delimited asset path ends at the first run of three to five `@` that is
 
 ### 2.9 Path references
 
-A path reference is `<` then a scene path then `>`, or the empty reference `<>`. A scene path is absolute (`</World/Geom>`) or relative (`<../Geom>`, `<.points>`). A path names a prim, a property (`</World/Geom.points>`), a relationship target, or a variant selection (`</A{v=x}B>`). A relationship target (§6.3) cannot contain a variant selection.
+A path reference is `<` then a scene path then `>`, or the empty reference `<>`. A scene path is absolute (`</World/Geom>`) or relative (`<../Geom>`, `<.points>`). The path `<.>` names the prim that it is relative to. A path names a prim, a property (`</World/Geom.points>`), a relationship target, or a variant selection (`</A{v=x}B>`). A relationship target (§6.3) cannot contain a variant selection.
 
 ## 3. Layer
 

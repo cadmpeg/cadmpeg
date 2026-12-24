@@ -138,6 +138,7 @@ fn shell_recipe_reads_tags_before_later_face_deletion() {
             selector: 1,
             token: "7".into(),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![113],
             ordinal: 0,
         });
@@ -259,6 +260,7 @@ fn bounded_shell_input() -> (
                 selector: 1,
                 token,
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![10 + ordinal],
                 ordinal: 0,
             });
@@ -506,6 +508,7 @@ fn a_partial_shell_recipe_does_not_claim_a_wall_dispute() {
         outward_offset: 0,
         wall_slots: None,
         prefix_flag: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     let group = group(42, &[110, 111]);
@@ -567,6 +570,7 @@ fn shell_wall_selection_binds_only_unresolved_groups() {
         outward_offset: 0,
         wall_slots: None,
         prefix_flag: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     let mut output = topology(true);

@@ -65,7 +65,7 @@ fn the_first_matching_head_is_read_in_source_order() {
 
 fn cstring(text: &str) -> Vec<u8> {
     let units = text.encode_utf16().collect::<Vec<_>>();
-    let mut bytes = CSTRING_MARKER.to_vec();
+    let mut bytes = STRING_MARKER.to_vec();
     if units.len() < 255 {
         bytes.push(u8::try_from(units.len()).unwrap());
     } else {
@@ -180,7 +180,7 @@ fn a_path_longer_than_its_bytes_is_unread() {
     let length = adjacent_handle(0).unwrap()
         + class_head::LEN
         + STRING_HANDLE_CLASS.len()
-        + CSTRING_MARKER.len();
+        + STRING_MARKER.len();
     bytes[length] = 10;
     assert_eq!(paths(&bytes, &classes, 0, bytes.len()), (vec![], 1));
 }

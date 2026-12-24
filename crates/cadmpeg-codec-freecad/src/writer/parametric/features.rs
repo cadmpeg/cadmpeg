@@ -286,7 +286,8 @@ mod tests {
     #[test]
     fn a_cut_uses_the_selected_body_and_inverts_the_profile_sense() {
         let ir = design::cube();
-        let parameters = Parameters::lower(&[], &ir.design.scopes[0].definition).unwrap();
+        let parameters =
+            Parameters::lower(&[], &ir.design.scopes[0].definition, &mut Vec::new()).unwrap();
         let mut bodies = Bodies::default();
         let pad = design::extrusion(design::sketch_id("Profile"), Boolean::NewBody, 10.0);
         for (index, name) in ["First", "Second"].iter().enumerate() {

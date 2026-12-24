@@ -428,6 +428,22 @@ Every direct element must be a complete `unit_arr` object, and the array and
 all three selected fields must be unique. A missing, repeated, incomplete,
 non-finite, or conflicting record does not select a coordinate unit system.
 
+When the binary selector names no supported system and no legacy ASCII unit
+record is present, an expanded `UnitSystemDef_L03` section supplies the active
+length scale. Its `string_xar` name table supplies the length unit named by the
+string after `Offset` (`mm`, `cm`, `m`, `in`/`inch`, `ft`/`foot`, or
+`um`/`micron`), and its ten-scalar `double_xar` heap supplies the scale: the
+first scale-offset pair's first value is metres per stored length unit,
+compared as millimetres (`metres * 1000`). When both readings are present and
+disagree beyond a relative tolerance of `1e-9`, the stored heap scale is kept
+as the active scale and the disagreement is reported
+(`geometry.length-unit-assumed` for geometry, and `pmi.length-unit-assumed`
+for PMI lengths), naming both the length name and the stored scale. When only
+one reading is present it selects the scale. Known scales 1, 10, and 25.4
+select mmNs, CGS, and inLbmS; another finite positive scale selects a legacy
+length scale. A missing, non-finite, or non-positive heap value with no known
+length name selects no system.
+
 Unit-definition records can include inactive units. `history_scale` is a version/history array and does not scale coordinates.
 
 ## 2. PSB primitive encoding
@@ -5943,7 +5959,7 @@ evaluate to the seam vertex and no native pcurve candidate is present. Other
 periodic carriers and nonmatching endpoint pairs do not establish an edge
 interval by these rules.
 
-Evaluating one closed linear-sweep profile produces one side face per oriented profile entity. A line produces a planar side face, an arc produces a cylindrical side face, and an interpolation spline produces a ruled NURBS side face. Each profile vertex produces an edge parallel to the sweep direction. The exact signed area is the sum of line chord terms and circular-arc sector terms; a NURBS profile contribution is the signed line integral of its evaluated carrier over every nonzero knot span. Its sign selects the cap and side face senses. The two cap loops use the profile edges in opposite directions, and every cap or longitudinal edge has exactly two face uses. Cap-face pcurves are the section entities in the cap plane's `(u,v)` frame: lines remain lines, arcs become exact rational quadratic arcs, and interpolation splines retain their degree, intrinsic knot vector, control points, weights, and orientation. A planar side face uses profile distance and sweep offset as its parameters. A cylindrical side face uses profile angle and sweep offset. A ruled NURBS side face uses the profile's intrinsic parameter as `u` and normalized translation fraction `[0,1]` as `v`; its `u` degree, knot vector, control points, weights, and periodic flag are the profile's, its `v` degree is one with knot vector `[0,0,1,1]`, and each directrix pole is duplicated at the lower and upper cap translations with its weight duplicated. Its cap-edge pcurves hold the sweep offset constant and its longitudinal-edge pcurves hold the profile parameter constant. A multi-profile solid sweep has one outer profile that strictly contains every hole profile. Hole profiles are pairwise disjoint, unnested, and oriented opposite the outer profile.
+Evaluating one closed linear-sweep profile produces one side face per oriented profile entity. A line produces a planar side face, an arc produces a cylindrical side face, and an interpolation spline produces a ruled NURBS side face. Each profile vertex produces an edge parallel to the sweep direction. The exact signed area is the sum of line chord terms and circular-arc sector terms; a NURBS profile contribution is the signed line integral of its evaluated carrier over every nonzero knot span. Its sign selects the cap and side face senses. The two cap loops use the profile edges in opposite directions, and every cap or longitudinal edge has exactly two face uses. Cap-face pcurves are the section entities in the cap plane's `(u,v)` frame: lines remain lines, arcs become exact rational quadratic arcs, and interpolation splines retain their degree, intrinsic knot vector, control points, weights, and orientation. A planar side face uses profile distance and sweep offset as its parameters. A cylindrical side face uses profile angle and sweep offset. A ruled NURBS side face uses the profile's intrinsic parameter as `u` and normalized translation fraction `[0,1]` as `v`; its `u` degree, knot vector, control points, weights, and periodic flag are the profile's, its `v` degree is one with knot vector `[0,0,1,1]`, and each directrix pole is duplicated at the lower and upper cap translations with its weight duplicated. Its cap-edge pcurves hold the sweep offset constant and its longitudinal-edge pcurves hold the profile parameter constant. A multi-profile solid sweep has one outer profile that strictly contains every hole profile. Hole profiles are pairwise disjoint, unnested, and oriented opposite the outer profile. The stored section loops need not wind so: the reader turns a hole that winds like the outer profile.
 
 The cap loops produced from the outer profile are outer boundaries, cap loops
 produced from hole profiles are inner boundaries, and every single-loop side
@@ -7737,11 +7753,13 @@ big-endian byte order. Each token fills one slot, except a repeat token.
 | `0f`                        | `1.0`                                                                                         |
 | `10`                        | `-1.0`                                                                                        |
 | `18`                        | `0.0`                                                                                         |
-| `<n> <c> <b...>`, `n` `00..02` | The constant that `c` selects (`04`, `0f`, or `10`) with its last `n + 1` bytes replaced by the `n + 1` bytes `b...`. |
+| `<n> <c> <b...>`, `n` `00..02` | The constant that `c` selects (`04` one below one, `0c` 0.1, `0f` 1.0, or `10` -1.0) with its last `n + 1` bytes replaced by the `n + 1` bytes `b...`. |
 | `e4`, `e5`, `e6`            | One, two, or three copies of the preceding slot of the same run.                              |
 | `19..4a`                    | Lattice form.                                                                                 |
 | `4b..df` except `a4`        | Signed DICT form.                                                                             |
+| `a4 b0 .. b5`               | `bf c0 b0 .. b5`                                                                              |
 | `ea b0 b1 b2`               | `b0 b1 b2 00 00 00 00 00`                                                                     |
+| `eb b0 b1 b2 b3`            | `b0 b1 b2 b3 00 00 00 00`                                                                     |
 | `ec b0 .. b6`               | `b0 .. b6 00`                                                                                 |
 | `ed b0 .. b7`               | `b0 .. b7`                                                                                    |
 | `ee b0 b1 ff`               | `b0 b1 ff ff ff ff ff ff`                                                                     |

@@ -11,6 +11,8 @@ use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
+use super::declaration::declaration_at;
+use super::word::{word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::archive::clipped;
 use crate::layout::stream_end_trailer;
 
@@ -379,31 +381,16 @@ const IN_PLACE_PLANE: u32 = u32::MAX;
 /// The word that opens a class declaration (`ff ff`).
 const NEW_CLASS_WORD: u16 = 0xffff;
 
-/// Bit 15 of a class tag word.
-const CLASS_TAG_BIT: u16 = 0x8000;
-
-/// A word at or above this value, without bit 15, is data inside a body, not the start of a pointer.
-const DATA_WORD_FLOOR: u16 = 0x1000;
-
 /// A word below this value after a class tag is a count, a flag or a null pointer, whatever the map counter is. A
-/// word from here up to [`DATA_WORD_FLOOR`] names an object only where it is below the map counter.
+/// word from here up to the first [`Word::Data`] names an object only where it is below the map counter.
 const FIELD_WORD_CEILING: u16 = 0x100;
 
 /// The class whose body opens with a u32 mark: the PMARK id that the record names, a number that has no relation to
 /// the map counter.
 const MARK_RECORD_CLASS: &str = "moPMarkRecord_c";
 
-/// The bytes that open an MFC `CString`: the marker of a named object's name after the class tag.
-const CSTRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
-
 /// The length of a class tag word.
 const TAG_LEN: usize = 2;
-
-/// The word that opens a long class tag or a long back-reference; a u32 follows it.
-const LONG_TAG_WORD: u16 = 0x7fff;
-
-/// The bit of that u32 that a long class tag sets.
-const LONG_CLASS_TAG_BIT: u32 = 0x8000_0000;
 
 /// The bytes of a long class tag or a long back-reference.
 const LONG_TAG_LEN: usize = 6;
@@ -427,38 +414,11 @@ enum PassedIndices {
     Unread,
 }
 
-/// The length of a class declaration's fixed head: `ff ff`, the schema u16 and the name length u16.
-const DECLARATION_HEAD: usize = 6;
-
 /// The end of the name of an identity hop's class.
 const HOP_CLASS_SUFFIX: &str = "IdRep_c";
 
 /// The class of the identity inside a hop.
 const HOP_IDENTITY_CLASS: &str = "moFR_c";
-
-/// The shortest class name a declaration carries.
-const SHORTEST_CLASS_NAME: usize = 3;
-
-/// The longest class name a declaration carries.
-const LONGEST_CLASS_NAME: usize = 0x3f;
-
-/// The end of the class declaration that starts at `at` and ends at or before `to`, or `None` where the bytes at `at`
-/// are not a declaration: the head, then a name of identifier characters whose length the head states.
-fn skipped_declaration_end(bytes: &[u8], at: usize, to: usize) -> Option<usize> {
-    let length = usize::from(View::u16_le_at(bytes, at + DECLARATION_HEAD - TAG_LEN)?);
-    if !(SHORTEST_CLASS_NAME..=LONGEST_CLASS_NAME).contains(&length) {
-        return None;
-    }
-    let end = at.checked_add(DECLARATION_HEAD)?.checked_add(length)?;
-    if end > to {
-        return None;
-    }
-    bytes
-        .get(at + DECLARATION_HEAD..end)?
-        .iter()
-        .all(|&byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        .then_some(end)
-}
 
 /// The object pointer that ends an `sgSketch` tail and names the sketch's
 /// plane (`docs/formats/sldprt.md` §2.3).
@@ -733,6 +693,8 @@ pub(crate) enum WalkedEntity {
     /// A point of the sketch whose feature has the number `sketch`, and the model position, in
     /// metres, that the reference stores after its handle block.
     SketchPoint { sketch: u32, held: Option<[f64; 3]> },
+    /// The sketch whose feature has this number.
+    Sketch(u32),
 }
 
 /// The classes of the components that a [`WalkedEntity`] states.
@@ -748,8 +710,19 @@ const ENTITY_CLASSES: &[&str] = &[
 ];
 /// The classes of a component that names a body.
 const BODY_CLASSES: &[&str] = &["moCompSolidBody_c", "moCompSurfaceBody_c"];
+/// The class of a component that names a sketch or another curve feature.
+const PROFILE_CLASS: &str = "moCompProfile_c";
 /// The class of a component that names an entity of a sketch.
 const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
+
+/// Where a mesh feature takes its mesh from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MeshSource {
+    /// Its own object holds the mesh.
+    Held,
+    /// The feature of this number holds the mesh.
+    Feature(u32),
+}
 
 /// What a `Chamfer_c` that the walk read selects.
 #[derive(Debug, Clone, PartialEq)]
@@ -913,6 +886,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) thin_walls: Vec<(usize, u32)>,
     /// The chamfers read, in stream order.
     pub(crate) chamfers: Vec<WalkedChamfer>,
+    /// The numbers of the macro features read that take a mesh, each with the number of the feature
+    /// that it takes the mesh from, and of those that hold a mesh of their own.
+    pub(crate) mesh_sources: Vec<(u32, MeshSource)>,
     /// The identity hops that the objects read name, in stream order, each with the position after
     /// the pointer or the hop that names it.
     hop_reads: Vec<(usize, WalkedFaceHop)>,
@@ -935,6 +911,8 @@ pub(crate) struct Reader<'b> {
     strings: SharedMap<HashMap<usize, String>>,
     /// The component path of each reference chain and of its feature list, by tag position.
     component_paths: SharedMap<HashMap<usize, Arc<ComponentPath>>>,
+    /// The document path and the instance name of each external feature read, by its tag position.
+    external_features: SharedMap<HashMap<usize, [Option<String>; 2]>>,
     /// The `moContextChainComponent_c` objects whose component path was read, in stream order.
     pub(crate) contexts: Vec<WalkedContext>,
     /// The name each named object's header gave, by the object's tag position.
@@ -1111,6 +1089,7 @@ pub(crate) struct Snapshot {
     threads: usize,
     thin_walls: usize,
     chamfers: usize,
+    mesh_sources: usize,
     hop_reads: usize,
     entities: SharedMap<HashMap<usize, Option<WalkedEntity>>>,
     entity_reads: usize,
@@ -1119,6 +1098,7 @@ pub(crate) struct Snapshot {
     scoped_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
     strings: SharedMap<HashMap<usize, String>>,
     component_paths: SharedMap<HashMap<usize, Arc<ComponentPath>>>,
+    external_features: SharedMap<HashMap<usize, [Option<String>; 2]>>,
     contexts: usize,
     id_reps: SharedMap<HashMap<usize, WalkedFaceHop>>,
     fr_ids: SharedMap<HashMap<usize, (u32, u32)>>,
@@ -1183,6 +1163,7 @@ impl<'b> Reader<'b> {
             threads: Vec::new(),
             thin_walls: Vec::new(),
             chamfers: Vec::new(),
+            mesh_sources: Vec::new(),
             hop_reads: Vec::new(),
             entities: SharedMap::default(),
             entity_reads: Vec::new(),
@@ -1192,6 +1173,7 @@ impl<'b> Reader<'b> {
             id_reps: SharedMap::default(),
             strings: SharedMap::default(),
             component_paths: SharedMap::default(),
+            external_features: SharedMap::default(),
             contexts: Vec::new(),
             fr_ids: SharedMap::default(),
             active_face_refs: Vec::new(),
@@ -1304,6 +1286,7 @@ impl<'b> Reader<'b> {
             threads: self.threads.len(),
             thin_walls: self.thin_walls.len(),
             chamfers: self.chamfers.len(),
+            mesh_sources: self.mesh_sources.len(),
             hop_reads: self.hop_reads.len(),
             entities: self.entities.clone(),
             entity_reads: self.entity_reads.len(),
@@ -1313,6 +1296,7 @@ impl<'b> Reader<'b> {
             id_reps: self.id_reps.clone(),
             strings: self.strings.clone(),
             component_paths: self.component_paths.clone(),
+            external_features: self.external_features.clone(),
             contexts: self.contexts.len(),
             fr_ids: self.fr_ids.clone(),
             active_face_refs: self.active_face_refs.clone(),
@@ -1365,6 +1349,7 @@ impl<'b> Reader<'b> {
         self.threads.truncate(snapshot.threads);
         self.thin_walls.truncate(snapshot.thin_walls);
         self.chamfers.truncate(snapshot.chamfers);
+        self.mesh_sources.truncate(snapshot.mesh_sources);
         self.hop_reads.truncate(snapshot.hop_reads);
         self.entities = snapshot.entities;
         self.entity_reads.truncate(snapshot.entity_reads);
@@ -1374,6 +1359,7 @@ impl<'b> Reader<'b> {
         self.id_reps = snapshot.id_reps;
         self.strings = snapshot.strings;
         self.component_paths = snapshot.component_paths;
+        self.external_features = snapshot.external_features;
         self.contexts.truncate(snapshot.contexts);
         self.fr_ids = snapshot.fr_ids;
         self.active_face_refs = snapshot.active_face_refs;
@@ -1402,6 +1388,34 @@ impl<'b> Reader<'b> {
         self.fillet_end = snapshot.fillet_end;
         self.stop_site = None;
         self.stop_chamfer = None;
+    }
+
+    /// What `read` gives, or the stop of `read` with the reader where it was,
+    /// so that the caller can read another form there. A stop by the budget or
+    /// the nesting depth is no sign of another form: it ends the walk, also
+    /// with the reader where it was.
+    pub(crate) fn attempt<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> Res<T>,
+    ) -> Res<Result<T, Stop>> {
+        let snapshot = self.snapshot();
+        let stop = match read(self) {
+            Ok(value) => return Ok(Ok(value)),
+            Err(stop) => stop,
+        };
+        self.restore(snapshot);
+        match stop {
+            Stop::Refused(_) | Stop::DepthLimit => Err(stop),
+            _ => Ok(Err(stop)),
+        }
+    }
+
+    /// What `read` gives, with the reader where it was.
+    pub(crate) fn look_ahead<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        let snapshot = self.snapshot();
+        let seen = read(self);
+        self.restore(snapshot);
+        seen
     }
 
     pub(crate) fn profile_recovery_reader(&self) -> Self {
@@ -1755,8 +1769,9 @@ impl<'b> Reader<'b> {
 
     /// Gives the map indices that the bytes of `from..to` take. Every class declaration there takes two (the class
     /// and the object it opens) and adds its class to the known classes. A class tag of a known class opens an
-    /// object, and takes one index, when the word after it can start the object's body ([`Reader::opens_object`]):
-    /// the decision that `crate::archive` makes where a body has no length.
+    /// object, and takes one index, when the word after it can start the object's body ([`Reader::opens_object`]).
+    /// `crate::archive` decides from the bodies that a class declares and repeats, since it reads by no rule and its
+    /// counter can be wrong.
     fn count_skipped(&mut self, from: usize, to: usize) -> Res<()> {
         self.check_depth_stop()?;
         let bytes = self.b;
@@ -1764,12 +1779,11 @@ impl<'b> Reader<'b> {
         while at + TAG_LEN <= to {
             let word = View::u16_le_at(bytes, at).ok_or(Stop::End(at))?;
             if word == NEW_CLASS_WORD {
-                if let Some(end) = skipped_declaration_end(bytes, at, to) {
-                    let class: Arc<str> = bytes[at + DECLARATION_HEAD..end]
-                        .iter()
-                        .map(|&byte| char::from(byte))
-                        .collect::<String>()
-                        .into();
+                let declaration = declaration_at(bytes, at)
+                    .filter(|found| found.is_distinct() && found.body() <= to);
+                if let Some(declaration) = declaration {
+                    let end = declaration.body();
+                    let class: Arc<str> = declaration.name.into();
                     self.ctx
                         .retain_bytes(
                             u64_from_index(class.len()),
@@ -1816,26 +1830,29 @@ impl<'b> Reader<'b> {
     /// the map counter), a count or a flag (a number below [`FIELD_WORD_CEILING`]), the tag of a class that the map
     /// holds (a nested object), a class declaration, or the `CString` of a named object. An identity hop opens with a
     /// back-reference of any size to its owner, and its `moFR_c` follows. A `moPMarkRecord_c` opens
-    /// with its mark, a number of any size, so a number below [`DATA_WORD_FLOOR`] follows its tag whatever the
+    /// with its mark, a number of any size, so a [`Word::Small`] follows its tag whatever the
     /// counter is. Any other word is data that only looks like a tag: a tag word is followed by a class that exists,
     /// so a word with bit 15 set that names none, or a number that no object index can hold, cannot follow an
     /// object's tag.
     fn opens_object(&self, at: usize, class: &str, next: u16) -> bool {
-        if next & CLASS_TAG_BIT == 0 {
-            return next < FIELD_WORD_CEILING
-                || (next < DATA_WORD_FLOOR
-                    && (class == MARK_RECORD_CLASS || u32::from(next) < self.counter))
-                || (class.ends_with(HOP_CLASS_SUFFIX)
-                    && u32::from(next) < self.counter
-                    && self
-                        .tagged_class_at(at + 2 * TAG_LEN)
-                        .is_some_and(|inner| &**inner == HOP_IDENTITY_CLASS));
+        let counted = u32::from(next) < self.counter;
+        match word_at(self.b, at + TAG_LEN) {
+            Word::End => false,
+            Word::Declaration => {
+                declaration_at(self.b, at + TAG_LEN).is_some_and(|found| found.is_distinct())
+            }
+            Word::String => true,
+            Word::Tag => self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT)),
+            word @ (Word::Small | Word::Data) => {
+                next < FIELD_WORD_CEILING
+                    || (word == Word::Small && (class == MARK_RECORD_CLASS || counted))
+                    || (counted
+                        && class.ends_with(HOP_CLASS_SUFFIX)
+                        && self
+                            .tagged_class_at(at + 2 * TAG_LEN)
+                            .is_some_and(|inner| &**inner == HOP_IDENTITY_CLASS))
+            }
         }
-        if next == NEW_CLASS_WORD {
-            return skipped_declaration_end(self.b, at + TAG_LEN, self.b.len()).is_some();
-        }
-        self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT))
-            || self.eq(at + TAG_LEN, &CSTRING_MARKER)
     }
 
     /// Gives no class to a class tag above its declaration's index, so a walk that tests a
@@ -2232,6 +2249,11 @@ impl<'b> Reader<'b> {
             self.entities.insert(at, entity.clone());
             self.entity_reads.push((self.p, entity));
         }
+        if &*class == PROFILE_CLASS {
+            let feature = value.get("fid").as_int();
+            let feature = feature.and_then(|feature| u32::try_from(feature).ok());
+            self.entities.insert(at, feature.map(WalkedEntity::Sketch));
+        }
         let retained = retained_value_bytes(&value)?;
         self.ctx
             .retain_bytes(retained, "retain SLDPRT CArchive object value")
@@ -2271,6 +2293,11 @@ impl<'b> Reader<'b> {
             _ => {}
         }
         lists.collect::<Option<Vec<_>>>().map(WalkedEntity::Vertex)
+    }
+
+    /// What the component whose tag stands at `at` names.
+    pub(super) fn component(&self, at: usize) -> Option<WalkedEntity> {
+        self.entities.get(&at).cloned().flatten()
     }
 
     /// Keep that the sketch entity component being read names a point of the sketch `feature`.
@@ -2468,6 +2495,23 @@ impl<'b> Reader<'b> {
         if let Some(&(_, at)) = self.open.last() {
             self.component_paths.insert(at, path);
         }
+    }
+
+    /// Keep the document path and the instance name of the external feature being read.
+    pub(crate) fn note_external_feature(&mut self, names: [Option<String>; 2]) {
+        if let Some(&(_, at)) = self.open.last() {
+            self.external_features.insert(at, names);
+        }
+    }
+
+    /// The document path and the instance name of the external feature that `pointer`, read at
+    /// `at`, points to.
+    pub(crate) fn pointed_external_feature(
+        &self,
+        at: usize,
+        pointer: &Ptr,
+    ) -> Option<&[Option<String>; 2]> {
+        self.external_features.get(&self.pointed_at(at, pointer)?)
     }
 
     /// The component path of the chain or list that `pointer`, read at `at`, points to.

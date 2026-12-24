@@ -11,7 +11,12 @@ use cadmpeg_ir::design::ops::surface::{
 };
 use cadmpeg_ir::design::ops::swept::SpineLimits;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput};
+use cadmpeg_ir::design::selection::{
+    Anchor, Members, NativeOwner, PickTarget, Picks, Selection, SetSelection,
+};
 
+use super::super::names::native;
+use super::super::sketch::pick;
 use super::Reader;
 use crate::records::Feature;
 
@@ -125,6 +130,33 @@ impl SourceForm {
     }
 }
 
+impl Reader<'_> {
+    /// The mesh that a mesh feature takes: that of the feature that its object
+    /// names, or none where the object holds a mesh of its own. No pick target
+    /// names a mesh (CADIR §6), so the pick is native, within that feature.
+    fn meshes(&mut self) -> Option<SetSelection> {
+        use crate::carchive::reader::MeshSource;
+
+        let source = self.context.read.mesh_source(self.record)?;
+        let picks = if let MeshSource::Feature(source) = source {
+            let (_, feature) = self.preceding(source)?;
+            let mut mesh = pick(PickTarget::Native {
+                within: Some(NativeOwner::Feature(feature.clone())),
+            });
+            mesh.native = Some(native(&[source]));
+            self.context.name(feature, &self.feature.id);
+            vec![mesh]
+        } else {
+            Vec::new()
+        };
+        Some(Selection {
+            at: Anchor::Input,
+            picks: Picks::Named(Members::new(picks).ok()?),
+            native: None,
+        })
+    }
+}
+
 /// The operation of a feature of `form`, with its operands named as unread.
 pub(super) fn read(form: SourceForm, mut reader: Reader<'_>) -> FeatureOperation {
     let name = form.name();
@@ -134,7 +166,9 @@ pub(super) fn read(form: SourceForm, mut reader: Reader<'_>) -> FeatureOperation
         | SourceForm::SalientSubMesh
         | SourceForm::GraphicsBody
         | SourceForm::Graphics => FeatureOperation::Mesh(Box::new(MeshFeature {
-            source: reader.unread_picks("the mesh of a mesh feature"),
+            source: reader
+                .meshes()
+                .unwrap_or_else(|| reader.unread_picks("the mesh of a mesh feature")),
             kind: MeshKind::Native(name),
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),

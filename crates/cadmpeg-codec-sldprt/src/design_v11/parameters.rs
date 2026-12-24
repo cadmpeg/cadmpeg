@@ -574,9 +574,10 @@ const UNSTATED_UNIT_MM: [f64; 3] = [1.0, 25.4, 1000.0];
 /// Where the document's `unit` is known, the record's value in that unit,
 /// rounded to the places the text shows (and no coarser than the part's
 /// `places`), is the number. Where it is unknown, exactly one of the
-/// millimetre, inch and metre readings is. `None` where the text is not a
-/// nonzero bare number without an exponent, the record is zero, or the
-/// readings do not decide one unit.
+/// millimetre, inch and metre readings is. A zero shows a zero record where
+/// the unit is known. `None` where the text is not a bare number without an
+/// exponent, only one of the two is zero, or the readings do not decide one
+/// unit.
 pub(crate) fn displayed_length(
     text: &str,
     metres: f64,
@@ -588,6 +589,16 @@ pub(crate) fn displayed_length(
         return None;
     }
     let shown = Shown::of(text)?.at_places(places);
+    if shown.number == 0.0 && metres == 0.0 {
+        // Zero is zero in each unit, so the text shows the record's value.
+        return match canonical(unit?)? {
+            (Quantity::LENGTH, mm_per_unit) => Some(DisplayedLength {
+                number: 0.0,
+                mm_per_unit,
+            }),
+            _ => None,
+        };
+    }
     if shown.number == 0.0 || metres == 0.0 {
         return None;
     }
@@ -760,7 +771,7 @@ pub(crate) fn bare_display_number(text: &str) -> Option<f64> {
 
 /// The number text of a dimension display, after its count, its diameter or
 /// radius modifier, and a parenthesized comment.
-fn display_body(text: &str) -> &str {
+pub(crate) fn display_body(text: &str) -> &str {
     let mut body = text.trim();
     if let Some((count, rest)) = body.split_once(['X', 'x']) {
         if !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit()) {

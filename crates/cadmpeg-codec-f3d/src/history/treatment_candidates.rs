@@ -3,8 +3,11 @@
 
 use super::body_closures::stable_ref;
 use super::treatment_index::TreatmentCache;
-use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
+use crate::history_records::AsmHistoricalTopology;
 use std::collections::{HashMap, HashSet};
+
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 pub(super) fn terminal_edge_recipe_faces(
     primary: &[cadmpeg_ir::ids::FaceId],
@@ -85,11 +88,11 @@ pub(super) fn treatment_edge_candidates<'a>(
     let index = treatment_cache.get(result, preceding);
     let result_boundaries = &index.result_boundaries;
     let preceding_boundaries = &index.preceding_boundaries;
-    let mut deleted_edge_set = HashSet::new();
+    let mut deleted_edge_set = FastSet::default();
     for edge in deleted_edges {
         deleted_edge_set.insert(*edge);
     }
-    let mut candidate_edges = HashSet::new();
+    let mut candidate_edges = FastSet::default();
     for edge in result_candidate_faces
         .into_iter()
         .flatten()
@@ -166,26 +169,26 @@ pub(super) fn treatment_face_supports(
     inserted_faces: &[i64],
     result: &AsmHistoricalTopology,
     preceding: &AsmHistoricalTopology,
-    result_boundaries: &HashMap<i64, HashSet<i64>>,
+    result_boundaries: &FastMap<i64, FastSet<i64>>,
 ) -> Vec<(i64, i64, Vec<i64>, bool)> {
-    let mut preceding_faces = HashSet::new();
+    let mut preceding_faces = FastSet::default();
     for face in &preceding.faces {
         preceding_faces.insert(*face);
     }
-    let mut preceding_surfaces = HashSet::new();
+    let mut preceding_surfaces = FastSet::default();
     for surface in &preceding.surfaces {
         preceding_surfaces.insert(*surface);
     }
     let result_carriers = unique_face_carriers(result);
     let preceding_carriers = unique_face_carriers(preceding);
     let preceding_carrier_faces = unique_carrier_faces(preceding, &preceding_faces);
-    let result_faces = result.faces.iter().copied().collect::<HashSet<_>>();
+    let result_faces = result.faces.iter().copied().collect::<FastSet<_>>();
     let removed_faces = preceding_faces
         .iter()
         .copied()
         .filter(|face| !result_faces.contains(face))
-        .collect::<HashSet<_>>();
-    let mut preceding_loop_faces = HashMap::<i64, Option<i64>>::new();
+        .collect::<FastSet<_>>();
+    let mut preceding_loop_faces = FastMap::<i64, Option<i64>>::default();
     for relation in &preceding.face_loops {
         for loop_slot in &relation.member_refs {
             preceding_loop_faces
@@ -194,7 +197,7 @@ pub(super) fn treatment_face_supports(
                 .or_insert(Some(relation.owner_ref));
         }
     }
-    let mut result_face_loops = HashMap::<i64, Vec<i64>>::new();
+    let mut result_face_loops = FastMap::<i64, Vec<i64>>::default();
     for relation in &result.face_loops {
         result_face_loops
             .entry(relation.owner_ref)
@@ -213,7 +216,7 @@ pub(super) fn treatment_face_supports(
                     .collect()
             })
     };
-    let mut adjacent_faces = HashMap::<i64, Vec<i64>>::new();
+    let mut adjacent_faces = FastMap::<i64, Vec<i64>>::default();
     for (face, edges) in result_boundaries {
         for edge in edges {
             adjacent_faces.entry(*edge).or_default().push(*face);
@@ -221,7 +224,7 @@ pub(super) fn treatment_face_supports(
     }
     // The face that owns each coedge of a result edge, through its loop, or
     // `None` when the coedge or its loop has no single owner.
-    let mut loop_faces = HashMap::<i64, Option<i64>>::new();
+    let mut loop_faces = FastMap::<i64, Option<i64>>::default();
     for relation in &result.face_loops {
         for loop_slot in &relation.member_refs {
             loop_faces
@@ -230,14 +233,14 @@ pub(super) fn treatment_face_supports(
                 .or_insert(Some(relation.owner_ref));
         }
     }
-    let mut coedge_loops = HashMap::<i64, Option<i64>>::new();
+    let mut coedge_loops = FastMap::<i64, Option<i64>>::default();
     for row in &result.coedge_topology {
         coedge_loops
             .entry(row.coedge)
             .and_modify(|owner| *owner = None)
             .or_insert(Some(row.owner_loop));
     }
-    let mut edge_owners = HashMap::<i64, Vec<Option<i64>>>::new();
+    let mut edge_owners = FastMap::<i64, Vec<Option<i64>>>::default();
     for row in &result.coedge_topology {
         let owner = coedge_loops
             .get(&row.coedge)
@@ -332,51 +335,8 @@ pub(super) fn treatment_face_supports(
     selected
 }
 
-pub(super) fn face_boundary_edge_index(
-    topology: &AsmHistoricalTopology,
-) -> HashMap<i64, HashSet<i64>> {
-    fn unique_relations(relations: &[AsmHistoricalRelation]) -> HashMap<i64, Option<&[i64]>> {
-        let mut out = HashMap::<i64, Option<&[i64]>>::new();
-        for relation in relations {
-            out.entry(relation.owner_ref)
-                .and_modify(|members| *members = None)
-                .or_insert(Some(&relation.member_refs));
-        }
-        out
-    }
-    let face_loops = unique_relations(&topology.face_loops);
-    let loop_coedges = unique_relations(&topology.loop_coedges);
-    let mut coedge_edges = HashMap::<i64, Option<i64>>::new();
-    for coedge in &topology.coedge_topology {
-        coedge_edges
-            .entry(coedge.coedge)
-            .and_modify(|edge| *edge = None)
-            .or_insert(Some(coedge.edge));
-    }
-    let mut boundaries = HashMap::new();
-    'faces: for face in &topology.faces {
-        let Some(loops) = face_loops.get(face).copied().flatten() else {
-            continue;
-        };
-        let mut edges = HashSet::new();
-        for loop_slot in loops {
-            let Some(coedges) = loop_coedges.get(loop_slot).copied().flatten() else {
-                continue 'faces;
-            };
-            for coedge in coedges {
-                let Some(edge) = coedge_edges.get(coedge).copied().flatten() else {
-                    continue 'faces;
-                };
-                edges.insert(edge);
-            }
-        }
-        boundaries.insert(*face, edges);
-    }
-    boundaries
-}
-
-pub(super) fn unique_face_carriers(topology: &AsmHistoricalTopology) -> HashMap<i64, Option<i64>> {
-    let mut out = HashMap::new();
+pub(super) fn unique_face_carriers(topology: &AsmHistoricalTopology) -> FastMap<i64, Option<i64>> {
+    let mut out = FastMap::default();
     for binding in &topology.face_surfaces {
         out.entry(binding.entity)
             .and_modify(|carrier| *carrier = None)
@@ -387,9 +347,9 @@ pub(super) fn unique_face_carriers(topology: &AsmHistoricalTopology) -> HashMap<
 
 pub(super) fn unique_carrier_faces(
     topology: &AsmHistoricalTopology,
-    included_faces: &HashSet<i64>,
-) -> HashMap<i64, Option<i64>> {
-    let mut out = HashMap::new();
+    included_faces: &FastSet<i64>,
+) -> FastMap<i64, Option<i64>> {
+    let mut out = FastMap::default();
     for binding in &topology.face_surfaces {
         if !included_faces.contains(&binding.entity) {
             continue;

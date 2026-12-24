@@ -104,12 +104,46 @@ impl BijectivePrefix {
         out.push_str(suffix);
         Some(out)
     }
+
+    fn apply_identity(&self, source: &crate::ids::Identity) -> Option<crate::ids::Identity> {
+        let suffix = source.as_str().strip_prefix(&self.format_prefix)?;
+        Some(crate::ids::Identity::join_admitted(
+            &self.target_prefix,
+            suffix,
+        ))
+    }
+}
+
+/// A mapping whose form makes it injective, so that it needs no collision
+/// tables.
+enum Bijection {
+    /// Inserts text after the format of each identity of one format.
+    Prefix(BijectivePrefix),
+    /// Appends one tail to the key of every identity.
+    KeyTail(crate::ids::IdentityKeyTail),
+}
+
+impl Bijection {
+    fn apply(&self, source: &str) -> Option<String> {
+        match self {
+            Self::Prefix(prefix) => prefix.apply(source),
+            Self::KeyTail(tail) => Some([source, tail.as_str()].concat()),
+        }
+    }
+
+    fn apply_identity(&self, source: &crate::ids::Identity) -> Option<crate::ids::Identity> {
+        match self {
+            Self::Prefix(prefix) => prefix.apply_identity(source),
+            Self::KeyTail(tail) => Some(source.clone().with_key_tail(tail)),
+        }
+    }
 }
 
 /// One injective identity mapping and its cache.
 pub struct IdentityMap<'ctx> {
     map: Box<MapFn<'ctx>>,
-    bijective: Option<BijectivePrefix>,
+    bijective: Option<Bijection>,
+    bijective_cache: HashMap<crate::ids::Identity, crate::ids::Identity, FastBuildHasher>,
     text_index: Option<&'ctx TextReplacements<'ctx>>,
     targets: HashMap<String, crate::ids::Identity, FastBuildHasher>,
     occupied: HashSet<crate::ids::Identity, FastBuildHasher>,
@@ -123,9 +157,26 @@ pub struct IdentityReplacements(HashMap<String, crate::ids::Identity, FastBuildH
 impl<'ctx> IdentityMap<'ctx> {
     /// Create the identity cache.
     pub fn new(map: impl FnMut(&str) -> Result<String, CodecError> + 'ctx) -> Self {
+        Self::with_bijection(None, map)
+    }
+
+    /// Create an identity map that appends `tail` to the key of every
+    /// identity, without per-identity collision tables.
+    #[must_use]
+    pub fn key_tail(tail: &crate::ids::IdentityKeyTail) -> Self {
+        Self::with_bijection(Some(Bijection::KeyTail(tail.clone())), |source| {
+            Ok(source.to_owned())
+        })
+    }
+
+    fn with_bijection(
+        bijective: Option<Bijection>,
+        map: impl FnMut(&str) -> Result<String, CodecError> + 'ctx,
+    ) -> Self {
         Self {
             map: Box::new(map),
-            bijective: None,
+            bijective,
+            bijective_cache: HashMap::default(),
             text_index: None,
             targets: HashMap::default(),
             occupied: HashSet::default(),
@@ -147,16 +198,11 @@ impl<'ctx> IdentityMap<'ctx> {
         inserted_prefix: &str,
         fallback: impl FnMut(&str) -> Result<String, CodecError> + 'ctx,
     ) -> Option<Self> {
-        let bijective = BijectivePrefix::new(format_prefix, inserted_prefix)?;
-        Some(Self {
-            map: Box::new(fallback),
-            bijective: Some(bijective),
-            text_index: None,
-            targets: HashMap::default(),
-            occupied: HashSet::default(),
-            refused: None,
-            resource_refusal: None,
-        })
+        let prefix = BijectivePrefix::new(format_prefix, inserted_prefix)?;
+        Some(Self::with_bijection(
+            Some(Bijection::Prefix(prefix)),
+            fallback,
+        ))
     }
 
     /// Also rewrite ordinary text that exactly names an owned source identity.
@@ -257,6 +303,25 @@ impl<'ctx> IdentityMap<'ctx> {
         true
     }
 
+    fn rewrite_known_identity(
+        &mut self,
+        source: &crate::ids::Identity,
+    ) -> Result<crate::ids::Identity, CodecError> {
+        if let Some(limit) = self.resource_refusal {
+            return Err(CodecError::ResourceLimit(limit));
+        }
+        if let Some(bijective) = &self.bijective {
+            if let Some(target) = self.bijective_cache.get(source) {
+                return Ok(target.clone());
+            }
+            if let Some(target) = bijective.apply_identity(source) {
+                self.bijective_cache.insert(source.clone(), target.clone());
+                return Ok(target);
+            }
+        }
+        self.identity_value(source.as_str())
+    }
+
     fn replace_identity(&mut self, source: &str) -> Result<crate::ids::Identity, CodecError> {
         if let Some(limit) = self.resource_refusal {
             return Err(CodecError::ResourceLimit(limit));
@@ -320,7 +385,7 @@ impl RewriteIdentities for crate::ids::Identity {
         _ctx: &DecodeContext<'_>,
         map: &mut IdentityMap<'_>,
     ) -> Result<Self, CodecError> {
-        map.identity_value(self.as_str())
+        map.rewrite_known_identity(&self)
     }
 }
 
