@@ -98,18 +98,33 @@ fn torus(radius: f64) -> SolvedSurfaceGeometry {
     )
 }
 
+/// The `(x, y)` poles of a unit circle of four quarter arcs.
+const CIRCLE: [(f64, f64); 9] = [
+    (1.0, 0.0),
+    (1.0, 1.0),
+    (0.0, 1.0),
+    (-1.0, 1.0),
+    (-1.0, 0.0),
+    (-1.0, -1.0),
+    (0.0, -1.0),
+    (1.0, -1.0),
+    (1.0, 0.0),
+];
+
 fn nurbs(spheroid: bool, reversed: bool) -> SolvedSurfaceGeometry {
-    let circle = [
-        (1.0, 0.0),
-        (1.0, 1.0),
-        (0.0, 1.0),
-        (-1.0, 1.0),
-        (-1.0, 0.0),
-        (-1.0, -1.0),
-        (0.0, -1.0),
-        (1.0, -1.0),
-        (1.0, 0.0),
-    ];
+    revolved(
+        &if spheroid {
+            vec![(0.0, -3.0), (2.0, -3.0), (2.0, 0.0), (2.0, 3.0), (0.0, 3.0)]
+        } else {
+            CIRCLE.iter().map(|(r, z)| (4.0 + r, *z)).collect()
+        },
+        reversed,
+    )
+}
+
+/// The revolution about the z axis of the quarter arcs with the `(r, z)` poles
+/// `profile`: periodic along the profile where it is a full circle.
+fn revolved(profile: &[(f64, f64)], reversed: bool) -> SolvedSurfaceGeometry {
     let weights = [
         1.0,
         std::f64::consts::FRAC_1_SQRT_2,
@@ -122,14 +137,9 @@ fn nurbs(spheroid: bool, reversed: bool) -> SolvedSurfaceGeometry {
         1.0,
     ];
     let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0];
-    let profile = if spheroid {
-        vec![(0.0, -3.0), (2.0, -3.0), (2.0, 0.0), (2.0, 3.0), (0.0, 3.0)]
-    } else {
-        circle.iter().map(|(r, z)| (4.0 + r, *z)).collect()
-    };
     let mut grid = Vec::new();
     let mut grid_weights = Vec::new();
-    for (i, (x, y)) in circle.into_iter().enumerate() {
+    for (i, (x, y)) in CIRCLE.into_iter().enumerate() {
         grid.push(
             profile
                 .iter()
@@ -145,10 +155,10 @@ fn nurbs(spheroid: bool, reversed: bool) -> SolvedSurfaceGeometry {
         );
     }
     let u = NurbsSurfaceAxis::new(2, knots.clone(), true);
-    let v = if spheroid {
-        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0], false)
-    } else {
+    let v = if profile.len() == CIRCLE.len() {
         NurbsSurfaceAxis::new(2, knots, true)
+    } else {
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0], false)
     };
     SolvedSurfaceGeometry::Nurbs(
         NurbsSurface::new(
@@ -311,6 +321,16 @@ fn doubly_periodic_nurbs_torus_round_trips_with_polarity() {
         );
         round_trip(&ir, &[8.0 * PI * PI]);
     }
+}
+
+/// The seam of the tube runs along the point where the tube meets the axis, so
+/// two sides of the spline are that one point.
+#[test]
+fn a_nurbs_torus_that_meets_its_axis_at_the_tube_seam_round_trips() {
+    let mut ir = CadIr::empty();
+    let profile: Vec<_> = CIRCLE.iter().map(|(r, z)| (1.0 - r, -z)).collect();
+    solid(&mut ir, vec![(revolved(&profile, false), Sense::Forward)]);
+    round_trip(&ir, &[2.0 * PI * PI]);
 }
 
 #[test]

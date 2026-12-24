@@ -1663,17 +1663,20 @@ mod extrude_extents {
         let shared_base = super::super::SharedBaseGeometry::new(&shared_ir.geometry);
         let mut shared_marks = Vec::new();
         let mut shared_losses = Vec::new();
-        for scope_def in &scope_defs {
-            super::super::resolve_with_base(
-                &mut shared_ir,
-                &shared_base,
-                &records,
-                scope_def,
-                &inputs,
-                &mut shared_marks,
-                &mut shared_losses,
-            )
-            .unwrap();
+        let head_consumed = BTreeMap::new();
+        let requests: Vec<_> = scope_defs
+            .iter()
+            .map(|scope_definition| super::super::ScopePickRequest {
+                scope_definition,
+                inputs,
+                head_consumed: &head_consumed,
+            })
+            .collect();
+        for picks in
+            super::super::resolve_scopes(&mut shared_ir, Some(&shared_base), &records, &requests)
+                .unwrap()
+        {
+            picks.settle(&mut shared_marks, &mut shared_losses);
         }
 
         assert_eq!(fresh_ir.design, shared_ir.design);
@@ -1911,7 +1914,6 @@ mod copied_bodies;
 mod datum_elements;
 mod datum_face_blob;
 mod datum_faces;
-mod ordered_feature_paths;
 mod paged_bits;
 mod pattern_edge_source;
 mod sketch_derivation_candidates;

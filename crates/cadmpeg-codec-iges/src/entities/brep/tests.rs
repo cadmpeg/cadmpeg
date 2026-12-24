@@ -9,7 +9,6 @@ use std::io::Cursor;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CoedgeId, CurveId, LoopId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -29,27 +28,6 @@ use crate::test_support::test_solids_and_structure::{
 use crate::IgesCodec;
 
 const EPS_EDGE_ENDPOINT_MATCH: f64 = 1.0e-9;
-
-#[test]
-fn brep_surface_endpoint_keeps_evaluator_resource_refusal() {
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = 1;
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let error = ctx
-        .retain_bytes(2, "iges B-rep surface evaluation")
-        .unwrap_err();
-    let CodecError::ResourceLimit(limit) = error else {
-        panic!("expected retained limit refusal");
-    };
-    let result = super::surface_point_or_refusal(Err(EvaluationFailure::ResourceLimit(limit)));
-    assert!(matches!(
-        result,
-        Err(super::super::composite::CompositeCurveError::Resource(
-            CodecError::ResourceLimit(actual)
-        )) if actual == limit && actual.dimension == ResourceDimension::RetainedBytes
-    ));
-}
 
 #[test]
 fn source_edge_selection_matches_the_edge_occurrence_endpoints() {

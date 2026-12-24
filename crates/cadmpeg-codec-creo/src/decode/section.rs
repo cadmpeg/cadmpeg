@@ -8,11 +8,12 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::uniqueness::exactly_one;
@@ -167,6 +168,56 @@ impl SectionGeometry {
             major_angle,
             radii: SemiAxes { major, minor },
             bounds,
+        })
+    }
+
+    /// The curve that the entity states, `None` for one that the decoder does
+    /// not solve.
+    pub(super) fn planar(&self) -> Option<PlanarCurve> {
+        Some(match self {
+            Self::Point { position } => PlanarCurve::Point(*position),
+            Self::Line { start, end } => PlanarCurve::Line {
+                start: *start,
+                end: *end,
+            },
+            Self::ReferenceLine { origin, direction } => {
+                let length = direction.u.portable_hypot(direction.v);
+                PlanarCurve::InfiniteLine {
+                    through: *origin,
+                    direction: UnitVector2::new([direction.u / length, direction.v / length])?,
+                }
+            }
+            Self::Circle { center, radius } => PlanarCurve::Circle {
+                center: *center,
+                radius: *radius,
+            },
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => PlanarCurve::Arc {
+                center: *center,
+                radius: *radius,
+                start: *start_angle,
+                end: *end_angle,
+            },
+            Self::Ellipse {
+                center,
+                major_angle,
+                radii,
+                bounds,
+            } => {
+                let (sin, cos) = major_angle.get().portable_sin_cos();
+                PlanarCurve::Ellipse {
+                    center: *center,
+                    major: UnitVector2::new([cos, sin])?,
+                    radii: [radii.major(), radii.minor()],
+                    range: *bounds,
+                }
+            }
+            Self::Nurbs { curve } => PlanarCurve::Nurbs(curve.clone()),
+            Self::Native { .. } => return None,
         })
     }
 

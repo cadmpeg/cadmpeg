@@ -1224,8 +1224,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          -0.999999999999999,
-                          3.000000000000001
+                          3.000000000000001,
+                          -0.999999999999999
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:13%3A2%3A1"
                       }
@@ -1256,8 +1256,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          -6.5,
-                          -2.5
+                          -2.5,
+                          -6.5
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:16%3A2%3A1"
                       }
@@ -1288,8 +1288,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          -0.9999999999999987,
-                          3.000000000000001
+                          3.000000000000001,
+                          -0.9999999999999987
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:22%3A2%3A1"
                       }
@@ -1304,8 +1304,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          -6.5,
-                          -2.5
+                          -2.5,
+                          -6.5
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:24%3A2%3A1"
                       }
@@ -1336,8 +1336,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          -6.5,
-                          -2.5
+                          -2.5,
+                          -6.5
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:11%3A3%3A1"
                       }
@@ -1352,8 +1352,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          3.0,
-                          8.0
+                          8.0,
+                          3.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:32%3A3%3A1"
                       }
@@ -1368,8 +1368,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          4.0
+                          4.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:31%3A2%3A1"
                       }
@@ -1400,8 +1400,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          3.0,
-                          8.0
+                          8.0,
+                          3.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:29%3A2%3A1"
                       }
@@ -1416,8 +1416,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          4.0
+                          4.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:36%3A2%3A1"
                       }
@@ -1464,8 +1464,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          -0.999999999999999,
-                          3.000000000000001
+                          3.000000000000001,
+                          -0.999999999999999
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:15%3A3%3A1"
                       }
@@ -1480,8 +1480,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          3.0,
-                          8.0
+                          8.0,
+                          3.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:42%3A2%3A1"
                       }
@@ -1528,8 +1528,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          3.0,
-                          8.0
+                          8.0,
+                          3.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:37%3A3%3A1"
                       }
@@ -1592,8 +1592,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          6.283185307179586
+                          6.283185307179586,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleBody:Shape:PolarForwardCircleBody.Shape.brp:5%3A2%3A1"
                       }
@@ -1640,8 +1640,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          6.0
+                          6.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleBody:Shape:PolarForwardCircleBody.Shape.brp:3%3A2%3A1"
                       }
@@ -1656,8 +1656,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          -6.5,
-                          -2.5
+                          -2.5,
+                          -6.5
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:20%3A3%3A1"
                       }
@@ -1672,8 +1672,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          3.0,
-                          8.0
+                          8.0,
+                          3.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:49%3A3%3A1"
                       }
@@ -1688,8 +1688,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          4.0
+                          4.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:31%3A2%3A1"
                       }
@@ -1720,8 +1720,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          2.999999999999999,
-                          8.0
+                          8.0,
+                          2.999999999999999
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:48%3A2%3A1"
                       }
@@ -1736,8 +1736,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          4.0
+                          4.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:36%3A2%3A1"
                       }
@@ -1784,8 +1784,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          3.000000000000002,
-                          8.0
+                          8.0,
+                          3.000000000000002
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:52%3A3%3A1"
                       }
@@ -1848,8 +1848,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          -0.9999999999999987,
-                          3.000000000000001
+                          3.000000000000001,
+                          -0.9999999999999987
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:25%3A3%3A1"
                       }
@@ -1864,8 +1864,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          3.000000000000001,
-                          8.0
+                          8.0,
+                          3.000000000000001
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:55%3A2%3A1"
                       }
@@ -1912,8 +1912,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          4.0
+                          4.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:41%3A3%3A1"
                       }
@@ -1928,8 +1928,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          4.0
+                          4.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:45%3A3%3A1"
                       }
@@ -1976,8 +1976,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          4.0
+                          4.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:41%3A3%3A1"
                       }
@@ -1992,8 +1992,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          4.0
+                          4.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:45%3A3%3A1"
                       }
@@ -2040,8 +2040,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          6.283185307179586
+                          6.283185307179586,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircle:Shape:PolarForwardCircle.Shape.brp:3%3A2%3A1"
                       }
@@ -6326,8 +6326,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          6.283185307179586
+                          6.283185307179586,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleDisk:Shape:PolarForwardCircleDisk.Shape.brp:3%3A4%3A1"
                       }
@@ -6374,8 +6374,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          6.0
+                          6.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleDisk:Shape:PolarForwardCircleDisk.Shape.brp:2%3A2%3A1"
                       }
@@ -6390,8 +6390,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          6.283185307179586
+                          6.283185307179586,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleDisk:Shape:PolarForwardCircleDisk.Shape.brp:3%3A2%3A1"
                       }
@@ -7051,8 +7051,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          4.0
+                          4.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleSeed:AddSubShape:PolarForwardCircleSeed.AddSubShape.brp:8%3A2%3A1"
                       }
@@ -7067,8 +7067,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          8.0
+                          8.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleSeed:AddSubShape:PolarForwardCircleSeed.AddSubShape.brp:7%3A2%3A1"
                       }
@@ -7115,8 +7115,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          8.0
+                          8.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleSeed:AddSubShape:PolarForwardCircleSeed.AddSubShape.brp:13%3A2%3A1"
                       }
@@ -7131,8 +7131,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          4.0
+                          4.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleSeed:AddSubShape:PolarForwardCircleSeed.AddSubShape.brp:15%3A2%3A1"
                       }
@@ -7179,8 +7179,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          8.0
+                          8.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleSeed:AddSubShape:PolarForwardCircleSeed.AddSubShape.brp:3%3A3%3A1"
                       }
@@ -7195,8 +7195,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          4.0
+                          4.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleSeed:AddSubShape:PolarForwardCircleSeed.AddSubShape.brp:22%3A2%3A1"
                       }
@@ -7243,8 +7243,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          4.0
+                          4.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleSeed:AddSubShape:PolarForwardCircleSeed.AddSubShape.brp:25%3A2%3A1"
                       }
@@ -7259,8 +7259,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          8.0
+                          8.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleSeed:AddSubShape:PolarForwardCircleSeed.AddSubShape.brp:17%3A3%3A1"
                       }
@@ -7307,8 +7307,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          4.0
+                          4.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleSeed:AddSubShape:PolarForwardCircleSeed.AddSubShape.brp:21%3A3%3A1"
                       }
@@ -7323,8 +7323,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          4.0
+                          4.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleSeed:AddSubShape:PolarForwardCircleSeed.AddSubShape.brp:18%3A3%3A1"
                       }
@@ -7371,8 +7371,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          4.0
+                          4.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleSeed:AddSubShape:PolarForwardCircleSeed.AddSubShape.brp:5%3A3%3A1"
                       }
@@ -7387,8 +7387,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          4.0
+                          4.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarForwardCircleSeed:AddSubShape:PolarForwardCircleSeed.AddSubShape.brp:26%3A3%3A1"
                       }
@@ -9050,8 +9050,8 @@
                                     "witness": {
                                       "curves": [],
                                       "direction": {
-                                        "x": 0.0,
-                                        "y": 1.0,
+                                        "x": -1.2246467991473532e-16,
+                                        "y": -1.0,
                                         "z": 0.0
                                       },
                                       "endpoints": [
@@ -9067,8 +9067,8 @@
                                         }
                                       ],
                                       "point": {
-                                        "x": 12.0,
-                                        "y": 0.0,
+                                        "x": -12.0,
+                                        "y": 1.4695761589768238e-15,
                                         "z": 0.0
                                       }
                                     }
@@ -10425,8 +10425,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                6.283185307179586
+                6.283185307179586,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PolarForwardCircleBody:Shape:PolarForwardCircleBody.Shape.brp:5%3A2%3A1"
             }
@@ -10473,8 +10473,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                6.0
+                6.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#PolarForwardCircleBody:Shape:PolarForwardCircleBody.Shape.brp:3%3A2%3A1"
             }

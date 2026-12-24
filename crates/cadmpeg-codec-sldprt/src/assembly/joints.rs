@@ -27,8 +27,7 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
-    Picks, Selection, StepRef, Witness,
+    Anchor, Members, OrderedSelection, PickContext, PickTarget, Picked, Picks, Selection, Witness,
 };
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -77,6 +76,13 @@ struct Placed {
     names: Vec<String>,
     /// The occurrence's placement in the root definition, in millimetres.
     world: Option<Transform>,
+}
+
+impl Placed {
+    /// The context of a pick in the occurrence at the end of the path.
+    fn context(&self) -> PickContext {
+        PickContext::Occurrence(self.steps.iter().cloned().collect())
+    }
 }
 
 /// The occurrence paths below the root definition of an assembly.
@@ -360,17 +366,6 @@ impl Operand<'_> {
     /// text, with its cached geometry in the coordinates of its definition
     /// as the witness, through the occurrence path of its component.
     fn pick(&self) -> Option<Picked> {
-        let context = self.path.map(|path| {
-            PickContext::Occurrence(OccurrencePath(
-                path.steps
-                    .iter()
-                    .map(|step| PathStep {
-                        occurrence: StepRef::Occurrence(step.clone()),
-                        configuration: None,
-                    })
-                    .collect(),
-            ))
-        });
         let witness = Witness {
             point: self.local_point(),
             direction: self.local_direction(),
@@ -385,10 +380,9 @@ impl Operand<'_> {
         if native.is_none() && witness.is_none() {
             return None;
         }
-        let context = if self.lost { None } else { context };
         Some(Picked {
             target: PickTarget::Native { within: None },
-            context,
+            context: self.path.map(Placed::context),
             native,
             domain: None,
             witness,
@@ -535,40 +529,35 @@ fn insert(options: &mut NativeOptions, name: &str, value: NativeOption) {
     }
 }
 
-/// The connector of a component that a mate record names, where the walk
-/// gives no entity: a native pick of the stored instance text through the
-/// occurrence it names, or an unread selection.
-fn named_component(record: &MateRecord, index: usize, tree: &Tree) -> JointConnector {
-    let Some(component) = record.components.get(index) else {
-        return JointConnector::Entity(unread());
-    };
-    let context = component
-        .occurrence
-        .as_ref()
-        .and_then(|occurrence| tree.root_occurrence(occurrence))
-        .map(|path| {
-            PickContext::Occurrence(OccurrencePath(
-                path.steps
-                    .iter()
-                    .map(|step| PathStep {
-                        occurrence: StepRef::Occurrence(step.clone()),
-                        configuration: None,
-                    })
-                    .collect(),
-            ))
-        });
-    match native_name(component.instance.clone()) {
-        Some(native) => JointConnector::Entity(named(vec![Picked {
-            target: PickTarget::Native { within: None },
-            context,
-            native: Some(native),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        }])),
-        None => JointConnector::Entity(unread()),
-    }
+/// The connector of a component that a mate record names, where the record
+/// gives no entity: a pick of the stored instance text through the occurrence
+/// it names, or an unread selection.
+fn component_connector(record: &MateRecord, index: usize, tree: &Tree) -> JointConnector {
+    record
+        .components
+        .get(index)
+        .and_then(|component| {
+            let path = component
+                .occurrence
+                .as_ref()
+                .and_then(|occurrence| tree.root_occurrence(occurrence));
+            stored_pick(path, &component.instance)
+        })
+        .unwrap_or_else(|| JointConnector::Entity(unread()))
+}
+
+/// The connector that picks what the stored text `name` names, in the
+/// occurrence at `path`.
+fn stored_pick(path: Option<&Placed>, name: &str) -> Option<JointConnector> {
+    Some(JointConnector::Entity(named(vec![Picked {
+        target: PickTarget::Native { within: None },
+        context: path.map(Placed::context),
+        native: Some(native_name(name.to_owned())?),
+        domain: None,
+        witness: None,
+        resolved: None,
+        resolution: None,
+    }])))
 }
 
 /// The joint kind of a mate class, the connectors it relates, and whether
@@ -692,16 +681,11 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
             .map(|(_, operand)| operand)
     };
     let mut reasons = Vec::new();
-    let faces = mate
-        .is_none()
-        .then(|| stated(record))
-        .flatten()
-        .filter(|face| {
-            face.owners
-                .iter()
-                .all(|owner| tree.root_occurrence(owner).is_some())
-        })
-        .map(|face| face.joint.connectors);
+    let faces = if mate.is_none() && matches!(form, Form::Pairwise(_)) {
+        face_connectors(record, tree)
+    } else {
+        None
+    };
     if mate.is_none() {
         if faces.is_some() {
             joints.faces_by_string.push(label.clone());
@@ -720,7 +704,7 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
         None if operands.is_empty() => faces
             .as_ref()
             .and_then(|faces| faces.get(index).cloned())
-            .unwrap_or_else(|| named_component(record, index, tree)),
+            .unwrap_or_else(|| component_connector(record, index, tree)),
         None => JointConnector::Entity(unread()),
     };
     let mut native_options = NativeOptions::new();
@@ -1022,80 +1006,21 @@ fn native_kind(class: &str) -> JointKind {
 
 /// The wrapper classes of a side that holds a face.
 const FACE_CLASSES: [&str; 2] = ["moPlaneRef_w", "moCylinderRef_w"];
-/// The number of sides of a mate that a face joint relates.
-const JOINT_SIDES: usize = 2;
 
-/// The joint of a mate that relates one face of a component to one face of
-/// another component, and the occurrences of the two components.
-struct Stated {
-    joint: Joint,
-    owners: [OccurrenceId; 2],
-}
-
-/// The joint of `record`, where the record states two faces of two
-/// components and a mate class that the IR has a joint kind for.
-fn stated(record: &MateRecord) -> Option<Stated> {
-    let kind = kind(record)?;
-    if record.operand_count != Some(2) || record.sides.len() != JOINT_SIDES {
+/// The connectors of `record`, where the record states two faces of two root
+/// components: each picks the face that its side names.
+fn face_connectors(record: &MateRecord, tree: &Tree) -> Option<[JointConnector; 2]> {
+    let [first, second] = record.sides.as_slice() else {
+        return None;
+    };
+    if record.operand_count != Some(2) {
         return None;
     }
-    let first = face(record, &record.sides[0])?;
-    let second = face(record, &record.sides[1])?;
-    let mut native_options = NativeOptions::new();
-    if let Some(lock) = record.lock_rotation {
-        native_options.insert(
-            cadmpeg_ir::codec_name!("sldprt:lock_rotation"),
-            NativeOption::Bool(Dimension::Literal(lock)),
-        );
-    }
-    if let Some(flip) = record.dimension_flip {
-        native_options.insert(
-            cadmpeg_ir::codec_name!("sldprt:dimension_flip"),
-            NativeOption::Bool(Dimension::Literal(flip)),
-        );
-    }
-    let alignment = match record.alignment {
-        Some(MateAlignment::Aligned) => Some(Alignment::Aligned),
-        Some(MateAlignment::AntiAligned) => Some(Alignment::Opposed),
-        Some(MateAlignment::None) | None => None,
+    let connector = |side| {
+        let (occurrence, surface) = face(record, side)?;
+        stored_pick(Some(tree.root_occurrence(occurrence)?), surface)
     };
-    let owners = [first.0.clone(), second.0.clone()];
-    Some(Stated {
-        joint: Joint {
-            connectors: [face_connector(first)?, face_connector(second)?],
-            kind,
-            alignment,
-            native_options,
-            source_settings: NativeOptions::new(),
-        },
-        owners,
-    })
-}
-
-/// The joint kind of the mate class of `record`.
-fn kind(record: &MateRecord) -> Option<JointKind> {
-    Some(match record.class.as_deref()? {
-        "moMateCoincident" => JointKind::Coincident { offset: None },
-        "moMateConcentric" => JointKind::Concentric,
-        "moMateParallel" => JointKind::Parallel,
-        "moMatePerpendicular" => JointKind::Perpendicular,
-        "moMateTangent" => JointKind::Tangent { contact: None },
-        "moMateDistanceDim_c" => JointKind::Distance {
-            distance: record
-                .distance
-                .and_then(|distance| Length::new(distance.get()))
-                .map(Dimension::Literal),
-            limits: None,
-        },
-        "moMatePlanarAngleDim_c" => JointKind::Angle {
-            angle: record
-                .angle
-                .and_then(|angle| Angle::new(angle.get()))
-                .map(Dimension::Literal),
-            limits: None,
-        },
-        _ => return None,
-    })
+    Some([connector(first)?, connector(second)?])
 }
 
 /// The occurrence and the surface string of a listed face side with one
@@ -1123,31 +1048,6 @@ fn face<'a>(record: &'a MateRecord, side: &'a MateSide) -> Option<(&'a Occurrenc
         .occurrence
         .as_ref()?;
     Some((occurrence, surface))
-}
-
-/// The connector that picks the face named `surface` of `occurrence`.
-fn face_connector(face: (&OccurrenceId, &str)) -> Option<JointConnector> {
-    let (occurrence, surface) = face;
-    let pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(occurrence.clone()),
-            configuration: None,
-        }]))),
-        native: Some(NativeName::text(
-            cadmpeg_ir::codec_id!("sldprt"),
-            NonBlankString::new(surface)?,
-        )),
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    };
-    Some(JointConnector::Entity(Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(vec![pick]).ok()?),
-        native: None,
-    }))
 }
 
 #[cfg(test)]

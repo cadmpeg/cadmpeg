@@ -5,7 +5,7 @@ use super::{
 };
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
-use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
@@ -20,6 +20,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ids::{ParameterId, SketchEntityId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 use std::collections::BTreeMap;

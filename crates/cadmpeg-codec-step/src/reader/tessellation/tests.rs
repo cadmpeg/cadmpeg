@@ -601,6 +601,39 @@ fn tessellated_shape_relationship_supplies_exact_body_owner() {
     ));
 }
 
+/// Relationships join both tessellated representations to the one that holds
+/// the body, so each of them stands for that body.
+#[test]
+fn every_tessellated_representation_linked_to_an_exact_one_has_its_body() {
+    let source = include_str!("../../../tests/fixtures/ap242_tessellation.p21")
+        .replace(
+            "#40=TESSELLATED_SHELL('sheet mesh',(#4),#37);",
+            "#40=TESSELLATED_SHELL('sheet mesh',(#4),$);",
+        )
+        .replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            "#90=SHAPE_REPRESENTATION_RELATIONSHIP('','',#5,#39);\n#91=SHAPE_REPRESENTATION_RELATIONSHIP('','',#39,#8);\nENDSEC;\nEND-ISO-10303-21;",
+        );
+    let decoded = decode_source(source);
+
+    for mesh in ["step:tessellation:mesh#4", "step:tessellation:mesh#7"] {
+        let body = decoded
+            .ir()
+            .model
+            .tessellations
+            .iter()
+            .find(|candidate| candidate.id.as_str() == mesh)
+            .expect("linked mesh")
+            .of
+            .body();
+        assert_eq!(
+            body.map(cadmpeg_ir::ids::BodyId::as_str),
+            Some("step:data:body#38"),
+            "{mesh}"
+        );
+    }
+}
+
 #[test]
 fn direct_tessellated_representation_item_uses_exact_body_relationship() {
     let source = include_str!("../../../tests/fixtures/ap242_tessellation.p21").replace(
@@ -833,7 +866,7 @@ fn tessellation_association_depth_uses_the_session_limit() {
 }
 
 #[test]
-fn tessellation_representation_body_walk_uses_the_session_limit() {
+fn a_long_chain_of_representation_links_uses_no_nesting() {
     let mut records = String::from("#1=TESSELLATED_SHAPE_REPRESENTATION('mesh',(),$);\n");
     for id in 2..=15 {
         writeln!(records, "#{id}=SHAPE_REPRESENTATION('',(),$);").expect("write representation");
@@ -845,15 +878,9 @@ fn tessellation_representation_body_walk_uses_the_session_limit() {
         )
         .expect("write relationship");
     }
-    let service = DecodePolicy::service();
-    decode_tessellation_under_policy(&records, service).expect("decode the tessellation");
-    let mut limited = service;
+    let mut limited = DecodePolicy::service();
     limited.limits.max_recursion_depth = 13;
-    let error = decode_tessellation_under_policy(&records, limited)
-        .expect_err("representation chain exceeds the selected depth");
-    assert!(
-        matches!(error, CodecError::ResourceLimit(limit) if limit.dimension == ResourceDimension::RecursionDepth && limit.operation == "step_representation_body_walk")
-    );
+    decode_tessellation_under_policy(&records, limited).expect("decode the tessellation");
 }
 
 #[test]

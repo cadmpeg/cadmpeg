@@ -25,6 +25,7 @@ use std::ops::Range;
 
 use cadmpeg_core::bytes::{find, find_from};
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::image::JpegFrame;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::ContainerSummary;
@@ -265,16 +266,16 @@ fn preview_images_in_segments(data: &[u8], segments: &[FinjplSegment]) -> Vec<Pr
             if signature != [0xff, 0xd8, 0xff] {
                 continue;
             }
-            if let Some((end, width, height, components)) = walk.extent(start) {
+            if let Some((end, frame)) = walk.extent(start) {
                 if selected.is_some() {
                     ambiguous = true;
                     break;
                 }
                 selected = Some(PreviewImage {
                     range: segment.range.start + start..segment.range.start + end,
-                    width,
-                    height,
-                    components,
+                    width: frame.width,
+                    height: frame.height,
+                    components: frame.components,
                 });
             }
         }
@@ -518,7 +519,7 @@ impl<'a> JpegCandidateWalk<'a> {
         }
     }
 
-    fn extent(&mut self, start: usize) -> Option<(usize, u16, u16, u8)> {
+    fn extent(&mut self, start: usize) -> Option<(usize, JpegFrame)> {
         self.trail.clear();
         let extent = self.walk(start);
         if extent.is_none() && !self.trail.is_empty() {
@@ -549,7 +550,7 @@ impl<'a> JpegCandidateWalk<'a> {
         Some(())
     }
 
-    fn walk(&mut self, start: usize) -> Option<(usize, u16, u16, u8)> {
+    fn walk(&mut self, start: usize) -> Option<(usize, JpegFrame)> {
         let data = self.data;
         if data.get(start..start + 2) != Some(&[0xff, 0xd8]) {
             return None;
@@ -577,8 +578,7 @@ impl<'a> JpegCandidateWalk<'a> {
                 continue;
             }
             if marker == 0xd9 {
-                let (width, height, components) = frame?;
-                return Some((at, width, height, components));
+                return Some((at, frame?));
             }
             if matches!(marker, 0x01 | 0xd0..=0xd8) {
                 continue;
@@ -592,23 +592,11 @@ impl<'a> JpegCandidateWalk<'a> {
             if end > data.len() {
                 return None;
             }
-            if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
-                if length < 8 {
+            if JpegFrame::is_marker(marker) {
+                let read = JpegFrame::from_segment(&data[payload..end])?;
+                if frame.replace(read).is_some() {
                     return None;
                 }
-                let width = View::u16_be_at(data, payload + 3)?;
-                let height = View::u16_be_at(data, payload + 1)?;
-                let components = data[payload + 5];
-                let expected_length = 8usize.checked_add(3usize.checked_mul(components.into())?)?;
-                if width == 0
-                    || height == 0
-                    || components == 0
-                    || length != expected_length
-                    || frame.is_some()
-                {
-                    return None;
-                }
-                frame = Some((width, height, components));
             }
             in_entropy = marker == 0xda;
             at = end;

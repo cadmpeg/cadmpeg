@@ -5089,7 +5089,7 @@ fn procedural_resolving_refs(
             .or_else(|| {
                 (present & B_VAR_BLEND != 0)
                     .then(|| {
-                        var_blend_spl_sur(ctx, toks, Some(table), SupportCaches::Resolve)
+                        var_blend_spl_sur(ctx, toks, SupportCaches::Resolve(ctx, Some(table)))
                             .and_then(|result| result.map(|parsed| parsed.surface).transpose())
                     })
                     .flatten()

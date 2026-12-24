@@ -10,14 +10,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use cadmpeg_asm::history::walk_entity_versions;
 use cadmpeg_asm::nurbs::toks::SubtypeTable;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{u64_from_index, unique_index, work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 
 use super::{SelectedEdge, StoredSelector};
-use crate::feature::history_states::Closed;
+use crate::feature::history_states::{Closed, Cut, Walked};
 
 /// Cap of history states in which a part resolves treatment edges.
 // resource-cap: MAX_INPUT_STATES = 4
@@ -314,81 +313,54 @@ pub(super) fn selected(
         };
         after.remove(&(ordinal + 1));
     }
-    if before.is_empty() {
+    let Some((&oldest, _)) = before.first_key_value() else {
         return Ok(HashMap::new());
-    }
+    };
     let Some(archive) = closed.archive() else {
         return Ok(HashMap::new());
     };
     let attributes = attributes(archive, schema);
     let named = named_slots(&attributes);
-    let Closed {
-        views,
-        archived_ids,
-        active_count,
-        ..
-    } = closed;
-    let states = views.len();
     let work = WorkBudget::new(MAX_INPUT_STATE_WORK);
     let mut newer = HashMap::<u32, BTreeMap<i64, Option<i64>>>::new();
-    let mut visited = 0_usize;
-    let mut bounded = false;
     let mut edges = HashMap::new();
-    let mut failure = None;
-    let closed_walk = walk_entity_versions(views, *active_count, archived_ids, |_, versions| {
-        let visit = visited;
-        visited += 1;
-        if bounded || failure.is_some() {
-            return;
-        }
-        let Some(ordinal) = states
-            .checked_sub(visit + 1)
-            .and_then(|ordinal| u32::try_from(ordinal).ok())
-        else {
-            return;
-        };
-        if after.contains(&ordinal) {
+    let walked = closed.walk_back_to(oldest, |state| {
+        if after.contains(&state.ordinal) {
             if !work.charge_by(work_units(named.len())) {
-                bounded = true;
-                return;
+                return Err(Cut::Bounded);
             }
             newer.insert(
-                ordinal,
+                state.ordinal,
                 named
                     .iter()
-                    .map(|slot| (*slot, versions.get(slot).copied()))
+                    .map(|slot| (*slot, state.versions.get(slot).copied()))
                     .collect(),
             );
         }
-        let Some(sources) = before.get(&ordinal) else {
-            return;
+        let Some(sources) = before.get(&state.ordinal) else {
+            return Ok(());
         };
-        if !work.charge_by(work_units(versions.len())) {
-            bounded = true;
-            return;
+        if !work.charge_by(work_units(state.versions.len())) {
+            return Err(Cut::Bounded);
         }
-        let later = ordinal
+        let later = state
+            .ordinal
             .checked_add(1)
             .and_then(|later| newer.get(&later))
             .cloned()
             .unwrap_or_default();
-        match resolve(
+        edges.extend(resolve(
             ctx,
             archive,
             &attributes,
             &selectors,
             sources,
-            versions,
+            state.versions,
             &later,
-        ) {
-            Ok(resolved) => edges.extend(resolved),
-            Err(error) => failure = Some(error),
-        }
-    });
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    if !closed_walk || bounded {
+        )?);
+        Ok(())
+    })?;
+    if walked == Walked::Bounded {
         return Ok(HashMap::new());
     }
     ctx.charge_entities(

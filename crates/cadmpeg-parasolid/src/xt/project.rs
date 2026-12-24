@@ -10,10 +10,12 @@
 //! code and message.
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::edge_range::canonical_periodic_range;
+use cadmpeg_ir::eval::edge_range::{canonical_periodic_range, seam_allowance};
+use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{
@@ -1544,27 +1546,20 @@ pub(crate) fn emit_topology(
             nurbs_range_job,
         });
     }
-    let workers = topology_workers.max(1);
-    let precomputed_ranges: Vec<Option<([f64; 2], bool)>> = if workers > 1 && range_jobs.len() >= 4
-    {
-        ctx.fork_prefix(workers, &range_jobs, |fork_ctx, job| {
-            let Some(SolvedCurveGeometry::Nurbs(nurbs)) =
-                ir.geometry.curves[job.curve_index].geometry.solved()
-            else {
-                return Some(None);
-            };
-            vertex_range_nurbs(
-                fork_ctx,
+    let nurbs_ranges = ctx.try_map_ordered_with(
+        Schedule::at_once(topology_workers).when(range_jobs.len() >= 4),
+        &range_jobs,
+        |ctx, job| match ir.geometry.curves[job.curve_index].geometry.solved() {
+            Some(SolvedCurveGeometry::Nurbs(nurbs)) => vertex_range_nurbs(
+                ctx,
                 nurbs,
                 job.endpoints,
                 job.tolerances,
                 job.cache_fit_tolerance,
-            )
-            .ok()
-        })
-    } else {
-        Vec::new()
-    };
+            ),
+            _ => Ok(None),
+        },
+    )?;
     for PreparedEdge {
         xmt,
         id,
@@ -1579,22 +1574,8 @@ pub(crate) fn emit_topology(
     } in prepared_edges
     {
         if param_range.is_none() {
-            let derived = if let Some(job_idx) = nurbs_range_job {
-                if let Some(&cached) = precomputed_ranges.get(job_idx) {
-                    cached
-                } else {
-                    let job = &range_jobs[job_idx];
-                    match ir.geometry.curves[job.curve_index].geometry.solved() {
-                        Some(SolvedCurveGeometry::Nurbs(nurbs)) => vertex_range_nurbs(
-                            ctx,
-                            nurbs,
-                            job.endpoints,
-                            job.tolerances,
-                            job.cache_fit_tolerance,
-                        )?,
-                        _ => None,
-                    }
-                }
+            let derived = if let Some(job) = nurbs_range_job {
+                nurbs_ranges[job]
             } else {
                 vertex_range(
                     ctx,
@@ -3991,7 +3972,8 @@ fn orient_edge_range_for_geometry_with_budget(
             if !(0.0..=std::f64::consts::TAU + EPS_CONIC_FULL_TURN_SWEEP).contains(&sweep) {
                 return Ok(None);
             }
-            match canonical_periodic_range(range, IncreasingParameterInterval::TURN, 0.0) {
+            let turn = IncreasingParameterInterval::TURN;
+            match canonical_periodic_range(range, turn, seam_allowance(turn)) {
                 Some(range) => range,
                 None => return Ok(None),
             }
@@ -4121,20 +4103,11 @@ pub(crate) fn edge_range_allowance(tolerances: [Option<f64>; 4], document_tolera
 pub(crate) fn orient_range_by_ends(
     range: [f64; 2],
     at: [Point3; 2],
-    [start_position, end_position]: [Point3; 2],
+    positions: [Point3; 2],
     allowance: f64,
 ) -> Option<([f64; 2], bool)> {
-    if Point3::distance(at[0], start_position) <= allowance
-        && Point3::distance(at[1], end_position) <= allowance
-    {
-        Some((range, false))
-    } else if Point3::distance(at[1], start_position) <= allowance
-        && Point3::distance(at[0], end_position) <= allowance
-    {
-        Some((range, true))
-    } else {
-        None
-    }
+    let order = EndMisses::new(at, positions).within(allowance)?;
+    Some((range, order == EndOrder::Against))
 }
 
 /// The sub-range of a degree-1 polynomial B-curve between the edge vertex

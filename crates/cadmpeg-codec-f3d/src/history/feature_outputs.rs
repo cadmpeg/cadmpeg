@@ -13,6 +13,7 @@ use crate::history_records::AsmHistory;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::DesignStoredFlag;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload, DesignSweepScope};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::topology::BodyKind;
 use output_steps::output_bodies;
 use std::collections::{BTreeSet, HashMap};
@@ -233,27 +234,29 @@ pub(crate) fn bind_source_outputs(
     });
     let workers = cadmpeg_core::parallelism();
     let active_len = active.len();
-    let state_outputs = crate::scoped::ordered(active_len, |i| {
-        let (history_index, history, output_states) = &active[i];
-        let mut history = history
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let history_workers = if active_len < workers { workers } else { 1 };
-        let mut state_outputs = FastMap::<(usize, i64), Option<Vec<i64>>>::with_capacity_and_hasher(
-            output_states.len(),
-            std::hash::BuildHasherDefault::default(),
-        );
-        for (state_id, outputs) in output_bodies(&mut history, output_states, history_workers) {
+    let state_outputs = Schedule::at_once(workers)
+        .map(active_len, |i| {
+            let (history_index, history, output_states) = &active[i];
+            let mut history = history
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let history_workers = if active_len < workers { workers } else { 1 };
+            let mut state_outputs =
+                FastMap::<(usize, i64), Option<Vec<i64>>>::with_capacity_and_hasher(
+                    output_states.len(),
+                    std::hash::BuildHasherDefault::default(),
+                );
+            for (state_id, outputs) in output_bodies(&mut history, output_states, history_workers) {
+                state_outputs
+                    .entry((*history_index, state_id))
+                    .and_modify(|outputs| *outputs = None)
+                    .or_insert_with(|| Some(outputs));
+            }
             state_outputs
-                .entry((*history_index, state_id))
-                .and_modify(|outputs| *outputs = None)
-                .or_insert_with(|| Some(outputs));
-        }
-        state_outputs
-    })
-    .into_iter()
-    .flatten()
-    .collect::<FastMap<_, _>>();
+        })
+        .into_iter()
+        .flatten()
+        .collect::<FastMap<_, _>>();
     let stored_active = super::stored_bodies::ActiveBodies::new(active_bodies, primary_brep);
     let mut losses = Vec::new();
     let mut bodies = HashMap::new();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::eval::constant_rolling_ball_first_order;
+use crate::eval::circular_arc_first_order;
 use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point;
 use crate::eval::model_surface_point_by_id;
@@ -9,7 +9,6 @@ use crate::eval::tests::contact_track;
 use crate::eval::tests::overflowing_curve_arms::overflowing_placed_line;
 use crate::eval::variable_blend_is_zero_radius;
 use crate::eval::variable_blend_radius;
-use crate::eval::ConstantRollingBallSection;
 use crate::eval::{cacheless_circular_variable_blend_section, ContactTrack, SurfaceFirstOrder};
 use crate::geometry::blends::BlendCrossSection;
 use crate::geometry::blends::BlendRadiusLaw;
@@ -1045,27 +1044,23 @@ fn rolling_ball_partials_follow_a_changing_section_angle() {
     let section_angle = std::f64::consts::FRAC_PI_3;
     let radius = 3.0;
     let zero = Vector3::new(0.0, 0.0, 0.0);
-    let section = ConstantRollingBallSection {
-        center: Point3::new(0.0, 0.0, 0.0),
-        center_tangent: Ok(zero),
-        first: contact_track(Point3::new(radius, 0.0, 0.0), zero),
-        second: contact_track(
-            Point3::new(
-                radius * section_angle.cos(),
-                0.0,
-                radius * section_angle.sin(),
-            ),
-            Vector3::new(
-                -radius * section_angle.sin(),
-                0.0,
-                radius * section_angle.cos(),
-            ),
+    let first = contact_track(Point3::new(radius, 0.0, 0.0), zero);
+    let second = contact_track(
+        Point3::new(
+            radius * section_angle.cos(),
+            0.0,
+            radius * section_angle.sin(),
         ),
-        radius,
-    };
+        Vector3::new(
+            -radius * section_angle.sin(),
+            0.0,
+            radius * section_angle.cos(),
+        ),
+    );
     let u = 0.4;
     let angle = u * section_angle;
-    let partials = constant_rolling_ball_first_order(&section, u)
+    let center = Point3::new(0.0, 0.0, 0.0);
+    let partials = circular_arc_first_order(center, Ok(zero), &first, &second, radius, Ok(0.0), u)
         .and_then(crate::eval::SurfaceFirstOrder::partials)
         .expect("rolling-ball partials")
         .into_raw();

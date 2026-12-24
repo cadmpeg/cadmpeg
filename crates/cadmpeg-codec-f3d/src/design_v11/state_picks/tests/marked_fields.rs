@@ -14,8 +14,9 @@ use super::{
     OperationFamily, ProductDefinitionId, Records, SCOPE,
 };
 use crate::design_v11::exactness::annotate;
+use crate::design_v11::state_picks::ScopePickRequest;
 
-/// [`super::super::resolve`], where each mark names a field of its record.
+/// [`resolve_with_head_consumed`] where no history head names a body.
 #[track_caller]
 pub(super) fn resolve(
     ir: &mut CadIr,
@@ -25,13 +26,18 @@ pub(super) fn resolve(
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
-    let cleared = super::super::resolve(ir, records, scope_definition, inputs, marks, losses)?;
-    assert_marks_name_fields(ir, marks);
-    Ok(cleared)
+    resolve_with_head_consumed(
+        ir,
+        records,
+        scope_definition,
+        inputs,
+        &BTreeMap::new(),
+        marks,
+        losses,
+    )
 }
 
-/// [`super::super::resolve_with_head_consumed`], where each mark names a field
-/// of its record.
+/// [`super::super::resolve`], where each mark names a field of its record.
 #[track_caller]
 pub(super) fn resolve_with_head_consumed(
     ir: &mut CadIr,
@@ -42,15 +48,12 @@ pub(super) fn resolve_with_head_consumed(
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
-    let cleared = super::super::resolve_with_head_consumed(
-        ir,
-        records,
+    let request = ScopePickRequest {
         scope_definition,
-        inputs,
+        inputs: *inputs,
         head_consumed,
-        marks,
-        losses,
-    )?;
+    };
+    let cleared = super::super::resolve(ir, records, &request, marks, losses)?;
     assert_marks_name_fields(ir, marks);
     Ok(cleared)
 }

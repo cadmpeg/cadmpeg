@@ -11,6 +11,7 @@ use std::collections::HashSet;
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::dialect::DialectId;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     carried_source_losses, edit_dropped, edit_unverified,
@@ -31,8 +32,8 @@ use crate::persistence::Vocabulary;
 /// What resolving a [`cadmpeg_ir::codec::write::target::TargetRequest`] against the source decided.
 ///
 /// The retained-document path patches the retained `Document.xml` and
-/// constructs no other; schema-4 construction ([`plan`]) applies only to an
-/// input without a retained document. The only
+/// constructs no other; [`plan`] settles which inputs schema-4 construction
+/// writes instead. The only
 /// dialect this path can deliver is the one the retained document declares, and a request for another row is
 /// written as that dialect (§3.4, Refusals). Only [`resolve`] and
 /// [`retained_baseline`] build one: its fields are private, so a `Resolution`
@@ -109,7 +110,15 @@ const PATCH_ONLY: &str =
      not by schema-4 construction, so it is written as the dialect the retained document \
      declares";
 
+const PATCH_DECLINED: &str =
+    "the document changed after its decode in records that a patch of the retained Document.xml \
+     does not write";
+
 /// Choose the retained graph, the design history, or neutral topology once.
+///
+/// An input without a retained document is constructed. A retained document
+/// is patched, except where a record that the patch does not write is edited
+/// and the construction holds the complete document (§3.4, Paths items 3 and 4).
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -134,27 +143,73 @@ pub(crate) fn plan(
                 "FCStd construction writes schema 4. Other rows require a retained document.",
             ));
         }
-        if super::parametric::has_history(ir) {
-            return match super::parametric::plan(ir) {
-                // Only a design without a FreeCAD form gives way to its
-                // bodies: a limit, a cancellation, or a malformed document
-                // refuses the write.
-                Err(CodecError::NotImplemented(reason)) if !ir.geometry.bodies.is_empty() => {
-                    super::synthesis::plan_without_history(input, &reason)
-                }
-                planned => planned,
-            };
-        }
-        if namespace.is_some() && ir.geometry.bodies.is_empty() {
+        if namespace.is_some() && !states_model(ir) {
             return Err(resolved.unavailable(BASELINE_UNAVAILABLE));
         }
-        return super::synthesis::plan(input);
+        return construct(input);
+    }
+    let baseline = admit_unedited(ctx, &input)?;
+    let mut unconstructed = None;
+    if matches!(baseline, Baseline::Edited(_))
+        && *resolved.target_id() == FcstdDialect::Schema4.id()
+        && states_model(ir)
+    {
+        match construct_complete(input) {
+            Ok(mut body) => {
+                body.write_path = WritePath::Synthesized {
+                    consumption: Consumption::Degraded {
+                        reason: PATCH_DECLINED.to_owned(),
+                    },
+                };
+                return Ok(body);
+            }
+            Err(error) => {
+                unconstructed = Some(error.to_string());
+                recover(error)?;
+            }
+        }
     }
     let (resolution, written_row) = resolve(ctx, token, input.ir, resolved)?;
-    let baseline = admit_unedited(ctx, &input)?;
     let mut body = finish(ctx, &resolution, input.fidelity, baseline)?;
     body.written_row = written_row;
+    body.notes.extend(
+        unconstructed
+            .map(|reason| format!("schema-4 construction does not write this document: {reason}")),
+    );
     Ok(body)
+}
+
+/// Whether `ir` states a design history or a body, which schema-4
+/// construction writes.
+fn states_model(ir: &CadIr) -> bool {
+    super::parametric::has_history(ir) || !ir.geometry.bodies.is_empty()
+}
+
+/// Constructs a schema 4 document from the design history, or from the
+/// bodies of a document whose history has no `FreeCAD` form.
+fn construct(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
+    let ir = input.ir;
+    if !super::parametric::has_history(ir) {
+        return super::synthesis::plan(input);
+    }
+    match super::parametric::plan(ir) {
+        // Only a design without a FreeCAD form gives way to its bodies: a
+        // limit, a cancellation, or a malformed document refuses the write.
+        Err(CodecError::NotImplemented(reason)) if !ir.geometry.bodies.is_empty() => {
+            super::synthesis::plan_without_history(input, &reason)
+        }
+        planned => planned,
+    }
+}
+
+/// Constructs a schema 4 document from the complete design history, or from
+/// each body of a document without a history.
+fn construct_complete(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
+    if super::parametric::has_history(input.ir) {
+        super::parametric::plan(input.ir)
+    } else {
+        super::synthesis::plan_every_body(input)
+    }
 }
 
 /// Native `fcstd` arenas this writer handles itself: property values patch
@@ -485,8 +540,8 @@ fn read_entries(
             }
         }
     }
-    let checked = crate::parallel::ordered(&read, |(_, record)| {
-        record.as_ref().and_then(StoredEntry::check)
+    let checked = Schedule::default().map(read.len(), |at| {
+        read[at].1.as_ref().and_then(StoredEntry::check)
     });
     let mut records = Vec::with_capacity(read.len());
     let mut unreadable = Vec::new();

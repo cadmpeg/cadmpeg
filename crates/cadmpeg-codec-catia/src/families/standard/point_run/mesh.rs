@@ -14,8 +14,8 @@ use cadmpeg_ir::geometry::{derive_reference_direction, SolvedSurfaceGeometry, Su
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::analytic::{
-    aabb_of, carrier_gap, collinear, decode_face, emit, in_aabb, line_form, normal_of,
-    parse_tables, ClosedSolid, CoedgeUse, CurveForm, FaceCarrier, FaceCycles, Tables, CARRIER_TOL,
+    aabb_of, collinear, decode_face, emit, in_aabb, line_form, normal_of, on_surface, parse_tables,
+    ClosedSolid, CoedgeUse, CurveForm, FaceCarrier, FaceCycles, Tables, CARRIER_TOL,
 };
 use super::freeform::FreeformFace;
 use super::{area_vector, cross, distance, dot, sub, unit, PointRunModel, Triangle};
@@ -320,9 +320,12 @@ fn face_carrier(
             .ok()?,
         ));
     }
-    if !corners()
-        .all(|point| carrier_gap(*point, &face.geometry).is_some_and(|gap| gap <= tolerance))
-    {
+    let carrier = face.geometry.solved()?;
+    if !corners().all(|point| {
+        carrier
+            .signed_distance(Point3::from(*point))
+            .is_some_and(|gap| gap.abs() <= tolerance)
+    }) {
         return None;
     }
     let mut agreement = 0.0;
@@ -375,7 +378,7 @@ fn cone_through(mesh: &FaceMesh, on_axis: Point3, axis: Vector3) -> Option<Surfa
         .ok()?,
     ));
     corners()
-        .all(|corner| carrier_gap(*corner, &cone).is_some_and(|gap| gap <= CARRIER_TOL))
+        .all(|corner| on_surface(*corner, &cone))
         .then_some(cone)
 }
 
