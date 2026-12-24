@@ -14,6 +14,7 @@ use cadmpeg_ir::pmi::{
     PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::references::InstanceTarget;
+use cadmpeg_ir::topology::Unstated;
 
 use super::source::{entry, same_entity_frame};
 use crate::decode::ModelingGraphScope;
@@ -980,25 +981,27 @@ fn emit_tolerance(
     let (targets, unresolved_targets) = graph.targets(ctx, tolerance.target_owner)?;
     let target_count = targets.len();
     let unresolved_magnitude = tolerance.magnitude.0.is_none();
+    let mut annotation = PmiAnnotation::new(
+        id,
+        targets,
+        PmiDefinition::GeometricTolerance {
+            tolerance: tolerance.kind,
+            magnitude: tolerance.magnitude.0,
+            defined_unit: None,
+            defined_area_unit: None,
+            defined_area_second_unit: None,
+            datum_system,
+            modifiers: Vec::new(),
+            displacement: None,
+            maximum_upper: None,
+            composite_of: None,
+            zones: Vec::new(),
+        },
+    );
+    annotation.unstated = unresolved_datum_system.then_some(Unstated::Members);
     let emitted = prepared.append(
         ctx,
-        PmiAnnotation::new(
-            id,
-            targets,
-            PmiDefinition::GeometricTolerance {
-                tolerance: tolerance.kind,
-                magnitude: tolerance.magnitude.0,
-                defined_unit: None,
-                defined_area_unit: None,
-                defined_area_second_unit: None,
-                datum_system,
-                modifiers: Vec::new(),
-                displacement: None,
-                maximum_upper: None,
-                composite_of: None,
-                zones: Vec::new(),
-            },
-        ),
+        annotation,
         tolerance.entity.byte_offset,
         tolerance.magnitude.1,
         stats,

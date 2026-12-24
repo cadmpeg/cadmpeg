@@ -94,6 +94,20 @@ impl MacroTree {
         }
     }
 
+    /// Whether every impl this macro's body spells names its trait in the
+    /// body. A metavariable in a trait's place, an attribute and a macro
+    /// defined in the body each leave the trait to the caller.
+    pub(super) fn states_its_traits(&self) -> bool {
+        !self.spells_any(&["#", "macro_rules"]) && states_traits(self.stream.clone())
+    }
+
+    /// Whether the tree has one of `tokens` at any depth.
+    pub(super) fn spells_any(&self, tokens: &[&str]) -> bool {
+        self.tokens
+            .iter()
+            .any(|token| tokens.contains(&token.as_str()))
+    }
+
     /// Whether the tree's own tokens spell a keyword that binds a name a type
     /// argument can spell: `struct`, `enum`, `union`, `type`, `use`, `mod`,
     /// `extern` or `trait` that is no metavariable.
@@ -306,25 +320,26 @@ fn renames(after: &[TokenTree], found: &mut Vec<(String, String)>) {
     }
 }
 
+/// The tokens after an `impl` keyword up to its body: the first brace group, a
+/// `;` or the end of the enclosing group.
+fn header_trees(after: &[TokenTree]) -> impl Iterator<Item = &TokenTree> {
+    after.iter().take_while(|tree| match tree {
+        TokenTree::Group(group) => group.delimiter() != Delimiter::Brace,
+        TokenTree::Punct(punct) => punct.as_char() != ';',
+        _ => true,
+    })
+}
+
 /// The trait tokens between `impl[<...>]` and `for`, when the tokens after an
 /// `impl` keyword up to its body spell `for`, as every trait impl header does;
 /// `None` otherwise.
 ///
-/// The body is the first brace group; a `;` or the end of the enclosing
-/// group ends a header that has none. No other shape is required, so a
-/// header no parser reads is still a header.
+/// No other shape is required, so a header no parser reads is still a header.
 fn impl_header_trait(after: &[TokenTree]) -> Option<TokenStream> {
-    let mut header_trees = Vec::new();
-    let mut spells_for = false;
-    for tree in after {
-        match tree {
-            TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => break,
-            TokenTree::Punct(punct) if punct.as_char() == ';' => break,
-            TokenTree::Ident(ident) if ident == "for" => spells_for = true,
-            _ => {}
-        }
-        header_trees.push(tree.clone());
-    }
+    let header_trees: Vec<TokenTree> = header_trees(after).cloned().collect();
+    let spells_for = header_trees
+        .iter()
+        .any(|tree| matches!(tree, TokenTree::Ident(ident) if ident == "for"));
     if !spells_for {
         return None;
     }
@@ -354,8 +369,45 @@ fn impl_header_trait(after: &[TokenTree]) -> Option<TokenStream> {
     Some(header_trees[cursor..trait_end].iter().cloned().collect())
 }
 
+/// Whether each `impl` header in `stream`, at any depth, spells its trait with
+/// no metavariable but `$crate`. A header with no `for` spells none, so a
+/// metavariable anywhere in it can bring the trait.
+fn states_traits(stream: TokenStream) -> bool {
+    let trees: Vec<TokenTree> = stream.into_iter().collect();
+    trees.iter().enumerate().all(|(index, tree)| match tree {
+        TokenTree::Group(group) => states_traits(group.stream()),
+        TokenTree::Ident(keyword) if keyword == "impl" => {
+            let after = &trees[index + 1..];
+            let stated = impl_header_trait(after).map_or_else(
+                || header_trees(after).cloned().collect(),
+                |stated| stated.into_iter().collect::<Vec<_>>(),
+            );
+            !has_metavariable(&stated)
+        }
+        _ => true,
+    })
+}
+
+/// Whether `trees` spell a `$` that no `crate` follows, at any depth.
+fn has_metavariable(trees: &[TokenTree]) -> bool {
+    trees.iter().enumerate().any(|(index, tree)| match tree {
+        TokenTree::Group(group) => {
+            has_metavariable(&group.stream().into_iter().collect::<Vec<_>>())
+        }
+        TokenTree::Punct(punct) if punct.as_char() == '$' => {
+            !matches!(trees.get(index + 1), Some(TokenTree::Ident(next)) if next == "crate")
+        }
+        _ => false,
+    })
+}
+
 fn is_punct(tree: Option<&TokenTree>, wanted: char) -> bool {
     matches!(tree, Some(TokenTree::Punct(punct)) if punct.as_char() == wanted)
+}
+
+/// Whether `name` is a standard macro that declares no item.
+pub(super) fn expands_to_expression(name: &str) -> bool {
+    EXPRESSION_MACROS.contains(&name)
 }
 
 /// Whether a call to the macro `name` can bind a name a type argument can
@@ -378,7 +430,7 @@ pub(super) fn binding_macro(
         .filter(|tree| tree.name == name)
         .collect();
     if defined.is_empty() {
-        return !EXPRESSION_MACROS.contains(&name);
+        return !expands_to_expression(name);
     }
     seen.push(name.to_owned());
     defined.iter().any(|tree| {

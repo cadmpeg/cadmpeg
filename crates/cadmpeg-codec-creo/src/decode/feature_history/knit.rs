@@ -7,6 +7,7 @@ use super::axes::model_feature_ids;
 use super::dependencies::{surface_merge_quilt_ids, surface_merge_quilt_state_offset};
 use super::outputs::CommaList;
 use super::round::unique_positive_length;
+use super::selections::generated_entity_refs;
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::operation::{Faces, FillBoundary, Operation, ThickenSide};
@@ -14,7 +15,6 @@ use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -183,11 +183,11 @@ pub(super) fn merge_operation(
             &scan.surfaces.rows,
         );
         let generated = match knit_operand_surface_ids(scan, feature_id, &quilt_ids) {
-            Some(surface_ids) => generated_surface_face_refs(
+            Some(surface_ids) => generated_entity_refs(
                 &surface_ids,
                 &scan.surfaces.rows,
-                &result_surface_ids,
                 &available_features,
+                &result_surface_ids,
             )?,
             None => None,
         };
@@ -437,32 +437,6 @@ pub(super) fn feature_result_surface_ids_by_feature(
         }
     }
     by_feature
-}
-
-pub(in super::super) fn generated_surface_face_refs(
-    source_ids: &[u32],
-    rows: &[crate::surface::SurfaceRow],
-    result_surface_ids: &BTreeMap<u32, Vec<u32>>,
-    available_features: &BTreeSet<IrFeatureId>,
-) -> Result<Option<Vec<(IrFeatureId, u32)>>, CodecError> {
-    let mut generated = Vec::new();
-    for surface_id in source_ids {
-        let Some(row) = crate::surface::unique_surface_row(rows, *surface_id) else {
-            return Ok(None);
-        };
-        let feature_text = format!("creo:model:feature#{}", row.feature_id);
-        let feature = IrFeatureId::mint(feature_text)
-            .map_err(|_| CodecError::Malformed("constructed Creo feature ID is invalid".into()))?;
-        if !available_features.contains(&feature)
-            || !result_surface_ids
-                .get(&row.feature_id)
-                .is_some_and(|ids| ids.contains(surface_id))
-        {
-            return Ok(None);
-        }
-        generated.push((feature, *surface_id));
-    }
-    Ok(Some(generated))
 }
 
 #[cfg(test)]

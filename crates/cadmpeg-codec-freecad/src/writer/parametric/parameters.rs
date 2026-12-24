@@ -288,9 +288,6 @@ impl Parameters {
             ));
         }
         let by_id: BTreeMap<_, _> = records.iter().map(|p| (&p.id, p)).collect();
-        if by_id.len() != records.len() {
-            return Err(CodecError::malformed("duplicate parameter id"));
-        }
         let positions: BTreeMap<_, _> = by_id.keys().copied().zip(0..).collect();
         let mut entries = Vec::with_capacity(by_id.len());
         let mut flattened = Vec::new();

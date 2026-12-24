@@ -14,10 +14,11 @@ use super::node::{Node, Nodes};
 use super::operation::Operations;
 use super::result::FeatureResult;
 use super::{base, FeatureInventory, PmDcFeatureProperty, PmDcKernelEntityLink};
+use crate::design::scope::{named_role, BrepSegmentRole};
 use crate::design::DesignInventory;
 use crate::kernel::ActiveCarrierState;
 use crate::native::ActiveCarrierRecord;
-use crate::rse::{RseInventory, SegmentDescriptor, SegmentKind, SegmentMetaState};
+use crate::rse::{RseInventory, SegmentDescriptor, SegmentKind, SegmentMeta, SegmentMetaState};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct WrapperLink {
@@ -34,6 +35,43 @@ pub(crate) struct Scoped<'a, 'b> {
     pub(crate) sources: Vec<(&'b SegmentDescriptor<'a>, Vec<u32>)>,
 }
 
+/// The one B-rep segment of the current carrier, when no other segment has its
+/// segment identifier.
+pub(super) fn target_segment<'a, 'b>(
+    document: &'b RseInventory<'a>,
+    carrier: &cadmpeg_ir::ids::IdentityKey,
+) -> Option<(&'b SegmentDescriptor<'a>, &'b SegmentMeta<'a>)> {
+    let mut targets = document.segments.iter().filter(|segment| {
+        segment.kind == SegmentKind::PmBRep && segment.pair.token.key() == carrier
+    });
+    let target = targets.next().filter(|_| targets.next().is_none())?;
+    let SegmentMetaState::Parsed(meta) = &target.meta else {
+        return None;
+    };
+    let holders = document.segments.iter().filter(|segment| {
+        matches!(&segment.meta, SegmentMetaState::Parsed(other)
+            if other.segment_id == meta.segment_id)
+    });
+    (holders.count() == 1).then_some((target, meta.as_ref()))
+}
+
+/// Whether the one document model root of the segment `token` names `target`.
+pub(super) fn names_target(
+    design: &DesignInventory,
+    token: &str,
+    target: &SegmentMeta<'_>,
+) -> bool {
+    let mut roots = design.model_roots.iter().filter(|root| {
+        root.identity.segment_token.as_str() == token
+            && crate::design::scope::root_role(root, &design.brep_segments)
+                == Some(crate::design::scope::BrepSegmentRole::Document)
+    });
+    roots
+        .next()
+        .is_some_and(|root| root.brep_segment == target.display_name)
+        && roots.next().is_none()
+}
+
 pub(crate) fn scoped<'a, 'b>(
     ctx: &DecodeContext<'_>,
     document: &'b RseInventory<'a>,
@@ -42,38 +80,13 @@ pub(crate) fn scoped<'a, 'b>(
     let ActiveCarrierState::Selected(carrier) = &document.active_carrier else {
         return Ok(None);
     };
-    let mut targets = document.segments.iter().filter(|segment| {
-        segment.kind == SegmentKind::PmBRep && segment.pair.token.key() == &carrier.segment_token
-    });
-    let Some(target) = targets.next() else {
+    let Some((target, target_meta)) = target_segment(document, &carrier.segment_token) else {
         return Ok(None);
     };
-    let SegmentMetaState::Parsed(target_meta) = &target.meta else {
-        return Ok(None);
-    };
-    if targets.next().is_some()
-        || document
-            .segments
-            .iter()
-            .filter(|segment| {
-                matches!(&segment.meta, SegmentMetaState::Parsed(meta)
-                if meta.segment_id == target_meta.segment_id)
-            })
-            .count()
-            != 1
-    {
-        return Ok(None);
-    }
     let mut sources = Vec::new();
     for source in &document.segments {
         let token = source.pair.token.key().as_str();
-        let mut roots = design.model_roots.iter().filter(|root| {
-            root.identity.segment_token.as_str() == token
-                && crate::design::scope::root_role(root, &design.brep_segments)
-                    == Some(crate::design::scope::BrepSegmentRole::Document)
-        });
-        let Some(root) = roots.next() else { continue };
-        if roots.next().is_some() || root.brep_segment != target_meta.display_name {
+        if !names_target(design, token, target_meta) {
             continue;
         }
         let SegmentMetaState::Parsed(meta) = &source.meta else {
@@ -164,12 +177,19 @@ impl Scope<'_> {
         {
             return false;
         }
+        let brep = || {
+            self.metadata.iter().filter_map(|meta| {
+                let role = match meta.kind.as_str() {
+                    "pm_brep" => BrepSegmentRole::Document,
+                    "mb_brep" => BrepSegmentRole::FlatPattern,
+                    _ => return None,
+                };
+                Some((meta.display_name.as_str(), role))
+            })
+        };
         let mut roots = self.roots.iter().filter(|root| {
             root.identity.segment_token == wrapper.identity.segment_token
-                && self
-                    .metadata
-                    .iter()
-                    .any(|meta| meta.kind == "pm_brep" && meta.display_name == root.brep_segment)
+                && named_role(&root.brep_segment, brep()) == Some(BrepSegmentRole::Document)
         });
         roots
             .next()

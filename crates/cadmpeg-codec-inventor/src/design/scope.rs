@@ -356,18 +356,27 @@ pub(crate) fn parse_parameter_table(
 }
 
 /// The role of a model root, from the B-rep segment it names.
-///
-/// A root resolves only when exactly one B-rep segment of the document has its
-/// segment name.
 pub(crate) fn root_role(
     root: &PmDcModelRootPayload,
     segments: &[BrepSegmentName],
 ) -> Option<BrepSegmentRole> {
-    let mut matches = segments
-        .iter()
-        .filter(|segment| segment.display_name == root.brep_segment);
-    let first = matches.next()?;
-    matches.next().is_none().then_some(first.role)
+    named_role(
+        &root.brep_segment,
+        segments
+            .iter()
+            .map(|segment| (segment.display_name.as_str(), segment.role)),
+    )
+}
+
+/// The role of the B-rep segment `name`. A name resolves only when exactly
+/// one B-rep segment of the document has it.
+pub(crate) fn named_role<'a>(
+    name: &str,
+    segments: impl IntoIterator<Item = (&'a str, BrepSegmentRole)>,
+) -> Option<BrepSegmentRole> {
+    let mut matches = segments.into_iter().filter(|(segment, _)| *segment == name);
+    let (_, role) = matches.next()?;
+    matches.next().is_none().then_some(role)
 }
 
 /// The feature identity of the model a root defines.

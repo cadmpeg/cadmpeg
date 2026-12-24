@@ -95,7 +95,7 @@ fn a_legacy_root_component_path_supplies_the_current_pose_of_its_placement() {
 const OCCURRENCE_PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 
 #[derive(Clone, Copy)]
-enum LegacyTestElem<'a> {
+pub(super) enum LegacyTestElem<'a> {
     Local(u64),
     Xdoc {
         entity: u64,
@@ -124,7 +124,7 @@ fn push_legacy_elem(out: &mut Vec<u8>, elem: LegacyTestElem<'_>) {
     }
 }
 
-fn legacy_carrier_bytes(
+pub(super) fn legacy_carrier_bytes(
     entity_id: u64,
     elements: &[LegacyTestElem<'_>],
     closing: &[LegacyTestElem<'_>],
