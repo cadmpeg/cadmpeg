@@ -133,6 +133,12 @@ cadmpeg_core::named_optional_field!(
 );
 
 cadmpeg_core::named_optional_field!(
+    deserialize_item_name,
+    super::item_name::DesignItemName,
+    "item_name"
+);
+
+cadmpeg_core::named_optional_field!(
     deserialize_captured_positions,
     super::position::DesignCapturedPositions,
     "captured_positions"
@@ -1224,6 +1230,10 @@ pub(crate) struct DesignParameterScope {
     /// Display name bound from a companion `WorkPlane` entity record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) display_name: Option<String>,
+    /// The name in the joint, motion-link or constraint-set record of the
+    /// scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) item_name: Option<super::item_name::DesignItemName>,
     /// Timeline state bytes and lane flags of the tail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) tail_flags: Option<DesignScopeTailFlags>,
@@ -1520,6 +1530,14 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_display_name"
     )]
     display_name: Option<String>,
+    /// The name in the joint, motion-link or constraint-set record of the
+    /// scope.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_item_name"
+    )]
+    item_name: Option<super::item_name::DesignItemName>,
     /// Timeline state bytes and lane flags of the tail.
     #[serde(
         default,
@@ -3335,6 +3353,15 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             }
         }
         if wire
+            .item_name
+            .as_ref()
+            .is_some_and(|name| !name.fits(&wire.kind))
+        {
+            return Err(DesignParameterScopePayloadError(
+                "item_name disagrees with scope".into(),
+            ));
+        }
+        if wire
             .tail_flags
             .is_some_and(|flags| !flags.lie_within(&admitted))
         {
@@ -3344,6 +3371,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         }
         admitted.source_kind = wire.source_kind;
         admitted.display_name = wire.display_name;
+        admitted.item_name = wire.item_name;
         if wire.companion_suppressed.is_some_and(|flag| {
             use crate::layout::marked_thread_hole_companion_flags as marked_flags;
             use crate::layout::thread_hole_companion_tail as companion;
@@ -3526,6 +3554,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             feature_ordinal_offset: scope.feature_ordinal_offset,
             label: scope.label,
             display_name: scope.display_name,
+            item_name: scope.item_name,
             tail_flags: scope.tail_flags,
             companion_suppressed: scope.companion_suppressed,
             flange_side: scope.flange_side,
@@ -4150,6 +4179,7 @@ impl DesignParameterScope {
             feature_ordinal_offset: draft.feature_ordinal_offset,
             label: draft.label,
             display_name: None,
+            item_name: None,
             tail_flags: None,
             companion_suppressed: None,
             flange_side: None,

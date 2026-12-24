@@ -14825,6 +14825,20 @@ pub(crate) mod current_extrude_tapered_through_all_tail {
     pub(crate) const MEASUREMENT_VALUE: u32 = 0x0000_0000;
 }
 
+/// Byte offsets for the `geometric_relationship_scope_prologue` record.
+///
+/// Spec §Assembly operands. Record length 29 B.
+///
+/// ```text
+/// `N` eleven-byte relation references follow, then the u32 operand count, two locator references, and the constraint-set reference.
+/// ```
+pub(crate) mod geometric_relationship_scope_prologue {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 29;
+    /// Offset of `relation_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const RELATION_COUNT: usize = 25;
+}
+
 /// Byte offsets for the `geometric_relationship_linear_relation` record.
 ///
 /// Spec §Assembly operands. Record length 170 B.
