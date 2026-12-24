@@ -261,6 +261,7 @@ fn null_keys_beside_a_base_feature(binding: Option<(u64, bool)>) -> Vec<bool> {
         role: Role::Geometry,
         current: false,
         deleted_in: None,
+        open: None,
         kind: bound(1, 2, Some(1)),
         state_of: StateOf::Item,
         creates: false,
