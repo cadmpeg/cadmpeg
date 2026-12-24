@@ -241,11 +241,7 @@ pub(crate) fn project(
         &operations::index(&parameters),
         losses,
     );
-    let unheld = bindings::unheld(
-        [&document.read.parameters, &joints.parameters],
-        objects,
-        properties,
-    );
+    let unheld = bindings::unheld([&document.read.parameters, &minted], objects, properties);
     let design_scope = |current| DesignScope {
         definition,
         roots,
