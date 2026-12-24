@@ -1283,6 +1283,7 @@ pub(crate) const PROFILE_OWNERS: &[&str] = &[
     "moRevCutThin_c",
     "moRevolvRefSurf_c",
     "moHelix_c",
+    "moRib_c",
 ];
 
 /// Three i32 -12345.

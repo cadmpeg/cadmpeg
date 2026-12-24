@@ -40,6 +40,7 @@ mod flexes;
 mod helix;
 mod patches;
 mod projected_curves;
+mod rib;
 mod sized_edges;
 mod split_lines;
 mod surfaces;
