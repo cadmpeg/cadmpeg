@@ -236,9 +236,8 @@ fn end_edges(
         let [2, first, -1, 0, 0, -1, second, -1, 0, 0, -1] = *prefix else {
             return None;
         };
-        let ordinal = match (first, second) {
-            (0, other) | (other, 0) => other,
-            _ => return None,
+        let ((0, ordinal) | (ordinal, 0)) = (first, second) else {
+            return None;
         };
         let lane = *lanes.get(usize::try_from(ordinal).ok()?)?;
         if naming(lane).any(|reference| !effective_faces(reference).is_empty()) {
